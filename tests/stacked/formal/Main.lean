@@ -149,6 +149,34 @@ def noted (xs : CallArray U256) (to : Address) (data : CallBytes) : Tx (List Nat
     hashes := hashes ++ [hash]
   return [← hashBytes (wordsBytes hashes)]
 
-tx_dispatch dispatch [received, twice, executed, since, digest, asked, mixed, behind, either, noted]
+/-- The answer to the bytes of a list is read only if it is long enough. -/
+@[external "answered(uint256[],address)()"]
+def answered (xs : CallArray U256) (to : Address) : Tx Unit := do
+  Core.req (decide (xs.len < 2^59)) []
+  let mut out : List Nat := []
+  for i in [0:xs.len] do
+    let x ← xs.item i
+    out := out ++ [x.val, i]
+  let r ← Tx.call to.val 0 (← gas) (wordsBytes [xs.len] ++ wordsBytes out)
+  let size ← replySize r.2
+  let x : U256 ← if 32 ≤ size then replyWord r.2 0 else pure 0
+  sstore 1 x.val
+
+/-- A log of a list, and then a word that one way of an `if` changes. -/
+@[external "changed(uint256[],bool)()"]
+def changed (xs : CallArray U256) (more : Bool) : Tx Unit := do
+  Core.req (decide (xs.len < 2^59)) []
+  let mut out : List Nat := []
+  for i in [0:xs.len] do
+    let x ← xs.item i
+    out := out ++ [x.val, i]
+  logBytes [1] (wordsBytes [xs.len] ++ wordsBytes out)
+  let mut x : U256 := 7
+  if more then
+    sstore 3 4
+    x := 8
+  sstore 1 x.val
+
+tx_dispatch dispatch [received, twice, executed, since, digest, asked, mixed, behind, either, noted, answered, changed]
 
 end Stacked

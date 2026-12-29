@@ -2310,8 +2310,9 @@ interface! ISignatureValidator {
 [tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
 Safe among them, and what they cost beside Solidity.
 [tests/pieces](../tests/pieces/README.md) has the pieces, the replies and a page
-of a linked list, and [tests/stacked](../tests/stacked/README.md) the lists that
-are open while a turn does other things.
+of a linked list, [tests/stacked](../tests/stacked/README.md) the lists that
+are open while a turn does other things, and
+[tests/pair](../tests/pair/README.md) the loops whose turns write two lists.
 
 ### Structs in storage
 

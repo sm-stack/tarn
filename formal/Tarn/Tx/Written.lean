@@ -14,6 +14,8 @@ def DAG.growing : List Nat := []
 def DAG.listed (_ : Nat) : List Nat := []
 /-- All of a list whose number of words only the run says. -/
 def DAG.heaped : List Nat := []
+/-- The second of two lists that a loop writes. -/
+def DAG.second (_ : List Nat) : List Nat := []
 
 /-- The first `n` bytes of the reply `d`, where a source took the length of
     all of it as `n`. -/
@@ -435,8 +437,12 @@ def Lane.first (l : Lane α τ) : Lane (List Nat × α) (τ × List Nat) :=
   ⟨fun a => (l.put a.2,a.1),fun a => (a.2,l.get a.1),fun a => by rw [l.law]⟩
 def Lane.final (l : Lane α τ) : Lane (α × List Nat) (τ × List Nat) :=
   ⟨fun a => (l.put a.1,a.2),fun a => (l.get a.1,a.2),fun a => by rw [l.law]⟩
-def Lane.behind (l : Lane α τ) (r : Lane β (σ × List Nat)) : Lane (α × β) ((τ × σ) × List Nat) :=
+def Lane.behind {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) : Lane (α × β) ((τ × σ) × υ) :=
   ⟨fun a => ((l.put a.1,(r.put a.2).1),(r.put a.2).2),fun a => (l.get a.1.1,r.get (a.1.2,a.2)),fun a => by rw [l.law,r.law]⟩
+
+/-- The first of two lists. -/
+def Lane.before (r : Lane β (σ × List Nat)) : Lane (List Nat × β) (σ × (List Nat × List Nat)) :=
+  ⟨fun a => ((r.put a.2).1,(a.1,(r.put a.2).2)),fun a => (a.2.1,r.get (a.1,a.2.2)),fun a => by rw [r.law]⟩
 
 theorem only_put (a : List Nat) : Lane.only.put a = (⟨⟩,a) := rfl
 theorem only_get (a : PUnit × List Nat) : Lane.only.get a = a.2 := rfl
@@ -444,10 +450,12 @@ theorem first_put (l : Lane α τ) (a : List Nat × α) : l.first.put a = (l.put
 theorem first_get (l : Lane α τ) (a : τ × List Nat) : l.first.get a = (a.2,l.get a.1) := rfl
 theorem final_put (l : Lane α τ) (a : α × List Nat) : l.final.put a = (l.put a.1,a.2) := rfl
 theorem final_get (l : Lane α τ) (a : τ × List Nat) : l.final.get a = (l.get a.1,a.2) := rfl
-theorem behind_put (l : Lane α τ) (r : Lane β (σ × List Nat)) (a : α × β) :
+theorem behind_put {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) (a : α × β) :
     (l.behind r).put a = ((l.put a.1,(r.put a.2).1),(r.put a.2).2) := rfl
-theorem behind_get (l : Lane α τ) (r : Lane β (σ × List Nat)) (a : (τ × σ) × List Nat) :
+theorem behind_get {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) (a : (τ × σ) × υ) :
     (l.behind r).get a = (l.get a.1.1,r.get (a.1.2,a.2)) := rfl
+theorem before_put (r : Lane β (σ × List Nat)) (a : List Nat × β) : r.before.put a = ((r.put a.2).1,(a.1,(r.put a.2).2)) := rfl
+theorem before_get (r : Lane β (σ × List Nat)) (a : σ × (List Nat × List Nat)) : r.before.get a = (a.2.1,r.get (a.1,a.2.2)) := rfl
 
 private theorem one_more (ws : List Nat) (x : Nat) : wordsBytes (ws ++ [x]) = wordsBytes ws ++ bytesOf 32 x := by
   induction ws with
@@ -456,23 +464,28 @@ private theorem one_more (ws : List Nat) (x : Nat) : wordsBytes (ws ++ [x]) = wo
     show bytesOf 32 w ++ wordsBytes (ws ++ [x]) = (bytesOf 32 w ++ wordsBytes ws) ++ bytesOf 32 x
     rw [ih,List.append_assoc]
 
+/-- What takes the words that a loop carries, the bytes of the region that its
+    turns write and those of the regions under it. -/
+abbrev Grows := List Nat → List Nat → (Nat → List Nat) → Own → Run
+
 theorem grown [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
     (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
-    {B : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → Own → Run} {R : List Nat → List Nat → Own → Run}
-    (hb : ∀ i ys ws bs (next : τ × List Nat → Own → Run) (k : List Nat → List Nat → Own → Run),
-      (∀ a x s, next (a,ws ++ [x]) s = k (Carried.words a) (bs ++ bytesOf 32 x) s) → ∀ s,
-      turn i (Carried.make ys,ws) next cd s = B i ys bs k s)
-    (hr : ∀ ys ws bs, bs = wordsBytes ws → ws.length = n → ∀ s, rest (Carried.make ys,ws) cd s = R ys bs s) :
-    loop n (init,[]) turn rest cd s = DAG.grow B R n n (Carried.words init) [] s := by
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Own → Run} {R : Grows}
+    (hb : ∀ i ys ws bs us (next : τ × List Nat → Own → Run) (k : Grows),
+      (∀ a x s, next (a,ws ++ [x]) s = k (Carried.words a) (bs ++ bytesOf 32 x) us s) → ∀ s,
+      turn i (Carried.make ys,ws) next cd s = B i ys bs us k s)
+    (hr : ∀ ys ws bs us, bs = wordsBytes ws → ws.length = n → ∀ s, rest (Carried.make ys,ws) cd s = R ys bs us s) :
+    loop n (init,[]) turn rest cd s = DAG.grow B R n n (Carried.words init) [] (fun _ => []) s := by
   unfold loop
+  generalize (fun _ => [] : Nat → List Nat) = us
   suffices ∀ r a ws bs s, bs = wordsBytes ws → ws.length + r = n →
-      loopFrom n turn rest cd r (a,ws) s = DAG.grow B R n r (Carried.words a) bs s from this n init [] [] s rfl (Nat.zero_add n)
+      loopFrom n turn rest cd r (a,ws) s = DAG.grow B R n r (Carried.words a) bs us s from this n init [] [] s rfl (Nat.zero_add n)
   intro r
   induction r with
-  | zero => intro a ws bs s is len; rw [loopFrom,DAG.grow,← hr _ ws bs is len,Carried.law]
+  | zero => intro a ws bs s is len; rw [loopFrom,DAG.grow,← hr _ ws bs us is len,Carried.law]
   | succ r ih =>
     intro a ws bs s is len
-    rw [loopFrom,DAG.grow,← hb _ _ ws bs (loopFrom n turn rest cd r) _ fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by
+    rw [loopFrom,DAG.grow,← hb _ _ ws bs us (loopFrom n turn rest cd r) _ fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by
       rw [List.length_append,List.length_singleton]; omega),Carried.law]
 
 /-! A `break` in such a loop. A turn that adds no word goes to what follows
@@ -523,28 +536,28 @@ theorem filled_recoded {ν : Type} (l : Lane ρ ν) (n : Nat) (init : ρ)
 
 theorem broken [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
     (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
-    {B : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → (List Nat → List Nat → Own → Run) → Own → Run}
-    {R : Nat → List Nat → List Nat → Own → Run}
-    (hb : ∀ i ys ws bs (next out : τ × List Nat → Own → Run) (k o : List Nat → List Nat → Own → Run),
-      (∀ a x s, next (a,ws ++ [x]) s = k (Carried.words a) (bs ++ bytesOf 32 x) s) →
-      (∀ a s, out (a,ws) s = o (Carried.words a) bs s) → ∀ s,
-      turn i (Carried.make ys,ws) next out cd s = B i ys bs k o s)
-    (hr : ∀ i ys ws bs, bs = wordsBytes ws → ws.length = i → ∀ s, rest (Carried.make ys,ws) cd s = R i ys bs s) :
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys ws bs us (next out : τ × List Nat → Own → Run) (k o : Grows),
+      (∀ a x s, next (a,ws ++ [x]) s = k (Carried.words a) (bs ++ bytesOf 32 x) us s) →
+      (∀ a s, out (a,ws) s = o (Carried.words a) bs us s) → ∀ s,
+      turn i (Carried.make ys,ws) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys ws bs us, bs = wordsBytes ws → ws.length = i → ∀ s, rest (Carried.make ys,ws) cd s = R i ys bs us s) :
     filled n (init,[]) turn rest cd s =
-      DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n n (Carried.words init) [] s := by
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) [] (fun _ => []) s := by
   unfold filled loop
+  generalize (fun _ => [] : Nat → List Nat) = us
   suffices ∀ r a ws bs s, bs = wordsBytes ws → ws.length + r = n →
       loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,ws) s =
-        DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n r (Carried.words a) bs s from this n init [] [] s rfl (Nat.zero_add n)
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init [] [] s rfl (Nat.zero_add n)
   intro r
   induction r with
-  | zero => intro a ws bs s is len; rw [loopFrom,DAG.grow,← hr n _ ws bs is len,Carried.law]
+  | zero => intro a ws bs s is len; rw [loopFrom,DAG.grow,← hr n _ ws bs us is len,Carried.law]
   | succ r ih =>
     intro a ws bs s is len
     have here : ws.length = n - min (r+1) n := by omega
-    rw [loopFrom,DAG.grow,← hb _ _ ws bs (loopFrom n _ rest cd r) (fun b => rest b cd) _ _
+    rw [loopFrom,DAG.grow,← hb _ _ ws bs us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _
       (fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by rw [List.length_append,List.length_singleton]; omega))
-      (fun a s => by rw [← hr _ _ ws bs is here,Carried.law]),Carried.law]
+      (fun a s => by rw [← hr _ _ ws bs us is here,Carried.law]),Carried.law]
 
 /-! Where turns add other numbers of words than one, or start the list again,
 the loop of the graph also carries where the bytes end: a word before the
@@ -561,42 +574,107 @@ private theorem pushed_eq : ∀ (xs ws : List Nat), pushed (wordsBytes ws) xs = 
 
 /-- What the end of a turn leads to: the list with `xs` behind it, or `xs`
     alone. The word `z` may be any. -/
-def Leads [Carried τ] (ws bs : List Nat) (next : τ × List Nat → Own → Run) (k : List Nat → List Nat → Own → Run) : Prop :=
-  (∀ a z xs s, next (a,ws ++ xs) s = k (z :: Carried.words a) (pushed bs xs) s) ∧
-    ∀ a z xs s, next (a,xs) s = k (z :: Carried.words a) (pushed [] xs) s
+def Leads [Carried τ] (ws bs : List Nat) (us : Nat → List Nat) (next : τ × List Nat → Own → Run) (k : Grows) : Prop :=
+  (∀ a z xs s, next (a,ws ++ xs) s = k (z :: Carried.words a) (pushed bs xs) us s) ∧
+    ∀ a z xs s, next (a,xs) s = k (z :: Carried.words a) (pushed [] xs) us s
 
-theorem Leads.on [Carried τ] {ws bs : List Nat} {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
-    (h : Leads ws bs next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = ws ++ xs) :
-    next (a,l) s = k (z :: Carried.words a) (pushed bs xs) s := by rw [is]; exact h.1 a z xs s
+theorem Leads.on [Carried τ] {ws bs : List Nat} {us : Nat → List Nat} {next : τ × List Nat → Own → Run} {k : Grows}
+    (h : Leads ws bs us next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = ws ++ xs) :
+    next (a,l) s = k (z :: Carried.words a) (pushed bs xs) us s := by rw [is]; exact h.1 a z xs s
 
-theorem Leads.anew [Carried τ] {ws bs : List Nat} {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
-    (h : Leads ws bs next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = xs) :
-    next (a,l) s = k (z :: Carried.words a) (pushed [] xs) s := by rw [is]; exact h.2 a z xs s
+theorem Leads.anew [Carried τ] {ws bs : List Nat} {us : Nat → List Nat} {next : τ × List Nat → Own → Run} {k : Grows}
+    (h : Leads ws bs us next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = xs) :
+    next (a,l) s = k (z :: Carried.words a) (pushed [] xs) us s := by rw [is]; exact h.2 a z xs s
 
 theorem heaped [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat)
     (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
-    {B : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → (List Nat → List Nat → Own → Run) → Own → Run}
-    {R : Nat → List Nat → List Nat → Own → Run}
-    (hb : ∀ i ys ws bs (next out : τ × List Nat → Own → Run) (k o : List Nat → List Nat → Own → Run), bs = wordsBytes ws →
-      Leads ws bs next k → Leads ws bs out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs k o s)
-    (hr : ∀ i ys ws bs, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs s) :
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys ws bs us (next out : τ × List Nat → Own → Run) (k o : Grows), bs = wordsBytes ws →
+      Leads ws bs us next k → Leads ws bs us out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys ws bs us, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs us s) :
     filled n (init,[]) turn rest cd s =
-      DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n n (z :: Carried.words init) [] s := by
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) [] (fun _ => []) s := by
   unfold filled loop
-  have leads {ws bs : List Nat} (is : bs = wordsBytes ws) {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
-      (h : ∀ a z ws s, next (a,ws) s = k (z :: Carried.words a) (wordsBytes ws) s) : Leads ws bs next k :=
+  generalize (fun _ => [] : Nat → List Nat) = us
+  have leads {ws bs : List Nat} (is : bs = wordsBytes ws) {next : τ × List Nat → Own → Run} {k : Grows}
+      (h : ∀ a z ws s, next (a,ws) s = k (z :: Carried.words a) (wordsBytes ws) us s) : Leads ws bs us next k :=
     ⟨fun a z xs s => by rw [is,pushed_eq]; exact h ..,fun a z xs s => by
       rw [show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; exact h ..⟩
   suffices ∀ r a z ws s,
       loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,ws) s =
-        DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n r (z :: Carried.words a) (wordsBytes ws) s from this n init z [] s
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (z :: Carried.words a) (wordsBytes ws) us s from this n init z [] s
   intro r
   induction r with
-  | zero => intro a z ws s; rw [loopFrom,DAG.grow,← hr n _ ws _ rfl,List.tail_cons,Carried.law]
+  | zero => intro a z ws s; rw [loopFrom,DAG.grow,← hr n _ ws _ us rfl,List.tail_cons,Carried.law]
   | succ r ih =>
     intro a z ws s
-    rw [loopFrom,DAG.grow,← hb _ _ ws _ (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl (leads rfl ih)
-      (leads rfl fun a z ws s => by rw [← hr _ _ ws _ rfl,List.tail_cons,Carried.law]),List.tail_cons,Carried.law]
+    rw [loopFrom,DAG.grow,← hb _ _ ws _ us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl (leads rfl ih)
+      (leads rfl fun a z ws s => by rw [← hr _ _ ws _ us rfl,List.tail_cons,Carried.law]),List.tail_cons,Carried.law]
+
+/-! Two lists that grow in one loop. One lies on the other in memory: `ws` and
+`bs` are the upper one, which a turn can start again, and `vs` the one under
+it, whose bytes are the first of `us`. `swap` says that the source has them in
+the other order. -/
+
+def two (swap : Bool) (ws vs : List Nat) : List Nat × List Nat := if swap then (vs,ws) else (ws,vs)
+
+/-- The regions under the upper one, with `xs` behind the first. -/
+def laid (us : Nat → List Nat) : List Nat → Nat → List Nat
+  | [] => us
+  | x::xs => DAG.topped (pushed (us 0) (x::xs)) fun k => us (k+1)
+
+private theorem laid_first (us : Nat → List Nat) (xs : List Nat) : laid us xs 0 = pushed (us 0) xs := by cases xs <;> rfl
+
+/-- What the end of a turn leads to, as `Leads` has it for one list. -/
+def Both [Carried τ] (swap : Bool) (ws vs bs : List Nat) (us : Nat → List Nat) (next : τ × (List Nat × List Nat) → Own → Run)
+    (k : Grows) : Prop :=
+  (∀ a z y xs zs s, next (a,two swap (ws ++ xs) (vs ++ zs)) s = k (z :: y :: Carried.words a) (pushed bs xs) (laid us zs) s) ∧
+    ∀ a z y xs zs s, next (a,two swap xs (vs ++ zs)) s = k (z :: y :: Carried.words a) (pushed [] xs) (laid us zs) s
+
+theorem Both.on [Carried τ] {swap ws vs bs us} {next : τ × (List Nat × List Nat) → Own → Run} {k : Grows}
+    (h : Both swap ws vs bs us next k) (a : τ) (z y : Nat) (xs zs : List Nat) (s : Own) {l m : List Nat} (is : l = ws ++ xs) (is' : m = vs ++ zs) :
+    next (a,two swap l m) s = k (z :: y :: Carried.words a) (pushed bs xs) (laid us zs) s := by rw [is,is']; exact h.1 a z y xs zs s
+
+theorem Both.anew [Carried τ] {swap ws vs bs us} {next : τ × (List Nat × List Nat) → Own → Run} {k : Grows}
+    (h : Both swap ws vs bs us next k) (a : τ) (z y : Nat) (xs zs : List Nat) (s : Own) {l m : List Nat} (is : l = xs) (is' : m = vs ++ zs) :
+    next (a,two swap l m) s = k (z :: y :: Carried.words a) (pushed [] xs) (laid us zs) s := by rw [is,is']; exact h.2 a z y xs zs s
+
+theorem doubled [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z y : Nat) (swap : Bool)
+    (turn : Nat → τ × (List Nat × List Nat) → (τ × (List Nat × List Nat) → Own → Run) → (τ × (List Nat × List Nat) → Own → Run) → Entry)
+    (rest : τ × (List Nat × List Nat) → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run}
+    {R : Nat → Grows}
+    (hb : ∀ i ys ws vs bs us (next out : τ × (List Nat × List Nat) → Own → Run) (k o : Grows),
+      bs = wordsBytes ws → us 0 = wordsBytes vs → Both swap ws vs bs us next k → Both swap ws vs bs us out o → ∀ s,
+      turn i (Carried.make ys.tail.tail,two swap ws vs) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys ws vs bs us, bs = wordsBytes ws → us 0 = wordsBytes vs → ∀ s,
+      rest (Carried.make ys.tail.tail,two swap ws vs) cd s = R i ys bs us s) :
+    filled n (init,([],[])) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: y :: Carried.words init) [] (fun _ => []) s := by
+  unfold filled loop
+  have leads {ws vs bs : List Nat} {us : Nat → List Nat} (is : bs = wordsBytes ws) (is' : us 0 = wordsBytes vs)
+      {next : τ × (List Nat × List Nat) → Own → Run} {k : Grows}
+      (h : ∀ a z y ws vs us s, us 0 = wordsBytes vs → next (a,two swap ws vs) s = k (z :: y :: Carried.words a) (wordsBytes ws) us s) :
+      Both swap ws vs bs us next k :=
+    have low (zs) : laid us zs 0 = wordsBytes (vs ++ zs) := by rw [laid_first,is',pushed_eq]
+    ⟨fun a z y xs zs s => by rw [is,pushed_eq]; exact h _ _ _ _ _ _ _ (low zs),fun a z y xs zs s => by
+      rw [show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; exact h _ _ _ _ _ _ _ (low zs)⟩
+  suffices ∀ r a z y ws vs us s, us 0 = wordsBytes vs →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,two swap ws vs) s =
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (z :: y :: Carried.words a) (wordsBytes ws) us s from by
+    have := this n init z y [] [] (fun _ => []) s rfl
+    cases swap <;> exact this
+  intro r
+  induction r with
+  | zero =>
+    intro a z y ws vs us s is
+    rw [loopFrom,DAG.grow,← hr n _ ws vs _ us rfl is,List.tail_cons,List.tail_cons,Carried.law]
+  | succ r ih =>
+    intro a z y ws vs us s is
+    rw [loopFrom,DAG.grow,← hb _ _ ws vs _ us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl is
+      (leads rfl is fun a z y ws vs us s is => ih a z y ws vs us s is)
+      (leads rfl is fun a z y ws vs us s is => by rw [← hr _ _ ws vs _ us rfl is,List.tail_cons,List.tail_cons,Carried.law]),
+      List.tail_cons,List.tail_cons,Carried.law]
 
 /-! Words alone, handed over while another region is open: the graph has them
 before the bytes of a region of their own, which has none. -/
@@ -626,6 +704,8 @@ end Tarn.Tx
 #guard_msgs in #print axioms Tarn.Tx.Link.broken
 /-- info: 'Tarn.Tx.Link.heaped' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.heaped
+/-- info: 'Tarn.Tx.Link.doubled' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.doubled
 /-- info: 'Tarn.Tx.Link.range_filled' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.range_filled
 /-- info: 'Tarn.Tx.Link.of_known' depends on axioms: [propext, Quot.sound] -/

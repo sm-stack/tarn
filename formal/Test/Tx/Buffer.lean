@@ -93,15 +93,15 @@ theorem reply_parts (full len last stop') :
     · rfl
 
 def boundParts (j : Nat) (rule : Option CState) : Named :=
-  [("fresh",(g.take (stop+1)).all (avoids [j])),("closed",rule.isSome)]
+  [("fresh",(stop : Stop).calm g [j]),("closed",rule.isSome)]
 
 theorem load_parts (q j) : (loadB g w stop code s q j).isSome = (boundParts g stop j (load g w code s q j)).holds := by
   unfold loadB boundParts Named.holds
-  cases (g.take (stop+1)).all (avoids [j]) <;> simp
+  cases (stop : Stop).calm g [j] <;> simp
 
 theorem look_parts (q j) : (lookB g w stop code s q j).isSome = (boundParts g stop j (look g w code s q j)).holds := by
   unfold lookB boundParts Named.holds
-  cases (g.take (stop+1)).all (avoids [j]) <;> simp
+  cases (stop : Stop).calm g [j] <;> simp
 
 def holdParts (b : DAG.Span) : Named :=
   [("span",(advance w.graph code s b).isSome),("beneath",(advance w.graph code s b).all fun t => beneath base t.mem)]
@@ -274,7 +274,7 @@ def opened (l : Layout) : Option (List Nat × CState) :=
     (begin c.g c.base 4 u).map fun t => (learn (bare c.g) 16 true 3 [],t)
 
 def leaves (l : Layout) (s : CState) : Bool := (shut s).any (checkFrom none c.g c.w l c.code c.goes [] · none)
-def takes (l : Layout) (fs : List Nat) (stop size : Nat) (s : CState) : Bool :=
+def takes (l : Layout) (fs : List Nat) (stop : Stop) (size : Nat) (s : CState) : Bool :=
   c.out.check c.g c.w c.code (atLit (c.lead.lies c.g c.w c.base stop size s)) (elem · fs) s (c.leaves l)
 
 /-- The checks before the place, what fails there and the checks after it. -/
@@ -832,7 +832,7 @@ private def counting (late : Bool) : Case := {moves with
       P 1 ++ [0x01,0x90] ++ P 32 ++ [0x01,0x90] ++ P 23 ++ [0x56]
   steps :=
     let size (p : Grow) : Grow := .read .retSize 18 (.put 18 19 p)
-    let call (at_ n : Nat) (p : Grow) : Grow := .look .gas 23 (.built at_ 0 (.done n) {off := at_} (.ask (.call 20 12 23) 24) p)
+    let call (at_ n : Nat) (p : Grow) : Grow := .look .gas 23 (.built at_ 0 none (.done n) {off := at_} (.ask (.call 20 12 23) 24) p)
     let turn := if late then size (call 19 22 (.next [16] [19])) else call 16 21 (size (.next [16] [19]))
     .loop ⟨13,12,17,15,1,[16],[4],false⟩ 16 (.bytes 32) turn (.done 16)}
 private def body : Grow → Grow
@@ -859,7 +859,7 @@ private def log_ : DAG.Out := .log []
 
 /-- 32 is returned, and a log has 170 and 31, the first put before the second. -/
 private def above : Case := regions (put 32 64 ++ put 31 128 ++ put 170 96 ++ logs 96 160 ++ from_ 64 96 ++ [0xf3])
-  (first (.built 14 1 (.put 6 19 (.done 20)) ⟨{xs := [15]},[13],13⟩ log_ (.done 16)))
+  (first (.built 14 1 none (.put 6 19 (.done 20)) ⟨{xs := [15]},[13],13⟩ log_ (.done 16)))
 /-- 32 is logged, and 32 and 31 are returned. -/
 private def taken (size stop : Nat) : Case := regions (put 32 64 ++ logs 64 96 ++ put 31 96 ++ from_ 64 stop ++ [0xf3])
   (first (.take {} 16 log_ (.put 6 14 (.done size))))
@@ -871,7 +871,7 @@ private def anew : Case := regions (put 32 64 ++ put 31 96 ++ put 170 64 ++ logs
   (first (.put 6 14 (.clear 4 (.put 15 13 (.take {} 16 log_ (.done 16))))))
 /-- A write below both regions while the upper one is open. -/
 private def beside : Case := regions (put 32 64 ++ [0x5f,0x60,0,0x52] ++ put 31 96 ++ logs 96 128 ++ from_ 64 96 ++ [0xf3])
-  (first (.built 13 0 (.put 6 14 (.done 18)) {off := 13} log_ (.done 16)))
+  (first (.built 13 0 none (.put 6 14 (.done 18)) {off := 13} log_ (.done 16)))
 /-- The whole reply, of which there is none yet. -/
 private def replies (ok : Bool) : Case := regions (put 32 64 ++ [0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]) (first (.relay ok))
 
@@ -882,20 +882,58 @@ found anew on (data 3)
 found beside on (data 3)
 found replies true on (data 3)
 -- The upper region starts where the lower one does, which has a word.
-bars {again 31 6 with steps := first (.built 4 0 (.put 6 13 (.done 16)) {off := 4} log_ (.done 16))}
+bars {again 31 6 with steps := first (.built 4 0 none (.put 6 13 (.done 16)) {off := 4} log_ (.done 16))}
   by beyond (bare (again 31 6).g) 4 13 0 under again 31 6 on (data 3)
 -- It starts at the end, and the word before it has no room of its own.
-bars {again 170 15 with steps := first (.built 13 0 (.done 16) ⟨{xs := [15]},[4],4⟩ log_ (.done 16))}
+bars {again 170 15 with steps := first (.built 13 0 none (.done 16) ⟨{xs := [15]},[4],4⟩ log_ (.done 16))}
   by beyond (bare (again 170 15).g) 4 13 0 under again 170 15 on (data 3)
 -- The lower region is written while the upper one is open.
 bars edit beside 27 64 by beneath 64 [.word 64 (.lit 0)] under beside on (data 3)
 -- More was put since the first hand-over, and the second has its size.
 refuses taken 16 96 by "less" on (data 3)
 -- What starts anew is the upper region and not the lower one.
-bars {anew with steps := first (.built 13 0 (.put 6 14 (.clear 4 (.put 15 13 (.done 16)))) {off := 4} log_ (.done 16))}
+bars {anew with steps := first (.built 13 0 none (.put 6 14 (.clear 4 (.put 15 13 (.done 16)))) {off := 4} log_ (.done 16))}
   by Stand.starts ⟨some (13,0),0⟩ anew.g 64 4 under anew on (data 3)
 -- A reply is returned, and the flow reverts with it.
 bars replies false by relays (replies true).code ⟨25,[],[]⟩ false under replies true on (data 3)
+
+/-! ### Two regions that grow in one loop
+
+Each turn puts storage word `i` at the end of both. The upper region starts
+`each` bytes for each turn after 64, where the lower one does. The upper is
+logged and the lower one returned. -/
+
+/-- `turns` is how often there is room for: word 0 as node 1, or 1 as node 16.
+    `below` and `ends` are what a turn does to the lower region. -/
+private def two (each : Nat) (turns : Nat × List Nat) (below : Grow → Grow) (ends : Nat) (puts moves : List Nat) : Case :=
+  let roof := turns.2 ++ P each ++ [0x02] ++ P 64 ++ [0x01]
+  let init := front ++ roof ++ P 64 ++ [0x5f]
+  let after := [0x50,0x90] ++ roof ++ [0x80,0x91,0x03,0x90,0xa0] ++ P 64 ++ [0x90,0x03] ++ P 64 ++ [0xf3]
+  { g := nodes 64 [.num each,.op .mul [13,turns.1],.op .add [4,14],.num 1,.wvar 17,.op .add [17,16],.wvar 19,.wvar 20,.op .lt [17,1],
+      .wvar 22,.op .add [19,5],.op .add [20,5],.op .sub [19,15],.op .sub [20,4],.op .add [24,5]]
+    code := init ++ [0x5b] ++ len ++ [0x81,0x10] ++ P (init.length+8+after.length) ++ [0x57] ++ after ++
+      [0x5b,0x80,0x54,0x80,0x84,0x52] ++ puts ++ P 1 ++ [0x01,0x90] ++ moves ++ [0x90,0x91] ++ P 32 ++ [0x01,0x91] ++ P init.length ++ [0x56]
+    base := 64
+    steps := .built 15 0 (some ⟨15,each,turns.1⟩)
+      (.loop ⟨17,12,21,18,1,[19,20],[15,4],false⟩ 19 (.bytes 32) (.read (.slot 17) 22 (.put 22 23 (below (.next [19,20] [23,ends])))) (.done 25))
+      {off := 15} (.log []) (.done 26) }
+private def one : List Nat := [0x82,0x52]
+private def on32 : List Nat := P 32 ++ [0x01]
+private def all : Nat × List Nat := (1,len)
+
+/-- One word in each region. -/
+private def couple : Case := two 32 all (.under 22 24) 24 one on32
+
+found couple on (data 0) [40,8,7,6]
+found couple on (data 3) [40,8,7,6]
+-- Each turn has room for half of the word that it puts.
+bars two 16 all (.under 22 24) 24 one on32 by Nat.ble 32 16 under couple on (data 3) [40,8,7,6]
+-- There is room for one turn, whatever their number is.
+bars two 32 (16,P 1) (.under 22 24) 24 one on32 by ((Room.turns 32 16).split 1).isSome under couple on (data 3) [40,8,7,6]
+-- A turn leaves the end of the lower region from before its word.
+bars two 32 all (.under 22 24) 20 one [] by comes couple.g 24 20 [19,20] [23,20] under couple on (data 3) [40,8,7,6]
+-- The lower region starts again while the upper one lies on it.
+example : Case.holds (two 32 all (fun p => .clear 4 (.under 22 24 p)) 24 one on32) (found% Case.search couple) = false := by decide +kernel
 
 /-! ### A length that is known before a loop
 

@@ -1,7 +1,7 @@
 /- Sources that write bytes in a way that no buffer has a rule for: each is
    refused where it is read, with the reason. The loop whose count nothing
    bounds is refused by the search (Test/Tx/Buffer). What compiles is in
-   tests/dynamic, tests/pieces and tests/stacked. -/
+   tests/dynamic, tests/pieces, tests/stacked and tests/pair. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Written
@@ -154,21 +154,110 @@ error: a reply from before a loop is read in it or after it, and the loop makes 
 -/
 #guard_msgs in tx_dispatch gones [gone]
 
-@[external "two(bytes32[])()"]
-def two (slots : CallArray Bytes32) : Tx Unit := do
+@[external "three(bytes32[])()"]
+def three (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  let mut last : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i, i]
+    last := last ++ [i]
+  logBytes [1] (wordsBytes out)
+  logBytes [1] (wordsBytes other)
+  logBytes [1] (wordsBytes last)
+/--
+error: a loop writes at most two lists
+-/
+#guard_msgs in tx_dispatch threes [three]
+
+-- The list that goes last starts again in a turn, with the other one above it.
+@[external "lowAnew(bytes32[])()"]
+def lowAnew (slots : CallArray Bytes32) : Tx Unit := do
   Core.req (decide (slots.len < 2^59)) []
   let mut out : List Nat := []
   let mut other : List Nat := []
   for i in [0:slots.len] do
     let s ← slots.item i
     out := out ++ [s.val, i]
-    other := other ++ [i, i]
+    other := [i]
   logBytes [1] (wordsBytes out)
   logBytes [1] (wordsBytes other)
 /--
-error: a loop writes one list
+error: of two lists that a loop writes the one that is handed over last lies under the other. A turn only adds words to it: it neither starts it again nor hands it over
 -/
-#guard_msgs in tx_dispatch twos [two]
+#guard_msgs in tx_dispatch lowAnews [lowAnew]
+
+-- A turn hands over the list that goes last.
+@[external "lowEarly(bytes32[])()"]
+def lowEarly (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i]
+    logBytes [2] (wordsBytes other)
+  logBytes [1] (wordsBytes out)
+  logBytes [1] (wordsBytes other)
+/--
+error: of two lists that a loop writes the one that is handed over last lies under the other. A turn only adds words to it: it neither starts it again nor hands it over
+-/
+#guard_msgs in tx_dispatch lowEarlies [lowEarly]
+
+-- One list goes before and after the other.
+@[external "again(bytes32[])()"]
+def again (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i]
+  logBytes [1] (wordsBytes out)
+  logBytes [1] (wordsBytes other)
+  logBytes [1] (wordsBytes out)
+/--
+error: of two lists that a loop writes the one that is handed over last lies under the other: hand the other over for the last time before it
+-/
+#guard_msgs in tx_dispatch agains [again]
+
+-- Nothing takes the second list after the loop.
+@[external "single(bytes32[])()"]
+def single (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i]
+    logBytes [2] (wordsBytes other)
+  logBytes [1] (wordsBytes out)
+/--
+error: each of two lists that a loop writes is handed over after the loop
+-/
+#guard_msgs in tx_dispatch singles [single]
+
+-- Both lists in the bytes of one log.
+@[external "joined(bytes32[])()"]
+def joined (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i]
+  logBytes [1] (wordsBytes out ++ wordsBytes other)
+/--
+error: the list that a loop wrote comes right after words, and once
+-/
+#guard_msgs in tx_dispatch joineds [joined]
 
 -- The list with something behind it, and then without.
 @[external "less(bytes32[])()"]

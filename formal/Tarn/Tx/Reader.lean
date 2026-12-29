@@ -307,7 +307,12 @@ private def notBytes {α : Type} (e : Expr) : MetaM α := do
   throwError "bytes are made of words, bytes of the calldata or of a reply and the list that a loop wrote, not {nameOf e}"
 
 /-- What the reader puts for a list that a loop writes. -/
-private def isList (e : Expr) : Bool := e.isConstOf ``DAG.growing || e.isConstOf ``DAG.heaped || e.isAppOfArity ``DAG.listed 1
+private def isList (e : Expr) : Bool := e.isConstOf ``DAG.growing || e.isConstOf ``DAG.heaped ||
+  e.isAppOfArity ``DAG.listed 1 || e.isAppOfArity ``DAG.second 1
+
+/-- What stands for each list of a loop with so many, all of them `list`. -/
+private def markers (count : Nat) (list : Expr) : List Expr :=
+  if count == 2 then [list,mkApp (mkConst ``DAG.second) list] else [list]
 
 private def hasList_ (e : Expr) : Bool := (e.find? isList).isSome
 
@@ -614,7 +619,7 @@ private def layBytes (p : Option Proving) (e : Expr) : MetaM (Option Expr × Lis
       let more := partList more
       let some held ← (← getLCtx).findDeclM? fun d => do
           let some (_,bs,ws) := d.type.eq? | return none
-          return if bs.isFVar && ws.isAppOfArity ``wordsBytes 1 && ws.appArg! == list then some d.toExpr else none
+          return if bs.getAppFn.isFVar && ws.isAppOfArity ``wordsBytes 1 && ws.appArg! == list then some d.toExpr else none
         | throwError "a list that is not the one of the loop"
       match sel with
       | none => mkAppM ``Link.lead_held #[p.cd,words,list,more,held,is]
@@ -642,7 +647,8 @@ private def bytesShape (e : Expr) : MetaM (List Nat × Array Expr) := do
   let kind (p : Part) := match p.kind,p.fixed with
     | ``Link.Bit.part,some n => 32 + n
     | ``Link.Bit.reply,_ => if p.args[0]!.isConstOf ``Bool.true then 4 else 5
-    | k,_ => [``Link.Bit.word,``Link.Bit.bytes,``Link.Bit.raw,``Link.Bit.held].idxOf k
+    | ``Link.Bit.held,_ => if p.args[0]!.isAppOf ``DAG.second then 6 else 3
+    | k,_ => [``Link.Bit.word,``Link.Bit.bytes,``Link.Bit.raw].idxOf k
   let args (p : Part) := if p.held then #[] else if p.reply || p.kind == ``Link.Bit.part then
     #[scalarArg p.args[1]!] else p.args.map scalarArg
   return ([if sel.isSome then 1 else 0,xs.length,ps.length] ++ ps.map kind,
@@ -811,15 +817,31 @@ private def landed {σ : Type} (_ : σ) : Link.Entry := fun _ _ => .halts
 private def hashed? (a : Expr) : Option Expr :=
   if a.isAppOfArity ``View.toTx 2 && a.appArg!.consumeMData.isAppOfArity ``hashBytes 1 then some a.appArg!.consumeMData.appArg! else none
 
-/-- The words of a loop's state whose last part is a list, and that part. -/
-private def listed? (type : Expr) : MetaM (Option Expr) := do
+/-- The words of a loop's state whose last part is a list or two, and how
+    many. -/
+private def listed? (type : Expr) : MetaM (Option (Expr × Nat)) := do
   let type ← whnfR type
   unless type.isAppOfArity ``Prod 2 do return none
   let list ← whnfR type.appArg!
-  return if list.isAppOf ``List then some (type.getArg! 0) else none
+  if list.isAppOf ``List then return some (type.getArg! 0,1)
+  unless list.isAppOfArity ``Prod 2 do return none
+  return if (← whnfR (list.getArg! 0)).isAppOf ``List && (← whnfR list.appArg!).isAppOf ``List then some (type.getArg! 0,2) else none
 
 private def partOf (a : Expr) (i : Nat) : Expr :=
   if a.isAppOfArity ``Prod.mk 4 then (a.getArg! (2+i)).consumeMData else .proj ``Prod i a
+
+/-- The lists behind the words of `a`, a state as `listed?` says. -/
+private def listsOf (a : Expr) (count : Nat) : List Expr :=
+  let l := partOf a 1
+  if count == 2 then [partOf l 0,partOf l 1] else [l]
+
+/-- The type of so many lists, and what has these. -/
+private def listType (count : Nat) : Expr :=
+  let list := toTypeExpr (List Nat)
+  if count == 2 then mkApp2 (mkConst ``Prod [0,0]) list list else list
+private def bothLists : List Expr → Expr
+  | [a,b] => mkApp4 (mkConst ``Prod.mk [0,0]) (toTypeExpr (List Nat)) (toTypeExpr (List Nat)) a b
+  | as => as.headD default
 
 private theorem adds_none (ws : List Nat) : ws = ws ++ [] := (List.append_nil ws).symm
 private theorem adds_more {a ws xs : List Nat} (b : List Nat) (h : a = ws ++ xs) : a ++ b = ws ++ (xs ++ b) := by
@@ -1077,18 +1099,17 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let xs ← items (← head #[] (natList xs.toList))
     return mkApp2 (mkConst ``DAG.Arms.reverts) (toExpr shape) (← block xs.toArray)
   if t.isAppOf ``Link.leave then
-    if let some type ← listed? (t.getArg! 0) then
+    if let some (type,count) ← listed? (t.getArg! 0) then
       let a := t.appArg!
-      let (ws,more) ← added (mkConst ``DAG.growing) (partOf a 1)
-      let list := (more.isNone,ws.length)
+      let lists ← (listsOf a count).zipWithM (fun list is => added is list) (markers count (mkConst ``DAG.growing))
+      let ws := (lists.map (·.1)).flatten
       let xs ← items (← head #[] (natList ((← stateWords type (partOf a 0)).toList ++ ws.map scalarArg)))
-      let ap ← block xs.toArray
-      return if (t.getArg! 1).isAppOf ``outside then mkApp2 (mkConst ``DAG.Arms.quit) (toExpr list) ap
-        else mkApp2 (mkConst ``DAG.Arms.next) (toExpr (some list)) ap
+      let arms := if (t.getArg! 1).isAppOf ``outside then ``DAG.Arms.quit else ``DAG.Arms.next
+      return mkApp2 (mkConst arms) (toExpr (lists.map fun (ws,more) => (more.isNone,ws.length))) (← block xs.toArray)
   if t.isAppOf ``Link.leave then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
-    if (t.getArg! 1).isAppOf ``outside then return mkApp2 (mkConst ``DAG.Arms.quit) (toExpr (false,0)) (← block xs.toArray)
-    return mkApp2 (mkConst ``DAG.Arms.next) (toExpr (none : Option (Bool × Nat))) (← block xs.toArray)
+    if (t.getArg! 1).isAppOf ``outside then return mkApp2 (mkConst ``DAG.Arms.quit) (toExpr [(false,0)]) (← block xs.toArray)
+    return mkApp2 (mkConst ``DAG.Arms.next) (toExpr ([] : List (Bool × Nat))) (← block xs.toArray)
   if t.isAppOfArity ``landed 2 then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
     return mkApp (mkConst ``DAG.Arms.pass) (← block xs.toArray)
@@ -1123,10 +1144,12 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     if calls && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     let words ← listed? type
-    let type := words.getD type
-    if words.isSome && !(partOf init 1).isAppOf ``List.nil then throwError "a list that a loop writes is empty before it"
+    let count := (words.map (·.2)).getD 0
+    let type := (words.map (·.1)).getD type
+    if words.isSome && !(listsOf init count).all (·.isAppOf ``List.nil) then throwError "a list that a loop writes is empty before it"
     let inits ← stateWords type (if words.isSome then partOf init 0 else init)
-    let whole (a list : Expr) := if words.isSome then mkApp4 (mkConst ``Prod.mk [0,0]) type (toTypeExpr (List Nat)) a list else a
+    let whole (a list : Expr) := if words.isSome then
+      mkApp4 (mkConst ``Prod.mk [0,0]) type (listType count) a (bothLists (markers count list)) else a
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (inits.push (scalarArg n)).toList))
     let pre ← block xs.toArray
     let slot := (← get).depth
@@ -1142,9 +1165,11 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let arms := if words.isSome then ``DAG.Arms.grow else ``DAG.Arms.loop
     -- How many words the list has then, where that is known.
     let list ← if words.isNone then pure default else do
-      if (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) body).carries then pure (mkConst ``DAG.heaped)
+      if count == 2 || (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) body).carries then pure (mkConst ``DAG.heaped)
       else pure (mkApp (mkConst ``DAG.listed) (scalarArg (if breaks then vars.head! else n)))
-    return mkApp4 (mkConst arms) pre (mkRawNatLit slot) body (← readArms fault (onState rest #[whole a list]))
+    let after ← readArms fault (onState rest #[whole a list])
+    let own := if words.isSome then #[pre,mkRawNatLit slot,mkRawNatLit count] else #[pre,mkRawNatLit slot]
+    return mkAppN (mkConst arms) (own ++ #[body,after])
   if t.isAppOf ``Tx.relay || t.isAppOf ``Tx.bubble then
     return mkApp2 (mkConst ``DAG.Arms.relay) (toExpr (t.isAppOf ``Tx.relay)) (← block #[])
   if t.isAppOf ``Link.abort then
@@ -1189,6 +1214,7 @@ deriving instance ToExpr for DAG.Lead
 deriving instance ToExpr for DAG.Out
 deriving instance ToExpr for DAG.Front
 deriving instance ToExpr for DAG.Pace
+deriving instance ToExpr for DAG.Wide
 deriving instance ToExpr for DAG.Grow
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
@@ -1204,8 +1230,8 @@ elab "ordered_entry% " f:ident : term => do
     test and no loop, and for each copy of a reply `ex` its length, the steps
     after it and the words there. -/
 private def afterSteps (v cd ex e p : Expr) : MetaM (Option (Expr × Array (Expr × Expr × Expr))) := do
-  let fill (e bs : Expr) : MetaM Expr := mkAppM ``DAG.refill #[e,.lam `x (mkConst ``Nat) bs .default]
-  let mut e ← fill e (natList [])
+  let fill (e bs : Expr) : MetaM Expr := mkAppM ``DAG.lay #[e,bs]
+  let mut e ← mkAppM ``DAG.fill #[e,natList []]
   let mut p := p
   let mut copies := #[]
   repeat
@@ -1291,16 +1317,24 @@ private def closes (l : DAG.Lead) (o : DAG.Out) (p : DAG.Flow) (e0 : Kernel.Env)
 private theorem past_get (q j p) :
     (DAG.Grow.read q j p).eval v cd ex k e s = p.eval v cd ex k (DAG.bindWord e j (q.get cd s ex (v e))) s := rfl
 private theorem past_put (x z p) :
-    (DAG.Grow.put x z p).eval v cd ex k e s = p.eval v cd ex k (DAG.fill e (DAG.contents e ++ bytesOf 32 (v e x))) s := rfl
+    (DAG.Grow.put x z p).eval v cd ex k e s = p.eval v cd ex k (DAG.lay e (DAG.contents e ++ bytesOf 32 (v e x))) s := rfl
 private theorem past_bytes (a n y z p) : (DAG.Grow.bytes a n y z p).eval v cd ex k e s =
-    p.eval v cd ex k (DAG.fill e (DAG.contents e ++ (bytesAt cd.data (v e a) (v e n) ++ Tx.padding (v e n)))) s := rfl
+    p.eval v cd ex k (DAG.lay e (DAG.contents e ++ (bytesAt cd.data (v e a) (v e n) ++ Tx.padding (v e n)))) s := rfl
 private theorem past_raw (a n z p) : (DAG.Grow.raw a n z p).eval v cd ex k e s =
-    p.eval v cd ex k (DAG.fill e (DAG.contents e ++ bytesAt cd.data (v e a) (v e n))) s := rfl
+    p.eval v cd ex k (DAG.lay e (DAG.contents e ++ bytesAt cd.data (v e a) (v e n))) s := rfl
 private theorem past_part (n x y z p) : (DAG.Grow.part n x y z p).eval v cd ex k e s =
-    p.eval v cd ex k (DAG.fill e (DAG.contents e ++ bytesOf n (v e x))) s := rfl
+    p.eval v cd ex k (DAG.lay e (DAG.contents e ++ bytesOf n (v e x))) s := rfl
+/-- The same for the upper of two lists. `p` goes on with the one under it. -/
+private def closesUpper (l : DAG.Lead) (o : DAG.Out) (p : DAG.Grow) : DAG.Tail :=
+  DAG.Out.eval v cd ex (fun e => l.bytes (v e) ++ DAG.contents e) o fun d e =>
+    DAG.Grow.eval v cd {ex with ret := d} p k (DAG.refill e (DAG.unders e))
+
 private theorem past_closed (n l j p) (e0 : Kernel.Env) :
     (DAG.Grow.done n).eval v cd ex (closes v cd ex k l (.hash j) p e0) e s =
       p.eval v cd ex k (DAG.refill (DAG.bindWord e j (cd.chain.hash (l.bytes (v e) ++ DAG.contents e) % W)) e0.arr) s := rfl
+private theorem past_upper (n l j p) :
+    (DAG.Grow.done n).eval v cd ex (closesUpper v cd ex k l (.hash j) p) e s =
+      p.eval v cd ex k (DAG.refill (DAG.bindWord e j (cd.chain.hash (l.bytes (v e) ++ DAG.contents e) % W)) (DAG.unders e)) s := rfl
 end
 
 /-- What runs `p`, a flow or the steps of an open buffer. -/
@@ -1325,7 +1359,7 @@ private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM 
     let some r ← stepRun to ends loops | return none
     let h := mkAppN (mkConst law) (#[v,cd,ex,k,e,s] ++ own)
     return some {r with same := some ((r.same.map (eqTrans t to r.run h)).getD h)}
-  let fill (more : Expr) := do mkAppM ``DAG.fill #[e,appended (mkApp (mkConst ``DAG.contents) e) more]
+  let fill (more : Expr) := do mkAppM ``DAG.lay #[e,appended (mkApp (mkConst ``DAG.contents) e) more]
   let data (off len : Expr) := mkApp3 (mkConst ``bytesAt) (mkApp (mkConst ``Call.data) (mkApp (mkConst ``TxCall.toCall) cd)) (word off) (word len)
   let hashed (e bs j : Expr) : MetaM Expr := do
     let hash := mkApp2 (mkConst ``Chain.hash) (mkApp (mkConst ``Call.chain) (mkApp (mkConst ``TxCall.toCall) cd)) bs
@@ -1344,12 +1378,18 @@ private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM 
   | ``DAG.Grow.fork => return some {step := ``DAG.Flow.choose, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.look => return some {step := ``DAG.Flow.look, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.done =>
-    let #[_,_,_,k,l,o,q,e0] := k.getAppArgs | return none
+    let upper := k.isAppOfArity ``closesUpper 7
+    unless upper || k.isAppOfArity ``closes 8 do return none
+    let own := k.getAppArgs
+    let (k,l,o,q) := (own[3]!,own[4]!,own[5]!,own[6]!)
+    -- An environment with the regions that are left then.
+    let e0 ← if upper then mkAppM ``DAG.refill #[e,mkApp (mkConst ``DAG.unders) e] else pure own[7]!
     let bs := builtBytes v e l
     if o.isAppOf ``DAG.Out.hash then
       let to := go q k (← back (← hashed e bs o.appArg!) e0) s
       let some r ← stepRun to ends loops | return none
-      let h := mkAppN (mkConst ``past_closed) #[v,cd,ex,k,e,s,xs[0]!,l,o.appArg!,q,e0]
+      let h := mkAppN (mkConst (if upper then ``past_upper else ``past_closed))
+        (#[v,cd,ex,k,e,s,xs[0]!,l,o.appArg!,q] ++ if upper then #[] else #[e0])
       return some {r with same := some ((r.same.map (eqTrans t to r.run h)).getD h)}
     -- As the step of a whole buffer, where nothing is left to write.
     let none_ := mkRawNatLit 0
@@ -1364,7 +1404,8 @@ private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM 
     past ``past_arg (go xs[2]! k (bind xs[1]! a) s) xs
   | ``DAG.Flow.built =>
     let some (e2,copies) ← afterSteps v cd ex e xs[2]! | do
-      unless loops && xs[2]!.isAppOf ``DAG.Grow.loop do return none
+      let grows (p : Expr) := p.isAppOf ``DAG.Grow.loop
+      unless loops && (grows xs[2]! || xs[2]!.isAppOfArity ``DAG.Grow.built 7 && grows (xs[2]!.getArg! 3)) do return none
       return some {step := ``DAG.Grow.loop, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
     let bs := builtBytes v e2 xs[3]!
     let grown ← withLocalDeclD `k (mkConst ``DAG.Tail) fun k => do
@@ -1424,7 +1465,7 @@ private def afterCall (t d a s : Expr) : MetaM (Option Expr) := do
       pure (← mkAppM ``DAG.refill #[mkApp3 (mkConst ``DAG.bindWord) e xs[4]!.appArg! a,← mkAppM ``Kernel.Env.arr #[xs[7]!]],xs[5]!)
     else return none
   let ex := mkApp3 (mkConst ``Extra.mk) d (mkApp (mkConst ``Extra.image) ex) (mkApp (mkConst ``Extra.args) ex)
-  return some (mkAppN (mkConst ``DAG.Flow.eval) #[v,cd,ex,p,k,e,s])
+  return some (mkAppN (evalOf p) #[v,cd,ex,p,k,e,s])
 
 /-- `h : type` as the theorem `name` over what they have free. The kernel
     checks it here, within `tarn.kernelSeconds`, and lets go of what it
@@ -1561,15 +1602,24 @@ private structure Listed where
   ws : Expr
   /-- What follows goes on with it, or is a way out beside one that does. -/
   apart : Bool
-  /-- The words of a turn that begin with where the list ends, and the literal
-      where it starts. -/
-  ends : Option (Expr × Nat) := none
+  /-- The words of a turn that begin with where the list ends, and where it
+      starts. -/
+  ends : Option (Expr × Expr) := none
 
-/-- The loops of the graph that write a list and are not linked yet, in order:
-    where each list starts, and whether the loop carries where it ends. -/
+/-- A loop of the graph that writes a list: where that starts, and whether the
+    loop carries where it ends. Of two lists the upper one starts after so many
+    bytes for each turn and so many words, and `swap` is as in `Link.two`. -/
+private structure Writes where
+  base : Nat
+  carries : Bool
+  upper : Option (Nat × Nat) := none
+  swap : Bool := false
+
+/-- The loops that are not linked yet, in order, and the lists that lie open,
+    the upper one first. -/
 private structure Lists where
-  loops : IO.Ref (List (Nat × Bool))
-  now : Option Listed := none
+  loops : IO.Ref (List Writes)
+  now : List Listed := []
 
 /-- Whether `e` has the list, and not only how many words it has. -/
 private def Listed.used (l : Listed) (e : Expr) : Bool :=
@@ -1580,40 +1630,66 @@ private def Listed.used (l : Listed) (e : Expr) : Bool :=
 private def Lists.before (l : Lists) (e : Expr) : Lists := {l with now := l.now.filter fun x => x.apart || x.used e}
 
 /-- The lists in the two arms of an `if`, as the exporter has them: one arm
-    hands the list over for the last time. -/
-private def Lists.arms (l : Lists) (yes : Expr) : Lists × Lists :=
+    hands the lists over for the last time. -/
+private def Lists.arms (l : Lists) (yes no : Expr) : Lists × Lists :=
   let on (b : Bool) := {l with now := l.now.map fun x => {x with apart := x.apart || b}}
-  let first := l.now.any (·.used yes)
+  let used (e : Expr) := (l.now.filter (·.used e)).length
+  let first := used yes != 0 && used no ≤ used yes
   (on !first,on first)
 
-private partial def Flow.lists : DAG.Flow → List (Nat × Bool)
-  | .built b _ s _ _ p => (match s with | .loop _ _ pace _ _ => [(b,pace matches .bytes _)] | _ => []) ++ lists p
+private partial def Flow.lists : DAG.Flow → List Writes
+  | .built base _ s _ _ p => (match s with
+      | .loop _ _ pace _ _ => [{base,carries := pace matches .bytes _}]
+      | .built _ room (some w) (.loop ..) .. => [{base,carries := true,upper := some (w.each,room)}]
+      | _ => []) ++ lists p
   | .choose _ a b | .loop _ a b => lists a ++ lists b
   | .branch _ a b p => lists a ++ lists b ++ lists p
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => lists p
   | _ => []
 
+/-- `swaps` is from the arms that the graph was made of. -/
+private def swapped : List Writes → List Bool → List Writes
+  | w::ws,swaps => if w.upper.isSome then {w with swap := swaps.headD false} :: swapped ws swaps.tail else w :: swapped ws swaps
+  | [],_ => []
+
 /-- The end of a turn whose loop carries where the list ends. -/
-private def heapedTurn (l : Listed) (next a s : Expr) : MetaM Expr := do
-  let some (ys,base) := l.ends | throwError "a turn has no list to add to"
+private def heapedTurn (l : Listed) (low : Option Listed) (next a s : Expr) : MetaM Expr := do
+  let some (ys,start) := l.ends | throwError "a turn has no list to add to"
+  let rule := if low.isSome then ``Link.Both else ``Link.Leads
   let some (h,given) ← (← getLCtx).findDeclM? fun d => do
       let t ← instantiateMVars d.type
-      return if t.isAppOfArity ``Link.Leads 6 && t.getArg! 4 == next then some (d.toExpr,t.getAppArgs) else none
+      return if t.isAppOf rule && t.appFn!.appArg! == next then some (d.toExpr,t.getAppArgs) else none
     | throwError "expected what a turn leads to"
-  let list := partOf a 1
-  let (xs,is) ← added l.ws list
-  let word (n : Nat) (x : Expr) := (List.range n).foldl (fun x _ => mkApp2 (mkConst ``wadd) x (mkRawNatLit 32)) x
-  let first := mkApp3 (mkConst ``List.headD [0]) (mkConst ``Nat) ys (mkRawNatLit 0)
-  let z ← if is.isSome then pure (word xs.length (← mkAppM ``HMod.hMod #[first,mkConst ``W])) else pure (mkRawNatLit (base + 32*xs.length))
-  return mkAppN (mkConst (if is.isSome then ``Link.Leads.on else ``Link.Leads.anew))
-    (given ++ #[h,partOf a 0,z,natList xs,s,list,is.getD (← mkEqRefl list)])
+  let nat := mkConst ``Nat
+  let later (x : Expr) (n : Nat) := (List.range n).foldl (fun x _ => mkApp2 (mkConst ``wadd) x (mkRawNatLit 32)) x
+  let first (ys : Expr) := mkAppM ``HMod.hMod #[mkApp3 (mkConst ``List.headD [0]) nat ys (mkRawNatLit 0),mkConst ``W]
+  -- The words of a list that its bytes get, why, and where they end.
+  let grown (l : Listed) (ys list : Expr) : MetaM (List Expr × Expr × Expr × Bool) := do
+    let (xs,is) ← added l.ws list
+    let z := match start with
+      | .lit (.natVal n) => mkRawNatLit (n + 32*xs.length)
+      | _ => later start xs.length
+    return (xs,is.getD (← mkEqRefl list),← if is.isSome then (later · xs.length) <$> first ys else pure z,is.isSome)
+  match low with
+  | none =>
+    let list := partOf a 1
+    let (xs,is,z,on) ← grown l ys list
+    return mkAppN (mkConst (if on then ``Link.Leads.on else ``Link.Leads.anew)) (given ++ #[h,partOf a 0,z,natList xs,s,list,is])
+  | some low =>
+    let lists := listsOf a 2
+    let lists := if given[2]!.isConstOf ``Bool.true then lists.reverse else lists
+    let (top,under) := (lists[0]!,lists[1]!)
+    let (xs,is,z,on) ← grown l ys top
+    let (zs,is',y,true) ← grown low (mkApp2 (mkConst ``List.tail [0]) nat ys) under | throwError "a turn starts the lower of two lists again"
+    return mkAppN (mkConst (if on then ``Link.Both.on else ``Link.Both.anew))
+      (given ++ #[h,partOf a 0,z,y,natList xs,natList zs,s,top,under,is,is'])
 
 /-- The end of a turn that adds a word to a list, where the graph adds its
     bytes. -/
-private def grownTurn (l : Option Listed) (e s : Expr) : MetaM Expr := do
+private def grownTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
   let #[_,next,a] := e.getAppArgs | throwError "expected the end of a turn"
-  if let some l := l then if l.ends.isSome then return ← heapedTurn l next a s
+  if let l::low := now then if l.ends.isSome then return ← heapedTurn l low.head? next a s
   let some (h,adds) ← (← getLCtx).findDeclM? fun d => do
       forallTelescopeReducing d.type fun xs to => do
         let some (_,l,_) := to.eq? | return none
@@ -1636,12 +1712,13 @@ private partial def unpaired (e : Expr) : Expr :=
 
 /-- What a linked end says without the list `ws` of the source. The bound of a
     word may still name it, as a proof does not say what it is about. -/
-private def without (ws : Expr) (h : Expr) (what : String) : MetaM Expr := do
-  let to := unpaired (← inferType h).appArg!.headBeta
+private def lacks (ws to : Expr) (what : String) : MetaM Expr := do
   unless to.containsFVar ws.fvarId! do return to
   let bare := to.replaceFVar ws (natList [])
   unless ← isDefEq to bare do throwError what
   return bare
+private def without (ws h : Expr) (what : String) : MetaM Expr := do
+  lacks ws (unpaired (← inferType h).appArg!.headBeta) what
 
 /-! ### A write or a log
 
@@ -1675,6 +1752,12 @@ private theorem emitted_bytes (e2 : Kernel.Env) (x y b l ts p)
   cases same
   exact (rule _ (h _)).trans (grown fun e2 s => if cd.static then .halts else DAG.Flow.eval v cd ex p k (DAG.refill e2 e.arr)
     (s.emit ⟨ts.map (v e2),l.bytes (v e2) ++ DAG.contents e2⟩)).symm
+
+private theorem emitted_upper (n l ts p) (same : s' = s.emit ⟨ts.map (v e),l.bytes (v e) ++ DAG.contents e⟩)
+    (h : ∀ s, next cd s = DAG.Grow.eval v cd ex p k (DAG.refill e (DAG.unders e)) s) :
+    left = (DAG.Grow.done n).eval v cd ex (closesUpper v cd ex k l (.log ts) p) e s := by
+  cases same
+  exact rule _ (h _)
 
 private theorem emitted_closed (n l ts p) (e0 : Kernel.Env) (same : s' = s.emit ⟨ts.map (v e),l.bytes (v e) ++ DAG.contents e⟩)
     (h : ∀ s, next cd s = DAG.Flow.eval v cd ex p k (DAG.refill e e0.arr) s) :
@@ -1716,95 +1799,134 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   -- what comes after the loop only where paths meet: in the arm of a join, or
   -- if a join comes later.
   let track := run
+  let opening (rest : Expr) : MetaM (Option (Track × Step)) := do
+    let some t := track | return none
+    unless t.whole && (!t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome) do return none
+    return (← stepRun t.run (loops := true)).bind fun r => if r.step == ``DAG.Grow.loop then some (t,r) else none
+  let after (opened : Option (Track × Step)) (i? : Option Expr) (ys bs us s : Expr) : MetaM (Option Track) := do
+    let some (t,{all, ..}) := opened | return none
+    let #[v,cd,ex,k,e,_,_,_,steps,l,o,p] := all | return none
+    let e1 ← mkAppM ``DAG.fill #[e,natList []]
+    let last := mkAppN (mkConst ``closes) #[v,cd,ex,k,l,o,p,e]
+    -- Of two lists the upper one lies on the region of the other.
+    let (steps,e1,last) ← if !steps.isAppOfArity ``DAG.Grow.built 7 then pure (steps,e1,last) else do
+      let xs := steps.getAppArgs
+      let e1 ← mkAppM ``DAG.refill #[e1,mkApp2 (mkConst ``DAG.topped) (natList []) (← mkAppM ``Kernel.Env.arr #[e1])]
+      pure (xs[3]!,e1,mkAppN (mkConst ``closesUpper) #[v,cd,ex,last,mkApp (mkConst ``DAG.Front.lead) xs[4]!,xs[5]!,xs[6]!])
+    let #[h,_,_,_,steps] := steps.getAppArgs | return none
+    let count := i?.getD (mkApp2 v e1 (mkApp (mkConst ``DAG.Head.count) h)).headBeta
+    let e2 ← mkAppM ``DAG.refill #[mkApp4 (mkConst ``DAG.Head.env) h e1 count ys,mkApp2 (mkConst ``DAG.topped) bs us]
+    return some {t with run := mkAppN (evalOf steps) #[v,cd,ex,steps,last,e2,s]}
   let grownLoop (type n init turn rest : Expr) (breaks : Bool) : MetaM Expr := do
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let list := toTypeExpr (List Nat)
     let own := mkConst ``Own
     let run := mkConst ``Run
     let state ← mkAppM ``Prod #[type,list]
-    let leads ← mkArrow list (← mkArrow list (← mkArrow own run))
+    let leads := mkConst ``Link.Grows
+    let lower ← mkArrow (mkConst ``Nat) list
     let turned ← mkArrow state (← mkArrow own run)
     let whole (ys ws : Expr) := mkApp4 (mkConst ``Prod.mk [0,0]) type list (mkApp3 (mkConst ``Carried.make) type inst ys) ws
     -- What the end of a turn is given: with a `break` also where that goes.
     let ways {α : Type} (name : Name) (type : Expr) (go : Array Expr → MetaM α) : MetaM α :=
       withLocalDeclD name type fun x => if breaks then withLocalDeclD `out type fun y => go #[x,y] else go #[x]
     let (B,hb) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `ys list fun ys =>
-      withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs =>
+      withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => withLocalDeclD `us lower fun us =>
       ways `next turned fun nexts => ways `k leads fun ks => do
         let same ← withLocalDeclD `a type fun a => withLocalDeclD `x (mkConst ``Nat) fun x => withLocalDeclD `s own fun s => do
           let one := mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) x (natList [])
           let left := mkApp2 nexts[0]! (mkApp4 (mkConst ``Prod.mk [0,0]) type list a (appended ws one)) s
-          let right := mkApp3 ks[0]! (mkApp3 (mkConst ``Carried.words) type inst a) (appended bs (mkApp2 (mkConst ``Tarn.bytesOf) (mkNatLit 32) x)) s
+          let right := mkApp4 ks[0]! (mkApp3 (mkConst ``Carried.words) type inst a) (appended bs (mkApp2 (mkConst ``Tarn.bytesOf) (mkNatLit 32) x)) us s
           mkForallFVars #[a,x,s] (← mkEq left right)
         let left (go : Array Expr → MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
           let (some out,some o) := (nexts[1]?,ks[1]?) | go #[]
           let same ← withLocalDeclD `a type fun a => withLocalDeclD `s own fun s => do
             mkForallFVars #[a,s] (← mkEq (mkApp2 out (mkApp4 (mkConst ``Prod.mk [0,0]) type list a ws) s)
-              (mkApp3 o (mkApp3 (mkConst ``Carried.words) type inst a) bs s))
+              (mkApp4 o (mkApp3 (mkConst ``Carried.words) type inst a) bs us s))
           withLocalDeclD `ho same fun ho => go #[ho]
         withLocalDeclD `hk same fun hk => left fun ho => withLocalDeclD `s own fun s => do
-          let h ← linkAction cd hash eq {lists with now := some ⟨ws,true,none⟩} s (turn.beta (#[i,whole ys ws] ++ nexts))
+          let h ← linkAction cd hash eq {lists with now := [⟨ws,true,none⟩]} s (turn.beta (#[i,whole ys ws] ++ nexts))
           let to ← without ws h "a turn uses its list other than to add a word"
           if nexts.any (to.containsFVar ·.fvarId!) then throwError "a turn uses its list other than to add a word"
-          return (← mkLambdaFVars (#[i,ys,bs] ++ ks ++ #[s]) to,← mkLambdaFVars (#[i,ys,ws,bs] ++ nexts ++ ks ++ #[hk] ++ ho ++ #[s]) h)
-    let meets := track.any fun t => t.whole && (!t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome)
-    let opened ← if !meets then pure none else match track with
-      | some t => pure ((← stepRun t.run (loops := true)).bind fun r => if r.step == ``DAG.Grow.loop then some (t,r) else none)
-      | none => pure none
-    let after (i? : Option Expr) (ys bs s : Expr) : MetaM (Option Track) := do
-      let some (t,{all, ..}) := opened | return none
-      let #[v,cd,ex,k,e,_,_,_,steps,l,o,p] := all | return none
-      let #[h,_,_,_,steps] := steps.getAppArgs | return none
-      let e1 ← mkAppM ``DAG.fill #[e,natList []]
-      let count := i?.getD (mkApp2 v e1 (mkApp (mkConst ``DAG.Head.count) h)).headBeta
-      let e2 ← mkAppM ``DAG.fill #[mkApp4 (mkConst ``DAG.Head.env) h e1 count ys,bs]
-      return some {t with run := mkAppN (evalOf steps) #[v,cd,ex,steps,mkAppN (mkConst ``closes) #[v,cd,ex,k,l,o,p,e],e2,s]}
+          return (← mkLambdaFVars (#[i,ys,bs,us] ++ ks ++ #[s]) to,← mkLambdaFVars (#[i,ys,ws,bs,us] ++ nexts ++ ks ++ #[hk] ++ ho ++ #[s]) h)
+    let opened ← opening rest
     -- After a `break` there are as many words as turns before it.
     let counted (go : Array Expr → MetaM (Expr × Expr)) : MetaM (Expr × Expr) :=
       if breaks then withLocalDeclD `i (mkConst ``Nat) fun i => go #[i] else go #[]
-    let (R,hr) ← counted fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => do
+    let (R,hr) ← counted fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => withLocalDeclD `us lower fun us => do
       withLocalDeclD `is (← mkEq bs (mkApp (mkConst ``wordsBytes) ws)) fun is => do
       withLocalDeclD `len (← mkEq (mkApp2 (mkConst ``List.length [0]) (mkConst ``Nat) ws) (i[0]?.getD n)) fun len =>
       withLocalDeclD `s own fun s => do
-        let h ← linkAction cd hash eq {lists with now := some ⟨ws,false,none⟩} s (rest.beta #[whole ys ws]) (← after i[0]? ys bs s)
+        let h ← linkAction cd hash eq {lists with now := [⟨ws,false,none⟩]} s (rest.beta #[whole ys ws]) (← after opened i[0]? ys bs us s)
         let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
-        return (← mkLambdaFVars (i ++ #[ys,bs,s]) to,← mkLambdaFVars (i ++ #[ys,ws,bs,is,len,s]) h)
+        return (← mkLambdaFVars (i ++ #[ys,bs,us,s]) to,← mkLambdaFVars (i ++ #[ys,ws,bs,us,is,len,s]) h)
     let h := mkAppN (mkConst (if breaks then ``Link.broken else ``Link.grown)) #[type,inst,cd,s,n,partOf init 0,turn,rest,B,R,hb,hr]
     let some (t,{run := on, same := some same, ..}) := opened | return h
     return eqTrans (mkApp2 src cd s) on t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,on,same])
-  -- The same where the loop carries the end of the list, a word before its own.
-  let heapedLoop (type n init turn rest : Expr) (breaks : Bool) (base : Nat) : MetaM Expr := do
+  -- The same where the loop carries the end of the list, a word before its own,
+  -- or those of two lists.
+  let heapedLoop (type n init turn rest : Expr) (breaks : Bool) (w : Writes) : MetaM Expr := do
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let nat := mkConst ``Nat
     let list := toTypeExpr (List Nat)
+    let lower ← mkArrow nat list
     let own := mkConst ``Own
-    let state ← mkAppM ``Prod #[type,list]
-    let goes ← mkArrow list (← mkArrow list (← mkArrow own (mkConst ``Run)))
+    let count := if w.upper.isSome then 2 else 1
+    let state ← mkAppM ``Prod #[type,listType count]
+    let goes := mkConst ``Link.Grows
     let turned ← mkArrow state (← mkArrow own (mkConst ``Run))
-    let whole (ys ws : Expr) := mkApp4 (mkConst ``Prod.mk [0,0]) type list
-      (mkApp3 (mkConst ``Carried.make) type inst (mkApp2 (mkConst ``List.tail [0]) nat ys)) ws
-    let leads (ws bs next k : Expr) := mkAppN (mkConst ``Link.Leads) #[type,inst,ws,bs,next,k]
+    let after_ (ys : Expr) := mkApp2 (mkConst ``List.tail [0]) nat ys
+    let whole (ys : Expr) (ws : List Expr) := mkApp4 (mkConst ``Prod.mk [0,0]) type (listType count)
+      (mkApp3 (mkConst ``Carried.make) type inst (count.repeat after_ ys)) (bothLists (if w.swap then ws.reverse else ws))
+    let swap := toExpr w.swap
     let turn ← if breaks then pure turn else
       withLocalDeclD `i nat fun i => withLocalDeclD `a state fun a => withLocalDeclD `next turned fun next =>
         withLocalDeclD `out turned fun out => mkLambdaFVars #[i,a,next,out] (turn.beta #[i,a,next])
-    withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => do
-    let same ← mkEq bs (mkApp (mkConst ``wordsBytes) ws)
-    let ends := some (ys,base)
-    let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
-        withLocalDeclD `o goes fun o => withLocalDeclD `is same fun is => withLocalDeclD `hn (leads ws bs next k) fun hn =>
-        withLocalDeclD `ho (leads ws bs out o) fun ho => withLocalDeclD `s own fun s => do
-        let h ← linkAction cd hash eq {lists with now := some ⟨ws,true,ends⟩} s (turn.beta #[i,whole ys ws,next,out])
-        let what := "a turn uses its list other than to add words, start it again and hand it over as bytes"
-        let to ← without ws h what
-        if [next,out].any (to.containsFVar ·.fvarId!) then throwError what
-        return (← mkLambdaFVars #[i,ys,bs,k,o,s] to,← mkLambdaFVars #[i,ys,ws,bs,next,out,k,o,is,hn,ho,s] h)
-    let (R,hr) ← withLocalDeclD `is same fun is => withLocalDeclD `s own fun s => do
-      let src := rest.beta #[whole ys ws]
-      let l : Listed := ⟨ws,false,none⟩
-      let h ← linkAction cd hash eq {lists with now := some {l with apart := !l.used src}} s src
-      let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
-      return (← mkLambdaFVars #[i,ys,bs,s] to,← mkLambdaFVars #[i,ys,ws,bs,is,s] h)
-    return mkAppN (mkConst ``Link.heaped) #[type,inst,cd,s,n,partOf init 0,mkRawNatLit base,turn,rest,B,R,hb,hr]
+    -- Where the upper list starts, as the graph adds it up.
+    let base := mkRawNatLit w.base
+    let start := match w.upper with
+      | none => base
+      | some (each,room) =>
+        let roof := mkApp2 (mkConst ``wadd) base (mkApp2 (mkConst ``wmul) (mkRawNatLit each) n)
+        if room == 0 then roof else mkApp2 (mkConst ``wadd) roof (mkRawNatLit (32*room))
+    let opened ← opening rest
+    let lists_ {α : Type} (go : List Expr → MetaM α) : MetaM α := withLocalDeclD `ws list fun ws =>
+      if count == 2 then withLocalDeclD `vs list fun vs => go [ws,vs] else go [ws]
+    let bare (ws : List Expr) (h : Expr) (what : String) : MetaM Expr := do
+      let mut to ← without ws[0]! h what
+      for v in ws.tail do to ← lacks v to what
+      return to
+    let h ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => lists_ fun ws => withLocalDeclD `bs list fun bs =>
+        withLocalDeclD `us lower fun us => do
+      let bytes (l : Expr) := mkApp (mkConst ``wordsBytes) l
+      let known {α : Type} (go : Array Expr → MetaM α) : MetaM α := do
+        withLocalDeclD `is (← mkEq bs (bytes ws[0]!)) fun is => do
+        let some v := ws[1]? | go #[is]
+        withLocalDeclD `is' (← mkEq (mkApp us (mkRawNatLit 0)) (bytes v)) fun is' => go #[is,is']
+      let leads (next k : Expr) := match ws with
+        | [ws,vs] => mkAppN (mkConst ``Link.Both) #[type,inst,swap,ws,vs,bs,us,next,k]
+        | _ => mkAppN (mkConst ``Link.Leads) #[type,inst,ws[0]!,bs,us,next,k]
+      let ends := some (ys,start)
+      let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
+          withLocalDeclD `o goes fun o => known fun is => withLocalDeclD `hn (leads next k) fun hn =>
+          withLocalDeclD `ho (leads out o) fun ho => withLocalDeclD `s own fun s => do
+          let h ← linkAction cd hash eq {lists with now := ws.map (⟨·,true,ends⟩)} s (turn.beta #[i,whole ys ws,next,out])
+          let what := "a turn uses its list other than to add words, start it again and hand it over as bytes"
+          let to ← bare ws h what
+          if [next,out].any (to.containsFVar ·.fvarId!) then throwError what
+          return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,
+            ← mkLambdaFVars (#[i,ys] ++ ws.toArray ++ #[bs,us,next,out,k,o] ++ is ++ #[hn,ho,s]) h)
+      let (R,hr) ← known fun is => withLocalDeclD `s own fun s => do
+        let src := rest.beta #[whole ys ws]
+        let now := ws.map fun l => let l : Listed := ⟨l,false,none⟩; {l with apart := !l.used src}
+        let h ← linkAction cd hash eq {lists with now} s src (← after opened (some i) ys bs us s)
+        let to ← bare ws h "a list that a loop wrote is only hashed, logged, sent or returned"
+        return (← mkLambdaFVars #[i,ys,bs,us,s] to,← mkLambdaFVars (#[i,ys] ++ ws.toArray ++ #[bs,us] ++ is ++ #[s]) h)
+      let own := if count == 2 then #[start,base,swap] else #[base]
+      return mkAppN (mkConst (if count == 2 then ``Link.doubled else ``Link.heaped))
+        (#[type,inst,cd,s,n,partOf init 0] ++ own ++ #[turn,rest,B,R,hb,hr])
+    let some (t,{run := on, same := some same, ..}) := opened | return h
+    return eqTrans (mkApp2 src cd s) on t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,on,same])
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq lists s (body.instantiate1 v) run
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
@@ -1819,18 +1941,18 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   if let some bs := thrown? e then
     let (to,is) ← bytesProof cd bs
     return ← within to (← mkAppM ``Link.throws #[cd,s,is])
-  if e.isAppOfArity ``Link.abort 3 && lists.now.isSome then return mkApp4 (mkConst ``Link.aborts_over) cd s (e.getArg! 1) e.appArg!
+  if e.isAppOfArity ``Link.abort 3 && !lists.now.isEmpty then return mkApp4 (mkConst ``Link.aborts_over) cd s (e.getArg! 1) e.appArg!
   if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if let some (e,rule) ← guarding e then
     let h ← linkAction cd hash eq lists s e run
     return mkAppN rule #[cd,s,(← inferType h).appArg!,h]
   if e.isAppOf ``Link.loop || e.isAppOf ``Link.filled then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
-    if let some words ← listed? type then
+    if let some (words,_) ← listed? type then
       let breaks := e.isAppOf ``Link.filled
-      let (base,carries)::more ← lists.loops.get | throwError "the graph has no loop for this one"
+      let w::more ← lists.loops.get | throwError "the graph has no loop for this one"
       lists.loops.set more
-      return ← if carries then heapedLoop words n init turn rest breaks base else grownLoop words n init turn rest breaks
+      return ← if w.carries then heapedLoop words n init turn rest breaks w else grownLoop words n init turn rest breaks
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let list := toTypeExpr (List Nat)
     -- With a `break` the graph's first word says whether the turn leaves.
@@ -1897,7 +2019,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         let src := k.beta #[w,d]
         let h ← rest s src (at? after next)
         return (← mkLambdaFVars #[d,w,s] (← inferType h).appArg!,← mkLambdaFVars #[d,w,s] h)
-    unless plainInput (e.getArg! 1) && lists.now.isNone do
+    unless plainInput (e.getArg! 1) && lists.now.isEmpty do
       let (to,is) ← bytesProof cd (e.getArg! 1)
       return ← within to (mkAppN (mkConst ``Link.sends) #[cd,s,e.getArg! 0,e.getArg! 1,to,is,k,R,h])
     return mkAppN (mkConst ``Link.asks) #[cd,s,e.getArg! 0,e.getArg! 1,k,R,h]
@@ -1951,6 +2073,9 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       | ``DAG.Flow.log => return some (``emitted,all[4]!,all[4]!,xs,xs[2]!)
       | ``DAG.Flow.built => do
         unless xs[4]!.isAppOf ``DAG.Out.log do return none
+        if xs[2]!.isAppOf ``DAG.Grow.done && xs.size == 8 && (evalOf xs[5]!).isConstOf ``DAG.Grow.eval then
+          return some (``emitted_upper,all[4]!,← mkAppM ``DAG.refill #[all[4]!,mkApp (mkConst ``DAG.unders) all[4]!],
+            #[xs[2]!.appArg!,xs[3]!,xs[4]!.appArg!,xs[5]!],xs[5]!)
         if xs[2]!.isAppOf ``DAG.Grow.done && xs.size == 8 then
           return some (``emitted_closed,all[4]!,← mkAppM ``DAG.refill #[all[4]!,← mkAppM ``Kernel.Env.arr #[xs[7]!]],
             #[xs[2]!.appArg!,xs[3]!,xs[4]!.appArg!,xs[5]!,xs[7]!],xs[5]!)
@@ -1978,7 +2103,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           let t ← testOf p
           pure (t,← testProof p t (mkApp (mkConst ``Iff.refl) p))
       let runs ← tested
-      let (on,off) := if reverts then (lists,lists) else lists.arms (e.getArg! 3)
+      let (on,off) := if reverts then (lists,lists) else lists.arms (e.getArg! 3) b
       let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) next) none on
       let no ← if reverts then mkEqRefl (mkApp2 b cd s) else rest s b (at? (runs.map (·.1)) next) none off
       return ← parted <| mkAppN (mkConst ``Link.split_on) #[cd,s,t,p,e.getArg! 2,is,e.getArg! 3,b,
@@ -1987,7 +2112,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let door := run.bind (·.door? p)
     if reverts then return ← continueWith (mkAppN (mkConst ``Link.elseFail) args) door
     let runs ← tested
-    let (on,off) := lists.arms (e.getArg! 3)
+    let (on,off) := lists.arms (e.getArg! 3) b
     let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) 0) door on
     let no ← linkAction cd hash eq off s b (at? (runs.map (·.1)) 0)
     return ← parted <| mkAppN (mkConst ``Link.branch)
@@ -2044,7 +2169,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       | true,true => ``Link.add_lifted
       | true,false => ``Link.sub_lifted
     return ← continueWith (mkApp5 (mkConst r) cd s x y k)
-  if lists.now.isSome && (a.isAppOf ``logWords || a.isAppOf ``logWord) then
+  if !lists.now.isEmpty && (a.isAppOf ``logWords || a.isAppOf ``logWord) then
     let (ts,d) := (a.appFn!.appArg!,a.appArg!)
     if a.isAppOf ``logWord then return ← changeWith (mkApp5 (mkConst ``Link.logged_over) cd s ts d k)
     let bs := mkApp (mkConst ``wordsBytes) d
@@ -2442,7 +2567,6 @@ private partial def lane? (type : Expr) : MetaM (Option Expr) := do
     let (a,b) := (type.getArg! 0,type.appArg!)
     let (l,r) := (← lane? a,← lane? b)
     if l.isNone && r.isNone then return none
-    let same (t : Expr) := mkApp (mkConst ``Link.Lane.same) t
     return some (← mkAppM ``Link.Lane.pair #[l.getD (same a),r.getD (same b)])
   if type.isConstOf ``Address then return mkConst ``Link.Lane.addr
   if type.isConstOf ``Bool then return mkConst ``Link.Lane.flag
@@ -2452,17 +2576,28 @@ private partial def lane? (type : Expr) : MetaM (Option Expr) := do
   return none
 where
   isList (type : Expr) : MetaM Bool := return (← whnfR type).isAppOf ``List
-  holds (type : Expr) : MetaM Bool := do
+  count (type : Expr) : MetaM Nat := do
     let type ← whnfR type
-    if type.isAppOfArity ``Prod 2 then return (← holds (type.getArg! 0)) || (← holds type.appArg!)
-    isList type
+    if type.isAppOfArity ``Prod 2 then return (← count (type.getArg! 0)) + (← count type.appArg!)
+    return if ← isList type then 1 else 0
+  holds (type : Expr) : MetaM Bool := return (← count type) != 0
   words (type : Expr) : MetaM Expr := do
-    if ← holds type then throwError "a loop writes one list"
-    return (← lane? type).getD (mkApp (mkConst ``Link.Lane.same) type)
+    if ← holds type then throwError "a loop has each list as a variable of its own"
+    return (← lane? type).getD (same type)
+  same (type : Expr) : Expr := mkApp (mkConst ``Link.Lane.same) type
   behind (type : Expr) : MetaM (Option Expr) := do
-    unless ← holds type do return none
+    let lists ← count type
+    if lists == 0 then return none
+    if lists > 2 then throwError "a loop writes at most two lists"
     if ← isList type then return some (mkConst ``Link.Lane.only)
     let (a,b) := (type.getArg! 0,type.appArg!)
+    if lists == 2 then
+      if ← isList a then return some (← mkAppM ``Link.Lane.before #[← full b])
+      if (← count b) != 2 then throwError "a loop has each list as a variable of its own"
+      let b' ← whnfR b
+      if ← isList (b'.getArg! 0) <&&> isList b'.appArg! then
+        return ← (← lane? a).mapM fun l => mkAppM ``Link.Lane.pair #[l,same b]
+      return some (← mkAppM ``Link.Lane.behind #[← words a,← full b])
     if ← isList b then
       if !(← holds a) && (← lane? a).isNone then return none
       return some (← mkAppM ``Link.Lane.final #[← words a])
@@ -2471,6 +2606,8 @@ where
       let some r ← behind b | return some (← mkAppM ``Link.Lane.behind #[← words a,← mkAppM ``Link.Lane.final #[← words (← whnfR b).appFn!.appArg!]])
       return some (← mkAppM ``Link.Lane.behind #[← words a,r])
     throwError "a loop has its list as a variable of its own"
+  -- One whose lists stand last already is as it is.
+  full (type : Expr) : MetaM Expr := return (← behind type).getD (same type)
 
 private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5 do return none
@@ -2754,6 +2891,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.ended_on,``Link.ended_out,
         ``Link.leave_via,``Link.same_put,``Link.same_get,``Link.word_put,``Link.word_get,``Link.int_put,``Link.int_get,
         ``Link.bytes_eq,``Link.only_put,``Link.only_get,``Link.first_put,``Link.first_get,``Link.final_put,``Link.final_get,``Link.behind_put,``Link.behind_get,
+        ``Link.before_put,``Link.before_get,
         ``Link.addr_put,``Link.addr_get,``Link.flag_put,``Link.flag_get,``Link.pair_put,``Link.pair_get,
         ``Link.split,``Link.view_split,``Link.query_split,
         ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
@@ -2947,7 +3085,8 @@ private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
   let nodes := mkApp (mkConst ``DAG.Entry.nodes) (mkConst read)
   let valid := read ++ `valid
   addValid valid nodes (mkConst name) entry.nodes.length
-  return (mkConst name,mkConst valid,{loops := ← IO.mkRef (Flow.lists entry.body)})
+  let arms ← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst (read.getPrefix ++ `ap))
+  return (mkConst name,mkConst valid,{loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
 
 private def joins (source : Name) : MetaM Bool :=
   return ((← getConstInfo source).value!.find? (·.isConstOf ``Link.joined)).isSome

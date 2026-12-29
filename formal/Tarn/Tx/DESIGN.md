@@ -1250,6 +1250,18 @@ index. With `bytes n` the loop carries the end, a turn adds at most `n` bytes, a
 each way through a turn has to leave the end that it made. A turn may start the
 list anew: `Grow.clear` empties the region, and its end is then the start.
 
+**Two lists that grow in one turn.** The one that is handed over last lies below,
+at the base, and the other above it. A turn adds at most a fixed number of bytes to
+the lower list, and the number of turns is known before the loop. So the upper list
+starts that many bytes for each turn after the lower one
+(`Wide` and `reserved`). `Room.split` is the reason that they never meet: after
+`i` turns the lower list has at most `i` times those bytes. The loop carries both
+ends. While the upper region is open a turn may only add to the lower one. It is
+neither emptied nor taken before the upper one has gone for the last time
+(`Stop`). A turn may empty the upper one and hand it over. Room that the lower
+list does not fill stays as it was, and it is paid for as memory. Three lists have
+no rule.
+
 **A region on another.** What a turn hashes, sends, logs or ends with is put
 together in a region of its own, `Grow.built`, that starts where the open one
 ends, with room before it for the words of its `Front`. While it is open nothing
@@ -1276,7 +1288,9 @@ two ways, so each side makes its own.
 **From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent,
 returned or reverted with into words, pieces of them, bytes of the calldata or
 of a reply and at most one list that loops wrote, and proves with
-[Written](Written.lean) that the steps write the same bytes. A hash of words and
+[Written](Written.lean) that the steps write the same bytes. Of two lists that
+one loop wrote it hands over one after the other. Which one lies below follows
+from the order in which the source does that. A hash of words and
 pieces alone, as an EIP-712 struct hash or its digest, opens no buffer: it is a
 `hash` node with a part for each, whatever their number, and `hashes_fixed` says
 that it hashes the same bytes. So a list can grow around it and words may stay in
@@ -1291,8 +1305,9 @@ What takes a region on another is one such as `HashOver`: its operands say where
 the bytes start and how many they are, and its words are `Put` like the rest. A
 method can say all of
 [tests/dynamic](../../../tests/dynamic/README.md),
-[tests/pieces](../../../tests/pieces/README.md) and
-[tests/stacked](../../../tests/stacked/README.md). It cannot do this, and
+[tests/pieces](../../../tests/pieces/README.md),
+[tests/stacked](../../../tests/stacked/README.md) and
+[tests/pair](../../../tests/pair/README.md). It cannot do this, and
 [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
 
 - Write a number that is no byte, or a list of a reply that `replyBytes` does
@@ -1303,8 +1318,9 @@ method can say all of
 - Ask for the length of a list where turns add different numbers of words, as
   `encoded [.ofWords out]` does. The loop counts them in a variable.
 - Store, read a word of a reply or start another loop before the list is handed
-  over for the last time. A list in a turn of another loop, and two lists that
-  grow in one turn, are refused too.
+  over for the last time. A list in a turn of another loop is refused too.
+- Grow three lists in one turn, or put two that did into the same bytes. Of two,
+  hand over or start anew the one that lies below while the other is open.
 - Hand a list over with other bytes behind it and then with fewer. Those bytes
   lie there, and no step takes the end back.
 - Return words on a side way while the list is open. `returnBytes` does it.

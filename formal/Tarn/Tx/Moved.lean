@@ -28,9 +28,10 @@ def Out.tame (l : Lead) : Out → Bool
 def Grow.tame : Grow → Bool
   | .relay ok => !ok
   | .fork _ a b | .loop _ _ _ a b => a.tame && b.tame
-  | .built _ _ b l o p => b.tame && o.tame l.lead && p.tame
+  | .built _ _ _ b l o p => b.tame && o.tame l.lead && p.tame
   | .take l _ o p => o.tame l.lead && p.tame
-  | .require _ _ p | .read _ _ p | .look _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .reply _ _ _ _ p | .clear _ p => p.tame
+  | .require _ _ p | .read _ _ p | .look _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p | .clear _ p => p.tame
   | .done _ | .next _ _ | .leave _ _ => true
 
 def Flow.tame : Flow → Bool
@@ -95,19 +96,19 @@ private theorem Out.fine {v cd} {ex : Extra} {l : Lead} {k : List Nat → Tail} 
   | hash j => exact h _ _ _
   | ask q j => exact ask_fine q fun _ _ _ => h _ _ _
 
-private theorem grow_fine {turn : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → Own → Run} {fin : List Nat → List Nat → Own → Run}
-    {n : Nat} (ht : ∀ m xs bs k, (∀ xs bs s, Fine (k xs bs s)) → ∀ s, Fine (turn m xs bs k s)) (hf : ∀ xs bs s, Fine (fin xs bs s)) :
-    ∀ r xs bs s, Fine (grow turn fin n r xs bs s)
-  | 0,xs,bs,s => hf xs bs s
-  | r+1,xs,bs,s => ht _ xs bs _ (grow_fine ht hf r) s
-
+private theorem grow_fine {turn : Nat → List Nat → List Nat → (Nat → List Nat) → (List Nat → List Nat → (Nat → List Nat) → Own → Run) → Own → Run}
+    {fin : List Nat → List Nat → (Nat → List Nat) → Own → Run} {n : Nat}
+    (ht : ∀ m xs bs us k, (∀ xs bs us s, Fine (k xs bs us s)) → ∀ s, Fine (turn m xs bs us k s)) (hf : ∀ xs bs us s, Fine (fin xs bs us s)) :
+    ∀ r xs bs us s, Fine (grow turn fin n r xs bs us s)
+  | 0,xs,bs,us,s => hf xs bs us s
+  | r+1,xs,bs,us,s => ht _ xs bs us _ (grow_fine ht hf r) s
 private theorem Grow.fine {v cd} : ∀ (p : Grow) (ex : Extra) (o k : Tail), p.tame = true → (∀ e s, Fine (o e s)) → (∀ e s, Fine (k e s)) →
     ∀ e s, Fine (p.run v cd ex o k e s)
   | .done _,_,_,_,_,_,hk,e,s => hk e s
   | .next _ _,_,_,_,_,_,hk,e,s => hk _ s
   | .leave _ _,_,_,_,_,ho,_,e,s => ho _ s
   | .relay ok,_,_,_,t,_,_,e,s => by cases ok <;> first | trivial | cases t
-  | .read _ _ p,ex,o,k,t,ho,hk,e,s | .put _ _ p,ex,o,k,t,ho,hk,e,s | .bytes _ _ _ _ p,ex,o,k,t,ho,hk,e,s
+  | .read _ _ p,ex,o,k,t,ho,hk,e,s | .put _ _ p,ex,o,k,t,ho,hk,e,s | .under _ _ p,ex,o,k,t,ho,hk,e,s | .bytes _ _ _ _ p,ex,o,k,t,ho,hk,e,s
   | .raw _ _ _ p,ex,o,k,t,ho,hk,e,s | .part _ _ _ _ p,ex,o,k,t,ho,hk,e,s | .clear _ p,ex,o,k,t,ho,hk,e,s =>
     fine p ex o k t ho hk _ s
   | .look q _ p,ex,o,k,t,ho,hk,e,s => look_fine q fun _ => fine p ex o k t ho hk _ s
@@ -129,12 +130,12 @@ private theorem Grow.fine {v cd} : ∀ (p : Grow) (ex : Extra) (o k : Tail), p.t
     · exact fine a ex o k t.1 ho hk e s
   | .loop h _ _ a b,ex,o,k,t,ho,hk,e,s => by
     simp only [Grow.tame,Bool.and_eq_true] at t
-    exact grow_fine (fun m xs bs k' hk' s => fine a ex _ _ t.1 (fun _ _ => fine b ex o k t.2 ho hk _ _) (fun _ _ => hk' _ _ _) _ s)
-      (fun _ _ _ => fine b ex o k t.2 ho hk _ _) _ _ _ s
+    exact grow_fine (fun m xs bs us k' hk' s => fine a ex _ _ t.1 (fun _ _ => fine b ex o k t.2 ho hk _ _) (fun _ _ => hk' _ _ _ _) _ s)
+      (fun _ _ _ _ => fine b ex o k t.2 ho hk _ _) _ _ _ _ s
   | .take _ _ out p,ex,o,k,t,ho,hk,e,s => by
     simp only [Grow.tame,Bool.and_eq_true] at t
     exact out.fine t.1 (fun d _ _ => fine p {ex with ret := d} o k t.2 ho hk _ _) e s
-  | .built _ _ b _ out p,ex,o,k,t,ho,hk,e,s => by
+  | .built _ _ _ b _ out p,ex,o,k,t,ho,hk,e,s => by
     simp only [Grow.tame,Bool.and_eq_true] at t
     exact fine b ex (fun _ _ => .halts) _ t.1.1 (fun _ _ => trivial)
       (fun _ _ => out.fine t.1.2 (fun d _ _ => fine p {ex with ret := d} o k t.2 ho hk _ _) _ _) _ s
@@ -222,7 +223,7 @@ private theorem Grow.bare {v cd} (image args : List Nat) : ∀ (p : Grow) (ret :
     funext e s; simp only [Grow.run]
     rw [bare image args p ret o k]
     cases q <;> rfl
-  | .put _ _ p,ret,o,k | .bytes _ _ _ _ p,ret,o,k | .raw _ _ _ p,ret,o,k | .part _ _ _ _ p,ret,o,k | .clear _ p,ret,o,k
+  | .put _ _ p,ret,o,k | .under _ _ p,ret,o,k | .bytes _ _ _ _ p,ret,o,k | .raw _ _ _ p,ret,o,k | .part _ _ _ _ p,ret,o,k | .clear _ p,ret,o,k
   | .look _ _ p,ret,o,k | .reply _ _ _ _ p,ret,o,k | .require _ _ p,ret,o,k => by
     funext e s; simp only [Grow.run]
     rw [bare image args p ret o k]
@@ -236,7 +237,7 @@ private theorem Grow.bare {v cd} (image args : List Nat) : ∀ (p : Grow) (ret :
   | .take _ _ out p,ret,o,k => by
     simp only [Grow.run]
     exact out.bare ret image args _ _ _ (funext fun d => bare image args p d o k)
-  | .built _ _ b _ out p,ret,o,k => by
+  | .built _ _ _ b _ out p,ret,o,k => by
     funext e s; simp only [Grow.run]
     rw [bare image args b ret _ _]
     refine congrFun (congrFun (congrArg _ (out.bare ret image args _ _ _ ?_)) _) s
