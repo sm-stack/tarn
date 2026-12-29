@@ -150,6 +150,9 @@ Solidity and the published bytecode are fetched and not committed.
 `benchmarks/safe` is a port of Safe v1.4.1 and so is under LGPL-3.0-only. Its
 LICENSE has the notices. The Solidity and the published bytecode are in the npm
 package of its authors, which is fetched and not committed.
+`benchmarks/seaport` is a port of the basic-order path of Seaport 1.6 and is under
+its licence, MIT. Its LICENSE has the notice. The Solidity is fetched at pinned
+commits and not committed.
 `benchmarks/solady` is a port of seven libraries and four contracts of Solady and is under its
 licence, MIT. Its LICENSE has the notice. The Solidity is fetched at a pinned
 commit and not committed.
