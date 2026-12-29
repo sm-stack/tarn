@@ -52,8 +52,8 @@ private structure Opened where
 
 /-- A table with the mark around its last method, which the lowering leaves
     out where that one ends in a choice. -/
-private def closed : Nat → Flow → Flow
-  | 1,.require i [] p => .method (.require i [] p)
+def closed : Nat → Flow → Flow
+  | 1,.require i [] p | 1,.method (.require i [] p) => .method (.require i [] p)
   | n+1,.choose i a p => .choose i a (closed n p)
   | n,.method p => .method (closed n p)
   | _,p => p

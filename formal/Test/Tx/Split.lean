@@ -3,7 +3,8 @@
 
    1. A code with marks runs as before, but for a revert with no data.
    2. A test of several selectors, and what is none.
-   3. The arms that no facet can have. -/
+   3. The arms that no facet can have.
+   4. The mark of the last method of a table. -/
 import Tarn.Tx.Splitting
 
 namespace Tarn.Tx.SplitTest
@@ -68,5 +69,11 @@ theorem tame_of : (Flow.finish []).tame = true ∧ (Flow.revert (.words [])).tam
 theorem tame_built : (Flow.built 0 0 (.done 0) ⟨none,[1]⟩ .ret .pass).tame = true ∧
     (Flow.built 0 0 (.done 0) ⟨none,[]⟩ .ret .pass).tame = false ∧ (Flow.built 0 0 (.done 0) ⟨none,[]⟩ .revert .pass).tame = true := by
   decide +kernel
+
+/-! ### 4. The last method of a table -/
+
+/-- One mark, whether the lowering left it out or not. -/
+theorem closed_of : Split.closed 2 (.choose 5 arm (.require 7 [] arm)) = .choose 5 arm (.method (.require 7 [] arm)) ∧
+    Split.closed 2 (.choose 5 arm (.method (.require 7 [] arm))) = .choose 5 arm (.method (.require 7 [] arm)) := by decide +kernel
 
 end Tarn.Tx.SplitTest
