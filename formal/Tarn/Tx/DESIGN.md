@@ -1230,7 +1230,7 @@ or `Scalar.array (.tuple Order.abi)`.
   others. An index past the end reverts with no data, where Solidity has
   `Panic(0x32)`.
 - `string`, an array of fixed length and an array of arrays are no members, and
-  an event, an error and a call of `interface!` take no place.
+  an error takes no place.
 - A struct of words alone that has another such struct in it is no argument of
   its own yet: `tx_dispatch` refuses it. In a list or a struct with a list it is.
 
@@ -1283,7 +1283,8 @@ is never copied. The two writes do not overlap, and one order is enough for the
 rule. The code computes the end and the size, and `tailEnds` compares both
 sums in the source's graph. After the call nothing is known of memory.
 
-That the result is Solidity's encoding is tested and not proved:
+That the result is Solidity's encoding is proved of `encoded`, see
+[Bytes of any length](#bytes-of-any-length), and tested of `forward`:
 [tests/flash](../../../tests/flash/README.md) and tests/market compare the
 callback's calldata byte for byte, in revm and with a receiver in Solidity.
 
@@ -1295,6 +1296,23 @@ callback's calldata byte for byte, in revm and with a receiver in Solidity.
 `relay` and `logWords` came before and are special cases, as `forward_eq`,
 `relay_eq` and `logWords_eq` in [DynamicProof](DynamicProof.lean) say. They stay,
 since the rules of `feed` and of the relay have code that depends on them.
+
+**A tail in a tail.** An `Arg` is a word or a tail, and a tail is any bytes. So a
+struct with a tail is `.tail (encoded members)` and an array of such elements
+`.tail (wordsBytes [n] ++ encoded items)`: `Arg.ofStruct` and `Arg.ofArray` are
+these terms, and `Arg.ofItems` an array whose elements are bytes already. Each
+`encoded` counts its places from its own start, as Solidity does.
+`encoded_eq` in [AbiArgs](../Proof/AbiArgs.lean) proves it for values of every type
+of the ABI: where `SolidityABI.encode?` gives bytes, `encoded` of `Arg.ofAll` gives
+the same. `encode?` is the codec that `encodedCall` is stated with, and has not been
+proved equal to that of solc: [tests/zones](../../../tests/zones/README.md) compares
+the two.
+
+The reader lays the parts of all levels in one buffer, one after another, and a
+place is the sum of the sizes since the start of its `encoded`. `Link.placed` in
+[Written](Written.lean) has the source's sum and the graph's equal modulo 2^256,
+which is all that a word of 32 bytes tells of them. The size of a list is 32 times
+the turns of its loop, also modulo 2^256.
 
 [Buffer](Buffer.lean) has the checker's rules. Memory from `base` on holds the
 bytes, and the graph has a node for their end. Each step adds to the end: a word,
@@ -1404,8 +1422,9 @@ method can say all of
 - Write a number that is no byte, or a list of a reply that `replyBytes` does
   not cut to its length. `Tx.relay` returns a whole reply.
 - Put another tail of `encoded` behind the bytes of a reply.
-- Put anything but words before a list that a loop wrote, or a tail of `encoded`
-  behind it.
+- Put anything but words before a list that a loop wrote.
+- Give `encoded` a number of tails that the source does not fix. The places are then
+  words that a loop writes, and the elements those of the next one.
 - Ask for the length of a list where turns add different numbers of words, as
   `encoded [.ofWords out]` does. The loop counts them in a variable.
 - Store or read a word of a reply before the list is handed over for the last
@@ -1806,14 +1825,24 @@ Core.req (decide (xs.len < 2^59)) []
 for i in [0:xs.len] do          -- for addresses alone
   let _ ← xs.item i
 let words ← CallArray.bytes ⟨xs.off, wmul 32 xs.len⟩
-.. encoded [.., .tail (wordsBytes [xs.len] ++ words), ..]
+.. encoded [.., .ofItems xs.len words, ..]
 ```
 
 `item` reverts for a word that is no address, so what is copied is what
 `abi.encode` gives, and [the tests](../../Test/Tx/Interface.lean) prove it of
 the words of an array. No buffer is open in the loop, so its turns are
 simplified, and any number of arrays may follow each other. The bound keeps
-`wmul` from wrapping around.
+`wmul` from wrapping around, whatever the size of an element.
+
+**Structs with tails.** `lying` in [Interface](Interface.lean) goes through the type
+of such a struct as the source declared it. It reads each member with the function of
+[Place](Place.lean) that the method itself would use, so what is no value of its type
+reverts, and makes an `Arg` of it. Members that are words are read again and not
+copied. An array of structs of words is copied like one of words, after a loop that
+reads the members of each element where one of them is narrower than a word. What is
+sent is new throughout: the offsets of the calldata are followed and never copied.
+An array whose elements have tails has no fixed number of `Arg`s, and the macro
+refuses it.
 
 ## ERC-20 runtime milestone
 
