@@ -149,8 +149,9 @@ storage! Till { owner : Address, feeBps : U16, token : Address, accounts : Mappi
   struct.
 - Compute new values first and set the fields of one slot one after the other.
   They then take one `SSTORE`.
-- Commit `storage.lock.json` with the theorem `layoutLocked` before you deploy
-  something that will be upgraded. A field that moves then fails the build.
+- Commit `storage.lock.json` with the theorem `layoutLocked` before you deploy,
+  if a later version has to read the same storage. A field that moves then fails
+  the build.
 
 ## The Lean that Tarn compiles
 

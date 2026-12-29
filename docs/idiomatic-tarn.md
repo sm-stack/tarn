@@ -197,8 +197,9 @@ storage! Till { owner : Address, feeBps : U16, token : Address, accounts : Mappi
 - A field that is too narrow for its value reverts with no data. Test the
   bound yourself where a caller should learn why.
 - Commit `storage.lock.json` with the theorem
-  [`layoutLocked`](user-guide.md#structs-in-storage) before you deploy something
-  that will be upgraded. A field that moves then fails the build.
+  [`layoutLocked`](user-guide.md#structs-in-storage) before you deploy, if a
+  later version has to read the same storage. A field that moves then fails the
+  build.
 - Take `Vector T n` for an array of fixed length. It tests the index.
 
 ## The Lean that Tarn compiles
@@ -275,7 +276,7 @@ What a stateful build does with no key in `Tarn.toml`:
 A stateless project asks for the split with `split = "auto"` under `[build]`.
 
 What is yours to say is what the compiler cannot know: how often a method is
-called (`[weights]`, `[[profile]]`), how often the contract is deployed
+called (`[weights]`, `[[profile]]`), how many calls one deployment serves
 (`optimizer_runs`), whether it is to be small (`opt = "size"`) and what a call may
 pay for that (`max_regress`). Set one when you have measured, not before.
 

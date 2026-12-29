@@ -91,7 +91,7 @@ tx_constructor create := construct
   ```
 
   `let held ← IERC20.balanceOf token self`. To go on after a failure use `IERC20.transfer.tryCall token to amount (fun ok => ..) (fun data => ..)`. For tokens prefer `SafeERC20`: it also takes one that returns nothing.
-- **Layout lock**: commit `storage.lock.json` and state `theorem layoutLocked : Till.layout = include_str "../storage.lock.json" := rfl` in `Statements.lean` before you deploy something that will be upgraded.
+- **Layout lock**: commit `storage.lock.json` and state `theorem layoutLocked : Till.layout = include_str "../storage.lock.json" := rfl` in `Statements.lean` before you deploy, if a later version has to read the same storage.
 - **Helpers of another module** need `tx_inline <helper>` before `tx_dispatch`.
 - `tarn audit --expanded [name]` prints what the macros defined. `E019` marks source that the reader does not take and says what to write.
 
