@@ -37,7 +37,7 @@ private theorem Same.carry : ∀ (js xs : List Nat) {e e'}, Same ids e e' → Sa
 def Grow.apart (ids : List Nat) : Grow → Bool
   | .loop h _ _ a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .fork _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .peek _ _ _ _ p | .poke _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.apart ids
   | .built _ _ _ b _ _ p => b.apart ids && p.apart ids
   | .take _ _ _ p | .clear _ p => p.apart ids
@@ -106,6 +106,7 @@ private theorem quiet_out (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : 
     congr 1
     funext d x s
     exact hk _ _ _ _ (he.bind _ _)
+  | close => exact hk _ _ _ _ he
 
 private theorem arrs {e e' : Kernel.Env} (h : Same ids e e') : e'.arr = e.arr := by obtain ⟨f,rfl,_⟩ := h; rfl
 
@@ -115,6 +116,9 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
   | .done _,_,_,_,_,_,ho,hk,_,_,_,he => hk _ _ _ he
   | .read _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
+    exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
+  | .peek _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he,contents,arrs he]
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
   | .look _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
@@ -138,7 +142,7 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
     · exact quiet_run hv ex b o o' k k' h.2 ho hk _ _ _ he
     · exact quiet_run hv ex a o o' k k' h.1 ho hk _ _ _ he
   | .put _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .under _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .bytes _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .raw _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he
-  | .part _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+  | .poke _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .part _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
     simp only [lay,layUnder,contents,unders_same (arrs he),arrs he]
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_refill he _)

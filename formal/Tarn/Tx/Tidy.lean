@@ -343,7 +343,7 @@ def Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
 def Lead.args (l : Lead) : List Nat := l.sel.toList ++ l.xs
 
 def Out.args : Out → List Nat
-  | .ret | .revert | .hash _ => []
+  | .ret | .revert | .hash _ | .close => []
   | .log ts => ts
   | .ask q _ => q.args
 
@@ -417,6 +417,7 @@ def Pairing.hands {σ : Type} (c : Pairing σ) (fin : σ → Bool) (l l' : Lead)
     | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
     | .hash j,.hash j' => (c.both st j j').any fin
     | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
+    | .close,.close => fin st
     | _,_ => false
 
 /-- `turn` has the words that a turn of the loop around ends with and how many
@@ -460,6 +461,16 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
     | .under x' _ p' =>
       let st := c.wants [x] [x'] st
       decide (x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
+    | _ => false
+  | .peek i n _ j p,b,turn,st => match b with
+    | .peek i' n' _ j' p' =>
+      let st := c.wants [i,n] [i',n'] st
+      decide (i' = c.at_ st i ∧ n' = c.at_ st n) && c.has st i && (c.both st j j').any (copies c fin p p' turn)
+    | _ => false
+  | .poke i n _ x p,b,turn,st => match b with
+    | .poke i' n' _ x' p' =>
+      let st := c.wants [i,x,n] [i',x',n'] st
+      decide (i' = c.at_ st i ∧ x' = c.at_ st x ∧ n' = c.at_ st n) && c.has st i && c.has st x && copies c fin p p' turn st
     | _ => false
   | .bytes off len _ _ p,b,turn,st => match b with
     | .bytes off' len' _ _ p' =>

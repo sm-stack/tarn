@@ -192,7 +192,7 @@ theorem take_eval (v cd) : ∀ (p : Flow) (n : Nat) (ex : Extra) (k : Tail), ((p
           rw [← deaf_eval v cd ex d _ k h]; exact ih n _ k (by rw [h,Bool.or_true])
         simp only [go]
       | ret | revert => rfl
-      | log | hash =>
+      | log | hash | close =>
         have go := ih n ex k (by simp only [Flow.still,Bool.or_eq_true,Bool.and_eq_true] at h ⊢; exact h.imp (·.2) id)
         funext e s
         congr 1; funext e s
@@ -345,6 +345,7 @@ def Out.leads (g : Nodes) (w : Witness) (code : List Nat) (lies : Tag → Tag �
   | .log topics => some ⟨s.pc+1,drop (topics.length+2) s.tags,s.mem⟩
   | .hash j => let r := w.atN j; some ⟨s.pc+1,.is r :: drop 2 s.tags,remember (live r) s.mem⟩
   | .ask q j => dial g w code s.pc s.tags s.mem q j near lies
+  | .close => some s
 
 /-- And with the words before the bytes. -/
 def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (over : Option (Nat × Nat))
@@ -357,7 +358,7 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
 /-- Where the steps of an open region lead, by one way. `strides` checks it. -/
 def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) :
     Grow → (List Nat → Stop → Nat → CState → Option Spot) → Option (Nat × Nat) → List Nat → Stop → CState → Option Spot
-  | .done size,fin,_,fs,stop,s => (o.go s).bind (fin fs stop size)
+  | .done size,fin,_,fs,stop,s => ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
   | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
       (leads g w code base o p fin up (kept g [j] fs) stop)
   | .look q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => lookB g w stop code t q j).bind
@@ -365,20 +366,23 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .said off j p,fin,up,fs,stop,s => ((o.go s).bind fun t => sayB g w stop code base t off j).bind
       (leads g w code base o p fin up (kept g [j] fs) stop)
   | .require i _ p,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      leads g w code base o p fin up (learn (bare g) 16 true i fs) stop x.1
+      leads g w code base o p fin up (learnt g true i fs) stop x.1
   | .fork i a b,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      (leads g w code base o a fin up (learn (bare g) 16 true i fs) stop x.1).or
-        (leads g w code base o b fin up (learn (bare g) 16 false i fs) stop x.2)
+      (leads g w code base o a fin up (learnt g true i fs) stop x.1).or
+        (leads g w code base o b fin up (learnt g false i fs) stop x.2)
   | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .under x stop' p,fin,up,fs,stop,s => stop.low.bind fun l => ((o.go s).bind (putUnder g w code base l stop' x)).bind
       (leads g w code base o p fin up fs {stop with low := some stop'})
+  | .peek _ _ a j p,fin,up,fs,stop,s => ((o.go s).bind (peekAt g w stop code a j)).bind
+      (leads g w code base o p fin up (kept g [j] fs) stop)
+  | .poke _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x)).bind (leads g w code base o p fin up fs stop)
   | .bytes off len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .loop h at_ _ _ rest,fin,up,fs,stop,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.fork g w code · h.test)).bind fun x =>
-      leads g w code base o rest fin up (kept g h.ids fs) {stop with top := at_, low := stop.low.map h.heir} x.2
+      leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
@@ -446,6 +450,7 @@ theorem Out.check_mono {g w code lies near s o} {go go' : CState → Bool} (h : 
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩
   · obtain ⟨t,a,b⟩ := Option.any_eq_true _ _ |>.mp ok; exact Option.any_eq_true _ _ |>.mpr ⟨t,a,h _ b⟩
+  · exact h _ ok
   · contradiction
 
 theorem Front.hand_mono {g w code base go over f stop size near o s} {next next' : CState → Bool} (h : ∀ r, next r = true → next' r = true)
@@ -469,8 +474,8 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
   induction p with
   | done size =>
     intro _ _ h up fs stop B s turn c
-    simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true] at c ⊢
-    exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,h _ _ _ _ x.2⟩⟩
+    simp only [Grow.check,Bool.and_eq_true,Bool.or_eq_true,Option.any_eq_true] at c ⊢
+    exact ⟨c.1,c.2.imp (·.imp fun _ x => ⟨x.1,h _ _ _ _ x.2⟩) (h _ _ _ _)⟩
   | read q j p ih | look q j p ih | said q j p ih =>
     intro _ _ h up fs stop B s turn c
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true] at c ⊢
@@ -483,7 +488,7 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
     intro _ _ h up fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     exact c.imp fun _ x => ⟨x.1,x.2.imp fun _ y => ⟨y.1,iha h _ _ _ _ _ _ y.2.1,ihb h _ _ _ _ _ _ y.2.2⟩⟩
-  | put x stop p ih | bytes off len last stop p ih | raw off len stop p ih | part n x y stop p ih | reply full len last stop p ih =>
+  | put x stop p ih | peek i n a j p ih | poke i n a x p ih | bytes off len last stop p ih | raw off len stop p ih | part n x y stop p ih | reply full len last stop p ih =>
     intro _ _ h up fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,ih h _ _ _ _ _ _ x.2⟩⟩
@@ -699,7 +704,7 @@ structure Stage where
 /-- What follows a step, as `Flow.onto`. -/
 def Grow.onto (yes : Bool) : Grow → Grow
   | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
-  | .reply _ _ _ _ p | .clear _ p | .loop _ _ _ _ p => p
+  | .peek _ _ _ _ p | .poke _ _ _ _ p | .reply _ _ _ _ p | .clear _ p | .loop _ _ _ _ p => p
   | .fork _ a b => cond yes a b
   | p => p
 
@@ -723,7 +728,7 @@ def grows (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (tu
 /-- The two ways of a `fork`. -/
 def Grow.ways : Grow → Stage → Option (Stage × Stage)
   | .fork i _ _,x => ((l.way w code base).go x.s).bind fun t => (DAG.fork g w code t i).map fun u =>
-      ({x with fs := learn (bare g) 16 true i x.fs, s := u.1},{x with fs := learn (bare g) 16 false i x.fs, s := u.2})
+      ({x with fs := learnt g true i x.fs, s := u.1},{x with fs := learnt g false i x.fs, s := u.2})
   | _,_ => none
 
 /-- Where a turn of a loop starts, where what follows the loop does, and what
@@ -733,11 +738,12 @@ def Grow.round (up : Stand) : Grow → Stage → Option ((Stage × Stage) × Sta
       let o := l.way w code base
       let far := x.most + atMost (bare g) x.fs h.count*pace.room
       let head := fun n => ({top := at_, low := x.stop.low.map h.heir, room := .bytes n} : Stop)
+      let known := tallied g h (kept g h.ids x.fs)
       cond (Nat.ble x.most (2^241) && (pace.free || few (bare g) x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
         ((x.stop.room.split h.count).bind fun (each,left) => (o.go x.s).bind fun t => (o.join t).bind fun j =>
           cond (headOk g w h body.binds t j && x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
             ((o.go j).bind fun u => (DAG.fork g w code u h.test).map fun (a,b) =>
-              ((⟨kept g h.ids x.fs,head each,far,a⟩,⟨kept g h.ids x.fs,head left,far+pace.room,b⟩),⟨up.over,far⟩,
+              ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),⟨up.over,far⟩,
                 ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩)) none) none
   | _,_ => none
 
@@ -754,11 +760,15 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
   | .said off j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => sayB g w x.stop code base t off j).map
       ({x with fs := kept g [j] x.fs, s := ·})) none
   | .require i data _ => ((o.go x.s).bind (DAG.fork g w code · i)).bind fun u =>
-      cond (o.bad u.2 data) (some {x with fs := learn (bare g) 16 true i x.fs, s := u.1}) none
+      cond (o.bad u.2 data) (some {x with fs := learnt g true i x.fs, s := u.1}) none
   | .fork .. => (p.ways g w l code base x).bind fun u =>
       cond (grows g w l code base fin up turn (p.onto (!yes)) (cond yes u.2 u.1)) (some (cond yes u.1 u.2)) none
   | .put y stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putWord g w code base x.stop.top stop' y)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
+  | .peek i n a j _ => cond (up.calm g [j] && inTable (bare g) (up.starts g base) (up.literal base) x.fs x.stop.top a i n)
+      (((o.go x.s).bind (peekAt g w x.stop code a j)).map ({x with fs := kept g [j] x.fs, s := ·})) none
+  | .poke i n a y _ => cond (inTable (bare g) (up.starts g base) (up.literal base) x.fs x.stop.top a i n)
+      (((o.go x.s).bind (pokeAt g w code base a y)).map ({x with s := ·})) none
   | .under y stop' _ => match x.stop.low,x.stop.room with
     | some b,.bytes n => cond (Nat.ble 32 n) (((o.go x.s).bind (putUnder g w code base b stop' y)).map
         ({x with stop := {x.stop with low := some stop', room := .bytes (n-32)}, s := ·})) none
@@ -842,7 +852,7 @@ theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up 
     cases h
     simp only [grows,Grow.check,pre,Bool.true_and]
     exact next
-  | read | look | said | put | bytes | raw | part | reply =>
+  | read | look | said | put | peek | poke | bytes | raw | part | reply =>
     obtain ⟨pre,h⟩ := of_cond h
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp h
     simp only [grows,Grow.check,pre,ht,Option.any_some,Bool.true_and]
@@ -1006,7 +1016,7 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     if own + c.total ≤ most then return ← on (span back.head + c.total)
     let e ← Found.fill most g w l code base fin up turn rest y
     return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
-  | .read .. | .look .. | .said .. | .require .. | .put .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
+  | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
   | _ => if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
 
 /-- Find the parts of a check that holds, each of `most` instructions. `past`

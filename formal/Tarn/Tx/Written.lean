@@ -18,6 +18,10 @@ def DAG.heaped : List Nat := []
 def DAG.second (_ : List Nat) : List Nat := []
 /-- The list of a loop that runs while another list lies open. -/
 def DAG.upon (_ : List Nat) : List Nat := []
+/-- A table of so many words. -/
+def DAG.table (_ : Nat) : Array U256 := #[]
+/-- The same in the loop that makes it, which has made so many. -/
+def DAG.filling (_ : Nat) : Array U256 := #[]
 
 /-- The first `n` bytes of the reply `d`, where a source took the length of
     all of it as `n`. -/
@@ -437,11 +441,11 @@ Its state is words and the list. The list becomes the bytes of the buffer. -/
 
 variable {σ τ α β : Type}
 
-/-- The state of a loop with its list behind the words. -/
-def Lane.only : Lane (List Nat) (PUnit × List Nat) := ⟨fun a => (⟨⟩,a),(·.2),fun _ => rfl⟩
-def Lane.first (l : Lane α τ) : Lane (List Nat × α) (τ × List Nat) :=
+/-- The state of a loop with its list, or its table, behind the words. -/
+def Lane.only (υ : Type) : Lane υ (PUnit × υ) := ⟨fun a => (⟨⟩,a),(·.2),fun _ => rfl⟩
+def Lane.first (υ : Type) (l : Lane α τ) : Lane (υ × α) (τ × υ) :=
   ⟨fun a => (l.put a.2,a.1),fun a => (a.2,l.get a.1),fun a => by rw [l.law]⟩
-def Lane.final (l : Lane α τ) : Lane (α × List Nat) (τ × List Nat) :=
+def Lane.final (υ : Type) (l : Lane α τ) : Lane (α × υ) (τ × υ) :=
   ⟨fun a => (l.put a.1,a.2),fun a => (l.get a.1,a.2),fun a => by rw [l.law]⟩
 def Lane.behind {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) : Lane (α × β) ((τ × σ) × υ) :=
   ⟨fun a => ((l.put a.1,(r.put a.2).1),(r.put a.2).2),fun a => (l.get a.1.1,r.get (a.1.2,a.2)),fun a => by rw [l.law,r.law]⟩
@@ -450,12 +454,12 @@ def Lane.behind {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) : Lane (α
 def Lane.before (r : Lane β (σ × List Nat)) : Lane (List Nat × β) (σ × (List Nat × List Nat)) :=
   ⟨fun a => ((r.put a.2).1,(a.1,(r.put a.2).2)),fun a => (a.2.1,r.get (a.1,a.2.2)),fun a => by rw [r.law]⟩
 
-theorem only_put (a : List Nat) : Lane.only.put a = (⟨⟩,a) := rfl
-theorem only_get (a : PUnit × List Nat) : Lane.only.get a = a.2 := rfl
-theorem first_put (l : Lane α τ) (a : List Nat × α) : l.first.put a = (l.put a.2,a.1) := rfl
-theorem first_get (l : Lane α τ) (a : τ × List Nat) : l.first.get a = (a.2,l.get a.1) := rfl
-theorem final_put (l : Lane α τ) (a : α × List Nat) : l.final.put a = (l.put a.1,a.2) := rfl
-theorem final_get (l : Lane α τ) (a : τ × List Nat) : l.final.get a = (l.get a.1,a.2) := rfl
+theorem only_put {υ : Type} (a : υ) : (Lane.only υ).put a = (⟨⟩,a) := rfl
+theorem only_get {υ : Type} (a : PUnit × υ) : (Lane.only υ).get a = a.2 := rfl
+theorem first_put {υ : Type} (l : Lane α τ) (a : υ × α) : (l.first υ).put a = (l.put a.2,a.1) := rfl
+theorem first_get {υ : Type} (l : Lane α τ) (a : τ × υ) : (l.first υ).get a = (a.2,l.get a.1) := rfl
+theorem final_put {υ : Type} (l : Lane α τ) (a : α × υ) : (l.final υ).put a = (l.put a.1,a.2) := rfl
+theorem final_get {υ : Type} (l : Lane α τ) (a : τ × υ) : (l.final υ).get a = (l.get a.1,a.2) := rfl
 theorem behind_put {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) (a : α × β) :
     (l.behind r).put a = ((l.put a.1,(r.put a.2).1),(r.put a.2).2) := rfl
 theorem behind_get {υ : Type} (l : Lane α τ) (r : Lane β (σ × υ)) (a : (τ × σ) × υ) :
@@ -726,6 +730,172 @@ theorem doubled [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z y 
       (leads rfl is fun a z y ws vs us s is => by rw [← hr _ _ ws vs _ us rfl is,List.tail_cons,List.tail_cons,Carried.law]),
       List.tail_cons,List.tail_cons,Carried.law]
 
+/-! ### A table
+
+An array that a loop makes, a word each turn, and that other loops and what
+follows read and write in place. The region has its words. A source tests each
+index, so the rules say nothing of one that is too high. -/
+
+/-- The words of an array, as the region has them. -/
+def cells (xs : Array U256) : List Nat := xs.toList.map (·.val)
+
+def peek (xs : Array U256) (i : Nat) : Tx U256 := pure xs[i]!
+def poke (xs : Array U256) (i : Nat) (x : U256) : Tx (Array U256) := pure (xs.set! i x)
+
+theorem cells_eq (xs : Array U256) : xs.toList.map (fun x => x.val) = cells xs := rfl
+
+theorem get_eq (xs : Array U256) (i : Nat) :
+    (Checked.get xs i : Tx U256) = Core.req (decide (i < xs.size)) (panicPayload 0x32) >>= fun _ => peek xs i := by
+  unfold Checked.get Core.req
+  by_cases h : i < xs.size
+  · simp only [h,decide_true,ite_true]; rfl
+  · simp only [h,decide_false,ite_false]; rfl
+theorem set_eq (xs : Array U256) (i : Nat) (x : U256) :
+    (Checked.set xs i x : Tx (Array U256)) = Core.req (decide (i < xs.size)) (panicPayload 0x32) >>= fun _ => poke xs i x := by
+  unfold Checked.set Core.req
+  by_cases h : i < xs.size
+  · simp only [h,decide_true,ite_true]; rfl
+  · simp only [h,decide_false,ite_false]; rfl
+theorem get_may (xs : Array U256) (i : Nat) :
+    (liftM (Checked.get xs i : May U256) : Tx U256) = Core.req (decide (i < xs.size)) (panicPayload 0x32) >>= fun _ => peek xs i := by
+  rw [← get_eq]; unfold Checked.get; split <;> rfl
+theorem set_may (xs : Array U256) (i : Nat) (x : U256) :
+    (liftM (Checked.set xs i x : May (Array U256)) : Tx (Array U256)) =
+      Core.req (decide (i < xs.size)) (panicPayload 0x32) >>= fun _ => poke xs i x := by
+  rw [← set_eq]; unfold Checked.set; split <;> rfl
+
+private theorem cell_words : ∀ (ws : List Nat) (i : Nat), (∀ w ∈ ws, w < W) → DAG.cellOf (wordsBytes ws) i = ws.getD i 0
+  | [],i,_ => by
+    show loadWord _ _ = 0
+    exact loadWord_zero fun j _ => rfl
+  | w::ws,0,h => by
+    refine loadWord_of_bytes _ _ (h w (.head _)) fun j hj => ?_
+    show (bytesOf 32 w ++ wordsBytes ws).getD (0+j) 0 % 256 = _
+    rw [Nat.zero_add,front (by rw [bytesOf_length]; exact hj)]
+    exact getD_bytesOf_mod _ _
+  | w::ws,i+1,h => by
+    rw [List.getD_cons_succ,← cell_words ws i fun x hx => h x (.tail _ hx)]
+    unfold DAG.cellOf
+    refine loadWord_congr' fun j => ?_
+    show (bytesOf 32 w ++ wordsBytes ws).getD _ 0 = _
+    rw [show 32*(i+1)+j = (bytesOf 32 w).length + (32*i+j) by rw [bytesOf_length]; omega,behind]
+where
+  front {a b : List Nat} {j : Nat} (h : j < a.length) : (a ++ b).getD j 0 = a.getD j 0 := by
+    rw [List.getD_eq_getElem?_getD,List.getElem?_append_left h,← List.getD_eq_getElem?_getD]
+  behind {a b : List Nat} {j : Nat} : (a ++ b).getD (a.length+j) 0 = b.getD j 0 := by
+    rw [List.getD_eq_getElem?_getD,List.getElem?_append_right (Nat.le_add_right _ _),Nat.add_sub_cancel_left,← List.getD_eq_getElem?_getD]
+  loadWord_congr' {f g : Nat → Nat} {o p : Nat} (h : ∀ j, f (o+j) = g (p+j)) : loadWord f o = loadWord g p := by
+    unfold loadWord
+    rw [bytesAt_congr 32 o p fun j _ => by rw [h]]
+
+private theorem splice_words : ∀ (ws : List Nat) (i x : Nat),
+    DAG.splice (wordsBytes ws) (32*i) (bytesOf 32 x) = wordsBytes (ws.set i x)
+  | [],i,x => by simp [DAG.splice,wordsBytes]
+  | w::ws,0,x => by
+    show DAG.splice (bytesOf 32 w ++ wordsBytes ws) 0 (bytesOf 32 x) = bytesOf 32 x ++ wordsBytes ws
+    have a := bytesOf_length 32 w
+    have b := bytesOf_length 32 x
+    rw [DAG.splice_in (by rw [List.length_append]; omega),List.take_zero,List.nil_append,Nat.zero_add,b,List.drop_left' a]
+  | w::ws,i+1,x => by
+    show DAG.splice (bytesOf 32 w ++ wordsBytes ws) (32*(i+1)) (bytesOf 32 x) = bytesOf 32 w ++ wordsBytes (ws.set i x)
+    have a := bytesOf_length 32 w
+    rw [← splice_words ws i x]
+    unfold DAG.splice
+    rw [show 32*(i+1) = (bytesOf 32 w).length + 32*i by omega,List.take_length_add_append,Nat.add_assoc,List.drop_length_add_append,
+      List.append_assoc,List.length_append,List.take_length_add_append]
+
+theorem cells_length (xs : Array U256) : (cells xs).length = xs.size := by unfold cells; rw [List.length_map,Array.length_toList]
+
+private theorem cells_push (xs : Array U256) (x : U256) : cells (xs.push x) = cells xs ++ [x.val] := by
+  unfold cells; rw [Array.toList_push,List.map_append]; rfl
+
+private theorem cells_set (xs : Array U256) (i : Nat) (x : U256) : cells (xs.set! i x) = (cells xs).set i x.val := by
+  unfold cells
+  rw [Array.set!_eq_setIfInBounds,Array.toList_setIfInBounds,List.map_set]
+
+private theorem cells_get (xs : Array U256) (i : Nat) : (cells xs).getD i 0 = (xs[i]!).val := by
+  unfold cells
+  rw [List.getD_eq_getElem?_getD,List.getElem?_map,Array.getElem?_toList,getElem!_def]
+  cases xs[i]? <;> rfl
+
+/-- A read of a table whose words are `bs`. -/
+theorem peeked (cd : TxCall) (s : Own) {xs : Array U256} {bs : List Nat} (is : bs = wordsBytes (cells xs)) (i : Nat)
+    (k : U256 → Entry) {r : Run} (h : k ⟨DAG.cellOf bs i,loadWord_lt _ _⟩ cd s = r) : (peek xs i >>= k) cd s = r := by
+  have same : (xs[i]!) = ⟨DAG.cellOf bs i,loadWord_lt _ _⟩ := by
+    refine (Word256.eqVal _ _).mpr ?_
+    show _ = DAG.cellOf bs i
+    rw [is,cell_words _ _ (fun w hw => ?_),cells_get]
+    obtain ⟨x,_,rfl⟩ := List.mem_map.mp hw
+    exact x.bound
+  exact (congrArg (fun x => k x cd s) same).trans h
+
+/-- A write to one. What follows has a table of as many words. -/
+theorem poked (cd : TxCall) (s : Own) {xs : Array U256} {bs : List Nat} {n : Nat} (is : bs = wordsBytes (cells xs)) (len : xs.size = n)
+    (i : Nat) (x : U256) (k : Array U256 → Entry) {K : List Nat → Own → Run}
+    (h : ∀ xs bs, bs = wordsBytes (cells xs) → xs.size = n → ∀ s, k xs cd s = K bs s) :
+    (poke xs i x >>= k) cd s = K (DAG.splice bs (32*i) (bytesOf 32 x.val)) s :=
+  h _ _ (by rw [is,splice_words,cells_set]) (by rw [Array.set!_eq_setIfInBounds,Array.size_setIfInBounds,len]) s
+
+/-- What a source says of the size and of all words of a table. -/
+theorem tabled (cd : TxCall) (s : Own) {xs : Array U256} {bs : List Nat} {n : Nat} (is : bs = wordsBytes (cells xs)) (len : xs.size = n)
+    (e : Nat → List Nat → Entry) {r : Run} (h : ∀ ws, bs = wordsBytes ws → ws.length = n → e n ws cd s = r) :
+    e xs.size (cells xs) cd s = r := by
+  subst len; exact h _ is (cells_length xs)
+
+/-- What the end of a turn leads to that leaves a table of `n` words. -/
+def Kept [Carried τ] (n : Nat) (us : Nat → List Nat) (next : τ × Array U256 → Own → Run) (k : Grows) : Prop :=
+  ∀ a xs bs s, bs = wordsBytes (cells xs) → xs.size = n → next (a,xs) s = k (Carried.words a) bs us s
+
+/-- The same for one that adds a word to it. -/
+def Pushed [Carried τ] (n : Nat) (us : Nat → List Nat) (next : τ × Array U256 → Own → Run) (k : Grows) : Prop :=
+  ∀ a xs bs x s, bs = wordsBytes (cells xs) → xs.size = n → next (a,xs.push x) s = k (Carried.words a) (bs ++ bytesOf 32 x.val) us s
+
+/-- A loop that makes a table: each turn adds a word, one that leaves none. -/
+theorem made_table [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
+    (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys xs bs us (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = i →
+      Pushed i us next k → Kept i us out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys xs bs us, bs = wordsBytes (cells xs) → xs.size = i → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs us s) :
+    filled n (init,#[]) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) [] (fun _ => []) s := by
+  unfold filled loop
+  generalize (fun _ => [] : Nat → List Nat) = us
+  suffices ∀ r a xs bs s, bs = wordsBytes (cells xs) → xs.size + r = n →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,xs) s =
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init #[] [] s rfl (Nat.zero_add n)
+  intro r
+  induction r with
+  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs us is len,Carried.law]
+  | succ r ih =>
+    intro a xs bs s is len
+    have here : xs.size = n - min (r+1) n := by omega
+    rw [loopFrom,DAG.grow,← hb _ _ xs bs us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is here
+      (fun a xs bs x s is len => ih a (xs.push x) _ s (by rw [is,cells_push,one_more]) (by rw [Array.size_push]; omega))
+      (fun a xs bs s is len => by rw [← hr _ _ xs bs us is len,Carried.law]),Carried.law]
+
+/-- A loop that changes the words of a table that is there before it. -/
+theorem changed [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs : Array U256} {bs : List Nat} {m : Nat} {us : Nat → List Nat}
+    (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (is : bs = wordsBytes (cells xs)) (len : xs.size = m)
+    (hb : ∀ i ys xs bs (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = m →
+      Kept m us next k → Kept m us out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys xs bs, bs = wordsBytes (cells xs) → xs.size = m → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs us s) :
+    filled n (init,xs) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) bs us s := by
+  unfold filled loop
+  suffices ∀ r a xs bs s, bs = wordsBytes (cells xs) → xs.size = m →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,xs) s =
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init xs bs s is len
+  intro r
+  induction r with
+  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs is len,Carried.law]
+  | succ r ih =>
+    intro a xs bs s is len
+    rw [loopFrom,DAG.grow,← hb _ _ xs bs (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is len
+      (fun a xs bs s is len => ih a xs bs s is len) (fun a xs bs s is len => by rw [← hr _ _ xs bs is len,Carried.law]),Carried.law]
+
 /-! Words alone, handed over while another region is open: the graph has them
 before the bytes of a region of their own, which has none. -/
 
@@ -801,6 +971,14 @@ end Tarn.Tx
 #guard_msgs in #print axioms Tarn.Tx.Link.beside
 /-- info: 'Tarn.Tx.Link.doubled' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.doubled
+/-- info: 'Tarn.Tx.Link.peeked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.peeked
+/-- info: 'Tarn.Tx.Link.poked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.poked
+/-- info: 'Tarn.Tx.Link.made_table' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.made_table
+/-- info: 'Tarn.Tx.Link.changed' does not depend on any axioms -/
+#guard_msgs in #print axioms Tarn.Tx.Link.changed
 /-- info: 'Tarn.Tx.Link.range_filled' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.range_filled
 /-- info: 'Tarn.Tx.Link.of_known' depends on axioms: [propext, Quot.sound] -/

@@ -151,6 +151,7 @@ def outParts (size : Nat) (l : Lead) (near : Nat → Bool) (o : DAG.Out) : Named
        ("address",narrow (bare w.low) (w.atN q.addr) || near q.addr),("gas",q.gasOk (bare w.low) w)] ++ lies off len ++
       [("word",decide ((bare w.low).node (w.atN j) = some (.wvar j))),("fresh",fresh w.low j (w.atN j) us)]
     | _ => [("stack",false)]
+  | .close,_ => []
   | _,_ => [("stack",false)]
 
 theorem out_parts (size l near o) :
@@ -360,6 +361,7 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
   | .done size =>
     let op := match c.out with
       | .ret => ofStock .ret | .revert => ofStock .revert | .log ts => .log ts.length | .hash _ => ofStock .keccak | .ask q _ => q.op
+      | .close => ofStock .jumpdest
     let nearly (t : CState) := if (c.asks p fs stop t).1.refused.length ≤ 1 then some (c.asks p fs stop t).2.2 else none
     let (xs,t) ← place c.w c.code l (some size) s!"nothing takes node {size}" (· == op) nearly s
     let some t := t.bind shut | return {spans := xs}
@@ -899,6 +901,51 @@ bars {anew with steps := first (.built 13 0 none (.put 6 14 (.clear 4 (.put 15 1
   by Stand.starts ⟨some (13,0),0⟩ anew.g 64 4 under anew on (data 3)
 -- A reply is returned, and the flow reverts with it.
 bars replies false by relays (replies true).code ⟨25,[],[]⟩ false under replies true on (data 3)
+
+/-! ### A region as a table
+
+Two words, 32 and 31, and then a word at an index. Nodes 12, 17 and 16 are 0, 1
+and 2, the number of words. Node 21 is where the word at index `x` lies, and 22
+says that `x`, word 0 of the calldata, is below 2. -/
+
+private def table (body : List Nat) (steps : Grow) : Case where
+  g := nodes 64 [.num 96,.num 128,.op .sub [14,4],.num 2,.num 1,.wvar 18,.num 5,.op .shl [19,1],.op .add [20,4],.op .lt [1,16]]
+  code := front ++ put 32 64 ++ put 31 96 ++ body
+  base := 64
+  steps := .put 5 13 (.put 6 14 steps)
+
+/-- The first word over the second one, and both are returned. -/
+private def over (i a : Nat) : Case := table (P 64 ++ [0x51] ++ P 96 ++ [0x52] ++ from_ 64 128 ++ [0xf3])
+  (.peek i 16 a 18 (.poke 17 16 13 18 (.done 15)))
+/-- The word at index `x` over the first one, after the test of `x`. -/
+private def pick (steps : Grow → Grow) : Case := table (P 2 ++ len ++ [0x10] ++ P 41 ++ [0x57,0x5f,0x5f,0xfd,0x5b] ++
+    len ++ P 5 ++ [0x1b] ++ P 64 ++ [0x01,0x51] ++ P 64 ++ [0x52] ++ from_ 64 128 ++ [0xf3])
+  (steps (.peek 1 16 21 18 (.poke 12 16 4 18 (.done 15))))
+/-- The first word is returned from below the region, which nothing takes. -/
+private def closed : Case := {table (P 64 ++ [0x51,0x5f,0x52] ++ P 32 ++ [0x5f,0xf3]) (.peek 12 16 4 18 (.done 0)) with
+  out := .close, goes := .finish [18]}
+
+found over 12 4 on (data 3)
+found pick (.require 22 []) on (data 0)
+found pick (.require 22 []) on (data 1)
+found pick (.require 22 []) on (data 3)
+found closed on (data 3)
+-- The read is of the second word, and the write goes to the first one.
+bars over 17 13 by spot (bare (over 17 13).g) (Stand.starts ⟨none,0⟩ (over 17 13).g 64) (some 64) 4 17 under over 12 4 on (data 3)
+bars edit (over 12 4) 31 96 by (over 12 4).code == (edit (over 12 4) 31 96).code under over 12 4 on (data 3)
+bars edit (over 12 4) 34 64 by (over 12 4).code == (edit (over 12 4) 34 64).code under over 12 4 on (data 3)
+-- Index 2 is that of no word, and neither is one that no test is about. Memory
+-- is zero there, so the flow agrees with the code and the check alone refuses it.
+example : (isBelow (bare (over 12 4).g) [] 17 16,isBelow (bare (over 12 4).g) [] 16 16) = (true,false) := by decide +kernel
+example : (isBelow (bare (over 12 4).g) [22] 1 16,isBelow (bare (over 12 4).g) [0,3] 1 16) = (true,false) := by decide +kernel
+example : Case.holds (over 16 14) (found% Case.search (over 12 4)) = false := by decide +kernel
+-- The flow has the test after the read.
+example : Case.holds (pick fun p => match p with
+    | .peek i n a j p => .peek i n a j (.require 22 [] p)
+    | p => p) (found% Case.search (pick (.require 22 []))) = false := by decide +kernel
+-- A turn knows its index small only where the count is.
+example : (tallied (over 12 4).g ⟨18,12,22,22,1,[],[],false⟩ [],tallied (over 12 4).g ⟨18,12,22,22,1,[],[],false⟩ [1]) = ([],[18,1]) := by
+  decide +kernel
 
 /-! ### Two regions that grow in one loop
 

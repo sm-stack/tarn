@@ -19,8 +19,8 @@ def over (e : Kernel.Env) (f : Nat → Nat) (lo mid hi : Nat) : Kernel.Env :=
 /-- The same words are all that an open buffer binds. -/
 def Grow.lands (lo hi : Nat) : Grow → Bool
   | .done _ | .relay _ => true
-  | .read _ j p | .look _ j p | .said _ j p => inside j && p.lands lo hi
-  | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .read _ j p | .look _ j p | .said _ j p | .peek _ _ _ j p => inside j && p.lands lo hi
+  | .require _ _ p | .put _ _ p | .poke _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p => p.lands lo hi
   | .fork _ a b => a.lands lo hi && b.lands lo hi
   | .loop h _ _ _ rest => h.ids.all inside && rest.lands lo hi
@@ -82,11 +82,12 @@ private theorem out_lands (v cd) (ex : Extra) (bs : Kernel.Env → List Nat) {o 
     congr 1
     funext d x s
     exact hk _ _ _ rfl (step _ _ _ (by simpa [Out.binds] using h) he)
+  | close => exact hk _ _ _ rfl he
 
 private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e → z (refill e a)) : ∀ (p : Grow) (k k' : Tail) (e s),
     p.lands lo hi = true → z e → (∀ e s, z e → k e s = k' e s) → p.run v cd ex o k e s = p.run v cd ex o k' e s
   | .done _,_,_,e,s,_,he,hk => hk e s he
-  | .read _ _ p,k,k',e,s,h,he,hk => by
+  | .read _ _ p,k,k',e,s,h,he,hk | .peek _ _ _ _ p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Bool.and_eq_true] at h
     exact grow_lands v cd ex o full p k k' _ s h.2 (step _ _ _ h.1 he) hk
   | .look _ _ p,k,k',e,s,h,he,hk => by
@@ -112,7 +113,7 @@ private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e �
     split
     · exact grow_lands v cd ex o full b k k' e s h.2 he hk
     · exact grow_lands v cd ex o full a k k' e s h.1 he hk
-  | .put _ _ p,k,k',e,s,h,he,hk | .under _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk
+  | .put _ _ p,k,k',e,s,h,he,hk | .poke _ _ _ _ p,k,k',e,s,h,he,hk | .under _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk
   | .part _ _ _ _ p,k,k',e,s,h,he,hk =>
     grow_lands v cd ex o full p k k' _ s h (full _ _ he) hk
   | .reply _ _ _ _ p,k,k',e,s,h,he,hk => by
