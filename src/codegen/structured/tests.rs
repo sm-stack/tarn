@@ -4248,3 +4248,22 @@ fn tables_lie_whole_between_the_code_and_what_follows_it() {
         assert_eq!(out.output().unwrap().as_ref(), [arg.to_be_bytes::<32>(), a, b, c].concat());
     }
 }
+
+#[test]
+fn a_log_without_data_pushes_two_zeros() {
+    // Arrange: a log of two topics and no data, and one of a word.
+    let (_, _, built) = laid("W 0\neffect LogWords(0) - 0 0\neffect LogWords(1) 1 0\neffect Finish 2 0\nO 3\n");
+    let code = built.linked();
+    let input = U256::from(7).to_be_bytes::<32>();
+
+    // Act
+    let (_, trace) = evmrun::World::new(&code).profile(&input);
+    let (out, _) = evmrun::World::new(&code).transact(Default::default(), U256::ZERO, &input);
+
+    // Assert
+    let ran: Vec<u8> = trace.steps.iter().map(|step| step.1).collect();
+    let at = ran.iter().position(|&op| op == 0xa2).unwrap();
+    assert_eq!(ran[at - 2..at], [0x5f, 0x5f]);
+    let logs: Vec<_> = out.logs().iter().map(|log| (log.data.topics().len(), log.data.data.to_vec())).collect();
+    assert_eq!(logs, [(2, vec![]), (0, input.to_vec())]);
+}
