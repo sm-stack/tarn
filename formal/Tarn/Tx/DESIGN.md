@@ -1075,6 +1075,13 @@ What a loop needs at once is on the stack, the words after it included. The
 optimizer has no other place for them here. A dozen or more leave no
 arrangement, or a search of minutes.
 
+**Who follows a turn.** The equation between a loop of the source and that of the
+graph ends with `past_loop` in [Reader](Reader.lean), and that of an `if` in a
+turn with `past_choose`, `past_fork` or their like. By `rfl` alone the kernel
+would unfold the turn on both sides and follow both ways of each `if` to its end:
+twenty `if`s one after the other are 2^20 ways
+([a test](../../Test/Tx/Turns.lean)).
+
 A turn may call, create or use ecrecover, see
 [the return buffer](#the-return-buffer-where-paths-meet).
 
