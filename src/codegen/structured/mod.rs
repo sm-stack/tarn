@@ -92,6 +92,7 @@ mod moves;
 pub(super) use moves::restore_order;
 use moves::{dug_out, finish_spills, cycle_order, turned, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
 mod stack;
+mod sink;
 mod guards;
 mod loops;
 mod branches;
@@ -204,6 +205,9 @@ pub struct Raise {
 
 #[derive(Clone)]
 pub struct Structured {
+    /// This frame before the schedules that are tried last. Two copies of a
+    /// graph are compared by it.
+    pub early: Option<Box<Structured>>,
     relocs: Vec<RelocSite>,
     /// Replay the winning layout without repeating the shape search.
     variant: Variant,
@@ -613,6 +617,12 @@ impl Mark {
 }
 
 impl Structured {
+    /// The frame that says which of two copies is better: a way that the last
+    /// schedules make cheaper in one is no reason to refuse the other.
+    pub fn early(&self) -> &Self {
+        self.early.as_deref().unwrap_or(self)
+    }
+
     /// Each turn includes its nested loops once. Charge the extra trips
     /// at the frequency of the containing loops. BODY records are in
     /// postorder, as are turn costs. Shared copy routines have no BODY.
@@ -725,11 +735,12 @@ impl Structured {
     /// cost no more. One dearer way then does not make a larger code win that
     /// is dearer on the others.
     pub fn stays(&self, new: &Self, opt: &Options) -> bool {
+        let (kept, new) = (self.early(), new.early());
         let size = Objective::size(opt);
         let objective = if opt.small { size } else { Objective { max_regress: 0, ..Objective::gas(opt) } };
         let calls = Objective { turns: TURNS, shared: false, ..size.at(0) };
-        self.improves_ways(new, &new.whole, &objective)
-            || opt.small && opt.fit == 0 && self.total(&calls) <= new.total(&calls) && self.total(&size) < new.total(&size)
+        kept.improves_ways(new, &new.whole, &objective)
+            || opt.small && opt.fit == 0 && kept.total(&calls) <= new.total(&calls) && kept.total(&size) < new.total(&size)
     }
 
     /// With one unconditional, fixed-count loop compare the actual
@@ -1220,6 +1231,8 @@ struct Emitter<'a> {
     /// operations of the kernel and not before them: a kernel with a jump
     /// by a table, whose table may then lie under a word loaded here.
     lead: Vec<Op>,
+    /// The wide constants that a region pushes where it starts (`sink`).
+    sunk: HashMap<usize, Vec<Op>>,
     /// Of a turn that leaves: its exit; the branches a side of which leaves,
     /// by their first choice, with whether that is the side taken and what
     /// each component is there; and each such branch laid out, by its mark, with

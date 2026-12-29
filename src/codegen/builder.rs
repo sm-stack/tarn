@@ -157,6 +157,13 @@ pub(super) fn has_room(low: &Lowered, opt: &Options, end: usize) -> bool {
     opened(low).values().any(|buffer| opt.under || buffer.base - buffer.lead > end)
 }
 
+/// Whether an ordered frame would keep a wide constant on its stack. Where it
+/// has none, `Options::sink` changes nothing.
+pub fn keeps_constants(low: &Lowered) -> bool {
+    let builder = Builder::new(low, &Options::default());
+    (0..low.ops.len()).any(|id| matches!(low.ops[id], LOp::Const(_) | LOp::Num(_)) && builder.pinned(id as u32))
+}
+
 impl<'a> Builder<'a> {
     pub(super) fn new(low: &'a Lowered, opt: &Options) -> Self {
         let n = low.ops.len();

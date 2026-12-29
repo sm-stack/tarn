@@ -195,6 +195,9 @@ pub struct Options {
     /// Keep no wide constant on the stack of an ordered frame: every call pays
     /// for one, whichever method reads it.
     pub bare: bool,
+    /// Push such a constant below the forks of the dispatch, where it is read
+    /// (`structured::sink`).
+    pub sink: bool,
     /// Split cheap live ranges in the pressure layout.
     pub remat: bool,
 }
@@ -276,6 +279,7 @@ impl Default for Options {
             either: false,
             trim: false,
             bare: false,
+            sink: false,
             remat: false,
         }
     }

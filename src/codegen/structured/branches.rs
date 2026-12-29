@@ -95,6 +95,7 @@ impl<'a> Emitter<'a> {
     /// laid out, up to the branch `last` if one is named: where the code
     /// then stands, and the operations not yet scheduled.
     pub(super) fn steps_of(&mut self, region: usize, mut at: LiveState, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(LiveState, Vec<Op>), LayoutError> {
+        pending.extend(self.sunk.remove(&region).into_iter().flatten());
         at = self.due(region, None, &mut pending, at, need)?;
         let count = self.laid.get(region).map_or(0, Vec::len);
         for k in 0..count {
@@ -288,7 +289,7 @@ impl<'a> Emitter<'a> {
 
     /// Whether region `at` of the dispatch goes on with it: it branches
     /// before it does anything.
-    fn dispatches(&self, at: usize) -> bool {
+    pub(super) fn dispatches(&self, at: usize) -> bool {
         self.within(at).iter()
             .find_map(|&id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id) || self.table(id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
             .unwrap_or(false)
@@ -319,8 +320,8 @@ impl<'a> Emitter<'a> {
     /// (`Options::arm_forms`), and where the arm starts by it.
     fn own_form(&mut self, k: usize, start: LiveState, need: &[u32]) -> Result<LiveState, LayoutError> {
         let form = self.opt.arm_forms.get(k).copied().unwrap_or(0);
-        let either = if form & crate::codegen::EITHER != 0 { crate::codegen::FORMS } else { 0 };
         self.sweeps |= k < crate::codegen::ARMS && self.opt.sweep_arms >> k & 1 != 0;
+        let either = if form & crate::codegen::EITHER != 0 { crate::codegen::FORMS } else { 0 };
         if form != 0 { self.opt = &self.forms[usize::from(form % crate::codegen::DROPS) + either]; }
         if form & crate::codegen::DROPS == 0 { return Ok(start); }
         // A loop's head has no dead word. On top one costs a POP.
@@ -331,7 +332,7 @@ impl<'a> Emitter<'a> {
     /// that leads to it. The last arm is what no test leads to, and refuses
     /// any other selector itself: `last` is where it does, by an EQ or a XOR
     /// (`polarity`).
-    fn selector(&self, c: u32, last: Option<usize>) -> Option<u32> {
+    pub(super) fn selector(&self, c: u32, last: Option<usize>) -> Option<u32> {
         let number = |v: u32| match self.low.ops[v as usize] { LOp::Num(n) => u32::try_from(n).ok(), _ => None };
         let asked = |id: usize| match self.low.ops[id] {
             LOp::Eq(a, b) | LOp::Xor(a, b) => number(b).map(|id| (a, id)).or(number(a).map(|id| (b, id))),

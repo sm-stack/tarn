@@ -107,7 +107,7 @@ mod frame_plan;
 mod project;
 mod schedules;
 
-use schedules::Schedule;
+use schedules::{Kept, Schedule};
 
 use tarn::codegen::{self, Fitted, Objective, Unify};
 use tarn::effort::{self, Effort};
@@ -481,6 +481,7 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
 
 /// Whether the layout of a rewritten graph is taken in place of `kept`.
 fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
+    let (new, kept) = (new.early(), kept.early());
     if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
         else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
 }
@@ -966,47 +967,54 @@ impl Kernel {
             // A router that missed its gas target is retried for size.
             // Once it fits, keep that schedule for the address rounds.
             if !replaying && asked.router && asked.small && built.linked().len() <= fit_limit(asked) {
-                schedules::keep(key, Schedule::Original, None);
+                schedules::keep(key, Kept::default());
                 if !built.foot_tests { words.omit_foot_tests(); }
                 return Some((built, words));
             }
-            if ordered && !replaying { each_method(&analysis, &words, &mut built, opt, base, label, false, &mut laid); }
+            if ordered && !replaying { each_method(&analysis, &words, &mut built, opt, base, label, Round::Own, &mut laid); }
         }
-        if let Some((schedule, gas)) = replay {
+        if let Some(kept) = replay {
             let emit = |schedule: &Schedule| match schedule {
                 Schedule::Original => Some(built.clone()),
                 _ => schedule.options(opt, asked).and_then(|trial| codegen::worked(|| analysis.emit(&words.places, &trial, base)).0.ok()),
             }.filter(|new| new.under.is_empty());
-            let mut new = emit(&schedule)?;
+            let mut new = emit(&kept.winner)?;
             // A call's allowance is relative to the winner for gas. A
             // change of constants can alter both layouts and the difference.
-            if let Some(first) = &gas {
+            if let Some(first) = &kept.gas {
                 let first = emit(first)?;
                 let objective = if opt.small { Objective::size(opt) } else { Objective::gas(asked) };
                 if !new.improves_ways(&first, &first.whole, &objective) { return None; }
                 charge(&mut new, first.methods);
             }
+            // Two copies are compared as they were before the last round.
+            if let Some(early) = &kept.early { new.early = Some(Box::new(emit(early)?)); }
             println!("  [{label}] replayed method schedules");
-            schedules::keep(key, schedule, gas);
+            schedules::keep(key, kept);
             if !new.foot_tests { words.omit_foot_tests(); }
             return Some((new, words));
         }
         // Then with the operands of a sum or an equality in either order.
-        if ordered { each_method(&analysis, &words, &mut built, opt, base, label, true, &mut laid); }
-        if asked.byte_gas > opt.byte_gas {
-            each_method(&analysis, &words, &mut built, &codegen::Options { max_regress: 0, ..*asked }, base, label, true, &mut laid);
+        let dear = codegen::Options { max_regress: 0, ..*asked };
+        let mut early = None;
+        for round in [Round::Either, Round::Late].into_iter().filter(|_| ordered) {
+            if round == Round::Late && !opt.small && asked.max_regress == 0 { early = Some((Box::new(built.clone()), laid.winner.clone())); }
+            each_method(&analysis, &words, &mut built, opt, base, label, round, &mut laid);
+            if asked.byte_gas > opt.byte_gas { each_method(&analysis, &words, &mut built, &dear, base, label, round, &mut laid); }
         }
         // This is the build for gas. What a call may pay is counted from it.
         let first = built.methods.clone();
         let gas = laid.winner.clone();
         if ordered && asked.max_regress > 0 {
             (laid.whole, laid.methods) = (built.whole.clone(), first.clone());
-            each_method(&analysis, &words, &mut built, asked, base, label, true, &mut laid);
+            for round in [Round::Either, Round::Late] { each_method(&analysis, &words, &mut built, asked, base, label, round, &mut laid); }
         }
         if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
         let changed = gas != laid.winner;
-        schedules::keep(key, laid.winner, changed.then_some(gas));
+        let (early, before) = early.unzip();
+        schedules::keep(key, Kept { early: before.filter(|before| *before != laid.winner), winner: laid.winner, gas: changed.then_some(gas) });
         charge(&mut built, first);
+        built.early = early;
         if !built.foot_tests { words.omit_foot_tests(); }
         Some((built, words))
     }
@@ -1018,6 +1026,18 @@ fn charge(built: &mut codegen::Structured, first: Vec<codegen::Method>) {
     }
 }
 
+/// Which schedules `each_method` tries. A later round starts from what the one
+/// before it kept, so no way that returns gets dearer than there.
+#[derive(Clone, Copy, PartialEq)]
+enum Round {
+    /// Each form as it is.
+    Own,
+    /// With `EITHER`.
+    Either,
+    /// With the constants below the forks.
+    Late,
+}
+
 /// The layouts of an ordered frame whose arms all have one schedule, each
 /// with its form, by the kind of dispatch they were laid out after and
 /// whether operands may come in either order.
@@ -1027,10 +1047,10 @@ struct Laid {
     /// may cost more is counted from there.
     whole: codegen::Method,
     methods: Vec<codegen::Method>,
-    all: Vec<((bool, bool, bool), Vec<(u8, codegen::Structured, Schedule)>)>,
+    all: Vec<((bool, bool, bool, bool), Vec<(u8, codegen::Structured, Schedule)>)>,
     winner: Schedule,
     /// The dispatch of the mix that was kept last. Later ones have it too.
-    kept: Option<(bool, bool)>,
+    kept: Option<(bool, bool, bool)>,
 }
 
 /// The most bytes of an arm that has every schedule, with a loop or without.
@@ -1042,17 +1062,22 @@ const SMALL_ARM: usize = 64;
 /// leaves on the stack is where each method begins. A mix takes the place of
 /// `built` where it improves on it.
 #[allow(clippy::too_many_arguments)]
-fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, either: bool, laid: &mut Laid) {
+fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, round: Round, laid: &mut Laid) {
     let low = analysis.low();
+    let (either, late) = (round != Round::Own, round == Round::Late);
     let objective = Objective::gas(opt);
     let calls: u64 = built.methods.iter().map(|m| m.expected(&objective).0).sum();
     let several = built.methods.iter().map(|m| m.returns.len()).sum::<usize>() > 1;
     let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
     if !several {
         // One way in: the frame has one schedule as an arm would.
-        let forms = (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER).filter(|_| either));
-        let trials: Vec<_> = forms.clone().map(|form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
-        for (form, new) in forms.zip(analysis.uniform(&words.places, &trials, base)) {
+        let forms: Vec<u8> = match round {
+            Round::Own => (0..codegen::LOOPING).collect(),
+            Round::Either => (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER)).collect(),
+            Round::Late => Vec::new(),
+        };
+        let trials: Vec<_> = forms.iter().map(|&form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
+        for (form, new) in forms.into_iter().zip(analysis.uniform(&words.places, &trials, base)) {
             let Some(new) = new else { continue };
             if new.improves_ways(built, &laid.whole, &objective) || built.whole.returns.is_empty() && new.improves(built) {
                 laid.winner = Schedule::one(opt, form, either);
@@ -1067,15 +1092,20 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     // The widest schedule is for a loop. Of a large arm it takes longer than all
     // the others together, so one without a loop does without it.
     let widest: Vec<bool> = built.methods.iter().map(|m| !m.turns.is_empty() || m.size <= SMALL_ARM).collect();
-    for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")] {
-        if either && laid.kept.is_some_and(|kept| kept != (pressure, bare)) { continue; }
-        let trial = |arm_forms| codegen::Options { pressure, bare, shapes: false, trim: either, arm_forms, ..*opt };
+    let constants = codegen::keeps_constants(low);
+    let dispatches = [(true, false, false, "pressure"), (false, false, false, "plain"), (true, true, false, "bare pressure"), (false, true, false, "bare plain"), (true, false, true, "sunk pressure"), (false, false, true, "sunk plain")];
+    for (pressure, bare, sink, dispatch) in dispatches.into_iter().filter(|dispatch| dispatch.2 == late) {
+        // Constants go below the forks after the dispatch that is best without,
+        // and with every form: one arm that gets dearer there refuses them all.
+        if sink && !(constants && laid.kept.is_none_or(|kept| kept.0 == pressure)) { continue; }
+        if either && !sink && laid.kept.is_some_and(|kept| kept != (pressure, bare, sink)) { continue; }
+        let trial = |arm_forms| codegen::Options { pressure, bare, sink, shapes: false, trim: either, arm_forms, ..*opt };
         // The form that is the dispatch's own is form 0.
         let own = if pressure { 5 } else { 1 };
         let forms: Vec<u8> = (0..if loops { codegen::FORMS as u8 } else { codegen::LOOPING }).filter(|&form| form != own)
             .flat_map(|form| [Some(form), loops.then_some(form + codegen::DROPS)]).flatten().collect();
         let of = |k: usize, form: u8| if form % codegen::DROPS == codegen::WIDEST && !widest.get(k).is_some_and(|&has| has) { 0 } else { form };
-        let kind = (pressure, bare, either);
+        let kind = (pressure, bare, sink, either);
         let known = laid.all.iter().position(|(known, _)| *known == kind).unwrap_or_else(|| {
             let more = forms.iter().map(|form| form + codegen::EITHER).filter(|_| either);
             let forms: Vec<_> = forms.iter().copied().chain(more).collect();
@@ -1108,7 +1138,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             if take {
                 new.notes.iter().for_each(|note| println!("  [{label}] {note}"));
                 laid.winner = Schedule::arms(&trial(mixed));
-                (*built, laid.kept) = (new, Some((pressure, bare)));
+                (*built, laid.kept) = (new, Some((pressure, bare, sink)));
             }
         }
     }

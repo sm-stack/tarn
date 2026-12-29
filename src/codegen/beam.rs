@@ -274,7 +274,7 @@ const FOUND_LIMIT: usize = 4_000_000;
 /// All that the search of `ops` from `beam` depends on, as two hashes. Which
 /// form another arm has is no part of it, nor what the layout does later.
 fn asked(ops: &[Op], beam: &[State], need: &[u32], p: u32, opt: &Options, tidy: bool) -> (u64, u64) {
-    let opt = Options { arm_forms: [0; super::ARMS], sweep_arms: 0, bare: false, trim: false, ..*opt };
+    let opt = Options { arm_forms: [0; super::ARMS], sweep_arms: 0, bare: false, sink: false, trim: false, ..*opt };
     let held = beam.iter().flat_map(|s| s.stack.iter().copied().chain(s.mem.iter().map(|m| m.0)));
     let made = ops.iter().flat_map(|op| op.result.iter().chain(&op.more).copied());
     let left: Vec<u32> = ops.iter().flat_map(Op::values).chain(held).chain(made).filter(|v| v & IMM == 0).map(|v| need[v as usize]).collect();

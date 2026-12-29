@@ -2386,7 +2386,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],
         base: 0, plan: vec![], steps: 0, wit: vec![], order: vec![3], switches: HashMap::new(),
         chained: HashSet::new(), placed: vec![], apart: vec![], aside: vec![], ways: vec![],
-        loops_at: vec![], marks: vec![], lead: vec![], left: vec![], shared: HashMap::new(),
+        loops_at: vec![], marks: vec![], lead: vec![], sunk: HashMap::new(), left: vec![], shared: HashMap::new(),
         scout: None, scores: vec![], pool: BTreeMap::new(), local: false, under: 0,
         exit: Some(Exit { label: 0, layout: vec![4, 5, 6], names: vec![4, 5, 6], zero: None }),
         leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]),
@@ -3874,6 +3874,29 @@ fn for_size_the_smaller_of_two_orders_stays_where_each_has_a_dearer_way() {
 }
 
 #[test]
+fn two_copies_are_compared_without_what_the_last_schedules_gain() {
+    // Arrange: the copy by first use has a cheaper way than the one in the
+    // graph's order, until a late schedule makes that way cheaper still.
+    let (low, words) = alike(6, 6);
+    let opt = Options { pressure: true, ..Options::default() };
+    let given = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let way = (0..given.whole.returns.len()).find(|k| !given.whole.reverts.contains(k)).unwrap();
+    let with = |less: u32, early: Option<&Structured>| {
+        let mut built = Structured { early: early.cloned().map(Box::new), ..given.clone() };
+        built.whole.returns[way] -= less;
+        built
+    };
+    let first_use = with(2, None);
+    let (alone, late) = (with(3, None), with(3, Some(&given)));
+
+    // Act
+    let stays = [&given, &alone, &late].map(|kept| kept.stays(&first_use, &opt));
+
+    // Assert
+    assert_eq!(stays, [false, true, false]);
+}
+
+#[test]
 fn a_layout_too_long_to_link_is_none_and_ends_no_search() {
     // Arrange: the code is short enough, and the word that it reads lies 255
     // words after its end.
@@ -4266,4 +4289,66 @@ fn a_log_without_data_pushes_two_zeros() {
     assert_eq!(ran[at - 2..at], [0x5f, 0x5f]);
     let logs: Vec<_> = out.logs().iter().map(|log| (log.data.topics().len(), log.data.data.to_vec())).collect();
     assert_eq!(logs, [(2, vec![]), (0, input.to_vec())]);
+}
+
+/// Methods 1 to 4 behind a test for those below 3. What each reads of three
+/// wide constants, twice: 1 and 2 the first, 3 the second, and 2 and 4 the third.
+fn wide_constants() -> (Lowered, crate::words::Words) {
+    let mut text = vec!["W 0".to_string(), "W 32".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let wide: Vec<usize> = [0xa1u8, 0xb2, 0xc3].iter().map(|byte| line(format!("U {}", format!("{byte:02x}").repeat(32)))).collect();
+    let mut asked = |number: u32, reads: &[usize]| {
+        let id = line(format!("U {number}"));
+        let mut value = 1;
+        for &constant in reads {
+            value = line(format!("wadd {value} {}", wide[constant]));
+            value = line(format!("wmul {value} 1"));
+            value = line(format!("wadd {value} {}", wide[constant]));
+        }
+        let store = line(format!("effect SStore - {id} {value}"));
+        let end = line(format!("effect Return {store} {value}"));
+        (line(format!("E 0 {id}")), end)
+    };
+    let [one, two, three, four] = [(1, &[0][..]), (2, &[0, 2]), (3, &[1]), (4, &[2])].map(|(number, reads)| asked(number, reads));
+    let [none, neither] = [(); 2].map(|_| line("effect Return - 1".into()));
+    let two = line(format!("effect Select - {} {} {none}", two.0, two.1));
+    let low = line(format!("effect Select - {} {} {two}", one.0, one.1));
+    let four = line(format!("effect Select - {} {} {neither}", four.0, four.1));
+    let high = line(format!("effect Select - {} {} {four}", three.0, three.1));
+    let split = line("U 3".into());
+    let below = line(format!("S 0 {split}"));
+    let all = line(format!("effect Select - {below} {low} {high}"));
+    line(format!("O {all}"));
+    lowered_with_stops(&(text.join("\n") + "\n"), true)
+}
+
+#[test]
+fn a_wide_constant_is_pushed_below_the_forks_that_lead_to_its_readers() {
+    // Arrange
+    let (low, words) = wide_constants();
+    let lay = |sink, runs, byte_gas| {
+        let options = Options { pressure: true, sink, runs, byte_gas, ..Options::default() };
+        emit_structured(&low, &words.places, &options, 0).unwrap()
+    };
+    let pushes = |built: &Structured, k: u64| {
+        let input = [k, 7].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let (out, trace) = evmrun::World::new(&built.linked()).profile(&input);
+        assert!(out.error.is_none());
+        (trace.steps.iter().filter(|step| step.1 == 0x7f).count(), out.output)
+    };
+    let given = lay(false, 200, 1530);
+
+    // Act: where a byte is dear, and where only the gas of a call counts.
+    let (sunk, free) = (lay(true, 200, 1530), lay(true, 1_000_000, 200));
+
+    // Assert: the third constant has readers on both sides of the first fork.
+    // It stays at the entry unless a second copy of it is worth its bytes.
+    let counts = |built: &Structured| [1, 2, 3, 4].map(|k| pushes(built, k).0);
+    assert_eq!((counts(&given), counts(&sunk), counts(&free)), ([3; 4], [2, 2, 2, 1], [1, 2, 1, 1]));
+    assert!(sunk.linked().len() <= given.linked().len() && free.linked().len() > given.linked().len());
+    for k in 1..=4 {
+        assert_eq!(pushes(&given, k).1, pushes(&sunk, k).1);
+        assert_eq!(pushes(&given, k).1, pushes(&free, k).1);
+        assert!(called(&sunk, k as usize).0 < called(&given, k as usize).0);
+    }
 }
