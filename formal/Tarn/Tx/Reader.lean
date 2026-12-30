@@ -2822,6 +2822,17 @@ private theorem byte_small (s x : Nat) : wbyte s x < W := by
   · exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
   · decide
 
+/-- Keep a decision intact through simplification, until it can be grouped
+    with other results of the same test. -/
+private def decision (c x y : Nat) := Tarn.choose c x y
+
+private theorem chooseBound (c x y : Nat) (hx : x < W) (hy : y < W) : decision c x y < W := by
+  unfold decision Tarn.choose
+  split <;> assumption
+
+private theorem andBound (x y : Nat) (hy : y < W) : wand x y < W := Nat.lt_of_le_of_lt Nat.and_le_right hy
+private theorem orBound (x y : Nat) (hx : x < W) (hy : y < W) : wor x y < W := Nat.or_lt_two_pow hx hy
+
 /-- That the word `v` fits, from what it is made of. -/
 private partial def fits? (v : Expr) : Option Expr := do
   let v := v.consumeMData
@@ -2830,6 +2841,9 @@ private partial def fits? (v : Expr) : Option Expr := do
     (``smodW,``Kernel.smodW_lt),(``weq,``Link.eq_lt),(``wlt,``Link.lt_lt),(``sltW,``Link.slt_lt)]
   match f,v.getAppArgs with
   | ``Word256.val,#[d,x] => return mkApp2 (mkConst ``Word256.bound) d x
+  | ``wand,#[x,y] => return mkApp3 (mkConst ``andBound) x y (← fits? y)
+  | ``wor,#[x,y] => return mkApp4 (mkConst ``orBound) x y (← fits? x) (← fits? y)
+  | ``decision,#[c,x,y] => return mkApp5 (mkConst ``chooseBound) c x y (← fits? x) (← fits? y)
   | ``wshr,#[s,x] => return mkApp3 (mkConst ``shr_small) s x (← fits? x)
   | ``wbyte,#[s,x] => return mkApp2 (mkConst ``byte_small) s x
   | ``wiszero,#[x] => return mkApp (mkConst ``Link.zero_lt) x
@@ -2870,8 +2884,10 @@ private theorem min_left (x y : Nat) (hx : x < W) :
 private theorem chooseZero (c x y : Nat) :
     Tarn.choose c x y = if c = 0 then y else x := rfl
 
-/-- An `if` between two numbers, where each is below 2^256. It stays as it is
-    otherwise, and the graph has no node for it. -/
+private theorem chooseIf (p : Prop) [Decidable p] (x y : Nat) :
+    (if p then x else y) = decision (boolWord (decide p)) x y := by
+  by_cases h : p <;> simp [h,decision,Tarn.choose,boolWord]
+
 private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
   if e.isAppOfArity ``Min.min 4 && (e.getArg! 0).isConstOf ``Nat then
     let x := e.getArg! 2
@@ -2884,19 +2900,28 @@ private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
     let some (_,_,to) := (← inferType proof).eq? | return none
     return some {expr := to,proof? := some proof}
   unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat do return none
-  let some hm ← bounded? (e.getArg! 3) | return none
-  let some hn ← bounded? (e.getArg! 4) | return none
-  let proof := mkAppN (mkConst ``Link.nat_ite) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4,hm,hn]
+  let easy (x : Expr) := !x.hasFVar || x.isAppOf ``Word256.val || x.isFVar
+  -- A pair of literals is cheaper as one mask. A computed operand can
+  -- instead be left in its own arm, sharing the test with other words.
+  let proof ← if easy (e.getArg! 3) && easy e.appArg! then do
+      let some hm ← bounded? (e.getArg! 3) | return none
+      let some hn ← bounded? e.appArg! | return none
+      pure (mkAppN (mkConst ``Link.nat_ite) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4,hm,hn])
+    else pure (mkAppN (mkConst ``chooseIf) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4])
   let some (_,_,to) := (← inferType proof).eq? | return none
   return some {expr := to,proof? := some proof}
 
-/-- A flag of a condition with each `if p then a else b` in it as a test of a
+/- A flag of a condition with each `if p then a else b` in it as a test of a
     word, and why. None where it has none. A flag that is stored or returned
     is a word already, by `Link.flag_ite`. -/
+private theorem chooseBool (p : Prop) [Decidable p] (a b : Bool) :
+    (if p then a else b) = decide (decision (boolWord (decide p)) (boolWord a) (boolWord b) ≠ 0) := by
+  by_cases h : p <;> cases a <;> cases b <;> simp [h,boolWord,decision,Tarn.choose]
+
 private partial def flagPicks (b : Expr) : MetaM (Option (Expr × Expr)) := do
   let b := b.consumeMData
   if b.isAppOfArity ``_root_.ite 5 then
-    let h := mkAppN (mkConst ``Link.flag_pick) #[b.getArg! 1,b.getArg! 2,b.getArg! 3,b.appArg!]
+    let h := mkAppN (mkConst ``chooseBool) #[b.getArg! 1,b.getArg! 2,b.getArg! 3,b.appArg!]
     let some (_,_,to) := (← inferType h).eq? | return none
     return some (to,h)
   if b.isAppOfArity ``Bool.not 1 then
@@ -3379,6 +3404,10 @@ private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
     let some a ← carryBound (x.getArg! 3) | return none
     let some b ← carryBound x.appArg! | return none
     return some (mkAppN (mkConst ``choice_small) #[x.getArg! 1,x.getArg! 2,x.getArg! 3,x.appArg!,a,b])
+  if x.isAppOfArity ``decision 3 then
+    let some a ← carryBound (x.getArg! 1) | return none
+    let some b ← carryBound x.appArg! | return none
+    return some (mkApp5 (mkConst ``chooseBound) (x.getArg! 0) (x.getArg! 1) x.appArg! a b)
   if x.isAppOfArity ``wxor 2 then
     let some a ← carryBound (x.getArg! 0) | return none
     let some b ← carryBound x.appArg! | return none
@@ -3456,6 +3485,78 @@ where
     if x.isProj || x.isAppOf ``Prod.fst || x.isAppOf ``Prod.snd then
       if let some v ← reduceProj? x then return v
     return x
+
+private theorem chooseWord (c x y : Nat) (hx : x < W) (hy : y < W) :
+    (⟨decision c x y,chooseBound c x y hx hy⟩ : U256) =
+      if c = 0 then ⟨y,hy⟩ else ⟨x,hx⟩ := by
+  unfold decision Tarn.choose
+  split <;> rfl
+
+private theorem chooseMore {σ : Type} {c : Nat} {w a b : U256} {ws xs ys : σ}
+    (h : w = if c = 0 then a else b) (hs : ws = if c = 0 then xs else ys) :
+    (w,ws) = if c = 0 then (a,xs) else (b,ys) := by
+  rw [h,hs]
+  split <;> rfl
+
+private theorem chooseTogether {σ : Type} {c : Nat} {w a b : σ}
+    (h : w = if c = 0 then a else b) (k : σ → Link.Entry) :
+    k w = Link.joined k (fun j => if c = 0 then j a else j b) := by
+  rw [h]
+  unfold Link.joined
+  split <;> rfl
+
+/-- Lower all the words of the first decision together. Its operands can
+    use earlier decisions, so take an innermost one. Only take decisions
+    needed by this step. No other arm should pay for them. -/
+private def choiceAction (e : Expr) : MetaM (Option Simp.Result) := do
+  let some a := (if e.isAppOfArity ``Bind.bind 6 then some (e.getArg! 4)
+    else if e.isAppOfArity ``_root_.ite 5 then some (e.getArg! 1)
+    else if e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5 then some e.appFn!.appFn!
+    else if e.isAppOfArity ``Link.leave 3 || e.isAppOfArity ``Pure.pure 4 then some e.appArg!
+    else none) | return none
+  let ready (t : Expr) := t.isAppOfArity ``decision 3 && !t.hasLooseBVars &&
+    !t.getAppArgs.any (fun x => (x.find? (·.isAppOfArity ``decision 3)).isSome)
+  let some q := a.find? ready | return none
+  unless ← Joining.isEntry (← inferType e) do return none
+  let c := q.getArg! 0
+  let mut qs := #[q]
+  while true do
+    let some r := a.find? (fun t => ready t && t.getArg! 0 == c && !qs.contains t) | break
+    qs := qs.push r
+  let expose (n : Expr) : MetaM Expr := do
+    if !n.isProj && !(← isProjectionFn (n.getAppFn.constName?.getD .anonymous)) then return n
+    withCanUnfoldPred (fun _ d => pure (d.name != ``Word256.val && !isOperation d.name)) (whnf n)
+  let mut bundle := none
+  for t in qs.reverse do
+    let x ← expose (t.getArg! 1)
+    let y ← expose t.appArg!
+    let some hx ← carryBound x | return none
+    let some hy ← carryBound y | return none
+    let h := mkApp5 (mkConst ``chooseWord) c x y hx hy
+    bundle ← match bundle with
+      | none => pure (some h)
+      | some hs => some <$> mkAppM ``chooseMore #[h,hs]
+  let some h := bundle | return none
+  let some (ty,_,_) := (← inferType h).eq? | throwError "expected a word tuple"
+  let k ← withLocalDeclD `ws ty fun ws => do
+    let mut rest := ws
+    let mut args := #[]
+    for i in [:qs.size] do
+      if i+1 == qs.size then args := args.push (wordAsNat rest)
+      else
+        args := args.push (wordAsNat (← mkAppM ``Prod.fst #[rest]))
+        rest ← mkAppM ``Prod.snd #[rest]
+    let changed := e.replace fun t => do
+      if t.isAppOfArity ``chooseBound 5 then
+        let i ← qs.idxOf? (mkApp3 (mkConst ``decision) (t.getArg! 0) (t.getArg! 1) (t.getArg! 2))
+        return mkApp2 (mkConst ``Word256.bound) (mkConst ``Domain.uint) args[i]!.appArg!
+      return args[← qs.idxOf? t]!
+    let fixed ← Core.transform changed (post := fun t => do
+      if let some r := refitted t then return .done r
+      return .done t)
+    mkLambdaFVars #[ws] fixed
+  let proof ← mkAppM ``chooseTogether #[h,k]
+  return some {expr := (← inferType proof).appArg!,proof? := some proof}
 
 private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5 do return none
@@ -3926,6 +4027,29 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     liftTermElabM <| Meta.transform value (pre := fun e => do
       if let some flat ← fixedTurns e then return .done flat
       return .continue)
+  -- Finish the case split only once the decoder has supplied the arguments.
+  -- Projection redexes and old Decidable instances can hide another use of
+  -- exactly the same word in a dependent term.
+  let (value,proof) ← if !(value.find? (·.isAppOf ``decision)).isSome then pure (value,proof) else liftTermElabM do
+    let value ← Meta.transform value (post := fun e => do
+      if e.isAppOfArity ``_root_.ite 5 then
+        let p := e.getArg! 1
+        if p.isAppOfArity ``Eq 3 && (p.getArg! 0).isConstOf ``Bool then
+          let i := mkApp2 (mkConst ``instDecidableEqBool) (p.getArg! 1) p.appArg!
+          return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i))
+      if e.isAppOfArity ``Decidable.decide 2 then
+        let p := e.getArg! 0
+        if [``Eq,``LT.lt,``LE.le,``Ne,``GT.gt,``GE.ge].any p.isAppOf && (p.getArg! 0).isConstOf ``Nat then
+          return .done (mkApp2 e.getAppFn p (← synthInstance (mkApp (mkConst ``Decidable) p)))
+      if e.isApp && (← getProjectionFnInfo? (e.getAppFn.constName?.getD .anonymous)).any (!·.fromClass) then
+        if let some u ← unfoldDefinition? e then
+          if let some x ← reduceProj? u then return .done x
+      return .done e)
+    let pre (e : Expr) : Simp.SimpM Simp.Step := do
+      if let some r ← choiceAction e then return .visit r
+      return .continue
+    let (r,_) ← Simp.main value (← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000}) (methods := {pre})
+    return (r.expr,← mkEqTrans proof (← r.getProof))
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
