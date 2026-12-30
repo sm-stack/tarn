@@ -3,6 +3,7 @@ import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
+import Tarn.Tx.Affine
 import Tarn.Tx.Written
 import Tarn.Tx.Place
 import Tarn.Tx.Joining
@@ -2972,6 +2973,40 @@ private def closed? (e : Expr) : MetaM (Option Nat) := do
   if e.hasFVar || e.hasMVar || e.hasLooseBVars then return none
   return (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} e)).rawNatLit?
 
+/-- Replace an address with a carried word when its literal stride and
+    endpoints fit. Rebuild the leave so the new pointer is an ordinary
+    carried slot for both the reader and the backend. -/
+private def addressTurn (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let #[state,count,init,turn,rest] := e.getAppArgs | return none
+  if (state.find? fun t => t.isConstOf ``Array || t.isConstOf ``List).isSome then return none
+  let some n ← closed? count | return none
+  unless n > 4 do return none
+  withLocalDeclD `i (mkConst ``Nat) fun i => do
+    let body := turn.beta #[i]
+    let some addr := body.find? fun a => a.isAppOfArity ``wadd 2 &&
+      a.appArg!.isAppOfArity ``wmul 2 && (a.appArg!.appFn!.appArg! == i || a.appArg!.appArg! == i) | return none
+    let left := addr.appArg!.appArg! == i
+    let start := addr.appFn!.appArg!
+    let scale := if left then addr.appArg!.appFn!.appArg! else addr.appArg!.appArg!
+    let some a ← closed? start | return none
+    let some c ← closed? scale | return none
+    unless a < W && c < W do return none
+    let stride : DAG.Stride := if c > W/2 then ⟨true,W-c⟩ else ⟨false,c⟩
+    unless stride.fits (DAG.bare [.num a,.num n]) [] 0 1 do return none
+    let f ← withLocalDeclD `ptr (mkConst ``Nat) fun p =>
+      mkLambdaFVars #[i,p] (body.replace fun t => if t == addr then some p else none)
+    let h := mkAppN (mkConst (if left then ``Link.affineLeft else ``Link.affine)) #[state,count,start,scale,init,f,rest]
+    let some (_,_,rhs) := (← inferType h).eq? | return none
+    let rhs ← Meta.transform rhs (post := fun t => do
+      if t.isAppOfArity ``Link.leave 3 && t.appFn!.appArg!.isLambda then
+        let call := t.appFn!.appArg!.beta #[t.appArg!]
+        if call.isApp && call.appFn!.isFVar && call.appArg!.isAppOf ``Prod.mk then
+          return .done (← mkAppM ``Link.leave #[call.appFn!,call.appArg!])
+      if t.isApp && t.getAppFn.isLambda then return .visit t.headBeta
+      return .done t)
+    return some {expr := rhs,proof? := some h}
+
 /-- Try the straight expression for a short closed trip count. Only accept a
     turn that hands a value straight to its continuation. Branches, effects
     and arrays keep their loop. A shared expression counts once, so repeating
@@ -2995,6 +3030,40 @@ private def fixedTurns (e : Expr) : MetaM (Option Expr) := do
   unless after ≤ before + 32 && after ≤ 512 do return none
   unless ← withTransparency .all (isDefEq e flat) do return none
   return some flat
+
+/-- Forward literal cells while the array is private to a straight chain
+    of reads and writes. The final term has to compute to the source. -/
+private def fixedCells (e xs rest : Expr) : MetaM (Option Expr) := do
+  let some n ← closed? (xs.getArg! 1) | return none
+  unless n ≤ 32 do return none
+  withLocalDeclD `cells (← inferType xs) fun v => do
+    let mut cells := Array.replicate n xs.appArg!
+    let mut t := rest.beta #[v]
+    for _ in [:64] do
+      t := t.consumeMData
+      if !t.containsFVar v.fvarId! then
+        if ← withTransparency .all (isDefEq e t) then return some t
+        return none
+      if t.isAppOfArity ``_root_.ite 5 then
+        let p := (t.getArg! 1).consumeMData
+        unless p.isAppOfArity ``LT.lt 4 && p.appArg!.isAppOf ``Array.size && p.appArg!.appArg! == v do return none
+        let some i ← closed? p.appFn!.appArg! | return none
+        if i ≥ n then return none
+        t := t.appFn!.appArg!
+      else
+        unless t.isAppOfArity ``Bind.bind 6 do return none
+        let op := (t.getArg! 4).consumeMData
+        let read := op.isAppOfArity ``Link.peek 2
+        unless read || op.isAppOfArity ``Link.poke 3 || op.isAppOfArity ``Surface.Checked.set 7 do return none
+        let access := if read then op else op.appFn!
+        unless access.appFn!.appArg! == v do return none
+        let some i ← closed? access.appArg! | return none
+        let some value := cells[i]? | return none
+        if read then t := t.appArg!.beta #[value]
+        else
+          cells := cells.set! i op.appArg!
+          t := t.appArg!.beta #[v]
+    return none
 
 /-- Allocate repeated cells with the same checked writes as a push loop. -/
 private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
@@ -3022,6 +3091,7 @@ private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
           | _ => none
         else if t == xs then some v else none
     mkLambdaFVars #[v] body
+  if let some t ← fixedCells e xs rest then return some {expr := t}
   let h := mkApp3 (mkConst ``Link.replicated) (xs.getArg! 1) xs.appArg! rest
   let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
   return some {expr := to,proof? := some h}
@@ -3669,6 +3739,13 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let r ← r.mkEqTrans filled
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
+  let (value,proof) ← if !(value.find? fun t => t.isAppOfArity ``Link.loop 5 && ((t.getArg! 3).find? (·.isAppOf ``wmul)).isSome).isSome then pure (value,proof) else
+    liftTermElabM do
+      let pre (e : Expr) : Simp.SimpM Simp.Step := do
+        if let some r ← addressTurn e then return .done r
+        return .continue
+      let (r,_) ← Simp.main value (← Simp.mkContext {zeta := false, iota := false}) (methods := {pre})
+      return (r.expr,← mkEqTrans proof (← r.getProof))
   -- Once all method arguments are in place, try a definitionally equal
   -- straight body. The kernel checks the same equation against the result.
   let value ← if !(value.find? (·.isAppOf ``Link.loop)).isSome then pure value else
