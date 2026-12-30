@@ -266,32 +266,23 @@ def run (args : List String) : IO Unit := do
   -- One that cannot be laid out is as one that does not fit.
   let tried (size : IO Nat) : IO Nat := do
     try size catch why => if refused why then return room+1 else throw why
-  -- Whether the first layout was enough is said beside the router.
-  let leave : IO (Fits × Bool) := do
+  let leave : IO Fits := do
     let mut (gone,size) := (0,size)
     for _ in [0:n+1] do
       let takes ← plan "__split" said (toString gone) size
       gone := count takes
       without takes
-      -- A fitting trial suffices to begin the address rounds. Confirm any
-      -- refusal with the full search before moving another method.
-      let trial ← tried do return (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
-      size ← if trial ≤ room then pure trial else full
-      if size ≤ room then return (← Fits.now takes size,trial ≤ room)
+      -- The full search, since each facet has this length in its code: that of
+      -- a trial would have them all laid out once more.
+      size ← tried full
+      if size ≤ room then return ← Fits.now takes size
     throw (.userError "no router within the limit")
-  let (start,quick) ← leave
+  let before ← leave
   -- Methods come back into the bytes that are left, but for a hundredth: the
   -- facets are not laid out yet. No method may share code to make room for one,
   -- so a router that shares any takes none back.
   let most := room - room / 100
-  let mut before := start
-  let mut shares ← tight
-  if quick && shares then
-    let now ← tried full
-    if now ≤ room then
-      before ← Fits.now before.takes now
-      shares ← tight
-    else before.restore
+  let shares ← tight
   let mut best := before
   let mut spare := if shares then 0 else most - before.size
   for _ in [0:3] do
