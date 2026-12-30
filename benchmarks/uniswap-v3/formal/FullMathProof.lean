@@ -3,6 +3,7 @@
    of 512 bits rounded down, `mulDivRoundingUp` the same rounded up, and each
    reverts where that is no word or the divisor is 0, and nowhere else. -/
 import FullMath
+import Tarn.Tx.RunProof
 
 namespace FullMath
 open Tarn Tarn.Tx
