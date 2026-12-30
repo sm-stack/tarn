@@ -614,7 +614,7 @@ export const benchmarks: Benchmark[] = [
     ],
     runtime: '11,568 B (smallest build of solc 12,746 B)',
     tradeoffs: [],
-    note: 'Proved: a market never owes more than it was supplied with and nobody takes from an account without leave, through reentrancy of any depth and under the premises that its README names.',
+    note: 'Proved: a market never owes more than it was supplied with and others, without leave, take no supply shares from an account, make it owe no more borrow shares and take no collateral but by liquidating it, through reentrancy of any depth and under the premises that its README names.',
     href: '/benchmarks/contracts#morpho-blue',
     source: `${repo}/morpho-blue`,
   },

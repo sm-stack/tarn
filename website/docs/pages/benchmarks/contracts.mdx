@@ -145,7 +145,7 @@ every state and every answer of its callees.
 | | Beyond that | Not proved |
 | --- | --- | --- |
 | ERC-20 | The balances, allowances, supply, events and errors of each method that writes | One theorem over all methods or over a sequence of calls |
-| Morpho Blue | A market never owes more than it was supplied with, its shares are those of its accounts, and nobody takes from an account that has not authorized them | That Morpho holds the tokens |
+| Morpho Blue | A market never owes more than it was supplied with, its shares are those of its accounts, and others, whom an account has not authorized, take no supply shares from it, make it owe no more borrow shares and take no collateral unless they liquidate it, which they cannot while it owes nothing | That Morpho holds the tokens |
 | Safe v1.4.1 | Nothing | Any property of a Safe, such as that a transaction needs its signatures |
 | Seaport 1.6, basic orders | A call that commits fills one open order, raises the sender's counter or changes no storage. While an order is being filled none changes anything | That the filler was allowed to, and that each side gets what the order says |
 | Uniswap v3, pool math | `mulDiv` is exact, in the bytes too | How close a price is to its tick, and anything about the swap step |

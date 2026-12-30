@@ -56,7 +56,7 @@ input by forwarding too little gas.
 
 | Limit | Value |
 | --- | --- |
-| Contract size | 24,576 B (EIP-170) for each code. [Larger contracts](#contracts-over-24576-bytes) are split: a stateless one into pinned satellites (up to 8, or 12 at >=1,000 runs), a stateful one into facets behind a router |
+| Contract size | 24,576 B (EIP-170) for each code. [Larger contracts](#contracts-over-24576-bytes) are split: a stateless one into Main and pinned satellites (up to 8 contracts with Main, so 7 satellites, or 12 and 11 at >=1,000 runs), a stateful one into facets behind a router |
 | Creation code | Uses `PUSH0` (Shanghai+) |
 | Lean toolchain | Pinned to Lean 4.36.0 ([version policy](/reference/policies#versions)) |
 

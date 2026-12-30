@@ -9,9 +9,10 @@ order, the arithmetic, the calls, the events and the revert strings of the
 original. The compiler proves that the bytecode computes that source, and
 [Spec.lean](formal/Spec.lean) proves what the source keeps: a market never owes
 more than it was supplied with, its shares are those of its accounts, and
-nobody takes from an account that has not authorized them. The contracts that it
-calls may answer anything and may call Morpho again, to any depth. That this is
-the only way in which they change Morpho's storage is
+others, whom an account has not authorized, take no supply shares from it, make
+it owe no more shares, and take no collateral unless they liquidate it. The
+contracts that it calls may answer anything and may call Morpho again, to any
+depth. That this is the only way in which they change Morpho's storage is
 [an assumption](#what-is-proved), and so is that the hashes at hand do not
 collide.
 

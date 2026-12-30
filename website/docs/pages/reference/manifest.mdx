@@ -139,7 +139,7 @@ setFee = 0
 | `fork` | `"glamsterdam"` | What a deployed byte costs when layouts are compared: 1,530 gas, or 200 with `"osaka"`. It changes neither the opcodes nor the theorem |
 | `opt` | `"gas"` | `"size"` asks for the fewest bytes: repeated code is there once and is jumped to |
 | `max_regress` | `0` | With `opt = "gas"`: what a call that returns may cost more, in gas, where that saves bytes worth it |
-| `join_after` | `256` | How many steps a method may repeat after its `if`s before what follows is compiled once, with a jump from either side. `0` never repeats any |
+| `join_after` | `256` | How many steps a method may repeat after its `if`s before what follows is compiled once, with a jump from either side. `0` compiles it once wherever the sides can share it. It is still repeated where they leave a value that a join cannot carry, such as a `Nat` with no known bound, or where it reads the answer of a call from before the `if` and a side makes another call |
 | `namespace` | none | Puts the generated modules under `<namespace>/`, so that one module can import the witnesses of several projects |
 | `raw_entry` | `false` | For an entry without a `tx_dispatch` table. The audit then checks no selectors |
 
