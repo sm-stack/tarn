@@ -121,18 +121,22 @@ private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
   let type ← whnfR type
   if type.isAppOf ``PUnit then return mkConst ``PUnit.unit type.getAppFn.constLevels!
   if type.isAppOfArity ``Prod 2 then
+    let n ← stateSize (type.getArg! 0)
     return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
-      #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take 1),← stateOf (type.getArg! 1) (xs.drop 1)]
-  return mkApp (mkConst ``taggedWord) xs.head!
+      #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take n),← stateOf (type.getArg! 1) (xs.drop n)]
+  let [x] := xs | throwError "expected one word of a loop state"
+  return mkApp (mkConst ``taggedWord) x
 
 /-- A state of U256 words. -/
 private partial def stateFrom (type : Expr) (xs : List Expr) : MetaM Expr := do
   let type ← whnfR type
   if type.isAppOf ``PUnit then return mkConst ``PUnit.unit type.getAppFn.constLevels!
-  let x::rest := xs | throwError "a state has too few words"
-  if rest.isEmpty then return x
-  return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
-    #[type.getArg! 0,type.getArg! 1,x,← stateFrom (type.getArg! 1) rest]
+  if type.isAppOfArity ``Prod 2 then
+    let n ← stateSize (type.getArg! 0)
+    return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
+      #[type.getArg! 0,type.getArg! 1,← stateFrom (type.getArg! 0) (xs.take n),← stateFrom (type.getArg! 1) (xs.drop n)]
+  let [x] := xs | throwError "expected one word of a loop state"
+  return x
 
 /-- The parts of a pair that is written out. -/
 private partial def unpaired (e : Expr) : Expr :=
@@ -1093,6 +1097,8 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do
     if a.isAppOfArity name 1 then return marked DAG.lookCount #[mkRawNatLit kind,scalarArg a.appArg!] k
   if a.isAppOfArity ``Tx.blobhash 1 then return marked DAG.blobCount #[scalarArg a.appArg!] k
+  if a.isAppOfArity ``FromPure.tableWord 2 then
+    return marked DAG.tableCount (#[scalarArg a.appArg!] ++ (← entries (a.getArg! 0))) (taggedCont k)
   if a.isAppOfArity ``Link.entry 2 then return marked DAG.tableCount (#[scalarArg a.appArg!] ++ (← entries (a.getArg! 0))) k
   if a.isAppOfArity ``Tx.codeWords 3 then return some (← copyHead (a.getArg! 0) (a.getArg! 1) (a.getArg! 2) k)
   if a.isAppOfArity ``DAG.codeWord 1 then return marked DAG.codeWordCount #[a.appArg!] k
@@ -1824,13 +1830,15 @@ private structure Writes where
 /-- The loops that are not linked yet, in order, and the lists that lie open,
     the upper one first. -/
 private structure Lists where
+  part : Name
   loops : IO.Ref (List Writes)
   now : List Listed := []
 
 /-- Transport the byte equations of each live region into a child loop. -/
-private def suspendedLists (suspended : List Listed) (us below : Expr) : MetaM (List Listed) := do
+private def suspendedLists (suspended : List Listed) (us below : Expr) (skip : Option Nat := none) : MetaM (List Listed) := do
   let lower ← inferType us
   suspended.zipIdx.mapM fun (r,j) => do
+    if skip == some j then return r
     let at_ ← withLocalDeclD `a lower fun a => mkLambdaFVars #[a] (mkApp a (mkRawNatLit j))
     let from_ ← mkCongrArg at_ below
     let some was ← (match r.indexed with | some h => pure (some h) | none => bytesOf? r.ws)
@@ -1840,7 +1848,11 @@ private def suspendedLists (suspended : List Listed) (us below : Expr) : MetaM (
     let all ← if j == 0 then pure us else withLocalDeclD `i (mkConst ``Nat) fun i => do
       mkLambdaFVars #[i] (mkApp us (← mkAppM ``HAdd.hAdd #[i,mkNatLit j]))
     let table ← r.table.mapM fun t => do pure {t with is := ← mkEqTrans from_ t.is}
-    return {r with bs, all, table, indexed := some eq}
+    -- A later write under this suspended region rebuilds the stack from
+    -- this tail. It must refer to this loop's parameters at every depth.
+    let tail ← withLocalDeclD `i (mkConst ``Nat) fun i => do
+      mkLambdaFVars #[i] (mkApp us (← mkAppM ``HAdd.hAdd #[i,mkNatLit (j+1)]))
+    return {r with bs, us := tail, all, table, indexed := some eq}
 
 /-- Whether `e` has the list, and not only how many words it has. -/
 private def Listed.used (l : Listed) (e : Expr) : Bool :=
@@ -1849,7 +1861,8 @@ private def Listed.used (l : Listed) (e : Expr) : Bool :=
 
 /-- The lists before `e`. One that nothing uses any more is closed. -/
 private def Lists.before (l : Lists) (e : Expr) : Lists :=
-  {l with now := l.now.filter fun x => x.apart || x.used e && x.used (unpaired e)}
+  let once := Thunk.mk fun _ => unpaired e
+  {l with now := l.now.filter fun x => x.apart || x.used e && x.used once.get}
 
 /-- The lists in the two arms of an `if`, as the exporter has them: one arm
     hands the lists over for the last time. -/
@@ -1952,15 +1965,14 @@ private def oldTable : String := "an element of a table was written, and what fo
 /-- The end of a turn that goes on with its table. -/
 private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
   let #[_,next,a] := e.getAppArgs | throwError "expected the end of a turn"
-  let some {bs, table := some t, ..} := now.head? | throwError "a turn has no table"
   let some (h,grows) ← (← getLCtx).findDeclM? fun d => do
       let type ← instantiateMVars d.type
-      return if (type.isAppOf ``Link.Kept || type.isAppOf ``Link.Pushed) && type.appFn!.appArg! == next then
+      return if (type.isAppOf ``Link.Kept || type.isAppOf ``Link.KeptBelow || type.isAppOf ``Link.Pushed) && type.appFn!.appArg! == next then
         some (d.toExpr,type.isAppOf ``Link.Pushed) else none
     | throwError "expected what a turn leads to"
   let list := partOf a 1
   let (xs,more) := if grows && list.isAppOfArity ``Array.push 3 then ((list.getArg! 1).consumeMData,#[list.appArg!]) else (list,#[])
-  unless xs == t.xs do throwError m!"{oldTable}{indentExpr xs}{indentExpr t.xs}"
+  let some {bs, table := some t, ..} := now.find? (fun r => r.table.any (·.xs == xs)) | throwError oldTable
   return mkAppN h (#[partOf a 0,xs,bs] ++ more ++ #[s,t.is,t.len])
 
 /-- The end of a turn that leaves the lists alone while they lie open. -/
@@ -2242,16 +2254,21 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   -- that one. It leaves the list alone or, with `words`, goes on with it.
   let openLoop (type n init turn rest : Expr) (breaks : Bool) (words : Option Expr) : MetaM Expr := do
     let l::more := lists.now | throwError "expected a list"
-    -- What follows the loop has its bytes by a name.
-    unless l.bs.isFVar do
-      let some is ← bytesOf? l.ws | throwError "a list of unknown bytes"
-      let old := (l.bs,l.us)
+    -- A write below this table rebuilds the stack. Abstract the rebuilt
+    -- stack before binding a turn and transport all its byte equations.
+    unless l.bs.isFVar && l.us.isFVar do
       return ← withLocalDeclD `bs (toTypeExpr (List Nat)) fun bs => do
         withLocalDeclD `us (← inferType l.us) fun us => do
-        withLocalDeclD `is (← mkEq bs (mkApp (mkConst ``wordsBytes) l.ws)) fun is' => do
-          let l := {l with bs, us, all := mkApp2 (mkConst ``DAG.topped) bs us}
-          let h ← linkAction cd hash eq {lists with now := l::more} s src
-          return mkAppN (← mkLambdaFVars #[bs,us,is'] h) #[old.1,old.2,is]
+        withLocalDeclD `same (← mkEq bs l.bs) fun same => do
+        withLocalDeclD `under (← mkEq us l.us) fun under => do
+          let below ← suspendedLists more us under
+          let table ← l.table.mapM fun t => do pure {t with is := ← mkEqTrans same t.is}
+          let some was ← (match l.indexed with | some h => pure (some h) | none => bytesOf? l.ws)
+            | throwError "a list of unknown bytes"
+          let indexed ← mkEqTrans same was
+          let top := {l with bs, us, table, indexed := some indexed, all := mkApp2 (mkConst ``DAG.topped) bs us}
+          let h ← linkAction cd hash eq {lists with now := top::below} s src
+          return mkApp4 (← mkLambdaFVars #[bs,us,same,under] h) l.bs l.us (← mkEqRefl l.bs) (← mkEqRefl l.us)
     let (bs,us) := (l.bs,l.us)
     let nat := mkConst ``Nat
     let list := toTypeExpr (List Nat)
@@ -2317,7 +2334,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           #[words,inst,cd,s,n,partOf init 0,later end_ xs.length,turn,rest,B,R,us,partOf init 1,(← inferType here).appFn!.appArg!,here,hb,hr]
   -- What follows where the array `t.xs` is new. Its size and all of its words
   -- go by the names that the rules for lists have.
-  let tabled (t : Table) (bs us s src : Expr) (apart := true) (origin := mkRawNatLit 0) (above below : List Listed := []) : MetaM Expr := do
+  let tabled (t : Table) (bs us s src : Expr) (apart := true) (origin := mkRawNatLit 0) (above below : List Listed := []) (tail : Option Expr := none) : MetaM Expr := do
     let list := toTypeExpr (List Nat)
     -- An instance keeps the state as the loop had it before its lanes went.
     let src ← Core.transform src (pre := fun e => do
@@ -2336,6 +2353,11 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       let now := above.foldr (fun r stack =>
         let us := (stack.headD current).all
         {r with us, all := mkApp2 (mkConst ``DAG.topped) r.bs us} :: stack) (current::below)
+      -- A nested loop abstracts the entire tail. Preserve its binder
+      -- until a write actually changes one of the suspended regions.
+      let now := match tail,now with
+        | some us,top::more => {top with us, all := mkApp2 (mkConst ``DAG.topped) top.bs us}::more
+        | _,_ => now
       let h ← linkAction cd hash eq {lists with now} s (f.beta #[t.size,ws])
       let to ← without ws h "all of a table is only hashed, logged, sent or returned"
       return mkAppN (mkConst ``Link.tabled) #[cd,s,t.xs,bs,t.size,t.is,t.len,f,to,← mkLambdaFVars #[ws,is,len] h]
@@ -2345,6 +2367,10 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     withLocalDeclD `is (← mkEq bs (mkApp (mkConst ``wordsBytes) (mkApp (mkConst ``Link.cells) xs))) fun is => do
     withLocalDeclD `len (← mkEq (mkApp2 (mkConst ``Array.size [0]) (mkConst ``U256) xs) size) fun len => go ⟨xs,size,is,len⟩
   -- A loop that makes a table, or changes the one that is there.
+  -- Check each table separately so later loops can refer to its result
+  -- without retaining every reduction needed for its proof.
+  let splitTable (h : Expr) : MetaM Expr := do
+    hoist (← unused lists.part) (← inferType h) h
   let tableLoop (type n init turn rest : Expr) (breaks : Bool) (there : Option Listed) (origin : Expr) : MetaM Expr := do
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let nat := mkConst ``Nat
@@ -2359,7 +2385,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       withLocalDeclD `i nat fun i => withLocalDeclD `a state fun a => withLocalDeclD `next turned fun next =>
         withLocalDeclD `out turned fun out => mkLambdaFVars #[i,a,next,out] (turn.beta #[i,a,next])
     let whole (ys xs : Expr) := mkApp4 (mkConst ``Prod.mk [0,0]) type elems (mkApp3 (mkConst ``Carried.make) type inst ys) xs
-    let some l := there | do
+    let some _ := there | do
       let below := lists.now.head?.map (·.all) |>.getD (.lam `k nat (natList []) .default)
       let given ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `bs list fun bs => do
         withLocalDeclD `us (← mkArrow nat list) fun us => array bs i fun t => do
@@ -2377,9 +2403,42 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           let to ← withoutTable t.xs (unpaired (← inferType h).appArg!.headBeta)
           return (← mkLambdaFVars #[i,ys,bs,us,s] to,← mkLambdaFVars #[i,ys,t.xs,bs,us,t.is,t.len,same,s] h)
         return #[B,R,hb,hr]
-      return mkAppN (mkConst ``Link.made_table) (#[type,inst,cd,s,n,partOf init 0,below,turn,rest] ++ given)
-    let some old := l.table | throwError "a list that a loop wrote is no table"
-    unless partOf init 1 == old.xs do throwError oldTable
+      return ← splitTable <| mkAppN (mkConst ``Link.made_table) (#[type,inst,cd,s,n,partOf init 0,below,turn,rest] ++ given)
+    let above := lists.now.takeWhile fun r => !r.table.any (·.xs == partOf init 1)
+    let l::below := lists.now.drop above.length | throwError oldTable
+    let some old := l.table | throwError noTable
+    if let top::upper := above then
+      -- The state carries a table below the top. Name every live table by
+      -- its projection from this turn's stack, including the read-only ones.
+      let d := mkRawNatLit upper.length
+      let origin := (l.ends.map (·.2)).getD (mkRawNatLit 0)
+      let given ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `bs list fun bs => do
+        withLocalDeclD `us (← mkArrow nat list) fun us => array (mkApp us d) old.size fun t => do
+        withLocalDeclD `same (← mkEq bs top.bs) fun same => do
+        withLocalDeclD `under (← mkEq us (mkApp3 (mkConst ``DAG.setRegion) top.us d (mkApp us d))) fun under => do
+        let tops ← suspendedLists [top] (mkApp2 (mkConst ``DAG.topped) bs us)
+          (← mkCongrArg (← withLocalDeclD `x list fun x => mkLambdaFVars #[x] (mkApp2 (mkConst ``DAG.topped) x us)) same)
+        let parents ← suspendedLists (upper ++ l::below) us under (some upper.length)
+        let above := tops.map ({· with bs}) ++ parents.take upper.length
+        let parent := parents.drop (upper.length+1)
+        let lower ← withLocalDeclD `j nat fun j => do
+          let mut at_ := j
+          for _ in [:upper.length+1] do at_ := mkApp (mkConst ``Nat.succ) at_
+          mkLambdaFVars #[j] (mkApp us at_)
+        let ends (next k : Expr) := mkAppN (mkConst ``Link.KeptBelow) #[type,inst,old.size,d,bs,us,next,k]
+        let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
+          withLocalDeclD `o goes fun o => withLocalDeclD `hn (ends next k) fun hn => withLocalDeclD `ho (ends out o) fun ho =>
+          withLocalDeclD `s own fun s => do
+            let h ← tabled t (mkApp us d) lower s (turn.beta #[i,whole ys t.xs,next,out]) true origin
+              (above.map ({· with apart := true})) (parent.map ({· with apart := true})) (some us)
+            let to ← withoutTable t.xs (unpaired (← inferType h).appArg!.headBeta)
+            return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,← mkLambdaFVars #[i,ys,t.xs,bs,us,same,under,t.is,t.len,next,out,k,o,hn,ho,s] h)
+        let (R,hr) ← withLocalDeclD `s own fun s => do
+          let h ← tabled t (mkApp us d) lower s (rest.beta #[whole ys t.xs]) l.apart origin above parent (some us)
+          let to ← withoutTable t.xs (unpaired (← inferType h).appArg!.headBeta)
+          return (← mkLambdaFVars #[i,ys,bs,us,s] to,← mkLambdaFVars #[i,ys,t.xs,bs,us,same,under,t.is,t.len,s] h)
+        return #[B,R,old.is,old.len,hb,hr]
+      return ← splitTable <| mkAppN (mkConst ``Link.changedBelow) (#[type,inst,cd,s,n,partOf init 0,old.xs,old.size,d,top.bs,top.us,turn,rest] ++ given)
     let given ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `bs list fun bs => array bs old.size fun t => do
       let ends (next k : Expr) := mkAppN (mkConst ``Link.Kept) #[type,inst,old.size,l.us,next,k]
       let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
@@ -2395,7 +2454,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         return (← withLocalDeclD `us (← inferType l.us) fun us => mkLambdaFVars #[i,ys,bs,us,s] (to.replace fun e => if e == l.us then some us else none),
           ← mkLambdaFVars #[i,ys,t.xs,bs,t.is,t.len,s] h)
       return #[B,R,old.is,old.len,hb,hr]
-    return mkAppN (mkConst ``Link.changed) (#[type,inst,cd,s,n,partOf init 0,old.xs,l.bs,old.size,l.us,turn,rest] ++ given)
+    return ← splitTable <| mkAppN (mkConst ``Link.changed) (#[type,inst,cd,s,n,partOf init 0,old.xs,l.bs,old.size,l.us,turn,rest] ++ given)
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq lists s (body.instantiate1 v) run
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
@@ -3333,7 +3392,7 @@ private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
     without end. A function of words may: the reader opens it a call at a
     time where the arguments are known. Initcode that follows the code stays a
     name, by which the exporter finds it. -/
-private def helpers (roots : Array Name) (at_ : Name → Option Syntax) : MetaM (Array Name) := do
+private def helpers (roots : Array Name) (at_ : Name → Option Syntax) (imported : Bool) : MetaM (Array Name) := do
   let mut found := #[]
   let images ← IO.mkRef ({} : NameSet)
   let mut seen : NameSet := roots.foldl (·.insert ·) {}
@@ -3347,7 +3406,12 @@ private def helpers (roots : Array Name) (at_ : Name → Option Syntax) : MetaM 
       info.value.forEach fun e => do
         if e.isAppOfArity ``embed 2 then (e.getArg! 0).constName?.forM fun c => images.modify (·.insert c)
       for d in info.value.getUsedConstants do
-        if seen.contains d || (env.getModuleIdxFor? d).isSome then continue
+        if seen.contains d then continue
+        if let some idx := env.getModuleIdxFor? d then
+          -- Pure entries may be composed from several project modules.
+          -- Stop at the language and library definitions with reader rules.
+          let origin := env.header.moduleNames[idx.toNat]!
+          if !imported || [`Init,`Lean,`Std,`Tarn].any (·.isPrefixOf origin) then continue
         seen := seen.insert d
         let some (.defnInfo info) := env.find? d | continue
         if (privateToUserName d).isInternalDetail || (← isInstance d) || (← isProjectionFn d) || (← isMatcher d) ||
@@ -3578,7 +3642,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     -- The table names every handler, and is no root of its own.
     let env ← getEnv
     let roots := (if handlers.isEmpty && decls.isEmpty then #[name] else if handlers.isEmpty then decls else handlers).filter fun n => (env.getModuleIdxFor? n).isNone
-    let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
+    let decls := decls ++ (← helpers roots at_ (rulesABI.contains ``FromPure.start)).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
     for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
@@ -3629,6 +3693,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some (e,h,done) ← settled e then
         let r : Simp.Result := {expr := e,proof? := some h}
         return if done then .done r else .visit r
+      if e.isAppOfArity ``FromPure.action 2 && e.appArg!.isAppOfArity ``_root_.ite 5 then
+        let h := mkAppN (mkConst ``FromPure.branch) (e.appArg!.getAppArgs.set! 0 e.appFn!.appArg!)
+        if let some (_,_,rhs) := (← inferType h).eq? then return .visit {expr := rhs,proof? := some h}
+      if let some r ← FromPure.shiftedRange e then return .visit r
       if let some r ← FromPure.shortSlice e then return .visit r
       if let some r ← folded e then return .visit r
       if let some r ← compared e then return .visit r
@@ -3858,7 +3926,7 @@ private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
   let valid := read ++ `valid
   addValid valid nodes (mkConst name) entry.nodes.length
   let arms ← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst (read.getPrefix ++ `ap))
-  return (mkConst name,mkConst valid,{loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
+  return (mkConst name,mkConst valid,{part := read ++ `tableProof, loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
 
 private def joins (source : Name) : MetaM Bool :=
   return ((← getConstInfo source).value!.find? (·.isConstOf ``Link.joined)).isSome
@@ -3907,8 +3975,40 @@ private def embedded (e : Expr) : MetaM (Option Name) := do
     prefix of a table computation. Keep each iterator abstract until both
     sides agree on the turn and the continuation. -/
 private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := do
-  let view (e : Expr) := withCanUnfoldPred (fun _ c =>
-    pure (![ ``DAG.iterate, ``DAG.grow, ``_root_.ite ].contains c.name)) (whnf e)
+  -- Keep the preceding environment shared across consecutive writes.
+  -- Reducing the recursor with the entire environment and continuations
+  -- in scope can copy all the earlier splices at each step.
+  let rec view (t : Expr) : MetaM Expr := do
+    let t ← withCanUnfoldPred (fun _ c =>
+      pure (![ ``DAG.iterate, ``DAG.grow, ``_root_.ite, ``DAG.Grow.run ].contains c.name)) (whnf t)
+    unless t.isAppOfArity ``DAG.Grow.run 8 do return t
+    let #[v,cd,ex,p,out,k,e,s] := t.getAppArgs | return t
+    let go (p e : Expr) := mkAppN (mkConst ``DAG.Grow.run) #[v,cd,ex,p,out,k,e,s]
+    let word (x : Expr) := (mkApp2 v e x).headBeta
+    let arr := mkApp (mkConst ``Kernel.Env.arr) e
+    let xs := p.getAppArgs
+    match p.getAppFn.constName? with
+    | some ``DAG.Grow.poke =>
+      let at_ := mkApp2 (mkConst ``Nat.mul) (mkRawNatLit 32) (word xs[1]!)
+      let bytes := mkApp2 (mkConst ``Tarn.bytesOf) (mkRawNatLit 32) (word xs[4]!)
+      let bs := mkApp3 (mkConst ``DAG.splice) (mkApp arr xs[0]!) at_ bytes
+      let all := mkApp3 (mkConst ``DAG.setRegion) arr xs[0]! bs
+      view (go xs.back! (mkApp2 (mkConst ``DAG.refill) e all))
+    | some ``DAG.Grow.peek =>
+      let x := mkApp2 (mkConst ``DAG.cellOf) (mkApp arr xs[0]!) (word xs[1]!)
+      view (go xs.back! (mkApp3 (mkConst ``DAG.bindWord) e xs[4]! x))
+    | some ``DAG.Grow.read =>
+      let x := mkAppN (mkConst ``DAG.Read.get) #[cd,s,ex,(mkApp v e).headBeta,xs[0]!]
+      view (go xs.back! (mkApp3 (mkConst ``DAG.bindWord) e xs[1]! x))
+    | _ => withLocalDeclD `env (mkConst ``Kernel.Env) fun z =>
+        withLocalDeclD `leave (mkConst ``DAG.Tail) fun o =>
+        withLocalDeclD `next (mkConst ``DAG.Tail) fun r => do
+        let u ← withCanUnfoldPred (fun _ c =>
+          pure (![ ``DAG.iterate, ``DAG.grow, ``_root_.ite ].contains c.name))
+          (whnf (mkAppN (mkConst ``DAG.Grow.run) #[v,cd,ex,p,o,r,z,s]))
+        let t := u.replaceFVars #[o,r,z] #[out,k,e]
+        if u.getAppFn == o || u.getAppFn == r then return ← view t.headBeta
+        return t
   let prove (h : Expr) := do
     hoist (← unused base) (← mkEq lhs rhs) h
   unless (lhs.find? (·.isAppOf ``DAG.grow)).isSome do return ← prove (← mkEqRefl lhs)
@@ -3996,7 +4096,8 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
         specializeTx name #[] #[``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
           ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,
-          ``FromPure.size,``FromPure.range,``FromPure.argument_eq,``FromPure.packed]
+          ``FromPure.eq_nat,``FromPure.le_nat,``FromPure.lt_nat,``FromPure.ne_nat,
+          ``FromPure.load32,``FromPure.load16,``FromPure.received_eq,``FromPure.byteAt,``FromPure.size,``FromPure.range,``FromPure.argument_eq,``FromPure.packed]
       finally
         elabCommand (← `(end))
     else specializeTx name #[] #[]

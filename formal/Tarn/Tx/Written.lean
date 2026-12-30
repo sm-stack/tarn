@@ -942,6 +942,52 @@ theorem changed [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs :
     rw [loopFrom,DAG.grow,← hb _ _ xs bs (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is len
       (fun a xs bs s is len => ih a xs bs s is len) (fun a xs bs s is len => by rw [← hr _ _ xs bs is len,Carried.law]),Carried.law]
 
+/-- A carried table can lie under read-only tables. Its loop changes only
+    the selected slot of the region stack, including on an early exit. -/
+def KeptBelow [Carried τ] (m d : Nat) (top : List Nat) (us : Nat → List Nat)
+    (next : τ × Array U256 → Own → Run) (k : Grows) : Prop :=
+  ∀ a xs bs s, bs = wordsBytes (cells xs) → xs.size = m →
+    next (a,xs) s = k (Carried.words a) top (DAG.setRegion us d bs) s
+
+private theorem replace_twice (us : Nat → List Nat) (d : Nat) (x y : List Nat) :
+    DAG.setRegion (DAG.setRegion us d x) d y = DAG.setRegion us d y := by
+  funext j
+  by_cases eq : j = d
+  · rw [eq,DAG.setRegion_eq,DAG.setRegion_eq]
+  · rw [DAG.setRegion_ne _ _ eq,DAG.setRegion_ne _ _ eq,DAG.setRegion_ne _ _ eq]
+
+theorem changedBelow [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs : Array U256} {m : Nat}
+    (d : Nat) (top : List Nat) (us : Nat → List Nat)
+    (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (is : us d = wordsBytes (cells xs)) (len : xs.size = m)
+    (hb : ∀ i ys xs bs a, bs = top → a = DAG.setRegion us d (a d) → a d = wordsBytes (cells xs) → xs.size = m →
+      ∀ (next out : τ × Array U256 → Own → Run) (k o : Grows), KeptBelow m d bs a next k → KeptBelow m d bs a out o →
+        ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs a k o s)
+    (hr : ∀ i ys xs bs a, bs = top → a = DAG.setRegion us d (a d) → a d = wordsBytes (cells xs) → xs.size = m →
+      ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs a s) :
+    filled n (init,xs) turn rest cd s =
+      DAG.grow (fun i ys bs a k => B i ys bs a k (R i)) (R n) n n (Carried.words init) top us s := by
+  unfold filled loop
+  have same : us = DAG.setRegion us d (us d) := by
+    funext j
+    by_cases eq : j = d
+    · rw [eq,DAG.setRegion_eq]
+    · rw [DAG.setRegion_ne _ _ eq]
+  suffices ∀ r v xs a s, a = DAG.setRegion us d (a d) → a d = wordsBytes (cells xs) → xs.size = m →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (v,xs) s =
+        DAG.grow (fun i ys bs a k => B i ys bs a k (R i)) (R n) n r (Carried.words v) top a s from this n init xs us s same is len
+  intro r
+  induction r with
+  | zero => intro v xs a s eq is len; rw [loopFrom,DAG.grow,← hr n _ xs top a rfl eq is len,Carried.law]
+  | succ r ih =>
+    intro v xs a s eq is len
+    have stable (b) : DAG.setRegion a d b = DAG.setRegion us d (DAG.setRegion a d b d) := by
+      rw [DAG.setRegion_eq,eq,replace_twice]
+    rw [loopFrom,DAG.grow,← hb _ _ xs top a rfl eq is len (loopFrom n _ rest cd r) (fun b => rest b cd) _ _
+      (fun v xs bs s is len => ih v xs _ s (stable bs) (by rw [DAG.setRegion_eq,is]) len)
+      (fun v xs bs s is len => by rw [← hr _ _ xs top _ rfl (stable bs) (by rw [DAG.setRegion_eq,is]) len,Carried.law]),Carried.law]
+
 /-! Words alone, handed over while another region is open: the graph has them
 before the bytes of a region of their own, which has none. -/
 

@@ -2,6 +2,7 @@
    The decoding need only be correct on values actually passed to the loop.
    In particular, there is no total embedding of Nat into a machine word. -/
 import Tarn.Tx.Written
+import Tarn.Surface.ByteSwap
 import Tarn.Tx.FromPure
 
 namespace Tarn.Tx.FromPure
@@ -100,15 +101,34 @@ theorem mod_lt (a b : Nat) (h : b < W) : wmod a b < W := by
   · exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero (by assumption))) h
 
 theorem mulmod_lt (a b c : Nat) (h : c < W) : wmulmod a b c < W := mod_lt _ _ h
+
+theorem received_eq : action Surface.Pure.callValue = received := rfl
+
+theorem byteAt (off : Nat) :
+    action (Surface.Pure.byteAt off) = (Core.callWord off >>= fun x => pure (wbyte 0 x)) := by
+  unfold Core.callWord
+  rfl
+
+theorem or_lt (a b : Nat) (ha : a < W) (hb : b < W) : wor a b < W := Nat.or_lt_two_pow ha hb
+theorem and_lt (a b : Nat) (hb : b < W) : wand a b < W := Nat.and_lt_two_pow _ hb
+theorem and_left_lt (a b : Nat) (ha : a < W) : wand a b < W := Nat.lt_of_le_of_lt Nat.and_le_left ha
+
+theorem shr_lt (s a : Nat) (ha : a < W) : wshr s a < W := by
+  unfold wshr
+  split
+  · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
+  · decide
+
+theorem byte_lt (s a : Nat) : wbyte s a < W := by
+  unfold wbyte
+  split
+  · exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
+  · decide
+
 theorem shl_lt (a b : Nat) : wshl a b < W := by
   unfold wshl; split
   · exact Nat.mod_lt _ (by decide)
   · decide
-
-end Tarn.Tx.FromPure
-
-namespace Tarn.Tx.FromPure
-open Surface Link
 
 theorem store (a : Array U256) (i : Nat) (x : U256) (k : Array U256 → Entry) :
     k (a.set! i x) = (poke a i x >>= k) := rfl
@@ -116,21 +136,31 @@ theorem store (a : Array U256) (i : Nat) (x : U256) (k : Array U256 → Entry) :
 theorem load (a : Array U256) (i : Nat) (k : U256 → Entry) :
     k a[i]! = (peek a i >>= k) := rfl
 
-theorem literal (a : Array Nat) (i : Nat)
-    (small : a.toList.all (Nat.blt · W) = true) (k : Nat → Entry) :
-    k (StdDo.uncheckedRead a i) = (entry a.toList i >>= k) := by
-  have eq : StdDo.uncheckedRead a i = a.toList.getD i 0 := by
-    rw [List.getD_eq_getElem?_getD,Array.getElem?_toList,StdDo.uncheckedRead,getElem!_def]
-    cases a[i]? <;> rfl
+private theorem read_eq (a : Array Nat) (i : Nat) : StdDo.uncheckedRead a i = a.toList.getD i 0 := by
+  rw [List.getD_eq_getElem?_getD,Array.getElem?_toList,StdDo.uncheckedRead,getElem!_def]
+  cases a[i]? <;> rfl
+
+theorem table_lt (a : Array Nat) (i : Nat)
+    (small : a.toList.all (Nat.blt · W) = true) : StdDo.uncheckedRead a i < W := by
+  have eq := read_eq a i
   have fits : a.toList.getD i 0 < W := by
     by_cases h : i < a.toList.length
     · rw [Kernel.getD_of_lt _ h]
       exact Nat.blt_eq.mp (List.all_eq_true.mp small _ (List.getElem_mem h))
     · rw [List.getD_eq_getElem?_getD,List.getElem?_eq_none (by omega)]
       exact Nat.zero_lt_succ _
-  funext cd s
-  change _ = k (a.toList.getD i 0 % W) cd s
-  rw [eq,Nat.mod_eq_of_lt fits]
+  exact eq.symm ▸ fits
+
+def tableWord (xs : List Nat) (i : Nat) : Tx U256 := fun _ s => .pure (wordOf (xs.getD i 0)) s
+
+theorem literal (a : Array Nat) (i : Nat)
+    (small : a.toList.all (Nat.blt · W) = true) (k : U256 → Entry) :
+    k ⟨StdDo.uncheckedRead a i, table_lt a i small⟩ = (tableWord a.toList i >>= k) := by
+  have eq := read_eq a i
+  change k _ = k (wordOf (a.toList.getD i 0))
+  apply congrArg k
+  apply (Word256.eqVal _ _).mpr
+  exact (Nat.mod_eq_of_lt (table_lt a i small)).symm.trans (congrArg (· % W) eq)
 
 theorem argument_eq {α : Type} (off : Nat) (k : Nat → Tx α) :
     (Core.callWord off >>= k) = (argument off >>= fun w => k w.val) := by
@@ -173,4 +203,73 @@ theorem shifted (base shift : Nat) (w : U256) (room : base + (W - 1) / 2^shift <
   · exact Nat.div_le_div_right (Nat.le_sub_one_of_lt w.bound)
   · exact Nat.zero_le _
 
+private theorem onTurns (p q : Nat → σ → Tx (ForInStep σ)) (m : Nat) (x : σ)
+    (same : ∀ r, 0 < r → r ≤ m → ∀ a, p r a = q r a) : turns p m x = turns q m x := by
+  induction m generalizing x with
+  | zero => rfl
+  | succ m ih =>
+    rw [turns,turns,same _ (by omega) (by omega)]
+    congr 1
+    funext t
+    cases t with
+    | done => rfl
+    | yield y => exact ih y (fun r h l => same r h (by omega))
+
+/-- For a unit stride, saturate the count when the lower endpoint is
+    already past the stop. Every executed index is below the stop. -/
+theorem offsetRange (a n : Nat) (pos : 0 < 1) (init : σ) (f : Nat → σ → Tx (ForInStep σ))
+    (small : n < W) :
+    forIn (m := Tx) (Std.Legacy.Range.mk a n 1 pos) init f =
+    forIn (m := Tx) (Std.Legacy.Range.mk 0 (wmul (wlt a n) (wsub n a)) 1 pos) init
+      (fun i => f (wadd i a)) := by
+  change n < 2^256 at small
+  have count : wmul (wlt a n) (wsub n a) = n - a := by
+    unfold wmul wlt wsub
+    split
+    · rw [Nat.one_mul, Nat.mod_mod, Nat.add_sub_assoc (by omega : a ≤ n),
+        Nat.add_mod_left, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le n a) small)]
+    · rw [Nat.zero_mul, Nat.zero_mod, Nat.sub_eq_zero_of_le (by omega)]
+  rw [count]
+  have startSize : Std.Legacy.Range.size ⟨a,n,1,pos⟩ = n - a := by simp [Std.Legacy.Range.size]
+  have zero : Std.Legacy.Range.size ⟨0,n-a,1,pos⟩ = n - a := by simp [Std.Legacy.Range.size]
+  change Core.forLoop (Std.Legacy.Range.size ⟨a,n,1,pos⟩) init (fun i x =>
+    f (a + i * 1) x >>= fun | .done b => pure (.brk b) | .yield b => pure (.cont b)) =
+    Core.forLoop (Std.Legacy.Range.size ⟨0,n-a,1,pos⟩) init (fun i x =>
+    f (wadd (0 + i * 1) a) x >>= fun | .done b => pure (.brk b) | .yield b => pure (.cont b))
+  rw [startSize,zero]
+  unfold Core.forLoop
+  simp only [Nat.mul_one,Nat.zero_add]
+  apply onTurns
+  intro r hr le x
+  rw [show wadd (n - a - min r (n-a)) a = a + (n - a - min r (n-a)) from
+    (Nat.mod_eq_of_lt (by omega : n - a - min r (n-a) + a < 2^256)).trans (Nat.add_comm _ _)]
+
+theorem reverse_lt (x : Nat) : Surface.ByteSwap.reverse256 x < W := by
+  unfold Surface.ByteSwap.reverse256
+  dsimp only
+  exact or_lt _ _ (shl_lt _ _) (shr_lt _ _ (or_lt _ _ (shl_lt _ _) (and_lt _ _ (by decide))))
+
+theorem eq_nat (x y : Nat) : (decide (x = y)).toNat = weq x y := by
+  by_cases h : x = y <;> simp [weq,h]
+
+theorem le_nat (x y : Nat) : (decide (x ≤ y)).toNat = wiszero (wlt y x) := by
+  by_cases h : x ≤ y
+  · simp [h,wiszero,wlt,Nat.not_lt_of_le h]
+  · simp [h,wiszero,wlt,Nat.lt_of_not_ge h]
+
+theorem lt_nat (x y : Nat) : (decide (x < y)).toNat = wlt x y := by
+  by_cases h : x < y <;> simp [wlt,h]
+
+theorem ne_nat (x y : Nat) : (!decide (x = y)).toNat = wiszero (weq x y) := by
+  by_cases h : x = y <;> simp [weq,wiszero,h]
+
+theorem load32 (off : Nat) :
+    action (Surface.readU32 off) = (Core.callWord off >>= fun x => pure (wshr 224 x)) := by
+  unfold Core.callWord
+  rfl
+
+theorem load16 (off : Nat) :
+    action (Surface.readU16 off) = (Core.callWord off >>= fun x => pure (wshr 240 x)) := by
+  unfold Core.callWord
+  rfl
 end Tarn.Tx.FromPure

@@ -975,6 +975,8 @@ private def within (before : Grow → Grow) (on : List Nat → List Nat × Aroun
   let js ← inits.mapM fun x => effect "Carry" [x]
   let head ← effect "Head" (i::js)
   let test ← node (.op .lt [i,n])
+  -- Fixed children need the same exit fact as the outer zero fill.
+  if fixed.isSome then discard <| node (.op .iszero [test])
   let (own,around,there,last) ← match fixed with
     | none => do
       let (own,around,there) := on js
@@ -1029,17 +1031,19 @@ private def leaving (r : Listing) (who : String) (o : Out) (lead : Lead) : Emit 
   let id ← b.line who
   b.then_ o (pure (id,.pass))
 
+private partial def finishWords (xs : List Nat) : Emit (Nat × Flow) := do
+  if let some r := (← get).list then
+    if r.size.isSome then return ← unused (finishWords xs)
+    return ← leaving r "Return" .ret ⟨none,xs⟩
+  let id ← effect "Return" xs
+  return (id,.finish xs)
+
 -- `turn` is there inside a loop. A turn's arms end at the back edge, so none
 -- of them is a method. Nor is one that ends at a join, `inner`. With `apart` an
 -- open list of that kind is not closed here: a turn goes on with it, or another
 -- arm does.
 private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
-  | .leaf body => graph apart (fun _ xs => do
-      if let some r := (← get).list then
-        unless xs.isEmpty do throw "a method that returns words on a way that leaves its list alone returns them as bytes: `returnBytes (wordsBytes [x])`"
-        return ← leaving r "Return" .ret {}
-      let id ← effect "Return" xs
-      return (id,.finish xs)) env body
+  | .leaf body => graph apart (fun _ xs => finishWords xs) env body
   | .deploy body => graph apart (fun _ xs => do
       let id ← effect "Deploy" xs
       return (id,.deploy xs)) env body
