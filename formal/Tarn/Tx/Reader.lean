@@ -2176,18 +2176,25 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
             ← mkLambdaFVars (#[i,ys] ++ ws.toArray ++ #[bs,us,next,out,k,o] ++ is ++ #[hn,ho,s]) h)
       let (R,hr) ← known fun is more => withLocalDeclD `s own fun s => do
         let src := rest.beta #[whole ys ws]
+        -- A turn can resume adding to its list after a child closes. Link
+        -- against the turn's binders and transport its continuation once.
+        -- A table stays indexed so writes use the current frame.
+        let parent := suspended.head?.filter fun l => l.bs.isFVar && l.us.isFVar
+        let more := if parent.any (·.table.isNone) then suspended else more
         let now := marks.map (fun l => {l false with apart := w.on.isNone && !(l false).used src}) ++ more
         let h ← linkAction cd hash eq {lists with now} s src (← after opened (some i) ys bs us s)
         let to ← bare ws h "a list that a loop wrote is only hashed, logged, sent or returned"
         -- A turn resumed after the inner loop appends to the popped frame.
         -- Name that frame by the loop result, as Grow.run does on return.
         let (to,h) ← do
-          let l::_ := suspended | pure (to,h)
-          let true := l.bs.isFVar && l.us.isFVar && (to.containsFVar l.bs.fvarId! || to.containsFVar l.us.fvarId!)
+          let some l := parent | pure (to,h)
+          let true := to.containsFVar l.bs.fvarId! || to.containsFVar l.us.fvarId!
             | pure (to,h)
           let resume ← withLocalDeclD `a lower fun a => do
             let tail ← withLocalDeclD `j nat fun j => mkLambdaFVars #[j] (mkApp a (mkApp (mkConst ``Nat.succ) j))
-            mkLambdaFVars #[a] (to.replaceFVars #[l.bs,l.us] #[mkApp a (mkRawNatLit 0),tail])
+            mkLambdaFVars #[a] (to.replace fun x =>
+              if x == l.all then some a else if x == l.bs then some (mkApp a (mkRawNatLit 0))
+              else if x == l.us then some tail else none)
           let back ← mkCongrArg resume (← mkEqSymm is[1]!)
           pure (resume.beta #[us],← mkEqTrans h back)
         return (← mkLambdaFVars #[i,ys,bs,us,s] to,← mkLambdaFVars (#[i,ys] ++ ws.toArray ++ #[bs,us] ++ is ++ #[s]) h)
