@@ -363,6 +363,16 @@ const BUILT: &str = "join_after.built";
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
+/// In place of a digest, even after a proof or a Forge export.
+const FAST: &str = "--fast";
+
+fn fast_export() -> Result<bool> {
+    match fs::read(EXPORTED) {
+        Ok(stamp) => Ok(stamp == FAST.as_bytes()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
 
 /// The modules that the last build wrote, each by its name: the module
 /// `witness` with its parts, the creation code beside it and, of a router, the
@@ -596,13 +606,18 @@ impl TxProject {
         // The source may be edited while Lean reads it.
         let source = self.source()?;
         if !o.proof_only {
+            // Invalidate a previous digest before replacing even one file.
+            // A proof-only run must keep the mode of the bytes it checks.
+            if self.fast { write_new(EXPORTED, FAST)?; }
             self.build(self.asked(o))?;
+            if !self.fast && o.no_verify { write_new(EXPORTED, "")?; }
         }
         if o.unproved() {
             println!("{UNPROVED}");
             return Ok(());
         }
         self.export()?;
+        if self.fast || (o.proof_only && fast_export()?) { return Ok(()); }
         self.exported(source)?.save(Path::new(EXPORTED))
     }
 
@@ -674,6 +689,9 @@ impl TxProject {
     /// Check the proof of the last build again, then deploy it. Bytes that
     /// nobody has seen yet are not built here.
     fn deploy(&self, deployment: &forge::Deployment, own: &[String]) -> Result<()> {
+        if fast_export()? {
+            return Err("Cannot deploy a --fast build. Run 'tarn build' first, then deploy its output.".into());
+        }
         if !self.current()? {
             return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
         }

@@ -39,6 +39,36 @@ fn library_repository(dir: &Path) -> String {
 }
 
 #[test]
+fn a_fast_tx_export_is_for_testing_only() {
+    // Arrange: an earlier build already has a deployable stamp.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("mycounter");
+    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
+    tarn(&project, &["build"], true);
+    let refused = || {
+        let log = tarn(&project, &["deploy", "41"], false);
+        assert!(log.contains("--fast") && log.contains("Run 'tarn build' first"), "{log}");
+    };
+
+    // Act and assert: neither proof-only nor a successful Forge test
+    // promotes a development layout to a deployable one.
+    tarn(&project, &["build", "--fast"], true);
+    refused();
+    tarn(&project, &["build", "--proof-only"], true);
+    refused();
+    let log = tarn(&project, &["test", "--fast"], true);
+    assert!(log.contains("[PASS] testIncrement()"), "{log}");
+    refused();
+
+    // A regular search followed by its proof restores deployment.
+    tarn(&project, &["build", "--no-verify"], true);
+    tarn(&project, &["build", "--proof-only"], true);
+    let log = tarn(&project, &["deploy", "41"], true);
+    assert!(log.contains("Script ran successfully"), "{log}");
+}
+
+#[test]
 fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
