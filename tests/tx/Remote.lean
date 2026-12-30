@@ -1,4 +1,4 @@
-import Tarn.Tx.Remote
+import Tarn.Tx.PackedCall
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -31,3 +31,11 @@ example (cd : TxCall) (pin : cd.chain.codeAt 4096 = [0,0x42]) (own : Own) (mem :
 #guard_msgs in #print axioms Tarn.Tx.step_satellite
 /-- info: 'Tarn.Tx.step_rom' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.step_rom
+
+-- A wrapped offset must still read zero padding, even with nonzero
+-- words in the saved stack and memory.
+example : PackedCall.shifted 32 (W-32) = W-1 := by decide
+example : PackedCall.shifted 32 (W-1) = W-1 := by decide
+example : PackedCall.shifted 32 0 = 32 := by decide
+/-- info: 'Tarn.Tx.PackedCall.at_word' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.at_word
