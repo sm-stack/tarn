@@ -60,6 +60,9 @@ A lost leading zero changes the runtime even when the numeral is equal.
   compiler the plain function.
 - Prove a trie to be of its list once and pass the theorem on. Every
   declaration that builds the trie again holds it again.
+- State the step from `bind (pure v) k` to `k v` in a proof about calls in a
+  row. Left to conversion, the kernel compares the two chains one call out of
+  line, and every call doubles that work before it fails.
 - Use `kernel_rfl` where the equality follows by reduction of a large
   definition and elaboration would unfold it unnecessarily.
 

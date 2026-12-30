@@ -19,6 +19,7 @@ packages for equivalence proofs.
 | [precompiles](precompiles/) | Osaka precompiles |
 | [forge-lines](forge-lines/) | The Lean line of each kind of revert in a failed Forge test |
 | [narrow-answers](narrow-answers/) | A `U256` that the signature returns as `uint24`, `uint128` or `uint160` |
+| [call-chain](call-chain/) | One body with 32 calls in a row, linked in time linear in them |
 | [legacy](legacy/) | Reference kernels, input generators and expected outputs |
 
 The [do-notation tests](../do/) compare against the calldata, Merkle and exp64

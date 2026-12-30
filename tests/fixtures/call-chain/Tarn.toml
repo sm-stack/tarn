@@ -1,0 +1,6 @@
+name = "CallChain"
+entry = "chain"
+tarn_path = "../../.."
+
+[build]
+frames = ["absorb", "stir"]

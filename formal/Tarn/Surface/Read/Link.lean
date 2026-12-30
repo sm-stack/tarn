@@ -356,6 +356,18 @@ private def cutLink (ty pf : Expr) : MetaM Expr := do
 
 theorem bindPure {α : Type} (x : May α) : Except.bind x Except.ok = x := by cases x <;> rfl
 
+theorem pureBind {α β : Type} (x : May α) (v : α) (k : α → May β) (h : x = .ok v) :
+    Except.bind x k = k v := by rw [h]; rfl
+
+/-- Link the continuation of a bound value, with the bind as a step of the
+    proof. Without the step the kernel has to find that `bind (pure v) k` is
+    `k v` and first compares the calls of the one with those of the other, one
+    call out of line. Each call then doubles the work. -/
+private def passPure (src : Expr) (go : Expr → MetaM Expr) : MetaM Expr := do
+  let x := src.getArg! 3
+  let step := mkAppN (mkConst ``pureBind) #[src.getArg! 1,src.getArg! 2,x,x.appArg!,src.appArg!,← mkEqRefl x]
+  mkEqTrans (← go (src.appArg!.beta #[x.appArg!])) (← mkEqSymm step)
+
 private def resolveFrame (run : Expr) : MetaM Expr := do
   -- Resolve the function table before supplying the word and array
   -- arguments. Reducing a fully applied table can evaluate a fixed loop.
@@ -425,7 +437,7 @@ private partial def linkTests (lhs src : Expr) : MetaM Expr := do
   if src.isAppOfArity ``Except.bind 5 then
     let x := src.getArg! 3
     if x.isAppOfArity ``_root_.Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
-      return ← linkTests lhs (src.appArg!.beta #[x.appArg!])
+      return ← passPure src (linkTests lhs)
   let choice := src.isAppOfArity ``_root_.ite 5
   unless choice || src.getAppFn.isFVar || src.isAppOf ``Except.bind do return ← mkEqRefl src
   -- Use the interpreter equations before exposing a choice. Conversion
@@ -600,7 +612,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   if src.isAppOfArity ``Except.bind 5 then
     let x := src.getArg! 3
     if x.isAppOfArity ``_root_.Pure.pure 4 || x.isAppOfArity ``Except.ok 3 then
-      return ← linkPure lhs (src.appArg!.beta #[x.appArg!])
+      return ← passPure src (linkPure lhs)
   if !containsLoop src && !src.getUsedConstants.contains ``Bind.bind &&
       !src.getUsedConstants.contains ``loopId then return ← linkTests lhs src
   unless src.isAppOf ``Bind.bind || src.isAppOf ``Except.bind || src.isAppOf ``_root_.ite || src.isAppOf ``encStep || src.isAppOf ``encTurn do
