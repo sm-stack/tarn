@@ -102,12 +102,16 @@ const BOUND: [(&str, &str); 4] =
 
 /// Patterns that contracts have and the axes do not make: a name, the limit of
 /// the design that it meets, if any, and the source.
-const NAMED: [(&str, &str, &str); 11] = [
+const NAMED: [(&str, &str, &str); 15] = [
     ("K1-conduit", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do t := t.push (← xs.item i)\nlet mut l : List Nat := []\nfor i in [0:m] do\n  let x ← Checked.get t i\n  if x.val = 7 then\n    let c ← Tx.call to.val 0 (← gas) (wordsBytes l)\n    Core.req c.1 []\n    l := []\n  l := l ++ [1, x.val]\nlet c ← Tx.call to.val 0 (← gas) (wordsBytes l)\nreturnBytes (wordsBytes [1])"),
     ("K2-zone-event", "", "let mut l : List Nat := []\nfor i in [0:m] do l := l ++ [(← xs.item i).val]\nlet c ← Tx.call to.val 0 (← gas) (wordsBytes [m] ++ wordsBytes l ++ wordsBytes [1, 2])\nCore.req c.1 []\nlogBytes [1] (wordsBytes [m] ++ wordsBytes l)\nreturnBytes (wordsBytes [1])"),
     ("K4-two-tables", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do t := t.push (← xs.item i)\nlet mut u : Array U256 := #[]\nfor i in [0:m] do u := u.push (← Checked.get t i)\nreturnBytes (wordsBytes (u.toList.map (·.val)))"),
     ("N1-base64", "", "let k := wdiv (wadd n.val 2) 3\nlet mut l : List Nat := []\nfor i in [0:k] do l := l ++ [(← data.wordAt (wmul 3 i)).val]\nreturnBytes (wordsBytes [32, wmul 4 k] ++ wordsBytes l)"),
     ("N1-sort-room", "", "let k := wshl (wsub 256 (wclz n.val)) 1\nlet mut t : Array U256 := #[]\nfor _ in [0:k] do t := t.push 0\nfor i in [0:xs.len] do\n  let x ← xs.item i\n  t ← Checked.set t (wmod x.val k) x\nreturnBytes (wordsBytes (t.toList.map (·.val)))"),
+    ("P2-1-siblings", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do\n  t := t.push (← xs.item i)\nlet mut a : List Nat := []\nfor i in [0:m] do\n  a := a ++ [(← Checked.get t i).val]\nlogBytes [1] (wordsBytes a)\nlet mut b : List Nat := []\nfor i in [0:m] do\n  b := b ++ [(← Checked.get t i).val]\nlogBytes [2] (wordsBytes b)\nreturnBytes (wordsBytes [1])"),
+    ("P2-2-suffix", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do\n  t := t.push (← xs.item i)\nlet ext ← data.bytes\nlogBytes [1] (wordsBytes (t.toList.map (·.val)) ++ ext)\nlogBytes [2] (wordsBytes (t.toList.map (·.val)))\nreturnBytes (wordsBytes [1])"),
+    ("P2-3-prefix", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do\n  t := t.push (← xs.item i)\nlet mut a : List Nat := []\nfor i in [0:m] do\n  a := a ++ [(← Checked.get t i).val]\nlogBytes [1] (wordsBytes [0x20, m] ++ wordsBytes a)\nreturnBytes (wordsBytes [1])"),
+    ("P2-4-replicate", "", "let mut t : Array U256 := Array.replicate m 0\nfor i in [0:m] do\n  t ← Checked.set t i (← xs.item i)\nlogBytes [1] (wordsBytes (t.toList.map (·.val)))\nreturnBytes (wordsBytes [1])"),
     ("R2-two-unbounded", "R2", "let mut a : List Nat := []\nlet mut l : List Nat := []\nfor i in [0:m] do\n  a := a ++ [i]\n  for j in [0:m] do l := l ++ [(← xs.item j).val]\nlogBytes [1] (wordsBytes a)\nreturnBytes (wordsBytes l)"),
     ("R2-three", "R2", "let mut a : List Nat := []\nlet mut b : List Nat := []\nlet mut l : List Nat := []\nfor i in [0:m] do\n  a := a ++ [i]\n  b := b ++ [i, i]\n  l := l ++ [(← xs.item i).val]\nlogBytes [1] (wordsBytes a)\nlogBytes [2] (wordsBytes b)\nreturnBytes (wordsBytes l)"),
     ("R3-bytes", "", "let mut l : List Nat := []\nfor i in [0:m] do l := l ++ bytesOf 1 (← xs.item i).val\nreturnBytes l"),
@@ -447,6 +451,16 @@ impl Case {
                 let mut end = End { output: words(&[n(1)]), reverts: false, ..reverted(vec![]) };
                 let taken = &xs[..count];
                 match NAMED[i].0 {
+                    "K4-two-tables" | "R3-replicate" => end.output = words(taken),
+                    "P2-1-siblings" => {
+                        for topic in [1, 2] { end.logs.push((true, vec![n(topic)], words(taken))); }
+                    }
+                    "P2-2-suffix" => {
+                        end.logs.push((true, vec![n(1)], [words(taken), BYTES.to_vec()].concat()));
+                        end.logs.push((true, vec![n(2)], words(taken)));
+                    }
+                    "P2-3-prefix" => end.logs.push((true, vec![n(1)], [words(&[n(32), n(count)]), words(taken)].concat())),
+                    "P2-4-replicate" => end.logs.push((true, vec![n(1)], words(taken))),
                     "K1-conduit" => {
                         let mut batch = Vec::new();
                         for &x in taken {
@@ -673,7 +687,9 @@ fn chosen(cases: &[Case], now: &[Status], had: &BTreeMap<String, Status>) -> Vec
     }
     for case in cases {
         let previous = had.get(&case.id());
-        let regions = previous.is_some_and(|s| matches!(s.cause(), "K1" | "K2"));
+        let regions = previous.is_some_and(|s| matches!(s.cause(), "K1" | "K2"))
+            || case.id().starts_with("P2-")
+            || matches!(case.id().as_str(), "K4-two-tables" | "R3-replicate");
         if (matches!(previous, Some(Status::Proves(Some(_)))) || regions && proved.contains(case)) && !out.contains(case) {
             out.push(*case);
         }
