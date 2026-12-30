@@ -651,7 +651,7 @@ impl Program {
                         let slice = bytes[0] == 0x81;
                         let wide = slice || bytes[1] == 0x61;
                         let room = bytes.len() - if slice { 30 } else if wide { 32 } else { 27 };
-                        let kind = RelocKind::Closed { wide, slice, room };
+                        let kind = RelocKind::Closed { wide, room };
                         out.relocs.push(RelocSite { at: from, len: bytes.len(), kind, frame: 0 });
                     }
                 }

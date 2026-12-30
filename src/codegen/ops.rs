@@ -113,7 +113,7 @@ pub(super) enum RelocKind {
     SwitchTable,
     CallCopy,
     /// The internal jump skips the failure path and any facet padding.
-    Closed { wide: bool, slice: bool, room: usize },
+    Closed { wide: bool, room: usize },
     /// PUSH2 of an offset past the end of the linked code.
     CodeEnd(usize),
 }
@@ -309,5 +309,5 @@ pub(super) fn closed_call(address: u16, words: usize) -> (Vec<u8>, RelocKind) {
     code.extend([0x5f, 0x19, 0xfa, 0x61, 0, 0, 0x57, 0x5f, 0x5f, 0xfd, 0x5b]);
     push(&mut code, n);
     code.push(0x51);
-    (code, RelocKind::Closed { wide, slice: false, room: 0 })
+    (code, RelocKind::Closed { wide, room: 0 })
 }

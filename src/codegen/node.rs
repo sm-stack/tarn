@@ -538,7 +538,7 @@ impl<'a> Builder<'a> {
                         // DAG.sliceCode. Input at 32, cleared output at zero.
                         op.tail = vec![0x81,0x90,0x60,32,0x37,0x5f,0x5f,0x52,0x5f,0x60,32,0x91,0x60,32,
                             0x61,hi,lo,0x5f,0x19,0xfa,0x61,0,0,0x57,0x5f,0x5f,0xfd,0x5b,0x5f,0x51];
-                        op.relocate(RelocKind::Closed { wide: true, slice: true, room: 0 }, 0, op.tail.len());
+                        op.relocate(RelocKind::Closed { wide: true, room: 0 }, 0, op.tail.len());
                     }
                     Closed(address) => {
                         self.store_words(id, &args, 0, ops);

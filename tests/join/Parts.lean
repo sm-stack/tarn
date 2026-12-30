@@ -68,7 +68,7 @@ theorem less : first (3,3) {tidyAt0 with seen := 0, done := 0} = true := by deci
 
 private def g : Nodes := [.num 5,.wvar 1]
 private def m : Match := ⟨bare g,bare g,sparse [some 0,some 1],.nil⟩
-private def call (p : Flow) : Flow := .closed .ecRecover [0,0,0,0] 1 p
+private def call (p : Flow) : Flow := .closed (.words .ecRecover) [0,0,0,0] 1 p
 private def plan : Plan := .step 0 1 false .done .done
 private def on : Seen := {seen := 3, done := 3, top := 2, tip := 2}
 
