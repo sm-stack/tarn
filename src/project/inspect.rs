@@ -198,16 +198,18 @@ pub(super) struct TxAbi {
     pub uses_abi: bool,
 }
 
-pub(super) fn tx(module: &str) -> Result<()> {
+pub(super) fn tx(module: &str, entry: Option<&str>) -> Result<()> {
     if !module.split('.').all(|s| valid_name(s) && !s.contains('-')) {
         return Err("invalid Tx module name".into());
     }
     audit::look_imports(&["Tarn.Tx.Dispatch", module])?;
-    let report = tx::probe(
-        &[&format!("+{module}")],
-        &format!("TxProbe.inspect \"{module}\".toName"),
-    )?;
+    let report = tx_tables(module, entry)?;
     tx_abi(module, &report).map(|_| ())
+}
+
+pub(super) fn tx_tables(module: &str, entry: Option<&str>) -> Result<String> {
+    let target = entry.map(|name| format!(" \"{name}\".toName")).unwrap_or_default();
+    tx::probe(&[&format!("+{module}")], &format!("TxProbe.inspect \"{module}\".toName{target}"))
 }
 
 /// The definitions that the macros left of `name` and of what it uses.

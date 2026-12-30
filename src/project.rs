@@ -1048,7 +1048,7 @@ fn execute(args: &[String]) -> Result<()> {
         Some(cli::Look::Package(module)) => {
             lakefile::check(Path::new("."))?;
             objects::clear(Path::new("."), &tx::kept("Witness", vec![], &[module])?)?;
-            return inspect::tx(module);
+            return inspect::tx(module, None);
         }
         _ => {}
     }

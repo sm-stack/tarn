@@ -11,9 +11,10 @@
     | .outcome => s!"Runs ({value})"
     | .may => s!"Runs (_root_.Tarn.Outcome.of ({value}))"
   let env ← getEnv
-  let claim := if Tarn.Prelude.pairedReturn env then
+  let routes := Tarn.Prelude.routesFor env f
+  let claim := if Tarn.Prelude.pairedReturn routes then
     s!"Pair (_root_.{f}.response cd)"
-  else if (Tarn.Prelude.returnSlots env).isSome then
+  else if (Tarn.Prelude.returnSlots routes).isSome then
     s!"Dynamic (_root_.{f}.response cd)"
   else match raw, kind with
     | some n, .list => s!"Raw {n} (_root_.Tarn.Outcome.returns ({value}))"

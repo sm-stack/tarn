@@ -72,6 +72,73 @@ fn tarn_command(dir: &Path, args: &[&str], success: bool) -> String {
 
 #[test]
 #[ignore = "requires make lean"]
+fn imported_contracts_check_signatures_and_export_only_the_selected_table() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "sample", "--local"], true);
+    let dir = tmp.path().join("sample");
+    let src = dir.join("src");
+    for file in ["Statements.lean", "Spec.lean"] {
+        fs::remove_file(src.join(file)).unwrap();
+    }
+    fs::write(dir.join("Tarn.toml"), "name = 'sample'\nentry = 'Selected'\n").unwrap();
+    let lakefile = src.join("lakefile.toml");
+    let package = fs::read_to_string(&lakefile).unwrap();
+    fs::write(lakefile, package.replace("roots = [", "roots = ['Shared', 'Left', 'Right', ")).unwrap();
+    fs::write(src.join("Shared.lean"), r#"import Tarn
+open Tarn.Surface
+def sharedWord (x : U256) := x
+def helperWord (x : U256) := x
+def visibleWord (x : U256) := helperWord x
+def twoWords (x : U256) := (x, x)
+"#).unwrap();
+    fs::write(src.join("Left.lean"), r#"import Shared
+contract Other [sharedWord "foo(uint256)(uint256)", helperWord, twoWords]
+"#).unwrap();
+    let right = r#"import Shared
+contract Selected [visibleWord, sharedWord "bar(uint256)(uint256)"]
+"#;
+    fs::write(src.join("Right.lean"), right).unwrap();
+    // Neither sibling can see the other. Main declares no methods of its own.
+    for imports in ["import Right\nimport Left\n", "import Left\nimport Right\n"] {
+        fs::write(src.join("Main.lean"), imports).unwrap();
+        let log = tarn(&dir, &["check"], false);
+        for expected in ["conflicting ABI signature for sharedWord", "foo(uint256)", "bar(uint256)"] {
+            assert!(log.contains(expected), "{log}");
+        }
+    }
+
+    // The selected table shares foo, calls helperWord, and has only single-word returns.
+    fs::write(src.join("Right.lean"), right.replace("bar(", "foo(")).unwrap();
+    tarn(&dir, &["build"], true);
+    let abi: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(dir.join("out/sample.abi.json")).unwrap()).unwrap();
+    assert_eq!(abi.iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["visibleWord", "foo"]);
+    assert!(!fs::read_to_string(src.join("Export.graph")).unwrap().starts_with("DYNAMIC_RETURN"));
+    let summary = tarn(&dir, &["audit", "--summary"], true);
+    let routes = summary.split("Safety notes").next().unwrap();
+    assert!(routes.contains("visibleWord(uint256)") && routes.contains("foo(uint256)"), "{routes}");
+    assert!(!routes.contains("helperWord(") && !routes.contains("twoWords("), "{routes}");
+}
+
+#[test]
+#[ignore = "requires make lean"]
+fn ordered_summary_selects_the_manifest_entry() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "counter", "--local"], true);
+    let dir = tmp.path().join("counter");
+    let main = dir.join("src/Main.lean");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(main, source + "\ndef otherCount : View U256 := Counter.value.get\ncontract Other [otherCount]\n").unwrap();
+    let selected = tarn(&dir, &["audit", "--summary"], true);
+    assert!(selected.contains("count()") && !selected.contains("otherCount()"), "{selected}");
+    let all = tarn(&dir, &["audit", "--summary", "Main"], true);
+    assert!(all.contains("count()") && all.contains("otherCount()"), "{all}");
+}
+
+#[test]
+#[ignore = "requires make lean"]
 fn pure_call_bytes_keeps_the_common_reading_list() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();

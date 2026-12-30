@@ -166,8 +166,16 @@ private def dynamicField (t : String) := (signedArray? t).isSome || t == "bytes"
 private def headWords (fields : Array String) : Nat :=
   fields.foldl (fun n t => n + ((ABI.layout t).toOption.getD (1, false)).1) 0
 
-def pairedReturn (env : Environment) : Bool :=
-  (ABI.routes.getState env).any fun (_,sig) =>
+/-- Table membership and order belong to the entry, even when two tables
+    share a handler or a handler calls another table's method. -/
+private initialize entryTables : MapDeclarationExtension (Array (Name × String)) ←
+  mkMapDeclarationExtension
+
+def routesFor (env : Environment) (entry : Name) : Array (Name × String) :=
+  (entryTables.find? env entry).getD #[]
+
+def pairedReturn (routes : Array (Name × String)) : Bool :=
+  routes.any fun (_,sig) =>
     match ABI.types sig with
     | .ok (_,outs) => (outs.filter dynamicField).size == 2
     | _ => false
@@ -180,10 +188,10 @@ register_option tarn.returnWords : Nat := {
 
 /-- A uniform width for the dispatcher's output. Single calldata
     slices use only the ABI head and length. -/
-def returnSlots (env : Environment) : Option Nat := Id.run do
+def returnSlots (routes : Array (Name × String)) : Option Nat := Id.run do
   let mut widths := #[]
   let mut dynamic := false
-  for (_,sig) in ABI.routes.getState env do
+  for (_,sig) in routes do
     let .ok (_,outs) := ABI.types sig | continue
     let tails := (outs.filter dynamicField).size
     dynamic := dynamic || tails > 0
@@ -195,9 +203,10 @@ def returnSlots (env : Environment) : Option Nat := Id.run do
 -- need no payload slots, even alongside computed arrays on other routes.
 private def outputWidth (payloadSlots : Nat) : MetaM (Option Nat) := do
   let env ← getEnv
-  let some width := returnSlots env | return none
+  let routes := ABI.routes.getState env
+  let some width := returnSlots routes | return none
   let mut width := width
-  for (f,sig) in ABI.routes.getState env do
+  for (f,sig) in routes do
     let .ok (_,outs) := ABI.types sig | continue
     unless outs.any (·.endsWith "[]") do continue
     let heap ← forallTelescope (← getConstInfo f).type fun _ result => do
@@ -228,7 +237,7 @@ elab "abi_words% " signature:str x:term:arg : term => do
   let .ok (_,outs) := ABI.types signature.getString | throwError "invalid ABI signature"
   let payloadSlots := tarn.returnWords.get (← getOptions)
   let slots ← outputWidth payloadSlots
-  let pair := pairedReturn (← getEnv)
+  let pair := pairedReturn (ABI.routes.getState (← getEnv))
   let v ← elabTerm x none
   let t ← whnf (← inferType v)
   let may := t.isAppOfArity ``Except 2
@@ -640,7 +649,7 @@ private partial def unfinished (env : Environment) (todo : List Name) (seen : Na
       else unfinished env (used.toList ++ rest) (seen.insert n)
 
 /-- Synthesize a transparent entry in the generated project module. -/
-def declareContract (name : Name) (routes : Array (Name × String)) : CommandElabM Name := do
+private def buildContract (name : Name) (routes : Array (Name × String)) : CommandElabM Name := do
   -- A method that did not elaborate holds Lean's error term: its error is
   -- above, and reading on from it need not end.
   if let some bad := unfinished (← getEnv) (routes.map (·.1)).toList then
@@ -679,11 +688,24 @@ def declareContract (name : Name) (routes : Array (Name × String)) : CommandEla
     let value ← liftTermElabM <| mkEqRefl (mkConst spec)
     liftCoreM <| addDecl (.thmDecl {name := spec ++ `same, levelParams := [], type, value})
   else define entry dispatch
-  if (returnSlots (← getEnv)).isSome then
-    let decode := if pairedReturn (← getEnv) then ``Tarn.Kernel.DynamicReturn.Pair.result else ``Tarn.Kernel.DynamicReturn.result
+  if (returnSlots routes).isSome then
+    let decode := if pairedReturn routes then ``Tarn.Kernel.DynamicReturn.Pair.result else ``Tarn.Kernel.DynamicReturn.result
     elabCommand (← `(def $(mkIdent (`_root_ ++ entry ++ `response)) ($cd : Tarn.Call) :=
       $(mkIdent decode) $cd (Tarn.Outcome.of ($(mkIdent entry) $cd))))
   return entry
+
+/-- Elaborate the ABI encoder against this table only. Restore the registry
+    for subsequent declarations and their signature checks. -/
+def declareContract (name : Name) (routes : Array (Name × String)) : CommandElabM Name := do
+  let registered := ABI.routes.getState (← getEnv)
+  modifyEnv fun env => ABI.routes.setState env routes
+  try
+    let entry ← buildContract name routes
+    unless (← get).messages.hasErrors do
+      modifyEnv fun env => entryTables.insert env entry routes
+    return entry
+  finally
+    modifyEnv fun env => ABI.routes.setState env registered
 
 /-- Resolve the listed methods once. Ordered actions use the frame-aware reader. -/
 def contractRoutes (fs : Array Ident) (signatures : Array (Option String)) :

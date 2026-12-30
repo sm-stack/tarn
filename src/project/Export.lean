@@ -25,6 +25,9 @@ run_cmd do
     unless plainFn.hasTag (← getEnv) n do
       elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ n))))
   let f ← projectEntry `@ENTRY@
+  let routes := routesFor (← getEnv) f
+  -- Frame discovery and lowering consult the active handlers.
+  modifyEnv fun env => Tarn.ABI.routes.setState env routes
   if names.isNone then
     -- Resolve only on demand so explicit lists still work with older libraries.
     let discover := mkIdent `Tarn.Read.discoverFrames
@@ -51,8 +54,8 @@ run_cmd do
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 
-  let dynamic := (Tarn.Prelude.returnSlots (← getEnv)).isSome
-  let paired := Tarn.Prelude.pairedReturn (← getEnv)
+  let dynamic := (Tarn.Prelude.returnSlots routes).isSome
+  let paired := Tarn.Prelude.pairedReturn routes
   let kernel := mkIdent (f ++ `kernel)
   if let some n := raw then
     -- The operators may be those of words here, by an `open` of the source.

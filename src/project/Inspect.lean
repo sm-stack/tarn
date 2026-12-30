@@ -19,7 +19,7 @@ run_cmd do
   activateScoped `Tarn.Surface
   let env ← getEnv
   let mut handlers := #[]
-  for (handler, sig) in Tarn.ABI.routes.getState env do
+  for (handler, sig) in Tarn.Prelude.routesFor env `@ENTRY@ do
     let .ok (id, _, _) := Tarn.ABI.route sig | throwError "invalid signature {sig}"
     let packed ← liftTermElabM <| Lean.Meta.forallTelescope (← getConstInfo handler).type fun xs _ =>
       xs.anyM fun x => do

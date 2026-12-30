@@ -493,7 +493,10 @@ impl Ordered {
             ("build", ..) => self.make(&o),
             ("test", ..) => self.test(&o, own),
             ("deploy", ..) => self.deploy(&deployment.expect("parsed above"), own),
-            ("audit", Some(cli::Look::Summary(module)), _) => inspect::tx(module.as_deref().unwrap_or("Main")),
+            ("audit", Some(cli::Look::Summary(module)), _) => match module {
+                Some(module) => inspect::tx(&module, None),
+                None => inspect::tx("Main", Some(&self.entry)),
+            },
             ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&self.entry)),
             ("audit", _, Some(target)) => self.refine(supplied, target, invariant.as_ref()),
             ("audit", ..) => self.prove(supplied, true, false).map(drop),
@@ -565,9 +568,9 @@ impl Ordered {
         args
     }
 
-    /// The methods of the project, each with its selector.
-    fn methods() -> Result<Vec<(String, u32)>> {
-        let report = probe(&["+Main"], "TxProbe.inspect \"Main\".toName")?;
+    /// The methods of this entry, each with its selector.
+    fn methods(&self) -> Result<Vec<(String, u32)>> {
+        let report = inspect::tx_tables("Main", Some(&self.entry))?;
         Ok(inspect::tx_report::<inspect::TxAbi>(&report, "Tx ABI ")?.selectors)
     }
 
@@ -949,7 +952,7 @@ impl Ordered {
 
     fn compile(&self, asked: Asked) -> Result<()> {
         progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
-        let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
+        let mut methods = if self.weights.is_empty() { Vec::new() } else { self.methods()? };
         let weights = weighted(&self.weights, &methods)?;
         let script = include_str!("TxExport.lean")
             .replace("@ENTRY@", &self.entry)
@@ -970,13 +973,13 @@ impl Ordered {
         } else { full()? };
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
-            if methods.is_empty() { methods = Self::methods().unwrap_or_default(); }
+            if methods.is_empty() { methods = self.methods().unwrap_or_default(); }
             return self.cut(asked, &weights, &methods, &trace, size);
         }
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
             // The names are for the reader alone, and asking takes a second.
-            methods = Self::methods().unwrap_or_default();
+            methods = self.methods().unwrap_or_default();
         }
         println!("{}", with_names(trace, &methods));
         if let Err(e) = self.fits(size) {

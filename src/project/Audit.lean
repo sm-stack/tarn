@@ -15,7 +15,7 @@ run_meta do
   let entry := if src.contains (configured ++ `entry) then configured ++ `entry else configured
   let f ← Tarn.Read.sourceEntry entry
   let (call, n, kind) ← Tarn.Read.signature f
-  let dynamic := (Tarn.Prelude.returnSlots src).isSome
+  let dynamic := (Tarn.Prelude.returnSlots (Tarn.Prelude.routesFor src entry)).isSome
 -- @RAW_TYPE@
   let raw ← rawReturn? entry
   let compiled ← Lean.importModules #[{ module := `Statements }] {}

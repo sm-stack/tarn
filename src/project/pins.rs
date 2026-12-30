@@ -78,7 +78,7 @@ pub const CORE: &[Pin] = &[
 pub const SURFACE: &[Pin] = &[
     (
         "Prelude",
-        "c60e01deee28f889684b286e8f638ce291171bd98efea6da4be4d871224c9c93",
+        "6213acd954d0596fd2b611d3edef29808cb44b7a40f72d0f6213eefdcba57cd8",
         HashOnly,
     ),
     (
@@ -118,7 +118,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/PreludeABI",
-        "8d74e1186caa5335db360f3132d9d1ece47b8ddb5e5a7e8247dc055f35ac1ede",
+        "08b0e06d41b207775f05816d5ee1475b35313519216c0600ad729d9e0f62fd0c",
         HashOnly,
     ),
     (

@@ -95,9 +95,17 @@ impl Project {
         let mut signatures = vec![];
         let mut seen = BTreeSet::new();
         let source = fs::read_to_string(format!("{module}.source"))?;
+        let wrapper = spans::wrapper(&source);
+        if let Some(name) = wrapper {
+            if name != self.entry && name != format!("{}.entry", self.entry) {
+                return Err(format!("ABI wrapper {name} does not match entry {}", self.entry).into());
+            }
+        }
         for line in source.lines() {
             let mut fields = line.splitn(6, ' ');
-            if fields.nth(1) != Some("abi") {
+            let scope = fields.next();
+            // Inline dispatchers can live in helpers. A contract owns exactly its wrapper's rows.
+            if fields.next() != Some("abi") || (wrapper.is_some() && scope != wrapper) {
                 continue;
             }
             let at = fields.next().ok_or("missing ABI location")?;
@@ -116,6 +124,9 @@ impl Project {
             signatures.push(sig);
         }
         if signatures.is_empty() {
+            if let Some(name) = wrapper {
+                return Err(format!("missing ABI routes for {name}").into());
+            }
             for raw in &self.signatures {
                 signatures.push(Signature::parse(raw)?);
             }
@@ -226,6 +237,32 @@ contract {name} {{
 mod tests {
     use super::*;
     use evmrun::{create2_address, World, PROXY};
+
+    #[test]
+    fn wrapper_selects_only_its_own_abi_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let module = tmp.path().join("Export");
+        let source = module.with_extension("source");
+        let project = Project::parse("name='sample'\nentry='App'").unwrap();
+        let read = || project.abi(module.to_str().unwrap());
+        let row = |scope: &str, sig: &str| {
+            let id = u32::from_be_bytes(selector(&Signature::parse(sig).unwrap()));
+            format!("{scope} abi src/Main.lean:1 {id} 0 {sig}\n")
+        };
+        let method = row("App.entry", "selected()()");
+        let helper = row("helper", "other()()");
+        fs::write(&source, format!("App.entry wrapper\n{helper}{method}")).unwrap();
+        let abi = read().unwrap();
+        assert_eq!(abi.len(), 1);
+        assert_eq!(abi[0].name, "selected");
+        fs::write(&source, format!("App.entry wrapper\n{helper}")).unwrap();
+        assert!(read().is_err());
+        fs::write(&source, format!("Other.entry wrapper\n{method}")).unwrap();
+        assert!(read().is_err());
+        // An inline dispatcher has no wrapper and may be defined in a helper.
+        fs::write(&source, helper).unwrap();
+        assert_eq!(read().unwrap()[0].name, "other");
+    }
 
     #[test]
     fn guarded_main_requires_every_pin_and_preserves_the_runtime() {

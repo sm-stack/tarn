@@ -205,7 +205,7 @@ private def place (f : Source) (pos : String.Pos.Raw) : String :=
     stands `offset` lines down in the module that runs this. -/
 def run (entry : Name) (offset : Nat) (file : String) (read : Name → CommandElabM Unit) : CommandElabM Unit := do
   let until_ := (← IO.monoMsNow) + 30000
-  let routes := ABI.routes.getState (← getEnv)
+  let routes := Prelude.routesFor (← getEnv) (← Prelude.projectEntry entry)
   let roots := if routes.isEmpty then #[(entry,none)] else routes.map fun (f,sig) => (f,some sig)
   for (f,sig) in roots do
     let some root ← source? offset f | continue

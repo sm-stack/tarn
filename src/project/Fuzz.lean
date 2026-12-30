@@ -16,7 +16,7 @@ run_cmd do
     | .outcome => pure call
     | .may => `(Tarn.Outcome.of $call)
 -- @RAW_TYPE@
-  let body ← if (Tarn.Prelude.returnSlots (← getEnv)).isSome then
+  let body ← if (Tarn.Prelude.returnSlots (Tarn.Prelude.routesFor (← getEnv) name)).isSome then
     `($(mkIdent (name ++ `response)) $cd)
   else match ← liftTermElabM <| rawReturn? `@ENTRY@ with
     | some n => `(Tarn.Kernel.RawReturn.result $(quote n) $body)

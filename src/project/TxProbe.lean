@@ -165,17 +165,20 @@ def stubs (env : Environment) (modules : Array ModuleIdx) : IO (Array (String ×
     methods the table of `target` has, and whether `target` is a registered
     table or reaches an ABI interpreter without one. -/
 def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Unit := do
-  let routes := rows Tarn.ABI.routes env modules
+  -- Data-only imports do not run the extension's import hook.
+  let routes ← Tarn.ABI.mergeRoutes #[rows Tarn.ABI.routes env modules]
   let mut selectors : Array (String × Nat) := #[]
-  for (_, sig) in routes do
-    let .ok (sel, _, _) := Tarn.ABI.route sig | stop s!"invalid signature {sig}"
-    selectors := selectors.push (sig, sel)
+  if target.isAnonymous then
+    for (_, sig) in routes do
+      let .ok (sel, _, _) := Tarn.ABI.route sig | stop s!"invalid signature {sig}"
+      selectors := selectors.push (sig, sel)
   -- Read the selector from each table literal, independently of route inference.
   let mut registered := false
   let mut methods := 0
   let mut doors : Array String := #[]
   let mut raw : Array String := #[]
   for (entry, handlers) in rows Tarn.Tx.External.tables env modules do
+    if !target.isAnonymous && entry != target then continue
     -- A route names the entries for calldata that no method takes.
     let mut here : Array String := #[]
     if let some d := definition? env modules entry then
@@ -708,9 +711,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   -- Last, since nothing above may depend on an instance of the project.
   Instances.check env
 
-/-- Report on the tables of any one module. -/
-def inspect (root : Name) : IO Unit := do
+/-- Report on the selected entry, or all tables for an explicit module query. -/
+def inspect (root : Name) (target := Name.anonymous) : IO Unit := do
   let env ← load root
-  abi env (← closure env root) .anonymous
+  abi env (← closure env root) target
 
 end TxProbe

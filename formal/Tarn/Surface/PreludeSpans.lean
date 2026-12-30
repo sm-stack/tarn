@@ -24,12 +24,12 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
+  let routes := Prelude.routesFor env entry
+  if !routes.isEmpty then rows.modify (·.push s!"{entry} wrapper\n")
   for (target, _) in Library.implementations.getState env do
     if all.contains target then rows.modify (·.push s!"{entry} impl {target}\n")
-  let routes := ABI.routes.getState env
   let errors := ABI.errors.getState env ++ errors
   if !routes.isEmpty then
-    rows.modify (·.push s!"{entry} wrapper\n")
     for (f,sig) in routes do
       let .ok (id, arity, _) := ABI.route sig | continue
       let r ← findDeclarationRanges? f
@@ -114,7 +114,7 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
       if s.isOfKind ``Prelude.zeroArray then
         site "anew"
         record scope "anew" line
-      if s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
+      if routes.isEmpty && s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
         for item in s.getArgs do
           for route in item.getArgs do
             if let `(($abi:str, $_)) := route then
