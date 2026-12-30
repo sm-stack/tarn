@@ -961,7 +961,7 @@ impl TxProject {
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
                 .arg(own_exe()?)
-                .args([size - image, room, limit].map(|n| n.to_string()))
+                .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
                 .args(self.objective(asked, weights)),
             self.strict,
         ).map_err(|why| {

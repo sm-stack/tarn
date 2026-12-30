@@ -5789,7 +5789,7 @@ fn tx_schedules_match_across_worker_counts() {
     // Arrange: two methods write different slots and a fallback returns.
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fs::write(dir.join("entry.graph"), "\
+    let graph = "\
 W 0
 W 32
 effect Return - 1
@@ -5806,18 +5806,32 @@ effect Return 11 10 1
 E 0 9
 effect Select - 13 12 8
 O 14
-").unwrap();
+";
+    fs::write(dir.join("entry.graph"), graph).unwrap();
 
     // Act
-    let run = |jobs: &str| {
+    let run = |jobs: &str, flags: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
             .env("TARN_JOBS", jobs).env_remove("TARN_TIME")
-            .args(["lean", "entry.graph", jobs, "Witness", "--small", "1"]).output().unwrap();
+            .args(["lean", "entry.graph", jobs, "Witness"]).args(flags).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let files = ["hex", "plan", "gas", "price"].map(|ext| fs::read(dir.join(jobs).join(format!("Witness.{ext}"))).unwrap());
-        (out.stdout, files)
+        (String::from_utf8(out.stdout).unwrap(), files)
     };
+    let one = run("1", &["--small", "1"]);
+    let four = run("4", &["--small", "1", "--record", "1"]);
 
     // Assert
-    assert_eq!(run("1"), run("4"));
+    assert!(one.0.contains("each method"));
+    assert_eq!(one, four);
+    fs::write(dir.join("entry.graph"), graph.replace("U 2\n", "U 3\n")).unwrap();
+    let replay = run("4", &["--small", "1", "--replay", "1"]);
+    assert!(replay.0.contains("replayed method schedules"));
+    assert_ne!(replay.1[0], one.1[0]);
+    assert_eq!(replay.1, run("1", &["--small", "1"]).1);
+
+    // A discarded trial removes an earlier declaration at the same path.
+    let (trace, _) = run("1", &["--fast", "1", "--witness-limit", "1"]);
+    assert!(trace.contains("first layout") && !trace.contains("each method"));
+    assert!(!dir.join("1/Witness.lean").exists());
 }
