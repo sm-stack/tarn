@@ -72,8 +72,8 @@ built with two versions of solc:
 | borrow | **80,644** | 87,688 | 89,507 |
 | liquidate | **99,933** | 108,329 | 110,126 |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 |
-| creation transaction | **2,580,172** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,572** | 15,569 | 12,746 |
+| creation transaction | **2,579,351** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,568** | 15,569 | 12,746 |
 
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.
