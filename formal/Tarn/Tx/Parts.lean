@@ -350,6 +350,7 @@ def Out.leads (g : Nodes) (w : Witness) (code : List Nat) (lies : Tag → Tag �
 /-- And with the words before the bytes. -/
 def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (over : Option (Nat × Nat))
     (f : Front) (stop size : Nat) (near : Nat → Bool) (o : Out) (s : CState) : Option CState :=
+  if o = .close then shut s else
   match over with
   | none => (o.leads g w code (atLit (f.lead.lies g w base stop size s)) near s).bind shut
   | some (end_,n) => (fronts g w code base go end_ n (f.lead.words.zip f.places).reverse s).bind fun t =>
@@ -357,7 +358,7 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
 
 /-- Where the steps of an open region lead, by one way. `strides` checks it. -/
 def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) :
-    Grow → (List Nat → Stop → Nat → CState → Option Spot) → Option (Nat × Nat) → List Nat → Stop → CState → Option Spot
+    Grow → (List Nat → Stop → Nat → CState → Option Spot) → Stand → List Nat → Stop → CState → Option Spot
   | .done size,fin,_,fs,stop,s => ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
   | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
       (leads g w code base o p fin up (kept g [j] fs) stop)
@@ -392,17 +393,25 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .built start n wide b f out p,fin,up,fs,stop,s =>
       if wide.isNone && f.across then
         leads g w code base o b (fun fs' stop' size r =>
-          (f.leads g w code base o.go up stop'.top size (elem · fs') out r).bind fun r =>
+          (f.leads g w code base o.go up.over stop'.top size (elem · fs') out r).bind fun r =>
             leads g w code base o p fin up (kept g out.binds fs') stop r) up fs stop s
       else
-      let over := some (wide.elim stop.top (·.roof),n)
+      let inner := match wide with
+        | none => up.above stop.top n 0
+        | some w => {over := some (w.roof,n), most := 0}
       (o.go s).bind fun t => leads g w code base o b (fun fs' stop' size r =>
-        (f.leads g w code base o.go over stop'.top size (elem · fs') out r).bind fun r =>
+        (f.leads g w code base o.go inner.over stop'.top size (elem · fs') out r).bind fun r =>
           (match wide with | none => some stop | some _ => stop'.low.map (↑·)).bind fun on =>
             leads g w code base o p fin up (kept g out.binds fs') on r)
-        over fs {top := start, low := wide.map fun _ => stop.top} {t with mem := remember flat t.mem}
-  | .take f size out p,fin,up,fs,stop,s => ((o.go s).bind (f.leads g w code base o.go up stop.top size (elem · fs) out)).bind
-      (leads g w code base o p fin up (kept g out.binds fs) stop)
+        inner fs {top := start, low := wide.map fun _ => stop.top} {t with mem := remember flat t.mem}
+  | .take f size out p,fin,up,fs,stop,s => do
+      let t ← o.go s
+      let (last,origin) ← up.range stop f.span.1 f.span.2
+      let r ← if f.span == (0,0) then f.leads g w code base o.go origin last size (elem · fs) out t
+        else do
+          let (end_,u) ← up.finish stop g w code base o.go f last t
+          (out.leads g w code (f.sliceAt g w base end_ size u origin) (elem · fs) u).bind shut
+      leads g w code base o p fin up (kept g out.binds fs) stop r
   | .clear stop' p,fin,up,fs,stop,s => leads g w code base o p fin up fs {stop with top := stop'} {s with mem := remember flat s.mem}
   | .next _ _,_,_,_,_,_ | .leave _ _,_,_,_,_,_ | .relay _,_,_,_,_,_ => none
 
@@ -442,7 +451,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
     ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
   | .built base start b xs o p,fs,s =>
     ((begin g base start s).bind fun t => b.leads g w code base (l.way w code base) (fun fs stop size t =>
-      ((o.leads g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t).bind shut).map fun r => (kept g o.binds fs,r)) none fs start t).toList.filter fun x =>
+      ((o.leads g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t).bind shut).map fun r => (kept g o.binds fs,r)) {most := 0} fs start t).toList.filter fun x =>
         (b.still || !o.still || p.deaf) && builtOk g w l code base start b xs o fs s fun fs r => decide ((fs,r) = x)
   | _,_,_ => []
 
@@ -467,6 +476,8 @@ theorem Front.hand_mono {g w code base go over f stop size near o s} {next next'
     exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ c⟩
   unfold Front.hand at ok ⊢
   dsimp only at ok ⊢
+  by_cases close : o = .close <;> simp only [close,ite_true,ite_false] at ok ⊢
+  · exact after s ok
   split at ok
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
     exact Bool.and_eq_true_iff.mpr ⟨a,Out.check_mono after b⟩
@@ -525,9 +536,9 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
     intro _ _ h up fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     refine ⟨c.1,c.2.imp fun _ x => ⟨x.1,?_⟩⟩
-    by_cases eq : f.span = (0,0) <;> simp only [beq_iff_eq,eq,ite_true,ite_false,Option.any_eq_true] at x ⊢
-    · exact Front.hand_mono (fun _ c => ih h _ _ _ _ _ _ c) x.2
-    · refine x.2.imp fun _ y => ⟨y.1,Out.check_mono (fun r c => ?_) y.2⟩
+    by_cases eq : f.span = (0,0) <;> simp only [beq_iff_eq,eq,ite_true,ite_false,Option.any_eq_true,Bool.and_eq_true] at x ⊢
+    · exact ⟨x.2.1,Front.hand_mono (fun _ c => ih h _ _ _ _ _ _ c) x.2.2⟩
+    · refine x.2.imp fun _ y => ⟨y.1,y.2.imp fun _ z => ⟨z.1,Out.check_mono (fun r c => ?_) z.2⟩⟩
       simp only [Option.any_eq_true] at c ⊢
       exact c.imp fun _ z => ⟨z.1,ih h _ _ _ _ _ _ z.2⟩
   | clear stop p ih =>

@@ -14,14 +14,12 @@ def DAG.growing : List Nat := []
 def DAG.listed (_ : Nat) : List Nat := []
 /-- All of a list whose number of words only the run says. -/
 def DAG.heaped : List Nat := []
-/-- The second of two lists that a loop writes. -/
-def DAG.second (_ : List Nat) : List Nat := []
-/-- The list of a loop that runs while another list lies open. -/
-def DAG.upon (_ : Nat) (_ : List Nat) : List Nat := []
-/-- A table of so many words. -/
-def DAG.table (_ : Nat) : Array U256 := #[]
-/-- The same in the loop that makes it, which has made so many. -/
-def DAG.filling (_ : Nat) : Array U256 := #[]
+/-- A logical region and its current list marker. The exporter resolves
+    the region to a physical depth at each use. -/
+def DAG.held (_ : Nat) (_ : List Nat) : List Nat := []
+/-- Region and length of a completed table, or of its growing prefix. -/
+def DAG.table (_ _ : Nat) : Array U256 := #[]
+def DAG.filling (_ _ : Nat) : Array U256 := #[]
 
 /-- The first `n` bytes of the reply `d`, where a source took the length of
     all of it as `n`. -/
@@ -879,29 +877,48 @@ def Kept [Carried τ] (n : Nat) (us : Nat → List Nat) (next : τ × Array U256
 def Pushed [Carried τ] (n : Nat) (us : Nat → List Nat) (next : τ × Array U256 → Own → Run) (k : Grows) : Prop :=
   ∀ a xs bs x s, bs = wordsBytes (cells xs) → xs.size = n → next (a,xs.push x) s = k (Carried.words a) (bs ++ bytesOf 32 x.val) us s
 
-/-- A loop that makes a table: each turn adds a word, one that leaves none. -/
-theorem made_table [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
-    (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
-    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
-    (hb : ∀ i ys xs bs us (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = i →
-      Pushed i us next k → Kept i us out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs us k o s)
-    (hr : ∀ i ys xs bs us, bs = wordsBytes (cells xs) → xs.size = i → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs us s) :
-    filled n (init,#[]) turn rest cd s =
-      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) [] (fun _ => []) s := by
-  unfold filled loop
-  generalize (fun _ => [] : Nat → List Nat) = us
-  suffices ∀ r a xs bs s, bs = wordsBytes (cells xs) → xs.size + r = n →
-      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,xs) s =
-        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init #[] [] s rfl (Nat.zero_add n)
+/-- Initialize every element explicitly. The source requires zeroes even
+    when an earlier allocation has left data in this part of memory. -/
+theorem replicated (n : Nat) (x : U256) (rest : Array U256 → Entry) :
+    rest (Array.replicate n x) =
+      loop n (PUnit.unit, (#[] : Array U256))
+        (fun _ a next => leave next (PUnit.unit,a.2.push x)) (fun a => rest a.2) := by
+  funext cd
+  let turn := fun (_ : Nat) (a : PUnit × Array U256) (next : PUnit × Array U256 → Own → Run) =>
+    leave next (PUnit.unit,a.2.push x)
+  suffices ∀ r k, k + r = n → rest (Array.replicate n x) cd =
+      loopFrom n turn (fun a => rest a.2) cd r (PUnit.unit,Array.replicate k x) from this n 0 (Nat.zero_add _)
   intro r
   induction r with
-  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs us is len,Carried.law]
+  | zero => intro k h; rw [Nat.add_zero] at h; subst k; rfl
+  | succ r ih =>
+    intro k h
+    change _ = loopFrom n turn (fun a => rest a.2) cd r (PUnit.unit,(Array.replicate k x).push x)
+    rw [← Array.replicate_succ]
+    exact ih (k+1) (by omega)
+
+/-- A loop that makes a table: each turn adds a word, one that leaves none. -/
+theorem made_table [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (below : Nat → List Nat)
+    (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys xs bs us (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = i → us = below →
+      Pushed i us next k → Kept i us out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys xs bs us, bs = wordsBytes (cells xs) → xs.size = i → us = below → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs us s) :
+    filled n (init,#[]) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) [] below s := by
+  unfold filled loop
+  suffices ∀ r a xs bs s, bs = wordsBytes (cells xs) → xs.size + r = n →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,xs) s =
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs below s from this n init #[] [] s rfl (Nat.zero_add n)
+  intro r
+  induction r with
+  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs below is len rfl,Carried.law]
   | succ r ih =>
     intro a xs bs s is len
     have here : xs.size = n - min (r+1) n := by omega
-    rw [loopFrom,DAG.grow,← hb _ _ xs bs us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is here
+    rw [loopFrom,DAG.grow,← hb _ _ xs bs below (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is here rfl
       (fun a xs bs x s is len => ih a (xs.push x) _ s (by rw [is,cells_push,one_more]) (by rw [Array.size_push]; omega))
-      (fun a xs bs s is len => by rw [← hr _ _ xs bs us is len,Carried.law]),Carried.law]
+      (fun a xs bs s is len => by rw [← hr _ _ xs bs below is len rfl,Carried.law]),Carried.law]
 
 /-- A loop that changes the words of a table that is there before it. -/
 theorem changed [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs : Array U256} {bs : List Nat} {m : Nat} {us : Nat → List Nat}

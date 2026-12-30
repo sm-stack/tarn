@@ -1168,6 +1168,14 @@ example : Regions.Keeps true [1,2] [3,4] := rfl
 example : ¬ Regions.Keeps true [1,2] [3] := by intro h; cases h.length
 example : ¬ Regions.Keeps false [1,2] [3,4] := by intro h; cases h
 
+-- An indexed suffix cannot borrow more than the child's reserved gap,
+-- or start anywhere other than the end of its parent.
+private def withGap := (openFour.above 4 1 101).above 5 0 102
+example (g w code base go s) :
+    withGap.finish (6 : Nat) g w code base go {span := (2,0), extra := [(1,7),(2,8)]} 4 s = none := rfl
+example (g w code base go s) :
+    withGap.finish (6 : Nat) g w code base go {span := (2,0), extra := [(1,7)]} 3 s = none := rfl
+
 end Frames
 
 end Test.Tx.Buffer

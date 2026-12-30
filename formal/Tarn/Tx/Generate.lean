@@ -777,9 +777,18 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
           (if wide.isSome then [] else (stop.top,over) :: parents)
     | .take f size out p => do
       let some (last,origin) := Stand.range ⟨over,0,parents⟩ stop f.span.1 f.span.2 | throw "the lists do not touch"
+      let mut last := last
+      let mut s := s
+      let mut writes := []
+      for (x,end_) in f.extra do
+        let (xs,t) ← place (α := CState) w code l ([last,x].map w.atN).max? s!"no suffix write of node {x}"
+          (· == EVM.ofStock .mstore) (putWord g w code base last end_ x) s
+        writes := writes ++ xs
+        s := t
+        last := end_
       let (xs,u) ← passed g w code l base origin f last size fs out s
-      let some u := u | return {spans := xs}
-      on xs p (kept g out.binds fs) stop u
+      let some u := u | return {spans := writes ++ xs}
+      on (writes ++ xs) p (kept g out.binds fs) stop u
     | .relay ok => do
       let (xs,t) ← reach w code l s
       unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")

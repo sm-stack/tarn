@@ -182,6 +182,24 @@ def snapshots (xs : CallArray U256) (y : U256) : Tx (List Nat) := tarn_do
   sstore 0 z
   returnBytes (wordsBytes [32, wmul 128 xs.len] ++ wordsBytes (t.toList.map (·.val)) ++ wordsBytes a ++ wordsBytes b)
 
-tx_dispatch dispatch [sort, heap, tally, distinct, ends, pay, least, quotes, snapshots]
+/-- Borrow two words after the outer table while both children are live.
+    The second hash must exclude the suffix and the first cell stays zero. -/
+@[external "overlap(uint256[])(bytes32)"]
+def overlap (xs : CallArray U256) : Tx (List Nat) := tarn_do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do t := t.push (← xs.item i)
+  let mut u : Array U256 := Array.replicate xs.len 0
+  for i in [0:xs.len] do
+    if i ≠ 0 then u ← Checked.set u i (← Checked.get t i)
+  let mut w : List Nat := []
+  for i in [0:xs.len] do w := w ++ [i]
+  let z ← hashBytes (wordsBytes (t.toList.map (·.val)) ++ wordsBytes [7, 8])
+  sstore 0 z
+  let h ← hashBytes (wordsBytes (t.toList.map (·.val)))
+  sstore 1 h
+  let both ← hashBytes (wordsBytes (u.toList.map (·.val)) ++ wordsBytes w)
+  returnBytes (wordsBytes [both])
+
+tx_dispatch dispatch [sort, heap, tally, distinct, ends, pay, least, quotes, snapshots, overlap]
 
 end Memtable

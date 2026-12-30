@@ -510,7 +510,12 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
     | .built _ _ wide' p' l' o' q' => l'.across == l.across && Bool.beq wide'.isSome wide.isSome && copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
     | _ => false
   | .take l _ o p,b,turn,st => match b with
-    | .take l' _ o' p' => decide (l'.span = l.span) && c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
+    | .take l' _ o' p' =>
+      let xs := l.extra.map Prod.fst
+      let ys := l'.extra.map Prod.fst
+      let st := c.wants xs ys st
+      decide (l'.span = l.span ∧ ys = xs.map (c.at_ st)) && xs.all (c.has st) &&
+        c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
     | _ => false
   | .relay ok,b,_,_ => match b with
     | .relay ok' => decide (ok' = ok)

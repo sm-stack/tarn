@@ -13,9 +13,11 @@ The names are of no contract.
 | `least` | a turn that leaves without adding, and two ways that meet when the table is not needed any more |
 | `quotes` | a word of a reply that goes into the table, in the turn that adds to it and in one that writes |
 | `snapshots` | a table updated below two live lists, hashed with the first and returned with both |
+| `overlap` | a zero-filled array beside a table, a live list above both, and a temporary suffix on the table |
 
-One loop makes the table: it starts from `#[]`, and each turn ends with
-`t := t.push x`. After that, and in a turn before its `push`, `Checked.get t i`
+A loop builds a table from `#[]` with `t := t.push x` at the end of each turn.
+`Array.replicate n 0` uses the same loop to write zero into each cell.
+After that, and in a turn before its `push`, `Checked.get t i`
 reads a word and `t ← Checked.set t i x` writes one. An index that is not below
 the size reverts with `Panic(0x32)`, as in Solidity.
 

@@ -91,7 +91,7 @@ inductive Arms where
       hand over. -/
   | grow (pre : Ap) (slot lists : Nat) (body rest : Arms)
   /-- The same for one list, where another one is there and needed later. -/
-  | upon (pre : Ap) (slot : Nat) (body rest : Arms)
+  | upon (pre : Ap) (slot : Nat) (table : Bool) (body rest : Arms)
   /-- As `loop`, where turns also add to a list that an earlier loop or the turn
       around writes. Before the count `pre` has `words` words that go behind that
       list first, and `kind` is 3 or 6 as in the shape of bytes. -/
@@ -391,7 +391,7 @@ private def over (r : Listing) (lead : Lead) (parts : List (List Nat)) : Emit Bu
     the two adjacent spans together and leave the original cursor in place. -/
 private def Listing.borrow (r : Listing) (parts : List (List Nat)) (stays : Bool) :
     Emit (Nat × (Front → Nat → Out → Grow → Grow) × (Grow → Grow)) := do
-  if stays && r.put.isEmpty && !parts.isEmpty && parts.all (·.head? == some 0) then
+  if stays && r.put.isEmpty && !parts.isEmpty && parts.all (fun p => p.head?.any (· ≤ 2)) then
     let (last,steps) ← puts r.stop parts
     return (last,fun f size => .built r.stop 0 none (steps (.done size)) {f with across := true},steps)
   let (r,steps) ← r.extend parts
@@ -437,18 +437,27 @@ private def built (stays : Nat → Bool) (shape xs : List Nat) : Emit Built := d
         let stack := g.stack
         let some (first,d) := stack.zipIdx.find? (·.1.kind == k) |
           throw "the requested list is no longer open"
-        let kinds := [k] :: parts
-        let count := parts.length
+        let suffix := parts.all (·.head? == some 0)
+        let kinds := if suffix then [[k]] else [k] :: parts
+        let count := kinds.length - 1
         unless g.low.isNone && count ≤ d && ((stack.take (d+1)).reverse.take kinds.length).map (fun l => [l.kind]) == kinds do
           throw "of two lists that a loop writes the one that is handed over last lies under the other: hand the other over for the last time before it"
-        let last := (stack[d-count]?.getD r).stop
+        let mut last := (stack[d-count]?.getD r).stop
+        let mut extra := []
+        if suffix then
+          for part in parts do
+            let [0,x] := part | throw "a suffix takes whole words"
+            discard <| effect "Put" [last,x]
+            last ← further last 32
+            extra := (x,last)::extra
+        extra := extra.reverse
         if first.over.isSome then
           unless lead.words.isEmpty do throw "a slice starting at an inner list has no leading words"
           let size ← node (.op .sub [last,first.ground])
-          return ⟨.inl (.take {lead,off := first.ground,span := (d-count,count)} size),"Over",[first.ground,size]⟩
+          return ⟨.inl (.take {lead,off := first.ground,span := (d-count,count),extra} size),"Over",[first.ground,size]⟩
         let off := first.base - below + if sel.isSome then 28 else 0
         let size ← if off == 0 then pure last else node (.op .sub [last,← node (.num off)])
-        return ⟨.inl (.take {lead,span := (d-count,count)} size),s!"({first.base},{words},{if sel.isSome then 1 else 0})",size :: sel.toList ++ lead.xs⟩
+        return ⟨.inl (.take {lead,span := (d-count,count),extra} size),s!"({first.base},{words},{if sel.isSome then 1 else 0})",size :: sel.toList ++ lead.xs⟩
       if let some (roof,room) := r.over then return ← topmost (stays k) r roof room lead parts
       pure (r,parts,false)
     | some r,_ => return ← over r lead parts
@@ -484,15 +493,21 @@ private def Built.then_ (b : Built) (o : Out) (rest : Emit (Nat × Flow)) : Emit
   let (r,p) ← rest
   return (r,on p)
 
-/-- Which list of a loop is handed over, by its kind, and the words before it
-    in bytes. -/
-private def handing : List Nat → List (Nat × Nat)
+/-- Space needed at a use, in words. The gap between two live regions
+    can serve either one, since each handover restores the region. -/
+private structure Use where
+  kind : Nat
+  before : Nat
+  after : Nat
+
+private def handing : List Nat → List Use
   | typed::words::_::k::ks => if listPart k then
-      (k,32 * (words + typed)) :: (ks.takeWhile listPart).map (·,0) else []
+      ⟨k,words + typed,if ks.all (· == 0) then ks.length else 0⟩ ::
+        (ks.takeWhile listPart).map (⟨·,0,0⟩) else []
   | _ => []
 
 /-- Each time that a list is handed over. -/
-private partial def handings : Ap → List (Nat × Nat)
+private partial def handings : Ap → List Use
   | .word _ (.effect .log (.num n :: .num _ :: .num _ :: .num typed :: .num words :: .num count :: xs)) rest =>
     let parts := (xs.take count).filterMap fun | .num k => some k | _ => none
     (if n == bytesCount then handing (typed::words::count::parts) else []) ++ handings rest
@@ -501,17 +516,17 @@ private partial def handings : Ap → List (Nat × Nat)
 
 /-- Whether an element of a table is read or written. The table has to be open
     there, as for a hand-over. -/
-private partial def indexes : Ap → Bool
-  | .word _ (.effect .log (.num n :: _)) rest => n == peekCount || n == pokeCount || indexes rest
-  | .word _ _ rest | .req _ _ _ _ rest => indexes rest
+private partial def indexes (kind : Nat) : Ap → Bool
+  | .word _ (.effect .log (.num n :: .num k :: _)) rest => (n == peekCount || n == pokeCount) && k == kind || indexes kind rest
+  | .word _ _ rest | .req _ _ _ _ rest => indexes kind rest
   | _ => false
 
 /-- Where word `x` of the open table lies, how many it has, and `x` as the test
     before it has it. -/
-private def cell (x : Nat) : Emit (Nat × Nat × Nat × Nat) := do
+private def cell (kind x : Nat) : Emit (Nat × Nat × Nat × Nat) := do
   let g ← get
-  let some (r,d) := g.stack.zipIdx.find? (·.1.size.isSome) | throw "an element is read or written of a table that is no longer there"
-  let some size := r.size | unreachable!
+  let some (r,d) := g.stack.zipIdx.find? (·.1.kind == kind) | throw "an element is read or written of a table that is no longer there"
+  let some size := r.size | throw "the requested region is not a table"
   unless r.put.isEmpty do throw "a table was handed over with other bytes behind it. Read and write its elements before that"
   let ns := (← get).nodes
   let x := (ns.findSomeRev? fun
@@ -530,7 +545,9 @@ private def cell (x : Nat) : Emit (Nat × Nat × Nat × Nat) := do
 /-- What follows has no use for the table that is open. -/
 private def unused (rest : Emit (Nat × Flow)) : Emit (Nat × Flow) := do
   let some r := (← get).list | throw "no table is open"
-  closed r.base
+  if let (parent,low)::under := (← get).under then
+    modify ({· with list := some parent, low, under})
+  else closed r.base
   let (id,p) ← rest
   return (id,.built r.base r.ground (.done 0) {} .close p)
 
@@ -569,22 +586,23 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
         return (r,.read (.data entries k) j p)
     if let (.log,.num n :: xs) := (op,xs) then
       if n == peekCount || n == pokeCount then
+        let .num kind::xs := xs | throw "a table access needs a region"
         let ids ← xs.mapM (scalar ctx)
         let x::ys := ids | throw "an element of a table has an index"
-        let (at_,size,x,d) ← cell x
+        let (at_,size,x,d) ← cell kind x
         let (j,on) ← match ys with
           | [y] => do
             let j ← effect "Put" [at_,y]
             pure (j,← aside (.poke d x size at_ y))
           | _ => do let j ← effect "Peek" [at_]; pure (j,← aside (.peek d x size at_ j))
         let after := graph stays done (ctx.put (i+1) i j) rest
-        let (r,p) ← if d != 0 || stays 3 || indexes rest || (handings rest).any (·.1 == 3) then after else unused after
+        let (r,p) ← if d != 0 || stays kind || indexes kind rest || (handings rest).any (·.kind == kind) then after else unused after
         return (r,on p)
     if let (.log,.num n :: .num kind :: .num ops :: .num typed :: .num words :: .num count :: xs) := (op,xs) then
       if n == bytesCount then
         let parts ← (xs.take count).mapM fun | .num p => pure p | _ => throw "bytes have a shape"
         let ids ← (xs.drop count).mapM (scalar ctx)
-        let b ← built (fun k => stays k || (handings rest).any (·.1 == k) || k == 3 && indexes rest) (typed::words::count::parts) (ids.drop ops)
+        let b ← built (fun k => stays k || (handings rest).any (·.kind == k) || indexes k rest) (typed::words::count::parts) (ids.drop ops)
         let own := ids.take ops
         let (j,o) ← match kind,own with
           | 0,[] => do let j ← b.line "Hash"; pure (j,Out.hash j)
@@ -740,23 +758,23 @@ private def Flow.landing (js : List Nat) : Flow → Flow
   | p => p
 
 /-- As `DAG.handings`, up to where the list can be needed no more. -/
-private def Arms.handings : Arms → List (Nat × Nat)
+private def Arms.handings : Arms → List Use
   | .bytes shape p | .reverts shape p => DAG.handings p ++ handing shape
   | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p => DAG.handings p
   | .sel p a b => DAG.handings p ++ a.handings ++ b.handings
   -- The list of a `grow` is its own, and a join closes the one that is open.
   | .loop p _ a b | .more p _ _ _ a b => DAG.handings p ++ a.handings ++ b.handings
-  | .upon p slot a b => DAG.handings p ++ (a.handings ++ b.handings).filter (·.1 != onKind slot)
+  | .upon p slot _ a b => DAG.handings p ++ (a.handings ++ b.handings).filter (·.kind != onKind slot)
   | .grow p .. | .join p .. => DAG.handings p
 
 /-- Whether an element of a table is read or written on some way. -/
-private def Arms.indexes : Arms → Bool
-  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes p
-  | .sel p a b | .loop p _ a b | .more p _ _ _ a b | .upon p _ a b | .grow p _ _ a b => DAG.indexes p || a.indexes || b.indexes
-  | .join p _ _ a b c => DAG.indexes p || a.indexes || b.indexes || c.indexes
+private def Arms.indexes (k : Nat) : Arms → Bool
+  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes k p
+  | .sel p a b | .loop p _ a b | .more p _ _ _ a b | .upon p _ _ a b | .grow p _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
+  | .join p _ _ a b c => DAG.indexes k p || a.indexes k || b.indexes k || c.indexes k
 
 /-- Whether list `k`, or the table that is one, is needed on some way. -/
-private def Arms.needs (arms : Arms) (k : Nat) : Bool := arms.handings.any (·.1 == k) || k == 3 && arms.indexes
+private def Arms.needs (arms : Arms) (k : Nat) : Bool := arms.handings.any (·.kind == k) || arms.indexes k
 
 /-- The lists that a way through hands over, on the one with the most of them:
     each once, where it is last. -/
@@ -766,13 +784,13 @@ private def Arms.order : Arms → List Nat
     once (DAG.handings p) (if a.length < b.length then b else a)
   | arms => once arms.handings []
 where
-  once (hs : List (Nat × Nat)) (after : List Nat) : List Nat :=
-    hs.foldr (fun (k,_) ks => if ks.contains k then ks else k::ks) after
+  once (hs : List Use) (after : List Nat) : List Nat :=
+    hs.foldr (fun u ks => if ks.contains u.kind then ks else u.kind::ks) after
 
 /-- For each loop that writes two lists, in order, whether the second of them
     lies on the first. -/
 def Arms.swaps : Arms → List Bool
-  | .sel _ a b | .loop _ _ a b | .upon _ _ a b | .more _ _ _ _ a b => a.swaps ++ b.swaps
+  | .sel _ a b | .loop _ _ a b | .upon _ _ _ a b | .more _ _ _ _ a b => a.swaps ++ b.swaps
   | .join _ _ _ a b c => a.swaps ++ b.swaps ++ c.swaps
   | .grow _ _ lists body rest => (if lists == 2 then [rest.order.head? == some 6] else []) ++ body.swaps ++ rest.swaps
   | _ => []
@@ -783,7 +801,7 @@ private def Arms.steady : Arms → Bool
   | .next l _ => l == [(false,1)]
   | .quit l _ => l == [(false,0)]
   | .sel _ a b => a.steady && b.steady
-  | .loop _ _ _ p | .upon _ _ _ p => p.steady
+  | .loop _ _ _ p | .upon _ _ _ _ p => p.steady
   | .more .. => false
   | _ => true
 
@@ -792,14 +810,14 @@ private def Arms.steady : Arms → Bool
 private def Arms.quits : Arms → Bool
   | .quit .. => true
   | .sel _ a b => a.quits || b.quits
-  | .loop _ _ _ p | .upon _ _ _ p | .more _ _ _ _ _ p | .grow _ _ _ _ p | .join _ _ _ _ _ p => p.quits
+  | .loop _ _ _ p | .upon _ _ _ _ p | .more _ _ _ _ _ p | .grow _ _ _ _ p | .join _ _ _ _ _ p => p.quits
   | _ => false
 
 /-- What the ends of these turns do with list `k` of their loop. -/
 private def Arms.adds (k : Nat) : Arms → List (Bool × Nat)
   | .next ls _ | .quit ls _ => ls[k]?.toList
   | .sel _ a b => a.adds k ++ b.adds k
-  | .loop _ _ _ p | .upon _ _ _ p | .more _ _ _ _ _ p => p.adds k
+  | .loop _ _ _ p | .upon _ _ _ _ p | .more _ _ _ _ _ p => p.adds k
   | _ => []
 
 /-- Whether the loop of these turns carries where its list ends, as one with
@@ -912,30 +930,38 @@ where
     words that the loop carries `on` says which are the source's, what a turn
     has and where the list is in one. -/
 private def within (before : Grow → Grow) (on : List Nat → List Nat × Around × Listing) (ctx : Trie Nat) (slot : Nat)
-    (inits : List Nat) (n : Nat) (body : Around → Trie Nat → Emit (Nat × Flow)) (rest : Trie Nat → Emit (Nat × Flow)) : Emit (Nat × Flow) := do
+    (inits : List Nat) (n : Nat) (body : Around → Trie Nat → Emit (Nat × Flow)) (rest : Trie Nat → Emit (Nat × Flow)) (fixed : Option Listing := none) : Emit (Nat × Flow) := do
   let start ← node (.num 0)
   let i ← effect "Carry" [start]
   let up ← node (.op .add [i,← node (.num 1)])
   let js ← inits.mapM fun x => effect "Carry" [x]
   let head ← effect "Head" (i::js)
   let test ← node (.op .lt [i,n])
-  let (own,around,there) := on js
+  let (own,around,there,last) ← match fixed with
+    | none => do
+      let (own,around,there) := on js
+      pure (own,around,there,none)
+    | some r => do
+      let at_ ← node (.op .add [← node (.op .shl [← node (.num 5),i]),r.ground])
+      pure (js,({js, up := 0, carries := some false, kind := some r.kind} : Around),
+        {r with stop := at_, size := some i},some (← node (.op .add [at_,← node (.num 32)])))
   let ctx := ((i::own).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
   let {low,under, ..} ← get
   let back : Emit Unit := modify ({· with last := some head, list := some there, low, under})
   back
   let (a,y) ← body {around with up} ctx
-  let (turns,_) ← y.steps (← get).asides none
+  let (turns,_) ← y.steps (← get).asides last
   back
   let (b,k) ← rest ctx
   modify fun g => {g with last := some head}
   let id ← effect "Select" [test,a,b]
   let room := if around.beside.isSome then 0 else turns.adds 0
-  return (id,(← aside fun p => before (.loop {i, start, test, up, count := n, js, xs := inits} there.stop (.bytes room) turns p)) k)
+  let pace := last.elim (.bytes room) Pace.words
+  return (id,(← aside fun p => before (.loop {i, start, test, up, count := n, js, xs := inits} there.stop pace turns p)) k)
 
 /-- A loop with a list of its own on the one that is open, which starts `room`
     words after the end of that. -/
-private def upon (room : Nat) (ctx : Trie Nat) (slot : Nat) (inits : List Nat) (n : Nat) (body : Around → Trie Nat → Emit (Nat × Flow))
+private def upon (table : Bool) (room : Nat) (ctx : Trie Nat) (slot : Nat) (inits : List Nat) (n : Nat) (body : Around → Trie Nat → Emit (Nat × Flow))
     (rest : Trie Nat → Emit (Nat × Flow)) : Emit (Nat × Flow) := do
   let g ← get
   let some r := g.list | throw "a list lies on no other"
@@ -943,9 +969,11 @@ private def upon (room : Nat) (ctx : Trie Nat) (slot : Nat) (inits : List Nat) (
   modify ({· with under := (r,g.low) :: g.under, low := none})
   let own : Listing := {base := 0, ground := start, stop := start, kind := onKind slot, over := some (r.stop,room)}
   let (id,p) ← within id (fun js => (js.drop 1,{js, up := 0, carries := some true, kind := some own.kind},{own with stop := js.headD 0}))
-    ctx slot (start::inits) n body rest
+    ctx slot (if table then inits else start::inits) n body rest (if table then some own else none)
   let (steps,end_) ← p.steps (← get).asides none
   let (front,o,next) ← match end_ with
+    -- A close carries the base of the table, not a handover index.
+    | some (_,_,.close,next) => pure ({},.close,next)
     | some (which,_,o,next) => pure ((← get).fronts.getD which {},o,next)
     | none =>
       -- A terminal take of several lists ends the frame inside the loop's
@@ -1044,7 +1072,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
         return ← within id (fun js => (js,{js, up := 0, beside := some r.stop, kind := some r.kind},r)) ctx slot inits n
           (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body) fun ctx => do
             let after := lowerArms turn inner apart ctx rest
-            if r.size.isNone || body.handings.any (·.1 == 3) || apart 3 || rest.needs 3 then after else unused after
+            if r.size.isNone || body.handings.any (·.kind == r.kind) || apart r.kind || rest.needs r.kind then after else unused after
       let start ← appendLine (.num 0) (← liftM (exportKernelNode (.num 0)))
       let i ← effect "Carry" [start]
       -- The next index comes before the words it must not depend on.
@@ -1072,16 +1100,18 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       within steps (fun js => (js.drop 1,{js, up := 0, carries := some true, kind},{r with stop := js.headD 0, put := []}))
         ctx slot (r.stop::own) n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
         fun ctx => lowerArms turn inner apart ctx rest) env pre
-  | .upon pre slot body rest => graph (fun k => apart k || (body.handings ++ rest.handings).any fun h => h.1 == k && k != onKind slot) (fun ctx xs => do
+  | .upon pre slot table body rest => graph (fun k => apart k || k != onKind slot && (body.needs k || rest.needs k)) (fun ctx xs => do
       let some n := xs.getLast? | throw "a loop has a count"
-      let room := ((body.handings ++ rest.handings).foldl (fun n h => if h.1 == onKind slot then max n h.2 else n) 0) / 32
-      upon room ctx slot xs.dropLast n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
+      let some parent := (← get).list | throw "a list lies on no other"
+      let room := (body.handings ++ rest.handings).foldl (fun n u =>
+        if u.kind == onKind slot then max n u.before else if u.kind == parent.kind then max n u.after else n) 0
+      upon table room ctx slot xs.dropLast n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
         fun ctx => lowerArms turn inner (fun k => k != onKind slot && apart k) ctx rest) env pre
-  | .bytes shape body => graph apart (fun _ xs => do
+  | .bytes shape body => graph (fun k => apart k || (handing shape).any (·.kind == k)) (fun _ xs => do
       let b ← built apart shape xs
       let id ← b.line "Return"
       b.then_ .ret (pure (id,.pass))) env body
-  | .reverts shape body => graph apart (fun _ xs => do
+  | .reverts shape body => graph (fun k => apart k || (handing shape).any (·.kind == k)) (fun _ xs => do
       let b ← built apart shape xs
       let id ← b.line "Revert"
       b.then_ .revert (pure (id,.pass))) env body
@@ -1092,15 +1122,15 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       -- What follows may have no use for the list, if the turns have.
       let (inside,after) := (body.handings,rest.handings)
       let two := lists == 2
-      let table := body.indexes || rest.indexes
+      let table := body.indexes 3 || rest.indexes 3
       if table && body.carries then throw "a turn that makes a table adds one element to it and does not hand it over"
-      unless table || (if two then [3,6] else [3]).all fun k => (inside ++ after).any (·.1 == k) do throw "a loop writes a list that nothing takes"
-      let below (k : Nat) := (inside ++ after).foldl (fun n h => if h.1 == k then max n h.2 else n) 0
+      unless table || (if two then [3,6] else [3]).all fun k => (inside ++ after).any (·.kind == k) do throw "a loop writes a list that nothing takes"
+      let below (k : Nat) := (inside ++ after).foldl (fun n h => if h.kind == k then max n (32*h.before) else n) 0
       -- Of two lists the one that is handed over last lies under the other.
       let (kind,under) ← if !two then pure (3,3) else match rest.order with
         | [a,b] => pure (a,b)
         | _ => throw "each of two lists that a loop writes is handed over after the loop"
-      if two && inside.any (·.1 == under) then throw left.under
+      if two && inside.any (·.kind == under) then throw left.under
       let carries := two || body.carries
       let (base,ground) ← openAt (below under)
       -- The upper list starts behind all that the lower one can become.
@@ -1176,7 +1206,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
         -- One arm hands the list over for the last time. The other is a way out
         -- and stands first: what follows the hand-over ends with the choice.
         let prev := (← get).last
-        let uses (arms : Arms) := if r.size.isSome then (arms.needs 3).toNat else arms.order.length
+        let uses (arms : Arms) := if r.size.isSome then (arms.needs r.kind).toNat else arms.order.length
         let (a,b) := (uses yes,uses no)
         let first := a != 0 && b ≤ a
         let {low,under, ..} ← get
