@@ -168,11 +168,17 @@ def Fits.restore (r : Fits) : IO Unit := do
   | some text => IO.FS.writeFile scheduled text
   | none => if ← scheduled.pathExists then IO.FS.removeFile scheduled
 
-/-- Remove what the layouts of facets left: `Facet<i>.<ext>`. -/
+/-- What a layout of a facet writes as `Facet<i>.<one of these>`, here and in the
+    optimizer. -/
+def facetFiles : List String :=
+  ["graph","runtime.hex","hex","low","ir","facts","gas","plan","price","rewrite","sites","unified","under","schedule","lean"]
+
+/-- Remove what the layouts of facets left, and no other file of `out/`. -/
 def dropFacets : IO Unit := do
   for file in ← System.FilePath.readDir "../out" do
-    let name := (file.fileName.splitOn ".").headD ""
-    if name.startsWith "Facet" && (name.drop 5).toString.isNat then IO.FS.removeFile file.path
+    let name :: rest := file.fileName.splitOn "." | continue
+    if name.startsWith "Facet" && (name.drop 5).toString.isNat && facetFiles.contains (".".intercalate rest) then
+      IO.FS.removeFile file.path
 
 /-- For the output, where a table has any. -/
 def forks (t : Asking.Asks) : String :=

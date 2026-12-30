@@ -208,10 +208,17 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
         (said, codes, fs::read_to_string(log).unwrap())
     };
 
+    // Files of the user beside those of the layouts, and one that a facet left.
+    let own = ["Facet0.sol", "Facet0.keep", "Facet0.previous.hex", "Facet1.backup", "FacetsDeploy.sol", "Facet0Notes.hex"].map(|file| root.join("out").join(file));
+    for file in &own { fs::write(file, "mine").unwrap(); }
+    let stale = root.join("out/Facet9.runtime.hex");
+
     // Act
     let (kept, back, _) = split("none");
     let (refused, plain, _) = split("back");
+    fs::write(&stale, "00").unwrap();
     let (facet, after_facet, facet_log) = split("facet");
+    assert!(!stale.exists(), "a file of a refused facet stayed");
     let (shared, after_shared, shared_log) = split("shared");
 
     // Assert: the views are in the router, or all three methods in the facet.
@@ -224,6 +231,7 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     assert!(!refused.contains("no method comes back"), "refused before any address: {refused}");
     assert!(facet.contains("no method comes back into the router: the optimizer exited with 1"), "{facet}");
     assert!(shared.contains("no method comes back into the router: the router shares code"), "{shared}");
+    for file in &own { assert_eq!(fs::read_to_string(file).unwrap(), "mine", "{}", file.display()); }
     assert_ne!(back, plain);
     assert_eq!(plain, after_facet);
     assert_eq!(plain, after_shared);
