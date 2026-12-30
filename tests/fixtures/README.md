@@ -16,6 +16,7 @@ packages for equivalence proofs.
 | [split-pgo](split-pgo/) | Profile-guided split placement |
 | [inlining](inlining/) | Function inlining and split calls |
 | [satellite-loop](satellite-loop/) | A satellite's counted loop over a word leaf |
+| [unrolled-loop](unrolled-loop/) | `tarn.unroll` on loops with a count of the call |
 | [precompiles](precompiles/) | Osaka precompiles |
 | [forge-lines](forge-lines/) | The Lean line of each kind of revert in a failed Forge test |
 | [narrow-answers](narrow-answers/) | A `U256` that the signature returns as `uint24`, `uint128` or `uint160` |

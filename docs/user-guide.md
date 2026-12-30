@@ -652,6 +652,49 @@ select a word of the returned bytes. Handle failure with
 `let some d ← Tarn.Core.preData .sha256 off len 0 | revert! Missing`.
 See the [compiled examples](../formal/Test/ForwardTest.lean).
 
+### Take several turns of a loop at a time
+
+A turn of a `for` pays about 24 gas for its test, its jump and its counter. A
+loop of a written count is unrolled by the optimizer where that saves gas. For a count
+that the call gives, ask for it at the top of `src/Main.lean`:
+
+```lean
+set_option tarn.unroll 4
+```
+
+The number is a power of two and the default is 1, a turn at a time. Each such
+loop of the project then runs its groups first and then the turns that remain. The
+source stays as it is, and so does the theorem: the reader proves that the groups are
+the loop, for every count.
+
+It is worth it for loops that run often enough. Of the
+[fixture](../tests/fixtures/unrolled-loop/), `power(x, n, m)` with one factor
+to a turn, in execution gas:
+
+| Turns | A turn at a time | Four at a time |
+| ---: | ---: | ---: |
+| 0 | 151 | 219 |
+| 3 | 316 | 384 |
+| 4 | 371 | 333 |
+| 8 | 591 | 447 |
+| 16 | 1,031 | 675 |
+| 128 | 7,191 | 3,867 |
+
+A short run costs more, since it pays for the groups it does not have, and the
+runtime grows by the copies of the body. Measure with `tarn test --profile` at the
+counts that your callers send. These loops stay as they are:
+
+- one with a `break`, or with another loop inside. The inner loop is taken;
+- one whose turn reads the index and whose count is not seen to be a word. The
+  length of a `CallArray`, an argument of the method and a mask such as
+  `Tarn.wand n 255` are. A number that `Pure.loadWord` gave is not until you
+  mask it;
+- a `foldl` or another loop outside `Pure`.
+
+If no loop of a `Pure` contract can be taken, the build says so. A turn that may
+revert is taken too, but the proof does not follow every such loop: where it does
+not, `tarn build` ends with `a loop whose turn requires` and gives no artifact.
+
 ### Check array indices
 
 ```lean

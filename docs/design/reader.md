@@ -7,7 +7,7 @@ A successful translation still needs a [bytecode proof](layers.md).
 
 ## Reader modules
 
-Import `Tarn.Surface.Read` for the commands. The facade loads six modules
+Import `Tarn.Surface.Read` for the commands. The facade loads seven modules
 under [Read](../../formal/Tarn/Surface/Read/). The passes live alongside
 the reader in [ApPass](../../formal/Tarn/Surface/ApPass.lean).
 
@@ -15,8 +15,9 @@ the reader in [ApPass](../../formal/Tarn/Surface/ApPass.lean).
 | --- | ---: | --- |
 | `Read` | 133 | Public reader API |
 | `Do` | 638 | Conditions, word bounds and their proofs |
-| `Read.Base` | 786 | Reader state, slot markers and diagnostics |
-| `Read.Transform` | 698 | Source preparation, ABI adapters and frame discovery |
+| `Read.Base` | 817 | Reader state, slot markers and diagnostics |
+| `Read.Transform` | 760 | Source preparation, ABI adapters and frame discovery |
+| `Read.Unroll` | 310 | Groups of turns for `tarn.unroll` and their equations |
 | `Read.Reify` | 1,593 | Symbolic evaluation and binding assembly |
 | `Read.Program` | 194 | Frame ordering, slot erasure and term reifiers |
 | `Read.Link` | 1,084 | Equations for the source and retained helpers |
@@ -139,6 +140,13 @@ when deriving the indexed form. Preserve the distinction between
 a countdown and an increasing source index.
 
 ## Unrolled and bounded forms
+
+A `for` of a `Pure` function is grouped where `tarn.unroll` asks, in `lowerEntry`:
+`Unroll.loops` writes each loop with a count of the call as a loop of groups and one of
+the turns that remain. `grouped` proves the two equal to the source for every
+count. A turn that reads its index is given it in word operations, which needs a
+count of at most 2^256 (`groupedWord`). `tail_same` carries that bound from the decoding
+of an array to the loops after it. With the default of 1 the pass does nothing.
 
 `plain_kernel f unrolled 4 8` requests additional loop forms.
 Where a step ignores the remaining count, `iterateBy` groups steps by

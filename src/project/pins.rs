@@ -486,7 +486,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Base",
-        "c57cff76c3a6417f0101640f24a85abe0b73888c86634a171bd991079e1c9f2c",
+        "0a6572c1fd6ce0e99583c2a6604ff7b79890b06a856b355f4ff679f098efb02a",
         HashOnly,
     ),
     (
@@ -516,7 +516,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Transform",
-        "f08546b59ba3b697507b875f33d44ef2800d04511a13e04e35f58a2abd40bef1",
+        "c11c4de7bef372973165d09590e01ed5ed84af28e1a60840fdbb8ace8083b198",
         HashOnly,
     ),
     (

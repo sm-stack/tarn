@@ -49,11 +49,12 @@ def isOperation (name : Name) : Bool :=
     || name == ``Call.word || name == ``dataSize || name == ``callValue || name == ``keccak
     || name == ``keccakOf
     || words.any (·.1 == name) || modular.any (·.1 == name)
-/-- Project exports select one kernel. Allow the same verified loop
-    grouping as `plain_kernel f unrolled 4` for a scalar entry. -/
+/-- How many turns at a time a loop of a project is taken: each `for` of a
+    `Pure` function whose count depends on the call (`Unroll.lean`), and as
+    `plain_kernel f unrolled 4` the `iterate` of a scalar entry. -/
 register_option tarn.unroll : Nat := {
   defValue := 1
-  descr := "group independent iterate turns in scalar plain_kernel entries (power of two)"
+  descr := "take the turns of a loop with a count of the call this many at a time (power of two)"
 }
 
 register_option tarn.checkOnly : Bool := {

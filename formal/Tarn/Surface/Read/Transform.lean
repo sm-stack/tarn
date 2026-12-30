@@ -3,6 +3,7 @@ Prepare source declarations before reading. This includes bounded
 expansion, frame discovery, ABI adapters and entry lowering.
 -/
 import Tarn.Surface.Read.Base
+import Tarn.Surface.Read.Unroll
 
 namespace Tarn.Read
 
@@ -645,6 +646,11 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
         inline := inline.insert n
         changed := true
   unless inline.contains spec do return if spec == source then none else some spec
+  -- `tarn.unroll`: the exponent, and the loops taken so.
+  let k := tarn.unroll.get (← getOptions)
+  let e := k.log2
+  unless 2 ^ e == k && e < 256 do throwError "tarn.unroll expects a power of two below 2^256"
+  let mut grouped := 0
   -- Specialize implicit contexts to the single runtime call before frame
   -- discovery. Pure frames using Surface operators also need their own
   -- proof, or normalization inlines them into every caller.
@@ -694,6 +700,8 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
               mkLambdaFVars #[cd] (helper.value.beta #[contextArg helper.type.bindingDomain! cd])
           else pure helper.value
         lowerValue rhs inline rules true
+      let (value,proof,taken) ← liftTermElabM <| Unroll.taken e value proof
+      grouped := grouped + taken
       -- Frame discovery still needs the explicit Call → May signature.
       let type ← liftTermElabM do
         if view then
@@ -728,6 +736,9 @@ def lowerEntry (source : Name) : CommandElabM (Option Name) := do
       c == ``Surface.StdDo.run || c.getPrefix == `Tarn.Core && (frames || c != ``Core.rangeMay)
   let body := if standard.contains spec then Lean.mkConst spec else info.value
   let (value,proof) ← liftTermElabM <| lowerValue body inline links share
+  let (value,proof,taken) ← liftTermElabM <| Unroll.taken e value proof
+  grouped := grouped + taken
+  if k != 1 && grouped == 0 && all.any (fun n => (env.find? n).any (isView ·.type)) then throwError Unroll.noLoop k
   if value == info.value then return if spec == source then none else some spec
   let proof ← if spec == source then pure proof else
     liftTermElabM <| mkEqTrans proof (mkConst (spec ++ `same))
