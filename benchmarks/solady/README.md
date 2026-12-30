@@ -36,9 +36,10 @@ memory, are not here. Of the last three these are left out:
   a caller in Solidity. `sha2` is [below](#sha2). The overloads of `uint256` are the same
   functions as those of `bytes32`.
 - `LibSort`: `sort` and what else changes or groups an array (`insertionSort`,
-  `groupSum`, `hasDuplicate`, `copy`, `clean`), since a loop of Tarn carries no
-  array that it writes in place, and the overloads of `int256[]`, `address[]`
-  and `bytes32[]`.
+  `groupSum`, `hasDuplicate`, `copy`, `clean`), and the overloads of `int256[]`,
+  `address[]` and `bytes32[]`. A loop can change an array in place now, and
+  [tests/memtable](../../tests/memtable/README.md) has two sorts, but those of the
+  original are not ported yet.
 
 ## Four builds of the original
 

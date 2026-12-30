@@ -32,8 +32,9 @@ Not here, and so the second part of the port:
   the original reads it, but nothing here writes one.
 - `getOrderHash` and `__activateTstore`.
 
-Those need more of the compiler: arrays of structs that have arrays in them, and
-memory that a method writes and changes again.
+Those need more of the compiler: arrays of structs that have arrays in them. Memory
+that a method writes and changes again is there as one array of words at a time
+([tests/memtable](../../tests/memtable/README.md)), and nothing here uses it yet.
 
 ## Results
 

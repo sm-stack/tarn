@@ -1,7 +1,8 @@
 /- Sources that write bytes in a way that no buffer has a rule for: each is
    refused where it is read, with the reason. The loop whose count nothing
    bounds is refused by the search (Test/Tx/Buffer). What compiles is in
-   tests/dynamic, tests/pieces, tests/stacked, tests/pair and tests/lists. -/
+   tests/dynamic, tests/pieces, tests/stacked, tests/pair, tests/lists and
+   tests/memtable. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Written
@@ -118,7 +119,7 @@ def store (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, and no two of its paths meet
+error: while a loop writes a list or a table, and until that is handed over or indexed for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, and no two of its paths meet
 -/
 #guard_msgs in tx_dispatch stores [store]
 
@@ -338,5 +339,124 @@ def meets (slots : CallArray Bytes32) : Tx Unit := tarn_do
 error: no rule for a second loop between one that writes a list and a place where paths meet. Hand the list over before it
 -/
 #guard_msgs in set_option tarn.joins 0 in tx_dispatch meetings [meets]
+
+/-! ### An array that is a table
+
+One loop makes it with a `push` at the end of each turn. Later ones read and
+write its words. -/
+section
+open Tarn.Surface
+
+-- It grows only in the loop that makes it.
+@[external "later(uint256[])()"]
+def later (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  for _ in [0:3] do
+    t := t.push 1
+  sstore 0 (← Checked.get t 0).val
+/--
+error: a table grows in the loop that makes it, by one element at the end of each turn: `t := t.push x`
+-/
+#guard_msgs in tx_dispatch laters [later]
+
+-- A turn that adds a word or none.
+@[external "someTurns(uint256[])()"]
+def someTurns (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    if i = 1 then t := t.push (← xs.item i)
+  sstore 0 (← Checked.get t 0).val
+/--
+error: each turn of a loop that makes a table adds one element to it: `t := t.push x`
+-/
+#guard_msgs in tx_dispatch somes [someTurns]
+
+-- Words that the source lists.
+@[external "literal(uint256[])()"]
+def literal (xs : CallArray U256) : Tx Unit := do
+  let t : Array U256 := #[1,2]
+  sstore 1 (← Checked.get t xs.len).val
+/--
+error: an element is read or written of an array that no loop made, or of a table as it was before a write. Start with `let mut t : Array U256 := #[]` and add one element in each turn, `t := t.push x`
+-/
+#guard_msgs in tx_dispatch literals [literal]
+
+-- The table from before a write.
+@[external "old(uint256[])()"]
+def old (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  let before := t
+  t ← Checked.set t 0 5
+  sstore 0 (← Checked.get before 0).val
+/--
+error: an element is read or written of an array that no loop made, or of a table as it was before a write. Start with `let mut t : Array U256 := #[]` and add one element in each turn, `t := t.push x`
+-/
+#guard_msgs in tx_dispatch olds [old]
+
+-- A write in a turn that the next turn does not see.
+@[external "lost(uint256[])()"]
+def lost (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  let u ← Checked.set t 0 9
+  for i in [0:3] do
+    let _ ← Checked.set u i 9
+    logWords [] [i]
+  sstore 1 (← Checked.get u 0).val
+/--
+error: an element of a table was written, and what follows uses the table from before that. Write `t ← Checked.set t i x`
+-/
+#guard_msgs in tx_dispatch losts [lost]
+
+-- Two of them.
+@[external "twoTables(uint256[])()"]
+def twoTables (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  let mut u : Array U256 := #[]
+  for i in [0:xs.len] do
+    u := u.push (← xs.item i)
+  sstore 0 (← Checked.get t 0).val
+  sstore 1 (← Checked.get u 0).val
+/--
+error: a loop makes a table while a list or another table is there
+-/
+#guard_msgs in tx_dispatch twos [twoTables]
+
+-- A list while the table is there.
+@[external "listed(uint256[])()"]
+def listed (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  let mut out : List Nat := []
+  for i in [0:t.size] do
+    out := out ++ [(← Checked.get t i).val]
+  logBytes [] (wordsBytes out)
+/--
+error: a loop writes a list while a table is there
+-/
+#guard_msgs in tx_dispatch listeds [listed]
+
+-- A write to storage before the last use.
+@[external "storedEarly(uint256[])()"]
+def storedEarly (xs : CallArray U256) : Tx Unit := do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  sstore 0 1
+  sstore 1 (← Checked.get t 0).val
+/--
+error: while a loop writes a list or a table, and until that is handed over or indexed for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, and no two of its paths meet
+-/
+#guard_msgs in tx_dispatch storedEarlies [storedEarly]
+
+end
 
 end Test.Tx.Written

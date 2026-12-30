@@ -57,7 +57,8 @@ pub enum Form {
 /// written until a Built takes them. Put writes a word at its first operand,
 /// where they end so far, PutBytes calldata with zeros up to a whole word,
 /// from the place of that word on, and PutRaw calldata alone. PutReply and
-/// PutReplyRaw do the same with the first bytes of the last reply. A Built can
+/// PutReplyRaw do the same with the first bytes of the last reply. Peek reads
+/// the word at its operand, and a Put may also go to one that is there. A Built can
 /// also hand over what lies there and leave it, so that more is put behind it.
 /// Over takes bytes that were put past those: it names where they start and how
 /// many they are, and the words before them are Puts like the others.
@@ -80,7 +81,7 @@ pub enum Effect {
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
-    Open(u16), Put, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
+    Open(u16), Put, Peek, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
 }
 
 /// What takes the bytes of a buffer.
@@ -258,7 +259,7 @@ impl Effect {
             ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
-            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
+            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("Peek", 1) => Peek, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
             ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0), ("Quit", _) => Quit(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),

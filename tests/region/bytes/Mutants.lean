@@ -35,6 +35,8 @@ private def steps (f : Grow → Grow) : Grow → Grow
   | .require i d p => f (.require i d (steps f p))
   | .fork i a b => f (.fork i (steps f a) (steps f b))
   | .put x s p => f (.put x s (steps f p))
+  | .peek i n a j p => f (.peek i n a j (steps f p))
+  | .poke i n a x p => f (.poke i n a x (steps f p))
   | .under x s p => f (.under x s (steps f p))
   | .bytes o n l s p => f (.bytes o n l s (steps f p))
   | .raw o n s p => f (.raw o n s (steps f p))

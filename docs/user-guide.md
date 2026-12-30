@@ -2342,6 +2342,50 @@ def execute (to : Address) (data : CallBytes) : Tx (List Nat) := do
   returnBytes (encoded [.word (boolWord r.1), .ofBytes (replyBytes r.2)])
 ```
 
+#### An array in memory
+
+A loop can make an array that later loops read and write by an index, as a sort
+or a sum for each account needs. Open `Tarn.Surface` for `Checked`:
+
+```lean
+@[external "sort(uint256[])(uint256[])"]
+def sort (xs : CallArray U256) : Tx (List Nat) := do
+  Core.req (decide (xs.len < 2^59)) []
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do
+    t := t.push (← xs.item i)
+  for i in [0:xs.len] do
+    let x ← Checked.get t i
+    let mut hole : U256 := Word256.ofNat i
+    for _ in [0:i] do
+      let y ← Checked.get t (wsub hole.val 1)
+      if y.val ≤ x.val then break
+      t ← Checked.set t hole.val y
+      hole := Word256.ofNat (wsub hole.val 1)
+    t ← Checked.set t hole.val x
+  returnBytes (encoded [.ofWords (t.toList.map (·.val))])
+```
+
+- It starts as `#[]`, and each turn of one loop ends with `t := t.push x`. For
+  `n` zeros push `0` in a loop of `n` turns, with `n` bounded before it. A turn
+  may leave by `break` and adds nothing then.
+- `Checked.get t i` and `Checked.set t i x` revert with `Panic(0x32)` where `i`
+  is not below `t.size`. Go on with what `set` gives: the array from before a
+  write is refused. Write an index with `wadd`, `wsub`, `wmul` and `wshr`.
+- In the loop that makes it, a turn can read what is there before its `push`.
+- `t.toList.map (·.val)` is a list like one that a loop wrote: hash, log, send
+  or return it.
+- A method has one such array at a time, and writes no list of words while it is
+  needed. Storage is written, and paths meet, after its last use. Up to there a
+  turn may read storage, calldata and a word of a reply, hash, log and call.
+- After an `if` where one side alone uses the array, the other side may read and
+  end, and it returns words with `returnBytes`. Else read before the `if`.
+- An array that the source writes out, as `#[1, 2]`, is refused, and so is one
+  of another type than `U256`.
+
+[tests/memtable](../tests/memtable/README.md) has two sorts, sums by an index and
+a payment to each account.
+
 #### Bytes and arrays of an event or a call
 
 `event!` and `interface!` take a `CallBytes`, a `CallArray` of `Address`, `U256`,

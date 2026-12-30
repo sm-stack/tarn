@@ -583,13 +583,15 @@ def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Opti
     (op : EVM.Instr → Bool) : (CState → Option α) → CState → Except Fault (Spans × α) :=
   placeAt w code l focus what fun pc => (opcode code pc).any (op ·.1)
 
-/-- The instruction that takes the bytes of an open buffer. -/
+/-- The instruction that takes the bytes of an open buffer. None does at the
+    end of one that is closed (`passed`). -/
 private def Out.op : Out → EVM.Instr
   | .ret => EVM.ofStock .ret
   | .revert => EVM.ofStock .revert
   | .log ts => .log ts.length
   | .hash _ => EVM.ofStock .keccak
   | .ask q _ => q.op
+  | .close => EVM.ofStock .jumpdest
 
 /-- From `s` to where `o` takes the region that ends at node `stop`, and the
     state after it unless the run ends there. -/
@@ -603,6 +605,9 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
     let some u := o.leads g w code (lies t) (elem · fs) t | return (xs,none)
     let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {Gen.state u}"
     return (xs,some u)
+  if o == .close then
+    let some u := shut s | throw s!"a word on the stack at PC {s.pc} is of the open buffer, {Gen.state s}"
+    return ([],some u)
   if over.isNone then return ← takes (size::f.lead.words) (fun t => atLit (f.lead.lies g w base stop size t)) s
   let mut s := s
   let mut spans := []
@@ -617,10 +622,10 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
 /-- What `Grow.check` asks of the counts of loops, before any code is looked at:
     the search for a head state would lose which count it is. -/
 def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option String
-  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs => uncounted g inner p (kept g [j] fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs | .peek _ _ _ j p,fs => uncounted g inner p (kept g [j] fs)
   | .require i _ p,fs => uncounted g inner p (learn (bare g) 16 true i fs)
   | .fork i a b,fs => uncounted g inner a (learn (bare g) 16 true i fs) <|> uncounted g inner b (learn (bare g) 16 false i fs)
-  | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
+  | .put _ _ p,fs | .poke _ _ _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
   | .clear _ p,fs => uncounted g inner p fs
   | .loop h _ pace a p,fs =>
     let c := bare g
@@ -654,6 +659,10 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
     let known (len : Nat) : Except Fault Unit := do
       unless elem len fs do throw s!"node {len} says how many bytes to copy, and no test before the copy leaves it below 2^64"
+    let within (i n a : Nat) : Except Fault Unit := do
+      let up : Stand := ⟨over,0⟩
+      unless inTable c (up.starts g base) (up.literal base) fs stop.top a i n do
+        throw s!"nothing on the way says that word {i} is one of the {n} of the table"
     let back (what : String) (head : CState) (goal : Stop) (js ys : List Nat) : Except Fault Discovery := do
       unless comes g stop.top goal.top js ys && heirs (comes g · · js ys) stop.low goal.low do
         throw s!"{what} with other bytes than node {goal.top} says"
@@ -683,18 +692,26 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let some (u,v) := fork g w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {Gen.state t}")
       let (ys,r) ← reach w code l v
       unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
-      on (xs ++ ys) p (learn c 16 true i fs) stop u
+      on (xs ++ ys) p (learnt g true i fs) stop u
     | .fork i a b => do
       let (xs,t) ← to i
       let some (u,v) := fork g w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {Gen.state t}")
-      let yes ← on xs a (learn c 16 true i fs) stop u
-      let no ← on [] b (learn c 16 false i fs) stop v
+      let yes ← on xs a (learnt g true i fs) stop u
+      let no ← on [] b (learnt g false i fs) stop v
       -- What follows the last hand-over is in one of the two.
       return {no with spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
                       methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
     | .put x stop' p => do
       let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop.top] (putWord g w code base stop.top stop' x) s
       on xs p fs {stop with top := stop'} t
+    | .peek i n a j p => do
+      within i n a
+      let (xs,u) ← place (α := CState) w code l (some (w.atN a)) s!"no read of word {i} of a table" (· == EVM.ofStock .mload) (peekAt g w stop code a j) s
+      on xs p (kept g [j] fs) stop u
+    | .poke i n a x p => do
+      within i n a
+      let (xs,t) ← write s!"no write of node {x} to word {i} of a table" .mstore [x,a] (pokeAt g w code base a x) s
+      on xs p fs stop t
     | .under x stop' p => do
       let some at_ := stop.low | throw s!"node {x} goes to a list that does not grow here"
       let (xs,t) ← write s!"no write of node {x} to the list under the buffer" .mstore [x,at_] (putUnder g w code base at_ stop' x) s
@@ -723,8 +740,8 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := fork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
-        let inner ← grown g w code l base fin over body (kept g h.ids fs) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
-        return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (kept g h.ids fs) head y
+        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
+        return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
       back "end of a turn" q.head q.last js ys

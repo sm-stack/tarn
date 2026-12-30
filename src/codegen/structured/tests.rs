@@ -1624,6 +1624,21 @@ fn bytes_past_those_of_a_buffer_are_taken_from_where_they_start() {
 }
 
 #[test]
+fn a_word_of_a_buffer_is_read_and_another_one_takes_its_place() {
+    // Arrange: the words 32 and 9 from byte 64 on. The one that word 0 of the
+    // call names goes over the second one.
+    let text = "W 0\nU 40\nU 60\nU 80\nU 5\nshlby 4 0\nwadd 5 1\nU 20\nU 9\neffect Open(64) -\neffect Put 9 1 7\neffect Put 10 2 8\n\
+        effect Peek 11 6\neffect Put 12 2 12\neffect ReturnBytes(64,0,0) 13 1\nO 14\n";
+    let code = laid(text).2.linked();
+
+    // Act and Assert
+    for (index, word) in [(0, 32), (1, 9)] {
+        let (out, _) = evmrun::World::new(&code).profile(&U256::from(index).to_be_bytes::<32>());
+        assert_eq!((out.reverted, out.output), (false, [32, word].map(|x| U256::from(x).to_be_bytes::<32>()).concat()), "word {index}");
+    }
+}
+
+#[test]
 fn a_buffer_takes_the_bytes_of_a_reply_and_a_revert_takes_a_buffer() {
     // Arrange: a callee in word 0 that returns the rest of its calldata. All
     // of what it returns goes behind two words, with zeros up to a whole

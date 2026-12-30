@@ -30,7 +30,7 @@ def Grow.tame : Grow → Bool
   | .fork _ a b | .loop _ _ _ a b => a.tame && b.tame
   | .built _ _ _ b l o p => b.tame && o.tame l.lead && p.tame
   | .take l _ o p => o.tame l.lead && p.tame
-  | .require _ _ p | .read _ _ p | .look _ _ p | .said _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .require _ _ p | .read _ _ p | .look _ _ p | .said _ _ p | .put _ _ p | .peek _ _ _ _ p | .poke _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .clear _ p => p.tame
   | .done _ | .next _ _ | .leave _ _ => true
 
@@ -95,6 +95,7 @@ private theorem Out.fine {v cd} {ex : Extra} {l : Lead} {k : List Nat → Tail} 
               · exact h _ _ _
   | hash j => exact h _ _ _
   | ask q j => exact ask_fine q fun _ _ _ => h _ _ _
+  | close => exact h _ _ _
 
 private theorem grow_fine {turn : Nat → List Nat → List Nat → (Nat → List Nat) → (List Nat → List Nat → (Nat → List Nat) → Own → Run) → Own → Run}
     {fin : List Nat → List Nat → (Nat → List Nat) → Own → Run} {n : Nat}
@@ -109,6 +110,7 @@ private theorem Grow.fine {v cd} : ∀ (p : Grow) (ex : Extra) (o k : Tail), p.t
   | .leave _ _,_,_,_,_,ho,_,e,s => ho _ s
   | .relay ok,_,_,_,t,_,_,e,s => by cases ok <;> first | trivial | cases t
   | .read _ _ p,ex,o,k,t,ho,hk,e,s | .put _ _ p,ex,o,k,t,ho,hk,e,s | .under _ _ p,ex,o,k,t,ho,hk,e,s | .bytes _ _ _ _ p,ex,o,k,t,ho,hk,e,s
+  | .peek _ _ _ _ p,ex,o,k,t,ho,hk,e,s | .poke _ _ _ _ p,ex,o,k,t,ho,hk,e,s
   | .raw _ _ _ p,ex,o,k,t,ho,hk,e,s | .part _ _ _ _ p,ex,o,k,t,ho,hk,e,s | .clear _ p,ex,o,k,t,ho,hk,e,s =>
     fine p ex o k t ho hk _ s
   | .look q _ p,ex,o,k,t,ho,hk,e,s => look_fine q fun _ => fine p ex o k t ho hk _ s
@@ -224,7 +226,7 @@ private theorem Grow.bare {v cd} (image args : List Nat) : ∀ (p : Grow) (ret :
     rw [bare image args p ret o k]
     cases q <;> rfl
   | .put _ _ p,ret,o,k | .under _ _ p,ret,o,k | .bytes _ _ _ _ p,ret,o,k | .raw _ _ _ p,ret,o,k | .part _ _ _ _ p,ret,o,k | .clear _ p,ret,o,k
-  | .look _ _ p,ret,o,k | .said _ _ p,ret,o,k | .reply _ _ _ _ p,ret,o,k | .require _ _ p,ret,o,k => by
+  | .peek _ _ _ _ p,ret,o,k | .poke _ _ _ _ p,ret,o,k | .look _ _ p,ret,o,k | .said _ _ p,ret,o,k | .reply _ _ _ _ p,ret,o,k | .require _ _ p,ret,o,k => by
     funext e s; simp only [Grow.run]
     rw [bare image args p ret o k]
   | .fork _ a b,ret,o,k => by

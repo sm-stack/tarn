@@ -1365,6 +1365,28 @@ neither emptied nor taken before the upper one has gone for the last time
 list does not fill stays as it was, and it is paid for as memory. Three lists have
 no rule.
 
+**A list as a table.** An `Array U256` that one loop makes, with a `push` at the
+end of each turn, is a list of `Pace.words`, and its size is the count of that
+loop. Later turns read and write its words by an index: `Grow.peek` is an MLOAD
+and `Grow.poke` an MSTORE at 32 times the index past the start. Both stay inside
+of the region, so what is known of memory below it stays, and the region has the
+same length after them (`cellOf`, `splice`). `inTable` asks for three things:
+the place is that of the index, the end is that of the size, and a test on the
+way says that the index is below the size. The test is a step of the source,
+`Panic(0x32)` where it fails, and `learnt` keeps it as a fact. A loop that only
+changes the table is a loop beside the list, as below: its end is one node all
+along. In the turn that adds to the table the size is the index of the loop.
+`tallied` knows that this is small where the count is.
+
+A table is not always handed over. Where nothing on the way needs it any more it
+is closed, `Out.close`: no instruction stands for that and nothing is known of
+its bytes from there on. What follows may write storage and meet, as if there had
+been no region. `Link.tabled` in [Written](Written.lean) and what follows it are the
+side of the source, and [tests/memtable](../../../tests/memtable/README.md) has
+such methods. A turn may read a word of a reply while a table is there, as
+beside a list. These have no rule: a second table or a list while one is there,
+and a turn that adds to it anywhere but at its end.
+
 **A loop while a list lies open.** It stands in a turn of the loop that writes the
 list, or after that loop, and is `Grow.loop` again. If it adds to the list it
 carries the end, as the loop around it does. If it leaves the list alone the end
@@ -1428,7 +1450,7 @@ that it hashes the same bytes. So a list can grow around it and words may stay i
 memory across it. A piece has at most 32 bytes, and more are refused where the
 bytes are read. `Core.hashPacked` with over seven parts is refused with `E019`:
 `hashBytes` takes any number.
-[Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
+[Export](Export.lean) gives each step a line, `Open`, `Put`, `Peek`, `PutBytes`,
 `PutRaw`, `PutReply`, `PutReplyRaw` and one such as `ReturnBytes(64,2,0)` for
 what takes them, with the base, how many words lie below it and whether a
 selector goes first. That line stands again for each time a list is handed over.
@@ -1438,8 +1460,9 @@ method can say all of
 [tests/dynamic](../../../tests/dynamic/README.md),
 [tests/pieces](../../../tests/pieces/README.md),
 [tests/stacked](../../../tests/stacked/README.md),
-[tests/pair](../../../tests/pair/README.md) and
-[tests/lists](../../../tests/lists/README.md). It cannot do this, and
+[tests/pair](../../../tests/pair/README.md),
+[tests/lists](../../../tests/lists/README.md) and
+[tests/memtable](../../../tests/memtable/README.md). It cannot do this, and
 [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
 
 - Write a number that is no byte, or a list of a reply that `replyBytes` does
@@ -1461,6 +1484,8 @@ method can say all of
 - Write a list in a side of an `if` that is no join, where both sides return.
   They are checked as two methods, and what was tested before the `if` is not
   known in them. `join_after = 0` makes a join of it.
+- Read or write a table that no loop made, one from before a write, or two at a
+  time, and write a list while a table is needed.
 - Write a list whose length nothing bounds. For an array of the call the decoder
   does. For a count from storage or a reply the source says
   `Core.req (decide (n < 2^64)) []` before the loop. The search asks for it,
@@ -2083,8 +2108,9 @@ no proof needs that. One too deep for the compiler stays without code, and
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
 uses it for every kind of part but those of a loop and a list, which
-[tests/lists](../../../tests/lists/Parts.lean) has, and those of a region, which
-[tests/region/loop](../../../tests/region/loop/Parts.lean) has.
+[tests/lists](../../../tests/lists/Parts.lean) has, those of a region, which
+[tests/region/loop](../../../tests/region/loop/Parts.lean) has, and the steps that
+read and write an array, which [tests/memtable](../../../tests/memtable/Parts.lean) has.
 
 **Over several modules.** Lean keeps what each declaration of a module leaves, so
 a very large entry passes any limit in one module even where no check does.
