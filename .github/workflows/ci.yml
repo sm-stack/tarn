@@ -1,20 +1,18 @@
 name: CI
 
+# Not for a push to main: the pull request ran this before the merge, and
+# nightly.yml audits main every night.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Each push to main has a group of its own: a group keeps one run waiting, and
-# a third push would cancel the second. After a change of the library only
-# nightly.yml proves Morpho Blue and Solady. To prove them before the merge,
-# run this workflow by hand on the branch.
+# After a change of the library only nightly.yml proves Morpho Blue and Solady.
+# To prove them before the merge, run this workflow by hand on the branch.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # One set for every job: the key of the Rust cache has the CARGO_* ones in it.
@@ -26,9 +24,8 @@ env:
 
 # What `make check` runs, in seven jobs after one that builds what they share.
 # The Makefile says which directory is in which (`make list-shards`). A pull
-# request runs the jobs that its files can change. A push to main leaves out
-# Morpho Blue and Solady alone, a run by hand nothing, and `ci-ok` fails if
-# they skipped more.
+# request runs the jobs that its files can change. A run by hand skips nothing,
+# and `ci-ok` fails if it did.
 jobs:
   changes:
     name: Detect changed areas
@@ -63,9 +60,7 @@ jobs:
           shards="rust_a rust_b tx_a tx_b stateless fixtures"
           large="morpho morpho_proof univ3 univ3_proof solady"
           want=" "
-          if [ "$EVENT_NAME" = "push" ]; then
-            want=" $shards univ3 univ3_proof website "
-          elif [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             want=" $shards $large website "
           else
             lists=$(make -s list-shards)
@@ -101,8 +96,8 @@ jobs:
             if grep -qE '^(website/|skills/|\.claude-plugin/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               want="${want}website "
             fi
-            # What lays out a large table compiles the math of Uniswap v3, and a
-            # push to main proves it. The proofs of Morpho Blue alone can pass 90
+            # What lays out a large table compiles the math of Uniswap v3, and
+            # nightly.yml proves it. The proofs of Morpho Blue alone can pass 90
             # minutes and Solady is fourteen contracts: here only a change of
             # the benchmark itself runs them, and nightly.yml audits both.
             if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/[Tt]x|Makefile$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
@@ -160,7 +155,10 @@ jobs:
             ~/.elan
             formal/.lake/build
           key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'formal/Test/**/*.lean', 'formal/Test.lean') }}
+          # A pull request sees its own caches and those of main, where only
+          # nightly.yml saves one, with the same paths.
           restore-keys: |
+            nightly-lean-${{ runner.os }}-
             lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
             lean-${{ runner.os }}-
       - &elan
@@ -417,9 +415,8 @@ jobs:
           } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
           echo "key=$BENCH-proved-$hash" | tee -a "$GITHUB_OUTPUT"
 
-      # Only a pull request may skip. It sees what main saved, of Uniswap v3
-      # alone unless run by hand, and what its own earlier runs did, never
-      # another pull request's.
+      # Only a pull request may skip. It sees what its own earlier runs saved and
+      # a run by hand on main, never another pull request's.
       - &bench-proved
         name: Look for a run that proved the same
         id: proved
@@ -448,7 +445,7 @@ jobs:
           key: ${{ steps.inputs.outputs.key }}
 
   # The steps of morpho-check. A pull request that changes the library or the
-  # optimizer compiles it and proves nothing, a push to main does both. Needs no
+  # optimizer compiles it and proves nothing. Needs no
   # network: the comparison with the original is `make compare` there.
   univ3-check:
     name: Uniswap v3 math build & proofs
@@ -535,17 +532,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require that no job failed, and that none was skipped that may not be
+      - name: Require that no job failed, and in a run by hand that none was skipped
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT_NAME: ${{ github.event_name }}
+          PASSES: ${{ github.event_name == 'pull_request' && '["success","skipped"]' || '["success"]' }}
         run: |
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
-          # A pull request may skip any job, a push to main these two.
-          jq -e --arg event "$EVENT_NAME" '
-            all(to_entries[];
-              .value.result == "success" or
-              (.value.result == "skipped" and
-                ($event == "pull_request" or
-                  ($event == "push" and (.key == "morpho-check" or .key == "solady-check")))))' <<< "$NEEDS" > /dev/null
+          jq -e --argjson passes "$PASSES" 'all(.[]; .result as $r | $passes | index($r) != null)' <<< "$NEEDS" > /dev/null
