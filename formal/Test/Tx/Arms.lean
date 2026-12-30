@@ -3,7 +3,7 @@
    each time. When that was the opened body, this table was past the steps
    that one run of simp has (`maxSteps`), though each method alone is far
    below. The limit is as it was: only what is counted against it changed. -/
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace Arms
 open Tarn hiding dispatch
@@ -30,7 +30,6 @@ def sixteen (x : U256) : Tx U256 := tarn_do
   let d ← four c
   return d
 
-@[external "long(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)(uint256)"]
 def long (a b c d e f g h i j k l : U256) : Tx U256 := tarn_do
   let u ← sixteen a
   let v ← sixteen b
@@ -51,10 +50,9 @@ def long (a b c d e f g h i j k l : U256) : Tx U256 := tarn_do
   let r ← y + z
   return r
 
-@[external "short(uint256)(uint256)"]
 def short (a : U256) : Tx U256 := step a
 
-tx_dispatch entry [long, short]
+contract entry [long "long(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)(uint256)", short "short(uint256)(uint256)"]
 
 /-- info: 'Arms.entry.specialized.same' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms entry.specialized.same

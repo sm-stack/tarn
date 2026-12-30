@@ -3,7 +3,7 @@
    the kernel grows with its length. Where the link of a method left the kernel
    to look for the state or for a word at the end of each path, one more `if`
    doubled the time. -/
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace Test.Tx.Chain
 open Tarn hiding dispatch
@@ -35,23 +35,19 @@ def turns (t r : U256) : Tx U256 := do
   let r ← turn t r 0x20000 1234584
   turn t r 0x40000 1234585
 
-@[external "written(uint256,uint256)"]
 def written (p t : U256) : Tx Unit := do
   Book.a.set p
   Book.c.set (← turns t p)
 
-@[external "logged(uint256,uint256)"]
 def logged (p t : U256) : Tx Unit := do
   logWords [1,p.val] [t.val]
   Book.c.set (← turns t p)
 
 /-- The log is of bytes of any length. -/
-@[external "noted(bytes,uint256)"]
 def noted (data : CallBytes) (t : U256) : Tx Unit := do
   logBytes [2] (encoded [.ofBytes (← data.bytes)])
   Book.c.set (← turns t t)
 
-@[external "read(uint256)"]
 def read (p : U256) : Tx Unit := do
   let t ← Book.words.get p
   let r ← Book.b.get
@@ -66,13 +62,12 @@ def least (t r : U256) (low high : I24) : Tx I24 := do
   let x ← turns t r
   if (⟨wadd x.val (2^32-1),Nat.mod_lt _ (by decide)⟩ : U256) ≤ t then return high else return low
 
-@[external "rounded(uint256,uint160,int24,int24)"]
 def rounded (p t : U256) (low high : I24) : Tx Unit := do
   let x ← least t p low high
   Book.c.set ⟨x.val,x.bound⟩
 
 set_option tarn.kernelHeartbeats 200000 in
-tx_dispatch dispatch [written, logged, noted, read, rounded]
+contract dispatch [written "written(uint256,uint256)", logged "logged(uint256,uint256)", noted "noted(bytes,uint256)", read "read(uint256)", rounded "rounded(uint256,uint160,int24,int24)"]
 
 /-- info: 'Test.Tx.Chain.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore

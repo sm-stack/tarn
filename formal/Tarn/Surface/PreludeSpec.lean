@@ -59,15 +59,11 @@ def ensure (flag : Nat) (rest : Outcome) := Outcome.require flag [] rest
 /-- Revert payload of a Solidity custom error without arguments. -/
 def customError (code : Nat) := Tarn.selectorBytes code
 
-structure BytesSlice where
-  off : Nat
-  len : Nat
-
 structure ArraySlice where
   off : Nat
   len : Nat
 
-def keccakSlice (cd : Call) (s : BytesSlice) := Tarn.keccakBytes cd (Tarn.dataBytes cd s.off s.len)
+def keccakSlice (cd : Call) (s : (CallArray (Tarn.Fp 256))) := Tarn.keccakBytes cd (Tarn.dataBytes cd s.off s.len)
 
 -- Check head and tail independently of any wrapped address. The head
 -- must contain the slot, and the aligned offset must point past that slot
@@ -185,12 +181,12 @@ def ArraySlice.all (xs : ArraySlice) (cd : Call) (p : Nat → Nat) :=
 def ArraySlice.any (xs : ArraySlice) (cd : Call) (p : Nat → Nat) :=
   xs.foldl cd 0 fun acc x => wor acc (wiszero (wiszero (p x)))
 
-def BytesSlice.keccak (bs : BytesSlice) (cd : Call) := keccakSlice cd bs
+def _root_.Tarn.CallArray.keccakAt (bs : (CallArray (Tarn.Fp 256))) (cd : Call) := keccakSlice cd bs
 
 /-- Unchecked byte offset, including for word reads. A partial final word
     may include adjacent calldata. -/
-def BytesSlice.wordAt (bs : BytesSlice) (cd : Call) (i : Nat) := cd (wadd bs.off i)
-def BytesSlice.byteAt (bs : BytesSlice) (cd : Call) (i : Nat) := wbyte 0 (bs.wordAt cd i)
+def _root_.Tarn.CallArray.loadAt (bs : (CallArray (Tarn.Fp 256))) (cd : Call) (i : Nat) := cd (wadd bs.off i)
+def _root_.Tarn.CallArray.octetAt (bs : (CallArray (Tarn.Fp 256))) (cd : Call) (i : Nat) := wbyte 0 (bs.loadAt cd i)
 
 inductive Lane where
   | u64 | u32 | u16
@@ -255,11 +251,7 @@ namespace U256
 export Tarn.U256 (max wexp)
 end U256
 
-structure BytesSlice where
-  off : Nat
-  len : Nat
-
-abbrev BytesArray := CallArray BytesSlice
+abbrev BytesArray := CallArray (CallArray (Tarn.Fp 256))
 
 def wordAt [CallCtx] (pos : Nat) : U256 := Word256.read currentCall pos
 /-- Word operations for packed lanes and array indices in the WordOps scope. -/
@@ -292,7 +284,7 @@ def keccakPrefixRange [ChainCtx] (header : List (Nat × Nat × Nat))
   keccakPrefixArray header (Read.tabulate (fun i => xs[wadd start i]!) 0 count).toArray offset width
 
 /-- Hash a full word and a variable-length, zero-padded calldata slice. -/
-def keccakPrefixSlice [CallCtx] (word : Nat) (s : BytesSlice) : Nat :=
+def keccakPrefixSlice [CallCtx] (word : Nat) (s : (CallArray (Tarn.Fp 256))) : Nat :=
   Tarn.keccakBytes currentCall (wordBytes word ++ dataBytes currentCall s.off s.len)
 
 /-- Read a big-endian scalar of up to 32 bytes, right-aligned and zero
@@ -311,15 +303,15 @@ def keccakWords [ChainCtx] (xs : List U256) : Bytes32 :=
   ⟨Tarn.keccakOf oracleCall (xs.map fun x => (x.val, 0, 32)), Nat.mod_lt _ (by decide)⟩
 def keccakWord [ChainCtx] (x : U256) : Bytes32 :=
   ⟨Tarn.keccak oracleCall [x.val], Nat.mod_lt _ (by decide)⟩
-def BytesSlice.wordAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.wordAt (wadd s.off i)
-def BytesSlice.byteAt [CallCtx] (s : BytesSlice) (i : Nat) := Surface.byteAt (wadd s.off i)
-def BytesSlice.keccak [CallCtx] (s : BytesSlice) := keccakBytes s.off s.len
-def BytesSlice.slice [CallCtx] (s : BytesSlice) (i n : Nat) : May BytesSlice := do
+def _root_.Tarn.CallArray.wordAtCtx [CallCtx] (s : (CallArray (Tarn.Fp 256))) (i : Nat) := Surface.wordAt (wadd s.off i)
+def _root_.Tarn.CallArray.byteAt [CallCtx] (s : (CallArray (Tarn.Fp 256))) (i : Nat) := Surface.byteAt (wadd s.off i)
+def _root_.Tarn.CallArray.keccak [CallCtx] (s : (CallArray (Tarn.Fp 256))) := keccakBytes s.off s.len
+def _root_.Tarn.CallArray.sliceCtx [CallCtx] (s : (CallArray (Tarn.Fp 256))) (i n : Nat) : May (CallArray (Tarn.Fp 256)) := do
   if i > s.len then throw []
   if n > wsub s.len i then throw []
   return ⟨wadd s.off i,n⟩
 
-instance : CallArray.Reader BytesSlice (May BytesSlice) where
+instance : CallArray.Reader (CallArray (Tarn.Fp 256)) (May (CallArray (Tarn.Fp 256))) where
   read ctx xs i := do
     let p ← Prelude.abiTailAt ctx.cd xs.off i (fun n => wmul n 32) xs.len
     return ⟨p.1,p.2⟩
@@ -331,15 +323,15 @@ instance {d : Domain} : CallArray.Reader (CallArray (Word256 d)) (May (CallArray
 
 end Tarn.Surface
 
-namespace Tarn.Prelude.BytesSlice
+namespace Tarn.CallArray
 
 /-- Typed digest using the dispatcher's instance. -/
-def hash [CallCtx] (bs : BytesSlice) : Bytes32 :=
-  ⟨bs.keccak currentCall, Nat.mod_lt _ (by decide)⟩
+def hash [CallCtx] (bs : (CallArray (Tarn.Fp 256))) : Bytes32 :=
+  ⟨bs.keccakAt currentCall, Nat.mod_lt _ (by decide)⟩
 
-def readByte [CallCtx] (bs : BytesSlice) (i : Nat) := bs.byteAt currentCall i
+def readByte [CallCtx] (bs : (CallArray (Tarn.Fp 256))) (i : Nat) := bs.octetAt currentCall i
 
-end Tarn.Prelude.BytesSlice
+end Tarn.CallArray
 
 namespace Tarn.Surface
 export Tarn (Call)
@@ -420,7 +412,7 @@ def keccakPrefixArray (header : List (Nat × Nat × Nat)) (xs : Array Nat) (off 
   fun cd => pure (@Surface.keccakPrefixArray ⟨cd.chain⟩ header xs off width)
 def keccakPrefixRange (header : List (Nat × Nat × Nat)) (xs : Array Nat) (start count off width : Nat) : Pure Nat :=
   fun cd => pure (@Surface.keccakPrefixRange ⟨cd.chain⟩ header xs start count off width)
-def keccakPrefixSlice (word : Nat) (s : BytesSlice) : Pure Nat :=
+def keccakPrefixSlice (word : Nat) (s : (CallArray (Tarn.Fp 256))) : Pure Nat :=
   fun cd => pure (@Surface.keccakPrefixSlice ⟨cd⟩ word s)
 
 def foldRange (lo hi : Nat) (init : α) (step : Nat → α → Pure α) : Pure α :=
@@ -433,9 +425,9 @@ def mapRange [Inhabited α] (n : Nat) (f : Nat → Pure α) : Pure (Array α) :=
 
 end Pure
 
-def BytesSlice.readBytes18 (s : BytesSlice) (i : Nat) : Pure Bytes18 := do
+def _root_.Tarn.CallArray.readBytes18 (s : (CallArray (Tarn.Fp 256))) (i : Nat) : Pure Bytes18 := do
   return ⟨← Pure.loadWord (wadd s.off i)⟩
-def BytesSlice.readBytes4 (s : BytesSlice) (i : Nat) : Pure Bytes4 := do
+def _root_.Tarn.CallArray.readBytes4 (s : (CallArray (Tarn.Fp 256))) (i : Nat) : Pure Bytes4 := do
   return ⟨← Pure.loadWord (wadd s.off i)⟩
 def readU32 (pos : Nat) : Pure Nat := fun cd => pure (wshr 224 (cd pos))
 def readU16 (pos : Nat) : Pure Nat := fun cd => pure (wshr 240 (cd pos))

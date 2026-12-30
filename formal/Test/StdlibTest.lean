@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 namespace Tarn.StdlibTest
 open Tarn.Surface
@@ -169,9 +169,9 @@ end Tarn.StdlibTest
 -- Exercise direct returns as well as operations bound inside a do block.
 namespace Tarn.CheckedTest
 open Tarn.Surface
-@[external] def product (a b : U256) : May U256 := Checked.mul a b
-@[external] def quotient (a b : U256) : Pure U256 := Checked.div a b
-run_cmd do discard <| Prelude.exportContract `Tarn.CheckedTest.router
+def product (a b : U256) : May U256 := Checked.mul a b
+def quotient (a b : U256) : Pure U256 := Checked.div a b
+contract router [product, quotient]
 plain_kernel router.entry
 end Tarn.CheckedTest
 

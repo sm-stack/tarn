@@ -545,7 +545,7 @@ def frameRecord (env : Environment) (t : Name) : Bool :=
   recordType env t || t == ``U256 || t == ``Word256
 
 def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
-  if t.isAppOf ``CallArray || t.isConstOf `Tarn.Prelude.BytesSlice || t.isConstOf `Tarn.Surface.BytesSlice then
+  if t.isAppOf ``CallArray then
     return some (t.getAppFn.constName! ++ `mk, #[mkConst ``Nat, mkConst ``Nat])
   let .const c [] := t | return none
   unless recordType (← getEnv) c do return none

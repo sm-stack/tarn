@@ -177,8 +177,6 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
     record f.toString "def" start.line (if Read.plainFn.hasTag env f then "frame" else "-")
     let (s, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
-    if s.isOfKind ``Prelude.errorDecl then
-      if let some code := info.value.nat? then record f.toString "errorDecl" start.line (toString code)
     visit f.toString s
   IO.FS.writeFile file (String.join (← rows.get).toList)
 

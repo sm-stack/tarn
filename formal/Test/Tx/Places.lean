@@ -1,7 +1,7 @@
-/- Places of nested ABI types: what `abi_struct!` and `tx_dispatch` write for
+/- Places of nested ABI types: what `abi_struct!` and `contract` write for
    them without the macros, what is refused, and what a method reads of a call
    that Solidity encodes. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Proof.AbiPlace
 
 namespace PlacesTest
@@ -42,15 +42,13 @@ example : headsWords Leg.abi = 3 ∧ headsWords Order.abi = 10 ∧ headsWords Si
 example : headWords (.tuple Leg.abi) = 3 ∧ headWords (.tuple Order.abi) = 1 := by decide +kernel
 example : dynamic (.tuple Leg.abi) = false ∧ dynamic (.tuple Order.abi) = true := ⟨rfl,rfl⟩
 
-@[external "total((address,(address,uint256,bool)[],uint256[],bytes,(address,uint256,bool),int24,uint8,bytes32),uint256)(uint256)"]
 def total (order : Order) (i : U256) : View U256 := do
   let leg ← (← order.legs).item i.val
   Leg.amount.getAt leg
 
-@[external "first((address,uint256,bool)[])(address)"]
 def first (legs : Places Leg.abi) : View Address := do Leg.token.getAt (← legs.item 0)
 
-tx_dispatch table [total, first]
+contract table [total "total((address,(address,uint256,bool)[],uint256[],bytes,(address,uint256,bool),int24,uint8,bytes32),uint256)(uint256)", first "first((address,uint256,bool)[])(address)"]
 
 example : table.methods.map (·.params) = [[.tuple Order.abi 1 true,.uint256],[.tail (some (.tuple Leg.abi)) false]] := rfl
 
@@ -78,15 +76,13 @@ example (base slot words cd own) : Place.part base slot words .string cd own = .
 /-- error: PlacesTest.Order is a place in the calldata, which an error does not write -/
 #guard_msgs in error! Placed (order : Order)
 
-@[external "wrong((address,uint256,bool)[])"]
 def wrong (orders : Places Order.abi) : Tx Unit := Core.req (orders.count ≠ 0) []
 /-- error: the signature has (address,uint256,bool)[], and Places Order.abi is no place of one -/
-#guard_msgs in tx_dispatch wrongs [wrong]
+#guard_msgs in contract wrongs [wrong "wrong((address,uint256,bool)[])"]
 
-@[external "unknown((string,uint256))"]
 def unknown (order : Order) : Tx Unit := Core.req (order.at_ ≠ 0) []
 /-- error: the signature has (string,uint256), and Order is no place of one -/
-#guard_msgs in tx_dispatch unknowns [unknown]
+#guard_msgs in contract unknowns [unknown "unknown((string,uint256))"]
 
 /-! ### A call as Solidity encodes it -/
 

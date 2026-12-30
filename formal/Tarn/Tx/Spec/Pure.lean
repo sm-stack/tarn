@@ -3,7 +3,7 @@ import Tarn.DynamicReturnDef
 import Tarn.Proof.Machine
 import Std.WP
 
-namespace Tarn.Spec
+namespace Tarn.Surface
 open Surface Std.WP
 open Tx (TxCall Own)
 
@@ -156,4 +156,4 @@ theorem RevertsWhen.runs {E : List Nat → Prop}
     rw [he] at post
     exact False.elim post
 
-end Tarn.Spec
+end Tarn.Surface

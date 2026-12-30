@@ -1,7 +1,7 @@
-/- Claims about methods as a Spec writes them, `tx_spec` that proves them, and
+/- Claims about methods as a Spec writes them, `tarn_spec` that proves them, and
    what the claims do not say: a method that always reverts has every
    `OnSuccess`, and with no answer allowed a method that calls has every claim. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Spec.Auto
 
 namespace Test.Claims
@@ -13,11 +13,9 @@ event! Incremented (indexed who : Address) (value : U256)
 
 storage! Counter { value : U256, held : Mapping Address U256 }
 
-@[external "count()(uint256)"]
 def count : View U256 := Counter.value.get
 
 /-- Adds `amount` and returns the new count. Past 100 it reverts. -/
-@[external "increase(uint256)(uint256)"]
 def increase (amount : U256) : Tx U256 := tarn_do
   let sender ← caller
   let old ← Counter.value.get
@@ -28,21 +26,18 @@ def increase (amount : U256) : Tx U256 := tarn_do
   return new
 
 /-- Never returns. -/
-@[external "stuck()(uint256)"]
 def stuck : Tx U256 := tarn_do
   let old ← Counter.value.get
   Core.req (old < old) (LimitReached old)
   return old
 
 /-- Asks `token` for a word. -/
-@[external "ask(address)(uint256)"]
 def ask (token : Address) : Tx U256 := tarn_do
   let _ ← Tx.call token.val 0 (W - 1) (callData 0x18160ddd [])
   let old ← Counter.value.get
   return old
 
 /-- Moves `amount` from the sender to `to`. -/
-@[external "move(address,uint256)"]
 def move (to : Address) (amount : U256) : Tx Unit := tarn_do
   let sender ← caller
   let mine ← Counter.held.get (Address.ofWord sender)
@@ -50,9 +45,19 @@ def move (to : Address) (amount : U256) : Tx Unit := tarn_do
   let theirs ← Counter.held.get to
   Counter.held.set to (← theirs + amount)
 
-tx_dispatch dispatch [count, increase, stuck, ask, move]
+contract dispatch [count "count()(uint256)", increase "increase(uint256)(uint256)", stuck "stuck()(uint256)", ask "ask(address)(uint256)", move "move(address,uint256)"]
 
 /-! ### Claims and their proofs -/
+
+def identity (x : U256) : Pure U256 := pure x
+contract grades [identity, count, increase]
+
+example (n : Nat) : RefinesTotal (fun _ => True) (Core.ret n : Pure Nat) (fun _ => n) := by
+  tarn_spec
+
+example : Tx.RefinesTotal .any (fun _ _ => True) (liftM count)
+    (fun _ s => Counter.value.field.value s) := by
+  tarn_spec
 
 /-- The count. -/
 def value (s : Own) : Nat := (Counter.value.field.value s).val
@@ -66,45 +71,45 @@ def held (cd : TxCall) (s : Own) (who : Nat) : Nat := (Counter.held.field (heldA
 theorem increase_result (amount : U256) :
     Tx.OnSuccess .any (fun _ _ => True) (increase amount) fun _ s new t =>
       new.val = value s + amount.val ∧ value t = new.val ∧ new.val ≤ 100 := by
-  tx_spec [value]
+  tarn_spec [value]
 
 theorem increase_succeeds (amount : U256) :
     Tx.Succeeds .any (fun cd s => cd.static = false ∧ value s + amount.val ≤ 100) (increase amount) fun _ s new t =>
       new.val = value s + amount.val ∧ value t = new.val := by
-  tx_spec [value]
+  tarn_spec [value]
 
 theorem increase_limit (amount : U256) :
     Tx.RevertsWith .any (fun _ s => 100 < value s + amount.val ∧ value s + amount.val < W) (increase amount)
       fun _ s => LimitReached (Counter.value.field.value s) := by
-  tx_spec [value]
+  tarn_spec [value]
 
 theorem increase_reverts (amount : U256) :
     Tx.Reverts .any (fun _ s => 100 < value s + amount.val) (increase amount) := by
-  tx_spec [value]
+  tarn_spec [value]
 
 /-- A method that only reads. -/
 theorem count_value : Tx.Succeeds .any (fun _ _ => True) (liftM count) fun _ s n t => n.val = value s ∧ t = s := by
-  tx_spec [value]
+  tarn_spec [value]
 
 /-- The distance of two slots is a condition that the claim shows. -/
 theorem move_result (to : Address) (amount : U256) :
     Tx.OnSuccess .any (fun cd _ => heldAt cd cd.sender ≠ heldAt cd to.val) (move to amount) fun cd s _ t =>
       held cd t cd.sender = held cd s cd.sender - amount.val ∧ amount.val ≤ held cd s cd.sender ∧
       held cd t to.val = held cd s to.val + amount.val := by
-  tx_spec [held, heldAt]
+  tarn_spec [held, heldAt]
 
 /-! ### Invariants -/
 
 /-- With a call in the middle and whatever it does to the count within the
     limit. -/
 theorem ask_keeps (token : Address) : Tx.Keeps (value · ≤ 100) (fun _ _ => True) (ask token) := by
-  tx_spec [value]
+  tarn_spec [value]
 
 theorem increase_keeps (amount : U256) : Tx.Keeps (value · ≤ 100) (fun _ _ => True) (increase amount) := by
-  tx_spec [value]
+  tarn_spec [value]
 
-theorem increase_plain (amount : U256) : (increase amount).Plain := by tx_spec
-theorem ask_plain (token : Address) : (ask token).Plain := by tx_spec
+theorem increase_plain (amount : U256) : (increase amount).Plain := by tarn_spec
+theorem ask_plain (token : Address) : (ask token).Plain := by tarn_spec
 
 /-! ### The entry on an encoded call -/
 
@@ -133,7 +138,7 @@ def call : TxCall where
   blockCtx := ⟨0,0,0,0,0,0,0,0,0,0,fun _ => 0,fun _ => 0,0⟩
 def holding (n : Nat) : Own := ⟨⟨fun _ => n,fun _ => 0,0⟩,[]⟩
 
-theorem stuck_reverts : Tx.Reverts .any (fun _ _ => True) stuck := by tx_spec
+theorem stuck_reverts : Tx.Reverts .any (fun _ _ => True) stuck := by tarn_spec
 
 /-- A method that always reverts does not succeed. -/
 theorem stuck_never_succeeds (Q : TxCall → Own → U256 → Own → Prop) :
@@ -181,18 +186,18 @@ theorem destroy_no_success (Q : TxCall → Own → Unit → Own → Prop) :
 /-- `OnSuccess` of a method that never returns holds, whatever it says. Prove
     `Succeeds` beside it. -/
 theorem trap_always_reverts (Q : TxCall → Own → U256 → Own → Prop) : Tx.OnSuccess .any (fun _ _ => True) stuck Q := by
-  tx_spec
+  tarn_spec
 
 /-- Where no answer is allowed, a method that calls has every claim, here that
     it returns and that it does not. -/
 theorem trap_no_answer (token : Address) :
     Tx.Succeeds (fun _ _ _ => False) (fun _ _ => True) (ask token) fun _ _ _ _ => False := by
-  tx_spec
+  tarn_spec
 
 /-- Conditions that no call has allow every claim too. -/
 theorem trap_no_call (amount : U256) :
     Tx.Succeeds .any (fun cd _ => cd.static = true ∧ cd.static = false) (increase amount) fun _ _ _ _ => False := by
-  tx_spec
+  tarn_spec
 
 /-! ### The tactic itself -/
 
@@ -203,7 +208,7 @@ info: Try this:
     tx_close
 -/
 #guard_msgs in
-example : Tx.Reverts .any (fun _ _ => True) stuck := by tx_spec?
+example : Tx.Reverts .any (fun _ _ => True) stuck := by tarn_spec?
 
 set_option linter.unusedSimpArgs false in
 /-- What it prints is a proof. -/
@@ -217,7 +222,7 @@ example (amount : U256) : Tx.OnSuccess .any (fun _ s => value s = 7) (increase a
 /-- What is left is about numbers. -/
 example (amount : U256) (small : amount.val ≤ 7) : Tx.OnSuccess .any (fun _ _ => True) (increase amount) fun _ s _ t =>
     value t * 2 ≤ value s * 2 + 14 := by
-  tx_spec [value]
+  tarn_spec [value]
 
 /-- A result of a type that no words stand for. -/
 structure Odd where
@@ -225,7 +230,7 @@ structure Odd where
 /-- error: give an instance of Tarn.Tx.Shown, which says what words stand for a result of the type
   Odd -/
 #guard_msgs in
-example : Tx.OnSuccess .any (fun _ _ => True) (pure ⟨1⟩ : Tx Odd) fun _ _ _ _ => True := by tx_spec
+example : Tx.OnSuccess .any (fun _ _ => True) (pure ⟨1⟩ : Tx Odd) fun _ _ _ _ => True := by tarn_spec
 
 /-! ### What the proofs rest on -/
 

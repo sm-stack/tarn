@@ -1,18 +1,17 @@
 import Tarn.Proof.AbiDispatch
-import Tarn.Prelude
+import Tarn
 
 namespace DispatchTest
 
 open Tarn Tarn.ABI
 open Tarn.Surface
-@[external] def identityN (x : U256) := x
-@[external] def blobSize (x : BytesSlice) (xs : CallArray U256) : U256 := .ofNat (x.len + xs.len)
-@[external "scalars(bool,address,int256,uint256,bytes32)(bool)"]
+def identityN (x : U256) := x
+def blobSize (x : CallBytes) (xs : CallArray U256) : U256 := .ofNat (x.len + xs.len)
 def scalars (b : Bool) (_ : Address) (_ : IntN 256) (_ : Fp 97) (_ : Bytes32) := b
-@[external] def nested (pair : U256 × Bool) (_ : Address × BytesSlice) (_ : Array Bool) := pair.1
+def nested (pair : U256 × Bool) (_ : Address × CallBytes) (_ : Array Bool) := pair.1
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 65536
-run_cmd do discard <| Tarn.Prelude.exportContract `DispatchTest.contract
+contract [identityN, blobSize, scalars "scalars(bool,address,int256,uint256,bytes32)(bool)", nested]
 
 theorem distinct : Distinct contract.entry.methods :=
   List.pairwise_map.mp (show (contract.entry.methods.map Method.selector).Nodup by decide +kernel)

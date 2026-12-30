@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 open Tarn.Surface
 namespace SurfaceSafetyTest
@@ -60,8 +60,8 @@ def converge (x : Nat) : May (List Nat) := kernel_do
 plain_kernel converge
 
 packedLayout! Packet [a : u16, b : u8] exact
-@[external] def verify (p : Packet) : Pure Bool := tarn_do return p.a == p.b
-run_cmd do discard <| Tarn.Prelude.exportContract `SurfaceSafetyTest.router
+def verify (p : Packet) : Pure Bool := tarn_do return p.a == p.b
+contract router [verify]
 plain_kernel router.entry
 example : router.entry call = .error [] := rfl
 

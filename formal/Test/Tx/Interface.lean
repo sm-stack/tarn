@@ -1,3 +1,4 @@
+import Tarn
 /- What a method of `interface!` or an `event!` with bytes or arrays means
    without the macro. In a method that is no view, one `bytes` that comes last
    is as before. -/

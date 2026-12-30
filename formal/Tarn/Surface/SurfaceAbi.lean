@@ -7,8 +7,14 @@ import Tarn.Surface.Checked
 namespace Tarn.ABI
 open Lean Meta
 
+initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
+
 private def unsupported {α} (t : Expr) : MetaM α :=
-  throwError "cannot infer ABI type for {t}. Use U256 for an unsigned word or give an explicit @[external \"...\"]"
+  throwError "cannot infer ABI type for {t}. Use U256 for an unsigned word or give an explicit signature in contract"
 
 def signedBits? (ty : String) : Option Nat := do
   let bits ← (ty.drop 3).toString.toNat?
@@ -31,7 +37,7 @@ private partial def canonical (type : Expr) (seen : NameSet := {}) : MetaM Strin
     unsupported type
   else if t.isConstOf ``Address then return "address"
   else if t.isConstOf ``Bool then return "bool"
-  else if t.isConstOf `Tarn.Surface.BytesSlice || t.isConstOf `Tarn.Prelude.BytesSlice then return "bytes"
+  else if t.isAppOf ``CallArray && (← isDefEq t (mkApp (mkConst ``CallArray) (mkApp (mkConst ``Tarn.Fp) (mkRawNatLit 256)))) then return "bytes"
   else if t.isAppOf ``Array || t.isAppOf ``CallArray then
     return (← canonical t.appArg! seen) ++ "[]"
   else if t.isAppOf ``Prod then
@@ -154,14 +160,9 @@ def checkNatInput (ty : String) : MetaM Unit := do
   unless ty == "uint256" || ty == "bytes32" do
     throwError "Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for {ty}"
 
-syntax (name := external) &"external" (ppSpace str)? : attr
-
-initialize registerBuiltinAttribute {
-  name := `external
-  descr := "Expose a Tarn function with an inferred or explicit Solidity ABI signature"
-  add := fun decl stx kind => do
-    unless kind == .global do throwErrorAt stx "external must be global"
-    let sig ← if let some sig := stx[1][0].isStrLit? then do
+/-- Register a signature only when a contract lists the handler. -/
+def registerMethod (decl : Name) (stx : Syntax) (signature : Option String) : CoreM Unit := do
+    let sig ← if let some sig := signature then do
       if let .error e := route sig then throwErrorAt stx e
       -- An action without a value has no results, and they can be left out.
       let result := (← getConstInfo decl).type.getForallBody
@@ -182,7 +183,6 @@ initialize registerBuiltinAttribute {
       if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
       pure sig
     modifyEnv fun env => routes.addEntry env (decl, sig)
-}
 
 end Tarn.ABI
 

@@ -1,7 +1,7 @@
 /- Tables of constants: what the reader refuses, what it does with an index that
    is known, and when the rule takes an index or a table. What compiles is in
    tests/tables. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Generate
 import Tarn.Surface.Table
 
@@ -15,38 +15,32 @@ table! none_ : Array Nat := #[]
 /-! ### What the reader refuses -/
 
 -- An entry that an argument gives is in no table of the code.
-@[external "mixed(uint256,uint256)(uint256)"]
 def mixed (x i : U256) : Tx U256 := do
   return .ofNat (← Core.tableGet #[x.val,2] i.val)
 /--
 error: a table is a constant of the contract, a `table!`
 -/
-#guard_msgs (substring := true) in tx_dispatch mixeds [mixed]
+#guard_msgs (substring := true) in contract mixeds [mixed "mixed(uint256,uint256)(uint256)"]
 
-@[external "nothing(uint256)(uint256)"]
 def nothing (i : U256) : Tx U256 := do
   return .ofNat (← Core.tableGet none_ i.val)
 /--
 error: a table of constants has no entry
 -/
-#guard_msgs (substring := true) in tx_dispatch nothings [nothing]
+#guard_msgs (substring := true) in contract nothings [nothing "nothing(uint256)(uint256)"]
 
 /-! ### What it reads -/
 
-@[external "known()(uint256)"]
 def known : Tx U256 := do return .ofNat (← Core.tableGet primes 3)
-@[external "masked(uint256)(uint256)"]
 def masked (i : U256) : Tx U256 := do return .ofNat (← Core.tableGet primes (i &&& 3).val)
-@[external "tested(uint256)(uint256)"]
 def tested (i : U256) : Tx U256 := do return .ofNat (← Core.tableGet primes i.val)
 -- A mask of 7 leaves indices past the end.
-@[external "wide(uint256)(uint256)"]
 def wide (i : U256) : Tx U256 := do return .ofNat (← Core.tableGet primes (i &&& 7).val)
 
-tx_dispatch knowns [known]
-tx_dispatch maskeds [masked]
-tx_dispatch testeds [tested]
-tx_dispatch wides [wide]
+contract knowns [known "known()(uint256)"]
+contract maskeds [masked "masked(uint256)(uint256)"]
+contract testeds [tested "tested(uint256)(uint256)"]
+contract wides [wide "wide(uint256)(uint256)"]
 
 /-- How many entries the steps read, and how many panics with 0x32 they have. -/
 private def counts (e : Entry) : Nat × Nat := go e.body

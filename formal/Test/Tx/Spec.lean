@@ -7,7 +7,7 @@ import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Invariant
 import Tarn.Tx.Spec.Methods
 import Tarn.Tx.Spec.Upholds
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace Test.Spec
 open Tarn hiding dispatch
@@ -15,16 +15,14 @@ open Tarn.Tx Tarn.Surface
 
 storage! Bank { total : U256, held : Mapping Address U256 }
 
-@[external "mint(address,uint256)"]
 def mint (who : Address) (amount : U256) : Tx Unit := do
   Bank.total.set (← (← Bank.total.get) + amount)
   Bank.held.set who (← (← Bank.held.get who) + amount)
   let _ ← Tx.call who.val 0 (← gas) []
 
-@[external "held(address)(uint256)"]
 def held (who : Address) : View U256 := Bank.held.get who
 
-tx_dispatch bank [mint, held]
+contract bank [mint "mint(address,uint256)", held "held(address)(uint256)"]
 
 /-! ### A total and its parts -/
 

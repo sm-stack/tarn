@@ -443,7 +443,7 @@ partial def encodeStatic (s : Expr) : MetaM (Array Expr) := do
   if let some (_,fields) ← recordFields? t then
     return (← (Array.range fields.size).mapM fun i => encodeStatic (mkProj t.getAppFn.constName! i s)).flatten
   let some n := t.getAppFn.constName? | throwError "expected a static ABI type, got {t}"
-  if n == `Tarn.Prelude.BytesSlice || n == `Tarn.Prelude.ArraySlice then
+  if n == `Tarn.Prelude.ArraySlice then
     return #[mkProj n 0 s, mkProj n 1 s]
   unless variant (← getEnv) n do
     throwError "a record at the ABI boundary needs Word fields. Decode arrays inside the entry from Call"

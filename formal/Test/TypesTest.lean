@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open scoped Tarn.Surface.Unchecked
 namespace Tarn.TypesTest
 open Tarn.Surface
@@ -89,7 +89,7 @@ example (_a : Nat) (_b : U256) : True := by
   trivial
 
 def hashPayload [CallCtx] (x : Nat) : May Bytes32 := kernel_do
-  let s : Prelude.BytesSlice := ⟨4, wand x 31⟩
+  let s : Prelude.CallBytes := ⟨4, wand x 31⟩
   return s.hash
 plain_kernel hashPayload
 

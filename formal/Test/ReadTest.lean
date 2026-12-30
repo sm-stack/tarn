@@ -3,17 +3,10 @@ Tests of `Read.lean`: what the reader makes of a function, and what it
 refuses. What it reads wrongly Lean's kernel refuses for it, in `f.link`;
 these are the cases where it must say so itself, and say why.
 -/
-import Tarn.Prelude
+import Tarn
 import Tarn.Proof.Call
 import Tarn.Proof.WideBlock
 import Test.PrecompileTest
-
--- Stateless projects must not replay the stateful checker or reader.
-open Lean in
-run_meta do
-  for name in (← getEnv).header.moduleNames do
-    if (`Tarn.Tx).isPrefixOf name then
-      throwError "unexpected stateful import {name}"
 
 namespace Tarn.ReadTest
 
@@ -2208,25 +2201,30 @@ example : unusedPair.asWords (input [0,97]) = .error [] := rfl
 example : unusedPair.asWords (input [2^160,0]) = .error [] := rfl
 example : (Fp.ofWord 99 : Fp 97).val = 2 := rfl
 
+def dirty (x : Nat) := x
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for address -/
 #guard_msgs in
-@[external "dirty(address)(uint256)"] def dirty (x : Nat) := x
+contract badEntry [dirty "dirty(address)(uint256)"]
 
+def flag (x : Nat) := x
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bool -/
 #guard_msgs in
-@[external "flag(bool)(uint256)"] def flag (x : Nat) := x
+contract badEntry [flag "flag(bool)(uint256)"]
 
+def small (x : Nat) := x
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for uint248 -/
 #guard_msgs in
-@[external "small(uint248)(uint256)"] def small (x : Nat) := x
+contract badEntry [small "small(uint248)(uint256)"]
 
+def signed (x : Nat) := x
 /-- error: Use IntN 256 for int256 to preserve signed arithmetic -/
 #guard_msgs in
-@[external "signed(int256)(uint256)"] def signed (x : Nat) := x
+contract badEntry [signed "signed(int256)(uint256)"]
 
+def fixedBytes (x : Nat) := x
 /-- error: Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for bytes31 -/
 #guard_msgs in
-@[external "fixedBytes(bytes31)(uint256)"] def fixedBytes (x : Nat) := x
+contract badEntry [fixedBytes "fixedBytes(bytes31)(uint256)"]
 
 /-- error: an ABI bool result requires a Lean Bool -/
 #guard_msgs in
@@ -2235,13 +2233,11 @@ example : May (List Nat) := abi_words% "bad()(bool)" (2 : Nat)
 example : (abi_words% "ok()(bool)" true) = .ok [1] := rfl
 example : (abi_words% "ok()(bool)" false) = .ok [0] := rfl
 
-@[external "combine(uint256,uint256)(uint256)"]
 def combine (x y : Fp 97) : May (Fp 97) := pure (x * y + x - y)
 
-@[external "raw(bytes32,uint256)(uint256)"]
 def raw (x y : Nat) := wadd x y
 
-run_cmd do discard <| Prelude.exportContract `Tarn.ReadTest.router
+contract router [combine "combine(uint256,uint256)(uint256)", raw "raw(bytes32,uint256)(uint256)"]
 example : router.entry (input [2,5]) = .ok [7] := rfl
 example : router.entry (input [97,5]) = .error [] := rfl
 example : router.entry (input [2,99]) = .error [] := rfl

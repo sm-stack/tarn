@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 -- Negation must require an explicit opt-in outside checked syntax.
 open Lean Elab Command in
 run_cmd liftTermElabM do
@@ -19,20 +19,20 @@ run_cmd do
   for name in ["int0", "int7", "int12", "int264", "int08", "uint128"] do
     unless (ABI.signedBits? name).isNone do throwError "unexpected signed type {name}"
 
-error! Negative(int128 small, int256 large)
+error! Negative (small : I128) (large : I256)
 
-@[external] def signedPair (x : I128) (y : I256) : May (I128 × I256) := kernel_do
+def signedPair (x : I128) (y : I256) : May (I128 × I256) := kernel_do
   if y < 0 then throw (Negative x y)
   return (x / 2, y >>> 1)
 
-@[external] def smaller (x : I128) (y : I256) : I256 :=
+def smaller (x : I128) (y : I256) : I256 :=
   let a : I256 := ⟨x.val, x.bound⟩
   if a ≤ y then a else y
 
 def lanes (a b : IntN 8) := (a % b, decide (a > b))
 plain_kernel lanes
 
-run_cmd do discard <| Prelude.exportContract `Tarn.SignedTest.router
+contract router [signedPair, smaller]
 plain_kernel router.entry
 
 /-- info: 'Tarn.SignedTest.router.entry.specialized.same' depends on axioms: [propext, Quot.sound] -/
@@ -66,8 +66,9 @@ example : ((-7 : I128) >>> 1).val = W-4 := rfl
 example : ((-128 : IntN 8) / -1).val = W-128 := by decide +kernel
 example : ((127 : IntN 8) + 1).val = W-128 := by decide +kernel
 
+def bad (x : IntN 12) := x
 /-- error: IntN width must be a multiple of 8 from 8 to 256 -/
 #guard_msgs in
-@[external] def bad (x : IntN 12) := x
+contract badEntry [bad]
 
 end Tarn.SignedTest

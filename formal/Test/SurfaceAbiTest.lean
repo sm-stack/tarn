@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 namespace Tarn.SurfaceAbiTest
 
@@ -6,11 +6,11 @@ structure Receipt where
   owner : Address
   accepted : Bool
 
-def submit [CallCtx] (_ : Surface.BytesSlice) (_ : Array Bytes32) (n : U256)
+def submit [CallCtx] (_ : Surface.CallBytes) (_ : Array Bytes32) (n : U256)
     (pair : Address × Bool) : May (Receipt × U256) :=
   pure (⟨pair.1, pair.2⟩, n)
 
-def commitment (owner : Address) (data : Surface.BytesSlice) : Surface.Pure Bytes32 := tarn_do
+def commitment (owner : Address) (data : Surface.CallBytes) : Surface.Pure Bytes32 := tarn_do
   let tag ← data.readBytes18 0
   Surface.keccak (owner, tag)
 
@@ -33,9 +33,10 @@ run_cmd do
     for dep in ← collectAxioms n do
       unless [``propext, ``Quot.sound].contains dep do throwError "{n} depends on {dep}"
 
-/-- error: cannot infer ABI type for Nat. Use U256 for an unsigned word or give an explicit @[external "..."] -/
+def ambiguous (x : Nat) : U256 := .ofNat x
+/-- error: cannot infer ABI type for Nat. Use U256 for an unsigned word or give an explicit signature in contract -/
 #guard_msgs in
-@[external] def ambiguous (x : Nat) : U256 := .ofNat x
+contract badEntry [ambiguous]
 
 end Tarn.SurfaceAbiTest
 

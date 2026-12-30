@@ -3,7 +3,7 @@
    since each of its ways has one. The others are here to compare. Then tables
    with a method whose selector is 0, whole and split. What compiles is in
    tests/hybrid. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Asking
 import Tarn.Tx.Splitting
 
@@ -15,19 +15,15 @@ storage! OrderTest { held : Mapping U256 U256 }
 namespace Test.Tx.Order
 open Tarn.Tx.DAG Tarn.Tx.DAG.Asking
 
-@[external "held(uint256)(uint256)"]
 def held (at_ : U256) : Tx U256 := OrderTest.held.get at_
 
-@[external "put(uint256,uint256)()"]
 def put (at_ value : U256) : Tx Unit := OrderTest.held.set at_ value
 
 /-- Two ways that both return. -/
-@[external "either(uint256)(uint256)"]
 def either (x : U256) : Tx U256 := do
   if x < 9 then OrderTest.held.get x else return x
 
 /-- A loop with a way out and an `if` before it. -/
-@[external "walk(uint256,uint256)(uint256)"]
 def walk (x n : U256) : Tx U256 := tarn_do
   if x = 0 then return n
   let mut x := x
@@ -37,7 +33,6 @@ def walk (x n : U256) : Tx U256 := tarn_do
   return x
 
 /-- A loop and one way after it. -/
-@[external "turns(uint256,uint256)(uint256)"]
 def turns (x n : U256) : Tx U256 := tarn_do
   let mut x := x
   for _ in [0:n.val] do
@@ -45,17 +40,16 @@ def turns (x n : U256) : Tx U256 := tarn_do
   return x
 
 /-- A check, which is no way of its own. -/
-@[external "checked(uint256)(uint256)"]
 def checked (x : U256) : Tx U256 := do
   Core.req (decide (x.val < 9)) []
   OrderTest.held.get x
 
-tx_dispatch ofEither [held, put, either]
-tx_dispatch ofWalk [held, put, walk]
-tx_dispatch ofTurns [held, put, turns]
-tx_dispatch ofChecked [held, put, checked]
+contract ofEither [held "held(uint256)(uint256)", put "put(uint256,uint256)()", either "either(uint256)(uint256)"]
+contract ofWalk [held "held(uint256)(uint256)", put "put(uint256,uint256)()", walk "walk(uint256,uint256)(uint256)"]
+contract ofTurns [held "held(uint256)(uint256)", put "put(uint256,uint256)()", turns "turns(uint256,uint256)(uint256)"]
+contract ofChecked [held "held(uint256)(uint256)", put "put(uint256,uint256)()", checked "checked(uint256)(uint256)"]
 -- The same method with others after it.
-tx_dispatch inside [held, either, put]
+contract inside [held "held(uint256)(uint256)", either "either(uint256)(uint256)", put "put(uint256,uint256)()"]
 
 /-- The arms of the table in the order `t`, each of which `same` takes. -/
 private def arms (body : Arms) (t : Asks) : Except String Nat := do
@@ -101,11 +95,9 @@ private def says (x : Except String Nat) : String := match x with | .ok n => toS
 
 The test of it is an `iszero`, as the one before `receive` is. -/
 
-@[external "wycpnbqcyf()(uint256)"]
 def zero : Tx U256 := OrderTest.held.get 0
 
 /-- The same selector, and a loop. -/
-@[external "wycpnbqcyf()()"]
 def zeroTurns : Tx Unit := tarn_do
   let n ← OrderTest.held.get 0
   for i in [0:n.val] do
@@ -118,13 +110,13 @@ def filled : Tx Unit := tarn_do
   for i in [0:n.val] do
     OrderTest.held.set (Word256.ofNat i) 1
 
-tx_dispatch zeroFirst [zero, held, put]
-tx_dispatch zeroInside [held, zero, put]
-tx_dispatch zeroLast [held, put, zero]
-tx_dispatch zeroLoop [held, zeroTurns, put]
-tx_dispatch zeroDoor [held, zero, put] receive filled
-tx_dispatch zeroNext [zero, held, put] receive filled
-tx_dispatch zeroBehind [zero, held, put] fallback filled
+contract zeroFirst [zero "wycpnbqcyf()(uint256)", held "held(uint256)(uint256)", put "put(uint256,uint256)()"]
+contract zeroInside [held "held(uint256)(uint256)", zero "wycpnbqcyf()(uint256)", put "put(uint256,uint256)()"]
+contract zeroLast [held "held(uint256)(uint256)", put "put(uint256,uint256)()", zero "wycpnbqcyf()(uint256)"]
+contract zeroLoop [held "held(uint256)(uint256)", zeroTurns "wycpnbqcyf()()", put "put(uint256,uint256)()"]
+contract zeroDoor [held "held(uint256)(uint256)", zero "wycpnbqcyf()(uint256)", put "put(uint256,uint256)()"] receive filled
+contract zeroNext [zero "wycpnbqcyf()(uint256)", held "held(uint256)(uint256)", put "put(uint256,uint256)()"] receive filled
+contract zeroBehind [zero "wycpnbqcyf()(uint256)", held "held(uint256)(uint256)", put "put(uint256,uint256)()"] fallback filled
 
 #guard taken zeroFirst.ap
 #guard taken zeroInside.ap

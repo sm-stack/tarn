@@ -33,6 +33,16 @@ def Succeeds (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α) (Q : 
 def OnSuccess (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α) (Q : TxCall → Own → α → Own → Prop) : Prop :=
   ∀ cd s, P cd s → (x cd s).ends allowed (Q cd s) fun | .reverts _ | .halts => True | _ => False
 
+/-- Returned values agree with the reference on the initial frame. -/
+abbrev Refines (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α)
+    (spec : TxCall → Own → α) : Prop :=
+  OnSuccess allowed P x (fun cd s r _ => r = spec cd s)
+
+/-- Every allowed path returns the value of the reference. -/
+abbrev RefinesTotal (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α)
+    (spec : TxCall → Own → α) : Prop :=
+  Succeeds allowed P x (fun cd s r _ => r = spec cd s)
+
 /-- A call with `P` reverts, with any bytes. A write in a static frame halts,
     which is no revert. -/
 def Reverts (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α) : Prop :=

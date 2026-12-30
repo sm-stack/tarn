@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 import Tarn.Surface.PreludeSpans
 
 namespace Tarn.PreludeTest
@@ -62,8 +62,8 @@ private def branchedLoop : Ap :=
 
 open Tarn.Prelude
 
-error! BadLength()
-example : BadLength = 0x5aed9cff := rfl
+error! BadLength
+example : BadLength.selector = 0x5aed9cff := rfl
 example (a : List Nat) (i : Nat) (h : LT.lt i a.length) : a[i] = a[i]'h := rfl
 example (a : ByteArray) (i : Nat) (h : LT.lt i a.size) : a[i] = a[i]'h := rfl
 example (a : Array Nat) (i : Nat) : a[i] = a[i]! := rfl
@@ -335,8 +335,8 @@ set_option maxRecDepth 4096
 
 def readBytes (cd : Call) : May (List Word) := kernel_do
   let (start, len) ← abiBytes cd 0
-  let bs : BytesSlice := ⟨start, len⟩
-  return [bs.keccak cd, bs.byteAt cd 0, bs.wordAt cd 1]
+  let bs : CallBytes := ⟨start, len⟩
+  return [bs.keccakAt cd, bs.octetAt cd 0, bs.loadAt cd 1]
 plain_kernel readBytes
 
 def predicates (cd : Call) (n : Word) : List Word :=
@@ -415,12 +415,12 @@ def addresses (a b : Address) : May Bool := kernel_do
   let c := ((a + 1) * 2 - b) / 3 % 4
   return c <= b && (a != 0 || !(b >= c))
 plain_kernel addresses
-error! Denied(uint256 index, bytes32 got)
+error! Denied (index : U256) (got : Bytes32)
 def denial (x : U256) (h : Bytes32) : May U256 := kernel_do
   if x == 1 then revert! Denied x h
   return x
 plain_kernel denial
-error! EmptyInput()
+error! EmptyInput
 def emptyGuard (x : U256) : May U256 := kernel_do
   require! x > 0, EmptyInput
   return x
@@ -437,9 +437,9 @@ def unconditional (x : U256) (h : Bytes32) : May U256 := kernel_do
   revert! Denied x h
 plain_kernel unconditional
 def slices [CallCtx] (i : Nat) : May Bytes32 := kernel_do
-  let x : BytesSlice := ⟨i, 32⟩
-  let y ← x.slice 1 2
-  return keccakWord (y.wordAt 0 + y.byteAt 0 + callValue)
+  let x : CallBytes := ⟨i, 32⟩
+  let y ← x.sliceCtx 1 2
+  return keccakWord (y.wordAtCtx 0 + y.byteAt 0 + callValue)
 plain_kernel slices
 end SurfaceTest
 
@@ -560,7 +560,7 @@ def lookup : Pure (List Nat) := tarn_do
 plain_kernel lookup
 
 def hashSlice : Pure Bytes32 := tarn_do
-  let s : BytesSlice := ⟨4,22⟩
+  let s : CallBytes := ⟨4,22⟩
   let a ← s.readBytes18 0
   let b ← s.readBytes4 18
   keccak (a,b,(7 : _root_.UInt8))

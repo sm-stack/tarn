@@ -1,6 +1,5 @@
-import Tarn.Prelude
-import Tarn.Precompiles
-import Tarn.Spec
+import Tarn
+import Tarn.Tx.Spec.Pure
 
 /-!
 Compile-checked mirror of the Lean snippets published in:
@@ -12,7 +11,7 @@ Compile-checked mirror of the Lean snippets published in:
 - `website/docs/pages/guide/arrays-and-tables.mdx`
 
 Keeping these in `Test` ensures `make lean` fails immediately if any
-documented surface type, macro, attribute, or `Tarn.Spec` API drifts.
+documented surface type, macro, attribute, or `Tarn.Surface` API drifts.
 -/
 
 namespace Tarn.DocSnippets
@@ -20,14 +19,12 @@ namespace Tarn.DocSnippets
 open Tarn.Surface
 
 -- Quickstart & SKILL.md entry snippet
-@[external]
 def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
 
 -- Guide: types.mdx snippets
-@[external]
 def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
@@ -64,9 +61,9 @@ packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16, tag
 
 buffer! State [valid : 1, point : 4, cache : 128]
 
--- Skill reference: Tarn.Spec predicates & lifts exist with documented names
+-- Skill reference: Tarn.Surface predicates & lifts exist with documented names
 section SpecApi
-open Tarn Tarn.Spec
+open Tarn Tarn.Surface
 
 example := @OnSuccess
 example := @Succeeds

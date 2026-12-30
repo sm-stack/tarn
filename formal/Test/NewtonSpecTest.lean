@@ -1,7 +1,7 @@
 import «curve-stableswap».src.Main
-import Tarn.Spec
+import Tarn.Tx.Spec.Pure
 
-open Tarn Tarn.Surface Tarn.Spec Std.WP
+open Tarn Tarn.Surface Std.WP
 
 set_option experimental.vcgen true
 

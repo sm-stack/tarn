@@ -78,12 +78,12 @@ pub const CORE: &[Pin] = &[
 pub const SURFACE: &[Pin] = &[
     (
         "Prelude",
-        "ec8f6d0aada304d9452cd057d59f03a96065d43feac22055bf2582ff3cc81de8",
+        "b6cee6f24d14839d0545bbfdffbee44a003b9dc9cde05cff314d0eee70b52a31",
         HashOnly,
     ),
     (
         "Precompiles",
-        "f7d6c234e36744d63ab2c06b51d50e19fd6e25c966a58bb8a7bcdc1ede85624e",
+        "3186f716e371493c97471f8b828e997220e823b9e857c0a7b1d165e3f0f3cd28",
         HashOnly,
     ),
     (
@@ -113,7 +113,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/PreludeSpec",
-        "2b727e8ef807c1d62c0e441eecddcb316f0569da1c0f114d51cb0e27f0680c02",
+        "0f3ccb1188fe0b15aaac14328e6002b82b69045503330e3e43f056931e2f2bd0",
         HashOnly,
     ),
     (
@@ -123,7 +123,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/SurfaceAbi",
-        "1e911f7c2949824beb9f79dea871503c0aa4605db3aad0d19abea19e13eb9da2",
+        "a4ecb330a6bcbd7cc3e0efcbbf58c82f64afb5a9ca6a1a30c880c167a25cd8e1",
         HashOnly,
     ),
     (
@@ -221,7 +221,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Claims",
-        "b56351f8755f3827335766bff05709b6ebcc1cec5f880d7b28e91128b1bad842",
+        "d526a800894ecb2fae51f6b00d53840c448c9b9337db9d40d51a7250c6da1532",
         Semantic,
     ),
     (
@@ -241,7 +241,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "43758252bf3505e8dd59bd3d46ed97ff3f91c1f60caf2fc295c03ed1051ecb89",
+        "ec67f062a56538c3160f1c3a3d7393f75475cd8868f54e6c48d3a5e3c70c9268",
         HashOnly,
     ),
     (
@@ -426,7 +426,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "d9b9afbb102406994cae0b688287d3032ae8d1d348ad9ccbe8e1d68a4567ed2c",
+        "921f2bc30c777e924f9a8a575ca22b0ea12f82da10a0a056b462028a1c263dfe",
         HashOnly,
     ),
     (
@@ -466,7 +466,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Proof/Lower",
-        "296980e2b96317f6968cee1fd8aa4ce84b7f5203a07e9fe63a4efb436ee62cee",
+        "5e44d3f49162b7e5d00070f6b095a0619a258bcd3b4c3f483424941b2697bf0f",
         HashOnly,
     ),
     (
@@ -486,7 +486,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Base",
-        "0a6572c1fd6ce0e99583c2a6604ff7b79890b06a856b355f4ff679f098efb02a",
+        "61a1a48b6aa18273f130ab24fd7cd38b6d763ea60d22976ddb4a510a580bce0d",
         HashOnly,
     ),
     (
@@ -516,7 +516,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Transform",
-        "c11c4de7bef372973165d09590e01ed5ed84af28e1a60840fdbb8ace8083b198",
+        "43f8d3d270611ea09d8c2fd4a6ba876bf04b19ecc8dabc965f3ca24d6fe922b3",
         HashOnly,
     ),
     (

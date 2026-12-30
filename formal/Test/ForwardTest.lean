@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 
 namespace Tarn.ForwardTest
@@ -685,7 +685,7 @@ namespace CoreAbi
 open Tarn.Surface
 
 -- A pure Pure read precedes the loop, and the ABI encodes its Boolean result.
-@[external] def containsByte (xs : BytesSlice) : Pure Bool := tarn_do
+def containsByte (xs : CallBytes) : Pure Bool := tarn_do
   let endPos ← Pure.calldataLength
   require! Tarn.wadd xs.off xs.len <= endPos
   let mut found := 0
@@ -696,13 +696,13 @@ open Tarn.Surface
 
 -- A leading tuple initializer must leave the first loop visible to
 -- the ABI reader. Word equality should retain its direct encoding.
-@[external] def sameWord (x y : Bytes32) (n : U256) : Pure Bool := tarn_do
+def sameWord (x y : Bytes32) (n : U256) : Pure Bool := tarn_do
   let mut state := (x, 0)
   for _ in [0:n.val] do
     state := (y, Tarn.wadd state.2 1)
   return state.1 == x
 
-run_cmd do discard <| Tarn.Prelude.exportContract `CoreAbi.router
+contract router [containsByte, sameWord]
 plain_kernel router.entry
 
 end CoreAbi

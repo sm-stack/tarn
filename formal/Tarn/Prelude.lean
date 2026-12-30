@@ -13,29 +13,6 @@ import Tarn.Surface.Table
 import Tarn.Surface.SurfaceAbi
 import Tarn.Surface.Dispatch
 
-namespace Tarn.ABI
-open Lean Meta
-
-syntax (name := abiError) &"abi_error " str : attr
-
-initialize errors : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := Array.flatten
-  }
-
-initialize registerBuiltinAttribute {
-  name := `abiError
-  descr := "Solidity error declaration"
-  add := fun decl stx _ => do
-    if let .original .. := stx[0].getHeadInfo then
-      throwErrorAt stx "use error! to declare a Solidity error"
-    let sig := stx[1].isStrLit?.getD ""
-    modifyEnv fun env => errors.addEntry env (decl, sig)
-}
-
-end Tarn.ABI
-
 namespace Tarn.Library
 open Lean Elab
 
@@ -94,45 +71,6 @@ scoped elab:max (name := arrayRead) (priority := high) a:term noWs "[" i:term "]
   if Read.isArr (← instantiateMVars (← whnf (← inferType xs))) then
     return ← mkAppM ``GetElem?.getElem! #[xs, ← elabTermEnsuringType i (mkConst ``Nat)]
   elabTerm (← `(getElem $a $i (by get_elem_tactic))) expected
-
-scoped macro (name := errorDecl) "error! " id:ident "(" ")" : command => do
-  let sig := id.getId.getString! ++ "()"
-  let code := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat) >>> 224
-  `(@[abi_error $(Lean.quote sig)] def $id : Nat := $(Lean.quote code))
-
-end Tarn.Prelude
-
-namespace Tarn.Surface
-
-open Lean in
-scoped macro "error! " id:ident "(" fields:(ident ident),* ")" : command => do
-  let mut params := #[]
-  let mut names := #[]
-  let mut types := #[]
-  let mut values := #[]
-  for field in fields.getElems do
-    let ty := field.raw[0].getId.toString
-    let arg : Ident := ⟨field.raw[1]⟩
-    let t ← match ty with
-      | "uint256" => `(Tarn.U256)
-      | "bytes32" => `(Tarn.Bytes32)
-      | "address" => `(Tarn.Address)
-      | _ => do
-        let some bits := ABI.signedBits? ty |
-          Macro.throwErrorAt field "expected uint256, int8 through int256, bytes32 or address"
-        `(Tarn.IntN $(quote bits))
-    params := params.push (ty ++ " " ++ arg.getId.toString)
-    names := names.push arg
-    types := types.push t
-    values := values.push (← `(($arg).val))
-  if params.size > 8 then Macro.throwError "at most eight error arguments"
-  let sig := id.getId.getString! ++ "(" ++ String.intercalate "," params.toList ++ ")"
-  let .ok (code,_,_) := ABI.route sig | Macro.throwError "invalid error signature"
-  `(@[abi_error $(quote sig)] def $id $[($names : $types)]* : List Nat :=
-    Tarn.errorPayload $(quote code) [$values,*])
-
-end Tarn.Surface
-namespace Tarn.Prelude
 
 -- Expand to the exact calls recognized by the precompile reader.
 scoped macro "sha256 " cd:term:arg input:term:arg : term =>
@@ -328,9 +266,9 @@ elab "abi_words% " signature:str x:term:arg : term => do
               | some bits => mkApp (mkConst ``IntN) (lit bits)
               | none => mkConst (if outs[i]! == "bytes32[]" then ``Bytes32 else ``Tarn.U256)
             let typed ← isDefEq ty (mkApp (mkConst ``CallArray) elem)
-            let slice := if bytes && ty.isConstOf ``Surface.BytesSlice then ``Surface.BytesSlice
-              else if bytes then ``BytesSlice else if typed then ``CallArray else ``ArraySlice
-            unless ty.isAppOf slice do throwErrorAt x "expected {if bytes then "BytesSlice" else "Array Word, CallArray U256 or ArraySlice"}"
+            let slice := if bytes || typed then ``CallArray else ``ArraySlice
+            unless ty.isAppOf slice && (!bytes || (← isDefEq ty (mkApp (mkConst ``CallArray) (mkApp (mkConst ``Tarn.Fp) (mkRawNatLit 256))))) do
+              throwErrorAt x "expected {if bytes then "CallBytes" else "Array Word, CallArray U256 or ArraySlice"}"
             let off := mkProj slice 0 field
             let n := mkProj slice 1 field
             let len := if bytes then n else mkApp2 (mkConst ``wmul) n (lit 32)
@@ -454,7 +392,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     return ← `(Tarn.ABI.tabulate $len (fun $i => $value))
   if ty == "bytes" || ty.endsWith "[]" then
     let expected ← elabTerm (← match ty with
-      | "bytes" => `(Tarn.Surface.BytesSlice)
+      | "bytes" => `(Tarn.CallArray (Tarn.Fp 256))
       | "bytes[]" => `(Tarn.Surface.BytesArray)
       | "uint256[][]" => `(Tarn.CallArray (Tarn.CallArray Tarn.U256))
       | "uint256[]" => `(Tarn.CallArray Tarn.U256)
@@ -463,7 +401,7 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     unless ← isDefEq t expected do throwError "expected {expected} for {ty}"
     let cap ← if ty == "bytes" then `(fun n => Tarn.wmul n 32) else `(fun n => n)
     let p ← outer (← `(abiTailAt $cd $base $slot $cap $width))
-    if ty == "bytes" then return ← `(Tarn.Surface.BytesSlice.mk $p.1 $p.2)
+    if ty == "bytes" then return ← `(Tarn.CallArray.mk $p.1 $p.2)
     return ← `(Tarn.CallArray.mk $p.1 $p.2)
   let off ← `(Tarn.wadd $base (Tarn.wmul $slot 32))
   if t.isAppOf ``IntN then
@@ -556,7 +494,7 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
     xs ← `(Prod.snd $xs)
     let mut typedArg := supplied
     let mut legacy := false
-    let arg ← if t.isAppOf ``IntN || (signedArray? ty).isSome || t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Tarn.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || t.isConstOf ``Surface.BytesSlice then do
+    let arg ← if t.isAppOf ``IntN || (signedArray? ty).isSome || t.isConstOf ``Bool || t.isConstOf ``Address || t.isAppOf ``Tarn.Fp || t.isAppOf ``Array || ty.startsWith "(" || ty == "bytes[]" || ty == "uint256[][]" || ty == "bytes" then do
       let (arg,ds) ← (decodeInput cd (quote 4) slot (quote (headWords inputs)) ty t).run decoders
       let .ok (_,dyn) := ABI.layout ty | throwError "invalid ABI type {ty}"
       if dyn || ty.startsWith "(" then
@@ -570,23 +508,21 @@ private def handler (cd : Ident) (name : Name) (sig : String) : TermElabM (Term 
         adapters := checks
       else decoders := ds
       pure arg
-    else if ty == "bytes" || ty == "uint256[]" || ty == "bytes32[]" then do
-      let bytes := ty == "bytes"
-      let slice := if bytes then ``BytesSlice else ``ArraySlice
-      let typed := !bytes && t.isAppOf ``CallArray
+    else if ty == "uint256[]" || ty == "bytes32[]" then do
+      let slice := ``ArraySlice
+      let typed := t.isAppOf ``CallArray
       if typed then
         let elem := if ty == "uint256[]" then ``Tarn.U256 else ``Bytes32
         unless ← isDefEq t.appArg! (mkConst elem) do throwError "{name}: expected CallArray {elem}"
       unless typed || t.isConstOf slice do throwError "{name}: input {i+1} ({ty}) expects {slice}"
       let pair := mkIdent (Name.mkSimple s!"slice{i}")
-      let decoder ← if bytes then `(abiBytes $cd $slot) else `(abiUintArray $cd $slot)
+      let decoder ← `(abiUintArray $cd $slot)
       decoders := decoders.push (pair, decoder)
       legacy := true
       typedArg ← if typed then `(Tarn.CallArray.mk $supplied.1 $supplied.2)
-        else if bytes then `(BytesSlice.mk $supplied.1 $supplied.2)
         else `(ArraySlice.mk $supplied.1 $supplied.2)
       if typed then `(Tarn.CallArray.mk $pair.1 $pair.2)
-      else if bytes then `(BytesSlice.mk $pair.1 $pair.2) else `(ArraySlice.mk $pair.1 $pair.2)
+      else `(ArraySlice.mk $pair.1 $pair.2)
     else if t.isAppOf ``Word256 then do
       let expected := if ty == "uint256" then ``Tarn.U256 else ``Bytes32
       unless (ty == "uint256" || ty == "bytes32") && (← isDefEq t (mkConst expected)) do
@@ -705,9 +641,7 @@ private partial def unfinished (env : Environment) (todo : List Name) (seen : Na
       else unfinished env (used.toList ++ rest) (seen.insert n)
 
 /-- Synthesize a transparent entry in the generated project module. -/
-def exportContract (name : Name) : CommandElabM Name := do
-  let routes := ABI.routes.getState (← getEnv)
-  if routes.isEmpty then return name
+def declareContract (name : Name) (routes : Array (Name × String)) : CommandElabM Name := do
   -- A method that did not elaborate holds Lean's error term: its error is
   -- above, and reading on from it need not end.
   if let some bad := unfinished (← getEnv) (routes.map (·.1)).toList then
@@ -751,6 +685,26 @@ def exportContract (name : Name) : CommandElabM Name := do
     elabCommand (← `(def $(mkIdent (`_root_ ++ entry ++ `response)) ($cd : Tarn.Call) :=
       $(mkIdent decode) $cd (Tarn.Outcome.of ($(mkIdent entry) $cd))))
   return entry
+
+/-- Resolve the listed methods once. Ordered actions use the frame-aware reader. -/
+def contractRoutes (fs : Array Ident) (signatures : Array (Option String)) :
+    CommandElabM (Array (Name × String) × Bool) := do
+  let mut actions := false
+  let mut routes := #[]
+  for f in fs, sig in signatures do
+    let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+    let r := (← getConstInfo n).type.getForallBody
+    actions := actions || [`Tarn.Tx.Tx, `Tarn.Tx.View, `Tarn.Tx.Query].any r.isAppOf
+    unless (ABI.routes.getState (← getEnv)).any (·.1 == n) do
+      liftCoreM <| ABI.registerMethod n f sig
+    let some (_,signature) := (ABI.routes.getState (← getEnv)).find? (·.1 == n) | throwErrorAt f "missing method"
+    routes := routes.push (n,signature)
+  return (routes,actions)
+
+/-- Resolve the explicit contract, or a direct kernel entry. -/
+def projectEntry (name : Name) : CommandElabM Name := do
+  if (← getEnv).contains (name ++ `entry) then return name ++ `entry
+  return name
 
 end
 
@@ -914,5 +868,5 @@ end Tarn.Prelude
 
 namespace Tarn
 scoped macro (priority := low) "revert! " code:term : doElem =>
-  `(doElem| throw (Tarn.Prelude.customError $code))
+  `(doElem| throw $code)
 end Tarn
