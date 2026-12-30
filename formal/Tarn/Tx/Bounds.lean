@@ -491,5 +491,58 @@ private theorem table_ok : ∀ k ws, ∀ x ∈ Bounds.table (bare g) fs (Bounds.
 theorem bounds_ok (k n) : (bounds (bare g) fs k n).Has (value g cd e n) :=
   Bounds.look_ok (plain_ok l lt) n (table_ok l lt k [n])
 
+/-- A lower bound on the distance from x to y, either along tests or from
+    disjoint intervals. Keep the relation even for overlapping intervals. -/
+def ordered (c : Ctx) (fs : List Nat) (x y d : Nat) : Bool :=
+  let ts := Bounds.ties c fs
+  (Bounds.gap y (Bounds.reach true ts ts [(x,0)])).any (Nat.ble d) ||
+    Nat.ble ((bounds c fs 8 x).hi + d) (bounds c fs 8 y).lo
+
+theorem ordered_ok {x y d} (h : ordered (bare g) fs x y d = true) :
+    value g cd e x + d ≤ value g cd e y := by
+  unfold ordered at h
+  dsimp only at h
+  rcases Bool.or_eq_true_iff.mp h with path | ranges
+  · rw [Option.any_eq_true] at path
+    obtain ⟨m,hm,le⟩ := path
+    have start : Bounds.Far (value g cd e) x true [(x,0)] := by
+      intro z hz
+      cases List.mem_singleton.mp hz
+      exact Nat.le_refl _
+    have reached := Bounds.reach_ok (ties_ok l fun _ h => h) (left := Bounds.ties (bare g) fs) start
+    exact Nat.le_trans (Nat.add_le_add_left (Nat.le_of_ble_eq_true le) _) (reached _ (Bounds.gap_mem hm))
+  · exact Nat.le_trans (Nat.add_le_add_right (bounds_ok l lt 8 x).2 _)
+      (Nat.le_trans (Nat.le_of_ble_eq_true ranges) (bounds_ok l lt 8 y).1)
+
+/-- An index such as place - gap*k. Both the subtraction and the comparison
+    need evidence. A wrapping subtraction gives no bound. -/
+def belowBySub (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  match c.node i with
+  | some (.op .sub [x,y]) =>
+    Nat.blt x i && Nat.blt y i && ordered c fs y x 0 &&
+      (ordered c fs x n 1 || (ordered c fs x n 0 && Nat.blt 0 (bounds c fs 8 y).lo))
+  | _ => false
+
+theorem belowBySub_ok {i n} (h : belowBySub (bare g) fs i n = true) :
+    value g cd e i < value g cd e n := by
+  unfold belowBySub at h
+  split at h
+  · rename_i x y nd
+    simp only [Bool.and_eq_true,Nat.blt_eq,Bool.or_eq_true] at h
+    obtain ⟨⟨⟨hx,hy⟩,le⟩,last⟩ := h
+    have diff : value g cd e i = (value g cd e x + W - value g cd e y) % W :=
+      Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) nd) (⟨hx,hy,trivial⟩ : allBelow _ [_,_])
+    have safe := ordered_ok l lt le
+    have small := lt x
+    rw [diff,show value g cd e x + W - value g cd e y = value g cd e x - value g cd e y + W by omega,
+      Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+    rcases last with up | ⟨up,pos⟩
+    · have := ordered_ok l lt up
+      omega
+    · have := ordered_ok l lt up
+      have := (bounds_ok l lt 8 y).1
+      omega
+  · cases h
+
 end
 end Tarn.Tx.DAG

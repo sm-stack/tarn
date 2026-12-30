@@ -159,4 +159,15 @@ example : (few (bare chain) (before chain true 6) 1,few (bare chain) [] 1,few (b
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bounds_ok
 
+-- place - gap*k stays inside the outer length only if the difference is safe.
+private def holes : Nodes :=
+  [.wvar 0,.wvar 1,.wvar 2,.wvar 3,.op .mul [2,3],.op .sub [1,4],
+   .op .lt [1,0],.op .lt [1,4],.op .iszero [7],.num 16,.op .mod [2,9],
+   .op .lt [4,1],.op .lt [0,1],.op .iszero [12],.num 0,.op .lt [14,4]]
+
+example : isBelow (bare holes) [6,8] 5 0 = true ∧ isBelow (bare holes) [6] 5 0 = false ∧
+    isBelow (bare holes) [8] 5 0 = false := by decide +kernel
+example : isBelow (bare holes) [] 10 9 = true ∧ isBelow (bare holes) [6,11] 4 0 = true ∧
+    isBelow (bare holes) [8,13,15] 5 0 = true ∧ isBelow (bare holes) [8,13] 5 0 = false := by decide +kernel
+
 end Tarn.Tx.DAG

@@ -2969,8 +2969,8 @@ private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : sp
     · cases h
   · cases h
 
-/-- Node `i` is known to be below node `n`: a test said so, or both are numbers. -/
-def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+/-- Cheap literal and direct test checks before computing bounds. -/
+private def directlyBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
   (match c.node i,c.node n with
     | some (.num a),some (.num b) => Nat.blt a b
     | _,_ => false) ||
@@ -2978,9 +2978,9 @@ def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
     | some (.op .lt [x,y]) => decide (x = i ∧ y = n ∧ x < t ∧ y < t)
     | _ => false
 
-private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk g (bare g)) (h : isBelow (bare g) fs i n = true) :
+private theorem directlyBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk g (bare g)) (h : directlyBelow (bare g) fs i n = true) :
     value g cd e i < value g cd e n := by
-  unfold isBelow at h
+  unfold directlyBelow at h
   rcases Bool.or_eq_true_iff.mp h with h | h
   · split at h
     · rename_i a b ni nn
@@ -3000,6 +3000,17 @@ private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk g (ba
       · assumption
       · exact absurd rfl ne
     · cases h
+
+def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n
+
+private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (lt : ∀ j, value g cd e j < W)
+    (h : isBelow (bare g) fs i n = true) : value g cd e i < value g cd e n := by
+  simp only [isBelow,Bool.or_eq_true] at h
+  rcases h with (h | h) | h
+  · exact directlyBelow_ok l (bare_ok g) h
+  · exact ordered_ok l lt h
+  · exact belowBySub_ok l lt h
 
 /-- Node `a` is where word `i` of the region lies, which ends after `n` words. -/
 def inTable (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (fs : List Nat) (stop a i n : Nat) : Bool :=
@@ -3530,7 +3541,7 @@ private theorem inTable_ok {g w cd gr up fs a i n base e} {stop : Stop} (v : Val
     rename_i eq
     simp only [eq] at fits
     rw [← hb,fits]
-  have hi := isBelow_ok low v.given hi
+  have hi := isBelow_ok low (value_lt gw he cd) hi
   have hn := few_ok hn low (value_lt gw he cd)
   have ha := spot_ok v.given ha first lit
   have hs := spot_ok v.given hs first lit
@@ -3753,7 +3764,7 @@ private theorem cell_ok {g w cd gr up fs d a i n base e mem} {stop : Stop} (v : 
     have lit (z) (h : loc.literal base = some z) : z = gr.base (k+1) := by
       cases origin <;> cases h
       rw [← hb]; exact start
-    have hi := isBelow_ok low v.given hi
+    have hi := isBelow_ok low (value_lt gw he cd) hi
     have hn := few_ok hn low (value_lt gw he cd)
     have ha := spot_ok v.given ha first lit
     have hs := spot_ok v.given hs first lit
