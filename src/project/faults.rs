@@ -176,3 +176,33 @@ fn a_code_that_the_checker_does_not_follow_gives_way_unless_the_build_is_strict(
         assert!(!strictly && why.contains(&format!("uncaught exception: the checker did not follow {what}")), "{what}: {why}");
     }
 }
+
+#[test]
+#[ignore = "requires Lake"]
+fn a_region_that_was_not_looked_for_to_the_end_leaves_the_code_to_the_full_search() {
+    // Arrange: a limit that every layout is far over, and a search for a region
+    // that ends with an error.
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = built(tmp.path());
+    let script = project.join("formal/.lake/TxExport.lean");
+    let found = fs::read_to_string(&script).unwrap();
+    let find = "pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)";
+    assert_eq!(found.matches(find).count(), 1);
+    let with = |find_with: &str| {
+        fs::write(&script, found.replace(find, find_with)).unwrap();
+        for file in ["Witness.hex", "Witness.scout"] { let _ = fs::remove_file(project.join("out").join(file)); }
+        let (ends, said) = export(&project, &["--small", "1", "--scout", "1"], &[("AT", "")]);
+        assert!(ends, "{said}");
+        (said, ["Witness.hex", "Witness.scout"].map(|file| project.join("out").join(file).exists()))
+    };
+
+    // Act
+    let (split, left) = with(find);
+    let (whole, made) = with("pure (.error \"no order\")");
+
+    // Assert
+    assert!(split.contains("\n  [split] scout ") && left == [false, true], "{left:?}: {split}");
+    assert!(whole.contains("searched in full: no order\n") && !whole.contains("[split] scout "), "{whole}");
+    assert!(whole.contains("\nblocks ") && made == [true, false], "{made:?}: {whole}");
+}

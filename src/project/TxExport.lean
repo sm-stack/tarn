@@ -100,20 +100,74 @@ def named : Option Nat → String
   | some id => "0x" ++ String.ofList (List.replicate (8-(Nat.toDigits 16 id).length) '0' ++ Nat.toDigits 16 id)
   | none => "code of no method"
 
+/-- What finds a region for an entry, given where its buffers have to start. -/
+abbrev Finder := List Nat → IO (Except String (Option Tarn.Tx.DAG.Sharing.Made))
+
+/-- One that keeps what it found for the buffers as they are, since the scout and
+    the build with a region both ask and it can take minutes. -/
+def finder (start : Start) : IO Finder := do
+  let kept ← IO.mkRef none
+  return fun under => do
+    if let (true,some found) := (under.isEmpty,← kept.get) then return found
+    let found ← timed "Sharing.find" fun _ => pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)
+    if under.isEmpty then kept.set (some found)
+    return found
+
+/-- Lay out `Witness`, unless a few layouts say that the code is too far over the
+    limit for the full search to find one that fits: whether they did. They have
+    not seen what a region saves, so where the entry has one they look at the
+    code with it as well, and the full search follows if that is small enough.
+    The line is for the trace, and `Witness.scout` tells `tarn` the bytes with
+    nothing shared, as the code of a build that does not fit has them. -/
+def oversized (args scout : List String) (optimize : List String → IO Unit) (start : Start) (find : Finder) (regional : Bool) : IO Bool := do
+  let read (name : String) : IO (Option (Nat × Nat)) := do
+    let file := s!"../out/{name}.scout"
+    unless ← System.FilePath.pathExists file do return none
+    let some [least,most,_] := ((← IO.FS.readFile file).trimAscii.toString.splitOn " ").mapM (·.toNat?)
+      | throw (.protocolError 1 s!"what the scout says is not read: {file}")
+    return some (least,most)
+  optimize (args ++ scout)
+  let some (alone,most) ← read "Witness" | return false
+  let mut least := alone
+  let again : IO Bool := do
+    drop ["../out/Witness.scout"]
+    optimize args
+    return false
+  if regional then
+    match ← find [] with
+    | .ok none => pure ()
+    | .error why =>
+      -- Nothing is known of what a region saves.
+      IO.println s!"  [region] none for the scout, so the code is searched in full: {why}"
+      (← IO.getStdout).flush
+      return ← again
+    | .ok (some made) =>
+      Tarn.Tx.DAG.writeRegion "Shared" start.graph made
+      match args with
+      | cmd :: _ :: out :: _ :: options =>
+        optimize ([cmd,"../out/Shared.graph",out,"Shared"] ++ options ++ ["--region","../out/Shared.region.graph"] ++ scout)
+      | _ => throw (.otherError 1 "expected a graph, a directory and a name")
+      let found ← read "Shared"
+      drop (["../out/Shared.scout","../out/Shared.price"] ++ beside)
+      let some (entered,_) := found | return ← again
+      least := min least entered
+  IO.println s!"  [split] scout {least} B over {most} B"
+  (← IO.getStdout).flush
+  return true
+
 /-- Take a build with a region in place of the one that is there, if it is
     better by the same objective and the checker follows it.
     `Witness.graph` and what else is of the source stay those of the source.
     Where the checker does not follow a body for copies laid out in different
     ways, the build is made `again` without them. -/
 partial def region (strict : Bool) (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool)
-    (again : Bool := false) : IO (Option Nat) := do
+    (find : Finder) (again : Bool := false) : IO (Option Nat) := do
   let result ← try
     -- Under the limit an entry with a loop stays as it is.
     let loops := (Tarn.Tx.DAG.Asking.looped start.entry).map named
     if !over && !loops.isEmpty then
       IO.println s!"  [region] none: a loop in {", ".intercalate loops}"
       return none
-    let find (under : List Nat) := timed "Sharing.find" fun _ => pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)
     let first ← match ← find [] with
       | .ok (some made) => pure made
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
@@ -151,7 +205,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
   if unified && !again then
     IO.println s!"  [region] again without bodies for copies laid out in different ways. The checker did not follow the code: {result}"
     (← IO.getStdout).flush
-    return ← region strict (args ++ ["--unify","0"]) optimize start over true
+    return ← region strict (args ++ ["--unify","0"]) optimize start over find true
   IO.println s!"  [region] not used: {result}"
   (← IO.getStdout).flush
   return none
@@ -160,6 +214,10 @@ def main (args : List String) : IO Unit := do
   let cmd :: args := args | throw (IO.userError "expected the optimizer command")
   -- Initcode that the entry's creations run follows the code.
   let image := embedded_image% _root_.@ENTRY@
+  -- What the code may have, for a search that may end early. A build that may not be split
+  -- has none.
+  let scout := (args.dropWhile (· != "--scout")).take 2
+  let args := args.takeWhile (· != "--scout") ++ (args.dropWhile (· != "--scout")).drop 2
   let args := if image.isEmpty then args else args ++ ["--image",toString image.length]
   let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
@@ -175,6 +233,8 @@ def main (args : List String) : IO Unit := do
   let small := (args.dropWhile (· != "--small"))[1]? == some "1"
   let build (start : Start) : IO (Option Nat) := do
     drop beside
+    let find ← finder start
+    let far ← IO.mkRef false
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
         let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
@@ -182,11 +242,13 @@ def main (args : List String) : IO Unit := do
           let out ← IO.setStdout (.ofHandle h)
           try graph.print finally discard <| IO.setStdout out
       (← IO.getStdout).flush
-      optimize args
+      if scout.isEmpty || !under.isEmpty then optimize args
+      else far.set (← oversized args scout optimize start find image.isEmpty)
+    if ← far.get then return none
     drop ["../out/Witness.under"]
     let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over else pure none
+    let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
     if !fast && !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args

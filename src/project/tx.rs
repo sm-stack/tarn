@@ -355,6 +355,16 @@ fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Err
     format!("{said}\nThe code has shared parts (opt = \"size\", max_regress, or a code that was over the EIP-170 limit). If its own proof fails and not yours, 'tarn build --opt gas' without max_regress makes a code without them, if it is within the limit.").into()
 }
 
+/// What the scout of the optimizer writes of a code that is too far over the
+/// limit for a full search (`scout.rs`), and how the trace then says so.
+const SCOUT: &str = "../out/Witness.scout";
+const SCOUTED: &str = "  [split] scout ";
+
+/// Whether the build ended there, with no code.
+fn scouted(trace: &str) -> bool {
+    trace.lines().any(|line| line.starts_with(SCOUTED))
+}
+
 /// Under `.lake`: the `join_after` that `tx_dispatch` takes, which Main was last
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
@@ -870,6 +880,9 @@ impl TxProject {
     /// the trace and the bytes of the runtime.
     fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
+        // Only a table of methods can be split.
+        let scout = if self.allow_oversize || self.raw_entry || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
+        if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
         let trace = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
@@ -877,11 +890,19 @@ impl TxProject {
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
-                .args(self.objective(asked, weights, fast)),
+                .args(self.objective(asked, weights, fast))
+                .args(scout),
             self.strict,
         )?;
+        let trace = String::from_utf8(trace)?;
+        let code = if scouted(&trace) {
+            let said = fs::read_to_string(SCOUT)?;
+            said.split_whitespace().nth(2).and_then(|n| n.parse().ok()).ok_or_else(|| format!("{SCOUT}: {said}"))?
+        } else {
+            audit::input("../out/Witness.hex")?.len()
+        };
         let tail = fs::read_to_string("../out/Embedded.hex")?;
-        Ok((String::from_utf8(trace)?, audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2))
+        Ok((trace, code + tail.trim().len() / 2))
     }
 
     fn fits_monolith(&self, size: usize) -> Result<()> {
@@ -900,6 +921,8 @@ impl TxProject {
         let first = lay(asked);
         let (before, why) = match &first {
             _ if asked.goal == Goal::Gas => return first,
+            // It looked at the layouts for size, and no goal has smaller ones.
+            Ok((trace, _)) if scouted(trace) => return first,
             Ok((trace, size)) => match self.fits_monolith(*size) {
                 Ok(()) => return first,
                 Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
@@ -994,8 +1017,9 @@ impl TxProject {
         println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
-        // No later step may take it for the last build.
-        fs::remove_file("../out/Witness.hex")?;
+        // No later step may take it for the last build. Where the scout said how
+        // many bytes there are, it is of a build before.
+        if Path::new("../out/Witness.hex").exists() { fs::remove_file("../out/Witness.hex")?; }
         let limit = facets::limit();
         let room = limit.saturating_sub(self.deposit(image));
         if room == 0 {
@@ -1193,6 +1217,23 @@ mod tests {
         assert_eq!(both(seven, Err(none), Err(none)), Err(none.into()));
         // A build for gas is never made for size.
         assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
+    }
+
+    #[test]
+    fn a_code_that_the_scout_calls_too_large_is_not_searched_for_gas_again() {
+        // Arrange
+        let p = project("opt = \"size\"");
+        let trace = "  [dispatch] by selector\n  [split] scout 40000 B over 30720 B\n";
+        let goals = std::cell::RefCell::new(Vec::new());
+        let lay = |asked: Asked| { goals.borrow_mut().push(asked.goal); Ok((trace.to_owned(), 40000)) };
+
+        // Act
+        let (said, size) = p.within(p.asked(&Default::default()), lay).unwrap();
+
+        // Assert
+        assert_eq!((said.as_str(), size), (trace, 40000));
+        assert!(*goals.borrow() == [Goal::Size]);
+        assert!(!scouted("  [size] the runtime has 30000 B\nblocks 1"));
     }
 
     #[test]

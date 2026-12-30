@@ -30,6 +30,7 @@ MOST := 12000
 check:
 	$(TARN) build
 	test -f out/Shared.region.graph
+	test ! -f out/facets.json
 	grep -q '^def asks' out/Witness.lean
 	test $$(($$(tr -d '[:space:]' < out/Witness.hex | wc -c) / 2)) -le $(MOST)
 	cd formal && lake build +Spec

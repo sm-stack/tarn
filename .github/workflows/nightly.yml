@@ -276,6 +276,7 @@ jobs:
           make audit
           make compare SVM="$RUNNER_TEMP/svm"
 
+
       # `check` and a fresh replay of its proofs. Neither `fetch` nor
       # `reference`, which need the network, is a part of it.
       - name: Audit the Uniswap v3 math
@@ -289,3 +290,8 @@ jobs:
         run: |
           make audit
           make compare SVM="$RUNNER_TEMP/svm"
+
+      # It reads the graphs that the steps above have built.
+      - name: Compare the scout with the full search on the large codes
+        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe' || matrix.bench == 'seaport' || matrix.bench == 'solady'
+        run: SCOUT_NODES=5000 make check-scout

@@ -450,6 +450,23 @@ impl Parts {
         for (words, cuts) in lists { Self::new(words, cuts); }
     }
 
+    /// Run `work` on a thread of its own, with the IDs of the caller. All else
+    /// that a search keeps is of its thread, and how much work it took decides
+    /// what else it tries: so one that goes on here afterwards finds what it
+    /// finds without `work`. The IDs that `work` adds end with it, so it may
+    /// return none.
+    pub fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+        let parts = Self::since(0);
+        std::thread::scope(|scope| {
+            // As large a stack as that of a main thread, since the search nests as deep.
+            let thread = std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(scope, || {
+                Self::intern(&parts);
+                work()
+            })?;
+            Ok(thread.join().unwrap_or_else(|why| std::panic::resume_unwind(why)))
+        })
+    }
+
     pub fn new(words: &[u32], cuts: &[(u8, u8)]) -> Parts {
         assert_eq!(words.len(), cuts.len(), "a cut for each word of a hash");
         PARTS.with(|parts| {

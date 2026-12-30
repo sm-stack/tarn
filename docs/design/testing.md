@@ -24,6 +24,7 @@ Run these from the repository root with Lean v4.36.0.
 | `make check-ethlib-morpho`, `make check-ethlib-morpho-glamsterdam` | The same on `benchmarks/morpho-blue`. No job runs them |
 | `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
+| `make check-scout` | What the scout says of each stateful project that is built beside the full search. CI runs it on the small ones and the nightly on the large ones |
 | `make check-smith` | The generated methods of [the ledger](../../tests/smith/ledger.txt), at night. `make test-units` runs a slice of it |
 | `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |
 | `make rerun` | Re-run layouts against previously exported graphs |

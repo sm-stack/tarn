@@ -106,6 +106,7 @@
 mod frame_plan;
 mod project;
 mod schedules;
+mod scout;
 
 use schedules::{Kept, Schedule};
 
@@ -457,6 +458,8 @@ struct Kernel {
     source: Parsed,
     copies: Vec<Copy>,
     split: Option<Shared>,
+    /// What a search with `Options::scout` needs to end early.
+    scout: Option<scout::Scout>,
 }
 
 /// Where the words of a copy stand: as in the graph, or where they are first read
@@ -579,7 +582,7 @@ impl Kernel {
             copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
-        Ok(Kernel { source, copies, split })
+        Ok(Kernel { source, copies, split, scout: None })
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<tarn::words::Words, String> {
@@ -685,12 +688,14 @@ impl Kernel {
 
     fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let _phase = Phase::start(format!("{label}, layouts for {}{}", if opt.small { "size" } else { "gas" }, if opt.region.is_some() { " with a region" } else { "" }));
+        // The scout is asked once, and not again by need.
+        let (scouting, opt) = (opt, &codegen::Options { scout: 0, ..*opt });
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
             self.laid_out_of(Order::Graph, &by_need(opt), base, label)
         };
         codegen::order_untried();
-        let first = self.laid_out_of(Order::Graph, opt, base, label).or_else(|| codegen::order_untried().then(again).flatten());
+        let first = self.laid_out_of(Order::Graph, scouting, base, label).or_else(|| codegen::order_untried().then(again).flatten());
         self.or_first_use(first, opt, base, label)
     }
 
@@ -716,6 +721,33 @@ impl Kernel {
         if keep { first } else { Some((new, words)) }
     }
 
+    /// The operations of a copy, where a turn's choices are branches if `jumps`.
+    fn lowered(&self, shared: &Shared, jumps: bool) -> lower::Lowered {
+        let choices = lower::Choices { jumps, regions: shared.low.is_some() };
+        let mut asks = shared.requires.clone();
+        let mut low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
+        shared.gather(&mut low);
+        let mut sites = Vec::new();
+        for &(place, r, under) in &self.source.ran {
+            let p = shared.to[r as usize];
+            // Even a live, single loop is a barrier if a later test can
+            // fail. Keep the zero-turn path in requirement order too.
+            if under.is_none() && (low.at(p).is_none() || self.source.ran.len() > 1 || place < shared.requires.len()) {
+                sites.push(place);
+                asks.push((p, Vec::new(), Vec::new()));
+            }
+        }
+        if !sites.is_empty() {
+            low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
+            for (place, (op, _, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
+                if let lower::LOp::LoopOut(l, _) = low.ops[op as usize] {
+                    low.ran.push((place, l));
+                }
+            }
+        }
+        low
+    }
+
     /// The best layout among the copies by first use, or among the others.
     fn laid_out_of(&self, order: Order, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         // What a byte costs does not buy gas. An ordered frame is laid out
@@ -738,6 +770,13 @@ impl Kernel {
             }
         };
         let mut lowered = Vec::new();
+        // The first layout that there is says of most codes that they are not
+        // far over the limit. Nothing more is done for those.
+        let mut scout = self.scout.as_ref().filter(|_| ordered && asked.scout > 0);
+        let mut enough = |built: Option<&codegen::Structured>| {
+            if built.is_some_and(|built| !built.under.is_empty()) { return; }
+            if let Some(scout) = scout.take() { scout.after(self, built.map(|built| built.linked().len()), asked); }
+        };
         let mut best: Option<(codegen::Structured, usize)> = None;
         let nowhere_dearer = |new: &codegen::Structured, kept: &_| {
             if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
@@ -755,28 +794,7 @@ impl Kernel {
                 lowered.push(None);
                 continue;
             }
-            let choices = lower::Choices { jumps, regions: shared.low.is_some() };
-            let mut asks = shared.requires.clone();
-            let mut low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
-            shared.gather(&mut low);
-            let mut sites = Vec::new();
-            for &(place, r, under) in &self.source.ran {
-                let p = shared.to[r as usize];
-                // Even a live, single loop is a barrier if a later test can
-                // fail. Keep the zero-turn path in requirement order too.
-                if under.is_none() && (low.at(p).is_none() || self.source.ran.len() > 1 || place < shared.requires.len()) {
-                    sites.push(place);
-                    asks.push((p, Vec::new(), Vec::new()));
-                }
-            }
-            if !sites.is_empty() {
-                low = lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &asks, choices);
-                for (place, (op, _, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
-                    if let lower::LOp::LoopOut(l, _) = low.ops[op as usize] {
-                        low.ran.push((place, l));
-                    }
-                }
-            }
+            let low = self.lowered(shared, jumps);
             let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
             let at = lowered.len();
             let mut words = match self.words(shared, &low) {
@@ -805,6 +823,7 @@ impl Kernel {
             let (built, spent) = codegen::worked(|| analysis.emit(&words.places, opt, base));
             match built {
                 Ok(built) => {
+                    enough(Some(&built));
                     if ordered && opt.fast && built.under.is_empty() {
                         println!("  [{label}, {how}] first layout: {} B", built.linked().len());
                         if !built.foot_tests { words.omit_foot_tests(); }
@@ -857,6 +876,8 @@ impl Kernel {
         // start higher.
         for (under, fewest) in [(false, true), (true, false), (true, true)] {
             if !ordered || best.as_ref().is_some_and(|(built, _)| built.under.is_empty()) { break; }
+            // The scout has no layout with words below the buffers either.
+            if under { enough(None); }
             let raised = |built: &codegen::Structured| price(built) + built.under.iter().map(|raise| 3 * raise.words as u128 * opt.runs as u128).sum::<u128>();
             let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, shapes: opt.shapes && !fewest, ..*opt };
             let what = match (under, fewest) {
@@ -869,6 +890,7 @@ impl Kernel {
                 let how = self.copies[copy].how;
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
+                        enough(Some(&built));
                         if opt.fast && built.under.is_empty() {
                             let mut words = lowered[at].take()?.1;
                             if !built.foot_tests { words.omit_foot_tests(); }
@@ -1523,7 +1545,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // check knows field arithmetic only and follows no branch on an input.
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
+        kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
         let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
+        let opt = &codegen::Options { scout: 0, ..*opt };
         if let Some((candidate, proof)) = scalar.filter(|_| !opt.fast) {
             // Keep the array proof protocol even if all slots disappeared.
             let trial = codegen::Options { array_base: 32, ..*opt };
@@ -2170,6 +2194,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--fit" => opt.fit = value,
             "--router" => opt.router = value != 0,
             "--fast" => opt.fast = value != 0,
+            "--scout" => opt.scout = value,
             "--witness-limit" => opt.witness_limit = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
@@ -2333,6 +2358,10 @@ fn main() {
             let schedule = format!("{}/{}.schedule", args[3], args[4]);
             let replay = flag(flags, "--replay") == Some("1");
             if replay || flag(flags, "--record") == Some("1") { schedules::begin(&schedule, replay); }
+            let asked = options(flags);
+            if let (true, Some(region)) = (asked.scout > 0, flag(flags, "--region")) {
+                return scout::region(&args[2], region, &args[3], &args[4], &asked, sharing(flags));
+            }
             if let Some(region) = flag(flags, "--region") {
                 let beside = flag(flags, "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
                 lean_region(&args[2], region, &args[3], &args[4], &options(flags), sharing(flags), beside);

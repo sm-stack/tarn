@@ -50,6 +50,9 @@
 #         that proved no longer does. smith-show SMITH=table/for prints cases.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
+# check-scout  what `src/scout.rs` says of each stateful project that is built,
+#         beside the full search: about a minute for those up to 1,300 nodes.
+#         SCOUT_NODES=5000 takes the large ones in, for half an hour more.
 # check-queue  check without running the Rust tests: it only builds them.
 # check-shard-tx-a1, -tx-a2, -tx-b1, -tx-b2, -stateless, -fixtures  a part of
 #         that queue each, for the jobs of CI. With test-units and test-project
@@ -138,7 +141,7 @@ export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   $(PROJECT_PARTS) $(SHARD_GOALS) \
-  check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
+  check-shards list-shards check-tx-gas check-scout check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
   check-univ3-code check-univ3-proof check-solady check-desk
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
@@ -326,6 +329,10 @@ list-shards:
 check-tx: build lean
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(TX_TESTS),$(QUEUE)))
 	@$(MAKE) check-tx-gas
+	@$(MAKE) check-scout
+
+check-scout:
+	cargo test --release --test corpus -- --ignored --nocapture
 
 check-tx-gas:
 	cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
@@ -333,8 +340,12 @@ check-tx-gas:
 check-morpho: build lean
 	$(MAKE) -C benchmarks/morpho-blue check
 
+# One code: a router and facets would have no refinement for EthLib. Its first
+# layout is over the limit, and the one with a region is half of that.
 check-morpho-code: build lean
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --no-verify
+	test ! -f benchmarks/morpho-blue/out/facets.json
+	! grep -q '^  .split. scout' benchmarks/morpho-blue/out/Witness.trace
 	cd benchmarks/morpho-blue/formal && lake env lean --run Export.lean > ../out/storage.lock.json
 	cd benchmarks/morpho-blue && diff -u storage.lock.json out/storage.lock.json
 

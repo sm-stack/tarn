@@ -291,11 +291,12 @@ jobs:
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
         run: /usr/bin/time -v make check-shard-tx-a1
-      # For `tx-gas`, which reads projects of all four and the Gas.hex of tests/region.
+      # For `tx-gas`, which reads projects of all four, their graphs and the
+      # Gas.hex of tests/region.
       - &tx-pack
         name: Pack the bytes that this shard proved
         run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Witness.graph -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
             | tar --null --files-from=- -cf "$RUNNER_TEMP/$GITHUB_JOB.tar"
       - &tx-upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -366,7 +367,7 @@ jobs:
       needs.changes.outputs.tx_a1 == 'true' && needs.changes.outputs.tx_a2 == 'true' &&
       needs.changes.outputs.tx_b1 == 'true' && needs.changes.outputs.tx_b2 == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - *checkout
       - *rust
@@ -380,6 +381,8 @@ jobs:
         run: |
           for part in tx-a1 tx-a2 tx-b1 tx-b2; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
           make check-tx-gas
+      - name: Compare the scout with the full search
+        run: make check-scout
 
   stateless:
     name: "Check: stateless suites, examples & benchmark frontends"

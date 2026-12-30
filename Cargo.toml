@@ -54,3 +54,7 @@ path = "src/stress.rs"
 [[test]]
 name = "smith"
 path = "src/smith.rs"
+
+[[test]]
+name = "corpus"
+path = "src/corpus.rs"
