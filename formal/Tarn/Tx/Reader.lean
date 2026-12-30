@@ -1,4 +1,5 @@
-/- Tx is an opt-in frontend for Tarn.Read. Surface.Pure imports no Tx module. -/
+/- Ordered entries share the scalar reader with the Pure frontend. -/
+import Tarn.Tx.PureLift
 import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
@@ -887,7 +888,9 @@ private def guarding (e : Expr) : MetaM (Option (Expr × Expr)) := do
       pure (← mkEq (mkApp (mkConst ``Bool.not) b) (mkConst ``Bool.true),mkApp (mkConst ``flag_turned) b)
     else if p.isAppOfArity ``Not 1 then pure (p.appArg!,← mkAppM ``Iff.symm #[← mkAppOptM ``Decidable.not_not #[p.appArg!,none]])
     else pure (mkNot p,mkApp (mkConst ``Iff.refl) (mkNot p))
-  let i ← synthInstance (mkApp (mkConst ``Decidable) q)
+  let i ← if let some b := isFlag? q then
+      pure (mkApp2 (mkConst ``instDecidableEqBool) b (mkConst ``Bool.true))
+    else synthInstance (mkApp (mkConst ``Decidable) q)
   let same ← mkExpectedTypeHint (← mkEqRefl no) (← mkEq (e.getArg! 3) no)
   return some (← mkAppOptM ``_root_.ite #[entry,q,i,e.appArg!,no],
     mkAppN (mkConst ``turned) #[p,q,e.getArg! 2,i,is,e.getArg! 3,e.appArg!,same])
@@ -991,13 +994,21 @@ private def enclosed (e : Expr) : MetaM Bool := do
 private def breaks (turn : Expr) : Bool := (turn.findExt? fun e =>
   if e.isConstOf ``ForInStep.done then .found else if e.isAppOfArity ``ForIn.forIn 8 then .done else .visit).isSome
 
-/-- A counted loop that has a `break` and writes a list or is in another loop,
+/-- Only top-level components are carried. A list of numbers or the
+    width parameter of a signed word is not a natural-number lane. -/
+private partial def component (p : Expr → Bool) (ty : Expr) : Bool :=
+  if ty.isAppOfArity ``Prod 2 then component p (ty.getArg! 0) || component p ty.appArg!
+  else p ty
+
+/-- A counted loop with a `break` and a list, natural numbers or an outer loop,
     in its own form: what follows it is there once, outside of its turns. The
     rest are `Link.range`'s. -/
 private def leaves (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``ForIn.forIn 8 && (← Joining.isEntry (← inferType e)) do return none
   let #[_,_,_,_,state,range,init,f] := (e.getArg! 4).getAppArgs | return none
-  unless breaks f && ((← hasList state) || (← enclosed e)) do return none
+  -- A value set only on exit belongs to the continuation, not the back edge.
+  if component (·.isAppOf ``Option) state then return none
+  unless breaks f && (component (·.isConstOf ``Nat) state || (← hasList state) || (← enclosed e)) do return none
   unless range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 do return none
   let h := mkAppN (mkConst ``Link.range_filled) #[state,range.getArg! 1,range.appArg!,init,f,e.appArg!]
   let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
@@ -1050,6 +1061,8 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOfArity ``Link.copied 2 then
     let small ← mkAppM ``LT.lt #[scalarArg a.appArg!,mkNatLit (2^64)]
     return some (.guard small (.lam `u (mkConst ``Unit) (k.beta #[mkApp2 (mkConst ``DAG.copied) (a.getArg! 0) a.appArg!]) .default))
+  if a.isAppOfArity ``Core.hashData 4 then
+    return ← bytesHead 0 #[] (mkApp2 (mkConst ``DAG.copied) (a.getArg! 2) a.appArg!) k
   if let some bs := hashed? a then
     -- A hash of parts of words. No buffer opens for it.
     let some (_,_,_,cuts) ← fixedBytes? bs | return ← bytesHead 0 #[] bs k
@@ -2636,6 +2649,8 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       let h ← rest s (k.beta #[bs]) (at? (runs.map (·.2)) next)
       return ((← inferType h).appArg!,← mkLambdaFVars #[small] h)
     return mkAppN (mkConst ``Link.copies) #[cd,s,off,len,k,to,h]
+  if a.isAppOfArity ``Core.hashData 4 then
+    return ← continueWith (mkAppN (mkConst ``Link.hashedData) #[cd,s,a.getArg! 2,a.appArg!,k])
   if let some bs := hashed? a then
     let (to,is) ← bytesProof views cd bs
     if let some (sel,xs,ps,cuts) ← fixedBytes? bs then
@@ -2795,6 +2810,18 @@ private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wan
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
 private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
 
+private theorem shr_small (s x : Nat) (h : x < W) : wshr s x < W := by
+  unfold wshr
+  split
+  · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) h
+  · decide
+
+private theorem byte_small (s x : Nat) : wbyte s x < W := by
+  unfold wbyte
+  split
+  · exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
+  · decide
+
 /-- That the word `v` fits, from what it is made of. -/
 private partial def fits? (v : Expr) : Option Expr := do
   let v := v.consumeMData
@@ -2803,6 +2830,8 @@ private partial def fits? (v : Expr) : Option Expr := do
     (``smodW,``Kernel.smodW_lt),(``weq,``Link.eq_lt),(``wlt,``Link.lt_lt),(``sltW,``Link.slt_lt)]
   match f,v.getAppArgs with
   | ``Word256.val,#[d,x] => return mkApp2 (mkConst ``Word256.bound) d x
+  | ``wshr,#[s,x] => return mkApp3 (mkConst ``shr_small) s x (← fits? x)
+  | ``wbyte,#[s,x] => return mkApp2 (mkConst ``byte_small) s x
   | ``wiszero,#[x] => return mkApp (mkConst ``Link.zero_lt) x
   | ``wxor,#[x,y] => return mkApp4 (mkConst ``Link.xor_lt) x y (← fits? x) (← fits? y)
   | ``sarW,#[s,x] =>
@@ -2818,7 +2847,7 @@ private def bounded? (v : Expr) : MetaM (Option Expr) := do
     let h := mkApp (mkConst ``masked) (v.getArg! 0)
     return if ← isDefEq (← inferType h) (← mkLt v below) then some h else none
   if v.hasFVar || v.hasMVar then return none
-  let some n ← evalNat v | return none
+  let some n ← evalNat (← whnfR v) | return none
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
@@ -2954,6 +2983,7 @@ where
 private def handlerOf (handlers : Array Name) (e : Expr) : Option Name := do
   let a := if e.isAppOfArity ``Bind.bind 6 then (e.getArg! 4).consumeMData else e
   let a := if a.isAppOfArity ``View.toTx 2 || a.isAppOfArity ``Query.toTx 2 then a.appArg!.consumeMData else a
+  let a := if a.isAppOfArity ``liftM 5 then a.appArg!.consumeMData else a
   a.getAppFn.constName?.filter handlers.contains
 
 /-- The number of a word that is a literal. -/
@@ -3338,6 +3368,79 @@ where
   -- One whose lists stand last already is as it is.
   full (type : Expr) : MetaM Expr := return (← behind type).getD (same type)
 
+private theorem choice_small (p : Prop) [Decidable p] (x y : Nat)
+    (a : x < W) (b : y < W) : (if p then x else y) < W := by split <;> assumption
+
+private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
+  if x.isAppOfArity ``_root_.ite 5 then
+    let some a ← carryBound (x.getArg! 3) | return none
+    let some b ← carryBound x.appArg! | return none
+    return some (mkAppN (mkConst ``choice_small) #[x.getArg! 1,x.getArg! 2,x.getArg! 3,x.appArg!,a,b])
+  bounded? x
+
+/-- Give the loop word slots for its Nat components. An Option may be
+    elided only when it decodes to the same value on every back edge.
+    The equality checked here and the kernel proof both enforce this. -/
+private partial def narrowLoop (e : Expr) : MetaM (Option Simp.Result) := do
+  let filled := e.isAppOfArity ``Link.filled 5
+  unless filled || e.isAppOfArity ``Link.loop 5 do return none
+  unless component (fun t => t.isConstOf ``Nat || t.isAppOf ``Option) (e.getArg! 0) do return none
+  let #[ty,n,init,turn,rest] := e.getAppArgs | return none
+  -- An inner initializer may still refer to an outer Nat. Revisit it
+  -- after the outer state is unpacked and its bounds are available.
+  let some init' ← observing? (pack ty init) | return none
+  let ty' ← inferType init'
+  let unpack ← withLocalDeclD `x ty' fun x => do mkLambdaFVars #[x] (← get ty init x)
+  let nextTy (a : Expr) := do mkArrow a (← mkArrow (mkConst ``Own) (mkConst ``Run))
+  let ways (ty : Expr) (k : Array Expr → MetaM (Expr × Expr)) := do
+    let t ← nextTy ty
+    withLocalDeclD `next t fun a => if filled then withLocalDeclD `out t fun b => k #[a,b] else k #[a]
+  let (turn',same) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `a ty' fun a => do
+    ways ty fun next => ways ty' fun go => do
+      let src := onState turn (#[i,unpack.beta #[a]] ++ next)
+      let ctx ← Simp.mkContext {}
+      let base := Simp.mkDefaultMethodsCore #[]
+      let post (x : Expr) : Simp.SimpM Simp.Step := do
+        if let some r ← narrowLoop x then return .visit r
+        base.post x
+      let (inner,_) ← Simp.main src ctx (methods := {base with post})
+      let dst ← Meta.transform inner.expr (pre := fun t => do
+        if t.isAppOfArity ``Link.leave 3 then
+          if let some j := next.idxOf? t.appFn!.appArg! then
+            let x ← pack ty t.appArg!
+            unless ← isDefEq (unpack.beta #[x]) t.appArg! do
+              throwError "a loop changes an optional value between turns"
+            return .done (mkApp3 (mkConst ``Link.leave) ty' go[j]! x)
+        return .continue)
+      if next.any (dst.containsFVar ·.fvarId!) then throwError "a loop continuation is not fully applied"
+      return (← mkLambdaFVars (#[i,a] ++ go) dst,← mkLambdaFVars (#[i,a] ++ next) (← inner.getProof))
+  let h ← mkAppM (if filled then ``Link.filledWords else ``Link.asWords) #[unpack,n,init',turn,rest,turn',same]
+  let some (_,_,rhs) := (← inferType h).eq? | throwError "expected an equation"
+  return some {expr := rhs,proof? := some h}
+where
+  pack (ty x : Expr) : MetaM Expr := do
+    let ty ← whnfR ty
+    if ty.isAppOfArity ``Prod 2 then
+      return ← mkAppM ``Prod.mk #[← pack (ty.getArg! 0) (partOf x 0),← pack ty.appArg! (partOf x 1)]
+    if ty.isAppOf ``Option then return mkConst ``PUnit.unit [.succ .zero]
+    if !ty.isConstOf ``Nat then return x
+    let x ← whnfHead x
+    let some small ← carryBound x | throwError "cannot show that the loop value fits in one word: {x}"
+    return mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) x small
+  get (ty init x : Expr) : MetaM Expr := do
+    let ty ← whnfR ty
+    if ty.isAppOfArity ``Prod 2 then
+      return ← mkAppM ``Prod.mk #[← get (ty.getArg! 0) (partOf init 0) (← mkAppM ``Prod.fst #[x]),
+        ← get ty.appArg! (partOf init 1) (← mkAppM ``Prod.snd #[x])]
+    if ty.isAppOf ``Option then return init
+    if !ty.isConstOf ``Nat then return x
+    return mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) x
+  whnfHead (x : Expr) : MetaM Expr := do
+    let x := x.consumeMData.headBeta
+    if x.isProj || x.isAppOf ``Prod.fst || x.isAppOf ``Prod.snd then
+      if let some v ← reduceProj? x then return v
+    return x
+
 private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5 do return none
   let some l ← lane? (e.getArg! 0) | return none
@@ -3601,6 +3704,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
     for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+        ``View.slice_hash,``View.run_may,``View.lift_may,``View.run_add,``View.run_sub,
+        ``View.run_mul,``View.run_div,``View.run_mod,``View.run_bind_pure,``View.run_bind,
+        ``View.run_action,``View.run_pure,``View.run_throw,``View.run_if,``View.run_then,
+        ``View.run_else,``View.load_u256,``View.run_lift,``View.lift_if,``View.lift_throw,
+        ``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
+        ``View.wordParts,``View.addressParts,``View.power,``View.flag_decide,``View.lift_range,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -3648,6 +3757,25 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some (e,h,done) ← settled e then
         let r : Simp.Result := {expr := e,proof? := some h}
         return if done then .done r else .visit r
+      if e.isAppOfArity ``Surface.StdDo.run 2 then
+        let x := e.appArg!.consumeMData
+        if x.isAppOfArity ``Bind.bind 6 && (x.getArg! 0).isConstOf ``Surface.StdDo.Action then
+          let h := mkApp4 (mkConst ``View.run_bind) (x.getArg! 2) (x.getArg! 3) (x.getArg! 4) x.appArg!
+          return .visit {expr := (← inferType h).appArg!, proof? := some h}
+        if x.isAppOfArity ``_root_.ite 5 then
+          let h := mkAppN (mkConst ``View.run_if) (x.getAppArgs.set! 0 (e.getArg! 0))
+          return .visit {expr := (← inferType h).appArg!, proof? := some h}
+      if e.isAppOfArity ``boolWord 1 then
+        let b := e.appArg!
+        if b.isAppOfArity ``Decidable.decide 2 then
+          let p := b.getArg! 0
+          if p.isAppOfArity ``Eq 3 then
+            if (p.getArg! 0).isConstOf ``Nat then
+              let h := mkApp3 (mkConst ``Link.bool_eq) (p.getArg! 1) p.appArg! b.appArg!
+              return .visit {expr := (← inferType h).appArg!, proof? := some h}
+            if (p.getArg! 0).isConstOf ``Bool && p.appArg!.isConstOf ``Bool.true then
+              let h := mkApp2 (mkConst ``View.flag_decide) (p.getArg! 1) b.appArg!
+              return .visit {expr := (← inferType h).appArg!, proof? := some h}
       if let some r ← folded e then return .visit r
       if let some r ← compared e then return .visit r
       if let some r ← arithmetic e then return .visit r
@@ -3658,6 +3786,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e then return .visit r
+      if let some r ← narrowLoop e then return .visit r
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
@@ -3874,7 +4003,11 @@ private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
   return (mkConst name,mkConst valid,{loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
 
 private def joins (source : Name) : MetaM Bool :=
-  return ((← getConstInfo source).value!.find? (·.isConstOf ``Link.joined)).isSome
+  -- Follow nested loops a step at a time. Otherwise the kernel has to
+  -- reduce all turns of the inner loop in a single equation.
+  return ((← getConstInfo source).value!.find? fun e =>
+    e.isConstOf ``Link.joined || ((e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5) &&
+      ((e.getArg! 3).find? fun t => t.isConstOf ``Link.loop || t.isConstOf ``Link.filled).isSome)).isSome
 
 private def linkCreate (name source : Name) : MetaM Unit := do
   let list := toTypeExpr (List Nat)

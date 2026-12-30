@@ -48,6 +48,7 @@ import Test.Tx.Nested
 import Test.Tx.Order
 import Test.Tx.Parts
 import Test.Tx.Places
+import Test.Tx.PureLift
 import Test.Tx.RawCopy
 import Test.Tx.Questions
 import Test.Tx.Raw

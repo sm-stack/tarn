@@ -266,6 +266,9 @@ structure Reading where
       in the terms the reader handles; here is the `E` it stands for,
       whether that is a field element, and the level it was made at. -/
   atoms : Std.HashMap MVarId (Expr × Bool × Nat) := {}
+  /-- Scalar expressions already lowered in this ordered block. A repeated
+      use can share a word binding, even across inlined helper calls. -/
+  scalars : Std.HashMap Expr (Expr × Bool) := {}
   /-- What is read only when it is used: a function, or the rest of a body
       that may revert. Each is a metavariable too; here is the term and
       what the variables around it are. -/

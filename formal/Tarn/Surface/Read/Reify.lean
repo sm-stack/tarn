@@ -955,7 +955,13 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
-  atHead v (natHead v)
+  unless v.hasExprMVar && (← get).action?.isSome && v.getAppFn.constName?.any isOperation do
+    return ← atHead v (natHead v)
+  if let some r := (← get).scalars[v]? then return r
+  let (x,field) ← atHead v (natHead v)
+  let x ← if isAtom x then pure x else wbind (mkApp (mkConst ``WOp.of) x)
+  modify fun s => {s with scalars := s.scalars.insert v (x,field)}
+  return (x,field)
 
 partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
   if v.isConstOf ``Bool.true || v.isConstOf ``Bool.false then
