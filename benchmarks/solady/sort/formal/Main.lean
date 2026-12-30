@@ -132,7 +132,6 @@ def sort (a : CallArray U256) : Tx (List Nat) := tarn_do
 @[external "hasDuplicate(uint256[])(bool)"]
 def hasDuplicate (a : CallArray U256) : Tx Bool := tarn_do
   let size := wadd (wmul 2 a.len) 1
-  Core.req (decide (size < 2^64)) []
   let mut t : Array U256 := #[]
   for _ in [0:size] do
     t := t.push 0
@@ -187,7 +186,6 @@ def uniquifySorted (a : CallArray U256) : Tx (List Nat) := tarn_do
 /-- The elements of `a` that are not in `b`. -/
 @[external "difference(uint256[],uint256[])(uint256[])"]
 def difference (a b : CallArray U256) : Tx (List Nat) := tarn_do
-  Core.req (decide (wadd a.len b.len < 2^64)) []
   let mut out : List Nat := []
   let mut n : U256 := 0
   let mut i : U256 := 0
@@ -215,7 +213,6 @@ def difference (a b : CallArray U256) : Tx (List Nat) := tarn_do
 /-- The elements that are in both. -/
 @[external "intersection(uint256[],uint256[])(uint256[])"]
 def intersection (a b : CallArray U256) : Tx (List Nat) := tarn_do
-  Core.req (decide (wadd a.len b.len < 2^64)) []
   let mut out : List Nat := []
   let mut n : U256 := 0
   let mut i : U256 := 0
@@ -238,7 +235,6 @@ def intersection (a b : CallArray U256) : Tx (List Nat) := tarn_do
 /-- The elements that are in one or in both. -/
 @[external "union(uint256[],uint256[])(uint256[])"]
 def union (a b : CallArray U256) : Tx (List Nat) := tarn_do
-  Core.req (decide (wadd a.len b.len < 2^64)) []
   let mut out : List Nat := []
   let mut n : U256 := 0
   let mut i : U256 := 0

@@ -27,12 +27,6 @@ private theorem array_eq {n : U256} {xs : List Nat} (h : n.val = xs.length) (cd 
   rw [h]
   simp only [arrayBytes, wordsBytes, List.append_nil, List.append_assoc]
 
-private theorem req_ok {α : Type} {p : Prop} [Decidable p] {k : Tx α} {cd : TxCall} {s : Own} (h : p) :
-    (Core.req (decide p) [] >>= fun _ => k : Tx α) cd s = k cd s := by
-  unfold Core.req
-  rw [decide_eq_true h]
-  rfl
-
 theorem copy_exact (a : CallArray U256) (xs : List Nat) (cd : TxCall) (s : Own) (lies : Lies cd a xs) (small : xs.length < 2^59)
     (room : a.off + 32 * xs.length < 2^256) : copy a cd s = output (arrayBytes xs) s := by
   have words (n : Nat) : ∀ k, k + n = xs.length → readWords cd.data (a.off + 32 * k) n = xs.drop k := by
@@ -158,7 +152,6 @@ theorem difference_exact (a b : CallArray U256) (xs ys : List Nat) (cd : TxCall)
   have lb := hy.1
   have sum : wadd a.len b.len = xs.length + ys.length := by rw [la, lb, add_eq (by omega)]
   unfold difference
-  refine (req_ok (by omega)).trans ?_
   rw [sum]
   obtain ⟨r,run,q⟩ := loop (n := xs.length + ys.length) (init := (([] : List Nat),(0 : U256),(0 : U256),(0 : U256))) (cd := cd) (s := s)
     (f := fun _ (r : List Nat × U256 × U256 × U256) =>
@@ -259,7 +252,6 @@ theorem intersection_exact (a b : CallArray U256) (xs ys : List Nat) (cd : TxCal
   have lb := hy.1
   have sum : wadd a.len b.len = xs.length + ys.length := by rw [la, lb, add_eq (by omega)]
   unfold intersection
-  refine (req_ok (by omega)).trans ?_
   rw [sum]
   obtain ⟨r,run,q⟩ := loop (n := xs.length + ys.length) (init := (([] : List Nat),(0 : U256),(0 : U256),(0 : U256))) (cd := cd) (s := s)
     (f := fun _ (r : List Nat × U256 × U256 × U256) =>
@@ -346,7 +338,6 @@ theorem union_exact (a b : CallArray U256) (xs ys : List Nat) (cd : TxCall) (s :
   have lb := hy.1
   have sum : wadd a.len b.len = xs.length + ys.length := by rw [la, lb, add_eq (by omega)]
   unfold union
-  refine (req_ok (by omega)).trans ?_
   rw [sum]
   obtain ⟨r,run,q⟩ := loop (n := xs.length + ys.length) (init := (([] : List Nat),(0 : U256),(0 : U256),(0 : U256))) (cd := cd) (s := s)
     (f := fun _ (r : List Nat × U256 × U256 × U256) =>
