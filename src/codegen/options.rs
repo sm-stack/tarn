@@ -51,6 +51,8 @@ pub struct Options {
     /// Bytes between the end of the code and the words that `CodeArg`
     /// reads: the runtime a constructor installs.
     pub image: usize,
+    /// Literal past the runtime, absent in creation code and marked facets.
+    pub zero_offset: Option<u32>,
     /// Checked head plus a dynamically sized calldata slice.
     pub dynamic_return: bool,
     /// Stream two slices with a checked ABI length word between them.
@@ -238,6 +240,7 @@ impl Default for Options {
             hot: false,
             counted_return: false,
             image: 0,
+            zero_offset: None,
             dynamic_return: false,
             pair_return: false,
             raw_return: None,

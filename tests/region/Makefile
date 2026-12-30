@@ -39,6 +39,7 @@ pay:
 many:
 	cd many && ../$(TARN) build --runs $(RUNS)
 	test -f many/out/Shared.region.graph
+	grep -q '^effect ZeroWords ' many/out/Shared.graph
 	grep -q '^def asks' many/src/Witness.lean
 
 bytes:

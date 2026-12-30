@@ -69,7 +69,7 @@ def conditions : Flow → List Nat
   | .require i _ p => i :: conditions p
   | .choose _ p q | .loop _ p q => conditions p ++ conditions q
   | .branch _ p q r => conditions p ++ conditions q ++ conditions r
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p
   | .built _ _ _ _ _ p => conditions p
   | _ => []
@@ -95,7 +95,7 @@ def without (x : Nat) : Plan → Flow → Flow × Plan
     | .log d ts r => on (.log d ts) r
     | .method r => on .method r
     | .arg i j r => on (.arg i j) r
-    | .recover xs j r => on (.recover xs j) r
+    | .closed pc xs j r => on (.closed pc xs j) r
     | .ask k v j r => on (.ask k v j) r
     | .look k j r => on (.look k j) r
     | .code k off js r => on (.code k off js) r

@@ -52,7 +52,7 @@ const SEED: usize = 5;
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Item {
-    /// An instruction, or a sequence that stays whole (`RECOVER`).
+    /// An instruction, or a sequence that stays whole (a closed call).
     Code(Vec<u8>),
     /// The push of a label. `narrow` finds how many bytes it takes.
     Push(usize),
@@ -90,15 +90,15 @@ impl Item {
         }
     }
 
-    /// `RECOVER`, which leaves one word and has a jump of its own. With room
+    /// a closed call, which leaves one word and has a jump of its own. With room
     /// after its REVERT it is longer.
     pub(super) fn whole(&self) -> bool {
-        self.size() >= RECOVER.len() && self.op() == RECOVER[0]
+        self.size() >= 27 && matches!(self.op(), 0x5f | 0x81)
     }
 
     /// How many words it takes from the stack and leaves there.
     pub(super) fn words(&self) -> Option<(usize, usize)> {
-        if self.whole() { Some((0, 1)) } else { depth::words(self.op()) }
+        if self.whole() { Some((if self.op() == 0x81 { 2 } else { 0 }, 1)) } else { depth::words(self.op()) }
     }
 
     /// The call ends here or goes elsewhere.
@@ -309,7 +309,7 @@ impl Structured {
     fn program(&self, region: Option<Entered>) -> Result<Program, Unshared> {
         let mut program = Program::read(self)?;
         if let Some((region, callee)) = region {
-            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| !matches!(r.kind, RelocKind::Recover(_))) {
+            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| !matches!(r.kind, RelocKind::Closed { .. })) {
                 return Err(Unshared::Region("a region has a call or data of its own"));
             }
             program.enter(Program::read(region)?, callee.args)?;
@@ -463,7 +463,7 @@ fn short(target: usize) -> Result<[u8; 2], &'static str> {
 
 impl Program {
     pub(super) fn read(built: &Structured) -> Result<Self, String> {
-        let whole = built.relocs.iter().filter(|r| matches!(r.kind, RelocKind::Recover(_))).map(|r| (r.at, r.len)).collect();
+        let whole = built.relocs.iter().filter(|r| matches!(r.kind, RelocKind::Closed { .. })).map(|r| (r.at, r.len)).collect();
         let data = built.refs.iter().map(|&(at, offset)| (at, Site::Ref(offset)))
             .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k)))))
             .chain(built.calls.iter().map(|&(at, _)| (at, Site::Region))).collect();
@@ -648,7 +648,11 @@ impl Program {
                 Item::Code(bytes) => {
                     out.code.extend(bytes);
                     if step.item.whole() {
-                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind: RelocKind::Recover(bytes.len() - RECOVER.len()), frame: 0 });
+                        let slice = bytes[0] == 0x81;
+                        let wide = slice || bytes[1] == 0x61;
+                        let room = bytes.len() - if slice { 30 } else if wide { 32 } else { 27 };
+                        let kind = RelocKind::Closed { wide, room };
+                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind, frame: 0 });
                     }
                 }
                 &Item::Push(label) => {

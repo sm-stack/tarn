@@ -84,7 +84,7 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
-  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/memtable tests/counts tests/tables tests/raw tests/places tests/zones tests/replies tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector tests/pool tests/foundry
+  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/memtable tests/zero-fill tests/counts tests/tables tests/raw tests/places tests/zones tests/replies tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector tests/pool tests/foundry
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
@@ -116,7 +116,7 @@ FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory ma
 SHARD_TX_A1     := $(FOUNDRY_READS) tests/foundry
 SHARD_TX_A2     := tests/lists tests/outline tests/pool tests/dynamic tests/pair tests/tables tests/router \
   tests/tx tests/facets tests/refund tests/evm tests/arms tests/sides
-SHARD_TX_B1     := tests/memtable tests/region tests/join tests/nested tests/wide tests/payouts tests/batch \
+SHARD_TX_B1     := tests/memtable tests/zero-fill tests/region tests/join tests/nested tests/wide tests/payouts tests/batch \
   tests/phaseb tests/std tests/raw tests/weights tests/create tests/unread
 SHARD_TX_B2     := tests/stacked tests/pieces tests/hybrid tests/encode tests/flags tests/witness tests/names \
   tests/checked tests/counts tests/vector tests/permit tests/erc721 tests/packed

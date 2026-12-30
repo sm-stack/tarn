@@ -152,7 +152,7 @@ def Twin.along (m : Match) (st : Twin) : Flow → Flow → Option (Twin × Flow 
   | .require i d p,.require i' d' p' => cond (decide (d = d') && st.like i i') (some (st,p,p')) none
   | .method p,.method p' => some (st,p,p')
   | .arg i j p,.arg i' j' p' => cond (Nat.beq i i') ((st.both m j j').map (·,p,p')) none
-  | .recover xs j p,.recover xs' j' p' => cond (decide (xs' = xs.map st.at_) && st.has xs)
+  | .closed pc xs j p,.closed pc' xs' j' p' => cond (decide (pc' = pc ∧ xs' = xs.map st.at_) && st.has xs)
       ((st.both m j j').map (·,p,p')) none
   | .ask q x j p,.ask q' x' j' p' => cond (decide (q' = q.map st.at_ ∧ x' = x.map st.at_) && st.has q.args && st.has x.args)
       ((st.both m j j').map (·,p,p')) none
@@ -497,7 +497,7 @@ private theorem along_ok {more} {st st' : Twin} {a b a' b' : Flow} {ex : Extra} 
   · obtain ⟨ok,h⟩ := go h
     obtain ⟨o,rfl,rfl⟩ := bind h
     simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
-    obtain ⟨rfl,has⟩ := ok
+    obtain ⟨⟨rfl,rfl⟩,has⟩ := ok
     simp only [Flow.eval]
     rw [map_same (f.has has)]
     exact recovered_same fun d a lt => next d _ _ _ (he.bind _ lt) (both_fits ha hb na nb f o _)

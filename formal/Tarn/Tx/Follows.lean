@@ -13,7 +13,7 @@ namespace Tarn.Tx.DAG
 
 /-- What follows a step that has one way on. -/
 def Flow.rest? : Flow → Option Flow
-  | .branch _ _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .branch _ _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .loop _ _ p | .alias _ _ p
   | .built _ _ _ _ _ p => some p
   | _ => none
@@ -32,7 +32,7 @@ def Flow.splice : Flow → Flow → Flow
   | .log d ts p,rest => .log d ts (p.splice rest)
   | .require i d p,rest => .require i d (p.splice rest)
   | .arg i j p,rest => .arg i j (p.splice rest)
-  | .recover xs j p,rest => .recover xs j (p.splice rest)
+  | .closed pc xs j p,rest => .closed pc xs j (p.splice rest)
   | .ask q x j p,rest => .ask q x j (p.splice rest)
   | .look q j p,rest => .look q j (p.splice rest)
   | .code a off js p,rest => .code a off js (p.splice rest)
@@ -47,7 +47,7 @@ def Flow.splice : Flow → Flow → Flow
     `deaf`. A turn of a loop ends inside it. -/
 def Flow.hands (deaf : Bool) : Flow → Bool
   | .next _ _ => false
-  | .recover _ _ p | .ask _ _ _ p | .create _ _ _ _ p => deaf && p.hands deaf
+  | .closed _ _ _ p | .ask _ _ _ p | .create _ _ _ _ p => deaf && p.hands deaf
   | .choose _ a b => a.hands deaf && b.hands deaf
   | .built _ _ _ _ o p => (o.still || deaf) && p.hands deaf
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p | .code _ _ _ p
@@ -65,7 +65,7 @@ theorem splice_eval (v cd) (rest : Flow) (k : Tail) : ∀ (p : Flow) (ex : Extra
   | .require _ _ p,ex,h | .arg _ _ p,ex,h | .look _ _ p,ex,h | .code _ _ _ p,ex,h | .reply _ _ p,ex,h
   | .alias _ _ p,ex,h => by
     simp only [Flow.splice,Flow.eval,splice_eval v cd rest k p ex h]
-  | .recover _ _ p,ex,h | .ask _ _ _ p,ex,h | .create _ _ _ _ p,ex,h => by
+  | .closed _ _ _ p,ex,h | .ask _ _ _ p,ex,h | .create _ _ _ _ p,ex,h => by
     simp only [Flow.hands,Bool.and_eq_true] at h
     have on (d) := (splice_eval v cd rest k p {ex with ret := d} h.2).trans
       (congrArg (p.eval v cd {ex with ret := d}) (deaf_eval v cd ex d rest k h.1))
@@ -96,7 +96,7 @@ def Flow.methods : Flow → List Flow
   | .method p => p :: p.methods
   | .choose _ a b => a.methods ++ b.methods
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
   | .create _ _ _ _ p
   | .built _ _ _ _ _ p
   | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.methods
@@ -136,7 +136,7 @@ theorem opened_eval (v cd) (ex : Extra) (k : Tail) : ∀ p : Flow, p.opens = tru
       rw [← rest,← splice_eval v cd (q.splice .pass) k p ex h',← e]
       exact (splice_eval v cd .pass k to ex h).symm
     simp only [Flow.opened,Flow.eval,side ha ha' ea,side hb hb' eb]
-  | .read _ _ _,_ | .write _ _ _ _,_ | .log _ _ _,_ | .require _ _ _,_ | .method _,_ | .arg _ _ _,_ | .recover _ _ _,_
+  | .read _ _ _,_ | .write _ _ _ _,_ | .log _ _ _,_ | .require _ _ _,_ | .method _,_ | .arg _ _ _,_ | .closed _ _ _ _,_
   | .ask _ _ _ _,_ | .look _ _ _,_ | .code _ _ _ _,_ | .create _ _ _ _ _,_ | .reply _ _ _,_ | .alias _ _ _,_ | .loop _ _ _,_
   | .built _ _ _ _ _ _,_ | .next _ _,_ | .pass,_ | .revert _,_ | .buffer _ _,_ | .finish _,_ | .deploy _,_ | .destroys _,_ | .relay _,_ => rfl
 
@@ -207,22 +207,22 @@ theorem Program.same_entry {bs : List Block} {a : Entry} (h : follows bs a = tru
   rw [flow_eval _ _ bs h.1.2,h.1.1,splice_eval _ _ .pass _ _ _ h.2]
   rfl
 
-/-- The code, with an image of `n` bytes and any words after it, does what the
+/-- The code, with an image of `n` bytes and the specified suffix, does what the
     entry says. No definition: the elaborator would unfold it and run the entry. -/
-structure Does (code : List Nat) (n : Nat) (a : Entry) : Prop where
-  runs (image args : List Nat) : image.length = n → ∀ cd pre,
+structure Does (code : List Nat) (n : Nat) (bound : Option Nat) (a : Entry) : Prop where
+  runs (image args : List Nat) : image.length = n → FitsData bound args.length → ∀ cd pre,
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre)
 
 /-- The code of a program that is known to run as the entry. -/
 theorem Program.does_of {p : Program} {a : Entry} {w l code info} (runs : p.runWith = a.runWith) (v : Valid p.nodes w)
     (start : p.starts info = true) (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true) :
-    Does code l.image a :=
-  ⟨fun image args size cd pre => runs ▸ p.runs_of v start ok image args size cd pre⟩
+    Does code l.image l.data a :=
+  ⟨fun image args size dataSize cd pre => runs ▸ p.runs_of v start ok image args size dataSize cd pre⟩
 
 /-- The check is of `b`, a simpler entry that runs as `a` does. -/
 theorem Program.does {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (is : follows bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true) (count : bs.length = n)
-    (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
+    (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image l.data a := by
   subst count
   exact Program.does_of (funext fun image => funext fun args => (Program.same_entry is image args).trans (same image args))
     v start ok
@@ -245,7 +245,7 @@ def Flow.door : Flow → Option (Flow × Nat × Flow × Flow × Option Flow)
   | .log d ts p => p.door.map fun (x,e) => (.log d ts x,e)
   | .require i d p => p.door.map fun (x,e) => (.require i d x,e)
   | .arg i j p => p.door.map fun (x,d) => (.arg i j x,d)
-  | .recover xs j p => p.door.map fun (x,d) => (.recover xs j x,d)
+  | .closed pc xs j p => p.door.map fun (x,d) => (.closed pc xs j x,d)
   | .ask q y j p => p.door.map fun (x,d) => (.ask q y j x,d)
   | .look q j p => p.door.map fun (x,d) => (.look q j x,d)
   | .code a off js p => p.door.map fun (x,d) => (.code a off js x,d)

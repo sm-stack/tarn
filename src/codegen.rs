@@ -38,7 +38,7 @@ use beam::{run_with, Chunk, State};
 pub use builder::keeps_constants;
 use builder::Builder;
 use ops::{
-    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, RECOVER,
+    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, closed_call,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 #[cfg(test)]

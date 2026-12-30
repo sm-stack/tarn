@@ -121,7 +121,7 @@ def spares (c : Ctx) (m : Nat) (k : Bool × Nat × Nat) : Flow → Bool
   | .branch _ a b p => spares c m k a && spares c m k b && spares c m k p
   | .loop h a p => h.ids.all (Nat.ble m) && spares c m k a && spares c m k p
   | .next js _ => js.all (Nat.ble m)
-  | .recover .. | .ask .. | .look .. | .code .. | .create .. | .reply .. | .built .. => false
+  | .closed .. | .ask .. | .look .. | .code .. | .create .. | .reply .. | .built .. => false
   | _ => true
 
 /-- What holds in every turn of a loop and after the last. -/
@@ -133,7 +133,7 @@ def Known.turns (c : Ctx) (h : Head) (body : Flow) (ks : Known) : Known :=
 def after (c : Ctx) (n : Nat) : Known → Flow → Option Known
   | ks,.read q j p => after c n (ks.read c q j) p
   | ks,.write t x y p => after c n (ks.set c t x y) p
-  | ks,.alias _ j p | ks,.arg _ j p | ks,.recover _ j p | ks,.look _ j p | ks,.reply _ j p => after c n (ks.keep j) p
+  | ks,.alias _ j p | ks,.arg _ j p | ks,.closed _ _ j p | ks,.look _ j p | ks,.reply _ j p => after c n (ks.keep j) p
   | ks,.code _ _ js p => after c n (ks.keeps js) p
   | ks,.ask q _ j p => after c n (ks.ask q j) p
   | ks,.log _ _ p | ks,.require _ _ p | ks,.method p => after c n ks p
@@ -159,7 +159,7 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.branch i a b p => .branch i (forward c n ks a) (forward c n ks b)
       (forward c n ((Known.meet c n (after c n ks a) (after c n ks b)).getD []) p)
   | ks,.loop h a p => .loop h (forward c n (ks.turns c h a) a) (forward c n (ks.turns c h a) p)
-  | ks,.recover xs j p => .recover xs j (forward c n (ks.keep j) p)
+  | ks,.closed pc xs j p => .closed pc xs j (forward c n (ks.keep j) p)
   | ks,.ask q x j p => .ask q x j (forward c n (ks.ask q j) p)
   | ks,.look q j p => .look q j (forward c n (ks.keep j) p)
   | ks,.code a off js p => .code a off js (forward c n (ks.keeps js) p)
@@ -197,7 +197,7 @@ def prune (c : Ctx) (n : Nat) : Bool → Flow → Flow
   | l,.choose i a b => .choose i (prune c n l a) (prune c n l b)
   | l,.branch i a b p => .branch i (prune c n l a) (prune c n l b) (prune c n l p)
   | l,.loop h a p => .loop h (prune c n l a) (prune c n l p)
-  | l,.recover xs j p => .recover xs j (prune c n l p)
+  | l,.closed pc xs j p => .closed pc xs j (prune c n l p)
   | l,.ask q x j p => .ask q x j (prune c n l p)
   | l,.look q j p => .look q j (prune c n l p)
   | l,.code a off js p => .code a off js (prune c n l p)
@@ -557,7 +557,7 @@ private theorem spares_eval (hc : CtxOk g c) (hn : named 0 g = true) {m : Nat} {
     simp only [Flow.eval]
     exact same _ _ (be.assign hn (ok r hr)) hs
   | pass => intro ex k k' _ same e s be hs; exact same e s be hs
-  | recover | ask | look | code | create | reply | built => intro ex k k' ok; cases ok r hr
+  | closed | ask | look | code | create | reply | built => intro ex k k' ok; cases ok r hr
   | _ => intros; rfl
 
 /-- A loop may run another body and another rest that do the same wherever
@@ -652,10 +652,10 @@ private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p
   | loop h a p iha ihp =>
     intro ex ks k k' same e s hs
     exact loop_eval hc hn ex (fun _ _ _ _ => rfl) (ihp ex _ k k' same) hs
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
-    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
@@ -745,10 +745,10 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | loop h a p iha ihp =>
     intro ex ks k e s hs
     exact loop_eval hc hn ex (fun k => iha ex _ k) (ihp ex _ k) hs
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
-    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
@@ -892,7 +892,7 @@ theorem prune_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
     intro l live ex k; funext e s; simp only [prune,Flow.eval,iha l live,ihb l live,ihp l live]
   | loop h a p iha ihp => intro l live ex k; simp only [prune,Flow.eval,ihp l live,funext fun k => iha l live ex k]
   | method p ih => intro l live ex k; simp only [prune,Flow.eval,ih l live]
-  | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | recover xs j p ih
+  | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | closed pc xs j p ih
   | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih
   | built b i st xs o p ih =>
     intro l live ex k; funext e s; simp only [prune,Flow.eval,ih l live]

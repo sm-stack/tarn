@@ -256,7 +256,7 @@ def Flow.map (f : Nat → Nat) : Flow → Flow
   | .finish xs => .finish (xs.map f)
   | .arg i j p => .arg i (f j) (Flow.map f p)
   | .deploy xs => .deploy (xs.map f)
-  | .recover xs j p => .recover (xs.map f) (f j) (Flow.map f p)
+  | .closed pc xs j p => .closed pc (xs.map f) (f j) (Flow.map f p)
   | .ask q x j p => .ask (q.map f) (x.map f) (f j) (Flow.map f p)
   | .look q j p => .look (q.map f) (f j) (Flow.map f p)
   | .code a off js p => .code (f a) (f off) (js.map f) (Flow.map f p)
@@ -442,7 +442,7 @@ def named : Flow → List Nat × List Nat
   | .pass | .relay _ => ([],[])
   | .buffer _ xs | .finish xs | .deploy xs => (xs,[])
   | .arg _ j p => on [j] p
-  | .recover xs j p => on (j::xs) p
+  | .closed _ xs j p => on (j::xs) p
   | .ask q x j p => on (j::q.args ++ x.args) p
   | .look q j p => on (j::q.args) p
   | .code a off js p => on (a::off::js) p
@@ -500,7 +500,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     match f with
     | .read q _ r => reads q.width (fun f => .read (q.map f)) r
     | .arg i _ r => reads (W-1) (fun _ => .arg i) r
-    | .recover xs _ r => reads (W-1) (fun f => .recover (xs.map f)) r
+    | .closed pc xs _ r => reads (W-1) (fun f => .closed pc (xs.map f)) r
     | .ask q x _ r => reads 1 (fun f => .ask (q.map f) (x.map f)) r
     | .look q _ r => reads (W-1) (fun f => .look (q.map f)) r
     | .create a salt x _ r => reads (2^160-1) (fun f => .create (f a) (salt.map f) (x.map f)) r
@@ -711,7 +711,7 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     | .require i d r => on r (.require i d)
     | .method r => on r .method
     | .arg i j r => on r (.arg i j)
-    | .recover xs j r => on r (.recover xs j)
+    | .closed pc xs j r => on r (.closed pc xs j)
     | .ask x y j r => on r (.ask x y j)
     | .look x j r => on r (.look x j)
     | .code a off js r => on r (.code a off js)
@@ -726,7 +726,7 @@ private def aliases : Flow → List (Nat × Nat)
   | .alias y j p => (j,y) :: aliases p
   | .choose _ a b | .loop _ a b => aliases a ++ aliases b
   | .branch _ a b p => aliases a ++ aliases b ++ aliases p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .built _ _ _ _ _ p => aliases p
   | _ => []
 
@@ -896,7 +896,7 @@ def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
   | .create _ _ _ j p => near g p (address c j (kept g [j] fs))
   | .code _ _ js p => near g p (kept g js fs)
   | .loop h a b => near g a [] ++ near g b (kept g h.ids fs)
-  | .arg _ j p | .recover _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
+  | .arg _ j p | .closed _ _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
   | _ => []
 
 def calls : Flow → List Nat
@@ -904,7 +904,7 @@ def calls : Flow → List Nat
   | .built _ _ s _ o p => s.calls ++ o.calls ++ calls p
   | .choose _ a b | .loop _ a b => calls a ++ calls b
   | .branch _ a b p => calls a ++ calls b ++ calls p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => calls p
   | _ => []
 
@@ -934,7 +934,7 @@ def lengths (g : Nodes) (same : Nat → Nat → Bool) : Flow → List Nat → Li
   | .loop h a b,fs => lengths g same a (kept g h.ids fs) ++ lengths g same b (kept g h.ids fs)
   | .method p,fs | .write _ _ _ p,fs | .log _ _ p,fs => lengths g same p fs
   | .code _ _ js p,fs => lengths g same p (kept g js fs)
-  | .read _ j p,fs | .create _ _ _ j p,fs | .arg _ j p,fs | .recover _ j p,fs | .look _ j p,fs | .reply _ j p,fs
+  | .read _ j p,fs | .create _ _ _ j p,fs | .arg _ j p,fs | .closed _ _ j p,fs | .look _ j p,fs | .reply _ j p,fs
   | .alias _ j p,fs => lengths g same p (kept g [j] fs)
   | _,_ => []
 
@@ -968,7 +968,7 @@ def Flow.buffers : Flow → Nat
   | .built _ _ _ _ _ p => p.buffers + 1
   | .choose _ a b | .loop _ a b => a.buffers + b.buffers
   | .branch _ a b p => a.buffers + b.buffers + p.buffers
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffers
   | _ => 0
 

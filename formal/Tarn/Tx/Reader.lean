@@ -3,6 +3,7 @@ import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
+import Tarn.Tx.Affine
 import Tarn.Tx.Written
 import Tarn.Tx.Place
 import Tarn.Tx.Joining
@@ -745,6 +746,9 @@ private def fixedBytes? (e : Expr) : MetaM (Option (Option Expr × List Expr × 
   let some cuts := ps.mapM fun p => (p.fixed.filter (· ≤ 32)).map fun n => (p.args.back!,32-n,n) | return none
   return some (sel,xs,ps,(sel.map (·,28,4)).toList ++ xs.map (·,0,32) ++ cuts)
 
+private def fullReply (a : Expr) : Bool :=
+  a.isAppOfArity ``Tx.precompileReply 2 || a.isAppOfArity ``Tx.precompileSliceReply 3
+
 private def usesReply (e : Expr) : Bool := (e.find? (·.isConstOf ``DAG.latest)).isSome
 
 -- After another call the return buffer holds another reply.
@@ -1064,7 +1068,15 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return marked DAG.hashCount ps k
   if a.isAppOfArity ``Tx.recover 4 then
     forget k
-    return marked DAG.recoverCount (a.getAppArgs.map scalarArg) k
+    return marked DAG.closedCount (#[mkRawNatLit 1] ++ a.getAppArgs.map scalarArg) k
+  if a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
+    forget k
+    let addr ← whnf (mkApp (mkConst ``Precompile.addr) (a.getArg! 0))
+    let some i ← getNatValue? addr | throwError "a closed call needs a literal precompile"
+    let k := if fullReply a then .lam `first (mkConst ``Nat) (k.beta #[mkConst ``DAG.latest]) .default else k
+    if a.isAppOf ``Tx.precompileSlice || a.isAppOf ``Tx.precompileSliceReply then
+      return marked DAG.sliceCount #[mkRawNatLit i,scalarArg (a.getArg! 1),scalarArg a.appArg!] k
+    return marked DAG.closedCount (#[mkRawNatLit i] ++ (← txWords a.appArg!)) k
   if a.isAppOfArity ``Link.peek 2 then
     unless isTable (a.getArg! 0) do throwError noTable
     return marked DAG.peekCount #[(a.getArg! 0).getArg! 0,scalarArg a.appArg!] (taggedCont k)
@@ -1255,7 +1267,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let breaks := t.isAppOf ``Link.filled
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
-    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover].any e.isAppOf).isSome
+    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile,``Tx.precompileSlice,``Tx.precompileReply,``Tx.precompileSliceReply].any e.isAppOf).isSome
     if calls && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     if let some words ← tabled? type then
@@ -1384,6 +1396,7 @@ deriving instance ToExpr for DAG.Front
 deriving instance ToExpr for DAG.Pace
 deriving instance ToExpr for DAG.Wide
 deriving instance ToExpr for DAG.Grow
+deriving instance ToExpr for DAG.Closed
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 deriving instance ToExpr for Trie
@@ -1861,7 +1874,7 @@ private partial def Flow.lists : DAG.Flow → List Writes
       | _ => []) ++ Grow.lists s ++ lists p
   | .choose _ a b | .loop _ a b => lists a ++ lists b
   | .branch _ a b p => lists a ++ lists b ++ lists p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => lists p
   | _ => []
 
@@ -2686,14 +2699,19 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← (if rule == ``Link.mapping then (continueWith ·) else changeWith) (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
-  if a.isAppOfArity ``Tx.recover 4 then
-    let here ← Track.here run ``DAG.Flow.recover
+  if a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
+    let here ← Track.here run ``DAG.Flow.closed
     let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
       let on := here.map fun (t,all) =>
-        {t with run := goOn all all[8]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[7]! x) s d}
-      let h ← linkAction cd hash eq lists s (k.beta #[x]) on
+        {t with run := goOn all all[9]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[8]! x) s d}
+      let h ← linkAction cd hash eq lists s (k.beta #[if fullReply a then d else x]) on
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
-    return mkAppN (mkConst ``Link.recovered) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
+    let law := if a.isAppOf ``Tx.recover then ``Link.recovered
+      else if a.isAppOf ``Tx.precompileSliceReply then ``Link.fullSlice
+      else if a.isAppOf ``Tx.precompileReply then ``Link.fullCall
+      else if a.isAppOf ``Tx.precompileSlice then ``Link.slicedCall
+      else ``Link.precompiled
+    return mkAppN (mkConst law) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   let under (x : Name) (type : Expr) (on : Expr → Option Track) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
     let h ← linkAction cd hash eq lists s (k.beta #[x]) (on x)
     return (← mkLambdaFVars #[x] (← inferType h).appArg!,← mkLambdaFVars #[x] h)
@@ -2955,6 +2973,98 @@ private def closed? (e : Expr) : MetaM (Option Nat) := do
   if e.hasFVar || e.hasMVar || e.hasLooseBVars then return none
   return (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} e)).rawNatLit?
 
+/-- Replace an address with a carried word when its literal stride and
+    endpoints fit. Rebuild the leave so the new pointer is an ordinary
+    carried slot for both the reader and the backend. -/
+private def addressTurn (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let #[state,count,init,turn,rest] := e.getAppArgs | return none
+  if (state.find? fun t => t.isConstOf ``Array || t.isConstOf ``List).isSome then return none
+  let some n ← closed? count | return none
+  unless n > 4 do return none
+  withLocalDeclD `i (mkConst ``Nat) fun i => do
+    let body := turn.beta #[i]
+    let some addr := body.find? fun a => a.isAppOfArity ``wadd 2 &&
+      a.appArg!.isAppOfArity ``wmul 2 && (a.appArg!.appFn!.appArg! == i || a.appArg!.appArg! == i) | return none
+    let left := addr.appArg!.appArg! == i
+    let start := addr.appFn!.appArg!
+    let scale := if left then addr.appArg!.appFn!.appArg! else addr.appArg!.appArg!
+    let some a ← closed? start | return none
+    let some c ← closed? scale | return none
+    unless a < W && c < W do return none
+    let stride : DAG.Stride := if c > W/2 then ⟨true,W-c⟩ else ⟨false,c⟩
+    unless stride.fits (DAG.bare [.num a,.num n]) [] 0 1 do return none
+    let f ← withLocalDeclD `ptr (mkConst ``Nat) fun p =>
+      mkLambdaFVars #[i,p] (body.replace fun t => if t == addr then some p else none)
+    let h := mkAppN (mkConst (if left then ``Link.affineLeft else ``Link.affine)) #[state,count,start,scale,init,f,rest]
+    let some (_,_,rhs) := (← inferType h).eq? | return none
+    let rhs ← Meta.transform rhs (post := fun t => do
+      if t.isAppOfArity ``Link.leave 3 && t.appFn!.appArg!.isLambda then
+        let call := t.appFn!.appArg!.beta #[t.appArg!]
+        if call.isApp && call.appFn!.isFVar && call.appArg!.isAppOf ``Prod.mk then
+          return .done (← mkAppM ``Link.leave #[call.appFn!,call.appArg!])
+      if t.isApp && t.getAppFn.isLambda then return .visit t.headBeta
+      return .done t)
+    return some {expr := rhs,proof? := some h}
+
+/-- Try the straight expression for a short closed trip count. Only accept a
+    turn that hands a value straight to its continuation. Branches, effects
+    and arrays keep their loop. A shared expression counts once, so repeating
+    a large term or another loop cannot silently expand the method. -/
+private def fixedTurns (e : Expr) : MetaM (Option Expr) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let #[state,count,init,turn,rest] := e.getAppArgs | return none
+  let some n ← closed? count | return none
+  unless 2 ≤ n && n ≤ 4 do return none
+  if (state.find? (·.isConstOf ``Array)).isSome || (turn.find? (·.isAppOf ``Link.loop)).isSome then return none
+  let mut current := init
+  for i in [:n] do
+    let .lam _ _ body _ := (turn.beta #[mkNatLit i,current]).consumeMData | return none
+    let body := body.consumeMData
+    unless body.isAppOfArity ``Link.leave 3 && body.appFn!.appArg! == .bvar 0 &&
+        !body.appArg!.hasLooseBVars do return none
+    current := body.appArg!
+  let flat := rest.beta #[current]
+  let before ← (ShareCommon.shareCommon' e).numObjs
+  let after ← (ShareCommon.shareCommon' flat).numObjs
+  unless after ≤ before + 32 && after ≤ 512 do return none
+  unless ← withTransparency .all (isDefEq e flat) do return none
+  return some flat
+
+/-- Forward literal cells while the array is private to a straight chain
+    of reads and writes. The final term has to compute to the source. -/
+private def fixedCells (e xs rest : Expr) : MetaM (Option Expr) := do
+  let some n ← closed? (xs.getArg! 1) | return none
+  unless n ≤ 32 do return none
+  withLocalDeclD `cells (← inferType xs) fun v => do
+    let mut cells := Array.replicate n xs.appArg!
+    let mut t := rest.beta #[v]
+    for _ in [:64] do
+      t := t.consumeMData
+      if !t.containsFVar v.fvarId! then
+        if ← withTransparency .all (isDefEq e t) then return some t
+        return none
+      if t.isAppOfArity ``_root_.ite 5 then
+        let p := (t.getArg! 1).consumeMData
+        unless p.isAppOfArity ``LT.lt 4 && p.appArg!.isAppOf ``Array.size && p.appArg!.appArg! == v do return none
+        let some i ← closed? p.appFn!.appArg! | return none
+        if i ≥ n then return none
+        t := t.appFn!.appArg!
+      else
+        unless t.isAppOfArity ``Bind.bind 6 do return none
+        let op := (t.getArg! 4).consumeMData
+        let read := op.isAppOfArity ``Link.peek 2
+        unless read || op.isAppOfArity ``Link.poke 3 || op.isAppOfArity ``Surface.Checked.set 7 do return none
+        let access := if read then op else op.appFn!
+        unless access.appFn!.appArg! == v do return none
+        let some i ← closed? access.appArg! | return none
+        let some value := cells[i]? | return none
+        if read then t := t.appArg!.beta #[value]
+        else
+          cells := cells.set! i op.appArg!
+          t := t.appArg!.beta #[v]
+    return none
+
 /-- Allocate repeated cells with the same checked writes as a push loop. -/
 private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
   let a := if e.isAppOfArity ``Bind.bind 6 then e.getArg! 4 else e
@@ -2981,6 +3091,7 @@ private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
           | _ => none
         else if t == xs then some v else none
     mkLambdaFVars #[v] body
+  if let some t ← fixedCells e xs rest then return some {expr := t}
   let h := mkApp3 (mkConst ``Link.replicated) (xs.getArg! 1) xs.appArg! rest
   let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
   return some {expr := to,proof? := some h}
@@ -3628,6 +3739,19 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let r ← r.mkEqTrans filled
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
+  let (value,proof) ← if !(value.find? fun t => t.isAppOfArity ``Link.loop 5 && ((t.getArg! 3).find? (·.isAppOf ``wmul)).isSome).isSome then pure (value,proof) else
+    liftTermElabM do
+      let pre (e : Expr) : Simp.SimpM Simp.Step := do
+        if let some r ← addressTurn e then return .done r
+        return .continue
+      let (r,_) ← Simp.main value (← Simp.mkContext {zeta := false, iota := false}) (methods := {pre})
+      return (r.expr,← mkEqTrans proof (← r.getProof))
+  -- Once all method arguments are in place, try a definitionally equal
+  -- straight body. The kernel checks the same equation against the result.
+  let value ← if !(value.find? (·.isAppOf ``Link.loop)).isSome then pure value else
+    liftTermElabM <| Meta.transform value (pre := fun e => do
+      if let some flat ← fixedTurns e then return .done flat
+      return .continue)
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
@@ -3846,3 +3970,24 @@ elab "embedded_image% " f:ident : term => do
     | none => toExpr ([] : List Nat)
 
 end Tarn.Read
+
+namespace Tarn.Tx.DAG.Resume
+open Lean
+
+/-- Data records the checks while it traverses the program. A sibling
+    elaborates just its own declarations, without finding the split points
+    again. Every proof term goes through the usual kernel checks. -/
+inductive Job where
+  | command (c : Syntax)
+  | valid (name : Name) (nodes graph : Expr) (size : Nat)
+
+structure Scheduled where
+  space : Name
+  weight : Nat
+  index : Nat
+  job : Job
+
+initialize jobs : SimplePersistentEnvExtension Scheduled (Array Scheduled) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+end Tarn.Tx.DAG.Resume

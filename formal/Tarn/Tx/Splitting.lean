@@ -48,7 +48,7 @@ where
     | .branch _ a b p => ends a || ends b || ends p
     | .choose _ a b | .loop _ a b => ends a || ends b
     | .built _ _ _ _ _ p => ends p
-    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
     | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => ends p
     | _ => false
   -- `EVM.marks` takes no CODECOPY: a facet's code is proved before its stub is in it.
@@ -57,7 +57,7 @@ where
     | .branch _ a b p => tables a || tables b || tables p
     | .choose _ a b | .loop _ a b => tables a || tables b
     | .built _ _ b _ _ p => Grow.tables b || tables p
-    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
     | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => tables p
     | _ => false
 
@@ -384,7 +384,7 @@ private partial def flowText (name : String) (p : Flow) (deep : Nat := 0) (most 
   | .choose i a b => return s!"(.choose {i} {← go a} {← go b})"
   | .method p => return s!"(.method {← go p})"
   | .arg i j p => return s!"(.arg {i} {j} {← go p})"
-  | .recover xs j p => return s!"(.recover {list xs} {j} {← go p})"
+  | .closed pc xs j p => return s!"(.closed {leaf pc} {list xs} {j} {← go p})"
   | .ask q x j p => return s!"(.ask {leaf q} {leaf x} {j} {← go p})"
   | .look q j p => return s!"(.look {leaf q} {j} {← go p})"
   | .code a off js p => return s!"(.code {a} {off} {list js} {← go p})"

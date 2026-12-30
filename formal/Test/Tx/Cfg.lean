@@ -639,7 +639,7 @@ private def both : DAG.Entry := ⟨nodes,marked⟩
 private theorem follow : follows meeting.blocks entry = true := by decide +kernel
 
 /-- The code does what the entry says, with a byte of image and any words after it. -/
-theorem does : Does meetingCode 1 entry :=
+theorem does : Does meetingCode 1 none entry :=
   Program.does (l := {spans with image := 1}) (info := table meetingInfo) (fun _ _ => rfl)
     (upper_ok (src := nodes) (w := witness nodes tags) (by decide +kernel)) follow (by decide +kernel) rfl
     (by decide +kernel)
@@ -667,7 +667,7 @@ private def twiceEntry : DAG.Entry :=
 #guard DAG.recalls [⟨.pass,.call 1 0 [9] [1]⟩,⟨.pass,.back⟩,⟨.finish [1],.stop⟩] ⟨places,.finish [1]⟩
 
 private def twiceSpans : Layout := layout [(0,⟨2,[]⟩),(5,⟨3,[]⟩),(11,⟨6,[]⟩),(20,⟨4,[]⟩),(26,⟨0,[]⟩)]
-theorem twiceDoes : Does twice.code 0 twiceEntry :=
+theorem twiceDoes : Does twice.code 0 none twiceEntry :=
   Program.does_calls (bs := twice.p.blocks) (l := twiceSpans) (info := table twice.is) (fun _ _ => rfl)
     (upper_ok (src := places) (w := witness places placeTags) (by decide +kernel)) (by decide +kernel)
     (by decide +kernel) (by decide +kernel) rfl (by decide +kernel)
@@ -692,7 +692,7 @@ private def putSpans : Layout := layout [(0,⟨6,[]⟩),(10,⟨4,[]⟩),(17,⟨5
 
 /-- Three calls of one region at two depths, two of them on one path at the
     same depth, are what the entry says without any. -/
-theorem putDoes : Does putCode 0 putEntry :=
+theorem putDoes : Does putCode 0 none putEntry :=
   Program.does_of (l := putSpans) (info := table putInfos)
     (funext fun i => funext fun a => funext fun cd => funext fun s => putsRun i a cd s)
     (upper_ok (src := putNodes) (w := witness putNodes putTags) (by decide +kernel)) (by decide +kernel)

@@ -486,6 +486,26 @@ fn arms_that_revert_alike_are_one_whatever_lies_under_them() {
 }
 
 #[test]
+fn zero_fill_is_only_available_in_unmarked_runtime_code() {
+    let (low, words) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Return 2 2\nO 3\n", true);
+    let (creation, places) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Deploy 2 2\nO 3\n", true);
+    assert!(emit_structured(&low, &words.places, &Options::default(), 0).is_err());
+    for (offset, push) in [(0xffff, "61ffff"), (0xffffff, "62ffffff")] {
+        let opt = Options { zero_offset: Some(offset), ..Options::default() };
+        let code = emit_structured(&low, &words.places, &opt, 0).unwrap().linked();
+        let fill = evmrun::from_hex(&format!("8160051b90{push}9039"));
+        assert!(code.windows(fill.len()).any(|b| b == fill));
+        for count in [0, 1, 31, 1024] {
+            let input = U256::from(count).to_be_bytes::<32>();
+            let out = evmrun::World::new(&code).call(&input);
+            assert_eq!(out.output, input);
+        }
+        assert!(emit_structured(&creation, &places.places, &opt, 0).is_err());
+        assert!(emit_structured(&low, &words.places, &Options { marked: true, ..opt }, 0).is_err());
+    }
+}
+
+#[test]
 fn a_constructor_reads_its_arguments_and_returns_the_image() {
     // Arrange: 35 bytes of image, so that neither suffix is aligned.
     let (low, words) = lowered_with_stops("effect CodeArg(1) -\neffect CodeArg(0) 0\n\
@@ -1411,6 +1431,26 @@ fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
         // Assert
         assert_eq!((one.reverted, two.reverted), (x != y, x != y));
         assert_eq!((a["XOR"], a["EQ"], b["XOR"], b["EQ"]), (1, 0, 0, 1));
+    }
+}
+
+#[test]
+fn closed_calls_relocate_short_and_wide_arguments() {
+    for (address, inputs) in [(2, 1), (4, 8), (256, 5)] {
+        let args = " 0".repeat(inputs);
+        let graph = format!("W 0\neffect Caller -\neffect Closed({address}) 1{args}\neffect Return 2 2\nO 3\n");
+        let (_, _, mut built) = laid(&graph);
+        for marked in [false, true] {
+            if marked { built.leave_room("").unwrap(); }
+            let code = built.linked();
+            let world = evmrun::World::new(&code);
+            let result = world.call(&[0; 32]);
+            assert_eq!(result.error, None);
+            let expected = if address == 2 {
+                evmrun::from_hex("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925")
+            } else { vec![0; 32] };
+            assert_eq!(result.output, expected);
+        }
     }
 }
 

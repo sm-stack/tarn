@@ -31,7 +31,11 @@ fn graphs(dir: &Path, found: &mut Vec<PathBuf>) {
 /// The optimizer on `graph`, for no limit that a code is within.
 fn asked(graph: &Path, out: &Path, flag: &str) -> Command {
     let mut run = Command::new(env!("CARGO_BIN_EXE_tarn"));
-    run.arg("lean").arg(graph).arg(out).args(["Witness", "--runs", "200", "--byte-gas", "1530", "--witness-limit", "0", "--small", "1", flag, "1"]);
+    // Replay runtime graphs with the same zero-fill offset as TxExport.
+    run.arg("lean").arg(graph).arg(out).args([
+        "Witness", "--runs", "200", "--byte-gas", "1530", "--witness-limit", "0",
+        "--small", "1", "--zero-offset", "65535", flag, "1",
+    ]);
     run
 }
 

@@ -93,6 +93,7 @@ pub(super) struct Builder<'a> {
     pub(super) small: bool,
     /// See `Options::image`.
     pub(super) image: usize,
+    pub(super) zero_offset: Option<u32>,
     /// See `Options::array_base`.
     pub(super) array_base: usize,
     pub(super) rom_scratch: usize,
@@ -229,6 +230,9 @@ impl<'a> Builder<'a> {
             runs: (!opt.objects).then_some(opt.runs),
             small: opt.small,
             image: opt.image,
+            zero_offset: opt.zero_offset.filter(|_| !opt.marked && !low.ops.iter().any(|op| {
+                matches!(op, LOp::Effect(crate::graph::Effect::Deploy, ..))
+            })),
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
             external_rom: opt.external_rom,
@@ -799,7 +803,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>
                 Some((0, xs.words()[op.operands()..].to_vec())),
             // The answer lies right after the input.
-            LOp::Effect(Recover, xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
+            LOp::Effect(Closed(_), xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
             LOp::Effect(ReplyWord | CodeArg(_) | Data(_), ..) => Some((0, vec![id as u32])),
             LOp::Effect(..) => Some((0, Vec::new())),
             LOp::Ite(..) if self.joins.contains(&id) => None,

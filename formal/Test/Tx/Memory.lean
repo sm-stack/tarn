@@ -36,6 +36,16 @@ example : keeps 4 known (.word 32 .any :: known) = true := by decide +kernel
 example : keeps 4 [.word 0 (.is 4)] [.word 0 (.is 4)] = false := by decide +kernel
 example : keeps 5 [.word 0 (.is 4)] [.word 0 (.is 4)] = true := by decide +kernel
 
+-- The same field residue can arrive with a smaller proven bound. The
+-- new bound may not shrink and must name the word actually carried.
+private def lazyNodes : Nodes := [.num 1,.num 2,.wvar 2]
+
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 1 9) (.val 2 11) = true := by decide +kernel
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 1 9) (.val 2 8) = false := by decide +kernel
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 0 9) (.val 2 11) = false := by decide +kernel
+example : keeps 2 [.word 0 (.val 1 9)] [.word 0 (.val 1 9)] = true := by decide +kernel
+example : keeps 1 [.word 0 (.val 1 9)] [.word 0 (.val 1 9)] = false := by decide +kernel
+
 /-! ### A fork -/
 
 private def two : Nodes := [.word 0,.word 32]
@@ -170,8 +180,8 @@ example : left (copy sent (plain sent) [0x3e] (before_ [.lit 100,.lit 0,.lit 32]
 private def signed : CState := ⟨0,[],[.word 0 (.is 0),.word 32 (.is 0),.word 64 (.is 0),.word 96 (.is 0)] ++ (before_ []).mem⟩
 /-- The code of the call up to its branch, which goes on at `d`, and the rest. -/
 private def answered (d : Nat) (rest : List Nat) : Option (List (Option Tag)) :=
-  left (recover sent (plain sent)
-    ([0x5f,0x60,0x80,0x52,0x60,0x20,0x60,0x80,0x60,0x80,0x5f,0x60,0x01,0x5f,0x19,0xfa,0x61,0x00,d,0x57] ++ rest) signed [0,0,0,0] 13)
+  left (checkClosed sent (plain sent)
+    ([0x5f,0x60,0x80,0x52,0x60,0x20,0x60,0x80,0x60,0x80,0x5f,0x60,0x01,0x5f,0x19,0xfa,0x61,0x00,d,0x57] ++ rest) signed .ecRecover [0,0,0,0] 13)
 example : answered 23 [0x5f,0x5f,0xfd,0x5b,0x60,0x80,0x51] =
     some [some (.is 0),some (.is 13),some (.word 32),none] := by decide +kernel
 -- So it does with the room for a mark after the REVERT.
@@ -189,6 +199,27 @@ example : answered 23 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] = none ∧
     answered 27 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] = none := by decide +kernel
 example : [0xf3,0x00,0x5b,0x50].all (fun op => (answered 26 [0x5f,0x5f,op,0,0,0,0x5b,0x60,0x80,0x51]).isNone) = true ∧
     answered 26 [0x5f,0x5f,0x61,0,9,0x56,0x5b,0x60,0x80,0x51] = none := by decide +kernel
+-- All registered addresses, including the two-byte address. A status of
+-- zero must take the empty REVERT, even for an infallible hash function.
+private def accepts (p : Tarn.Precompile) (failed : Nat) : Bool :=
+  let push (x : Nat) := if p.addr < 256 then [0x60,x] else [0x61,x / 256,x % 256]
+  let off := push 128
+  let dest := if p.addr < 256 then 23 else 27
+  let code := [0x5f] ++ off ++ [0x52,0x60,32] ++ off ++ off ++ [0x5f] ++ push p.addr ++
+    [0x5f,0x19,0xfa,0x61,0,dest,0x57,0x5f,0x5f,failed,0x5b] ++ off ++ [0x51]
+  (checkClosed sent (plain sent) code signed p [0,0,0,0] 13).isSome
+
+private def registered := (List.range 257).filterMap Tarn.Precompile.ofAddr
+
+example : registered.length = 18 ∧ registered.all (fun p => accepts p 0xfd) = true := by decide +kernel
+example : registered.all (fun p => !accepts p 0x50) = true := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.closed_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms closed_ok
+
+/-- info: 'Tarn.Tx.DAG.checkedCall_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms checkedCall_ok
+
 -- A creation from words, and one from an image that is copied from 0 on.
 example : left (make sent (plain sent) [0xf0] 0 (before_ [.lit 0,.lit 0,.lit 32]) 0 none (.plain (.words [12])) 13) =
     some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel

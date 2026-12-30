@@ -271,7 +271,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Graph",
-        "8c43ad5540c00430f59e27d02f58f50192cf73419afddb79c488a2103982d441",
+        "d3edc1632a2c142d46a1ebf4db42fd1eae8e3ff2102d24147f0b745e5146b101",
         HashOnly,
     ),
     (
@@ -296,32 +296,22 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "6f440e6c6ea080185c07962b2ac78d65a4edbff70e0dbb24419fed779431fd64",
+        "33b19003d51f2f9000d8da5161da2424bf79498ee9ab4ddd6f3476b50477a4ef",
         HashOnly,
     ),
     (
         "Tx/Flow",
-        "8b801ead0b19a770358f5e2ef38effc6d6eaf17dc072989a271d40ff18e7c79c",
+        "160208a13ababa67be438dfde698e6ae2af28dfe1c7d44af096f9a3a3240a0f6",
         HashOnly,
     ),
     (
         "Tx/Loop",
-        "f3e1852806f0961aa4e8dd0d973fd168a7b3ed1d16c187b3acc6bfe9391e9b0d",
+        "0d5abb96ae17d76b097fc219b37d2818552704411e4d074d7f01790c66afe636",
         HashOnly,
     ),
     (
         "Tx/Countdown",
         "62495caf471cf45e2dc28fa05e0421658f0f703c273070807b3fb28a3bd79680",
-        HashOnly,
-    ),
-    (
-        "Tx/Recover",
-        "1e4fc651488b138c25b9fce3c4328df721a873755458883208bb792730862dc0",
-        Semantic,
-    ),
-    (
-        "Tx/RecoverProof",
-        "bd624a96160ccf9b112cc4f0cb7bf223f0a8a00dcc6ac59678168aa945604ac1",
         HashOnly,
     ),
     (
@@ -376,7 +366,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "db0c185feb13f0cf73a40156026a4e354365cd13bdb1dd5e24f9419a4f3b601b",
+        "09e932d6cdd55daed9e6985bdbb4824da234667131b24f906816b9e253b4b1c1",
         HashOnly,
     ),
     (
@@ -431,12 +421,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "32ae4dfc57b6e27c9d195e07aca5120026d556df07b7716d0441848279bd5341",
+        "f8105c6fc20b78038edfbc3432242f27d8b5d06056555f3659e41316734ebe9c",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "72f7ca845e5cfa561f076a95b6d5f8884ab4d04d6d29aaab745b875ee0e282e8",
+        "85061e49063749f1a4f9aabd0a59838af767d881159dbaa85a674dea44a3ad81",
         HashOnly,
     ),
     (

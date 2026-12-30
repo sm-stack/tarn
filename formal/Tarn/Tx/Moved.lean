@@ -40,7 +40,7 @@ def Flow.tame : Flow → Bool
   | .branch _ a b p => a.tame && b.tame && p.tame
   | .choose _ a b | .loop _ a b => a.tame && b.tame
   | .built _ _ b l o p => b.tame && o.tame l && p.tame
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
   | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.tame
   | .deploy _ => false
   | .pass | .buffer _ _ | .finish _ | .revert _ | .next _ _ => true
@@ -184,11 +184,9 @@ theorem Flow.fine {v cd} : ∀ (p : Flow) (ex : Extra) (k : Tail), p.tame = true
     split
     · exact fine b ex k t.2 hk e s
     · exact fine a ex k t.1 hk e s
-  | .recover _ _ p,ex,k,t,hk,e,s => by
-    simp only [Flow.eval,recovered]
-    split
-    · trivial
-    · exact fine p _ k t hk _ s
+  | .closed _ _ _ p,ex,k,t,hk,e,s => by
+    simp only [Flow.eval,closedRun,closedCall,recovered]
+    repeat' first | split | trivial | exact fine p _ k t hk _ s
   | .ask q _ _ p,ex,k,t,hk,e,s => ask_fine q fun _ _ _ => fine p _ k t hk _ _
   | .look q _ p,ex,k,t,hk,e,s => look_fine q fun _ => fine p ex k t hk _ s
   | .code _ _ _ p,ex,k,t,hk,e,s => code_fine fun _ => fine p ex k t hk _ s
@@ -209,7 +207,7 @@ def Flow.free : Flow → Bool
   | .create _ _ x _ p => (x matches .plain _) && p.free
   | .branch _ a b p => a.free && b.free && p.free
   | .choose _ a b | .loop _ a b => a.free && b.free
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
   | .code _ _ _ p | .reply _ _ p | .alias _ _ p | .built _ _ _ _ _ p => p.free
   | _ => true
 
@@ -258,9 +256,9 @@ theorem Flow.free_eval {v cd} (image args : List Nat) : ∀ (p : Flow) (ret : Li
   | .require _ _ p,ret,k,h | .look _ _ p,ret,k,h | .code _ _ _ p,ret,k,h => by
     funext e s; simp only [Flow.eval]
     rw [free_eval image args p ret k h]
-  | .recover xs id p,_,k,h => by
+  | .closed pc xs id p,_,k,h => by
     funext e s
-    exact congrArg (fun K : List Nat → Tail => recovered cd (xs.map (v e)) fun d a => K d (bindWord e id a) s)
+    exact congrArg (fun K : List Nat → Tail => closedRun cd pc (xs.map (v e)) fun d a => K d (bindWord e id a) s)
       (funext fun d => free_eval image args p d k h)
   | .ask q x id p,_,k,h => by
     funext e s

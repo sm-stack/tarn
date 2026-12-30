@@ -1611,7 +1611,8 @@ impl Lowered {
                     Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)
                     | Return | Revert => 32 * input,
                     // The answer lies after the input.
-                    Recover => 32 * (input + 1),
+                    Closed(_) => 32 * (input + 1),
+                    ClosedSlice(_) => 32,
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
                     // Nothing lies above a buffer, and the words of its bytes are below.
                     Open(base) if !under => usize::from(base),

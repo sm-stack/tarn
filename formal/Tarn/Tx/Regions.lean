@@ -48,7 +48,7 @@ def Flow.apart (ids : List Nat) : Flow → Bool
   | .loop h a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .branch _ a b p => a.apart ids && b.apart ids && p.apart ids
   | .choose _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.apart ids
   | .built _ _ b _ _ p => b.apart ids && p.apart ids
   | _ => true
@@ -228,7 +228,7 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
     split
     · exact quiet_eval hv b ex _ _ h.1.2 next _ _ _ he
     · exact quiet_eval hv a ex _ _ h.1.1 next _ _ _ he
-  | .recover _ _ p,ex,k,k',h,hk,e,e',s,he | .ask _ _ _ p,ex,k,k',h,hk,e,e',s,he
+  | .closed _ _ _ p,ex,k,k',h,hk,e,e',s,he | .ask _ _ _ p,ex,k,k',h,hk,e,e',s,he
   | .create _ _ _ _ p,ex,k,k',h,hk,e,e',s,he => by
     simp only [Flow.eval,hv he]
     congr 1
@@ -451,7 +451,7 @@ theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes =
 /-- `Program.does` for a program with regions. -/
 theorem Program.does_calls {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (names : named 0 b.nodes = true) (is : recalls bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true)
-    (count : bs.length = n) (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
+    (count : bs.length = n) (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image l.data a := by
   subst count
   exact Program.does_of
     (funext fun image => funext fun args => (Program.same_calls names is image args).trans (same image args)) v start ok

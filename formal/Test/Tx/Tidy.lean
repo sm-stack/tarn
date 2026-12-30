@@ -128,7 +128,7 @@ private def creates (salt : Option Nat) (p : Flow) : Flow := .create 0 salt (.pl
 #guard [none,some 0].all fun salt => becomes child (creates salt (.finish [3])) (creates salt (.finish [1])) &&
   only ⟨child,creates salt (.finish [3])⟩ [⟨child.set 2 (.num (addr-1)),creates salt (.finish [3])⟩,
     ⟨child.set 2 (.num (2^159-1)),creates salt (.finish [3])⟩]
-#guard ([.look .gas 1,.look (.codeHash 0) 1,.reply 0 1,.arg 0 1,.recover [0,0,0,0] 1,.read .origin 1] : List (Flow → Flow)).all
+#guard ([.look .gas 1,.look (.codeHash 0) 1,.reply 0 1,.arg 0 1,.closed (.words .ecRecover) [0,0,0,0] 1,.read .origin 1] : List (Flow → Flow)).all
   fun f => bareWord child (f (.finish [3])) 3 1 (f (.finish [1]))
 -- That it has one bit less is no proposal that passes.
 #guard (tidied ⟨child,creates none (.finish [3])⟩).any fun (b,t) =>

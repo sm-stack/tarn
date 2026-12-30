@@ -1362,6 +1362,19 @@ index. With `bytes n` the loop carries the end, a turn adds at most `n` bytes, a
 each way through a turn has to leave the end that it made. A turn may start the
 list anew: `Grow.clear` empties the region, and its end is then the start.
 
+**A list of zero words.** A bounded loop that only appends a zero word
+can use one CODECOPY. It writes exactly `32 * count` bytes from the end
+of the open region, leaves all lower memory alone and keeps the count
+as the final index. For a count of zero it writes nothing.
+
+The literal offset is `0xffff`, or `0xffffff` when two bytes are too few.
+The checker compares it with the length of the instructions, the embedded
+image and the immutable words together. `Layout.data` gives the length of
+those words in bytes. `Info.layout` keeps it across a call to a region.
+`tx_segments` checks that length against the source. With no bound the
+proof permits any trailing arguments and the copy rule is unavailable.
+The whole-entry checker used for creation always clears the bound.
+
 **Two lists that grow in one turn.** The one that is handed over last lies below,
 at the base, and the other above it. A turn adds at most a fixed number of bytes to
 the lower list, and the number of turns is known before the loop. So the upper list
@@ -3072,6 +3085,11 @@ and the source as it was written. It is put together from these parts:
   of 12 bytes after the code, which reverts, or returns the byte where there is
   no data. No other instruction moves, so nothing is checked twice. A facet has
   at most 65,525 bytes before the stub and no CODECOPY.
+  A bounded loop that only appends zero words can cost more in a facet.
+  The router can zero all of them with one CODECOPY from a literal past
+  the end of its code, including the image and immutable words. A marked
+  facet keeps the MSTORE loop. Creation code keeps it too, since arbitrary
+  constructor arguments can follow the image.
 - [Moved](Moved.lean) lets a method read the immutable words in a facet. They
   are after the code of the router, and in the source `ownData` reads them of
   the account. A facet runs as that account, so it reads them with EXTCODECOPY

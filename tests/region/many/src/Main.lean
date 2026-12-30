@@ -92,8 +92,15 @@ def setCap (id cap : U256) : Tx U256 := tarn_do
 
 def half (x : U256) : Tx U256 := x / (2 : U256)
 
+open Tarn.Surface in
+/-- A caller can fill a buffer while other methods share a region. -/
+def zeros (n : U256) : Tx (List Nat) := tarn_do
+  Core.req (decide (n.val < 2^16)) []
+  let t : Array U256 := Array.replicate n.val 0
+  returnBytes (encoded [.ofWords (t.toList.map (·.val))])
+
 end Many
 
 open Many
 
-contract dispatch [sync "sync(uint256)", model "model()(address)", stamp "stamp(uint256)(uint256)", save "save(uint256,uint256)", total "total(uint256)(uint256)", cap "cap(uint256)(uint256)", held "held(uint256,address)(uint256)", take "take(uint256,uint256)(uint256)", setModel "setModel(address)", double "double(uint256)(uint256)", less "less(uint256,uint256)(uint256)", product "product(uint256,uint256)(uint256)", setCap "setCap(uint256,uint256)(uint256)", half "half(uint256)(uint256)"]
+contract dispatch [sync "sync(uint256)", model "model()(address)", stamp "stamp(uint256)(uint256)", save "save(uint256,uint256)", total "total(uint256)(uint256)", cap "cap(uint256)(uint256)", held "held(uint256,address)(uint256)", take "take(uint256,uint256)(uint256)", setModel "setModel(address)", double "double(uint256)(uint256)", less "less(uint256,uint256)(uint256)", product "product(uint256,uint256)(uint256)", setCap "setCap(uint256,uint256)(uint256)", half "half(uint256)(uint256)", zeros "zeros(uint256)(uint256[])"]

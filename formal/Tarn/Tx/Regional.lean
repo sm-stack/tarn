@@ -51,14 +51,14 @@ private def declare (name : Name) (a : Entry) : CommandElabM Name := do
   let whole := (← getCurrNamespace) ++ name
   literal name (mkConst ``Entry) (toExpr a)
   literal (name ++ `graph) (mkConst ``Graph) (mkApp2 (mkConst ``Graph.mk) (toExpr (index a.nodes)) (mkRawNatLit a.nodes.length))
-  Resume.once (name ++ `valid) <| liftTermElabM <| Read.addValid (whole ++ `valid) (mkApp (mkConst ``Entry.nodes) (mkConst whole))
+  Resume.valid (name ++ `valid) (mkApp (mkConst ``Entry.nodes) (mkConst whole))
     (mkConst (whole ++ `graph)) a.nodes.length
   return whole
 
 /-- What `mirror` looks nodes up in, and that they are there. -/
 private def lookup (a : Name) : CommandElabM (Term × Term) := do
   let env ← getEnv
-  if env.contains (a ++ `graph) && env.contains (a ++ `valid) then
+  if env.contains (a ++ `graph) && (env.contains (a ++ `valid) || (← Resume.fanout)) then
     return (← `(Graph.bare $(mkCIdent (a ++ `graph))),← `(⟨$(mkCIdent (a ++ `valid)),rfl⟩))
   return (← `(bare ($(mkCIdent a)).nodes),← `(bare_ok _))
 
@@ -154,7 +154,7 @@ private partial def compare (read : Name) (a b : Known) (orig : Array (Option Na
     | none => pure alike
     | some before => `(fun image args => ($alike image args).trans ($before image args))
   let same := mkIdent (named "Same")
-  elabCommand (← `(theorem $same : ($second).Same $(mkCIdent read) := $whole))
+  Resume.glue (← `(theorem $same : ($second).Same $(mkCIdent read) := $whole))
   return {b with same := some same}
 
 /-- `asked`, the entry `a` in the order of the build, and that it does what
@@ -185,7 +185,7 @@ def addAsked (read : Name) (a : Entry) (r : Asking.Arranged) (limit : Nat) : Com
     proof ← `(Asking.alikes_more (n := $(quote k)) $proof $part rfl)
     (lo,sum,now,i) := (k,0,#[],i+1)
   let same := mkIdent `askedSame
-  elabCommand (← `(theorem $same : ($second).Same $first := Asking.asked_same (m := $match_) (o := $tables) $va $vb $opens $table $proof))
+  Resume.glue (← `(theorem $same : ($second).Same $first := Asking.asked_same (m := $match_) (o := $tables) $va $vb $opens $table $proof))
   return {name,value := r.entry,same := some same}
 
 /-- What `Segments` simplifies: `a`, which is `read`, or `joined` with the rest

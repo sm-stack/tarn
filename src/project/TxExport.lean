@@ -193,7 +193,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
     -- The optimizer omits the code declaration only past the witness limit.
     -- An oversized regional candidate cannot replace a deployable entry.
     unless ← System.FilePath.pathExists "../out/Shared.lean" do drop beside; return none
-    timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
+    timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks) (data := some @IMMUTABLE_BYTES@)
     drop ["../out/Witness.unified"]
     for x in ["hex","lean","gas","plan","sites","unified"] do
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
@@ -222,7 +222,17 @@ def main (args : List String) : IO Unit := do
   let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
-  let optimize (args : List String) := do ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+  let optimize (args : List String) := do
+    let run (off : Nat) := do
+      let args := args ++ ["--zero-offset",toString off]
+      ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+    run 65535
+    -- Oversize measurements can exceed PUSH2 even after a region is shared.
+    let hex := "../out/" ++ args[3]?.getD "Witness" ++ ".hex"
+    -- A scout can stop after writing just the size estimate.
+    unless ← System.FilePath.pathExists hex do return
+    let bytes := (← IO.FS.readFile hex).trimAscii.toString.length / 2
+    if bytes + image.length + @IMMUTABLE_BYTES@ > 65535 then run 16777215
   let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
   let (entry,graph) ← timed "Lean export (lowerMany)" fun _ =>
     IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
@@ -238,6 +248,7 @@ def main (args : List String) : IO Unit := do
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
         let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
+        let graph := Tarn.Tx.DAG.runtimeGraph (start.entry.tidied under).1 graph
         IO.FS.withFile "../out/Witness.graph" .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
           try graph.print finally discard <| IO.setStdout out
@@ -246,7 +257,7 @@ def main (args : List String) : IO Unit := do
       else far.set (← oversized args scout optimize start find image.isEmpty)
     if ← far.get then return none
     drop ["../out/Witness.under"]
-    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
+    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
     if !fast && !image.isEmpty && (small || over) then

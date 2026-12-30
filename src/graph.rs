@@ -40,7 +40,7 @@ pub enum Form {
 /// Join is a Select whose arms can both lead to what follows it: an arm that
 /// does ends in Pass, with a word for each Joined right after the Join. The
 /// number in Pass is the layout's too (`structured/meets.rs`).
-/// Recover calls ecrecover and reverts where the call fails.
+/// Closed calls a known precompile and reverts on failure.
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
 /// and Bubble end an arm with the bytes of the last reply, and Revert with
@@ -66,7 +66,7 @@ pub enum Form {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
-    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Recover,
+    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Closed(u16), ClosedSlice(u16),
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -82,6 +82,7 @@ pub enum Effect {
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
     Open(u16), Put, Peek, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
+    ZeroWords,
 }
 
 /// What takes the bytes of a buffer.
@@ -116,7 +117,7 @@ impl Effect {
         use Effect::*;
         match self {
             Call(_) | CallCode(_) => 3,
-            Delegate(_) | Static(_) | Create2(_) => 2,
+            Delegate(_) | Static(_) | Create2(_) | ClosedSlice(_) => 2,
             Create(_) => 1,
             Built(Taker::Call | Taker::CallCode, _) | Over(Taker::Call | Taker::CallCode) => 3,
             Built(Taker::Delegate | Taker::Static, _) | Over(Taker::Delegate | Taker::Static) => 2,
@@ -133,16 +134,16 @@ impl Effect {
         match self {
             Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
                 !matches!(form, Form::Words | Form::Typed),
-            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | ClosedSlice(_) | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
         }
     }
 
     /// Where its own result lies in memory after it: the word it copies
     /// there and reads back.
-    pub fn result_at(self) -> Option<usize> {
+    pub fn result_at(self, inputs: usize) -> Option<usize> {
         match self {
-            Effect::Recover => Some(128),
-            Effect::ReplyWord | Effect::CodeArg(_) => Some(0),
+            Effect::Closed(_) => Some(32 * inputs),
+            Effect::ReplyWord | Effect::CodeArg(_) | Effect::ClosedSlice(_) => Some(0),
             _ => None,
         }
     }
@@ -163,6 +164,16 @@ impl Effect {
 
     fn parse(s: &str, arity: usize) -> Self {
         use Effect::*;
+        if let Some(address) = s.strip_prefix("ClosedSlice(").and_then(|n| n.strip_suffix(')')) {
+            let address = address.parse().expect("precompile address");
+            assert!(matches!(address, 1..=17 | 256) && arity == 2, "invalid closed slice");
+            return ClosedSlice(address);
+        }
+        if let Some(address) = s.strip_prefix("Closed(").and_then(|n| n.strip_suffix(')')) {
+            let address = address.parse().expect("precompile address");
+            assert!(matches!(address, 1..=17 | 256) && arity <= 2047, "invalid closed call");
+            return Closed(address);
+        }
         if let Some(count) = s.strip_prefix("LogWords(").and_then(|n| n.strip_suffix(')')) {
             let n: u8 = count.parse().expect("LOG data words");
             assert!(n <= 7 && (n as usize..=n as usize + 4).contains(&arity));
@@ -259,11 +270,11 @@ impl Effect {
             ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
-            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("Peek", 1) => Peek, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
+            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("ZeroWords", 2) => ZeroWords, ("Peek", 1) => Peek, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
             ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0), ("Quit", _) => Quit(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
-            ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
+            ("Recover", 4) => Closed(1), ("Enter", _) => Enter, ("Back", 0) => Back,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }
     }

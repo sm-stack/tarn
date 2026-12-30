@@ -83,7 +83,7 @@ def Match.forks (m : Match) (st : Seen) (pl : Plan) : Flow → Flow → Bool
 
 /-- What follows a step. The ways of a `choose` are two, and `yes` says which. -/
 def Flow.onto (yes : Bool) : Flow → Flow
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .branch _ _ _ p | .loop _ _ p
   | .built _ _ _ _ _ p => p
   | .choose _ a b => cond yes a b
@@ -115,7 +115,7 @@ def Flow.take : Flow → Nat → Flow
   | .require i d p,n+1 => .require i d (p.take n)
   | .method p,n+1 => .method (p.take n)
   | .arg i j p,n+1 => .arg i j (p.take n)
-  | .recover xs j p,n+1 => .recover xs j (p.take n)
+  | .closed pc xs j p,n+1 => .closed pc xs j (p.take n)
   | .ask q x j p,n+1 => .ask q x j (p.take n)
   | .look q j p,n+1 => .look q j (p.take n)
   | .code a off js p,n+1 => .code a off js (p.take n)
@@ -130,7 +130,7 @@ def Flow.take : Flow → Nat → Flow
 def Flow.drop : Flow → Nat → Flow
   | p,0 => p
   | .read _ _ p,n+1 | .write _ _ _ p,n+1 | .log _ _ p,n+1 | .branch _ _ _ p,n+1 | .require _ _ p,n+1 | .method p,n+1
-  | .arg _ _ p,n+1 | .recover _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
+  | .arg _ _ p,n+1 | .closed _ _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
   | .reply _ _ p,n+1 | .loop _ _ p,n+1 | .alias _ _ p,n+1 | .built _ _ _ _ _ p,n+1 => p.drop n
   | p,_ => p
 
@@ -140,7 +140,7 @@ def Plan.drop : Flow → Nat → Plan → Plan
   | .branch _ _ _ p,n+1,pl => drop p n pl.other.other
   | .loop _ _ p,n+1,pl => drop p n pl.other
   | .read _ _ p,n+1,pl | .write _ _ _ p,n+1,pl | .log _ _ p,n+1,pl | .require _ _ p,n+1,pl | .method p,n+1,pl
-  | .arg _ _ p,n+1,pl | .recover _ _ p,n+1,pl | .ask _ _ _ p,n+1,pl | .look _ _ p,n+1,pl | .code _ _ _ p,n+1,pl
+  | .arg _ _ p,n+1,pl | .closed _ _ _ p,n+1,pl | .ask _ _ _ p,n+1,pl | .look _ _ p,n+1,pl | .code _ _ _ p,n+1,pl
   | .create _ _ _ _ p,n+1,pl | .reply _ _ p,n+1,pl | .alias _ _ p,n+1,pl | .built _ _ _ _ _ p,n+1,pl => drop p n pl.next
   | _,_,pl => pl
 
@@ -170,7 +170,7 @@ theorem take_eval (v cd) : ∀ (p : Flow) (n : Nat) (ex : Extra) (k : Tail), ((p
     | succ n =>
       simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢
       rw [ih n ex k (by simp only [Flow.still,Bool.or_eq_true,Bool.and_eq_true] at h ⊢; exact h.imp (·.2) id)]
-  | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n ex k h
     cases n with
     | zero => rfl
@@ -203,7 +203,7 @@ theorem drop_buffered : ∀ {p : Flow} {n : Nat}, (p.drop n).buffered = true →
   intro p
   induction p with
   | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
-  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | reply _ _ p ih | alias _ _ p ih | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n h; cases n with
     | zero => exact h
     | succ n => exact ih (n := n) h
@@ -218,7 +218,7 @@ theorem take_buffered : ∀ {p : Flow} {n : Nat}, (p.take n).buffered = true →
   intro p
   induction p with
   | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
-  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | reply _ _ p ih | alias _ _ p ih | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n h; cases n with
     | zero => cases h
     | succ n => exact ih (n := n) h
@@ -384,8 +384,11 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
-  | .loop h at_ _ _ rest,fin,up,fs,stop,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
-      leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
+  | .loop h at_ pace body rest,fin,up,fs,stop,s =>
+      match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
+      | some t => leads g w code base o rest fin up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
+      | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
+        leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
@@ -433,7 +436,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
           checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
         (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
   | .arg i j _,fs,s => (((l.next w code s).bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
-  | .recover xs j _,fs,s => (((l.next w code s).bind fun t => recover g w code t xs j).map fun t => (kept g [j] fs,t)).toList
+  | .closed pc xs j _,fs,s => (((l.next w code s).bind fun t => checkCall g w code t pc xs j).map fun t => (kept g [j] fs,t)).toList
   | .ask q x j _,fs,s =>
     (((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
   | .create a salt x j _,fs,s =>
@@ -521,7 +524,10 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
     exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,ih h _ _ _ _ _ _ x.2⟩⟩
   | loop hd at_ pace a b _ ihb =>
     intro _ _ h up fs stop B s turn c
-    simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
+    simp only [Grow.check,Bool.or_eq_true,Option.any_eq_true,Bool.and_eq_true] at c ⊢
+    rcases c with c | c
+    · exact .inl (c.imp fun _ x => ⟨x.1,ihb h _ _ _ _ _ _ x.2⟩)
+    right
     exact ⟨c.1,c.2.imp fun _ r => ⟨r.1,r.2.imp fun _ x => ⟨x.1,x.2.imp fun _ y => ⟨y.1,y.2.1,y.2.2.imp fun _ z => ⟨z.1,z.2.imp fun _ u =>
       ⟨u.1,u.2.1,ihb h _ _ _ _ _ _ u.2.2⟩⟩⟩⟩⟩⟩
   | built start n wide b f out p ihb ihp =>
@@ -611,7 +617,7 @@ theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms
     refine ⟨ok.1,builtOk_mono (fun fs r eq => ?_) ok.2⟩
     cases of_decide_eq_true eq
     exact next
-  | read | write | log | arg | recover | ask | create | look | code | reply =>
+  | read | write | log | arg | closed | ask | create | look | code | reply =>
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
     simp only [checkIn,ht,Option.any_some]
     exact next
@@ -815,8 +821,11 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
   | .clear stop' _ => cond (up.starts g base stop' && x.s.tags.all flat)
       (some ⟨x.fs,{x.stop with top := stop'},up.most,{x.s with mem := remember flat x.s.mem}⟩) none
-  | .loop .. => (p.round g w l code base up x).bind fun r =>
-      cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
+  | .loop h at_ pace body _ =>
+      match zeroLoop g w code base o h at_ pace body up x.fs x.stop x.most x.s with
+      | some t => some ⟨note (bare g) h.i (kept g [h.i] x.fs),{x.stop with top := at_},x.most+32*atMost (bare g) x.fs h.count,t⟩
+      | none => (p.round g w l code base up x).bind fun r =>
+        cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
   | _ => none
 
 def Grow.walks (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) : List Bool → Grow → Stage → Option Stage
@@ -846,6 +855,7 @@ theorem Grow.round_ok {r} (h : p.round g w l code base up x = some r)
   obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
   simp only [grows,Grow.check,split,ht,hj,hu,hv,Option.any_some]
+  apply Bool.or_eq_true_iff.mpr; right
   exact Bool.and_eq_true_iff.mpr ⟨pre,Bool.and_eq_true_iff.mpr ⟨head,Bool.and_eq_true_iff.mpr ⟨body,rest⟩⟩⟩
 
 theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up turn yes x = some y)
@@ -859,6 +869,12 @@ theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up 
     · exact ways_ok hu other next
     · exact ways_ok hu next other
   | loop hd at_ pace a b =>
+    simp only [Grow.strides] at h
+    split at h
+    · rename_i step
+      cases h
+      rw [grows,Grow.check,Bool.or_eq_true]
+      exact .inl ((Option.any_eq_true _ _).mpr ⟨_,step,next⟩)
     obtain ⟨r,hr,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨body,h⟩ := of_cond h
     cases h
@@ -1011,7 +1027,7 @@ def Flow.steps : Flow → Nat
   | .method p => p.steps
   | .choose _ a b | .loop _ a b => a.steps + b.steps + 1
   | .branch _ a b p => a.steps + b.steps + p.steps + 1
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
   | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p | .built _ _ _ _ _ p => p.steps + 1
   | _ => 1
 
@@ -1043,7 +1059,9 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     if beside c then return d.under false (own+c.cost) y most
     return ⟨own,own+c.total+d.total,.fork x y c.parts d.parts⟩
   | .loop _ _ _ body rest =>
-    let ((x,y),up',back) ← p.round g w l code base up x
+    -- A bulk copy has no back edge. Count its seven instructions as one
+    -- stride, including the two already charged in `own`.
+    let some ((x,y),up',back) := p.round g w l code base up x | on 5
     let own := own + span back.head
     let c ← Found.fill most g w l code base nowhere up' (some back) body x
     if own + c.total ≤ most then return ← on (span back.head + c.total)
@@ -1093,7 +1111,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     if own + span j + c.total ≤ most then return ← on (span j + c.total)
     let e ← Found.of most arms g w l code goal rest fs b past
     return ⟨own+span j,own+span j+c.total+e.total,.turn (fs,a) (fs,b) back c.parts e.parts⟩
-  | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
+  | .require .. | .read .. | .write .. | .log .. | .arg .. | .closed .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .built base start b _ o q =>
     let y : Stage := ⟨fs,start,base+1,← begin g base start s⟩
@@ -1171,7 +1189,7 @@ def past (pl : Plan) (st : Seen) (p q : Flow) : Option Seen :=
   | .write .. | .log .. => some st
   | .method _ => some was
   | .require i _ _ => some (cond pl.skip st (m.know 16 true i st))
-  | .arg _ j _ | .recover _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
+  | .arg _ j _ | .closed _ _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
   | .ask _ _ j _ => m.both st 1 j
   | .create _ _ _ j _ => m.both st (2^160-1) j
   | .code _ _ js _ => m.boths js st

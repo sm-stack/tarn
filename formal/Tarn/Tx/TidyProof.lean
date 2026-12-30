@@ -919,11 +919,9 @@ private theorem firstWord_lt (bs : List Nat) : firstWord bs < W := by
   simp only [List.length_append,List.length_map,List.length_take,List.length_replicate]
   omega
 
-theorem recovered_same {cd xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : recovered cd xs k = recovered cd xs k' := by
-  unfold recovered
-  split
-  · rfl
-  · exact same _ _ (firstWord_lt _)
+theorem recovered_same {cd pc xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : closedRun cd pc xs k = closedRun cd pc xs k' := by
+  simp only [closedRun,closedCall,recovered]
+  repeat' first | rfl | split | exact same _ _ (firstWord_lt _)
 
 theorem pick_word {bs : List Nat} {off : Nat} : ∀ n i, ∀ x ∈ pick (codeWord bs off) n i, x < W
   | 0,_,_,h => by cases h
@@ -1786,14 +1784,14 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
       simp only [Flow.eval]
       exact ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr (loadWord_lt _ _))) ends
     · cases h
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
     split at h
     · simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
-      obtain ⟨⟨⟨rfl,has⟩,eq⟩,s',o,h⟩ := h
+      obtain ⟨⟨⟨⟨rfl,rfl⟩,has⟩,eq⟩,s',o,h⟩ := h
       cases beq_iff.mp eq
       simp only [Flow.eval]
       rw [map_same (f.has has)]

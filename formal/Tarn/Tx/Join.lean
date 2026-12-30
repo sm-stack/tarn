@@ -36,7 +36,7 @@ where
 def Flow.lands (lo hi : Nat) (js : List Nat) : Flow → List Nat → Bool
   | .pass, got => js.all (got.contains ·)
   | .alias _ j p, got => inside j && p.lands lo hi js (j::got)
-  | .read _ j p, _ | .arg _ j p, _ | .recover _ j p, _ | .ask _ _ j p, _ | .look _ j p, _ | .reply _ j p, _
+  | .read _ j p, _ | .arg _ j p, _ | .closed _ _ j p, _ | .ask _ _ j p, _ | .look _ j p, _ | .reply _ j p, _
   | .create _ _ _ j p, _ => inside j && p.lands lo hi js []
   | .code _ _ ids p, _ => ids.all inside && p.lands lo hi js []
   | .write _ _ _ p, _ | .log _ _ p, _ | .require _ _ p, _ | .method p, _ => p.lands lo hi js []
@@ -161,7 +161,7 @@ theorem lands_eval (v cd) : ∀ (p : Flow) (ex : Extra) (js got : List Nat) (k k
   | .read q j p,ex,js,_,k,k',e,s,h,he,_,hk | .arg q j p,ex,js,_,k,k',e,s,h,he,_,hk => by
     simp only [Flow.lands,Bool.and_eq_true] at h
     exact lands_eval v cd p ex js [] k k' _ s h.2 (step _ _ _ h.1 he) nofun hk
-  | .recover xs j p,ex,js,_,k,k',e,s,h,he,_,hk => by
+  | .closed pc xs j p,ex,js,_,k,k',e,s,h,he,_,hk => by
     simp only [Flow.lands,Bool.and_eq_true] at h
     simp only [Flow.eval]
     congr 1

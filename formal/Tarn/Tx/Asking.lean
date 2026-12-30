@@ -88,7 +88,7 @@ def covers (f : Moves) : Bool → Flow → Bool
   | on,.choose i a b => f.has [i] && covers f on a && covers f on b
   | on,.method p => covers f on p
   | on,.arg _ j p => f.has [j] && covers f on p
-  | on,.recover xs j p => f.has (j::xs) && covers f on p
+  | on,.closed _ xs j p => f.has (j::xs) && covers f on p
   | on,.ask q x j p => f.has (j::q.args) && f.has x.args && covers f on p
   | on,.look q j p => f.has (j::q.args) && covers f on p
   | on,.code a off js p => f.has (a::off::js) && covers f on p
@@ -116,7 +116,7 @@ def Flow.swap (sw : Nat → Nat → Flow → Flow) : Flow → Flow
   | .require i d p => .require i d (swap sw p)
   | .choose i a b => .choose i (swap sw a) (swap sw b)
   | .method p => .method (swap sw p)
-  | .recover xs j p => .recover xs j (swap sw p)
+  | .closed pc xs j p => .closed pc xs j (swap sw p)
   | .ask q x j p => .ask q x j (swap sw p)
   | .look q j p => .look q j (swap sw p)
   | .code a off js p => .code a off js (swap sw p)
@@ -374,7 +374,7 @@ theorem swapped_eval {sw : Nat → Nat → Flow → Flow} {image args : List Nat
     obtain ⟨e2,h2,eq⟩ := law i j ex e.word e' s ((Tidying.Flow.map f.at_ p).swap sw) k' c.1 h
     rw [eq]
     exact ih _ _ _ _ c.2 same _ _ _ (h2.bind (e' := e2) r c.1 _)
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
     simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
