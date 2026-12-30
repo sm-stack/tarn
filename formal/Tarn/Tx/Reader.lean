@@ -2867,6 +2867,9 @@ private theorem min_left (x y : Nat) (hx : x < W) :
     min x y = wxor x (wmul (wlt y x) (wxor y x)) :=
   (Nat.min_comm x y).trans (min_right y x hx)
 
+private theorem chooseZero (c x y : Nat) :
+    Tarn.choose c x y = if c = 0 then y else x := rfl
+
 /-- An `if` between two numbers, where each is below 2^256. It stays as it is
     otherwise, and the graph has no node for it. -/
 private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
@@ -3376,6 +3379,10 @@ private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
     let some a ← carryBound (x.getArg! 3) | return none
     let some b ← carryBound x.appArg! | return none
     return some (mkAppN (mkConst ``choice_small) #[x.getArg! 1,x.getArg! 2,x.getArg! 3,x.appArg!,a,b])
+  if x.isAppOfArity ``wxor 2 then
+    let some a ← carryBound (x.getArg! 0) | return none
+    let some b ← carryBound x.appArg! | return none
+    return some (mkApp4 (mkConst ``Link.xor_lt) (x.getArg! 0) x.appArg! a b)
   bounded? x
 
 /-- Give the loop word slots for its Nat components. An Option may be
@@ -3389,7 +3396,7 @@ private partial def narrowLoop (e : Expr) : MetaM (Option Simp.Result) := do
   -- An inner initializer may still refer to an outer Nat. Revisit it
   -- after the outer state is unpacked and its bounds are available.
   let some init' ← observing? (pack ty init) | return none
-  let ty' ← inferType init'
+  let ty' ← packedTy ty
   let unpack ← withLocalDeclD `x ty' fun x => do mkLambdaFVars #[x] (← get ty init x)
   let nextTy (a : Expr) := do mkArrow a (← mkArrow (mkConst ``Own) (mkConst ``Run))
   let ways (ty : Expr) (k : Array Expr → MetaM (Expr × Expr)) := do
@@ -3408,8 +3415,8 @@ private partial def narrowLoop (e : Expr) : MetaM (Option Simp.Result) := do
         if t.isAppOfArity ``Link.leave 3 then
           if let some j := next.idxOf? t.appFn!.appArg! then
             let x ← pack ty t.appArg!
-            unless ← isDefEq (unpack.beta #[x]) t.appArg! do
-              throwError "a loop changes an optional value between turns"
+            unless ← withTransparency .all (isDefEq (unpack.beta #[x]) t.appArg!) do
+              throwError "the loop state cannot be recovered from its word slots"
             return .done (mkApp3 (mkConst ``Link.leave) ty' go[j]! x)
         return .continue)
       if next.any (dst.containsFVar ·.fvarId!) then throwError "a loop continuation is not fully applied"
@@ -3418,10 +3425,19 @@ private partial def narrowLoop (e : Expr) : MetaM (Option Simp.Result) := do
   let some (_,_,rhs) := (← inferType h).eq? | throwError "expected an equation"
   return some {expr := rhs,proof? := some h}
 where
+  -- The initial value may have an ABI decoder type. The loop body uses
+  -- its declared type, including its Carried instance.
+  packedTy (ty : Expr) : MetaM Expr := do
+    let ty ← whnfR ty
+    if ty.isAppOfArity ``Prod 2 then return mkApp2 (mkConst ``Prod [0,0]) (← packedTy (ty.getArg! 0)) (← packedTy ty.appArg!)
+    if ty.isAppOf ``Option then return mkConst ``PUnit [.succ .zero]
+    if ty.isConstOf ``Nat then return mkConst ``U256
+    return ty
   pack (ty x : Expr) : MetaM Expr := do
     let ty ← whnfR ty
     if ty.isAppOfArity ``Prod 2 then
-      return ← mkAppM ``Prod.mk #[← pack (ty.getArg! 0) (partOf x 0),← pack ty.appArg! (partOf x 1)]
+      return mkApp4 (mkConst ``Prod.mk [0,0]) (← packedTy (ty.getArg! 0)) (← packedTy ty.appArg!)
+        (← pack (ty.getArg! 0) (partOf x 0)) (← pack ty.appArg! (partOf x 1))
     if ty.isAppOf ``Option then return mkConst ``PUnit.unit [.succ .zero]
     if !ty.isConstOf ``Nat then return x
     let x ← whnfHead x
@@ -3782,6 +3798,9 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← tabled e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
+      if e.isAppOfArity ``Tarn.choose 3 then
+        let h := mkAppN (mkConst ``chooseZero) e.getAppArgs
+        return .visit {expr := (← inferType h).appArg!,proof? := some h}
       if let some r ← chosen e then return .visit r
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
