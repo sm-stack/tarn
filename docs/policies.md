@@ -196,10 +196,13 @@ tarn audit deployed.hex
 
 `tarn audit` checks every byte against `Verified.code` and replays the proof in
 a fresh kernel; verification does not depend on how the optimizer discovered the
-bytes. If only the bytes differ, compare the inputs listed above first. A
-mismatch means the local build does not match the on-chain deployment; it does
-not prove the deployed code is buggy, but nothing is verified about the deployed
-bytes until `tarn audit` passes.
+bytes. For stateful contracts with immutables, `tarn audit` verifies the runtime
+prefix against `Verified.code` and prints the appended 32-byte immutable words
+without checking them against expected values, so verify those printed immutable
+words separately. If only the bytes differ, compare the inputs listed above
+first. A mismatch means the local build does not match the on-chain deployment;
+it does not prove the deployed code is buggy, but nothing is verified about the
+deployed bytes until `tarn audit` passes.
 
 ### Upgrading to a newer Tarn version
 

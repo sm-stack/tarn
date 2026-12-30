@@ -88,11 +88,13 @@ and `--statement-sha256` flag have been removed in favor of the library pins, th
 ## Dual-kernel audit (`leap-kernel`)
 
 By default `tarn audit` replays the proof with stock C++ `leanchecker --fresh`.
-If you do not want to trust a single Lean kernel implementation, install
-zkSecurity's independent safe-Rust
+On stateless projects, if you do not want to trust a single Lean kernel
+implementation, install zkSecurity's independent safe-Rust
 [`leap-kernel`](https://github.com/zksecurity/leap) (whose typed checking engine
 has a machine-checked soundness and consistency proof) and run `tarn audit` with
-`--checker both` or `--checker leap`.
+`--checker both` (dual-kernel replay) or `--checker leap` (`leap-kernel` alone).
+(`--checker` is for stateless projects only; stateful projects replay with
+`leanchecker --fresh`.)
 
 ### 1. Install `leap-kernel`
 
@@ -141,7 +143,10 @@ requires both stock `leanchecker --fresh` and `leap-kernel` to accept the proof.
 ## What a pass guarantees
 
 1. **Exact byte match** between the supplied runtime and `Verified.code` (a
-   single differing byte fails with its offset).
+   single differing byte fails with its offset). For stateful contracts with
+   immutables, `tarn audit` verifies the runtime prefix against `Verified.code`
+   and prints each appended 32-byte immutable word separately for manual
+   verification.
 2. **Fresh proof replay** of `.tarn/Statements.lean` and all imported modules
    through `leanchecker --fresh` (plus `leap-kernel` under `--checker both`).
 3. **Strict axiom check** confirming `Verified.bytecode` (and `Verified.encodedCall`

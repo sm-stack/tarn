@@ -106,9 +106,13 @@ Semantic TCB).
 - **Strict axioms.** `Verified.bytecode` must depend strictly on
   `[propext, Quot.sound]`.
 - **Fresh kernel replay.** `leanchecker --fresh` (and optionally `leap-kernel`
-  with `--checker both`) re-verifies every proof in a clean kernel.
+  with `--checker both` on stateless projects) re-verifies every proof in a
+  clean kernel.
 - **Exact bytecode match.** The runtime bytes supplied to `tarn audit` must
-  match `Verified.code` byte for byte.
+  match `Verified.code` byte for byte. For stateful contracts with immutables,
+  `tarn audit` verifies the runtime prefix against `Verified.code` and prints
+  each appended 32-byte immutable word separately without checking those values
+  against expected arguments; verify the printed immutable words separately.
 
 You still trust Lean's kernel and toolchain, the Tarn source revision used to
 build the `tarn` binary, and that the target chain's EVM matches `Machine.lean`

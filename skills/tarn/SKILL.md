@@ -55,7 +55,8 @@ tarn audit --claim Spec.my_theorem   # premises, pinned claim definitions, trans
                     # (--strict-axioms also rejects Classical.choice; repeat --claim to check multiple theorems in one build;
                     # does not replay proofs)
 tarn audit          # verify library pins (29 stateless / 97 stateful), scan sources, match bytes, replay with leanchecker --fresh
-                    # (--checker leap|both adds leap-kernel; pass deployed.hex to verify on-chain bytes)
+                    # (stateless only: --checker leap replays in leap-kernel alone; --checker both runs dual-kernel replay;
+                    # pass deployed.hex to verify on-chain bytes; for stateful immutables, verify printed immutable words separately)
 tarn deploy         # Forge deployment script (local simulation unless --rpc-url and --broadcast are passed)
 forge test -vv      # full Solidity/Foundry unit, differential, and fuzz suites
 ```

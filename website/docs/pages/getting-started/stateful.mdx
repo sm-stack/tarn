@@ -56,7 +56,8 @@ def increment : Tx U256 := tarn_do
 and division-by-zero panics. Once Lean's kernel checks the proof, `tarn build`
 exports a Solidity interface (with events and custom errors) and a deployment
 library for the verified bytecode. `tarn test` runs Foundry tests against those
-exports and reports the exact Lean source line for any unexpected revert.
+exports and maps revert PCs from failed tests back to Lean source lines on a
+best-effort basis when trace and span data are available.
 
 ## Next steps
 

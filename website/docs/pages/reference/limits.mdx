@@ -64,7 +64,7 @@ input by forwarding too little gas.
 
 | | Stateless | Stateful |
 | --- | --- | --- |
-| Trigger | No single layout fits. `split = "never"` in [`[build]`](/reference/manifest#build) disables splitting | No single layout fits (automatic; no manifest flag required or available to disable it) |
+| Trigger | No single layout fits. `split = "never"` in [`[build]`](/reference/manifest#build) disables splitting | No single layout fits (automatic; if the initial layout is far over the cap, a fast-path size scout can proceed straight to splitting instead of finishing a full single-contract search) |
 | First step | | Repeated code blocks are outlined and shared, prioritizing methods with the lowest [`[weights]`](/reference/manifest#weights) |
 | Splitting | Stages marked `@[internal]` move into satellites called via `STATICCALL` | Methods move into facets called via `DELEGATECALL` from a router, lowest weights first; small methods that still fit return to the router |
 | Runtime overhead | One `STATICCALL` per cut crossed (2,600 gas cold access on first use of a satellite) | About 2,900 gas per call to a moved method (2,600 gas cold access on first use of a facet) |

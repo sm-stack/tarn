@@ -87,8 +87,8 @@ Two more pitfalls are demonstrated as counterexample theorems in
 
 Every predicate except `.any` is an explicit assumption visible in the theorem
 statement. [examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/formal/Spec.lean)
-proves `deposit` under `Reentered dispatch` and proves in `token_keeps` that its
-reentrancy lock enforces that assumption.
+proves `deposit` under the `Reentered dispatch` assumption and proves in
+`token_keeps` that its reentrancy lock preserves storage while held.
 [tests/std](https://github.com/sm-stack/tarn/blob/main/tests/std/formal/Spec.lean)
 proves `withdraw` under `Locked lock`.
 

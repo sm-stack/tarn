@@ -176,8 +176,9 @@ argument:
 | `Preserves I` | Any callee invoked when invariant `I` holds returns with `I` still holding |
 
 Start with `.any`, and strengthen the assumption only where a proof requires it.
-[examples/vault](../examples/vault/README.md) proves its methods under
-`Reentered dispatch` and proves that its lock enforces that property.
+[examples/vault](../examples/vault/README.md) assumes `Reentered dispatch` (that
+external callees can modify storage only through the vault's own methods) and
+proves in `token_keeps` that its reentrancy lock preserves storage while held.
 
 ## Storage layout and `struct!`
 

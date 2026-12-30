@@ -157,11 +157,12 @@ call, initial state, and external callee response.
 | Safe v1.4.1 | None (bytecode equivalence only) | Any functional Safe property, such as signature threshold enforcement |
 | Seaport 1.6 (basic orders) | A committed call either fills one open order, increments the caller's counter, or leaves storage unchanged; no reentrant call modifies storage while an order is being filled | Filler authorization and exact token transfer delivery |
 | Uniswap v3 (pool math) | Exactness of `mulDiv`, lifted to compiled bytecode | Price-to-tick accuracy bounds and `computeSwapStep` behavior |
-| Solady | Exact return values for 67 of the 77 methods, plus separate proofs for `sort`, `hasDuplicate`, Base64, and the six stateful contracts | The remaining 10 methods (differentially tested only) |
+| Solady | Exact return values for 67 of the 77 methods, plus separate proofs for `sort`, `hasDuplicate`, Base64, and the six stateful contracts | Among the remaining 10 methods: `expWad`, `lnWad`, and `dateToEpochDay` have partial source-level proofs (not lifted to bytecode); `epochDayToDate` is unproved standalone (`timestampToDate` is proved); and `rpow`, `countZeroBytes`, `reverseBits`, `reverseBytes`, `commonNibblePrefix`, and `commonBytePrefix` have bytecode-to-source equivalence plus differential tests without functional specs |
 
 Equivalence to each upstream Solidity contract is validated by differential
-testing rather than proved. Contract invariants assume distinct storage slots
-(collision-free Keccak) and that external callees can modify the contract's
-storage only by calling back into its methods. Keccak-256 and `ecrecover` are
-abstract model parameters, and gas sits outside the model. Each benchmark README
-lists its exact premises.
+testing rather than proved. Contract invariants assume distinctness of the
+specific storage slots accessed by a call (rather than a global
+collision-freedom assumption over all 2^160 addresses) and that external callees
+can modify the contract's storage only by calling back into its methods.
+Keccak-256 and `ecrecover` are abstract model parameters, and gas sits outside
+the model. Each benchmark README lists its exact premises.

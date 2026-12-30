@@ -62,7 +62,7 @@ build:
 
 | Contract | Sample call | Tarn gas | Baseline | Delta | Lowest in | Runtime |
 | --- | --- | ---: | --- | ---: | --- | ---: |
-| [ERC-20](benchmarks/erc20/README.md) | `transfer` (existing holder) | **12,111** | Solady (12,409) | **-2.4%** | All but `totalSupply` and `decimals` | **1,292 B** / 1,791 B |
+| [ERC-20](benchmarks/erc20/README.md) | `transfer` (existing holder, 200 runs) | **12,111** | Solady (12,409) | **-2.4%** | All but `totalSupply` and `decimals` (at 200 runs) | **1,292 B** / 1,791 B |
 | [Morpho Blue](benchmarks/morpho-blue/README.md) | `supply` | **72,812** | `solc 0.8.19 --via-ir` (77,531) | **-6.1%** | Every row | **11,568 B** / 12,746 B |
 | [Safe v1.4.1](benchmarks/safe/README.md) | `execTransaction`, 2 signatures | **32,440** | `solc 0.8.34 --via-ir` (34,464) | **-5.9%** | 96 of 98 calls | 16,466 B / **10,429 B** |
 | [Seaport 1.6 (basic orders)](benchmarks/seaport/README.md) | ETH to ERC721, 1 recipient | **61,418** | `solc 0.8.24 --via-ir` (62,388) | **-1.6%** | 38 of 39 calls | 17,655 B / **7,333 B** |
@@ -70,7 +70,9 @@ build:
 | [Solady libraries](benchmarks/solady/README.md) | `fullMulDiv` (512-bit) | **602** | `solc 0.8.34 --via-ir` (759) | **-20.7%** | 71 of 77 methods | `FixedPointMathLib`: 2,069 B / **1,847 B** |
 
 Seaport and Uniswap v3 cover only the named subsets (basic orders and pool math,
-respectively). The 77 Solady methods exclude `copy` (which improves in gas) and
+respectively). The ERC-20 row compares builds at 200 optimizer runs (at 2,000
+runs, Solady uses 12,397 gas on `transfer` and beats Tarn by 1 gas on
+`approve`). The 77 Solady methods exclude `copy` (which improves in gas) and
 `sort`, `insertionSort`, `hasDuplicate`, Base64, and `sha2` (which regress in
 gas across many rows). Six stateful Solady contracts are benchmarked separately
 in [benchmarks/solady/STATEFUL.md](benchmarks/solady/STATEFUL.md). Each
@@ -128,8 +130,8 @@ and on-chain `tarn audit deployed.hex`.
   a stateless project and 97 for a stateful project, including the
   [library and its macros](CLAUDE.md#trust-boundary) audited once per
   version, enforces `[propext, Quot.sound]`, and replays with
-  `leanchecker --fresh` (plus optional
-  `--checker both` dual-kernel replay with `leap-kernel`).
+  `leanchecker --fresh` (plus optional `--checker both` dual-kernel replay with
+  `leap-kernel` on stateless projects).
   See the [TCB reading guide](docs/tcb-guide.md) for the exact files to review,
   in order.
 - For standard `@[external]` contracts, `tarn audit --summary` shows the routing
