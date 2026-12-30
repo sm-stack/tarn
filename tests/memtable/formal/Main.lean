@@ -13,7 +13,6 @@ error! Short (at_ : U256)
 /-- An insertion sort in place. -/
 @[external "sort(uint256[])(uint256[])"]
 def sort (xs : CallArray U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut t : Array U256 := #[]
   for i in [0:xs.len] do
     t := t.push (← xs.item i)
@@ -31,7 +30,6 @@ def sort (xs : CallArray U256) : Tx (List Nat) := do
 /-- A heap sort: the largest word goes to the end, and the last one sinks. -/
 @[external "heap(uint256[])(uint256[])"]
 def heap (xs : CallArray U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut t : Array U256 := #[]
   for i in [0:xs.len] do
     t := t.push (← xs.item i)

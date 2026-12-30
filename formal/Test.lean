@@ -26,6 +26,7 @@ import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Arms
 import Test.Tx.Bits
+import Test.Tx.Bounds
 import Test.Tx.Buffer
 import Test.Tx.Bundle
 import Test.Tx.Split

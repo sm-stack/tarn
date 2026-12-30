@@ -81,7 +81,7 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
-  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/memtable tests/tables tests/raw tests/places tests/zones tests/replies tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector tests/pool tests/foundry
+  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/memtable tests/counts tests/tables tests/raw tests/places tests/zones tests/replies tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector tests/pool tests/foundry
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
@@ -97,7 +97,7 @@ GOALS    := check-abi check-tutorial
 LONGEST  := test examples/highlevel check-tutorial tests/zones tests/lists tests/memtable tests/replies \
   tests/stacked tests/pieces tests/region examples/vault tests/array tests/outline tests/join tests/hybrid \
   tests/pool tests/encode tests/ticks tests/nested tests/erc20 tests/signed tests/control tests/dynamic \
-  tests/do tests/wide tests/places tests/pair tests/flags tests/tables tests/vault tests/factory tests/payouts \
+  tests/do tests/wide tests/places tests/pair tests/flags tests/tables tests/counts tests/vault tests/factory tests/payouts \
   examples/rom tests/witness tests/router tests/names tests/batch tests/phaseb tests/checked tests/tx \
   examples/clz check-abi tests/vector tests/market tests/std tests/straight tests/calls tests/hash \
   tests/facets tests/refund tests/errors tests/flash benchmarks/erc20 tests/permit tests/raw tests/weights \
@@ -116,7 +116,7 @@ SHARD_TX_A2     := tests/lists tests/outline tests/pool tests/dynamic tests/pair
 SHARD_TX_B1     := tests/memtable tests/region tests/join tests/nested tests/wide tests/payouts tests/batch \
   tests/phaseb tests/std tests/raw tests/weights tests/create tests/unread
 SHARD_TX_B2     := tests/stacked tests/pieces tests/hybrid tests/encode tests/flags tests/witness tests/names \
-  tests/checked tests/vector tests/permit tests/erc721 tests/packed
+  tests/checked tests/counts tests/vector tests/permit tests/erc721 tests/packed
 SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
 SHARD_FIXTURES  := examples/highlevel check-tutorial

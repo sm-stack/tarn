@@ -13,7 +13,6 @@ error! Missing (at_ : U256)
 /-- Five words a turn, one of them below 2^160, and two before them all. -/
 @[external "received(uint256[],address)()"]
 def received (amounts : CallArray U256) (to : Address) : Tx Unit := do
-  Core.req (decide (amounts.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:amounts.len] do
     let amount ← amounts.item i
@@ -24,7 +23,6 @@ def received (amounts : CallArray U256) (to : Address) : Tx Unit := do
     twice. -/
 @[external "twice(uint256[],address,address)()"]
 def twice (amounts : CallArray U256) (first second : Address) : Tx Unit := do
-  Core.req (decide (amounts.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:amounts.len] do
     let amount ← amounts.item i
@@ -39,7 +37,6 @@ def twice (amounts : CallArray U256) (first second : Address) : Tx Unit := do
     error with an argument while the list is open. -/
 @[external "executed(uint256[],address)()"]
 def executed (amounts : CallArray U256) (to : Address) : Tx Unit := do
-  Core.req (decide (amounts.len < 2^59)) []
   let mut items : List Nat := []
   for i in [0:amounts.len] do
     let amount ← amounts.item i
@@ -51,7 +48,6 @@ def executed (amounts : CallArray U256) (to : Address) : Tx Unit := do
 /-- The words since the last zero. -/
 @[external "since(uint256[])()"]
 def since (xs : CallArray U256) : Tx Unit := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -63,7 +59,6 @@ def since (xs : CallArray U256) : Tx Unit := do
 /-- The hash of hashes, as EIP-712 has it for an array of structs. -/
 @[external "digest(uint256[])(bytes32)"]
 def digest (xs : CallArray U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut hashes : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -74,7 +69,6 @@ def digest (xs : CallArray U256) : Tx (List Nat) := do
     many bytes the second returned. The failure of the second is the method's. -/
 @[external "asked(uint256[],address)()"]
 def asked (xs : CallArray U256) (to : Address) : Tx Unit := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -89,7 +83,6 @@ def asked (xs : CallArray U256) (to : Address) : Tx Unit := do
     after 7. What was there before a 5 is dropped. -/
 @[external "mixed(uint256[])(bytes)"]
 def mixed (xs : CallArray U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   let mut sum : U256 := 0
   for i in [0:xs.len] do
@@ -111,7 +104,6 @@ def mixed (xs : CallArray U256) : Tx (List Nat) := do
 /-- Bytes of the calldata behind the words of a loop. -/
 @[external "behind(uint256[],bytes)()"]
 def behind (xs : CallArray U256) (data : CallBytes) : Tx Unit := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -122,7 +114,6 @@ def behind (xs : CallArray U256) (data : CallBytes) : Tx Unit := do
     whole reply of the one that did it goes back. -/
 @[external "either(uint256[],address,address)(bytes)"]
 def either (xs : CallArray U256) (one other : Address) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -137,7 +128,6 @@ def either (xs : CallArray U256) (one other : Address) : Tx (List Nat) := do
 /-- A turn hashes bytes of any length and logs a whole reply. -/
 @[external "noted(uint256[],address,bytes)(bytes32)"]
 def noted (xs : CallArray U256) (to : Address) (data : CallBytes) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut hashes : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -152,7 +142,6 @@ def noted (xs : CallArray U256) (to : Address) (data : CallBytes) : Tx (List Nat
 /-- The answer to the bytes of a list is read only if it is long enough. -/
 @[external "answered(uint256[],address)()"]
 def answered (xs : CallArray U256) (to : Address) : Tx Unit := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i
@@ -165,7 +154,6 @@ def answered (xs : CallArray U256) (to : Address) : Tx Unit := do
 /-- A log of a list, and then a word that one way of an `if` changes. -/
 @[external "changed(uint256[],bool)()"]
 def changed (xs : CallArray U256) (more : Bool) : Tx Unit := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let x ← xs.item i

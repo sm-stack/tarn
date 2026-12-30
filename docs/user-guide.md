@@ -2329,8 +2329,12 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   `break` after it added some. Only words come before the list, and words or
   bytes may follow it.
 - As many turns as an argument has elements are fine: an array or `bytes` of
-  2^64 elements or more reverts before the method runs. Bound any other count
-  before the loop, as in `Core.req (decide (n < 2^64)) []`.
+  2^64 elements or more reverts before the method runs. So is a count made from
+  such a length, as `wdiv (wadd xs.len 2) 3` or `wshl (wsub 256 (wclz (wmul 2 xs.len))) 1`,
+  and one that is small whatever its words are, as `wand n 63`. Sums, products,
+  differences, quotients, remainders, `wand`, shifts and `wclz` count, where
+  nothing can wrap. Bound any other count before the loop, as in
+  `Core.req (decide (n < 2^64)) []`.
 - While the list grows a turn may hash, log, call and loop, and a list can go to
   several logs and calls. Nothing is stored until it is handed over for the last
   time.
@@ -2393,7 +2397,6 @@ or a sum for each account needs. Open `Tarn.Surface` for `Checked`:
 ```lean
 @[external "sort(uint256[])(uint256[])"]
 def sort (xs : CallArray U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^59)) []
   let mut t : Array U256 := #[]
   for i in [0:xs.len] do
     t := t.push (← xs.item i)
@@ -2410,7 +2413,7 @@ def sort (xs : CallArray U256) : Tx (List Nat) := do
 ```
 
 - It starts as `#[]`, and each turn of one loop ends with `t := t.push x`. For
-  `n` zeros push `0` in a loop of `n` turns, with `n` bounded before it. A turn
+  `n` zeros push `0` in a loop of `n` turns, with `n` bounded as for a list. A turn
   may leave by `break` and adds nothing then.
 - `Checked.get t i` and `Checked.set t i x` revert with `Panic(0x32)` where `i`
   is not below `t.size`. Go on with what `set` gives: the array from before a
