@@ -108,7 +108,7 @@ CLAIMS_merkle := Spec.Merkle.runtime
 CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
 CLAIMS_ecdsa := Spec.Ecdsa.recover_bytes Spec.Ecdsa.message Spec.Ecdsa.canonical_bytes
 CLAIMS_hash := Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff
-CLAIMS_sort := Spec.Sorted.searchSorted_finds Spec.Sorted.union_runs
+CLAIMS_sort := $(addprefix Spec.Sorted.,searchSorted_finds sort_sorts hasDuplicate_iff copy_runs union_runs)
 CLAIMS_base64 := Spec.Base64.runtime_encode Spec.Base64.runtime_decode Spec.Base64.runtime_round_trip
 CLAIMS_ownable := OwnedSpec.OwnedSpec.complete_result Spec.OwnableSpec.runtime_stranger Spec.OwnableSpec.runtime_create
 CLAIMS_ownable-roles := Spec.RolesSpec.grant_result Spec.RolesSpec.owner_check Spec.RolesSpec.runtime_stranger
@@ -166,7 +166,8 @@ METHODS_hash := hash($(W)) hash($(W),$(W)) hash($(W),$(W),$(W)) hash($(W),$(W),$
   hash(bytes32[]) eq(bytes32,bytes) eq(bytes,bytes32) hash(bytes,uint256,uint256) hash(bytes,uint256) hash(bytes) \
   hashCalldata(bytes,uint256,uint256) hashCalldata(bytes,uint256) hashCalldata(bytes)
 METHODS_sort := isSorted(uint256[]) isSortedAndUniquified(uint256[]) searchSorted(uint256[],uint256) \
-  inSorted(uint256[],uint256) reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
+  inSorted(uint256[],uint256) insertionSort(uint256[]) sort(uint256[]) hasDuplicate(uint256[]) copy(uint256[]) \
+  reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
   intersection(uint256[],uint256[]) union(uint256[],uint256[])
 METHODS_base64 := encode(bytes) encode(bytes,bool) encode(bytes,bool,bool) decode(string)
 METHODS_ownable := transferOwnership(address) renounceOwnership() requestOwnershipHandover() \

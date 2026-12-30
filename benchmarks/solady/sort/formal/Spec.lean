@@ -5,6 +5,10 @@
 import Statements
 import Given
 import Reads
+import Passes
+import Slots
+import Tarn.Proof.Sound
+import Tarn.Tx.DynamicProof
 import Tarn.Tx.Facet
 
 namespace Sorted
@@ -27,6 +31,32 @@ private theorem req_ok {α : Type} {p : Prop} [Decidable p] {k : Tx α} {cd : Tx
     (Core.req (decide p) [] >>= fun _ => k : Tx α) cd s = k cd s := by
   unfold Core.req
   rw [decide_eq_true h]
+  rfl
+
+theorem copy_exact (a : CallArray U256) (xs : List Nat) (cd : TxCall) (s : Own) (lies : Lies cd a xs) (small : xs.length < 2^59)
+    (room : a.off + 32 * xs.length < 2^256) : copy a cd s = output (arrayBytes xs) s := by
+  have words (n : Nat) : ∀ k, k + n = xs.length → readWords cd.data (a.off + 32 * k) n = xs.drop k := by
+    induction n with
+    | zero => exact fun k e => (List.drop_eq_nil_of_le (by omega)).symm
+    | succ n ih =>
+      intro k e
+      have here := lies.2 k (by omega)
+      rw [show wmul 32 k = 32 * k from Nat.mod_eq_of_lt (by omega), add_eq (by omega)] at here
+      rw [List.drop_eq_getElem_cons (by omega), ← here, ← ih (k+1) (by omega)]
+      rfl
+  have bytes : bytesAt cd.data a.off (32 * xs.length) = wordsBytes xs := by
+    rw [Kernel.bytesAt_words]
+    exact congrArg wordsBytes (words xs.length 0 (Nat.zero_add _))
+  have size : wmul 32 a.len = 32 * xs.length := by rw [lies.1]; exact Nat.mod_eq_of_lt (by omega)
+  have read : (liftM (CallArray.bytes ⟨a.off,wmul 32 a.len⟩) : Tx (List Nat)) cd s = .pure (wordsBytes xs) s := by
+    show View.toTx (View.need (decide (wmul 32 a.len < 2^64)) >>= _) cd s = _
+    rw [size, decide_eq_true (by omega)]
+    exact congrArg (RunWith.pure · s) bytes
+  unfold copy
+  refine (bind_ok read).trans ?_
+  rw [lies.1]
+  show output (encoded [Arg.ofWords xs]) s = _
+  rw [array_answer]
   rfl
 
 theorem reverse_exact (a : CallArray U256) (xs : List Nat) (cd : TxCall) (s : Own) (lies : Lies cd a xs) (small : xs.length < 2^64) :
@@ -421,7 +451,7 @@ private theorem answer {xs : List Nat} (small : ∀ x ∈ xs, x < 2^256) (count 
 
 /-- `cast sig` prints the same. -/
 theorem selectors : dispatch.methods.map (·.selector) =
-    [0x7a60c96f,0x48cd5b93,0x72e7cd6c,0x428c7bee,0xa9333cfc,0xacc0f2f5,0x1daac26e,0x1e100bbc,0x2063165d] := rfl
+    [0x7a60c96f,0x48cd5b93,0x72e7cd6c,0x428c7bee,0x6297206f,0x9ec8b026,0x7cf7d2f5,0x8d80fe50,0xa9333cfc,0xacc0f2f5,0x1daac26e,0x1e100bbc,0x2063165d] := rfl
 
 /-- The numbers of an array that a caller gives. -/
 abbrev nums (xs : List U256) : List Nat := xs.map (·.val)
@@ -443,6 +473,12 @@ private theorem lies {cd : TxCall} {off : Nat} {xs : List U256}
   refine ⟨⟨by rw [Given.words_count, List.length_map],fun i hi => ?_⟩,by rw [List.length_map]; omega⟩
   rw [List.getElem_map]
   exact Given.words_at h i (by rw [List.length_map] at hi; exact hi)
+
+private theorem sorted_answer {xs : List U256} {out : List Nat} (same : out.Perm (nums xs)) (count : out.length < 2^256) (cd : TxCall) (s : Own) :
+    returnBytes (encoded [.ofWords out]) cd s = Run.returns (32 :: out.length :: out) s := by
+  show output (encoded [Arg.ofWords out]) s = _
+  rw [array_answer]
+  exact answer (fun x m => nums_lt x (same.mem_iff.mp m)) count s
 
 /-- `isSorted`: whether each number is as high as all before it. -/
 theorem isSorted_iff (xs : List U256) (short : xs.length < 2^64) (canonical : ABI.Canonical dispatch.methods[0] [Given.words xs]) (cd : TxCall) (s : Own)
@@ -511,13 +547,71 @@ theorem inSorted_iff (xs : List U256) (short : xs.length < 2^64) (needle : U256)
   · rw [ite_eq_left (q.iff.mp rfl)]
     rfl
 
-/-- `reverse`: the numbers from the last to the first. -/
-theorem reverse_runs (xs : List U256) (short : xs.length < 2^64) (canonical : ABI.Canonical dispatch.methods[4] [Given.words xs])
+/-- `insertionSort`: the numbers in order, each as often as it was given. -/
+theorem insertionSort_sorts (xs : List U256) (short : xs.length < 2^64) (canonical : ABI.Canonical dispatch.methods[4] [Given.words xs])
     (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    EVM.Runs (External.input dispatch.methods[4] [Given.words xs] cd) s Verified.code
-      (.returns (32 :: xs.length :: (nums xs).reverse) s) := by
+    ∃ out, EVM.Runs (External.input dispatch.methods[4] [Given.words xs] cd) s Verified.code (.returns (32 :: out.length :: out) s) ∧
+      Ascending out ∧ out.Perm (nums xs) := by
   have here := (lies (off := 32) (xs := xs)
     (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[4] [Given.words xs] cd) rfl).1).1
+  have count : (nums xs).length = xs.length := List.length_map _
+  obtain ⟨t,run,order,same⟩ := insertionSort_ok _ _ _ s here (by omega)
+  refine ⟨numbers t,runs (List.getElem_mem _) canonical cd s free ?_,order,same⟩
+  refine (Given.taken (36+32,ABI.count (Given.words xs)) (fun a => insertionSort a) (by rw [Given.words_count]; exact short) _ s).trans ?_
+  exact run.trans (sorted_answer same (by rw [same.length_eq]; omega) _ s)
+
+/-- `sort`: the same, by another way for more than 24 numbers. -/
+theorem sort_sorts (xs : List U256) (short : xs.length < 2^64) (canonical : ABI.Canonical dispatch.methods[5] [Given.words xs])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    ∃ out, EVM.Runs (External.input dispatch.methods[5] [Given.words xs] cd) s Verified.code (.returns (32 :: out.length :: out) s) ∧
+      Ascending out ∧ out.Perm (nums xs) := by
+  have here := (lies (off := 32) (xs := xs)
+    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[5] [Given.words xs] cd) rfl).1).1
+  have count : (nums xs).length = xs.length := List.length_map _
+  obtain ⟨t,run,order,same⟩ := sort_ok _ _ _ s here (by omega)
+  refine ⟨numbers t,runs (List.getElem_mem _) canonical cd s free ?_,order,same⟩
+  refine (Given.taken (36+32,ABI.count (Given.words xs)) (fun a => sort a) (by rw [Given.words_count]; exact short) _ s).trans ?_
+  exact run.trans (sorted_answer same (by rw [same.length_eq]; omega) _ s)
+
+/-- `hasDuplicate`: whether a number is there twice. The table has more than two
+    slots for each number, hence the bound. -/
+theorem hasDuplicate_iff (xs : List U256) (short : xs.length < 2^63) (canonical : ABI.Canonical dispatch.methods[6] [Given.words xs])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[6] [Given.words xs] cd) s Verified.code
+      (.returns [if (nums xs).Nodup then 0 else 1] s) := by
+  have here := (lies (off := 32) (xs := xs)
+    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[6] [Given.words xs] cd) rfl).1).1
+  have count : (nums xs).length = xs.length := List.length_map _
+  refine runs (List.getElem_mem _) canonical cd s free ?_
+  refine (Given.taken (36+32,ABI.count (Given.words xs)) (fun a => hasDuplicate a >>= fun b => pure [boolWord b])
+    (by rw [Given.words_count]; show xs.length < 2^64; omega) _ s).trans ?_
+  refine (bind_ok (hasDuplicate_exact _ _ _ s here (by omega))).trans ?_
+  show RunWith.pure [boolWord _] s = _
+  by_cases h : (nums xs).Nodup
+  · rw [ite_eq_left h, decide_eq_true h]
+    rfl
+  · rw [ite_eq_right h, decide_eq_false h]
+    rfl
+
+/-- `copy`: the array itself. It is less than 2^64 bytes. -/
+theorem copy_runs (xs : List U256) (short : xs.length < 2^59) (canonical : ABI.Canonical dispatch.methods[7] [Given.words xs])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[7] [Given.words xs] cd) s Verified.code (.returns (32 :: xs.length :: nums xs) s) := by
+  have here := (lies (off := 32) (xs := xs)
+    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[7] [Given.words xs] cd) rfl).1).1
+  have count : (nums xs).length = xs.length := List.length_map _
+  refine runs (List.getElem_mem _) canonical cd s free ?_
+  refine (Given.taken (36+32,ABI.count (Given.words xs)) (fun a => copy a) (by rw [Given.words_count]; show xs.length < 2^64; omega) _ s).trans ?_
+  refine (copy_exact _ _ _ s here (by omega) (by show 36 + 32 + 32 * (nums xs).length < 2^256; omega)).trans ((answer nums_lt (by omega) s).trans ?_)
+  rw [count]
+
+/-- `reverse`: the numbers from the last to the first. -/
+theorem reverse_runs (xs : List U256) (short : xs.length < 2^64) (canonical : ABI.Canonical dispatch.methods[8] [Given.words xs])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[8] [Given.words xs] cd) s Verified.code
+      (.returns (32 :: xs.length :: (nums xs).reverse) s) := by
+  have here := (lies (off := 32) (xs := xs)
+    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[8] [Given.words xs] cd) rfl).1).1
   have count : (nums xs).length = xs.length := List.length_map _
   refine runs (List.getElem_mem _) canonical cd s free ?_
   refine (Given.taken (36+32,ABI.count (Given.words xs)) (fun a => reverse a) (by rw [Given.words_count]; exact short) _ s).trans ?_
@@ -527,11 +621,11 @@ theorem reverse_runs (xs : List U256) (short : xs.length < 2^64) (canonical : AB
 
 /-- `uniquifySorted` of an array in order: each of its numbers once, in order. -/
 theorem uniquifySorted_runs (xs : List U256) (short : xs.length < 2^64) (order : Ascending (nums xs))
-    (canonical : ABI.Canonical dispatch.methods[5] [Given.words xs]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    ∃ out, EVM.Runs (External.input dispatch.methods[5] [Given.words xs] cd) s Verified.code (.returns (32 :: out.length :: out) s) ∧
+    (canonical : ABI.Canonical dispatch.methods[9] [Given.words xs]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    ∃ out, EVM.Runs (External.input dispatch.methods[9] [Given.words xs] cd) s Verified.code (.returns (32 :: out.length :: out) s) ∧
       Strict out ∧ ∀ x, x ∈ out ↔ x ∈ nums xs := by
   have here := (lies (off := 32) (xs := xs)
-    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[5] [Given.words xs] cd) rfl).1).1
+    (Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[9] [Given.words xs] cd) rfl).1).1
   have count : (nums xs).length = xs.length := List.length_map _
   have few := unique_length (nums xs)
   obtain ⟨a,b⟩ := unique_spec order
@@ -542,10 +636,10 @@ theorem uniquifySorted_runs (xs : List U256) (short : xs.length < 2^64) (order :
 /-- `difference` of two arrays that are in order and have no number twice: what is in the first and not in the second,
     in order and once. -/
 theorem difference_runs (xs ys : List U256) (small : xs.length + ys.length < 2^64) (hx : Strict (nums xs)) (hy : Strict (nums ys))
-    (canonical : ABI.Canonical dispatch.methods[6] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    ∃ out, EVM.Runs (External.input dispatch.methods[6] [Given.words xs,Given.words ys] cd) s Verified.code
+    (canonical : ABI.Canonical dispatch.methods[10] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    ∃ out, EVM.Runs (External.input dispatch.methods[10] [Given.words xs,Given.words ys] cd) s Verified.code
       (.returns (32 :: out.length :: out) s) ∧ Strict out ∧ ∀ x, x ∈ out ↔ x ∈ nums xs ∧ x ∉ nums ys := by
-  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[6] [Given.words xs,Given.words ys] cd) rfl
+  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[10] [Given.words xs,Given.words ys] cd) rfl
   have here := (lies (off := 64) (xs := xs) given.1).1
   have there := (lies (off := 64 + ABI.AbiParam.tailSize (.tail (some (.uint 256)) false) (Given.words xs)) (xs := ys) given.2.1).1
   have cx : (nums xs).length = xs.length := List.length_map _
@@ -562,10 +656,10 @@ theorem difference_runs (xs ys : List U256) (small : xs.length + ys.length < 2^6
 /-- `intersection` of two arrays that are in order and have no number twice: what is in both,
     in order and once. -/
 theorem intersection_runs (xs ys : List U256) (small : xs.length + ys.length < 2^64) (hx : Strict (nums xs)) (hy : Strict (nums ys))
-    (canonical : ABI.Canonical dispatch.methods[7] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    ∃ out, EVM.Runs (External.input dispatch.methods[7] [Given.words xs,Given.words ys] cd) s Verified.code
+    (canonical : ABI.Canonical dispatch.methods[11] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    ∃ out, EVM.Runs (External.input dispatch.methods[11] [Given.words xs,Given.words ys] cd) s Verified.code
       (.returns (32 :: out.length :: out) s) ∧ Strict out ∧ ∀ x, x ∈ out ↔ x ∈ nums xs ∧ x ∈ nums ys := by
-  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[7] [Given.words xs,Given.words ys] cd) rfl
+  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[11] [Given.words xs,Given.words ys] cd) rfl
   have here := (lies (off := 64) (xs := xs) given.1).1
   have there := (lies (off := 64 + ABI.AbiParam.tailSize (.tail (some (.uint 256)) false) (Given.words xs)) (xs := ys) given.2.1).1
   have cx : (nums xs).length = xs.length := List.length_map _
@@ -582,10 +676,10 @@ theorem intersection_runs (xs ys : List U256) (small : xs.length + ys.length < 2
 /-- `union` of two arrays that are in order and have no number twice: what is in one of them or in both,
     in order and once. -/
 theorem union_runs (xs ys : List U256) (small : xs.length + ys.length < 2^64) (hx : Strict (nums xs)) (hy : Strict (nums ys))
-    (canonical : ABI.Canonical dispatch.methods[8] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    ∃ out, EVM.Runs (External.input dispatch.methods[8] [Given.words xs,Given.words ys] cd) s Verified.code
+    (canonical : ABI.Canonical dispatch.methods[12] [Given.words xs,Given.words ys]) (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    ∃ out, EVM.Runs (External.input dispatch.methods[12] [Given.words xs,Given.words ys] cd) s Verified.code
       (.returns (32 :: out.length :: out) s) ∧ Strict out ∧ ∀ x, x ∈ out ↔ x ∈ nums xs ∨ x ∈ nums ys := by
-  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[8] [Given.words xs,Given.words ys] cd) rfl
+  have given := Place.given canonical cd.chain cd.value (cd := External.input dispatch.methods[12] [Given.words xs,Given.words ys] cd) rfl
   have here := (lies (off := 64) (xs := xs) given.1).1
   have there := (lies (off := 64 + ABI.AbiParam.tailSize (.tail (some (.uint 256)) false) (Given.words xs)) (xs := ys) given.2.1).1
   have cx : (nums xs).length = xs.length := List.length_map _
@@ -610,6 +704,18 @@ theorem union_runs (xs ys : List U256) (small : xs.length + ys.length < 2^64) (h
 
 /-- info: 'Sorted.inSorted_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms inSorted_iff
+
+/-- info: 'Sorted.insertionSort_sorts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms insertionSort_sorts
+
+/-- info: 'Sorted.sort_sorts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sort_sorts
+
+/-- info: 'Sorted.hasDuplicate_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms hasDuplicate_iff
+
+/-- info: 'Sorted.copy_runs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms copy_runs
 
 /-- info: 'Sorted.reverse_runs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms reverse_runs
