@@ -86,6 +86,17 @@ Two kinds of words stay beside the effect whose answer they are made of:
 - The next index of a loop. The checker wants it before the words that the loop
   starts from.
 
+A word that a loop reads and no turn changes goes before the loop (`steady`). The
+test at the head comes right behind the head, so where it is first read is in each
+turn: `turns::plan` keeps on the stack only what stands before the head. The word
+moves only if every call that returns computes it anyway, for that test or for
+what follows the loop as well, so that a loop of no turn computes no more. A word
+that the turn alone reads stays in it, and so does one operation of three gas on
+words that are on the stack: it saves too little for one more word there. Without
+this a test before the loop decided the gas of a turn, since it read the word
+first. A frame whose stack has no room for such a word in its turns is laid out once
+more with all of them in the turns, as `benchmarks/seaport` is.
+
 `Shared::gather` gives the copies of one word one node in the witness, so the
 certificate has it once. A graph where no word stands before a fork that does
 not need it has no order by first use, and builds as if there were none. Nor has

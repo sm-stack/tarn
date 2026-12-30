@@ -1503,7 +1503,7 @@ fn a_turn_leaves_its_loop_with_the_words_that_what_follows_reads() {
         let words = crate::words::words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, shared, &low).unwrap();
         emit_structured(&low, &words.places, &Options::default(), 0)
     };
-    let shared = |share| crate::words::Shared::first_use(&source.graph, &source.outputs, &source.requires, share).unwrap();
+    let shared = |share| crate::words::Shared::first_use(&source.graph, &source.outputs, &source.requires, share, true).unwrap();
     let once = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, false, crate::words::AtOnce::Nowhere).unwrap();
 
     // Act and Assert: made once, a way out cannot have another there.

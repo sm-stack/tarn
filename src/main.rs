@@ -458,16 +458,26 @@ struct Kernel {
     split: Option<Shared>,
 }
 
+/// Where the words of a copy stand: as in the graph, or where they are first read
+/// (`Shared::first_use`). There what no turn of a loop changes stands before the
+/// loop, or in its turns where the stack has no room for it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Order {
+    Graph,
+    FirstUse,
+    InTurns,
+}
+
 /// A copy of a kernel to lower: what it is called in a build's report,
 /// whether its nodes are shared, whether its sums are at once, whether a
-/// function of it is computed as a hint does, whether its words stand where
-/// they are first read (`Shared::first_use`), and the copy.
+/// function of it is computed as a hint does, where its words stand, and the
+/// copy.
 struct Copy {
     how: &'static str,
     share: bool,
     at_once: bool,
     hinted: bool,
-    first_use: bool,
+    order: Order,
     shared: Shared,
 }
 
@@ -517,13 +527,13 @@ impl Kernel {
             Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, options(share, split_reads), &source.ran)
         };
         let copy = |share, fold| copy_with(share, fold, false);
-        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, first_use: false, shared: copy(share, AtOnce::Nowhere)? }];
+        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, order: Order::Graph, shared: copy(share, AtOnce::Nowhere)? }];
         let differs = |copy: &Shared, nodes: &[tarn::graph::FNode], bodies: &[tarn::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed && !arrays {
-            copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, hinted: false, first_use: false, shared: copy(false, AtOnce::Nowhere)? });
+            copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, hinted: false, order: Order::Graph, shared: copy(false, AtOnce::Nowhere)? });
         }
         // One array anywhere has all of the kernel shared, and a method with
         // none pays for it where its arguments then stay on the stack.
@@ -532,16 +542,17 @@ impl Kernel {
             // One more read frees one place on the stack, which paid for no
             // kernel here and has each layout searched twice.
             if let Some(shared) = shared.filter(|s| s.more_reads(&copies[0].shared) > 1) {
-                copies.push(Copy { how: "shared but for calldata words", share: true, at_once: false, hinted: false, first_use: false, shared });
+                copies.push(Copy { how: "shared but for calldata words", share: true, at_once: false, hinted: false, order: Order::Graph, shared });
             }
         }
         let plain = copies.len();
         // An ordered frame once more with each word where it is first read,
         // which the names of its source have no part in (`or_first_use`).
-        for share in if arrays { &[][..] } else { &[false, true][..] } {
-            if let Some(shared) = Shared::first_use(&source.graph, &source.outputs, &source.requires, *share) {
+        let ordered = [(Order::FirstUse, false), (Order::FirstUse, true), (Order::InTurns, false), (Order::InTurns, true)];
+        for (order, share) in ordered.into_iter().filter(|_| !arrays) {
+            if let Some(shared) = Shared::first_use(&source.graph, &source.outputs, &source.requires, share, order == Order::FirstUse) {
                 if copies.iter().all(|copy| copy.shared.graph.nodes != shared.graph.nodes) {
-                    copies.push(Copy { how: if *share { "by first use, shared" } else { "by first use" }, share: *share, at_once: false, hinted: false, first_use: true, shared });
+                    copies.push(Copy { how: if share { "by first use, shared" } else { "by first use" }, share, at_once: false, hinted: false, order, shared });
                 }
             }
         }
@@ -552,11 +563,11 @@ impl Kernel {
             let beyond = differs(&all, &inside.graph.nodes, &inside.bodies);
             if within {
                 let how = if share { "shared, sums at once in its bodies" } else { "as written, sums at once in its bodies" };
-                copies.push(Copy { how, share, at_once: true, hinted: false, first_use: false, shared: inside });
+                copies.push(Copy { how, share, at_once: true, hinted: false, order: Order::Graph, shared: inside });
             }
             if beyond {
                 let how = if share { "shared, sums at once" } else { "as written, sums at once" };
-                copies.push(Copy { how, share, at_once: true, hinted: false, first_use: false, shared: all });
+                copies.push(Copy { how, share, at_once: true, hinted: false, order: Order::Graph, shared: all });
             }
         }
         // Independently bounded reads need no cut for safety. Keep the
@@ -634,7 +645,7 @@ impl Kernel {
         for number in functions.into_iter().filter(|&number| fits(&source.bodies[number])) {
             for copy in self.copies.iter().filter(|copy| !copy.at_once) {
                 let how = if copy.share { "hint, shared" } else { "hint, as written" };
-                more.push(Copy { how, share: copy.share, at_once: false, hinted: true, first_use: false, shared: copy.shared.with_hint(number, body_of(copy.share, &source.bodies[number])) });
+                more.push(Copy { how, share: copy.share, at_once: false, hinted: true, order: Order::Graph, shared: copy.shared.with_hint(number, body_of(copy.share, &source.bodies[number])) });
             }
         }
         if more.is_empty() {
@@ -674,26 +685,29 @@ impl Kernel {
     fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
-            self.laid_out_of(false, &by_need(opt), base, label)
+            self.laid_out_of(Order::Graph, &by_need(opt), base, label)
         };
         codegen::order_untried();
-        let first = self.laid_out_of(false, opt, base, label).or_else(|| codegen::order_untried().then(again).flatten());
+        let first = self.laid_out_of(Order::Graph, opt, base, label).or_else(|| codegen::order_untried().then(again).flatten());
         self.or_first_use(first, opt, base, label)
     }
 
     /// The same, or nothing where no copy can be laid out.
     fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        self.or_first_use(self.laid_out_of(false, opt, base, label), opt, base, label)
+        self.or_first_use(self.laid_out_of(Order::Graph, opt, base, label), opt, base, label)
     }
 
     /// The layout of the copies by first use, or `first`, that of the graph's
     /// own order, where that one is better (`stays`). The frame by first use is
     /// the one its source has without names, and a name may not cost gas. The
     /// two searches do not see each other: a copy that leads halfway can end
-    /// behind. A frame that is the same in both orders is searched once.
+    /// behind. A frame that is the same in both orders is searched once. Where
+    /// the words before its loops leave the stack no room, they stay in the turns.
     fn or_first_use(&self, first: Option<(codegen::Structured, tarn::words::Words)>, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        if opt.fast && first.is_some() || !self.copies.iter().any(|copy| copy.first_use) { return first; }
-        let Some((new, words)) = self.laid_out_of(true, opt, base, label) else { return first };
+        let has = |order: Order| self.copies.iter().any(|copy| copy.order == order);
+        if first.is_some() && (opt.fast || !has(Order::FirstUse)) { return first; }
+        let laid = [Order::FirstUse, Order::InTurns].into_iter().filter(|&order| has(order)).find_map(|order| self.laid_out_of(order, opt, base, label));
+        let Some((new, words)) = laid else { return first };
         let Some((named, _)) = &first else { return Some((new, words)) };
         let keep = named.stays(&new, opt);
         println!("  [{label}, by first use] {} B, modelled gas {}, and {} B and {} in the graph's order{}", new.linked().len(), new.gas, named.linked().len(), named.gas, if keep { ": kept" } else { "" });
@@ -701,7 +715,7 @@ impl Kernel {
     }
 
     /// The best layout among the copies by first use, or among the others.
-    fn laid_out_of(&self, first_use: bool, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
+    fn laid_out_of(&self, order: Order, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         // What a byte costs does not buy gas. An ordered frame is laid out
         // at Osaka's price first, and at a higher one it is laid out in
         // another way only where no way that returns gets dearer.
@@ -731,7 +745,7 @@ impl Kernel {
         // mask: one more way to lay the copy out, taken where no way
         // through is dearer. The dearest way through a turn is its price.
         let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Ite(..))));
-        let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().filter(|(_, copy)| copy.first_use == first_use).flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| if jumps { chooses(&copy.shared) } else { !opt.turn_jumps || !chooses(&copy.shared) })).collect();
+        let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().filter(|(_, copy)| copy.order == order).flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| if jumps { chooses(&copy.shared) } else { !opt.turn_jumps || !chooses(&copy.shared) })).collect();
         for &(at, jumps) in &forms {
             let Copy { how, share, at_once, hinted, shared, .. } = &self.copies[at];
             // Sums at once are tried of the copy that was kept alone.
@@ -866,7 +880,7 @@ impl Kernel {
         }
         if ordered && codegen::counting() {
             let size = |n: usize| probes.get(n).copied().flatten().map_or_else(|| "na".to_string(), |bytes| bytes.to_string());
-            println!("  [probe] L1={} L2={} {label} first_use={first_use}", size(0), size(1));
+            println!("  [probe] L1={} L2={} {label} first_use={}", size(0), size(1), order != Order::Graph);
         }
         if best.as_ref().is_some_and(|(built, _)| !built.under.is_empty()) {
             let (built, at) = best?;
@@ -931,7 +945,7 @@ impl Kernel {
         if opt.objects && opt.hot_frames[0].is_some() { return Some((built, words)); }
         // A split can change the constants in a frame. Reuse only the
         // choice of schedules and calculate every cost on the new graph.
-        let key = format!("{label}:{first_use}:{}:{}:{}:{at}:{}:{}:{}", opt.small, opt.by_need, low.ops.len(),
+        let key = format!("{label}:{order:?}:{}:{}:{}:{at}:{}:{}:{}", opt.small, opt.by_need, low.ops.len(),
             built.methods.len(), asked.byte_gas, asked.max_regress);
         let replay = schedules::get(&key).filter(|_| ordered);
         let replaying = replay.is_some();
@@ -2362,10 +2376,29 @@ fn a_frame_is_searched_twice_only_where_first_use_moves_a_word() {
     let written = "W 4\nZ 0\nU 1\nwmul 0 0\neffect SStore - 2 3\neffect Return 4 3\nwmul 0 0\neffect SStore - 0 6\neffect Return 7 6\neffect Select - 1 5 8\nO 9\n";
 
     // Act
-    let searched = [named, written].map(|text| Kernel::try_of(tarn::graph::parse(text), sharing(&[])).unwrap().copies.iter().any(|copy| copy.first_use));
+    let searched = [named, written].map(|text| Kernel::try_of(tarn::graph::parse(text), sharing(&[])).unwrap().copies.iter().any(|copy| copy.order == Order::FirstUse));
 
     // Assert
     assert_eq!(searched, [true, false]);
+}
+
+#[test]
+fn a_loop_has_its_steady_words_in_its_turns_as_a_second_choice() {
+    // Arrange: a loop of x turns that stores by x * x, which what follows
+    // returns with, and by x * 3, or by x * 3 alone.
+    let text = |turn: u32| {
+        format!("W 4\nU 3\nwmul 0 0\nwmul 0 1\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 0\n\
+            effect SStore 8 {turn} 3\neffect Carry 10 7\neffect Next 11 11\neffect Return 8 2\neffect Select 8 9 12 13\nO\n")
+    };
+
+    // Act
+    let orders = [2, 3].map(|turn| {
+        let kernel = Kernel::try_of(tarn::graph::parse(&text(turn)), sharing(&[])).unwrap();
+        [Order::FirstUse, Order::InTurns].map(|order| kernel.copies.iter().any(|copy| copy.order == order))
+    });
+
+    // Assert: with nothing to put before the loop there is no choice.
+    assert_eq!(orders, [[true, true], [true, false]]);
 }
 
 #[test]

@@ -240,11 +240,11 @@ impl Shared {
     }
 
     /// An ordered frame with each word computed where it is first needed
-    /// (`FGraph::first_use`), and with `share` its constants folded too. None
-    /// of any other kernel. Several nodes of the copy can be one node of the
-    /// source then: `same` says which.
-    pub fn first_use(source: &FGraph, outputs: &[u32], requires: &[Requirement], share: bool) -> Option<Shared> {
-        let (mut graph, mut to, mut same) = source.first_use()?;
+    /// (`FGraph::first_use`, which `steady` is for), and with `share` its constants
+    /// folded too. None of any other kernel. Several nodes of the copy can be one
+    /// node of the source then: `same` says which.
+    pub fn first_use(source: &FGraph, outputs: &[u32], requires: &[Requirement], share: bool, steady: bool) -> Option<Shared> {
+        let (mut graph, mut to, mut same) = source.first_use(steady)?;
         let gone = |id: &u32| to[*id as usize] == u32::MAX;
         if outputs.iter().chain(requires.iter().flat_map(|(r, _, args)| std::iter::once(r).chain(args))).any(gone) {
             return None;
@@ -1199,7 +1199,7 @@ mod tests {
 
         for share in [false, true] {
             // Act
-            let shared = Shared::first_use(g, &source.outputs, &source.requires, share).unwrap();
+            let shared = Shared::first_use(g, &source.outputs, &source.requires, share, true).unwrap();
             let mut low = crate::lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires, crate::lower::Choices::default());
             shared.gather(&mut low);
             let made = words(g, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
