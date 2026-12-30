@@ -77,8 +77,8 @@ def loop : Tx U256 := again 3 5
 
 -- The error stands at the method in the table.
 /--
-@ +1:27...31
-error: again (this file:74) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.
+@ +1:49...53
+error: again (this file:72) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.
 -/
 #guard_msgs (positions := true) in
 contract looping [each "each(uint256)(uint256)", loop "loop()(uint256)"]
@@ -86,7 +86,7 @@ contract looping [each "each(uint256)(uint256)", loop "loop()(uint256)"]
 def bump (x : U256) : Tx U256 := Conditions.next x
 
 /--
-@ +1:26...30
+@ +1:48...52
 error: unsupported Tx primitive Conditions.next (Test.Tx.Conditions
 -/
 #guard_msgs (substring := true, positions := true) in
@@ -141,7 +141,7 @@ contract orders [fill, quote_ "price((address,uint256,bytes32,bool))(uint256)"]
 def swapped (order : Order) : View U256 := pure order.amount
 
 /--
-@ +1:19...26
+@ +1:16...23
 error: the signature has (uint256,address,bytes32,bool) where Order is (address,uint256,bytes32,bool)
 -/
 #guard_msgs (positions := true) in

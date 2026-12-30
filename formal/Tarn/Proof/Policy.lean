@@ -1,4 +1,5 @@
 import Tarn.Surface.Dispatch
+import Tarn.Proof.Sound
 
 namespace Tarn.ABI
 open Prelude
@@ -57,10 +58,12 @@ private theorem select_guard (cd : Call) (ms : List (MethodOf α)) (n : Nat)
     rw [selectMethod,selectMethod]
     split
     · rw [paidArm,unpaid.1,arm_guard cd m 0 (by omega)]
+      simp only [Bool.false_or, beq_iff_eq]
       by_cases val : callValue cd = 0
       · by_cases len : 4 + 32*n ≤ dataSize cd
         · simp [val,len,arm_guard cd m n len]
-        · have bad : ¬ valid cd m := fun h => len (Nat.le_trans (by have := least.1; omega) h.1)
+        · have bad : ¬ valid cd m := fun h =>
+            len (Nat.le_trans (Nat.add_le_add_left (Nat.mul_le_mul_left 32 least.1) 4) h.1)
           simp [val,len,bad]
       · simp [val]
     · exact ih unpaid.2 least.2

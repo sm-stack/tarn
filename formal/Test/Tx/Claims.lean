@@ -52,6 +52,7 @@ contract dispatch [count "count()(uint256)", increase "increase(uint256)(uint256
 def identity (x : U256) : Pure U256 := pure x
 contract grades [identity, count, increase]
 
+open scoped Std.WP in
 example (n : Nat) : RefinesTotal (fun _ => True) (Core.ret n : Pure Nat) (fun _ => n) := by
   tarn_spec
 

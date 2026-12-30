@@ -14,19 +14,19 @@ def none_ : View U256 := View.argument 4
 def one (x : U256) : View U256 := return x
 
 /-- error: raw is for a method whose signature has arguments -/
-#guard_msgs in contract nones [raw "raw(uint256)(uint256)" none_ "none()(uint256)"]
+#guard_msgs in contract nones [raw none_ "none()(uint256)"]
 
-/-- error: expected Tx, View or Query with 0 arguments -/
-#guard_msgs in contract ones [one "one(uint256)(uint256)", raw "raw(uint256)(uint256)" one "one(uint256)(uint256)"]
+/-- error: expected Pure, View or Tx with 0 arguments -/
+#guard_msgs in contract ones [one "one(uint256)(uint256)", raw one "one(uint256)(uint256)"]
 
 -- Without the word the table would have to decode what the signature has.
-/-- error: expected Tx, View or Query with 2 arguments -/
+/-- error: expected Pure, View or Tx with 2 arguments -/
 #guard_msgs in contract thirds [third "third((uint256,(address,bytes)[]) order,uint256)(uint256)"]
 
 /-- A method can have the name `raw`. -/
 def raw (x : U256) : View U256 := return x
 
-contract dispatch [raw "raw(uint256)(uint256)", raw "raw(uint256)(uint256)" third "third((uint256,(address,bytes)[]) order,uint256)(uint256)", one "one(uint256)(uint256)"]
+contract dispatch [raw "raw(uint256)(uint256)", raw third "third((uint256,(address,bytes)[]) order,uint256)(uint256)", one "one(uint256)(uint256)"]
 
 /-- The selector is that of the whole signature, and the handler is the one
     that is written. -/

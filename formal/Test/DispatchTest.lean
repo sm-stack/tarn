@@ -1,5 +1,10 @@
 import Tarn.Proof.AbiDispatch
+import Tarn.Proof.Policy
 import Tarn
+
+/-- info: 'Tarn.ABI.dispatch_nonpayable' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Tarn.ABI.dispatch_nonpayable
 
 namespace DispatchTest
 
