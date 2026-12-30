@@ -33,6 +33,9 @@ private structure Work where
   sized : List Nat
   /-- Nodes that are one with an equal node before them, or all. -/
   merged : Option (List Nat)
+  /-- Those of them that a length or its test reads. They are one while a buffer
+      is open as well. -/
+  lengths : List Nat
   /-- Nodes that a fact was found by. -/
   asked : List Nat := []
   /-- Constants that a test came down to. The checker goes by them even
@@ -547,14 +550,19 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let offs := counts.filterMap fun (n : Nat) => match src[n]? with
         | some (Kernel.Node.op .sub [a,b]) => if ends.contains a && !ends.contains b then some b else none
         | _ => none
-      let copy (j : Nat) : Walk Unit := do
+      let copy (j : Nat) (path : Path) : Walk Path := do
+        let mut path := path
         let w ← get
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
           let at_ := (← get).m.at_
-          let t ← push (match n with
-            | .num v => .num (if ends.contains k || offs.contains k then v+more else v)
-            | n => rename at_ n)
+          let moved := ends.contains k || offs.contains k
+          let n' := match n with
+            | .num v => .num (cond moved (v+more) v)
+            | n => rename at_ n
+          -- A length and its test can be two nodes here too.
+          let (t,q) ← if w.lengths.contains k && !(moved && n matches .num _) then node n' path else pure (← push n',path)
+          path := q
           send k t
           if ends.contains k && counts.contains k then
             let t ← match n with
@@ -566,20 +574,21 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           let t ← push (.op .sub [(← get).m.at_ j,← push (.num more)])
           counted_ j t
         modify fun w => {w with pos := j+1, run := j}
-      copy j
-      for _ in [0:s.lines + cond s.goes (handLines o 0) 0] do copy (← ahead)
+        return path
+      let mut path ← copy j p
+      for _ in [0:s.lines + cond s.goes (handLines o 0) 0] do path ← copy (← ahead) path
       let w ← get
       let f := w.m.at_
       let count t := (((w.raised.back?.map (·.counts)).getD []).find? fun (n,_) => f n == t).elim t (·.2)
       let (s',l',o') := (cond (more == 0) (s.map f) ((s.map f).sizes count),l.map f,o.map f)
       let made := Flow.built (base+more) (f i) s' l' o'
       if o.ends then
-        for _ in [0:s.loops] do copy (← ahead)
+        for _ in [0:s.loops] do path ← copy (← ahead) path
         return (made .pass,.step lo hi false .done .done)
       let some st := w.m.pairing.past s s' l l' o o' p.st | throw "an open buffer is not followed"
       let live := p.live || o matches .log _
       let (r,pl) ← walk c n r {p with st := w.m.visits (w.pos-hi) hi st, live, low := s.low c p.low}
-      for _ in [0:s.loops] do copy (← ahead)
+      for _ in [0:s.loops] do path ← copy (← ahead) path
       return (made r,.step lo hi false pl (.step hi w.pos false .done .done))
     | .method r => do
       let (b,pl) ← walk c n r p
@@ -800,9 +809,10 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
   -- test have to read one, and the test keeps its form.
   let is x := sized.any (twin c 16 x)
   let all := if sized.isEmpty then [] else List.range n
-  let merged := merged.map (within src (all.filter is) ++ ·)
+  let lengths := within src (all.filter is)
+  let merged := merged.map (lengths ++ ·)
   let form := form ++ all.filter fun x => (learn c 16 true x []).any is || (learn c 16 false x []).any is
-  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged, under}
+  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged, lengths, under}
   let ((b,plan),w) ← (walk c n first {}).run start
   -- What nothing reads goes, from the last node to the first. An arm reads
   -- what it names for the join only if something reads the word of the join.
