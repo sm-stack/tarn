@@ -3893,3 +3893,24 @@ elab "embedded_image% " f:ident : term => do
     | none => toExpr ([] : List Nat)
 
 end Tarn.Read
+
+namespace Tarn.Tx.DAG.Resume
+open Lean
+
+/-- Data records the checks while it traverses the program. A sibling
+    elaborates just its own declarations, without finding the split points
+    again. Every proof term goes through the usual kernel checks. -/
+inductive Job where
+  | command (c : Syntax)
+  | valid (name : Name) (nodes graph : Expr) (size : Nat)
+
+structure Scheduled where
+  space : Name
+  weight : Nat
+  index : Nat
+  job : Job
+
+initialize jobs : SimplePersistentEnvExtension Scheduled (Array Scheduled) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+end Tarn.Tx.DAG.Resume

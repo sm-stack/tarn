@@ -421,12 +421,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "bcba11021a23d6e97b6a1fb61aeafb9bb755e61d565fb52ac41fd700e4356d06",
+        "6d0524f52f3926a4adf2063164938bd31e28d1e0513f70f321612f248dc2e0f5",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "288c6b5707c845576535ae0b1c7025e938c4635722ffeea52c6eb73d7fa30df8",
+        "85061e49063749f1a4f9aabd0a59838af767d881159dbaa85a674dea44a3ad81",
         HashOnly,
     ),
     (

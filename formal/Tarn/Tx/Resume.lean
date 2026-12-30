@@ -1,6 +1,7 @@
 /- Run the same generator in a data module, sibling checks and a join.
    Each check sees only data. The join uses the proofs by name and the
    kernel checks their types. The serial option remains for small fixtures. -/
+import Tarn.Tx.Reader
 import Lean
 
 namespace Tarn.Tx.DAG.Resume
@@ -19,11 +20,11 @@ private def cursor : CommandElabM (Nat × Nat) := do
   let opts ← getOptions
   return (opts.get `tarn.currentShard 1,opts.get `tarn.usedWeight 0)
 
-private def selectShard (weight : Nat) : CommandElabM Bool := do
+private def selectShard (weight : Nat) : CommandElabM Nat := do
   let (index,used) ← cursor
   let (i,w) := if used > 0 && used + weight > (← budget) then (index+1,weight) else (index,used+weight)
   modifyScope fun s => {s with opts := (s.opts.set `tarn.currentShard i).set `tarn.usedWeight w}
-  return (← shard) == i
+  return i
 
 def stop {α : Type} (left := "the claim is for another module") : CommandElabM α :=
   throw (.error .missing (.tagged `tarn.checks left))
@@ -48,14 +49,32 @@ private def made : CommandElabM Nat := do
   let space ← getCurrNamespace
   return (← getEnv).constants.foldStage2 (fun n name c => if c.isTheorem && space.isPrefixOf name then n+1 else n) 0
 
-/-- Assign an independent check before executing it. Oversized checks have
-    a shard of their own. Weight is in units of a short span. -/
-def once (name : Name) (x : CommandElabM Unit) (weight := 1) : CommandElabM Unit := do
+private def Job.run : Job → CommandElabM Unit
+  | .command c => elabCommand c
+  | .valid name nodes graph n => liftTermElabM <| Read.addValid name nodes graph n
+
+def checkShard : CommandElabM Bool := do
+  unless ← fanout do return false
+  let i ← shard
+  if i == 0 then return false
+  let space ← getCurrNamespace
+  let weight ← budget
+  let tasks := (jobs.getState (← getEnv)).filter fun j => j.space == space && j.weight == weight && j.index == i
+  if tasks.isEmpty then throwError "no checks for shard {i} of {space} at weight {weight}"
+  for t in tasks do t.job.run
+  return true
+
+private def schedule (name : Name) (job : Job) (weight := 1) : CommandElabM Unit := do
   unless ← missing name do return
   if ← fanout then
-    unless ← selectShard (max 1 weight) do return
-  else if (← limit) != 0 && (← limit) ≤ (← made) then stop "the rest is for another module"
-  x
+    let task : Scheduled := ⟨← getCurrNamespace,← budget,← selectShard (max 1 weight),job⟩
+    modifyEnv fun env => jobs.addEntry env task
+    return
+  if (← limit) != 0 && (← limit) ≤ (← made) then stop "the rest is for another module"
+  job.run
+
+def valid (name : Name) (nodes graph : Expr) (size : Nat) : CommandElabM Unit := do
+  schedule name (.valid ((← getCurrNamespace) ++ name) nodes graph size) (1 + size/64)
 
 private def declares (c : Syntax) : Option Name :=
   if c[0].isToken "kernel_rfl" then some c[1].getId
@@ -66,7 +85,7 @@ def weighted (weight : Nat) (c : Syntax) : CommandElabM Unit := do
   | some name =>
     if (c.find? (·.isToken "def")).isSome then
       if ← missing name then elabCommand c
-    else once name (elabCommand c) weight
+    else schedule name (.command c) weight
   | none => unless ← fanout do elabCommand c
 
 def run (c : Syntax) : CommandElabM Unit := weighted 1 c

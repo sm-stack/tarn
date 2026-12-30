@@ -1,6 +1,6 @@
 //! An ordered proof has one data module, sibling checks and a join.
-//! Data reports the shard count. Each sibling repeats the same traversal
-//! but only checks its share. Statements uses the checked declarations by
+//! Data records the check commands and reports the shard count.
+//! Each sibling checks only its share. Statements uses the declarations by
 //! name. The kernel still checks the final proof and all imports.
 use super::*;
 

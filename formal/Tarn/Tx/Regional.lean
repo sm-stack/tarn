@@ -51,7 +51,7 @@ private def declare (name : Name) (a : Entry) : CommandElabM Name := do
   let whole := (← getCurrNamespace) ++ name
   literal name (mkConst ``Entry) (toExpr a)
   literal (name ++ `graph) (mkConst ``Graph) (mkApp2 (mkConst ``Graph.mk) (toExpr (index a.nodes)) (mkRawNatLit a.nodes.length))
-  Resume.once (name ++ `valid) <| liftTermElabM <| Read.addValid (whole ++ `valid) (mkApp (mkConst ``Entry.nodes) (mkConst whole))
+  Resume.valid (name ++ `valid) (mkApp (mkConst ``Entry.nodes) (mkConst whole))
     (mkConst (whole ++ `graph)) a.nodes.length
   return whole
 

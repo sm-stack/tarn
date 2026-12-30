@@ -210,7 +210,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
     let (graph',valid') := (mkIdent `tidiedGraph,mkIdent `tidiedValid)
     let nodes := r.entry.nodes
     discard <| addLiteral graph' (mkConst ``Graph) (toExpr (Graph.mk (index nodes) nodes.length))
-    Resume.once `tidiedValid <| liftTermElabM <| Read.addValid (here ++ `tidiedValid) (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
+    Resume.valid `tidiedValid (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
       (mkConst (here ++ `tidiedGraph)) nodes.length
     let both := mkIdent `tidyMatch
     let m := r.tidy.paired a r.entry
@@ -308,7 +308,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
   let holds (name : Name) (side graph : Name) (size : Nat) : CommandElabM Term := do
     let here ← getCurrNamespace
     let w ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w
-    Resume.once name <| liftTermElabM <| Read.addValid (here ++ name) (mkApp (mkConst side) (mkConst w))
+    Resume.valid name (mkApp (mkConst side) (mkConst w))
       (mkApp (mkConst graph) (mkConst (here ++ `tries))) size
     return mkIdent name
   let middle ← holds `midGraph ``Witness.mid ``Tries.mid t.mid.size
@@ -637,6 +637,7 @@ syntax nameList := " [" ident,* "]"
     by `Regional`'s `asked`, and with `regions` the entry is its `shared`. `under`
     says where its buffers start at least. The names are in the order of the source for either. -/
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) <| Resume.upTo do
+  if ← Resume.checkShard then return
   unless ← Resume.missing `bytecode do throwErrorAt source "a module imported here has stated bytecode already"
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
