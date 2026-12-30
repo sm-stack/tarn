@@ -146,3 +146,35 @@ fn a_count_above_the_length_reverts() {
         assert!(matches!(part(xs), ExecutionResult::Revert { .. }), "{xs:?}");
     }
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/counts check"]
+fn a_test_before_the_list_bounds_its_count() {
+    let ask = |signature: &str, xs: &[U256]| transact(&[&keccak(signature.as_bytes())[..4], &words(xs)].concat());
+    let hashed = |list: Vec<u64>| keccak(&words(&list.into_iter().map(n).collect::<Vec<_>>()));
+    let high = U256::MAX << 32;
+    for count in COUNTS {
+        let masked = hashed((0..count).map(|i| 32 * i).collect());
+        let supplied = hashed((0..count).map(|i| i + 3).collect());
+        let between = hashed((0..count).map(|i| i + 2).collect());
+        // The least that passes, more than that, and bits that the mask drops.
+        for a in [n(count), n(u32::MAX as u64), high | n(count)] {
+            assert_eq!(output(&ask("masked(uint256,uint256)", &[a, n(count)])), masked, "{a} {count}");
+            assert_eq!(output(&ask("supplied(uint256,uint256)", &[a, n(count)])), supplied, "{a} {count}");
+        }
+        for b in [count, count + 9] {
+            let c = n(b + 1) << 224;
+            assert_eq!(output(&ask("between(uint256,uint256,uint256)", &[n(count), n(b), c])), between, "{b} {count}");
+        }
+        // One less, and a word that is large in the bits that are dropped alone.
+        for (a, total) in [(n(count), n(count + 1)), (high, n(count + 1)), (U256::MAX, n(1) << 32), (U256::MAX, high)] {
+            for signature in ["masked(uint256,uint256)", "supplied(uint256,uint256)"] {
+                assert!(matches!(ask(signature, &[a, total]), ExecutionResult::Revert { .. }), "{signature} {a} {total}");
+            }
+        }
+        for (a, b, c) in [(n(count + 1), n(count), U256::MAX), (n(count), n(count), n(count) << 224), (U256::MAX, U256::MAX, U256::MAX)] {
+            let result = ask("between(uint256,uint256,uint256)", &[a, b, c]);
+            assert!(matches!(result, ExecutionResult::Revert { .. }), "{a} {b} {c}");
+        }
+    }
+}

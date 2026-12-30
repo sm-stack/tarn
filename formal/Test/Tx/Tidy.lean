@@ -384,7 +384,9 @@ example : facts (ranged addr) false 3 = [] ∧ facts (ranged addr) true 2 = [] �
     facts (ranged (addr+1)) true 3 = [] := by decide +kernel
 example : facts [.word 4,.num (2^160),.op .lt [0,1]] true 2 = [0] ∧
     facts [.word 4,.num (2^160+1),.op .lt [0,1]] true 2 = [] ∧
-    facts [.word 4,.word 36,.op .lt [0,1]] true 2 = [] := by decide +kernel
+    facts [.word 4,.word 36,.op .lt [0,1]] false 2 = [] := by decide +kernel
+-- A test of two words is a fact itself, and says of neither that it is an address.
+example : facts [.word 4,.word 36,.op .lt [0,1]] true 2 = [2] := by decide +kernel
 -- Both sides of a conjunction that held, neither of one that failed.
 private def two : Nodes := [.word 4,.word 36,.num (2^160),.op .lt [0,2],.op .lt [1,2],.op .and [3,4]]
 example : facts two true 5 = [1,0] ∧ facts two false 5 = [] := by decide +kernel

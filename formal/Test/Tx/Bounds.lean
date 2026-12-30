@@ -66,11 +66,73 @@ private def tests : Nodes := [.wvar 0,.num 9,.op .lt [0,1],.op .lt [1,0],.op .is
 
 example : (of tests [2] 0,of tests [3] 0,of tests [4] 0,of tests [5] 0) = ((0,8),(10,W-1),(9,W-1),(0,9)) := by decide +kernel
 example : of tests [2,4] 6 = all := by decide +kernel
--- Word 6 is below word 0, or word 0 is no more than word 6. With no depth the tests
--- of word 0 do not count.
-example : (of tests [2,7] 6,of tests [2,7] 6 0,of tests [3,8] 6,of tests [2,8] 6) = ((0,7),(0,W-2),(10,W-1),all) := by decide +kernel
+-- Word 6 is below word 0, or word 0 is no more than word 6. Tests take no depth.
+example : (of tests [2,7] 6,of tests [2,7] 6 0,of tests [3,8] 6,of tests [2,8] 6) = ((0,7),(0,7),(10,W-1),all) := by decide +kernel
 -- The zero of a zero is no test of this form.
 example : of tests [2,9] 6 = all := by decide +kernel
+
+/-! ### Chains of tests
+
+Words 1 and 2 are any and word 4 is word 0 below 2^32. Nodes 6, 8 and 10 say
+`1 ≤ 4`, `1 ≤ 2` and `2 ≤ 1`, node 11 `2 < 4` and node 12 `4 < 1`. Node 14 is a third
+of word 1 or less. -/
+
+private def chain : Nodes := [.wvar 0,.wvar 1,.wvar 2,.num (2^32-1),.op .and [0,3],
+  .op .lt [4,1],.op .iszero [5],.op .lt [2,1],.op .iszero [7],.op .lt [1,2],.op .iszero [9],
+  .op .lt [2,4],.op .lt [4,1],.num 3,.op .div [1,13]]
+
+-- The bound comes from how the other word is made, whichever way the test is written.
+example : (of chain [6] 1,of chain [11] 2) = ((0,2^32-1),(0,2^32-2)) := by decide +kernel
+-- Over a word between them, in either order of the tests, and through an operand.
+example : (of chain [8,11] 1,of chain [11,8] 1,of chain [8,11] 14) = ((0,2^32-2),(0,2^32-2),(0,(2^32-2)/3)) := by decide +kernel
+-- With no test, one from below, one against a word of which nothing is known and
+-- half of a chain.
+example : (of chain [] 1,(of chain [12] 1).2,of chain [8] 1,of chain [11] 1) = (all,W-1,all,all) := by decide +kernel
+-- Words that are no more than each other are equal. A circle ends, and what bounds
+-- one of them bounds both.
+example : (of chain [8,10] 1,of chain [8,10,11] 1,of chain [8,10,6] 2) = (all,(0,2^32-2),(0,2^32-1)) := by decide +kernel
+-- Tests that cannot all hold: `2 < 4`, `4 < 1` and `1 ≤ 2`. The rounds end there too.
+example : (of chain [11,12,8] 1).2 < 2^32 := by decide +kernel
+
+/-- Words 0 to `n`, each below the next one, and the last below 2^32. -/
+private def long (n : Nat) : Nodes := (List.range (n+1)).map .wvar ++ [.num (2^32)] ++
+  (List.range (n+1)).map fun i => .op .lt [i,i+1]
+-- The chain may be longer than the depth, whatever order the tests come in.
+example : (of (long 20) ((List.range 21).map (· + 22)) 0,of (long 20) ((List.range 21).map (42 - ·)) 0 0) =
+  ((0,2^32-21),(0,2^32-21)) := by decide +kernel
+
+/-! Tests that a sum does not wrap. Each compares word 0 with one that is made from
+it, so there is a way from word 0 back to itself for each of them. Word 3 is
+word 1 below 2^32 and node 5 says `0 ≤ 3`. Node `9+4*i` says that word 0 is no
+more than its sum with word `6+4*i`, which is node `7+4*i`. -/
+
+private def sums (n : Nat) : Nodes := [.wvar 0,.wvar 1,.num (2^32-1),.op .and [1,2],.op .lt [3,0],.op .iszero [4]] ++
+  (List.range n).flatMap fun i => [.wvar (i+2),.op .add [0,6+4*i],.op .lt [7+4*i,0],.op .iszero [8+4*i]]
+private def noWrap (n : Nat) : List Nat := (List.range n).map fun i => 9+4*i
+
+-- A table has each word once, so more depth costs no more than as much again for
+-- each step. With each way followed on its own, ten tests would take ten times as
+-- long for each step, and there are eight.
+example : (of (sums 10) (5::noWrap 10) 0,of (sums 10) (noWrap 10++[5]) 0) = ((0,2^32-1),(0,2^32-1)) := by decide +kernel
+example : of (sums 20) (5::noWrap 20) 0 = (0,2^32-1) := by decide +kernel
+-- They bound nothing by themselves, and the sums can be any word.
+example : (of (sums 10) (noWrap 10) 0,of (sums 10) (5::noWrap 10) 7) = (all,all) := by decide +kernel
+-- A list of words has none twice.
+example : Bounds.add [1,2,1,3] [2] = [3,1,2] := by decide +kernel
+
+-- On a path whose tests cannot all hold the least can be above the most. No power
+-- of such a word is worked out.
+example : (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).hi = 16 ∧ (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).lo = 2^256 := by decide +kernel
+#guard (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).lo == 2^256
+
+/-! The tests that a path keeps before a list is open. -/
+
+private def before (g : Nodes) (yes : Bool) (x : Nat) : List Nat := learn (bare g) 16 yes x []
+example : (before chain true 6,before chain true 11,before chain false 5) = ([6],[11],[]) := by decide +kernel
+-- The test came out the other way, or is not of two words.
+example : (before chain false 6,before chain false 11,before tests true 3) = ([5],[],[]) := by decide +kernel
+-- It is gone once a word that it may read has another value.
+example : (kept chain [1] (before chain true 6),kept chain [20] (before chain true 6)) = ([],[6]) := by decide +kernel
 
 /-! ### How deep it looks, and what a bound is for -/
 
@@ -90,6 +152,9 @@ example : (most (power (2^64)) [2,0] 0,most (power (2^64)) [2,0] 9,most (two .di
 -- that of any word, a sum that may wrap or a difference that may go below zero.
 example : (few (bare (power (2^64))) [2,0] 9,few (bare (power (2^64))) [] 9,few (bare (two .add 5)) [] 2,few (bare (two .sub 1)) [0] 2) =
   (true,false,false,false) := by decide +kernel
+-- Nor a word that no test ties to a small one, or only the wrong way around.
+example : (few (bare chain) (before chain true 6) 1,few (bare chain) [] 1,few (bare chain) (before chain true 12) 1) =
+  (true,false,false) := by decide +kernel
 
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bounds_ok

@@ -1423,13 +1423,25 @@ word from those of its operands, eight operations deep. It knows `add`, `mul`,
 other operation nothing. What may wrap or go below zero can be any word. `clz`
 turns the two around, so `2^(256 - clz (2*n))` with `n` below 2^64 is at most
 2^65, by the rules of `shl`, `sub` and `clz` alone.
+
+A test of one word against another ties the two, before the list is open as in a
+turn. `reach` follows these ties from a word, up for the most and down for the
+least, and adds one for each `<`. So `n ≤ m` and `m < x & 0xffffffff` leave `n`
+below 2^32 - 1. It goes over all ties at most as often as there are ties, which
+is enough for a chain that takes none twice, and stops before that where a round
+finds nothing. Tests that go around in a circle end there too.
+
+A test can also compare a word with one that is made from it, as `x ≤ x + y`
+does, and then there are ways back to the word at each depth. `Bounds.table`
+works out all words of a depth together and has each once, so the cost grows with
+the words and the tests and not with the ways between them.
 [tests/counts](../../../tests/counts/README.md) has a loop for each. It does not
 know these:
 
-- How two words are tied to each other: `n - n / 4` is any word.
-- A test of one word against another that comes before the list is open, or of a
-  word from below there. [Narrow](Narrow.lean) keeps only tests that bound a word
-  by a number. In a turn both count.
+- How two words are tied to each other by how they are made: `n - n / 4` is any word.
+- A test that came out false on a plain `<`. After `if a < b then return ..` the
+  path goes on without `b ≤ a`. `Core.req (decide (b ≤ a))` and `if b ≤ a then ..`
+  give it, since a test is a fact only where it came out true.
 - The length of bytes that are copied, which still needs a test of its own.
 
 `Link.continued`, `Link.beside` and `Link.heaped` in [Written](Written.lean) are the
@@ -2390,8 +2402,9 @@ begins, and a node leaves it when a word is bound that it may read. A turn of
 a loop starts with what was known before the loop, less the nodes that may
 read the index or a carried word: `loop_ok` gives a turn an environment that
 differs from the one before the loop in those words alone. The same holds in a
-loop that writes a list, and there a test that came out true and compares a word
-with a number up to 2^128 is a fact as well (`isTest`, `caps`).
+loop that writes a list. A test that came out true and compares a word with a
+number up to 2^128, or with another word, is a fact as well (`isTest`, `caps`,
+`learn`).
 
 Of the length of bytes the checker takes what a test said and not what a mask
 says. `x & 0xffffffff < 2^64` always holds, so nothing but the checker needs that
