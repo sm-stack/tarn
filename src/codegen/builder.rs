@@ -93,6 +93,7 @@ pub(super) struct Builder<'a> {
     pub(super) small: bool,
     /// See `Options::image`.
     pub(super) image: usize,
+    pub(super) zero_offset: Option<u32>,
     /// See `Options::array_base`.
     pub(super) array_base: usize,
     pub(super) rom_scratch: usize,
@@ -229,6 +230,9 @@ impl<'a> Builder<'a> {
             runs: (!opt.objects).then_some(opt.runs),
             small: opt.small,
             image: opt.image,
+            zero_offset: opt.zero_offset.filter(|_| !opt.marked && !low.ops.iter().any(|op| {
+                matches!(op, LOp::Effect(crate::graph::Effect::Deploy, ..))
+            })),
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
             external_rom: opt.external_rom,

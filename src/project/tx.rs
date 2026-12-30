@@ -48,6 +48,9 @@ pub(super) struct TxProject {
     /// How many words of the constructor follow the code in the account.
     #[serde(default)]
     immutables: usize,
+    /// Check a fixed runtime suffix and allow bulk zero fills.
+    #[serde(default)]
+    zero_fill: bool,
     optimizer_runs: Option<u64>,
     #[serde(default)]
     opt: Goal,
@@ -952,10 +955,12 @@ impl TxProject {
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
-        progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        progress::lake_build(&["+Main", "+Tarn.Tx.Splitting", "+Tarn.Tx.Segments"])?;
         let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
         let weights = weighted(&self.weights, &methods)?;
         let script = include_str!("TxExport.lean")
+            .replace("@RUNTIME@", if self.zero_fill { "true" } else { "false" })
+            .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;

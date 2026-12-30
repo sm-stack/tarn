@@ -493,7 +493,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | date-time | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
 | ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
-| sort | `6ed2c28b9b119b0d743aa17441083a9e5a4fb6081daf388ed2ad64d08642cd2c` |
+| sort | `0de8523f9f9bbc788eb3f512d5410db4d59022eabcae27af792aa96bcfb3d5c9` |
 | base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 

@@ -384,8 +384,11 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
-  | .loop h at_ _ _ rest,fin,up,fs,stop,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
-      leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
+  | .loop h at_ pace body rest,fin,up,fs,stop,s =>
+      match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
+      | some t => leads g w code base o rest fin up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
+      | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
+        leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
@@ -521,7 +524,10 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
     exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,ih h _ _ _ _ _ _ x.2⟩⟩
   | loop hd at_ pace a b _ ihb =>
     intro _ _ h up fs stop B s turn c
-    simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
+    simp only [Grow.check,Bool.or_eq_true,Option.any_eq_true,Bool.and_eq_true] at c ⊢
+    rcases c with c | c
+    · exact .inl (c.imp fun _ x => ⟨x.1,ihb h _ _ _ _ _ _ x.2⟩)
+    right
     exact ⟨c.1,c.2.imp fun _ r => ⟨r.1,r.2.imp fun _ x => ⟨x.1,x.2.imp fun _ y => ⟨y.1,y.2.1,y.2.2.imp fun _ z => ⟨z.1,z.2.imp fun _ u =>
       ⟨u.1,u.2.1,ihb h _ _ _ _ _ _ u.2.2⟩⟩⟩⟩⟩⟩
   | built start n wide b f out p ihb ihp =>
@@ -815,8 +821,11 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
   | .clear stop' _ => cond (up.starts g base stop' && x.s.tags.all flat)
       (some ⟨x.fs,{x.stop with top := stop'},up.most,{x.s with mem := remember flat x.s.mem}⟩) none
-  | .loop .. => (p.round g w l code base up x).bind fun r =>
-      cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
+  | .loop h at_ pace body _ =>
+      match zeroLoop g w code base o h at_ pace body up x.fs x.stop x.most x.s with
+      | some t => some ⟨note (bare g) h.i (kept g [h.i] x.fs),{x.stop with top := at_},x.most+32*atMost (bare g) x.fs h.count,t⟩
+      | none => (p.round g w l code base up x).bind fun r =>
+        cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
   | _ => none
 
 def Grow.walks (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) : List Bool → Grow → Stage → Option Stage
@@ -846,6 +855,7 @@ theorem Grow.round_ok {r} (h : p.round g w l code base up x = some r)
   obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
   simp only [grows,Grow.check,split,ht,hj,hu,hv,Option.any_some]
+  apply Bool.or_eq_true_iff.mpr; right
   exact Bool.and_eq_true_iff.mpr ⟨pre,Bool.and_eq_true_iff.mpr ⟨head,Bool.and_eq_true_iff.mpr ⟨body,rest⟩⟩⟩
 
 theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up turn yes x = some y)
@@ -859,6 +869,12 @@ theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up 
     · exact ways_ok hu other next
     · exact ways_ok hu next other
   | loop hd at_ pace a b =>
+    simp only [Grow.strides] at h
+    split at h
+    · rename_i step
+      cases h
+      rw [grows,Grow.check,Bool.or_eq_true]
+      exact .inl ((Option.any_eq_true _ _).mpr ⟨_,step,next⟩)
     obtain ⟨r,hr,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨body,h⟩ := of_cond h
     cases h

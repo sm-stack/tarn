@@ -1364,6 +1364,23 @@ index. With `bytes n` the loop carries the end, a turn adds at most `n` bytes, a
 each way through a turn has to leave the end that it made. A turn may start the
 list anew: `Grow.clear` empties the region, and its end is then the start.
 
+**A list of zero words.** With `zero_fill = true` in a Tx project, the first
+buffer after the argument checks of a method can use one CODECOPY for a
+loop that only pushes zero. The count must have a bound in the facts of
+the method. The destination is the current end, the length is exactly
+`32 * count`, and the count stays on the stack as the final index.
+The copy writes nothing when the count is zero.
+
+[Runtime](Runtime.lean) proves the methods with a fixed number of bytes
+after the instructions. The checker compares the literal with the length
+of the instructions, the embedded image and all immutable words together.
+The literal is `0xffff`, or `0xffffff` when two bytes are too few.
+The ordinary proof with `tx_segments` allows any arguments after the image,
+so it cannot use this bound. For a plain runtime use
+`DAG.Runtime.verified dispatch.stdCore runtimeChecked (by decide +kernel) cd pre`
+as in [zero-fill](../../../tests/zero-fill/formal/Statements.lean).
+The fixed-length proof does not use shared regions.
+
 **Two lists that grow in one turn.** The one that is handed over last lies below,
 at the base, and the other above it. A turn adds at most a fixed number of bytes to
 the lower list, and the number of turns is known before the loop. So the upper list
@@ -3074,6 +3091,11 @@ and the source as it was written. It is put together from these parts:
   of 12 bytes after the code, which reverts, or returns the byte where there is
   no data. No other instruction moves, so nothing is checked twice. A facet has
   at most 65,525 bytes before the stub and no CODECOPY.
+  A bounded loop that only appends zero words can cost more in a facet.
+  The router can zero all of them with one CODECOPY from a literal past
+  the end of its code, including the image and immutable words. A marked
+  facet keeps the MSTORE loop. Creation code keeps it too, since arbitrary
+  constructor arguments can follow the image.
 - [Moved](Moved.lean) lets a method read the immutable words in a facet. They
   are after the code of the router, and in the source `ownData` reads them of
   the account. A facet runs as that account, so it reads them with EXTCODECOPY

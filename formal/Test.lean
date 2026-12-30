@@ -28,6 +28,7 @@ import Test.Tx.Arms
 import Test.Tx.Bits
 import Test.Tx.Bounds
 import Test.Tx.Buffer
+import Test.Tx.ZeroWords
 import Test.Tx.Bundle
 import Test.Tx.Split
 import Test.Tx.Cfg

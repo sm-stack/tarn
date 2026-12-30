@@ -471,6 +471,16 @@ impl<'a> Builder<'a> {
                         let region = self.regions.get(id).copied().unwrap_or(0);
                         self.held.entry(region).or_default().truncate(usize::from(base));
                     }
+                    // Leave the count in place as the final index. DUP2
+                    // takes it from below the destination to form 32*n.
+                    ZeroWords => {
+                        let off = self.zero_offset.ok_or("zero fill requires a runtime with a known end")?;
+                        self.emit(ops, &args, false, false, r, 0, 21, None);
+                        let tail = &mut ops.last_mut().unwrap().tail;
+                        *tail = vec![0x81, 0x60, 5, 0x1b, 0x90];
+                        tail.extend(push_bytes(U256::from(off)));
+                        tail.extend([0x90, 0x39]);
+                    }
                     Put => {
                         args.reverse();
                         self.emit(ops, &args, false, false, None, 0x52, 3, None);

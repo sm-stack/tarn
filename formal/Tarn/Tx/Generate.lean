@@ -2,12 +2,72 @@
    span lengths and IDs cross into the kernel. -/
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
-import Tarn.Tx.Follows
+import Tarn.Tx.Runtime
 import Tarn.Tx.Sharing
 import Tarn.Gen.Gen
 
 namespace Tarn.Tx.DAG
 open Kernel
+
+/-- A loop with one zero write. The graph still has all of the source
+    positions, so the same upper certificate can name the final index. -/
+private structure ZeroFill where
+  i : Nat
+  count : Nat
+  dst : Nat
+
+private def Grow.zeroFills (g : Nodes) : Grow → List Nat → List ZeroFill
+  | .loop h at_ pace body rest,fs =>
+    let more := rest.zeroFills g (kept g h.ids fs)
+    match (bare g).node at_ with
+    | some (.op .add [_,dst]) =>
+      if zeroTurn g h dst at_ pace body && few (bare g) fs h.count then
+        ⟨h.i,h.count,dst⟩ :: more
+      else more
+    | _ => more
+  | .built _ _ _ b _ _ p,fs => b.zeroFills g fs ++ p.zeroFills g fs
+  | .fork i a b,fs => a.zeroFills g (learnt g true i fs) ++ b.zeroFills g (learnt g false i fs)
+  | .require i _ p,fs => p.zeroFills g (learnt g true i fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs | .peek _ _ _ _ j p,fs => p.zeroFills g (kept g [j] fs)
+  | .take _ _ _ p,fs | .raw _ _ _ p,fs | .write _ _ _ p,fs | .put _ _ p,fs | .poke _ _ _ _ _ p,fs
+  | .part _ _ _ _ p,fs | .clear _ p,fs | .bytes _ _ _ _ p,fs | .reply _ _ _ _ p,fs | .under _ _ p,fs => p.zeroFills g fs
+  | _,_ => []
+
+private def Flow.zeroFills (g : Nodes) : Flow → List Nat → List ZeroFill
+  | .require i _ p,fs => p.zeroFills g (learn (bare g) 16 true i fs)
+  | .built _ _ b _ _ _,fs => b.zeroFills g fs
+  | _,_ => []
+
+/-- Bypass Head, Put, Carry, Next and the fork of a zero loop. Its index
+    becomes the result of ZeroWords. The exit follows the copy directly. -/
+def runtimeGraph (a : Entry) (graph : Tarn.Graph) : Tarn.Graph := Id.run do
+  let methods := Runtime.arms (a.body.methods.map (·,cut 0 [])) 0
+  let fills := methods.flatMap fun (p,_) => (p.splice .pass).zeroFills a.nodes []
+  if fills.isEmpty then return graph
+  let lines := graph.nodes.toArray.map (·.splitOn " ")
+  let mut nodes := graph.nodes.toArray
+  let mut to : Std.HashMap String String := {}
+  for row in lines, j in [:lines.size] do
+    let ["effect","Select",hd,_,yes,no] := row | continue
+    let some head := hd.toNat? | continue
+    let ["effect","Head",i,k] := lines.getD head [] | continue
+    let some f := fills.find? (fun f => i == toString f.i && k == i) | continue
+    let ["effect","Carry",prev,_] := lines.getD f.i [] | continue
+    let some turn := yes.toNat? | continue
+    let ["effect","Next",up,x] := lines.getD turn [] | continue
+    let some end_ := up.toNat? | continue
+    let ["effect","Carry",put,_] := lines.getD end_ [] | continue
+    let some write := put.toNat? | continue
+    let ["effect","Put",before,_,_] := lines.getD write [] | continue
+    unless before == hd && up == x && f.dst < f.i && f.count < f.i do continue
+    nodes := nodes.setIfInBounds f.i s!"effect ZeroWords {prev} {f.count} {f.dst}"
+    for id in [head,write,end_,turn,j] do nodes := nodes.setIfInBounds id "U 0"
+    to := (to.insert hd i).insert (toString j) no
+  let move (s : String) := to.getD s s
+  nodes := nodes.map fun line => match line.splitOn " " with
+    | "effect" :: op :: xs => " ".intercalate ("effect" :: op :: xs.map move)
+    | _ => line
+  return {graph with nodes := nodes.toList, outs := graph.outs.map fun n => ((move (toString n)).toNat?).getD n}
 
 private def parse (src : Nodes) (gone : List Nat) (ir : String) : Except String Nodes := do
   let mut ids := src.filterMap fun | .wvar j => if gone.contains j then none else some j | _ => none
@@ -375,13 +435,15 @@ private def heads (g : Nodes) (w : Witness) (n : Nat) (tags : List Tag) (ids : L
       ((ids.filter fun p => operands g w [a] [p.2]).map fun p => Tag.is (w.atN p.1)).reverse ++
         if lasting n a then [a] else []}
 
-/-- How a flow and its region know each other. -/
+/-- What discovery knows about a region or the end of the runtime. -/
 inductive Role where
   /-- What calls it has an `alias` for each of `params` words from node `base`
       on, and then `steps` steps of the region. -/
   | caller (base params steps : Nat)
   /-- It goes back to the address in node `link` of the kernel of words. -/
   | region (link : Nat)
+  /-- Only the runtime can have a known number of bytes after its code. -/
+  | runtime (suffix : Nat)
 
 structure Discovery where
   spans : Spans := []
@@ -658,11 +720,12 @@ def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option
     the bytes are complete. -/
 partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
     (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) (over : Option (Nat × Nat)) :
-    Grow → List Nat → Stop → CState → Option Turn → (parents : List (Nat × Option (Nat × Nat)) := []) → Except Fault Discovery
-  | p,fs,stop,s,turn,parents => do
+    Grow → List Nat → Stop → CState → Option Turn → (parents : List (Nat × Option (Nat × Nat)) := []) →
+    (suffix : Option Nat := none) → Except Fault Discovery
+  | p,fs,stop,s,turn,parents,suffix => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Stop) (s : CState) := do
-      let next ← grown g w code l base fin over p fs stop s turn parents
+      let next ← grown g w code l base fin over p fs stop s turn parents suffix
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
@@ -748,12 +811,16 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
         else place (α := CState) w code l ([len].map w.atN).max? what (· == EVM.Instr.retcopy) put s
       on xs p fs {stop with top := stop'} t
     | .loop h at_ pace body rest => do
+      if suffix.isSome && zeroTurn g h stop.top at_ pace body && few c fs h.count then
+        if let .ok (xs,t) := placeAt w code l (some (w.atN h.count)) "zero fill"
+            (fun pc => opcode code pc == some (.dup 2,pc+1)) (zeroCopy g w code suffix base stop h) s then
+          return ← on xs rest (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
-        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
+        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents suffix
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
@@ -768,7 +835,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
         return ← grown g w code l base (fun _ stop' size t => do
           let (xs,u) ← passed g w code l base over f stop'.top size fs out t
           let some u := u | return {spans := xs}
-          on xs p (kept g out.binds fs) stop u) over b fs stop s none parents
+          on xs p (kept g out.binds fs) stop u) over b fs stop s none parents suffix
       let end_ := wide.elim stop.top (·.roof)
       if let some ⟨roof,each,count⟩ := wide then
         if stop.low.isSome then throw "a list grows under another that lies on one"
@@ -783,7 +850,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
           | some l => pure (l : Stop)
           | none => throw "a list is lost under another"
         on ys p (kept g out.binds fs') stop u) (some (end_,room)) b fs {top := start, low := wide.map fun _ => stop.top} {s with mem := remember flat s.mem} none
-          (if wide.isSome then [] else (stop.top,over) :: parents)
+          (if wide.isSome then [] else (stop.top,over) :: parents) suffix
     | .take f size out p => do
       let some (last,origin) := Stand.range ⟨over,0,parents⟩ stop f.span.1 f.span.2 | throw "the lists do not touch"
       let mut last := last
@@ -840,11 +907,12 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     if let .built base start b xs o p := p then
       if let some why := uncounted a.nodes false b fs then .error {said := why, final := true}
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
+      let suffix := match role with | some (.runtime n) => some n | _ => none
       return ← grown a.nodes w code l base (fun fs stop size s => do
         let (f,u) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o s
         let some u := u | return {spans := f}
         let next ← discover a w code l role p u goal turn (kept a.nodes o.binds fs)
-        return {next with spans := f ++ next.spans}) none b fs start t none
+        return {next with spans := f ++ next.spans}) none b fs start t none [] suffix
     if let .read q@(.data _ i) j p := p then
       let (f,u) ← placeAt w code l (some (w.atN i)) "read of a table" (dataStart code) (reads a.nodes w code · fs q j) s
       let next ← discover a w code l role p u goal turn (kept a.nodes [j] fs)
@@ -1156,13 +1224,14 @@ private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := 
     | some [pc,n] => .ok (pc,n)
     | _ => .error s!"invalid site {line}"
 
--- Generate only data. Statements imports the compiler's actual runtime
+-- Statements imports the compiler's actual runtime
 -- independently and certifies every block against that same constant. The
 -- certificate is of the entry that `tidied` gives, as the graph is. One with
 -- methods has its blocks as well, and another is a block.
--- `more` is what else the witness defines.
+-- `more` is what else the witness defines. For a fixed runtime, check the
+-- same suffix during discovery and proof. The callback writes its proof.
 def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") (more := "")
-    (under : List Nat := []) : IO Unit := do
+    (under : List Nat := []) (fixed : Option (Nat × (Nat → List Nat → String)) := none) : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
   let graph ← IO.FS.readFile (if ← System.FilePath.pathExists rew then rew else "../out/" ++ graphName ++ ".graph")
@@ -1177,7 +1246,8 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
-  let found (w : Witness) := return (w,← discover a w code (layout [] [] image sites) none a.body (cut 0 []) none)
+  let role := fixed.map fun x => Role.runtime (image + x.1)
+  let found (w : Witness) := return (w,← discover a w code (layout [] [] image sites) role a.body (cut 0 []) none)
   -- The second order is for the few that need it: any other keeps its witness.
   let (w,d) ← IO.ofExcept <| match found w with
     | .ok x => .ok x
@@ -1188,14 +1258,21 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let l := layout d.spans d.joins image sites
   let invalid := IO.userError s!"invalid certificate for {file}"
-  let blocks ← if a.body.methods.isEmpty then
+  let blocks ← if let some (data,_) := fixed then
+      let arms := Runtime.arms (a.body.methods.zip d.methods) 0
+      unless checkWith (some arms) a.nodes w l code a.body (cut 0 []) none do throw invalid
+      for x in arms do
+        unless Runtime.method a.nodes w l code data x do throw (.userError s!"invalid runtime method at PC {x.2.pc}")
+      pure []
+    else if a.body.methods.isEmpty then
       if check a.nodes w l code a.body (cut 0 []) none then pure [] else throw invalid
     -- This checks all of the entry, a block at a time.
     else IO.ofExcept ((blocksOf a w code l).elim (.error invalid) .ok)
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
-  let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Cfg\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
+  let runtime := if fixed.isSome then "import Main\nimport Tarn.Tx.Segments\nimport Tarn.Tx.Runtime\n" ++ runtime
+    else if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Cfg\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks)
-    (more := more ++ if under.isEmpty then "" else s!"def under : List Nat := {under}\n"))
+    (more := more ++ if under.isEmpty then "" else s!"def under : List Nat := {under}\n") ++ fixed.elim "" (fun x => x.2 w.facts.length code))
 
 /-! ### An entry with a region
 

@@ -2227,6 +2227,11 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--image" => opt.image = value,
+            "--zero-offset" => opt.zero_offset = Some(match value {
+                0xffff => 0xffff,
+                0xffffff => 0xffffff,
+                _ => return Err("expected a two or three byte zero fill offset".into()),
+            }),
             "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
             "--under" => opt.under = value != 0,
