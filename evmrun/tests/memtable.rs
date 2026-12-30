@@ -209,3 +209,30 @@ fn an_answer_goes_into_the_table_and_is_asked_for_again() {
     assert!(!run(&short, &[n(1)]).is_success());
     assert_eq!(output(&run(&short, &[])), words(&[n(32), n(0)]));
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/memtable check"]
+fn a_write_under_two_lists_preserves_their_bytes() {
+    let signature = "snapshots(uint256[],uint256)";
+    let replacement = U256::MAX;
+    for count in COUNTS {
+        let xs = items(count, 1);
+        let args = [Arg::Array(&xs), Arg::Word(replacement)];
+
+        let mut world = world();
+        let result = call(&mut world, signature, &args);
+
+        if count == 0 {
+            assert_eq!(reverted(&result), outside());
+            continue;
+        }
+        let mut expected = vec![n(32), n(128 * count), replacement];
+        expected.extend_from_slice(&xs[1..]);
+        expected.extend_from_slice(&xs);
+        assert_eq!(stored(&world, 0), U256::from_be_bytes(keccak(&words(&expected[2..]))));
+        for (i, &x) in xs.iter().enumerate() {
+            expected.extend([n(i as u64), x]);
+        }
+        assert_eq!(output(&result), words(&expected), "{count}");
+    }
+}
