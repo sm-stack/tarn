@@ -129,6 +129,16 @@ pub(super) fn check_type(
     Ok(())
 }
 
+/// Pass the targets to Lake in the given order so it can schedule independent
+/// modules together. An empty `lake build` would build the package defaults.
+fn build_modules(modules: &[String], build: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let targets: Vec<_> = modules.iter().map(|name| format!("+{name}")).collect();
+    build(&targets.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 // Lean 4.36 accepts one --fresh target and replays its entire import
 // closure in an empty environment. Include even unreferenced src modules.
 // Main.lean is embedded in Export, Planned or Refined by export_source.
@@ -144,6 +154,7 @@ pub(super) fn replay(
     for name in artifacts {
         imports += &format!("import {name}\n");
     }
+    let mut extra = Vec::new();
     for file in sources()? {
         let path = file.strip_prefix("../src")?.with_extension("");
         if path == Path::new("Main") {
@@ -160,9 +171,10 @@ pub(super) fn replay(
         }) {
             return Err(format!("invalid source module {name}").into());
         }
-        lake(&["build", &format!("+{name}")])?;
         imports += &format!("import {name}\n");
+        extra.push(name);
     }
+    build_modules(&extra, |targets| run_command(lake_command().arg("build").args(targets)).map(drop))?;
     // Query the same declarations that leanchecker will replay. Main is
     // embedded in the selected export, so importing Main here would duplicate it.
     let mut source = format!("{imports}#print axioms _root_.Verified.bytecode\n");
@@ -610,8 +622,7 @@ impl Bundle {
         format!("{}.Facet{i}", self.space)
     }
 
-    /// The modules, each after those it imports. A build of all at once would
-    /// have several of the proofs in memory.
+    /// The modules, each after those it imports.
     pub(super) fn modules(&self) -> Vec<String> {
         let facets = (0..self.facets.len()).flat_map(|i| ["Code", "Runs", ""].map(|part| self.facet(i) + part));
         let parts = facets.chain(["Router", "RouterRuns", "Theorem"].map(|part| format!("{}.{part}", self.space)));
@@ -734,9 +745,8 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         let kept = [&["Statements".to_owned()], &files[..]].concat();
         objects::settle(&kept, &tx::apart(loaded.clone(), &kept)?)?;
     }
-    for module in checks.into_iter().chain(bundle.map(Bundle::modules).unwrap_or_default()) {
-        progress::lake_build(&[&format!("+{module}")])?;
-    }
+    checks.extend(bundle.map(Bundle::modules).unwrap_or_default());
+    build_modules(&checks, |targets| progress::lake_build(targets).map(drop))?;
     let (report, seal) = tx_probe(entry, raw, &core, Some(claimed), locked.is_some(), &loaded)?;
     let lock = locked.map(|name| layout::check(&name, &report)).transpose()?;
     let named = bundle.map_or("Verified".to_owned(), |b| b.space.clone());
@@ -1459,6 +1469,17 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("byte 2"));
+    }
+
+    #[test]
+    fn lake_gets_one_ordered_batch_and_no_default_targets() {
+        build_modules(&[], |_| panic!("no modules to build")).unwrap();
+        let modules = ["Witness.Code", "Witness.Part1", "Witness", "Bundled.Router"];
+        let result = build_modules(&modules.map(String::from), |targets| {
+            assert_eq!(targets, ["+Witness.Code", "+Witness.Part1", "+Witness", "+Bundled.Router"]);
+            Err("failed Witness.Part1".into())
+        });
+        assert_eq!(result.unwrap_err().to_string(), "failed Witness.Part1");
     }
 
     #[test]
