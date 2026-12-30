@@ -94,3 +94,13 @@ example : PackedCall.path [0x90,0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x37] 0
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.loadOps_ok
 /-- info: 'Tarn.Tx.PackedCall.copyOps_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.copyOps_ok
+
+-- Check the whole replacement at the PC where the offset is on the stack.
+private def romRead (dst op : Nat) : List Nat := [0x60,1,1,0x60,dst,0x61,16,0,op]
+example : PackedCall.tableRead (romRead 0 0x3c) 0 1 4096 = some 9 := by decide
+example : PackedCall.tableRead (romRead 1 0x3c) 0 1 4096 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x39) 0 1 4096 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x3c) 0 1 4097 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x3c) 0 2 4096 = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.tableRead_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.tableRead_ok

@@ -1,5 +1,6 @@
 /- Check the actual instructions which move a packed frame across a
    satellite boundary. PUSH widths come from the account's decoder. -/
+import Tarn.Tx.RemoteData
 import Tarn.Tx.Transport
 import Tarn.Tx.Relay
 
@@ -21,6 +22,42 @@ private theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) 
   split at h <;> try contradiction
   subst op
   exact ⟨next,dec,h⟩
+
+/-- Relocating a ROM read changes the offset literal and the copy
+    instruction. Check the entire replacement, including the scratch address. -/
+def tableRead (page : List Nat) (pc dest addr : Nat) : Option Nat := do
+  let site ← path page pc [.push dest,.add,.push 0,.push addr]
+  let (op,next) ← DAG.opcode page site
+  if op = .extcodecopy then some next else none
+
+theorem tableRead_ok {cd : TxCall} {page code data own ret out}
+    {base dest len offset addr pc stop st mem}
+    (h : tableRead page pc dest addr = some stop)
+    (ok : tableAt code data base dest len = true) (inBounds : offset < len)
+    (fits : dest + len ≤ W) (small : addr < 2^160)
+    (pin : cd.chain.codeAt addr = data) (known : data ≠ [])
+    (k : From cd page (frame ⟨stop,st,copyCode code (base+offset) 0 32 mem⟩ own ret) out) :
+    From cd page (frame ⟨pc,offset::32::st,mem⟩ own ret) out := by
+  unfold tableRead at h
+  obtain ⟨site,ops,h⟩ := Option.bind_eq_some_iff.mp h
+  rw [DAG.opcode_eq] at h
+  obtain ⟨⟨op,next⟩,dec,h⟩ := Option.bind_eq_some_iff.mp h
+  simp only at h
+  split at h <;> try contradiction
+  subst op
+  cases h
+  obtain ⟨a,p,ops⟩ := cons ops
+  obtain ⟨b,q,ops⟩ := cons ops
+  obtain ⟨c,r,ops⟩ := cons ops
+  obtain ⟨_,s,ops⟩ := cons ops
+  cases ops
+  let off := dest + offset
+  have sum : (dest + offset) % W = off := Nat.mod_eq_of_lt (by omega)
+  refine onward (m' := frame ⟨a,dest::offset::32::st,mem⟩ own ret) (step_next (i := .push dest) p rfl) ?_
+  refine onward (m' := frame ⟨b,off::32::st,mem⟩ own ret) (step_next (i := .add) q (by simp only [execI,sum])) ?_
+  refine onward (m' := frame ⟨c,0::off::32::st,mem⟩ own ret) (step_next (i := .push 0) r rfl) ?_
+  refine onward (m' := frame ⟨site,addr::0::off::32::st,mem⟩ own ret) (step_next (i := .push addr) s rfl) ?_
+  exact onward (relocated ok inBounds dec small pin known) k
 
 def stores (base : Nat) : Nat → List Instr
   | 0 => []
