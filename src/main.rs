@@ -126,17 +126,18 @@ use std::time::Instant;
 
 /// Measure a build phase only when requested. Keep the timing out of the
 /// optimizer's trial protocol and the files consumed by the checker.
-struct Phase(&'static str, Instant);
+struct Phase(String, Instant, Option<(u64, u64)>);
 
 impl Phase {
-    fn start(name: &'static str) -> Option<Self> {
-        (std::env::var("TARN_TIME").as_deref() == Ok("1")).then(|| Self(name, Instant::now()))
+    fn start(name: impl Into<String>) -> Option<Self> {
+        (std::env::var("TARN_TIME").as_deref() == Ok("1")).then(|| Self(name.into(), Instant::now(), codegen::counted()))
     }
 }
 
 impl Drop for Phase {
     fn drop(&mut self) {
-        println!("  [time] {}: {:.3} s", self.0, self.1.elapsed().as_secs_f64());
+        let done = self.2.zip(codegen::counted()).map(|(old, new)| format!(", {} frames, {} searches", new.0 - old.0, new.1 - old.1));
+        println!("  [time] {}: {:.3} s{}", self.0, self.1.elapsed().as_secs_f64(), done.unwrap_or_default());
     }
 }
 
@@ -672,6 +673,7 @@ impl Kernel {
     }
 
     fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
+        let _phase = Phase::start(format!("{label}, layouts for {}{}", if opt.small { "size" } else { "gas" }, if opt.region.is_some() { " with a region" } else { "" }));
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
             self.laid_out_of(false, &by_need(opt), base, label)
@@ -1066,6 +1068,7 @@ const SMALL_ARM: usize = 64;
 /// `built` where it improves on it.
 #[allow(clippy::too_many_arguments)]
 fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, round: Round, laid: &mut Laid) {
+    let _phase = Phase::start(format!("{label}, each method"));
     let low = analysis.low();
     let (either, late) = (round != Round::Own, round == Round::Late);
     let objective = Objective::gas(opt);
@@ -1566,11 +1569,15 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             Ok(Fitted::Shared(done)) => Some(done),
             // A tentative layout cannot decide that a code needs splitting.
             // Leave it oversized so the caller can run the full search.
-            Ok(Fitted::TooLarge(_)) if opt.fast => None,
+            Ok(Fitted::TooLarge(least)) if opt.fast => {
+                if codegen::counting() { println!("  [probe] {} B at the least in the first layout", least.bytes); }
+                None
+            }
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
                 let rewrite = std::path::Path::new(&sidecar).exists().then(|| read(&sidecar));
+                codegen::forget();
                 if again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods)) { return true; }
                 // No search knows the limit, so one without it would only
                 // give this layout again.
@@ -1999,6 +2006,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let mut found = build(opt);
     if let (false, Fitted::TooLarge(least)) = (opt.small, &found.1) {
         println!("  [region] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
+        codegen::forget();
         found = build(&codegen::Options { small: true, ..*opt });
     }
     let (built, done, parts) = found;
@@ -2304,6 +2312,7 @@ fn main() {
         Some("lean") => {
             let phase = Phase::start("Rust layout");
             if phase.is_some() { codegen::start_counting(); }
+            or_refuse(codegen::slots::join());
             let flags = &args[5..];
             let schedule = format!("{}/{}.schedule", args[3], args[4]);
             let replay = flag(flags, "--replay") == Some("1");
@@ -2316,6 +2325,7 @@ fn main() {
                     first_form(flags), &or_refuse(forms(flags)), hint_graph(flags), None);
             }
             schedules::finish(&schedule);
+            codegen::slowest_arms(5).iter().for_each(|line| println!("  [probe] {line}"));
             if let Some((calls, distinct)) = codegen::search_counts() {
                 println!("  [probe] search_moves={calls} distinct={distinct}");
             }

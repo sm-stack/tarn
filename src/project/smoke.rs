@@ -2,7 +2,7 @@
 //! Smoke workers own their project directories and import the prebuilt Lean library.
 use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fs, path::Path, process::{Command, Stdio}};
 
 #[path = "costs.rs"]
 #[allow(dead_code)] // The build compares, and this only reads.
@@ -5824,6 +5824,53 @@ O 14
     // Assert
     assert!(one.0.contains("each method"));
     assert_eq!(one, four);
+
+    // Several processes share their workers. One that finds a single slot works
+    // on its first thread, and one that finds none waits for it.
+    let slots = dir.join("slots");
+    fs::create_dir(&slots).unwrap();
+    for taken in [0, 3, 4] {
+        let mut held: Vec<_> = (0..taken).map(|i| {
+            let file = fs::File::create(slots.join(i.to_string())).unwrap();
+            file.lock().unwrap();
+            file
+        }).collect();
+        let mut started = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("TARN_JOBS", "4").env("TARN_SLOTS", &slots).env_remove("TARN_TIME").stdout(Stdio::piped()).stderr(Stdio::piped())
+            .args(["lean", "entry.graph", "shared", "Witness", "--small", "1"]).spawn().unwrap();
+        if taken == 4 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(started.try_wait().unwrap().is_none(), "it works without a slot");
+            held.clear();
+        }
+        let out = started.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), one.0, "{taken} slots taken");
+        for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {
+            assert_eq!(&fs::read(dir.join(format!("shared/Witness.{ext}"))).unwrap(), bytes, "{taken} slots taken, {ext}");
+        }
+        drop(held);
+    }
+
+    // Without a lock it makes nothing, and does not say that there is no layout.
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+        .env("TARN_JOBS", "4").env("TARN_SLOTS", dir.join("entry.graph")).env_remove("TARN_TIME")
+        .args(["lean", "entry.graph", "unslotted", "Witness", "--small", "1"]).output().unwrap();
+    let why = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{why}");
+    assert!(why.contains("cannot take a slot for a worker in "), "{why}");
+    assert!(!dir.join("unslotted").exists());
+
+    // Timing adds lines to the trace and changes no file.
+    let timed = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_JOBS", "2").env("TARN_TIME", "1")
+        .args(["lean", "entry.graph", "timed", "Witness", "--small", "1"]).output().unwrap();
+    let said = String::from_utf8(timed.stdout).unwrap();
+    for line in ["[time] structured, layouts for size: ", "[time] structured, each method: ", "[probe] arm 0x", " frames, "] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {
+        assert_eq!(&fs::read(dir.join(format!("timed/Witness.{ext}"))).unwrap(), bytes, "{ext}");
+    }
     fs::write(dir.join("entry.graph"), graph.replace("U 2\n", "U 3\n")).unwrap();
     let replay = run("4", &["--small", "1", "--replay", "1"]);
     assert!(replay.0.contains("replayed method schedules"));

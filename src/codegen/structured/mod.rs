@@ -1492,6 +1492,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
 }
 
 fn emit_frame(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    super::repeats::frame();
     let built = emit_unlinked(frame, places, opt, base)?;
     if !built.objects { reachable(&built)?; }
     Ok(built)

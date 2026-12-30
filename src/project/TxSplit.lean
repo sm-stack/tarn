@@ -124,12 +124,17 @@ def draw (name : String) (cut : Split.Cut) : IO Unit := do
     try graph.print finally discard <| IO.setStdout out
   (← IO.getStdout).flush
 
+/-- Where the processes of a build keep the slots of their workers. -/
+def slots := ".lake/slots"
+
 /-- Rebuild with the new constants. A schedule that no longer works or fits
-    gives way to a fresh search before another cut is made. -/
+    gives way to a fresh search before another cut is made. `jobs` is of the
+    build: processes that run side by side share it through their slots
+    (`slots.rs`), so the last of them has all. -/
 def lay (cmd : String) (options : List String) (name : String) (room : Nat)
     (replay := false) (jobs := 1) : IO (List Nat) := do
   let args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray
-  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs))]}
+  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some slots)]}
   if replay then
     let out ← run #["--replay","1"]
     if out.exitCode != 1 then
@@ -223,6 +228,8 @@ def run (args : List String) : IO Unit := do
   let form : Split.Form := ⟨(image_name% _root_.@ENTRY@).map ("_root_." ++ ·),words_of% _root_.@ENTRY@⟩
   let words := form.words.getD 0
   let read := read_of% _root_.@ENTRY@
+  -- An optimizer that outlived a build that was stopped has slots of its own.
+  if ← System.FilePath.pathExists slots then IO.FS.removeDirAll slots
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
   let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
@@ -266,32 +273,23 @@ def run (args : List String) : IO Unit := do
   -- One that cannot be laid out is as one that does not fit.
   let tried (size : IO Nat) : IO Nat := do
     try size catch why => if refused why then return room+1 else throw why
-  -- Whether the first layout was enough is said beside the router.
-  let leave : IO (Fits × Bool) := do
+  let leave : IO Fits := do
     let mut (gone,size) := (0,size)
     for _ in [0:n+1] do
       let takes ← plan "__split" said (toString gone) size
       gone := count takes
       without takes
-      -- A fitting trial suffices to begin the address rounds. Confirm any
-      -- refusal with the full search before moving another method.
-      let trial ← tried do return (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
-      size ← if trial ≤ room then pure trial else full
-      if size ≤ room then return (← Fits.now takes size,trial ≤ room)
+      -- The full search, since each facet has this length in its code: that of
+      -- a trial would have them all laid out once more.
+      size ← tried full
+      if size ≤ room then return ← Fits.now takes size
     throw (.userError "no router within the limit")
-  let (start,quick) ← leave
+  let before ← leave
   -- Methods come back into the bytes that are left, but for a hundredth: the
   -- facets are not laid out yet. No method may share code to make room for one,
   -- so a router that shares any takes none back.
   let most := room - room / 100
-  let mut before := start
-  let mut shares ← tight
-  if quick && shares then
-    let now ← tried full
-    if now ≤ room then
-      before ← Fits.now before.takes now
-      shares ← tight
-    else before.restore
+  let shares ← tight
   let mut best := before
   let mut spare := if shares then 0 else most - before.size
   for _ in [0:3] do
@@ -325,7 +323,7 @@ def run (args : List String) : IO Unit := do
           let replay := previous[i]?.any fun f => f.takes == xs
           return (name,asks,cut,held,replay)
         let tasks ← ready.mapM fun (name,_,_,_,replay) =>
-          IO.asTask (lay cmd theirs name (limit-12) replay (jobs / batch.length)) Task.Priority.dedicated
+          IO.asTask (lay cmd theirs name (limit-12) replay jobs) Task.Priority.dedicated
         -- Join even on failure. A split may reuse a later file name.
         let results ← tasks.mapM fun task => do pure (← IO.wait task)
         for (name,asks,cut,held,_) in ready, result in results do
