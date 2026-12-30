@@ -506,7 +506,6 @@ def execTransaction (to : Address) (value : U256) (data : CallBytes) (operation 
   if guard ≠ 0 then Guard.checkAfterExecution guard txHash success
   return success
 
-set_option maxRecDepth 64000 in
 tx_dispatch dispatch [addOwnerWithThreshold, removeOwner, swapOwner, changeThreshold_, getThreshold, isOwner, getOwners,
   enableModule, disableModule, execTransactionFromModule, execTransactionFromModuleReturnData, isModuleEnabled,
   getModulesPaginated, setFallbackHandler, setGuard, getStorageAt, simulateAndRevert,

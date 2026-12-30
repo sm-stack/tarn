@@ -202,9 +202,6 @@ result:
   places, as the original does, and ask by themselves for the size that solc asks
   for. Their one body is compiled twice, which costs size alone.
 
-`tx_dispatch` stands under `set_option maxRecDepth 64000`. This is a limit of Lean's
-elaborator: no theorem names it and the kernel does not see it.
-
 ## Reproduce
 
 `make check` builds, proves and compares the storage with its lock. It needs no
