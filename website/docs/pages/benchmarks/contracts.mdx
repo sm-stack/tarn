@@ -161,7 +161,7 @@ call, initial state, and external callee response.
 
 Equivalence to each upstream Solidity contract is validated by differential
 testing rather than proved. Contract invariants assume distinctness of the
-specific storage slots accessed by a call (rather than a global
+specific storage slots covered by each theorem's premises (rather than a global
 collision-freedom assumption over all 2^160 addresses) and that external callees
 can modify the contract's storage only by calling back into its methods.
 Keccak-256 and `ecrecover` are abstract model parameters, and gas sits outside
