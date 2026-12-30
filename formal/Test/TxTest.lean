@@ -4,7 +4,7 @@ import Test.Tx.Statements
 import Test.Tx.AskSlice
 import Tarn.Tx.Spec
 import Tarn.Tx.Lift
-import Tarn.Tx.Query
+import Tarn.Tx.ActionTypes
 
 namespace Tarn.Tx.Test
 open EVM (From)

@@ -241,7 +241,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "194bf32791fd7a49226b9a0111777253e5bb4c57f889dd1c8813f3a26ffa348f",
+        "43758252bf3505e8dd59bd3d46ed97ff3f91c1f60caf2fc295c03ed1051ecb89",
         HashOnly,
     ),
     (
@@ -346,7 +346,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Actions",
-        "aa7b95a35c10056c6cd58a0630335e80a0368a38827b6570fc9bfe800a9ccd2c",
+        "27e3dc242caf8b3060c85f5753d3d2f4d1c3452a8d5e1ab0fcc0715e2c6c31dd",
         Semantic,
     ),
     (
@@ -361,8 +361,13 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Query",
-        "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
+        "8b69738f83ef37274c9ecb14e2c03243718dcbe8904ba88a004151311fab3668",
         Semantic,
+    ),
+    (
+        "Tx/ActionTypes",
+        "b6dcbd0e05780a86bc09902a7a9f81fb12e03f9be221c651f264cd600f52da56",
+        HashOnly,
     ),
     (
         "Tx/Reenter",

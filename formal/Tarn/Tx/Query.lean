@@ -41,9 +41,6 @@ def Asking.run {α : Type} (s : Own) : Asking α → RunWith α
 
 def Query (α : Type) := TxCall → Own → Asking α
 
-open Lean in
-run_cmd modifyEnv fun env => Forward.actionTypes.addEntry env ``Query
-
 def Query.toTx {α : Type} (x : Query α) : Tx α := fun cd s => (x cd s).run s
 
 instance : Monad Query where

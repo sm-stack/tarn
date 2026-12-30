@@ -11,31 +11,10 @@ pub fn scan(file: &Path, source: &str) -> Result<(), String> {
     check(file, source, false)
 }
 
-// How the library registers the types of an action, the one command that
-// runs in either of these files a stateful statement reads.
-const REGISTERS: [(&str, &str); 2] = [
-    (
-        "Tx/Actions.lean",
-        concat!(
-            "open Lean in\nrun_",
-            "cmd modifyEnv fun env =>\n  \
-             Forward.actionTypes.addEntry (Forward.actionTypes.addEntry env ``Tx) ``View\n"
-        ),
-    ),
-    ("Tx/Query.lean", concat!("run_", "cmd modifyEnv fun env => Forward.actionTypes.addEntry env ``Query\n")),
-];
-
-/// Scan a pinned file of the library that a statement reads. Where a file
-/// registers an action, exactly those lines may stand, whole and once.
+/// Scan a pinned file of the library that a statement reads. It may have an
+/// instance, which `unpinned` refuses, and runs no command.
 pub fn library(name: &str, source: &str) -> Result<(), String> {
-    let known = REGISTERS.iter().find(|(file, _)| *file == name).and_then(|&(_, text)| {
-        let whole = |&(at, _): &(usize, &str)| at == 0 || source.as_bytes()[at - 1] == b'\n';
-        source.match_indices(text).find(whole)
-    });
-    let Some((at, text)) = known else { return scan(Path::new(name), source) };
-    // The lines stay, so that a report names the right one.
-    let blank = "\n".repeat(text.lines().count());
-    scan(Path::new(name), &[&source[..at], &blank, &source[at + text.len()..]].concat())
+    scan(Path::new(name), source)
 }
 
 /// Unpinned Tarn imports must also be free of frontend extensions.
