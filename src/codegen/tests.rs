@@ -20,6 +20,33 @@ fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
 }
 
 #[test]
+fn search_counts_exclude_hits_and_deduplicate_workers() {
+    // Arrange
+    let ask = |v, small| {
+        let opt = Options { small, max_moves: 3, ..Options::default() };
+        arrangements_new(&[v], &reads(vec![v], vec![]), &[1, 1], &[true, true], &opt, false, &[])
+    };
+    assert!(!counting());
+    start_counting();
+
+    // Act
+    let first = ask(0, false);
+    let hit = ask(0, false);
+    for small in [false, true] {
+        std::thread::spawn(move || {
+            start_counting();
+            ask(1, small);
+            repeats::take_counts().unwrap()
+        }).join().unwrap().merge();
+    }
+
+    // Assert
+    assert_eq!(first, hit);
+    assert_eq!(search_counts(), Some((3, 2)));
+    assert!(!counting());
+}
+
+#[test]
 fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
     let mut op = reads(vec![0, 1, 2], vec![]);
     op.commutes = true;

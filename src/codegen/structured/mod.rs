@@ -118,6 +118,9 @@ mod variants;
 use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
+mod analysis;
+pub use analysis::Analysis;
+use analysis::Frame;
 mod layout;
 use layout::{emit_with, emit_laid};
 #[cfg(test)]
@@ -1133,13 +1136,13 @@ struct Emitter<'a> {
     data: Vec<u8>,
     refs: Vec<(usize, usize)>,
     /// Region of each operation: 0 is the kernel itself, the others are arms.
-    region: Vec<usize>,
+    region: &'a [usize],
     /// Operations grouped by region, in increasing ID order.
     within: Vec<Vec<usize>>,
     /// Scheduled operations by region, with their positions in `order`.
     laid: Vec<Vec<(usize, usize)>>,
     /// Regions of the two arms of each `Ite`: (taken where nonzero, the other).
-    arms: HashMap<usize, (usize, usize)>,
+    arms: &'a HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
     /// A PUSH embedded in an address ADD needs its own offset witness first.
@@ -1166,8 +1169,8 @@ struct Emitter<'a> {
     /// the branch's sides in `arms`; the others; and the choices no join
     /// gives a value, since only a requirement tested inside the sides
     /// reads them.
-    members: HashMap<usize, Vec<usize>>,
-    led: HashSet<usize>,
+    members: &'a HashMap<usize, Vec<usize>>,
+    led: &'a HashSet<usize>,
     loose: HashSet<usize>,
     /// Whether the choices of one test are one branch (`Variant::together`).
     together: bool,
@@ -1469,7 +1472,11 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
 /// A layout that is too long for its tables or jumps is none, so that the
 /// search goes on to the next.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    let built = emit_unlinked(low, places, opt, base)?;
+    emit_frame(low.into(), places, opt, base)
+}
+
+fn emit_frame(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    let built = emit_unlinked(frame, places, opt, base)?;
     if !built.objects { reachable(&built)?; }
     Ok(built)
 }
@@ -1511,7 +1518,8 @@ fn swept(opt: &Options, ordered: bool, emit: impl Fn(&Options) -> Result<Structu
     whole
 }
 
-fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    let low = frame.low;
     if base > u16::MAX as usize { return Err("entry exceeds PUSH2".into()); }
     if opt.beam == 0 { return Err("empty scheduling beam".into()); }
     if [opt.kept_from, opt.rom_scratch, opt.array_base].into_iter().any(|addr| addr > u32::MAX as usize) {
@@ -1525,7 +1533,7 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
     }
     let build_one = |low: &Lowered, opt: &Options| {
         let emit = |options: &Options| if arrays { emit_arrays(low, places, options, base) }
-            else { emit_whole(low, places, options, base) };
+            else { emit_whole(frame, places, options, base) };
         IN_ARM.set(None);
         emit(opt).or_else(|why| {
             if !matches!(why, LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) {
@@ -1681,12 +1689,13 @@ fn initial_shapes(low: &Lowered, places: &Places) -> Vec<Shape> {
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
-fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, LayoutError> {
+fn emit_shaped(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, LayoutError> {
+    let low = frame.low;
     let scouted = |shapes: &[Shape], l: usize, tried: &[Shape]| -> Option<Vec<Option<u32>>> {
-        let built = emit_with(low, places, opt, base, &[], shapes, function, functions, memory, variant, Some((l, tried))).ok()?;
+        let built = emit_with(frame, places, opt, base, &[], shapes, function, functions, memory, variant, Some((l, tried))).ok()?;
         (built.scores.len() == tried.len()).then_some(built.scores)
     };
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant, None);
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(frame, places, opt, base, spill, shapes, function, functions, memory, variant, None);
     let counted = || low.loops.iter().map(|lp| project_frame(Shape::plain(lp.init.len()), lp)).collect::<Vec<_>>();
     let mut shapes = initial_shapes(low, places);
     // What one build of the kernel takes: the layouts its searches look at.

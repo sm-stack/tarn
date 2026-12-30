@@ -432,12 +432,24 @@ pub enum FNode {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Parts(u32);
 
+pub(crate) type PartList = (Vec<u32>, Vec<(u8, u8)>);
+
 thread_local! {
-    static PARTS: std::cell::RefCell<(Vec<(Vec<u32>, Vec<(u8, u8)>)>, HashMap<(Vec<u32>, Vec<(u8, u8)>), u32>)> =
+    static PARTS: std::cell::RefCell<(Vec<PartList>, HashMap<PartList, u32>)> =
         std::cell::RefCell::new((Vec::new(), HashMap::new()));
 }
 
 impl Parts {
+    pub(crate) fn since(first: usize) -> Vec<PartList> {
+        PARTS.with_borrow(|parts| parts.0[first..].to_vec())
+    }
+
+    /// Replay in insertion order. A fresh worker gets the caller's IDs
+    /// exactly. On return, equal additions from several workers coalesce.
+    pub(crate) fn intern(lists: &[PartList]) {
+        for (words, cuts) in lists { Self::new(words, cuts); }
+    }
+
     pub fn new(words: &[u32], cuts: &[(u8, u8)]) -> Parts {
         assert_eq!(words.len(), cuts.len(), "a cut for each word of a hash");
         PARTS.with(|parts| {
@@ -2052,6 +2064,31 @@ pub fn record(inputs: usize, kernel: impl FnOnce(&[Sym]) -> Vec<Sym>) -> (FGraph
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_parts_are_interned_in_caller_order() {
+        // Arrange
+        let source = Parts::new(&[4], &[(2, 8)]);
+        let before = Parts::since(0);
+        let worker = |word| std::thread::scope(|scope| {
+            scope.spawn(|| {
+                Parts::intern(&before);
+                assert_eq!(source.words(), [4]);
+                source.of(&[word]);
+                source.of(&[7]);
+                Parts::since(before.len())
+            }).join().unwrap()
+        });
+
+        // Act
+        let second = worker(6);
+        let first = worker(5);
+        Parts::intern(&first);
+        Parts::intern(&second);
+
+        // Assert
+        assert_eq!(Parts::since(before.len()), [5, 7, 6].map(|v| (vec![v], vec![(2, 8)])));
+    }
 
     /// The analysis that finds which arrays need memory of their own and the
     /// pass that lays them out have to agree on what a copy is.

@@ -1850,7 +1850,7 @@ fn bounded_turn_prices_counter_decrements_by_literal_trips() {
     let pushes = |count: &str, project, turns| {
         let (low, words, _) = laid(&source.replace("U 20", count));
         let opt = Options { runs: 200, turns, project, max_moves: 3, places: 14, array_base: 4096, ..Options::default() };
-        let built = emit_with(&low, &words.places, &opt, 0, &[], &[Shape::plain(2)], None,
+        let built = emit_with((&low).into(), &words.places, &opt, 0, &[], &[Shape::plain(2)], None,
             &BTreeMap::new(), 128, Variant::default(), None).unwrap();
         count_of(&built.code, 0x7f)
     };
@@ -1911,7 +1911,7 @@ fn a_turn_is_priced_in_a_layout_at_what_the_kernel_built_in_it_gives() {
         let (opt, none) = (Options::default(), BTreeMap::new());
         let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
         let all = Shape::all(low.loops[0].init.len());
-        let build = |shape: &Shape, scout| emit_with(&low, &words.places, &opt, 0, &[], std::slice::from_ref(shape), None, &none, memory, Variant::default(), scout);
+        let build = |shape: &Shape, scout| emit_with((&low).into(), &words.places, &opt, 0, &[], std::slice::from_ref(shape), None, &none, memory, Variant::default(), scout);
 
         // Act: a turn priced in each, where the loop lies in the
         // plain build.
@@ -1960,7 +1960,7 @@ fn a_requirement_in_a_block_two_tests_lead_to_is_tested_once_at_one_price() {
     let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
 
     // Act
-    let built = emit_with(&low, &words.places, &Options::default(), 0, &[], &[], None, &BTreeMap::new(), memory, Variant { together: true, shared: true, settled: true, ..Variant::default() }, None);
+    let built = emit_with((&low).into(), &words.places, &Options::default(), 0, &[], &[], None, &BTreeMap::new(), memory, Variant { together: true, shared: true, settled: true, ..Variant::default() }, None);
     let built = built.map_err(|why| panic!("{why}")).ok().expect("a build");
 
     // Assert: the comparison and its REVERT lie once in the code,
@@ -2276,7 +2276,7 @@ fn a_turn_reloads_parked_state_on_early_exit() {
     let (low, words) = lowered_with_stops(&text, false);
     let opt = Options { keep_spills: true, places: 15, deep_operands: true, bounded_joins: true,
         beam: 1, max_moves: 1, shapes: false, ..Options::default() };
-    let built = emit_with(&low, &words.places, &opt, 0, &[], &initial_shapes(&low, &words.places),
+    let built = emit_with((&low).into(), &words.places, &opt, 0, &[], &initial_shapes(&low, &words.places),
         None, &BTreeMap::new(), 0, Variant::default(), None).unwrap();
     let code = built.linked();
     assert!(built.plan.iter().any(|line| line.starts_with("OUT ")));
@@ -2312,10 +2312,10 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
-        turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: HashMap::from([(3, (1, 2))]),
+        turns: vec![], data: vec![], refs: vec![], region: &[0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: &HashMap::from([(3, (1, 2))]),
         pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::options::arm_options(&opt), spine: (vec![0], 0),
-        required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
-        led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
+        required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: &HashMap::from([(3, vec![3])]),
+        led: &HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],
         base: 0, plan: vec![], steps: 0, wit: vec![], order: vec![3], switches: HashMap::new(),
         chained: HashSet::new(), placed: vec![], apart: vec![], aside: vec![], ways: vec![],
@@ -3071,7 +3071,7 @@ fn guarded_counted_loops_refuse_outside_layout() {
     for (count, require) in [("W 32", ""), ("U 1", "Q 0:ab\n")] {
         let text = format!("B\nWV 0\nU 1\nwadd 0 1\n{require}N 2\nW 0\n{count}\nU 0\nWL 0 1 0 2\nT 0 3 2\nO 4\n");
         let (low, words) = lowered_with_stops(&text, true);
-        let build = |outside| emit_with(&low, &words.places, &Options::default(), 0, &[],
+        let build = |outside| emit_with((&low).into(), &words.places, &Options::default(), 0, &[],
             &[Shape::plain(1)], None, &BTreeMap::new(), 128, Variant { outside, ..Variant::default() }, None);
         assert!(build(true).err().unwrap().to_string().contains("speculate guarded loop"));
         let world = evmrun::World::new(&build(false).unwrap().linked());
@@ -3337,7 +3337,7 @@ fn transient_spills_follow_the_live_parking_prefix() {
         beam: 1, max_moves: 1, shapes: false, ..Options::default() };
     let shapes = initial_shapes(&low, &words.places);
     let build = |slots| {
-        let built = layout::emit_laid_as(&low, &words.places, &opt, 0, &[], &shapes, None,
+        let built = layout::emit_laid_as((&low).into(), &words.places, &opt, 0, &[], &shapes, None,
             &BTreeMap::new(), 0, Variant::default(), None, None, slots).unwrap();
         let Laid::Whole(built) = built else { unreachable!() };
         built
@@ -3672,7 +3672,7 @@ fn switch_setup_spills_a_wide_selector() {
     let (low, words) = lowered_with_stops(&lines.join("\n"), true);
     let layout = |places| {
         let opt = Options { beam: 1, places, deep_operands: true, shapes: false, ..Options::default() };
-        emit_with(&low, &words.places, &opt, 0, &[], &[], None, &BTreeMap::new(), 0,
+        emit_with((&low).into(), &words.places, &opt, 0, &[], &[], None, &BTreeMap::new(), 0,
             Variant { ways: true, ..Variant::default() }, None)
     };
     assert!(matches!(layout(0), Err(LayoutError::StackDepth(_))));
@@ -3813,7 +3813,7 @@ fn a_layout_too_long_to_link_is_none_and_ends_no_search() {
     let text = alike_text(60, 105, "").replacen("W 32", "effect CodeArg(255) -", 1);
     let (low, words) = lowered_with_stops(&text, true);
     let opt = Options { pressure: true, ..Options::default() };
-    let long = emit_unlinked(&low, &words.places, &opt, 0).unwrap();
+    let long = emit_unlinked((&low).into(), &words.places, &opt, 0).unwrap();
     let end = long.code.len();
     assert!(end <= usize::from(u16::MAX) && end + 32 * 255 > usize::from(u16::MAX), "{end}");
 
@@ -3888,6 +3888,29 @@ fn a_method_pays_no_more_than_max_regress_for_bytes() {
     spent.methods.iter_mut().for_each(|m| m.paid = 30);
     let dear = Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress: 33, ..Options::default() });
     assert!(matches!(spent.fit(&dear, 0, Unify::Cheaper, None), Ok(Fitted::AsItIs)));
+}
+
+#[test]
+fn uniform_schedules_preserve_order_failures_and_witnesses() {
+    let (low, words) = alike(5, 2);
+    let analysis = Analysis::new(low);
+    let plain = Options { shapes: false, ..Options::default() };
+    analysis.emit(&words.places, &plain, 0).unwrap();
+    let trials = [
+        plain,
+        Options { beam: 0, ..plain },
+        Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+        Options { bare: true, arm_forms: [2; ARMS], ..plain },
+    ];
+    let wire = |built: Structured| (built.linked(), built.plan.join("\n"), built.gas, built.notes);
+    let expected: Vec<_> = trials.iter().map(|trial| {
+        crate::codegen::worked(|| emit_structured(analysis.low(), &words.places, trial, 0)).0.ok().map(wire)
+    }).collect();
+
+    let results = analysis.uniform(&words.places, &trials, 0);
+    assert!(analysis.regions.iter().any(|slot| slot.get().is_some_and(Result::is_ok)));
+    assert!(results[0].is_some() && results[1].is_none() && results[2].is_some());
+    assert_eq!(results.into_iter().map(|built| built.map(wire)).collect::<Vec<_>>(), expected);
 }
 
 #[test]

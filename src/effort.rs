@@ -54,6 +54,10 @@ pub fn limit(limit: Effort, end: fn(Effort) -> !) {
     LIMIT.set((limit, Some(end)));
 }
 
+pub(crate) fn limited() -> bool {
+    LIMIT.get().1.is_some()
+}
+
 pub fn done() -> Effort {
     DONE.get()
 }

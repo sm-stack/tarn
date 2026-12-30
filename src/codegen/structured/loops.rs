@@ -418,7 +418,7 @@ impl<'a> Emitter<'a> {
         let shapes = initial_shapes(body, &self.inner[l]);
         let choices = if body.loops.is_empty() || body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) { &[false, true][..] } else { &[false][..] };
         for &together in choices {
-            let lay = |s: &[Shape]| emit_laid(body, &self.inner[l], &self.turn_options(l), 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
+            let lay = |s: &[Shape]| emit_laid(body.into(), &self.inner[l], &self.turn_options(l), 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
             let mut built = lay(&shapes);
             if built.is_err() && self.inner[l].inner.iter().any(|p| p.guard.is_some()) {
                 built = lay(&body.loops.iter().map(|lp| project_frame(Shape::plain(lp.init.len()), lp)).collect::<Vec<_>>());
