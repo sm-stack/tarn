@@ -177,7 +177,9 @@ def facetFiles : List String :=
 def dropFacets : IO Unit := do
   for file in ← System.FilePath.readDir "../out" do
     let name :: rest := file.fileName.splitOn "." | continue
-    if name.startsWith "Facet" && (name.drop 5).toString.isNat && facetFiles.contains (".".intercalate rest) then
+    -- The number as it is printed: `toNat?` takes `05` and `1_000` as well.
+    let facet := (name.drop 5).toNat?.any fun i => name == s!"Facet{i}"
+    if facet && facetFiles.contains (".".intercalate rest) then
       IO.FS.removeFile file.path
 
 /-- For the output, where a table has any. -/

@@ -209,7 +209,7 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     };
 
     // Files of the user beside those of the layouts, and one that a facet left.
-    let own = ["Facet0.sol", "Facet0.keep", "Facet0.previous.hex", "Facet1.backup", "FacetsDeploy.sol", "Facet0Notes.hex"].map(|file| root.join("out").join(file));
+    let own = ["Facet0.sol", "Facet0.keep", "Facet0.previous.hex", "Facet1.backup", "FacetsDeploy.sol", "Facet0Notes.hex", "Facet05.hex", "Facet1_000.lean"].map(|file| root.join("out").join(file));
     for file in &own { fs::write(file, "mine").unwrap(); }
     let stale = root.join("out/Facet9.runtime.hex");
 
