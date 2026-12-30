@@ -5783,3 +5783,41 @@ fn dx6b_effects() {
         assert!(err.contains("[E017] src/Main.lean:3:29") && err.contains("Stage violation"), "{err}");
     }
 }
+
+#[test]
+fn tx_schedules_match_across_worker_counts() {
+    // Arrange: two methods write different slots and a fallback returns.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("entry.graph"), "\
+W 0
+W 32
+effect Return - 1
+U 2
+wadd 1 3
+effect SStore - 3 4
+effect Return 5 4 1
+E 0 3
+effect Select - 7 6 2
+U 1
+wadd 1 9
+effect SStore - 9 10
+effect Return 11 10 1
+E 0 9
+effect Select - 13 12 8
+O 14
+").unwrap();
+
+    // Act
+    let run = |jobs: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("TARN_JOBS", jobs).env_remove("TARN_TIME")
+            .args(["lean", "entry.graph", jobs, "Witness", "--small", "1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let files = ["hex", "plan", "gas", "price"].map(|ext| fs::read(dir.join(jobs).join(format!("Witness.{ext}"))).unwrap());
+        (out.stdout, files)
+    };
+
+    // Assert
+    assert_eq!(run("1"), run("4"));
+}

@@ -47,6 +47,27 @@ fn search_counts_exclude_hits_and_deduplicate_workers() {
 }
 
 #[test]
+fn deep_and_shallow_searches_remap_long_stacks_independently() {
+    // Arrange
+    let opt = Options { max_moves: 1, slack: 0, ..Options::default() };
+    let ask = |offset, deep| {
+        let start: Vec<_> = (offset..offset + 160).collect();
+        let op = reads(vec![offset + 159], vec![]);
+        arrangements_new(&start, &op, &[1; 170], &[true; 170], &opt, deep, &[])
+    };
+    start_counting();
+
+    // Act
+    for deep in [true, false] {
+        assert_eq!(ask(0, deep)[0].0, (0..160).collect::<Vec<_>>());
+        assert_eq!(ask(5, deep)[0].0, (5..165).collect::<Vec<_>>());
+    }
+
+    // Assert
+    assert_eq!(search_counts(), Some((2, 2)));
+}
+
+#[test]
 fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
     let mut op = reads(vec![0, 1, 2], vec![]);
     op.commutes = true;

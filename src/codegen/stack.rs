@@ -102,7 +102,9 @@ pub(super) fn arrangements(
             return vec![plan];
         }
     }
-    if !deep || op.is_call() {
+    // A limited trial counts visits up to the exact point of refusal. Keep
+    // its previous hit policy, including the full deep-search inputs.
+    if !deep || op.is_call() || !crate::effort::limited() {
         return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
     }
     let numbers = [
@@ -194,8 +196,8 @@ pub(super) fn arrangements_new(
     if op.req.len() > 16 {
         return vec![];
     }
-    // Only the wider searches are worth the asking.
-    let asked = (!deep && opt.max_moves > 2).then(|| Repeat::new(start, op, need, dup_ok, opt, mem)).flatten();
+    let memo = !crate::effort::limited() || (!deep && opt.max_moves > 2);
+    let asked = memo.then(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem)).flatten();
     if let Some((found, work)) = asked.as_ref().and_then(Repeat::known) {
         WORK.with(|done| done.set(done.get() + work));
         return found.unwrap_or_else(|| swapped_up(start, op, need, opt, mem).into_iter().collect());
