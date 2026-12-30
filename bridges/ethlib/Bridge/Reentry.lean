@@ -8,7 +8,7 @@
    covered, since anyone can raise it. -/
 import Bridge.StateRun
 import Bridge.Inner
-import Tarn.Tx.Ghost
+import Tarn.Tx.GhostProof
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx

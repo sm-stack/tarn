@@ -1,7 +1,7 @@
 /- `Tx/Ghost` on a source that measures what a call used. Without a history
    the claim is false, under `GasBound` it holds. A third reading tells
    `GasBound` from `GasFalls`. -/
-import Tarn.Tx.Ghost
+import Tarn.Tx.GhostProof
 import Tarn.Tx.Rules
 
 namespace GhostTest

@@ -1,7 +1,8 @@
 /- What the environment may answer, and postconditions over every path that
    such answers allow. The two assumptions here are what an EthLib run
    grants to a contract that keeps its side (`Bridge/Reentry.lean`). In a
-   theorem of this file alone they stay assumptions about the callee. -/
+   theorem of this file alone they stay assumptions about the callee. The
+   lemmas are in AnswersProof. -/
 import Tarn.Tx.Run
 
 namespace Tarn.Tx
@@ -36,22 +37,6 @@ def Run.wp (allowed : Allowed) (r : Run) (post : Resolved → Prop) : Prop :=
   | .destroys to s => post (.destroys to s)
   | .ask q s k => ∀ a, allowed q s a → wp allowed (k a) post
 
-/-- Fewer answers and a weaker postcondition keep it. -/
-theorem Run.wp_mono {allowed fewer : Allowed} {r : Run} {post post' : Resolved → Prop}
-    (sub : ∀ q s a, fewer q s a → allowed q s a) (imp : ∀ x, post x → post' x)
-    (h : r.wp allowed post) : r.wp fewer post' := by
-  induction r with
-  | ask q s k ih => exact fun a ok => ih a (h a (sub q s a ok))
-  | _ => exact imp _ h
-
-/-- What holds at every question can be used of every answer. -/
-theorem Run.wp_asks {allowed : Allowed} {P : Question → Own → Prop} {r : Run}
-    {post : Resolved → Prop} (asks : r.allAsks P) (h : r.wp allowed post) :
-    r.wp (fun q s a => P q s → allowed q s a) post := by
-  induction r with
-  | ask q s k ih => exact fun a ok => ih a (asks.2 a) (h a (ok asks.1))
-  | _ => exact h
-
 /-- DELEGATECALL and CALLCODE run foreign code as the account itself. No
     rule about other accounts says what they do. -/
 def Question.sharesStorage : Question → Bool
@@ -75,12 +60,6 @@ def Own.after (s : Own) (q : Question) (a : q.Answer) : Own :=
 structure Own.Same (s t : Own) : Prop where
   slot : ∀ k, k < W → t.slot k % W = s.slot k % W
   temp : ∀ k, k < W → t.temp k % W = s.temp k % W
-
-theorem Own.Same.refl {s : Own} : Own.Same s s := ⟨fun _ _ => rfl,fun _ _ => rfl⟩
-theorem Own.Same.trans {s t u : Own} (h : Own.Same s t) (k : Own.Same t u) : Own.Same s u :=
-  ⟨fun q lt => (k.slot q lt).trans (h.slot q lt),fun q lt => (k.temp q lt).trans (h.temp q lt)⟩
-theorem Own.Same.symm {s t : Own} (h : Own.Same s t) : Own.Same t s :=
-  ⟨fun q lt => (h.slot q lt).symm,fun q lt => (h.temp q lt).symm⟩
 
 /-- While the transient word `lock` is 1, a call that succeeds has changed
     no storage of the account and logged nothing in its name. -/

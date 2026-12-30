@@ -2,7 +2,7 @@
    is refused while it is taken, and an answer that `Locked` allows leaves it
    and the storage. No statement of a contract reads this file. -/
 import Tarn.Tx.Std.ReentrancyGuard
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 import Tarn.Tx.FieldProof
 
 namespace Tarn.Tx.Std.ReentrancyGuard

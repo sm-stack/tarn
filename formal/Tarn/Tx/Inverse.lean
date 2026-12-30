@@ -3,7 +3,7 @@
    project. Compilation does not use this. -/
 import Tarn.Tx.Normalize
 import Tarn.Tx.Turns
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 
 namespace Tarn.Tx.Inverse
 open Surface

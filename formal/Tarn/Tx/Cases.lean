@@ -4,7 +4,7 @@
    said by `route_encodeCall` and `route_miss` and, for calldata of which only
    the selector and the length are known, by `dispatch_hit` and `route_hit`. -/
 import Tarn.Tx.ExternalProof
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 import Tarn.Tx.Link
 import Tarn.Tx.Normalize
 

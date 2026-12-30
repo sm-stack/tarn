@@ -4,7 +4,7 @@ import Tarn.Tx.Control
 import Tarn.Tx.Counted
 import Tarn.Tx.Copy
 import Tarn.Tx.Buffer
-import Tarn.Tx.Recover
+import Tarn.Tx.RecoverProof
 import Tarn.Tx.Create
 import Tarn.Tx.Code
 

@@ -1000,6 +1000,29 @@ mod tests {
         assert!(names.windows(2).all(|w| w[0] != w[1]), "a file has two pins");
     }
 
+    /// A stateful statement is read without a proof between its definitions. The
+    /// four that stay are bounds that a definition needs for the word it makes.
+    /// Of the files of `Tx` that have their hash alone, such a file imports none
+    /// but `Schema`, for a standard module.
+    #[test]
+    fn the_definitions_of_a_stateful_statement_stand_without_their_proofs() {
+        let mut lemmas = vec![];
+        for stem in [tx(Role::Semantic), tx(Role::Plain)].concat() {
+            for line in fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap().lines() {
+                if let Some((_, rest)) = line.split_once("theorem ").filter(|(before, _)| ["", "private "].contains(before)) {
+                    lemmas.push(rest.split_whitespace().next().unwrap().to_owned());
+                }
+                if let Some(module) = line.strip_prefix("import Tarn.Tx.") {
+                    let read = format!("Tx/{}", module.replace('.', "/"));
+                    let alone = pins::TX.iter().all(|&(pin, _, role)| pin != read || role == Role::HashOnly) && read != "Tx/Tree";
+                    assert!(!alone || stem.starts_with("Tx/Std/") && read == "Tx/Schema", "{stem} imports {read}");
+                }
+            }
+        }
+        lemmas.sort_unstable();
+        assert_eq!(lemmas, ["codeWord_lt", "replyAt_lt", "shl_lt", "signExtend_lt"]);
+    }
+
     /// A file of lemmas has no definition, and the soundness of the checker is a
     /// theorem over the machine that Proof/Machine relates to `Runs`.
     #[test]
@@ -1020,7 +1043,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [7, 2, 20]), (pins::TX, [25, 2, 65])] {
+        for (extra, counts) in [(&[][..], [7, 2, 20]), (pins::TX, [25, 2, 69])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));
