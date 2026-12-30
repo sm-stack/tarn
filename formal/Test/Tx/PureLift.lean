@@ -59,4 +59,39 @@ contract mixed [scan, plus, untilClose, bounds, picked, echo]
 #guard_msgs in
 #print axioms mixed.stdCore
 
+-- Decode a Nat table on a back edge, then read its new contents from
+-- a second loop. The index and one of the carried types use aliases.
+abbrev Index := Nat
+abbrev Totals := Nat × Nat
+
+open Tarn.Surface.WordOps in
+def readTable (x : U256) : Pure Bool := tarn_do
+  let mut table := Array.replicate 8 0
+  let mut count := 0
+  unchecked do
+    table[0] := x.val
+    for i in [0:7] do
+      let prev : Index := table[i]
+      table[i+1] := if prev = 0 then count + 1 else prev + count
+      count := count + 1
+    let mut total : Totals := (0, count)
+    for i in [0:8] do
+      total := (total.1 + table[i], total.2 + 1)
+    return total.1 == total.2
+
+open Tarn.Surface.WordOps in
+def fixedTable (x : U256) : Pure Bool := tarn_do
+  let table := #[0, x.val, 3, 4]
+  let mut acc := 0
+  unchecked do
+    for i in [0:4] do
+      acc := acc + table[i]
+    return acc == 7
+
+contract tables [readTable, fixedTable, echo]
+
+/-- info: 'Test.Tx.PureLift.tables.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms tables.stdCore
+
 end Test.Tx.PureLift

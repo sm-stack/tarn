@@ -1016,7 +1016,10 @@ private def leaving (r : Listing) (who : String) (o : Out) (lead : Lead) : Emit 
 private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
   | .leaf body => graph apart (fun _ xs => do
       if let some r := (← get).list then
-        unless xs.isEmpty do throw "a method that returns words on a way that leaves its list alone returns them as bytes: `returnBytes (wordsBytes [x])`"
+        if !xs.isEmpty then
+          return ← unused do
+            let id ← effect "Return" xs
+            return (id,.finish xs)
         return ← leaving r "Return" .ret {}
       let id ← effect "Return" xs
       return (id,.finish xs)) env body

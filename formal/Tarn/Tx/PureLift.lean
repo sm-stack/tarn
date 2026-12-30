@@ -231,4 +231,28 @@ theorem filledWords {σ τ : Type} (unpack : τ → σ) (n : Nat) (init : τ)
     (fun i a k => packed i a k (fun b => rest (unpack b) cd))
     (fun i a k => same i a k (fun b => rest b cd))) cd
 
+/-- A table of words viewed as natural numbers in a Pure helper. -/
+def asNats (xs : Array U256) := xs.map Word256.val
+
+def cell (xs : Array U256) (i : Nat) := xs[i]!
+
+theorem asNats_get (xs : Array U256) (i : Nat) :
+    Surface.StdDo.uncheckedRead (asNats xs) i = (cell xs i).val := by
+  rw [Surface.StdDo.uncheckedRead,cell,asNats,getElem!_def,Array.getElem?_map,getElem!_def]
+  cases xs[i]? <;> rfl
+
+theorem asNats_set (xs : Array U256) (i : Nat) (x : U256) :
+    (asNats xs).set! i x.val = asNats (xs.set! i x) := by
+  simp only [asNats,Array.set!_eq_setIfInBounds,Array.map_setIfInBounds]
+
+theorem asNats_replicate (n : Nat) (x : U256) :
+    Array.replicate n x.val = asNats (Array.replicate n x) := by
+  rw [asNats,Array.map_replicate]
+
+theorem takeCell (xs : Array U256) (i : Nat) (k : U256 → Entry) :
+    k (cell xs i) = (peek xs i >>= k) := rfl
+
+theorem writeCell (xs : Array U256) (i : Nat) (x : U256) (k : Array U256 → Entry) :
+    k (xs.set! i x) = (poke xs i x >>= k) := rfl
+
 end Tarn.Tx.Link
