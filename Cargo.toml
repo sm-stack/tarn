@@ -50,3 +50,7 @@ path = "src/regression.rs"
 [[test]]
 name = "stress"
 path = "src/stress.rs"
+
+[[test]]
+name = "smith"
+path = "src/smith.rs"
