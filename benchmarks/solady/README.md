@@ -467,6 +467,10 @@ guide](../../docs/user-guide.md) says. The reader of `decode(string)` is in
 Main.lean itself and takes unaligned offsets and a string without the zeros
 after it, as solc does.
 
+A character outside both alphabets and the comma can decode to other bits than
+in the original, which promises nothing for one: `[` counts as 63 there and as
+0 in Tarn.
+
 Two more are in the functions of ECDSA:
 
 | Case | The original from solc | Tarn |
@@ -654,10 +658,9 @@ Their code is the same to the byte. Most of the time of sort is the search of th
 optimizer.
 
 For Base64 the times were taken after the search at 1,000 runs.
-`tarn build --proof-only` took 111 s and `lake build +Spec` another 11 s,
-with peaks of 3,755 / 3,807 MB. The checks of the witness are in three
-modules before Statements to bound the memory of the kernel. The audit
-with both replays, apart from the build, took 948 s and 3,782 / 3,823 MB.
+`tarn build --proof-only` took 89 s and `lake build +Spec` another 8 s,
+with peaks of 2,692 / 2,741 MB. The audit with both replays, apart from the
+build, took 631 s and 2,728 / 2,785 MB.
 
 ## How the source differs from the Solidity
 
@@ -693,6 +696,7 @@ The steps, the constants and the rounding are the original's. These differ:
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
 | `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
+| Both loops of Base64 test the number of groups against 2^64 first | [base64](base64/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes. It takes one from a test of the count itself and not from one of the length that the count comes from. Neither test can fail, since the length is below 2^64 |
 | `decode(string)` reads the offset and length itself | [base64](base64/formal/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 

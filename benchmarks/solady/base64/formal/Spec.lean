@@ -10,6 +10,16 @@ namespace Base64
 open Tarn hiding dispatch decode
 open Tarn.Tx SolidityABI
 
+private def chars (s : String) : List Nat := s.toList.map Char.toNat
+
+/-! Vectors of RFC 4648, section 10, and one for each digit that the alphabets
+    do not share. -/
+
+example : text (chars "f") false false = chars "Zg==" := by decide
+example : text (chars "foobar") false false = chars "Zm9vYmFy" := by decide
+example : text [0xfb,0xff] false false = chars "+/8=" ∧ text [0xfb,0xff] true true = chars "-_8" := by decide
+example : plain (chars "Zm9vYg==") = chars "foob" ∧ plain (chars "Zm9vYmE") = chars "fooba" := by decide
+
 /-- In the order of the table, as given by `cast sig`. -/
 theorem selectors : dispatch.methods.map (·.selector) =
     [0x12496a1b,0x9979e52e,0xfc4c4555,0x49145c91] := rfl
