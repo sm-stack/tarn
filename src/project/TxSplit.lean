@@ -140,6 +140,48 @@ def lay (cmd : String) (options : List String) (name : String) (room : Nat)
   ended out.exitCode s!", asked for {name}: {out.stderr}"
   codeOf name
 
+/-- Whether the optimizer refused a layout, which a crash of it is not. -/
+def refused : IO.Error → Bool
+  | .userError msg => msg.startsWith "the optimizer exited with 1,"
+  | _ => false
+
+/-- Whether the last router shares code, or is laid out for size to fit. -/
+def tight : IO Bool := do
+  let price := (← IO.FS.readFile "../out/Witness.price").splitOn "\n"
+  return price.contains "over 1" || !price.contains "shared 0"
+
+/-- A router that fits, with stand-ins for the addresses, and the schedule that
+    its layout left for the address rounds. -/
+structure Fits where
+  takes : List (List Nat)
+  size : Nat
+  schedule : Option String
+
+def scheduled : System.FilePath := "../out/Witness.schedule"
+
+def Fits.now (takes : List (List Nat)) (size : Nat) : IO Fits := do
+  return ⟨takes,size,← if ← scheduled.pathExists then some <$> IO.FS.readFile scheduled else pure none⟩
+
+/-- Put its schedule back in place of one that a later layout left. -/
+def Fits.restore (r : Fits) : IO Unit := do
+  match r.schedule with
+  | some text => IO.FS.writeFile scheduled text
+  | none => if ← scheduled.pathExists then IO.FS.removeFile scheduled
+
+/-- What a layout of a facet writes as `Facet<i>.<one of these>`, here and in the
+    optimizer. -/
+def facetFiles : List String :=
+  ["graph","runtime.hex","hex","low","ir","facts","gas","plan","price","rewrite","sites","unified","under","schedule","lean"]
+
+/-- Remove what the layouts of facets left, and no other file of `out/`. -/
+def dropFacets : IO Unit := do
+  for file in ← System.FilePath.readDir "../out" do
+    let name :: rest := file.fileName.splitOn "." | continue
+    -- The number as it is printed: `toNat?` takes `05` and `1_000` as well.
+    let facet := (name.drop 5).toNat?.any fun i => name == s!"Facet{i}"
+    if facet && facetFiles.contains (".".intercalate rest) then
+      IO.FS.removeFile file.path
+
 /-- For the output, where a table has any. -/
 def forks (t : Asking.Asks) : String :=
   let rec go : Asking.Asks → Nat
@@ -161,6 +203,14 @@ structure Facet where
   address : Nat
   hash : Nat
 
+/-- The router and its facets once each has the addresses of the others. -/
+structure Placed where
+  facets : Array Facet
+  asks : Asking.Asks
+  cut : Split.Cut
+  routed : Split.Routed
+  size : Nat
+
 def run (args : List String) : IO Unit := do
   let cmd :: whole :: room :: limit :: jobs :: options := args | throw (.userError "expected the optimizer command, two sizes, a limit and a job count")
   let some jobs := jobs.toNat? | throw (.userError "a job count")
@@ -175,7 +225,8 @@ def run (args : List String) : IO Unit := do
   let read := read_of% _root_.@ENTRY@
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
-  let said := methods.map fun m => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
+  let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
+  let said := methods.map told
   -- The router has the image after its code, and a facet none.
   let mine := options ++ ["--router","1"] ++ (if image.isEmpty then [] else ["--image",toString image.length])
   let small := options.filter (· != "--fit") != options
@@ -197,77 +248,128 @@ def run (args : List String) : IO Unit := do
       | none => toString m.like)
     let r ← IO.ofExcept (Split.router entry graph first n asks fun m => ((methods[m]?).bind fun m => to.find? (·.2.contains m.selector)).map (·.1))
     return (asks,r)
-  let mut (gone,size) := (0,size)
-  let mut takes : List (List Nat) := []
-  let mut found := false
-  for _ in [0:n+1] do
-    let plan ← ask cmd (["__split",whole,toString gone,toString size,toString room] ++ options ++ ["--"] ++ said)
-    takes := (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
-    gone := (takes.map (·.length)).sum
+  -- The bytes of each method in the one code, which steps say little of where
+  -- there is a loop.
+  let laid := (← IO.FS.readFile "../out/Witness.price").splitOn "\n" |>.filterMap fun line => match line.splitOn " " with
+    | ["size",id,bytes] => return (← id.toNat?,← bytes.toNat?)
+    | _ => none
+  let sized := methods.mapM fun m => (laid.lookup m.selector).map fun bytes => {m with steps := bytes}
+  let known := (sized.getD methods).map told
+  let plan (what : String) (said : List String) (gone : String) (size : Nat) : IO (List (List Nat)) := do
+    let plan ← ask cmd ([what,whole,gone,toString size,toString room] ++ options ++ ["--"] ++ said)
+    return (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
+  let count (takes : List (List Nat)) := (takes.map (·.length)).sum
+  let without (takes : List (List Nat)) : IO Unit := do
     let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
     draw "Witness" cut
-    -- A fitting trial suffices to begin the address rounds. Confirm any
-    -- refusal with the full search before moving another method.
-    let trial ← try
-      pure (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
-    catch why =>
-      let .userError msg := why | throw why
-      unless msg.startsWith "the optimizer exited with 1," do throw why
-      pure (room+1)
-    size ← if trial ≤ room then pure trial else do pure (← lay cmd mine "Witness" room false jobs).length
-    if size ≤ room then
-      found := true
-      break
-  unless found do throw (.userError "no router within the limit")
-  let mut facets : Array Facet := #[]
-  let mut last : Option (Asking.Asks × Split.Cut × Split.Routed) := none
-  -- The length of the router is in each facet, and so in its address.
-  for _ in [0:4] do
-    let base := size + image.length
-    let previous := facets
-    facets := #[]
-    let mut todo := takes
-    while !todo.isEmpty do
-      let batch := (todo.take jobs).zipIdx facets.size
-      let ready ← batch.mapM fun (xs,i) => do
-        let asks ← route true fun m => if xs.contains m.selector then some (toString m.like) else none
-        let (cut,held) ← IO.ofExcept (Split.facet entry graph first n asks base words)
-        let name := s!"Facet{i}"
-        draw name cut
-        let replay := previous[i]?.any fun f => f.takes == xs
-        return (name,asks,cut,held,replay)
-      let tasks ← ready.mapM fun (name,_,_,_,replay) =>
-        IO.asTask (lay cmd theirs name (limit-12) replay (jobs / batch.length)) Task.Priority.dedicated
-      -- Join even on failure. A split may reuse a later file name.
-      let results ← tasks.mapM fun task => do pure (← IO.wait task)
-      for (name,asks,cut,held,_) in ready, result in results do
-        let xs :: rest := todo | break
-        let code ← match result with
-          | .ok code => pure code
-          | .error why => throw why
-        if limit < code.length + 12 then
-          if xs.length < 2 then throw (.userError s!"a facet of one method has {code.length} B, and a code may have {limit}")
-          let xs := xs.mergeSort
-          todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
-          break
-        unless Tarn.EVM.marks code 0 0 do throw (.userError s!"no place for the marks of {name}")
-        let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
-        IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
-        let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
-        let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
-          | throw (.userError s!"an address and a hash: {said}")
-        facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
-        todo := rest
-    takes := facets.toList.map (·.takes)
-    let (asks,cut,routed) ← router (facets.toList.map fun f => (f.address,f.takes))
-    draw "Witness" cut
-    let now := (← lay cmd mine "Witness" room true jobs).length
-    if now == size then
-      last := some (asks,cut,routed)
-      break
-    size := now
-  let some (asks,cut,routed) := last | throw (.userError "the length of the router does not settle with the addresses of its facets")
-  if room < size then throw (.userError s!"the router has {size} B with the addresses of its facets, and may have {room}")
+  let full : IO Nat := return (← lay cmd mine "Witness" room false jobs).length
+  -- One that cannot be laid out is as one that does not fit.
+  let tried (size : IO Nat) : IO Nat := do
+    try size catch why => if refused why then return room+1 else throw why
+  -- Whether the first layout was enough is said beside the router.
+  let leave : IO (Fits × Bool) := do
+    let mut (gone,size) := (0,size)
+    for _ in [0:n+1] do
+      let takes ← plan "__split" said (toString gone) size
+      gone := count takes
+      without takes
+      -- A fitting trial suffices to begin the address rounds. Confirm any
+      -- refusal with the full search before moving another method.
+      let trial ← tried do return (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
+      size ← if trial ≤ room then pure trial else full
+      if size ≤ room then return (← Fits.now takes size,trial ≤ room)
+    throw (.userError "no router within the limit")
+  let (start,quick) ← leave
+  -- Methods come back into the bytes that are left, but for a hundredth: the
+  -- facets are not laid out yet. No method may share code to make room for one,
+  -- so a router that shares any takes none back.
+  let most := room - room / 100
+  let mut before := start
+  let mut shares ← tight
+  if quick && shares then
+    let now ← tried full
+    if now ≤ room then
+      before ← Fits.now before.takes now
+      shares ← tight
+    else before.restore
+  let mut best := before
+  let mut spare := if shares then 0 else most - before.size
+  for _ in [0:3] do
+    let fewer ← plan "__refill" known (",".intercalate (best.takes.flatten.map toString)) spare
+    if count fewer == count best.takes then break
+    without fewer
+    let now ← tried full
+    if now ≤ most && !(← tight) then
+      best ← Fits.now fewer now
+      spare := most - now
+    else
+      best.restore
+      spare := spare / 2
+  -- The router with the addresses of its facets, or why there is none.
+  let settle (r : Fits) (back : Bool) : IO (Except String Placed) := do
+    let mut (takes,size) := (r.takes,r.size)
+    let mut facets : Array Facet := #[]
+    -- The length of the router is in each facet, and so in its address.
+    for _ in [0:4] do
+      let base := size + image.length
+      let previous := facets
+      facets := #[]
+      let mut todo := takes
+      while !todo.isEmpty do
+        let batch := (todo.take jobs).zipIdx facets.size
+        let ready ← batch.mapM fun (xs,i) => do
+          let asks ← route true fun m => if xs.contains m.selector then some (toString m.like) else none
+          let (cut,held) ← IO.ofExcept (Split.facet entry graph first n asks base words)
+          let name := s!"Facet{i}"
+          draw name cut
+          let replay := previous[i]?.any fun f => f.takes == xs
+          return (name,asks,cut,held,replay)
+        let tasks ← ready.mapM fun (name,_,_,_,replay) =>
+          IO.asTask (lay cmd theirs name (limit-12) replay (jobs / batch.length)) Task.Priority.dedicated
+        -- Join even on failure. A split may reuse a later file name.
+        let results ← tasks.mapM fun task => do pure (← IO.wait task)
+        for (name,asks,cut,held,_) in ready, result in results do
+          let xs :: rest := todo | break
+          let code ← match result with
+            | .ok code => pure code
+            | .error why => throw why
+          if limit < code.length + 12 then
+            if xs.length < 2 then return .error s!"a facet of one method has {code.length} B, and a code may have {limit}"
+            let xs := xs.mergeSort
+            todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
+            break
+          unless Tarn.EVM.marks code 0 0 do return .error s!"no place for the marks of {name}"
+          let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
+          IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
+          let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
+          let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
+            | throw (.userError s!"an address and a hash: {said}")
+          facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
+          todo := rest
+      takes := facets.toList.map (·.takes)
+      let (asks,cut,routed) ← router (facets.toList.map fun f => (f.address,f.takes))
+      draw "Witness" cut
+      let now := (← lay cmd mine "Witness" room true jobs).length
+      if now == size then
+        if room < size then return .error s!"the router has {size} B with the addresses of its facets, and may have {room}"
+        if back && (← tight) then return .error "the router shares code with the addresses of its facets"
+        return .ok {facets, asks, cut, routed, size}
+      size := now
+    return .error "the length of the router does not settle with the addresses of its facets"
+  let settled (r : Fits) (back : Bool) : IO (Except String Placed) := do
+    try settle r back catch why => if refused why then return .error (toString why) else throw why
+  -- What came back may not cost a build that there is without it.
+  let mut placed ← settled best (count best.takes < count before.takes)
+  if let .error why := placed then
+    if count best.takes < count before.takes then
+      IO.println s!"  [facets] no method comes back into the router: {why}"
+      dropFacets
+      before.restore
+      placed ← settled before false
+  let ⟨facets,asks,cut,routed,size⟩ ← match placed with
+    | .ok all => pure all
+    | .error why => throw (.userError why)
+  let gone := count (facets.toList.map (·.takes))
   let base := size + image.length
   let to := facets.toList.map fun f => (f.address,f.takes)
   IO.ofExcept (cut.routes routed entry to)

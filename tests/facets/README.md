@@ -24,3 +24,7 @@ the build says and runs the split contract beside the one code, under Osaka and
 Glamsterdam, each call also in a static frame. It compares results, logs, storage
 and balances, and prints what each method pays for the split. It also creates the
 router with its constructor: that reverts until both facets are there.
+
+[refill](refill) is a contract of its own that `make check` builds at another made
+up limit. Its two views are called least and leave first, which is not enough. Once
+`mix` has left too the router has the bytes for both views, and they come back.

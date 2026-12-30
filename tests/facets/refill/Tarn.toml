@@ -1,0 +1,10 @@
+kind = "tx"
+name = "refill"
+entry = "Refill.dispatch"
+immutables = 1
+
+# The two views leave first and `mix` after them. Without `mix` the router has
+# the bytes for both.
+[weights]
+fold = 100
+mix = 2

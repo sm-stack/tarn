@@ -138,3 +138,131 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     tarn_command(root, &["build", "--no-verify"], true);
     assert!(!root.join("out/facets.json").exists() && !root.join("formal/Bundled.lean").exists(), "one code again");
 }
+
+/// Stands between TxSplit.lean and the optimizer. Once a first layout of the
+/// router fits, `$MODE` says which later one is refused or said to share code.
+/// `$LOG` has the schedule that each layout of the router left, and that each
+/// replay starts from.
+const BETWEEN: &str = r#"#!/bin/sh
+if [ "$1" != lean ]; then exec "$TARN" "$@"; fi
+case " $* " in *" --fast 1 "*) kind=fast;; *" --replay 1 "*) kind=replay;; *) kind=full;; esac
+refuse() { echo refused >&2; exit 1; }
+once() { [ ! -e "$LOG.once" ] && touch "$LOG.once"; }
+schedule=../out/Witness.schedule
+if [ "$4 $kind" = "Witness replay" ]; then echo "replay $(cat $schedule)" >> "$LOG"; fi
+if [ "$MODE $4 $kind" = "back Witness full" ] && [ -e "$LOG.fits" ]; then refuse; fi
+if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
+"$TARN" "$@" || exit $?
+if [ "$4 $kind" = "Witness full" ] && [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"; fi
+if [ "$4 $kind" = "Witness fast" ] && [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then
+  touch "$LOG.fits"; echo "fits $(cat $schedule)" >> "$LOG"
+fi
+if [ "$MODE $4 $kind" = "shared Witness replay" ]; then
+  # The rounds of the router with the views, which are those before a retry.
+  if [ "$(tail -n 1 "$LOG")" != "replay $(sed -n 's/^fits //p' "$LOG")" ]; then
+    sed -i.bak 's/^shared 0/shared 1/' ../out/Witness.price
+  fi
+fi
+exit 0
+"#;
+
+#[test]
+fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
+    // Arrange: tests/facets/refill, whose two views come back.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/facets/refill");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("formal")).unwrap();
+    for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain"] {
+        fs::copy(from.join(file), root.join(file)).unwrap();
+    }
+    let library = format!("path = {:?}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
+    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    fs::write(root.join("formal/lakefile.toml"), lakefile.replace("path = \"../../../../formal\"", &library)).unwrap();
+    let build = |args: &[&str], limit: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root).args(args).env("TARN_SPLIT_LIMIT", limit).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // The split writes its script, and the one code has the price that it reads.
+    let log = build(&["build", "--no-verify"], "400");
+    assert!(log.contains("[facets] the router, ") && log.contains("3 of 4 methods"), "{log}");
+    build(&["build", "--no-verify"], "24576");
+    let whole = fs::read(root.join("out/Witness.price")).unwrap();
+    let size = fs::read_to_string(root.join("out/Witness.hex")).unwrap().trim().len() / 2;
+    let between = root.join("between.sh");
+    fs::write(&between, BETWEEN).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(&between).status().unwrap().success());
+
+    let split = |mode: &str| {
+        fs::write(root.join("out/Witness.price"), &whole).unwrap();
+        let log = root.join(format!("{mode}.log"));
+        let out = lake(&root.join("formal")).args(["env", "lean", "--run", ".lake/TxSplit.lean"]).arg(&between)
+            .args([&size.to_string(), "368", "400", "2", "--runs", "200", "--byte-gas", "1530", "--fit", "368"])
+            .args(["--weight", "0xbff7a00b=100", "--weight", "0xb4bb58fb=2"])
+            .env("TARN", env!("CARGO_BIN_EXE_tarn")).env("MODE", mode).env("LOG", &log).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{mode}: {said}");
+        let codes = ["Witness.hex", "Facet0.hex"].map(|file| fs::read_to_string(root.join("out").join(file)).unwrap());
+        (said, codes, fs::read_to_string(log).unwrap())
+    };
+
+    // Files of the user beside those of the layouts, and one that a facet left.
+    let own = ["Facet0.sol", "Facet0.keep", "Facet0.previous.hex", "Facet1.backup", "FacetsDeploy.sol", "Facet0Notes.hex", "Facet05.hex", "Facet1_000.lean"].map(|file| root.join("out").join(file));
+    for file in &own { fs::write(file, "mine").unwrap(); }
+    let stale = root.join("out/Facet9.runtime.hex");
+
+    // Act
+    let (kept, back, _) = split("none");
+    let (refused, plain, _) = split("back");
+    fs::write(&stale, "00").unwrap();
+    let (facet, after_facet, facet_log) = split("facet");
+    assert!(!stale.exists(), "a file of a refused facet stayed");
+    let (shared, after_shared, shared_log) = split("shared");
+
+    // Assert: the views are in the router, or all three methods in the facet.
+    let views = ["0x2c4e722e", "0x47799da8"];
+    let line = |said: &str| said.lines().find(|line| line.contains("[facets] Facet0 at ")).unwrap().to_owned();
+    assert!(kept.contains("3 of 4 methods") && !views.iter().any(|id| line(&kept).contains(id)), "{kept}");
+    for said in [&refused, &facet, &shared] {
+        assert!(said.contains("1 of 4 methods") && views.iter().all(|id| line(said).contains(id)), "{said}");
+    }
+    assert!(!refused.contains("no method comes back"), "refused before any address: {refused}");
+    assert!(facet.contains("no method comes back into the router: the optimizer exited with 1"), "{facet}");
+    assert!(shared.contains("no method comes back into the router: the router shares code"), "{shared}");
+    for file in &own { assert_eq!(fs::read_to_string(file).unwrap(), "mine", "{}", file.display()); }
+    assert_ne!(back, plain);
+    assert_eq!(plain, after_facet);
+    assert_eq!(plain, after_shared);
+    // The router of before is laid out by its own schedule, not by one that the
+    // refused router left.
+    for (log, refused_first) in [(facet_log, false), (shared_log, true)] {
+        let of = |key: &str| log.lines().filter_map(|line| line.strip_prefix(key)).collect::<Vec<_>>();
+        let (fits, back, replayed) = (of("fits ")[0], of("back ")[0], of("replay "));
+        assert_ne!(fits, back, "{log}");
+        assert_eq!(replayed[0], if refused_first { back } else { fits }, "{log}");
+        assert!(replayed.contains(&fits) && *replayed.last().unwrap() != back, "{log}");
+    }
+}
+
+#[test]
+fn code_that_is_shared_by_choice_is_said_beside_its_price() {
+    // Arrange: under the limit, so that nothing has to be shared.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let root = tmp.path();
+    let manifest = fs::read_to_string(root.join("Tarn.toml")).unwrap();
+    let says = |flags: &[&str], line: &str| {
+        let price = fs::read_to_string(root.join("out/Witness.price")).unwrap();
+        assert!(price.contains("\nover 0\n") && price.contains(line), "{flags:?}: {price}");
+        assert_eq!(root.join("out/Witness.sites").exists(), line == "\nshared 1\n", "{flags:?}");
+    };
+
+    // Act and assert
+    for (key, flags, line) in [("", &["--runs", "5000"], "\nshared 0\n"), ("", &["--opt", "size"], "\nshared 1\n"), ("max_regress = 200\n", &["--runs", "1"], "\nshared 1\n")] {
+        fs::write(root.join("Tarn.toml"), format!("{key}{manifest}")).unwrap();
+        tarn_command(root, &[&["build", "--no-verify"][..], flags].concat(), true);
+        says(flags, line);
+    }
+}
