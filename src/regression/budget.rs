@@ -37,7 +37,7 @@ pub fn load(base: &Path) -> Result<Plans, String> {
 /// The name of the files that a build of `dir` leaves in `out/`.
 pub fn base(dir: &Path) -> PathBuf {
     let config = fs::read_to_string(dir.join("Tarn.toml")).unwrap().parse::<toml::Table>().unwrap();
-    dir.join(".tarn/out").join(config["name"].as_str().unwrap())
+    dir.join("out").join(config["name"].as_str().unwrap())
 }
 
 /// Hold the layout taken to its budget. That names each [[profile]] case, or

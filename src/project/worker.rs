@@ -292,9 +292,9 @@ mod tests {
         ] {
             let dir = root.join(path);
             let p: Project = toml::from_str(&fs::read_to_string(dir.join("Tarn.toml"))?)?;
-            let work = dir.join(".tarn");
-            let base = work.join("out").join(&p.name);
-            let manifest = work.join("out/bundle.json");
+            let work = dir.join("src");
+            let base = dir.join("out").join(&p.name);
+            let manifest = dir.join("out/bundle.json");
             let bundle = manifest
                 .exists()
                 .then(|| fs::read(manifest))

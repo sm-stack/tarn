@@ -30,7 +30,7 @@ fn items(count: u64, seed: u64) -> Vec<U256> {
 }
 
 fn world(callee: &str) -> World {
-    let mut world = World::new(&load_code("../tests/lists/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/lists/src/Witness.hex"));
     world.deploy(ONE, &from_hex(callee));
     world.fund(SENDER, U256::MAX >> 1);
     world

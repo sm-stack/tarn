@@ -35,7 +35,7 @@ fn call(signature: &str, arrays: &[(u64, Vec<u8>)]) -> ExecutionResult {
 }
 
 fn transact(data: &[u8]) -> ExecutionResult {
-    let mut world = World::new(&load_code("../tests/counts/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/counts/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     world.transact(SENDER, U256::ZERO, data).0
 }

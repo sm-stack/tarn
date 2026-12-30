@@ -1,6 +1,6 @@
 //! A hint for the Spec of a stateful project: claims of what a call that
 //! returned has done hold of a contract that always reverts. This reads the
-//! text of formal/Spec.lean and nothing else, so it can miss a claim or take
+//! text of src/Spec.lean and nothing else, so it can miss a claim or take
 //! one for more than it says. It never fails a command and no proof rests on
 //! it. That a success is claimed of every method is not checked.
 use std::{fs, path::Path};
@@ -27,7 +27,7 @@ pub(super) fn warn() {
 }
 
 fn message() -> &'static str {
-    "warning: formal/Spec.lean says what a call that succeeds has done, and never that one succeeds.\n  \
+    "warning: src/Spec.lean says what a call that succeeds has done, and never that one succeeds.\n  \
      A contract that always reverts satisfies such claims. For each method, add a theorem that a call\n  \
      under stated conditions returns: `Tx.Succeeds allowed P x Q`, or `∃ t, method cd s = .pure out t`."
 }
@@ -229,12 +229,12 @@ mod tests {
         for spec in [
             "theorem f_ok : OnSuccess P f Q := by simp",
             "theorem f_ok : Refines P f spec := by simp",
-            "theorem f_ok : Tx.OnSuccess .any P f fun cd s out t => out = [1] := by tx_spec",
-            "theorem f_ok : Tx.Keeps I P f := by tx_spec",
+            "theorem f_ok : Tx.OnSuccess .any P f fun cd s out t => out = [1] := by tarn_spec",
+            "theorem f_ok : Tx.Keeps I P f := by tarn_spec",
             "theorem f_ok : Upholds ok I dispatch := by simp",
-            "theorem f_ok : Tx.Reverts .any P f := by tx_spec",
-            "theorem f_ok (n : U256) : Tx.RevertsWith .any P (f n) fun _ _ => Denied n := by tx_spec",
-            "theorem f_ok : Tx.OnSuccess .any P f Q := by tx_spec\ntheorem no : ¬ Tx.Succeeds .any P f Q := by simp",
+            "theorem f_ok : Tx.Reverts .any P f := by tarn_spec",
+            "theorem f_ok (n : U256) : Tx.RevertsWith .any P (f n) fun _ _ => Denied n := by tarn_spec",
+            "theorem f_ok : Tx.OnSuccess .any P f Q := by tarn_spec\ntheorem no : ¬ Tx.Succeeds .any P f Q := by simp",
             "theorem f_ok (h : f cd s = .pure out t) : t = s := by cases h",
             "theorem f_ok : ∀ t, f cd s = .pure out t → t = s := by simp",
             "theorem f_ok : Run.wp allowed (f cd s) fun\n  | .returns out t => t = s\n  | .raw .. | .destroys .. => False\n  | .reverts _ | .halts => True := by simp",
@@ -272,8 +272,8 @@ mod tests {
         for live in [
             "theorem live : Succeeds P f Q := by simp",
             "theorem live : RefinesTotal P f spec := by simp",
-            "theorem live (n : U256) : Tx.Succeeds .any (fun cd s => cd.static = false) (f n) fun _ s out t => t = s := by tx_spec",
-            "def Live := Tx.Succeeds .any P f Q\ntheorem live : Live := by tx_spec",
+            "theorem live (n : U256) : Tx.Succeeds .any (fun cd s => cd.static = false) (f n) fun _ s out t => t = s := by tarn_spec",
+            "def Live := Tx.Succeeds .any P f Q\ntheorem live : Live := by tarn_spec",
             "theorem live (h : Ready cd s) : ∃ t, f cd s = .pure [1] t ∧ ∀ q, q ≠ 0 → t.slot q = s.slot q := by simp",
             "theorem live : f cd s = .pure out t ↔ Ready cd s := by simp",
             "theorem live : let sent := input cd\n  Runs sent s code (.pure [1] s) := by simp",

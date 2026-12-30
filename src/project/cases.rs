@@ -800,28 +800,11 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_ranks_under_its_old_name_too() {
-        // Arrange
-        let manifest = |tables: &[&str]| tables.iter().fold("name='p'\n[[test]]\nname='t'\nreturns=[1]\n".to_owned(),
-            |text, table| text + &format!("[[{table}]]\nname='hot'\nargs=[1]\nweight=7\n"));
-
-        // Act
-        let [new, old] = ["profile", "bench"].map(|table| {
-            let mut p = Project::parse(&manifest(&[table])).unwrap();
-            p.validate_cases().unwrap();
-            p
-        });
-        let Err(both) = Project::parse(&manifest(&["bench", "profile"])) else { panic!() };
-
-        // Assert: the same cases and weights, and a notice for the old name.
-        for p in [&new, &old] {
-            let [case] = &p.selected()[..] else { panic!() };
-            assert_eq!((case.name.as_str(), case.cost(10), case.profiled), ("hot", 70, true));
-            assert_eq!(p.ranking(), None);
-        }
-        assert!(!new.old_name && old.old_name);
-        assert!(both.to_string().starts_with("Tarn.toml has both [[bench]] and [[profile]]"), "{both}");
-        assert_eq!(diag::report(&*both).1, Some(diag::Class::Config));
+    fn a_profile_ranks_layouts() {
+        let mut p = Project::parse("name='p'\n[[profile]]\nname='hot'\nargs=[1]\nweight=7").unwrap();
+        p.validate_cases().unwrap();
+        let [case] = &p.selected()[..] else { panic!() };
+        assert_eq!((case.name.as_str(), case.cost(10), case.profiled), ("hot", 70, true));
     }
 
     #[test]

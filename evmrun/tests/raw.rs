@@ -29,7 +29,7 @@ fn order(maker: U256, amount: U256, payouts: &[(U256, U256)]) -> Vec<U256> {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/raw/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/raw/src/Witness.hex"));
     world.fund(SENDER, n(1_000_000));
     world
 }

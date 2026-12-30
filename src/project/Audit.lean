@@ -12,7 +12,7 @@ run_meta do
   if [`Verified.Tarn.EVM.Runs,`Verified.Tarn.EVM.ended,`Verified.Tarn.Runs].any src.contains then
     throwError "reserved Verified.Tarn namespace shadows the audit claim"
   let configured := "@ENTRY@".toName
-  let entry := if (Tarn.ABI.routes.getState src).isEmpty then configured else configured ++ `entry
+  let entry := if src.contains (configured ++ `entry) then configured ++ `entry else configured
   let f ← Tarn.Read.sourceEntry entry
   let (call, n, kind) ← Tarn.Read.signature f
   let dynamic := (Tarn.Prelude.returnSlots src).isSome

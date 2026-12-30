@@ -488,6 +488,11 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
         let stem = name.replace('.', "/");
         let (package_root, base) = if let Some(other) = others.iter().find(|o| name.split('.').next() == Some(o.first)) {
             (&*other.package, &*other.sources)
+        } else if name == "Tarn" {
+            if fs::read_to_string(package.join("Tarn.lean"))? != include_str!("../../formal/Tarn.lean") {
+                return Err("unexpected imports in Tarn.lean".into());
+            }
+            (package, package)
         } else if let Some(rel) = stem.strip_prefix("Tarn/") {
             let path = library.join(format!("{rel}.lean"));
             if path.canonicalize()? != path {
@@ -536,6 +541,26 @@ pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
     let core = tx_core()?;
     let library = core.parent().ok_or("missing Tarn package root")?;
     imports::check(modules, library, &[], Path::new(".")).map(drop)
+}
+
+/// The entry probe imports Main. Check every project file it will load
+/// and discard project objects before running the first elaborator.
+pub(super) fn before_grade() -> Result<()> {
+    objects::clear(Path::new("."), &[])?;
+    clone::renew(Path::new("."), false)?;
+    let core = tx_core()?;
+    library_hashes(&core, pins::TX)?;
+    library_origins(&core, pins::TX)?;
+    let library = core.parent().ok_or("missing Tarn package root")?;
+    if fs::read_to_string(library.join("Tarn.lean"))? != include_str!("../../formal/Tarn.lean") {
+        return Err("unexpected imports in Tarn.lean".into());
+    }
+    for module in imports::check(&["Main"], library, &[], Path::new("."))? {
+        if module == "Tarn" || module.starts_with("Tarn.") { continue; }
+        let path = module_path(&module);
+        scan(&path, &fs::read_to_string(&path)?)?;
+    }
+    Ok(())
 }
 
 // Scan the project, check the pins and where Lake finds `roots` and the
@@ -648,7 +673,7 @@ impl Bundle {
     }
 }
 
-/// Where a generated module stands, below the project's `formal/`.
+/// Where a generated module stands, below the project's `src/`.
 pub(super) fn module_path(module: &str) -> PathBuf {
     Path::new(&module.replace('.', "/")).with_extension("lean")
 }
@@ -685,9 +710,9 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>, locked
     files.extend(tx_imports("Main", &report, core, &sources)?);
     if !abi.registered {
         if abi.uses_abi || !raw {
-            return Err(format!("entry {entry} requires a registered tx_dispatch table").into());
+            return Err(format!("entry {entry} requires a registered contract table").into());
         }
-        println!("  {entry}: selectors not checked (raw_entry)");
+        println!("  {entry}: selectors not checked (direct entry)");
     }
     if supplied.is_some() {
         files.extend(tx_imports("Statements", &report, core, &sources)?);
@@ -809,11 +834,11 @@ impl Project {
             self.workers = worker::Pool::discover(self)?;
         }
         let runs = self.optimizer_runs.unwrap_or(200);
-        let runtime = format!("out/{}.hex", self.name);
+        let runtime = format!("../out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {
             self.build_proved(false, runs)?;
         }
-        let rom = self.rom("out")?;
+        let rom = self.rom("../out")?;
         match (&rom, supplied_rom) {
             (Some(r), Some(data)) => {
                 compare(&data, &r.code).map_err(|e| format!("ROM mismatch: {e}"))?
@@ -841,10 +866,10 @@ impl Project {
                 )
             })?;
         }
-        let code = self.check_proof(true, Path::new("out"))?;
+        let code = self.check_proof(true, Path::new("../out"))?;
         library_hashes(&core, &[])?;
         library_origins(&core, &[])?;
-        if self.rom("out")? != rom {
+        if self.rom("../out")? != rom {
             return Err("ROM changed during audit".into());
         }
         if let Some(r) = rom {
@@ -1436,7 +1461,7 @@ mod tests {
             "def init := xs.foldl (init := init) f",
             "def f (init : List Nat) := [init, init]",
             "@[simp] def init := [init]",
-            "@[external \"init(address)\"] def init := x",
+            "def init := x\ncontract [init \"init(address)\"]",
             "@[deprecated List.init] def f := [init]",
             "attribute [simp] init\ndef f := [init]",
             "def f := s!\"[init] {[init]}\"",

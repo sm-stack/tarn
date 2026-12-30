@@ -1564,7 +1564,7 @@ impl Project {
 
     /// Build the cheapest layout into `dir`, with no proof of it.
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
-        self.building(fast, |stats| if dir == "out" {
+        self.building(fast, |stats| if dir == "../out" {
             self.build_out(fast, runs, false, stats)
         } else {
             self.build_aside(fast, runs, dir, stats)

@@ -35,7 +35,7 @@ fn account(i: u64) -> Address {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/memtable/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/memtable/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     world
 }

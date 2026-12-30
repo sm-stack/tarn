@@ -69,7 +69,7 @@ fn warns_of_sorry(text: &str) -> bool {
     text.replace('`', "'") == "declaration uses 'sorry'"
 }
 
-/// The place of the `tx_dispatch` that `error` is of. The error itself stands
+/// The place of the `contract` that `error` is of. The error itself stands
 /// at a method in the list, and the warnings of the command at its start. The
 /// one right `before` the error is of the same command.
 fn reads_sorry<'a>(before: &'a str, error: &str) -> Option<&'a str> {
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn the_first_run_says_what_it_builds() {
         let tmp = tempfile::tempdir().unwrap();
-        let formal = tmp.path().join("formal");
+        let formal = tmp.path().join("src");
         fs::create_dir(&formal).unwrap();
         fs::write(formal.join("lakefile.toml"), "[[require]]\nname = \"tarn\"\npath = \"../library\"\n").unwrap();
         assert!(first_run(&formal).unwrap().contains("compiles Tarn"));

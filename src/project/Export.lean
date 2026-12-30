@@ -8,6 +8,7 @@ set_option maxHeartbeats @HEARTBEATS@
 set_option maxRecDepth 65536
 set_option Elab.inServer false
 set_option tarn.scalarFrames true
+set_option tarn.projectSites true
 @PROJECT_ARRAYS@
 set_option tarn.inlineFrames @PLAN@
 @CHECK@
@@ -23,7 +24,7 @@ run_cmd do
       | throwError "build.frames: unknown definition {n}"
     unless plainFn.hasTag (← getEnv) n do
       elabCommand (← `(attribute [internal] $(mkIdent (`_root_ ++ n))))
-  let f ← exportContract `@ENTRY@
+  let f ← projectEntry `@ENTRY@
   if names.isNone then
     -- Resolve only on demand so explicit lists still work with older libraries.
     let discover := mkIdent `Tarn.Read.discoverFrames

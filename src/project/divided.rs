@@ -16,15 +16,15 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
 fn project() -> tempfile::TempDir {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/batch");
     let tmp = tempfile::tempdir().unwrap();
-    fs::create_dir(tmp.path().join("formal")).unwrap();
-    for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain", "storage.lock.json"] {
+    fs::create_dir(tmp.path().join("src")).unwrap();
+    for file in ["Tarn.toml", "src/Main.lean", "src/Statements.lean", "src/lean-toolchain", "storage.lock.json"] {
         if from.join(file).exists() { fs::copy(from.join(file), tmp.path().join(file)).unwrap(); }
     }
     let library = format!("path = {:?}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
-    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    let lakefile = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
     let moved = lakefile.replace("path = \"../../../formal\"", &library);
     assert_ne!(lakefile, moved);
-    fs::write(tmp.path().join("formal/lakefile.toml"), moved).unwrap();
+    fs::write(tmp.path().join("src/lakefile.toml"), moved).unwrap();
     tmp
 }
 
@@ -34,7 +34,7 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = project();
     let root = tmp.path();
-    let formal = root.join("formal");
+    let formal = root.join("src");
     let read = |file: &str| fs::read_to_string(formal.join(file)).unwrap();
     let statements = read("Statements.lean");
     assert!(!statements.contains("Part"), "no source says anything of it");
@@ -71,7 +71,7 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
         }
     };
     let (first, second, hub) = (read(&parts[0]), read(&parts[1]), read("Witness.lean"));
-    let other = "is not what tarn build writes for formal/Statements.lean";
+    let other = "is not what tarn build writes for src/Statements.lean";
     let line = first.lines().find(|line| line.starts_with("tx_segments ")).unwrap();
     for text in [
         first.replace("set_option", "axiom free : False\nset_option"),
@@ -87,9 +87,9 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
     refused("Witness/Code.lean", None, "Code.lean is not there");
     refused(&parts[0], None, "Part1.lean is not there");
     refused(&parts[last - 1], None, &format!("Part{last}.lean is not there"));
-    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Part1")), "formal/Witness/Part2.lean is no module of the last build");
+    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Part1")), "src/Witness/Part2.lean is no module of the last build");
     refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Code")), "imports no part of the proof");
-    refused("Witness/Other.lean", Some("def harmless := 1\n"), "formal/Witness/Other.lean is no module of the last build");
+    refused("Witness/Other.lean", Some("def harmless := 1\n"), "src/Witness/Other.lean is no module of the last build");
     // The names are those of Statements.
     let named = statements.replacen("code witness cuts states", "code witness cuts states [other]", 1);
     assert_ne!(named, statements);
@@ -130,7 +130,7 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
         let out = lake(&formal).args(["build", "+Witness.Sub.Extra"]).output().unwrap();
         assert!(out.status.success() && olean("Witness.Sub.Extra").exists(), "{}", String::from_utf8_lossy(&out.stdout));
     };
-    let stray = "formal/Witness/Sub/Extra.lean is no module of the last build";
+    let stray = "src/Witness/Sub/Extra.lean is no module of the last build";
     for (dir, args) in [(root, &["audit"][..]), (&formal, &raw)] {
         extra();
         let log = tarn(dir, args, false);

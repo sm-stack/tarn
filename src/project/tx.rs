@@ -1,4 +1,4 @@
-//! A Tx project uses an ordinary Lake package in formal/. Main defines the
+//! The project uses an ordinary Lake package in src/. Main defines the
 //! entry, Witness is generated and Statements composes the checked segments.
 use super::*;
 use std::collections::BTreeMap;
@@ -38,59 +38,28 @@ struct Asked {
     goal: Goal,
 }
 
+/// Ordered lowering, selected by the declaration elaborated in Main.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TxProject {
-    kind: String,
-    name: String,
-    entry: String,
-    constructor: Option<String>,
-    /// How many words of the constructor follow the code in the account.
-    #[serde(default)]
-    immutables: usize,
-    optimizer_runs: Option<u64>,
-    #[serde(default)]
-    opt: Goal,
-    /// With `opt = "gas"`: what a call that returns may cost more than in the
-    /// build for gas alone, where that saves bytes worth it.
-    #[serde(default)]
-    max_regress: u32,
-    /// How often each method is called against the others, by its name or its
-    /// signature. One that is not listed has 1.
-    #[serde(default)]
-    weights: BTreeMap<String, u32>,
-    /// The fork whose price of a deployed byte layouts are compared by.
-    #[serde(default)]
-    fork: Fork,
-    /// Where paths meet, how many steps may be written twice in a method
-    /// before what follows is compiled once. `tx_dispatch` reads the number
-    /// where `renew` leaves it, and never the manifest.
-    join_after: Option<u32>,
-    #[serde(default)]
-    raw_entry: bool,
-    /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
-    /// that one module can import the witnesses of several projects.
-    namespace: Option<String>,
-    /// Whether a runtime over the EIP-170 limit is built and proved. Only
-    /// `build` sets it.
-    #[serde(skip)]
-    allow_oversize: bool,
-    /// `--strict-trials`. The scripts read TARN_STRICT_TRIALS themselves.
-    #[serde(skip)]
-    strict: bool,
-    /// First layout for development. Forge still requires a checked export.
-    #[serde(skip)]
-    fast: bool,
+#[serde(transparent)]
+pub(super) struct Ordered(Project);
+
+impl std::ops::Deref for Ordered {
+    type Target = Project;
+    fn deref(&self) -> &Project { &self.0 }
 }
 
-impl TxProject {
+impl std::ops::DerefMut for Ordered {
+    fn deref_mut(&mut self) -> &mut Project { &mut self.0 }
+}
+
+impl Ordered {
     /// What a deployed byte costs where layouts are compared.
     pub(super) fn price(&self) -> String {
         closure::price(&format!("{:?}", self.fork), self.fork.byte_gas(), "`fork` of Tarn.toml")
     }
 }
 
-pub(super) fn manifest() -> Result<Option<TxProject>> {
+pub(super) fn manifest() -> Result<Option<Ordered>> {
     let Some(path) = ["Tarn.toml", "tarn.toml"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
@@ -98,26 +67,53 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
         return Ok(None);
     };
     let config = fs::read_to_string(path)?;
-    if !config.contains("kind") || !config.parse::<toml::Table>()?.contains_key("kind") {
+    let p = Ordered(Project::parse(&config)?);
+    if !valid_name(&p.name) || ![Some(&p.entry), p.constructor.as_ref(), p.namespace.as_ref()]
+        .into_iter().flatten().all(|name| lean_name(name)) {
+        return Err("expected a project name and Lean names of the entry and any constructor and namespace".into());
+    }
+    let src = Path::new("src");
+    lakefile::check(src)?;
+    Ok(Some(p))
+}
+
+pub(super) fn ordered(auditing: bool) -> Result<Option<Ordered>> {
+    let Some(mut p) = manifest()? else { return Ok(None) };
+    let src = Path::new("src");
+    if auditing {
+        let root = env::current_dir()?;
+        env::set_current_dir(src)?;
+        let checked = audit::before_grade();
+        env::set_current_dir(root)?;
+        checked?;
+    }
+    let grade = grade(src, &p.entry).map_err(diag::tx)?;
+    if grade == "pure" {
+        if p.constructor.is_some() || p.immutables != 0 {
+            return Err("a constructor or immutables require a contract with an ordered entry".into());
+        }
         return Ok(None);
     }
-    let p: TxProject = toml::from_str(&config)?;
-    if p.kind != "tx"
-        || !valid_name(&p.name)
-        || ![Some(&p.entry), p.constructor.as_ref(), p.namespace.as_ref()]
-            .into_iter()
-            .flatten()
-            .flat_map(|name| name.split('.'))
-            .all(|s| valid_name(s) && !s.contains('-') && !s.as_bytes()[0].is_ascii_digit())
-    {
-        return Err("expected kind = \"tx\", a project name and Lean names of the entry and any constructor and namespace".into());
-    }
+    p.raw = grade == "raw";
     p.check_objective()?;
     Ok(Some(p))
 }
 
+/// Ask Lean for the registered table. Neither the manifest nor the spelling
+/// of the handler type selects a compiler.
+fn grade(src: &Path, entry: &str) -> Result<String> {
+    run_command(lake_command().current_dir(src).args(["build", "+Main"]))?;
+    lakefile::check(src)?;
+    let driver = include_str!("Grade.lean").replace("@ENTRY@", entry);
+    write_new(src.join(".lake/Grade.lean"), driver)?;
+    let log = run_command(lake_command().current_dir(src).args(["env", "lean", ".lake/Grade.lean"]))?;
+    let log = String::from_utf8(log)?;
+    let grade = log.lines().rev().find_map(|line| line.strip_prefix("Tarn grade ")).ok_or("missing entry grade")?;
+    Ok(grade.to_owned())
+}
+
 /// The `[[require]]` of a new Lake package. It is the one place that names
-/// the library: a Tx manifest has no key for it.
+/// the library.
 fn requirement(library: &InitLibrary) -> String {
     let quoted = |s: &str| toml::Value::String(s.into());
     match library {
@@ -139,7 +135,7 @@ path = {}
     }
 }
 
-/// Where Lake has the library of the package in `formal`, or will put it.
+/// Where Lake has the library of the package in `src`, or will put it.
 pub(super) fn library(formal: &Path) -> Option<PathBuf> {
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).ok()?.parse::<toml::Table>().ok()?;
     let require = lakefile.get("require")?.as_array()?.iter().find(|r| r.get("name").and_then(|n| n.as_str()) == Some("tarn"))?;
@@ -152,7 +148,7 @@ pub(super) fn library(formal: &Path) -> Option<PathBuf> {
 
 /// Create a counter that `tarn build` and `tarn test` take as it is.
 pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
-    let own = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean", "foundry.toml"];
+    let own = ["Tarn.toml", "src/lakefile.toml", "src/lean-toolchain", "src/Main.lean", "src/Statements.lean", "src/Spec.lean", "foundry.toml"];
     if let Some(file) = own.iter().find(|f| dir.join(f).exists()) {
         return Err(format!("{file} already exists").into());
     }
@@ -171,19 +167,19 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     // Lake refuses a package that requires one of its own name.
     let package = if name == "tarn" { "contract" } else { &name };
     let manifest = format!(
-        "kind = \"tx\"\nname = \"{name}\"\nentry = \"dispatch\"\nconstructor = \"create\"\noptimizer_runs = 200\n"
+        "name = \"{name}\"\nentry = \"dispatch\"\nconstructor = \"create\"\noptimizer_runs = 200\n"
     );
     let lakefile = format!(
         "name = \"{package}\"\ndefaultTargets = [\"Statements\"]\n\n{}
-[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\"]\n",
+[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\", \"Spec\", \"Export\", \"Artifact\", \"Planned\", \"Refined\", \"DryRun\"]\n",
         requirement(library)
     );
     let solidity = include_str!("tx-init/Test.sol").replace("@NAME@", &contract);
-    fs::create_dir_all(dir.join("formal"))?;
+    fs::create_dir_all(dir.join("src"))?;
     fs::create_dir_all(dir.join("test"))?;
     let texts = [
         &manifest, &lakefile, &toolchain, include_str!("tx-init/Main.lean"), include_str!("tx-init/Statements.lean"),
-        include_str!("tx-init/foundry.toml"),
+        include_str!("tx-init/Spec.lean"), include_str!("tx-init/foundry.toml"),
     ];
     for (file, text) in own.iter().zip(texts).chain([(&test.as_str(), solidity.as_str())]) {
         write_new(dir.join(file), text)?;
@@ -198,7 +194,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
         write_new(dir.join(".gitignore"), ignored)?;
     }
     println!("\nNext:\n  cd {}\n  tarn check\n  tarn build\n  tarn test\n  tarn audit\n", shell_quote(dir));
-    println!("{}", library_note(&dir.join("formal")));
+    println!("{}", library_note(&dir.join("src")));
     Ok(())
 }
 
@@ -258,7 +254,7 @@ fn block_names(statements: &str, entry: &str, blocks: usize) -> Option<String> {
     // The list ends the command, and is not one of a command below.
     let (list, _) = rest.split("\ntx_").next()?.split_once("states [")?.1.split_once(']')?;
     let had = list.split(',').filter(|n| !n.trim().is_empty()).count();
-    (had != blocks).then(|| format!("The code has {blocks} blocks to name, and formal/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
+    (had != blocks).then(|| format!("The code has {blocks} blocks to name, and src/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
 }
 
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
@@ -365,7 +361,7 @@ fn scouted(trace: &str) -> bool {
     trace.lines().any(|line| line.starts_with(SCOUTED))
 }
 
-/// Under `.lake`: the `join_after` that `tx_dispatch` takes, which Main was last
+/// Under `.lake`: the `join_after` that `contract` takes, which Main was last
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
@@ -392,18 +388,18 @@ fn beside(witness: &str, name: &str) -> String {
 }
 
 /// Refuse a source at or below the names that a build writes, however deep, if
-/// it is none of the modules `written`. Called in `formal/`.
+/// it is none of the modules `written`. Called in `src/`.
 pub(super) fn nothing_else(witness: &str, written: &[String]) -> Result<()> {
     let own = imports::Own::read()?;
     let found = [witness, &beside(witness, "Bundled")].iter().flat_map(|name| own.under(name)).find(|name| !written.contains(name));
     found.map_or(Ok(()), |name| {
-        Err(format!("formal/{} is no module of the last build, and its name is one that only tarn build writes. Run tarn build again, or remove the file if it is yours", audit::module_path(&name).display()).into())
+        Err(format!("src/{} is no module of the last build, and its name is one that only tarn build writes. Run tarn build again, or remove the file if it is yours", audit::module_path(&name).display()).into())
     })
 }
 
 /// The modules whose objects an audit keeps (`objects.rs`): those with the
 /// long proofs, unless what it compiles from the modules `roots` imports one.
-/// An object without a source is none of them. Called in `formal/`.
+/// An object without a source is none of them. Called in `src/`.
 pub(super) fn kept(witness: &str, bundled: Vec<String>, roots: &[&str]) -> Result<Vec<String>> {
     let own = imports::Own::read()?;
     let kept = [vec!["Statements".to_owned()], written(witness, bundled)].concat();
@@ -420,7 +416,7 @@ pub(super) fn apart(modules: Vec<String>, kept: &[String]) -> Result<Vec<String>
     Ok(modules.into_iter().filter(|name| !own.reaches(&[name], kept)).collect())
 }
 
-/// Leave the `key` in `stamp`. Lake does not know that `tx_dispatch` reads
+/// Leave the `key` in `stamp`. Lake does not know that `contract` reads
 /// `join_after` there, nor that Statements reads the lock. After a change of
 /// the key the module is built again.
 fn renew(lake: &Path, stamp: &str, key: &str, module: &str) -> Result<()> {
@@ -454,7 +450,7 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
     (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
 }
 
-impl TxProject {
+impl Ordered {
     pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (invariant, args) = if cmd == "audit" { ethlib::Invariant::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
         let (target, args) = if cmd == "audit" { ethlib::Target::take(&args).map_err(|e| usage(e.to_string()))? } else { (None, args) };
@@ -466,20 +462,20 @@ impl TxProject {
             _ => Default::default(),
         };
         if o.profile {
-            return Err(cli::misuse(cmd, "--profile is for stateless projects. For the gas of a stateful one run tarn test -- --gas-report"));
+            return Err(cli::misuse(cmd, "--profile requires a pure entry. For Forge gas measurements run tarn test -- --gas-report"));
         }
         let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
         if o.jobs.is_some() || o.opt_jobs.is_some() || o.trial_memory.is_some() || o.no_cache || o.keep_failed || o.checker.is_some() || o.reuse_lib {
-            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --trial-memory, --no-cache, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
+            return Err(cli::misuse(cmd, "this entry does not support -j, --opt-jobs, --trial-memory, --no-cache, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
         }
         if o.words.len() > 1 {
-            return Err(cli::misuse(cmd, "a stateful project has one runtime and no ROM"));
+            return Err(cli::misuse(cmd, "this entry has one runtime and no ROM"));
         }
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         self.allow_oversize = o.allow_oversize;
-        self.strict = o.strict_trials;
+        self.strict_trials = o.strict_trials;
         self.fast = o.fast;
-        env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
+        env::set_current_dir("src").map_err(|e| format!("cannot enter src/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
         if cmd == "audit" {
             self.recompile(look.as_ref(), target.is_some())?;
@@ -542,8 +538,8 @@ impl TxProject {
         if self.max_regress > 0 && self.opt == Goal::Size {
             return Err("max_regress is for opt = \"gas\". A build for size has a limit of its own".into());
         }
-        if !self.weights.is_empty() && self.raw_entry {
-            return Err("[weights] names the methods of a tx_dispatch table, which a raw_entry has not".into());
+        if !self.weights.is_empty() && self.raw {
+            return Err("[weights] names the methods of a contract table, which a direct entry has not".into());
         }
         Ok(())
     }
@@ -580,7 +576,7 @@ impl TxProject {
         Asked { runs: o.runs.or(self.optimizer_runs).unwrap_or(DEFAULT_RUNS), goal: o.opt.unwrap_or(self.opt) }
     }
 
-    /// Before Lake compiles Main. Called in `formal/`.
+    /// Before Lake compiles Main. Called in `src/`.
     pub(super) fn renew(&self) -> Result<()> {
         renew(Path::new(".lake"), READ, &self.join_key(), "Main")
     }
@@ -590,7 +586,7 @@ impl TxProject {
         self.join_after.map(|n| n.to_string()).unwrap_or_default()
     }
 
-    /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
+    /// Elaborate Main, where `contract` and `tx_constructor` read the
     /// source. No code and no proof of any.
     fn check(&self) -> Result<()> {
         let log = progress::lake_build(&["+Main"])?;
@@ -768,7 +764,7 @@ impl TxProject {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         let absent = created || !Path::new("../out/Witness.hex").exists();
         if absent {
-            audit::tx_main(&self.entry, self.raw_entry, fresh)?;
+            audit::tx_main(&self.entry, self.raw, fresh)?;
             self.build(self.asked(&Default::default()))?;
         }
         let parts = parts::Parts::of(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry)?;
@@ -791,7 +787,7 @@ impl TxProject {
         let bundle = self.bundle()?;
         let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, parts: parts.as_ref(), bundle: bundle.as_ref(), export };
         let _phase = crate::Phase::start("Lean proof");
-        let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
+        let report = audit::tx(&self.entry, self.raw, claim, fresh)?;
         let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
         Ok((report, bytes, init))
     }
@@ -822,8 +818,8 @@ impl TxProject {
     fn export(&self) -> Result<()> {
         let bundle = self.bundle()?;
         let facets: Vec<&[u8]> = bundle.iter().flat_map(|b| b.facets.iter().map(Vec::as_slice)).collect();
-        let without = if self.raw_entry {
-            Some("a raw_entry has no ABI")
+        let without = if self.raw {
+            Some("a direct entry has no ABI")
         } else if self.immutables > 0 && self.constructor.is_none() {
             Some("no constructor in Tarn.toml writes the immutable words")
         } else {
@@ -881,7 +877,7 @@ impl TxProject {
     fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
-        let scout = if self.allow_oversize || self.raw_entry || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
+        let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
         if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
         let trace = optimized(
             lake_command()
@@ -892,7 +888,7 @@ impl TxProject {
                 .args(["--witness-limit", &room.to_string()])
                 .args(self.objective(asked, weights, fast))
                 .args(scout),
-            self.strict,
+            self.strict_trials,
         )?;
         let trace = String::from_utf8(trace)?;
         let code = if scouted(&trace) {
@@ -1042,7 +1038,7 @@ impl TxProject {
                 .arg(own_exe()?)
                 .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
                 .args(self.objective(asked, weights, false)),
-            self.strict,
+            self.strict_trials,
         ).map_err(|why| {
             // What it tried last is no build either.
             let _ = fs::remove_file("../out/Witness.hex");
@@ -1078,7 +1074,7 @@ impl TxProject {
             self.create(&format!("{bundled}.create"), &module)?;
         }
         if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
-            println!("The code is a router and facets now. formal/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of formal/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
+            println!("The code is a router and facets now. src/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of src/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
         }
         Ok(())
     }
@@ -1101,7 +1097,7 @@ impl TxProject {
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
                 .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()])
                 .args(if self.fast { &["--fast", "1"][..] } else { &[] }),
-            self.strict,
+            self.strict_trials,
         )?;
         write_new("../out/Prologue.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
@@ -1127,8 +1123,8 @@ mod tests {
     #[test]
     fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {
         let price = |line: &str| {
-            let manifest = format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{line}");
-            toml::from_str::<TxProject>(&manifest).map(|p| p.fork.byte_gas()).ok()
+            let manifest = format!("name = \"a\"\nentry = \"main\"\n{line}");
+            toml::from_str::<Ordered>(&manifest).map(|p| p.fork.byte_gas()).ok()
         };
         assert_eq!(price(""), Some(1530));
         assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
@@ -1139,9 +1135,9 @@ mod tests {
     #[test]
     fn a_build_is_for_gas_unless_the_manifest_or_a_flag_says_size() {
         let asked = |line: &str, flags: &[&str]| {
-            let manifest = format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{line}");
+            let manifest = format!("name = \"a\"\nentry = \"main\"\n{line}");
             let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
-            let asked = toml::from_str::<TxProject>(&manifest).ok()?.asked(&cli::Options::parse("build", &flags).ok()?);
+            let asked = toml::from_str::<Ordered>(&manifest).ok()?.asked(&cli::Options::parse("build", &flags).ok()?);
             Some((asked.runs, asked.goal))
         };
 
@@ -1155,8 +1151,8 @@ mod tests {
         assert_eq!(asked("opt = \"bytes\"", &[]), None);
     }
 
-    fn project(lines: &str) -> TxProject {
-        toml::from_str(&format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{lines}")).unwrap()
+    fn project(lines: &str) -> Ordered {
+        toml::from_str(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).unwrap()
     }
 
     #[test]
@@ -1240,7 +1236,6 @@ mod tests {
     fn keys_about_gas_and_bytes_that_do_not_go_together_are_refused() {
         for (lines, said) in [
             ("opt = \"size\"\nmax_regress = 1", Some("max_regress is for opt = \"gas\"")),
-            ("raw_entry = true\n[weights]\nswap = 2", Some("[weights] names the methods")),
             ("max_regress = 1\n[weights]\nswap = 2", None),
             ("opt = \"size\"\n[weights]\nswap = 2", None),
         ] {
@@ -1249,7 +1244,7 @@ mod tests {
             assert!(said.is_none_or(|said| error.unwrap().contains(said)), "{lines}");
         }
         for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
-            assert!(toml::from_str::<TxProject>(&format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
+            assert!(toml::from_str::<Ordered>(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
         }
     }
 
@@ -1371,9 +1366,9 @@ mod tests {
         assert!(moved(tmp.path(), "0").unwrap().contains("Run `tarn build` again"));
     }
 
-    const FILES: [&str; 7] = [
-        "Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean",
-        "foundry.toml", "test/Contract.t.sol",
+    const FILES: [&str; 8] = [
+        "Tarn.toml", "src/lakefile.toml", "src/lean-toolchain", "src/Main.lean", "src/Statements.lean",
+        "src/Spec.lean", "foundry.toml", "test/Contract.t.sol",
     ];
 
     #[test]
@@ -1386,12 +1381,12 @@ mod tests {
             init(&dir, &library).unwrap();
 
             let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
-            let project: TxProject = toml::from_str(&read("Tarn.toml")).unwrap();
-            assert_eq!((project.kind.as_str(), project.name.as_str()), ("tx", "mycounter"));
+            let project: Ordered = toml::from_str(&read("Tarn.toml")).unwrap();
+            assert_eq!(project.name, "mycounter");
             assert_eq!((project.entry.as_str(), project.constructor.as_deref()), ("dispatch", Some("create")));
-            assert_eq!(read("formal/lean-toolchain"), include_str!("../../formal/lean-toolchain"));
+            assert_eq!(read("src/lean-toolchain"), include_str!("../../formal/lean-toolchain"));
 
-            let lakefile = read("formal/lakefile.toml");
+            let lakefile = read("src/lakefile.toml");
             let package: toml::Table = lakefile.parse().unwrap();
             let [require] = package["require"].as_array().unwrap().as_slice() else { panic!("{lakefile}") };
             assert_eq!(require["name"].as_str(), Some("tarn"));
@@ -1414,7 +1409,7 @@ mod tests {
         let root = tmp.path().join("library");
         fs::create_dir_all(root.join("formal")).unwrap();
         fs::write(root.join("formal/lean-toolchain"), "leanprover/lean4:v4.36.0\n").unwrap();
-        let (dir, formal) = (tmp.path().join("mycounter"), tmp.path().join("mycounter/formal"));
+        let (dir, formal) = (tmp.path().join("mycounter"), tmp.path().join("mycounter/src"));
         init(&dir, &InitLibrary::Path(root.display().to_string())).unwrap();
         assert!(library_note(&formal).contains("may take a few minutes"));
 
@@ -1456,7 +1451,7 @@ mod tests {
             assert_eq!(profile[key].as_str(), Some(value));
         }
         let ignored = fs::read_to_string(dir.join(".gitignore")).unwrap();
-        for line in ["formal/.lake/", "formal/Witness.lean", "formal/Witness/", "formal/Witness.hex", "formal/Creation.lean", "out/", "forge-out/", "forge-cache/"] {
+        for line in ["src/.lake/", "src/Witness.lean", "src/Witness/", "src/Witness.hex", "src/Creation.lean", "out/", "forge-out/", "forge-cache/"] {
             assert!(ignored.lines().any(|l| l == line), "{line}");
         }
         // The names are those that an export gives its files.
@@ -1501,7 +1496,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("tarn");
         init(&dir, &InitLibrary::git(None, None)).unwrap();
-        let lakefile = fs::read_to_string(dir.join("formal/lakefile.toml")).unwrap();
+        let lakefile = fs::read_to_string(dir.join("src/lakefile.toml")).unwrap();
         assert!(lakefile.starts_with("name = \"contract\""), "{lakefile}");
     }
 }

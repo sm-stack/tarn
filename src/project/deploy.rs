@@ -135,7 +135,7 @@ impl Project {
         signatures: &[Signature],
         dependencies: &[&[u8]],
     ) -> Result<()> {
-        let base = Path::new("out").join(&self.name);
+        let base = Path::new("../out").join(&self.name);
         let mut abi = abi_json(signatures);
         for sig in revert::errors(&fs::read_to_string(format!("{module}.source"))?)? {
             abi.push(json!({"type":"error", "name":sig.name, "inputs":params(&sig.inputs)}));
@@ -164,11 +164,11 @@ impl Project {
     /// Write a contract that deploys the proved `code` of `out/`, where one
     /// contract can and has an interface.
     pub(super) fn solidity(&self, code: &[u8]) -> Result<()> {
-        if self.build.external_rom || split::Bundle::load("out", code)?.is_some() {
-            println!("  Deploy the bundle with .tarn/out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
+        if self.build.external_rom || split::Bundle::load("../out", code)?.is_some() {
+            println!("  Deploy the bundle with out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
             return Ok(());
         }
-        let base = Path::new("out").join(&self.name);
+        let base = Path::new("../out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
         self.artifacts(module, code, &signatures, &[])?;
@@ -217,7 +217,7 @@ contract {name} {{
             entry = self.lean_entry(module)?
         );
         write_new(base.with_extension("sol"), sol)?;
-        println!("Exported I{name} and {name} · .tarn/out/{}.sol", self.name);
+        println!("Exported I{name} and {name} · out/{}.sol", self.name);
         Ok(())
     }
 }

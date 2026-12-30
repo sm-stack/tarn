@@ -1,4 +1,4 @@
-//! The two-file project interface. All relative build paths below are inside .tarn.
+//! One project schema and Lake package. Commands run from src/.
 mod ask;
 mod audit;
 mod backtrace;
@@ -98,14 +98,37 @@ struct Project {
     checker: audit::Checker,
     #[serde(skip)]
     plans: reuse::Plans,
-    #[serde(skip)]
-    stored: Option<store::Entry>,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
-    tarn_path: Option<PathBuf>,
-    tarn_git: Option<String>,
-    tarn_rev: Option<String>,
+    constructor: Option<String>,
+    /// How many words of the constructor follow the code in the account.
+    #[serde(default)]
+    immutables: usize,
+    #[serde(default)]
+    opt: tx::Goal,
+    /// With `opt = "gas"`: what a call that returns may cost more than in the
+    /// build for gas alone, where that saves bytes worth it.
+    #[serde(default)]
+    max_regress: u32,
+    /// How often each method is called against the others, by its name or its
+    /// signature. One that is not listed has 1.
+    #[serde(default)]
+    weights: std::collections::BTreeMap<String, u32>,
+    /// The fork whose price of a deployed byte layouts are compared by.
+    #[serde(default)]
+    fork: tx::Fork,
+    /// Where paths meet, how many steps may be written twice in a method
+    /// before what follows is compiled once. `contract` reads the number
+    /// where `renew` leaves it, and never the manifest.
+    join_after: Option<u32>,
+    #[serde(skip)]
+    raw: bool,
+    #[serde(skip)]
+    fast: bool,
+    /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
+    /// that one module can import the witnesses of several projects.
+    namespace: Option<String>,
     optimizer_runs: Option<u64>,
     #[serde(default)]
     build: split::Settings,
@@ -115,11 +138,6 @@ struct Project {
     /// The [[profile]] cases, which rank the layouts.
     #[serde(default, rename = "profile")]
     profiled: Vec<Case>,
-    /// The same by their name in earlier versions. `parse` moves them over.
-    bench: Option<Vec<Case>>,
-    /// Whether they came by that name.
-    #[serde(skip)]
-    old_name: bool,
     #[serde(default)]
     signatures: Vec<String>,
     #[serde(default)]
@@ -149,7 +167,18 @@ fn default_entry() -> String {
 // Lake resolves ordinary module imports directly against the source tree.
 // Include relative names in the fingerprint so moves invalidate old spans.
 fn sources() -> Result<Vec<PathBuf>> {
-    lean_sources(Path::new("../src"))
+    let mut files = lean_sources(Path::new("../src"))?;
+    files.retain(|file| !generated_module(file.strip_prefix("../src").unwrap()));
+    Ok(files)
+}
+
+/// Modules reserved for proof generation, never part of the input fingerprint.
+fn generated_module(path: &Path) -> bool {
+    let Some(name) = path.to_str() else { return false };
+    matches!(name.split('/').next(), Some("cache" | "test" | "failed" | "trials")) ||
+    matches!(name, "Statements.lean" | "Export.lean" | "Refined.lean" | "Planned.lean" |
+        "DryRun.lean" | "Gen.lean" | "Audit.lean" | "AuditReplay.lean" | "Blame.lean" |
+        "Inspect.lean" | "Fuzz.lean" | "Artifact.lean") || name.starts_with("Artifact/")
 }
 
 fn lean_sources(root: &Path) -> Result<Vec<PathBuf>> {
@@ -160,7 +189,7 @@ fn lean_sources(root: &Path) -> Result<Vec<PathBuf>> {
             if item.file_type()?.is_dir() {
                 // The standalone Lake package stores build products and
                 // dependencies under .lake, outside its source modules.
-                if path != Path::new("./.lake") {
+                if item.file_name() != ".lake" {
                     visit(&path, paths)?;
                 }
             } else if path.extension().is_some_and(|ext| ext == "lean") {
@@ -247,15 +276,6 @@ impl InitLibrary {
             Self::Git { git, rev } => format!("Tarn library: {rev} of {git}"),
         }
     }
-
-    /// The keys of a stateless Tarn.toml.
-    fn manifest(&self) -> String {
-        let quoted = |s: &String| toml::Value::String(s.clone());
-        match self {
-            Self::Path(root) => format!("tarn_path = {}", quoted(root)),
-            Self::Git { git, rev } => format!("tarn_git = {}\ntarn_rev = {}", quoted(git), quoted(rev)),
-        }
-    }
 }
 
 /// Whether `root` has the library in its `formal`.
@@ -267,7 +287,7 @@ fn is_checkout(root: &Path) -> bool {
 fn create(args: &[String]) -> Result<()> {
     let asked = cli::Init::parse(args)?;
     let library = asked.library()?;
-    if asked.tx { tx::init(&asked.dir, &library)? } else { init(&asked.dir, &library)? }
+    tx::init(&asked.dir, &library)?;
     println!("{}", library.note(release()));
     if asked.source == cli::Source::Own && release().is_none() {
         print!("{}", tag_hint(env!("CARGO_PKG_VERSION"), env!("CARGO_MANIFEST_DIR")));
@@ -310,41 +330,6 @@ fn shell_quote(path: &Path) -> String {
     } else {
         format!("\"{text}\"")
     }
-}
-
-fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
-    if dir.join("Tarn.toml").exists() || dir.join("src/Main.lean").exists() {
-        return Err("Tarn.toml or src/Main.lean already exists".into());
-    }
-    fs::create_dir_all(dir.join("src"))?;
-    let name = init_name(dir)?;
-    let library = library.manifest();
-    let config = format!(
-        r#"name = "{name}"
-entry = "add"
-optimizer_runs = 200
-{library}
-
-[[test]]
-name = "two plus three"
-fn = "add"
-args = [2, 3]
-returns = [5]
-
-[[test]]
-name = "short call"
-fn = "add"
-revert = ""
-"#
-    );
-    write_new(dir.join("Tarn.toml"), config)?;
-    write_new(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
-    println!(
-        "Created {name} in {}\n  cd {} && tarn test",
-        dir.display(),
-        shell_quote(dir)
-    );
-    Ok(())
 }
 
 fn write_changed(path: &str, data: &str) -> Result<bool> {
@@ -608,7 +593,7 @@ impl Project {
 
     /// The manifest, with a word on a key that earlier versions had.
     fn parse(config: &str) -> Result<Self> {
-        let mut p: Self = toml::from_str(config).map_err(|e: toml::de::Error| -> Box<dyn std::error::Error> {
+        let p: Self = toml::from_str(config).map_err(|e: toml::de::Error| -> Box<dyn std::error::Error> {
             let text = e.to_string();
             let limits = "Lean's limits count work now, not time, and need no setting";
             let gone = [
@@ -622,12 +607,6 @@ impl Project {
                 None => e.into(),
             }
         })?;
-        if let Some(cases) = p.bench.take() {
-            if !p.profiled.is_empty() {
-                return Err("Tarn.toml has both [[bench]] and [[profile]]. They are one table: rename each [[bench]] to [[profile]]".into());
-            }
-            (p.profiled, p.old_name) = (cases, true);
-        }
         Ok(p)
     }
 
@@ -641,9 +620,6 @@ impl Project {
             format!("cannot read Tarn.toml ({e}). Run tarn init <dir> to start a project")
         })?;
         let mut p = Self::parse(&config)?;
-        if p.old_name {
-            eprintln!("note: [[bench]] in Tarn.toml is deprecated and now called [[profile]]: rename it, the fields are the same");
-        }
         p.validate_cases()?;
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
@@ -660,81 +636,18 @@ impl Project {
         if !Path::new("src/Main.lean").is_file() {
             return Err("missing src/Main.lean".into());
         }
-        p.formal(Path::new("."))?;
-        fs::create_dir_all(".tarn")?;
-        env::set_current_dir(".tarn")?;
-        lakefile::generated(Path::new("."), p.tarn_git.as_deref().zip(p.tarn_rev.as_deref()))?;
-        write_changed(".gitignore", "*\n")?;
+        env::set_current_dir("src")?;
+        lakefile::check(Path::new("."))?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
         }
-        p.build.validate()?;
-        if let (Some(url), Some(rev)) = (&p.tarn_git, &p.tarn_rev) {
-            p.stored = store::Entry::open(url, rev)?;
-        }
-        p.configure_library()?;
-        Ok(p)
-    }
-
-    fn configure(&self) -> Result<()> {
-        let dependency = self.dependency(Path::new(".."))?;
-        let parts = fs::read_to_string("Artifact.modules").unwrap_or_default();
-        let roots = ["Export", "Artifact", "Statements"]
-            .into_iter()
-            .chain(
-                parts
-                    .lines()
-                    .filter(|s| s.starts_with("Artifact") && *s != "Artifact"),
-            )
-            .map(|s| toml::Value::String(s.into()))
-            .collect();
-        let roots = toml::Value::Array(roots);
-        let mut modules = vec![];
-        for file in sources()? {
-            let module = file.strip_prefix("../src")?.with_extension("");
-            let name = module
-                .to_str()
-                .ok_or("source path must be UTF-8")?
-                .replace('/', ".");
-            if name != "Main" {
-                modules.push(toml::Value::String(name));
+        for file in ["Export.lean", "Planned.lean", "DryRun.lean", "Refined.lean"] {
+            if fs::read_to_string(file).is_ok_and(|s| !s.starts_with("import Tarn.Surface.PreludeSpans\n")) {
+                return Err(format!("src/{file} is reserved for generated code. Move the existing file before building").into());
             }
         }
-        let modules = toml::Value::Array(modules);
-        let options = format!(
-            r#"leanOptions = {{ maxHeartbeats = {MAX_HEARTBEATS}, maxRecDepth = 65536, weak.tarn.projectSites = true }}"#
-        );
-        let config = format!(
-            r#"name = "contract"
-defaultTargets = ["Statements"]
-
-{dependency}
-
-[[lean_lib]]
-name = "Sources"
-srcDir = "../src"
-roots = {modules}
-{options}
-
-[[lean_lib]]
-name = "DryRun"
-{options}
-
-[[lean_lib]]
-name = "Planned"
-{options}
-
-[[lean_lib]]
-name = "Refined"
-{options}
-
-[[lean_lib]]
-name = "Statements"
-roots = {roots}
-{options}
-"#
-        );
-        write_changed("lakefile.toml", &config).map(drop)
+        p.build.validate()?;
+        Ok(p)
     }
 
     fn lean_entry(&self, module: &str) -> Result<String> {
@@ -747,9 +660,7 @@ roots = {roots}
     }
 
     fn export_source(&self, plan: &ExportPlan, module: &str) -> Result<(String, usize, String)> {
-        // Keep the cold build to one Lean invocation. Remap diagnostics
-        // for the embedded source back to the file the user edits.
-        // Older pinned libraries need no refinement support for a plain export.
+        // Remap diagnostics from the embedded source to the file the user edits.
         let (library, prepare) = match plan.form {
             Form::Refined => ("import Tarn.Surface.Library", "Tarn.Library.refineEntry f"),
             _ => ("", "pure true"),
@@ -1007,12 +918,12 @@ impl Project {
     /// that are there and no other layout in their place.
     fn make(&self, o: &cli::Options, runs: u64) -> Result<()> {
         // The export of the bytes before. It is no part of the build's cache.
-        let export = Path::new("out").join(&self.name).with_extension("sol");
+        let export = Path::new("../out").join(&self.name).with_extension("sol");
         if export.exists() {
             fs::remove_file(export)?;
         }
         if o.unproved() {
-            self.build(o.fast, runs, "out")?;
+            self.build(o.fast, runs, "../out")?;
             println!("  {UNPROVED}");
             return Ok(());
         }
@@ -1141,11 +1052,11 @@ fn execute(args: &[String]) -> Result<()> {
         }
         _ => {}
     }
-    if cmd == "audit" && look.is_none() && rest.first().is_some_and(|s| s == "--tx") {
+    if cmd == "audit" && look.is_none() && rest.first().is_some_and(|s| s == "--entry") {
         let (entry, runtime, raw) = match rest {
             [_, entry, runtime] => (entry, runtime, false),
             [_, entry, runtime, flag] if flag == "--raw-entry" => (entry, runtime, true),
-            _ => return Err(usage("expected audit --tx <entry> <runtime.hex> [--raw-entry]")),
+            _ => return Err(usage("expected audit --entry <entry> <runtime.hex> [--raw-entry]")),
         };
         let supplied = audit::input(runtime)?;
         lakefile::check(Path::new("."))?;
@@ -1162,11 +1073,11 @@ fn execute(args: &[String]) -> Result<()> {
         ("check" | "doctor", [word, ..]) => return Err(cli::misuse(cmd, format!("tarn {cmd} does not take {word:?}"))),
         _ => {}
     }
-    if let Some(project) = tx::manifest()? {
+    if let Some(project) = tx::ordered(cmd == "audit")? {
         return project.execute(cmd, rest, look).map_err(diag::tx);
     }
     if cmd == "audit" && rest.iter().any(|arg| arg.starts_with("--ethlib")) {
-        return Err(usage("audit --ethlib is for stateful projects (kind = \"tx\" in Tarn.toml)"));
+        return Err(usage("audit --ethlib requires a View or Tx method"));
     }
     let rpc = match rest {
         [] => None,
@@ -1176,7 +1087,7 @@ fn execute(args: &[String]) -> Result<()> {
     };
     let o = if look.is_none() && matches!(cmd, "build" | "test" | "audit") { cli::Options::parse(cmd, rest)? } else { Default::default() };
     if o.opt.is_some() {
-        return Err(cli::misuse(cmd, "--opt is for stateful projects (kind = \"tx\" in Tarn.toml)"));
+        return Err(cli::misuse(cmd, "--opt requires a View or Tx method"));
     }
     let trial_memory = capacity::trial(o.trial_memory, env::var_os(capacity::VARIABLE).as_deref())?;
     // Read before the project is opened, which may build the library.
@@ -1212,7 +1123,7 @@ fn execute(args: &[String]) -> Result<()> {
         ("audit", None) => p.audit(supplied.next(), supplied.next()),
         ("audit", Some(cli::Look::Summary(None))) => p.inspect(false),
         ("audit", Some(cli::Look::Expanded(None))) => p.inspect(true),
-        ("audit", _) => Err(cli::misuse(cmd, "a stateless project has one entry, so --summary and --expanded take no name")),
+        ("audit", _) => Err(cli::misuse(cmd, "--summary and --expanded take no name for this entry")),
         _ => Err(usage(cli::HELP)),
     }
     .map_err(|e| diag::locate(&p, cmd, e))
@@ -1237,27 +1148,13 @@ pub fn run(args: &[String]) {
 #[test]
 fn init_surface_named_routes() {
     let dir = tempfile::tempdir().unwrap();
-    init(dir.path(), &InitLibrary::git(None, None)).unwrap();
+    tx::init(dir.path(), &InitLibrary::git(None, None)).unwrap();
     let main = fs::read_to_string(dir.path().join("src/Main.lean")).unwrap();
-    for expected in [
-        "open Tarn.Surface",
-        "@[external]",
-        "(a b : U256) : Pure U256",
-        "require!",
-        "tarn_do",
-        "let sum ← a + b",
-    ] {
+    for expected in ["import Tarn\n", "contract dispatch", "error! LimitReached (value : U256)", "tarn_do"] {
         assert!(main.contains(expected), "{main}");
     }
-    assert!(main.starts_with("import Tarn.Prelude\nopen Tarn.Surface\n"));
-    let manifest = fs::read_to_string(dir.path().join("Tarn.toml")).unwrap();
-    assert!(!manifest.contains("selector") && !manifest.contains("771602f7"));
-    let mut p: Project = toml::from_str(&manifest).unwrap();
-    let sig = tarn::pack::Signature::parse("add(uint256,uint256)(uint256)").unwrap();
-    cases::resolve(&mut p.test, &deploy::abi_json(&[sig])).unwrap();
-    let routes: Vec<_> = p.test.iter().map(|c| c.route().unwrap()).collect();
-    let add = evmrun::from_hex("771602f7");
-    assert_eq!(routes, [(add.clone(), 2), (add, 0)]);
+    let spec = fs::read_to_string(dir.path().join("src/Spec.lean")).unwrap();
+    assert!(spec.contains("tarn_spec"));
 }
 
 #[test]
@@ -1283,9 +1180,7 @@ fn a_release_binary_names_the_library_by_its_commit() {
     let own = InitLibrary::git(None, RELEASED);
     let other = InitLibrary::git(Some("deadbeef"), RELEASED);
 
-    assert_eq!(own.manifest(), format!("tarn_git = \"{git}\"\ntarn_rev = \"{sha}\""));
     assert_eq!(own.note(RELEASED), format!("Tarn library: v{} ({sha}) of {git}", env!("CARGO_PKG_VERSION")));
-    assert_eq!(other.manifest(), format!("tarn_git = \"{git}\"\ntarn_rev = \"deadbeef\""));
     assert_eq!(other.note(RELEASED), format!("Tarn library: deadbeef of {git}"));
 }
 
@@ -1294,11 +1189,9 @@ fn a_tarn_built_from_source_names_the_tag_of_its_version() {
     let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
 
     let own = InitLibrary::git(None, None);
-    let other = InitLibrary::git(Some("deadbeef"), None);
 
-    assert_eq!(own.manifest(), format!("tarn_git = \"https://github.com/sm-stack/tarn\"\ntarn_rev = \"{tag}\""));
+
     assert_eq!(own.note(None), format!("Tarn library: {tag} of https://github.com/sm-stack/tarn"));
-    assert!(other.manifest().ends_with("\ntarn_rev = \"deadbeef\""));
 }
 
 #[test]
@@ -1330,7 +1223,6 @@ fn a_local_library_is_a_checkout_by_its_full_path() {
 
     assert_eq!(own, InitLibrary::Path(root.to_str().unwrap().into()));
     assert_eq!(named, own);
-    assert_eq!(own.manifest(), format!("tarn_path = \"{}\"", root.display()));
     assert!(own.note(None).contains(root.to_str().unwrap()) && own.note(None).contains("--local"));
     assert!(no_path.contains("is no Tarn checkout") && no_path.contains("tarn init --help"), "{no_path}");
     assert!(no_source.starts_with("the checkout that this tarn was built in is not at"), "{no_source}");

@@ -13,6 +13,6 @@ set_option tarn.checkOnly true
 -- `Tarn.Prelude` stays closed: its scoped `+` would reach the source again.
 open Lean Elab Command in
 run_cmd Tarn.Blame.run `@ENTRY@ @OFFSET@ "Blame.out" fun name => do
-  let f ← Tarn.Prelude.exportContract name
+  let f ← Tarn.Prelude.projectEntry name
   if (← get).messages.hasErrors then return
   unless ← Tarn.Prelude.lowerInputs f do elabCommand (← `(plain_kernel $(mkIdent f)))

@@ -79,7 +79,7 @@ fn accounts(count: u64) -> Vec<U256> {
 }
 
 fn ours() -> Vec<u8> {
-    load_code("../tests/encode/formal/Witness.hex")
+    load_code("../tests/encode/src/Witness.hex")
 }
 
 fn world(callee: &str) -> World {

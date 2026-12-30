@@ -169,9 +169,9 @@ impl Project {
 
     /// Make `out/` that of no build.
     fn clear_out(&self) -> Result<()> {
-        let out = Path::new("out");
+        let out = Path::new("../out");
         fs::create_dir_all(out)?;
-        split::clear("out", &self.name)?;
+        split::clear("../out", &self.name)?;
         let contract = foundry::contract_name(&self.name);
         for file in cache::files(out)? {
             let name = file.file_name().unwrap().to_string_lossy();
@@ -187,19 +187,19 @@ impl Project {
     /// Make the layout in `stage` that of `out/`, with what deploys it.
     pub(super) fn promote(&self, stage: &Path, code: &[u8], proved: bool) -> Result<()> {
         self.clear_out()?;
-        let base = Path::new("out").join(&self.name);
+        let base = Path::new("../out").join(&self.name);
         if !proved {
             write_new(base.with_extension(UNVERIFIED), "No proof of these bytes was checked. 'tarn build --proof-only' checks one\n")?;
         }
         for file in cache::files(stage)? {
-            fs::rename(&file, Path::new("out").join(file.file_name().unwrap()))?;
+            fs::rename(&file, Path::new("../out").join(file.file_name().unwrap()))?;
         }
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
-        if let Some(bundle) = split::Bundle::load("out", code)? {
+        if let Some(bundle) = split::Bundle::load("../out", code)? {
             return bundle.deployable(self, module, &signatures);
         }
-        let rom = self.rom("out")?;
+        let rom = self.rom("../out")?;
         let dependencies: Vec<_> = rom.iter().map(|r| r.code.as_slice()).collect();
         self.artifacts(module, code, &signatures, &dependencies)?;
         if rom.is_some() && code.len() <= CODE_LIMIT {
@@ -263,7 +263,7 @@ impl Project {
         let mut attempts = Attempts::default();
         for key in kinds.iter().filter(|&&kind| !races || kind == RACED).filter_map(|&kind| Some(&keys.as_ref()?[kind])) {
             if self.products(key).is_ok_and(|sum| sum.matches(stamp(key))) {
-                let out = Path::new("out");
+                let out = Path::new("../out");
                 let code = self.reused("cache hit", out)?;
                 attempts.tried.insert(files(out)?);
                 let held = self.holds(out, prove, None, &mut attempts, stats);
@@ -336,7 +336,7 @@ impl Project {
             }
             record.save(at, &layout, &stage.path().join(&self.name))?;
             if kind == 0 {
-                self.announce(&layout, &report, "out");
+                self.announce(&layout, &report, "../out");
             } else {
                 println!("Trying the next layout · {} B", code.len());
             }
@@ -351,7 +351,7 @@ impl Project {
             if self.holds(stage.path(), prove, layout.trial(), &mut attempts, stats)? {
                 if kind == 1 {
                     keep(1)?;
-                    self.announce(&layout, &report, "out");
+                    self.announce(&layout, &report, "../out");
                 }
                 if let Some(cheapest) = cheapest.filter(|_| at > 0) {
                     println!("  {}", dearer(cheapest, layout.cost()));
@@ -400,7 +400,7 @@ impl Project {
             return Ok(true);
         }
         stats.report();
-        if dir != Path::new("out") {
+        if dir != Path::new("../out") {
             // What is there is of another source, or has no proof.
             self.clear_out()?;
         }
@@ -426,8 +426,8 @@ impl Project {
     /// The digest of `out/` and of the export it is of, under `key`.
     fn products(&self, key: &cache::Key) -> Result<cache::Key> {
         let mut result = key.clone();
-        let base = Path::new("out").join(&self.name);
-        for file in cache::files(Path::new("out"))? {
+        let base = Path::new("../out").join(&self.name);
+        for file in cache::files(Path::new("../out"))? {
             if file != base.with_extension(UNVERIFIED) {
                 result.file(file)?;
             }
@@ -443,7 +443,7 @@ impl Project {
     fn reused(&self, how: &str, dir: &Path) -> Result<Vec<u8>> {
         let base = dir.join(&self.name);
         let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
-        println!("Built {} ({how}, {} B) · .tarn/out/{}.hex", self.name, code.len(), self.name);
+        println!("Built {} ({how}, {} B) · out/{}.hex", self.name, code.len(), self.name);
         if tracing() {
             profile::dispatch(&fs::read_to_string(base.with_extension("gas")).unwrap_or_default());
         }
@@ -463,7 +463,7 @@ impl Project {
                     println!("  Improved bundle · {} → {price} gas", report.initial);
                 }
                 println!("  Selected bundle · {price} gas · {} deployment gas", c.partition.deploy);
-                if dir == "out" {
+                if dir == "../out" {
                     c.partition.bundle.announce(&self.name);
                 }
             }
@@ -491,12 +491,12 @@ impl Project {
                 }
             }
         }
-        if dir == "out" {
+        if dir == "../out" {
             if let Ok(Some(rom)) = Rom::load(&c.path) {
                 println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
             }
             if c.code.len() <= CODE_LIMIT {
-                println!("  .tarn/out/{name}.abi.json · .tarn/out/{name}.creation.hex");
+                println!("  out/{name}.abi.json · out/{name}.creation.hex");
             }
         }
         println!("Built {name} ({})", report.how);
@@ -508,7 +508,7 @@ impl Project {
             let kind = if self.profiled.is_empty() { "tests" } else { "weighted profile cases" };
             println!("  Measured revm gas {} total · {} {kind} · {} passing candidates", c.price, report.cases.len(), report.passed);
         }
-        println!("  .tarn/{dir}/{name}.hex");
+        println!("  {dir}/{name}.hex");
     }
 }
 

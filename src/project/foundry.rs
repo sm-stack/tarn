@@ -287,8 +287,8 @@ pub(super) const OVERSIZE: &str = "Over the EIP-170 limit: no deployment code wa
 /// The interface alone, for code that no chain deploys.
 pub(super) fn interface_only(project: &str, abi: &[Value]) -> Result<()> {
     let name = contract_name(project);
-    write_changed(&format!("out/I{name}.sol"), &Interface::default().render(&name, abi)?)?;
-    let library = format!("out/{name}Deploy.sol");
+    write_changed(&format!("../out/I{name}.sol"), &Interface::default().render(&name, abi)?)?;
+    let library = format!("../out/{name}Deploy.sol");
     if Path::new(&library).exists() {
         fs::remove_file(library)?;
     }
@@ -304,14 +304,14 @@ pub(super) fn emit(
 ) -> Result<()> {
     let name = contract_name(project);
     write_changed(
-        &format!("out/I{name}.sol"),
+        &format!("../out/I{name}.sol"),
         &Interface::default().render(&name, abi)?,
     )?;
     write_changed(
-        &format!("out/{name}Deploy.sol"),
+        &format!("../out/{name}Deploy.sol"),
         &library(&name, main, dependencies)?,
     )?;
-    let checked = format!("out/{}", codes_file(project));
+    let checked = format!("../out/{}", codes_file(project));
     if !dependencies.is_empty() {
         write_changed(&checked, &codes(project, main, dependencies, names)?)?;
     } else if Path::new(&checked).exists() {

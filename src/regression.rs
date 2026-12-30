@@ -239,12 +239,12 @@ fn computed_returns_and_shared_records() {
         fixture(dir, name);
         if name.ends_with("/affine") {
             run(dir, &["build", "--no-verify", "--verify-ir", "-j", "1"]);
-            let facts = fs::read_to_string(dir.join(".tarn/out/affine.facts")).unwrap();
+            let facts = fs::read_to_string(dir.join("out/affine.facts")).unwrap();
             assert!(facts.contains("shlBound:"), "{facts}");
         } else if name.ends_with("/bundle") {
             let log = run(dir, &["build", "--no-verify", "--verify-ir", "-j", "1"]);
             assert!(log.contains("Improved bundle") && log.contains("Main + 1 satellites"), "{log}");
-            let edits = fs::read_to_string(dir.join(".tarn/out/check.rewrite")).unwrap();
+            let edits = fs::read_to_string(dir.join("out/check.rewrite")).unwrap();
             assert!(edits.lines().any(|l| l.starts_with("SITE ")));
         } else {
             run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
@@ -256,12 +256,12 @@ fn computed_returns_and_shared_records() {
             assert!(report.contains("1 STATICCALLs"));
         } else if name.ends_with("live") {
             let entry = name.rsplit('/').next().unwrap();
-            let plan = fs::read_to_string(dir.join(format!(".tarn/out/{entry}.plan"))).unwrap();
+            let plan = fs::read_to_string(dir.join(format!("out/{entry}.plan"))).unwrap();
             for op in ["LEAVE ", "REVERT ", "FORK ", "JOIN "] {
                 assert!(plan.contains(op), "{plan}");
             }
         } else if name.ends_with("/branchless") {
-            let plan = fs::read_to_string(dir.join(".tarn/out/branchless.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join("out/branchless.plan")).unwrap();
             assert!(plan.contains("LOOP ") && !plan.contains("FORK "), "{plan}");
             let manual = tempfile::tempdir().unwrap();
             fixture(manual.path(), name);
@@ -271,23 +271,23 @@ fn computed_returns_and_shared_records() {
             assert_ne!(body, explicit);
             fs::write(src, explicit).unwrap();
             run(manual.path(), &["build", "--fast", "--verify-ir", "-j", "1"]);
-            let runtime = ".tarn/out/branchless.hex";
+            let runtime = "out/branchless.hex";
             assert_eq!(
                 fs::read(dir.join(runtime)).unwrap(),
                 fs::read(manual.path().join(runtime)).unwrap()
             );
         } else if name.ends_with("/flags") {
-            let plan = fs::read_to_string(dir.join(".tarn/out/flags.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join("out/flags.plan")).unwrap();
             assert_eq!(plan.matches("FN ").count(), 1, "{plan}");
             assert_eq!(plan.matches("CALL ").count(), 2, "{plan}");
         } else if name.ends_with("frames") {
-            let plan = fs::read_to_string(dir.join(".tarn/out/frames.plan")).unwrap();
+            let plan = fs::read_to_string(dir.join("out/frames.plan")).unwrap();
             assert_eq!(plan.matches("FN ").count(), 1);
             assert_eq!(plan.matches("CALL ").count(), 2);
             assert_eq!(plan.split_once("FN ").unwrap().1.matches("REVERT ").count(), 2);
         } else if name.ends_with("stress") {
             let entry = name.rsplit('/').next().unwrap();
-            let plan = fs::read_to_string(dir.join(format!(".tarn/out/{entry}.plan"))).unwrap();
+            let plan = fs::read_to_string(dir.join(format!("out/{entry}.plan"))).unwrap();
             assert_eq!(plan.matches("FN ").count(), 2);
             assert_eq!(plan.matches("CALL ").count(), 4);
             assert!(plan.contains("FORK ") && plan.contains("JOIN "));
@@ -329,7 +329,7 @@ fn a_returned_array_is_read_without_a_test_of_its_index() {
 
     // Act
     run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
-    let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/ReturnedArray.hex")).unwrap());
+    let code = evmrun::from_hex(&fs::read_to_string(dir.join("out/ReturnedArray.hex")).unwrap());
     let data: Vec<u8> = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect();
     let (out, trace) = evmrun::World::new(&code).profile(&data);
     run(dir, &["build", "--proof-only", "-j", "1"]);
@@ -354,7 +354,7 @@ fn an_entry_returns_the_bytes_that_its_type_says() {
         let tmp = tempfile::tempdir().unwrap();
         fixture(tmp.path(), name);
         run(tmp.path(), &["build", "--strict-trials", "--fast", "-j", "1"]);
-        let path = tmp.path().join(format!(".tarn/out/{file}.hex"));
+        let path = tmp.path().join(format!("out/{file}.hex"));
         let code = evmrun::from_hex(fs::read_to_string(&path).unwrap().trim());
         (tmp, path, code)
     };
@@ -437,7 +437,7 @@ fn a_long_chain_of_calls_is_linked() {
 
     // Act
     run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
-    let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/CallChain.hex")).unwrap());
+    let code = evmrun::from_hex(&fs::read_to_string(dir.join("out/CallChain.hex")).unwrap());
     let data: Vec<u8> = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect();
     let (out, _) = evmrun::World::new(&code).profile(&data);
     run(dir, &["build", "--proof-only", "-j", "1"]);
@@ -487,7 +487,7 @@ fn a_loop_with_a_count_of_the_call_is_unrolled_on_request() {
     // Act
     let build = |dir: &Path| {
         run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
-        evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/UnrolledLoop.hex")).unwrap())
+        evmrun::from_hex(&fs::read_to_string(dir.join("out/UnrolledLoop.hex")).unwrap())
     };
     let codes = [build(&grouped), build(&plain)];
     let gas = |(data, expected): (Vec<u8>, u64)| {
@@ -540,7 +540,7 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
         // Assert
         assert!(log.contains("0 internal errors"), "{log}");
         assert!(!tests.contains("failed"), "{tests}");
-        let runtime = fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap();
+        let runtime = fs::read_to_string(dir.join(format!("out/{name}.hex"))).unwrap();
         assert!(!runtime.contains("30644e72e131a029"), "{runtime}");
         if proved {
             let proof = run(dir, &["build", "--proof-only", "-j", "1"]);
@@ -575,7 +575,7 @@ fn arrays_of_one_length_in_the_arms_of_a_turn() {
     assert!(!log.contains("No proof of this layout") && log.contains("2 tamper checks passed"), "{log}");
     assert!(!tests.contains("failed"), "{tests}");
     // The state of the join is held with one region less, and is the same state.
-    let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
+    let proof = fs::read_to_string(dir.join("src/Artifact.lean")).unwrap();
     let mut closed = proof.lines().filter_map(|line| line.split_once(": WordCopy.retire ")?.1.split_once(" = true")).map(|(claim, _)| claim.split(' ').collect::<Vec<_>>());
     assert!(closed.any(|c| c[2] == c[3]), "{proof}");
 }
@@ -589,7 +589,7 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fixture(dir, "tests/fixtures/control-arrays/handed");
-    let read = |ext: &str| fs::read_to_string(dir.join(format!(".tarn/out/handed.{ext}")));
+    let read = |ext: &str| fs::read_to_string(dir.join(format!("out/handed.{ext}")));
     let refused = "in contract.entry: the checker refuses the instruction MLOAD";
     let run = |dir: &Path, args: &[&str]| ends(dir, args, &[], true);
     let strictly = [("TARN_STRICT_CANDIDATES", "1")];
@@ -660,7 +660,7 @@ fn a_guard_before_an_array_is_not_taken_for_its_read() {
 
     // Act
     let log = ends(dir, &["build", "-j", "1"], &[], true);
-    let costs = budget::load(&dir.join(".tarn/out/guarded")).unwrap();
+    let costs = budget::load(&dir.join("out/guarded")).unwrap();
 
     // Assert: the cheapest bundle, with a proof of its own.
     assert!(!log.contains("No proof of this layout") && log.contains("2 tamper checks passed"), "{log}");
@@ -675,7 +675,7 @@ fn a_guard_before_an_array_is_not_taken_for_its_read() {
 
 /// What the last build of `entry` took.
 fn form(dir: &Path, entry: &str) -> serde_json::Value {
-    let record = fs::read(dir.join(format!(".tarn/out/{entry}.export.json"))).unwrap();
+    let record = fs::read(dir.join(format!("out/{entry}.export.json"))).unwrap();
     let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
     record["plan"]["form"].clone()
 }
@@ -726,7 +726,7 @@ fn a_higher_trial_memory_finds_what_a_lower_one_lost() {
         let log = ends(dir, &args, envs, true);
         (form(dir, "heapstress"), log)
     };
-    let hex = || fs::read(dir.join(".tarn/out/heapstress.hex")).unwrap();
+    let hex = || fs::read(dir.join("out/heapstress.hex")).unwrap();
 
     // Act: the option comes before the variable.
     let wrong = fail(dir, &["build", "--no-verify"], &variable("0"));
@@ -764,7 +764,7 @@ fn a_broken_layout_ends_a_default_build() {
         assert!(log.contains(&format!("invalid layout, a bug of the compiler: {rule}: TARN_FAULT")), "{log}");
         assert!(log.contains("internal error") && log.contains(".tarn/failed"), "{log}");
         assert!(!log.contains("Skipping trial") && !log.contains("Built "), "{log}");
-        assert!(!dir.join(format!(".tarn/out/{name}.hex")).exists());
+        assert!(!dir.join(format!("out/{name}.hex")).exists());
     }
 }
 
@@ -794,13 +794,13 @@ fn entry_edit_reuses_satellite_proofs() {
         let log = run(dir, &["build", "--proof-only", "-j", "1"]);
         assert!(log.contains("2 tamper checks passed"), "{log}");
         let object = |name: &str| {
-            let file = dir.join(format!(".tarn/.lake/build/lib/lean/{name}.olean"));
+            let file = dir.join(format!("src/.lake/build/lib/lean/{name}.olean"));
             (
                 file.metadata().unwrap().modified().unwrap(),
                 fs::read(file).unwrap(),
             )
         };
-        let manifest = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
+        let manifest = fs::read_to_string(dir.join("src/Artifact.modules")).unwrap();
         let satellites = manifest
             .lines()
             .filter(|s| s.starts_with("ArtifactSat"))
@@ -882,7 +882,7 @@ fn checked_multiply_does_not_leak_into_sibling_selector() {
         let dir = tmp.path();
         fixture(dir, &format!("tests/fixtures/guarded-arith/{name}"));
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
-        let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/benchmath.hex")).unwrap());
+        let code = evmrun::from_hex(&fs::read_to_string(dir.join("out/benchmath.hex")).unwrap());
         let world = evmrun::World::new(&code);
         let mut root = evmrun::from_hex("56464884");
         root.extend([0; 32]);
@@ -956,7 +956,7 @@ fn the_costs_of_every_case_on_both_sides_of_the_frame_limit() {
         chain(tmp.path(), n, cap);
         // Act: a fast build does not try to expand each of the frames.
         let log = ends(tmp.path(), &["build", "--fast", "-j", "1"], &[("TARN_BUILD_TRACE", "1")], true);
-        (log, budget::load(&tmp.path().join(".tarn/out/walk")).unwrap())
+        (log, budget::load(&tmp.path().join("out/walk")).unwrap())
     };
     let runs = [build(32, true), build(33, true), build(33, false)];
 
@@ -1001,7 +1001,7 @@ fn another_set_of_frames_wins_with_a_proof_or_is_lost_alone() {
         fs::copy(from.join("src/Main.lean"), tmp.path().join("src/Main.lean")).unwrap();
         let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap().replace("../../../..", env!("CARGO_MANIFEST_DIR"));
         fs::write(tmp.path().join("Tarn.toml"), &manifest).unwrap();
-        let out = tmp.path().join(".tarn/out").join(name);
+        let out = tmp.path().join("out").join(name);
 
         // Act: a set that costs more is no error of a strict build either.
         let first = ends(tmp.path(), args, &[], true);
@@ -1050,9 +1050,9 @@ fn another_set_of_frames_over_its_memory_is_tried_again() {
 
     // Act
     let low = ends(tmp.path(), &args, &[("TARN_STRICT_CANDIDATES", "1"), ("TARN_TRIAL_MEMORY_MB", "1")], true);
-    let lost = budget::load(&tmp.path().join(".tarn/out/twice")).unwrap();
+    let lost = budget::load(&tmp.path().join("out/twice")).unwrap();
     let high = ends(tmp.path(), &args, &[], true);
-    let won = budget::load(&tmp.path().join(".tarn/out/twice")).unwrap();
+    let won = budget::load(&tmp.path().join("out/twice")).unwrap();
 
     // Assert
     assert!(low.contains("Skipping other frames (expected) · frames/memory") && low.contains("Other frames have no answer yet"), "{low}");
@@ -1074,7 +1074,7 @@ fn a_method_without_a_case_keeps_the_frames_asked_for() {
     let rare = "\n@[external] def rare (seed limit : U256) : Pure U256 := tarn_do\n  return ← step seed 5 limit\n";
     fs::write(tmp.path().join("src/Main.lean"), source + rare).unwrap();
     let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap().replace("../../../..", env!("CARGO_MANIFEST_DIR"));
-    let out = tmp.path().join(".tarn/out/twice");
+    let out = tmp.path().join("out/twice");
     let build = |cases: &str| {
         fs::write(tmp.path().join("Tarn.toml"), format!("{manifest}{cases}")).unwrap();
         let log = ends(tmp.path(), &["build", "--strict-trials", "-j", "1"], &[], true);

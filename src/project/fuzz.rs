@@ -312,7 +312,7 @@ impl Project {
     /// The runtime of `tarn build`, where `out/` holds one built from
     /// the sources as they are.
     fn built(&self) -> Result<Option<Runtime>> {
-        let base = Path::new("out").join(&self.name);
+        let base = Path::new("../out").join(&self.name);
         let Ok(hex) = fs::read_to_string(base.with_extension("hex")) else {
             return Ok(None);
         };
@@ -322,7 +322,7 @@ impl Project {
             println!("  out · skipped, the source changed since tarn build");
             return Ok(None);
         }
-        Ok(Some(self.runtime("out", "out", &code, &spans)?))
+        Ok(Some(self.runtime("../out", "../out", &code, &spans)?))
     }
 
     pub(super) fn fuzz(&self, code: &[u8], n: usize, spans: &str) -> Result<()> {
@@ -355,7 +355,7 @@ impl Project {
         let mut runtimes = vec![self.runtime("fast", "test", code, spans)?];
         runtimes.extend(self.built()?);
         // A satellite is called as a precompile is: its calls are not told apart here.
-        let alone = split::Bundle::load("test", code)?.is_none() && !Path::new("out/bundle.json").exists();
+        let alone = split::Bundle::load("test", code)?.is_none() && !Path::new("../out/bundle.json").exists();
         let (mut asked, mut paid) = (0, 0);
         // Calls that reach a precompile the source asks for none on: the
         // answers are still compared, and the run fails at its end.

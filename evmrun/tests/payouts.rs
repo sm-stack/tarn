@@ -49,7 +49,7 @@ fn pay_one(to: Address, amount: u64, tell: bool) -> Vec<u8> {
 }
 
 fn world(callees: &[(Address, &str)]) -> World {
-    let mut world = World::new(&load_code("../tests/payouts/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/payouts/src/Witness.hex"));
     world.fund(SENDER, n(1_000_000));
     world.fund(TARGET, n(1_000));
     callees.iter().for_each(|(at, code)| world.deploy(*at, &from_hex(code)));
@@ -117,7 +117,7 @@ fn a_payee_is_told_only_if_asked() {
 #[ignore = "requires the generated witness, run make -C tests/payouts check"]
 fn a_batch_of_children_has_consecutive_salts() {
     let mut world = world(&[]);
-    let hex = load_code("../tests/payouts/formal/Witness.hex");
+    let hex = load_code("../tests/payouts/src/Witness.hex");
     let init = [&hex[hex.len() - 26..], &bytes(&[n(77)])].concat();
     let child = |salt: u64| create2_address(TARGET, &n(salt).to_be_bytes(), &init);
     let make = |count: u64, salt: u64| encode("makeAll(uint256,uint256,uint256)", &[n(count), n(salt), n(77)]);

@@ -33,7 +33,7 @@ fn panic(code: u64) -> Answer {
 }
 
 fn world() -> World {
-    World::new(&load_code("../tests/signed/formal/Witness.hex"))
+    World::new(&load_code("../tests/signed/src/Witness.hex"))
 }
 
 fn send(world: &mut World, signature: &str, args: &[U256]) -> Answer {

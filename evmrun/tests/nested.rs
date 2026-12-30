@@ -18,7 +18,7 @@ fn words(xs: &[U256]) -> Vec<u8> {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/nested/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/nested/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     world
 }
@@ -232,7 +232,7 @@ fn slot(key: u64, base: u64) -> U256 {
 
 /// The runtime of tests/nested/mixed with these words in its two mappings.
 fn mixed(next: &[u64], owner: &[u64]) -> World {
-    let mut world = World::new(&load_code("../tests/nested/mixed/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/nested/mixed/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     world.fund(TARGET, n(1000));
     world.deploy(PAYEE, &from_hex(PICKY));

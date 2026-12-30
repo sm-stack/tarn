@@ -277,7 +277,7 @@ const FLAGS: [u64; 7] = [0, 1, 0, 1, 2, 1, 0];
 fn slice(r: &mut Rng, copy: bool) -> Method {
     let k = 2 + r.pick(29);
     let (call, other, returns) = if copy {
-        ("datacopy input", "return input".to_string(), "BytesSlice")
+        ("datacopy input", "return input".to_string(), "CallBytes")
     } else {
         ("sha256 input", format!("return {k}"), "Bytes32")
     };
@@ -301,7 +301,7 @@ fn slice(r: &mut Rng, copy: bool) -> Method {
     let (def, signature) = if copy { ("echo", "echo(bytes,bool)") } else { ("digest", "digest(bytes,bool)") };
     Method {
         shape: format!("{}({name})", if copy { "datacopy" } else { "sha256" }),
-        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := kernel_do\n{body}\n"),
+        source: format!("@[external] def {def} [CallCtx] (input : CallBytes) (b : Bool) : May {returns} := kernel_do\n{body}\n"),
         signature,
         calls,
     }
@@ -549,7 +549,7 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
         ),
     )?;
     let mut failures: Vec<Failure> = vec![];
-    let runtime = || fs::read_to_string(dir.join(".tarn/out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
+    let runtime = || fs::read_to_string(dir.join("out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
     // Without both runtimes there is nothing to compare: the seed ends.
     let mut codes = vec![];
     for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--no-verify", "--opt-jobs", "2"])] {

@@ -255,14 +255,14 @@ unsafe def routesOf (env : Environment) : Array (Name × String) :=
     | some (_, entries) => unsafeCast entries
     | none => #[]
 
-/-- Each `@[external]` function with its signature, as the modules carry them.
+/-- Each contract handler with its signature, as the modules carry them.
     An import of the table that holds them would run an initializer of the
     package here, so the entries are read as data. -/
 @[implemented_by routesOf] opaque routes (env : Environment) : Array (Name × String)
 
 /-- The selectors of the methods in a list that decode no argument though the
     signature of the handler has some, as `tarn audit --summary` says it. Only
-    a list written out in a definition is looked at, as `tx_dispatch` leaves
+    a list written out in a definition is looked at, as `contract` leaves
     it: a `Method` that a source defines by hand outside of one is not. In a
     list of more than 32 Lean names the later ones by `have` first. -/
 partial def undecoded (routes : Array (Name × String)) : Expr → List String

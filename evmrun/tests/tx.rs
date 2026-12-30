@@ -46,7 +46,7 @@ fn seeded(code: &[u8], other: Address, debit: u64, credit: U256) -> World {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/tx osaka"]
 fn transfer_osaka() {
-    let code = load_code("../tests/tx/formal/Witness.hex");
+    let code = load_code("../tests/tx/src/Witness.hex");
     let seven = U256::from(7);
     let signature = "transfer(address,uint256)";
     let panic = input("Panic(uint256)", &[word(0x11)]);
@@ -122,7 +122,7 @@ fn transfer_osaka() {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/tx osaka"]
 fn read_and_reject_osaka() {
-    let code = load_code("../tests/tx/formal/Witness.hex");
+    let code = load_code("../tests/tx/src/Witness.hex");
     let seven = U256::from(7);
     let balance = "balanceOf(address)";
     let transfer = "transfer(address,uint256)";

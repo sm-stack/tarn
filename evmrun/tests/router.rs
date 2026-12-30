@@ -46,8 +46,8 @@ fn entry(who: Address, base: u64) -> U256 {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/router/vault/formal/Witness.hex"));
-    world.deploy(ROUTER, &load_code("../tests/router/router/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/router/vault/src/Witness.hex"));
+    world.deploy(ROUTER, &load_code("../tests/router/router/src/Witness.hex"));
     PEOPLE.iter().for_each(|&p| world.fund(p, n(1_000_000)));
     let init = encode("init(address,address)", &[word(VAULT), word(CODE)]);
     assert_eq!(send(&mut world, ROUTER, ANN, 0, &init), returns(&[]));

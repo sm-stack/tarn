@@ -35,7 +35,7 @@ fn items(count: u64) -> Vec<U256> {
 }
 
 fn world(one: &str, two: &str) -> World {
-    let mut world = World::new(&load_code("../tests/stacked/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/stacked/src/Witness.hex"));
     world.deploy(ONE, &from_hex(one));
     world.deploy(TWO, &from_hex(two));
     world.fund(SENDER, U256::MAX >> 1);

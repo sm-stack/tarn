@@ -2,7 +2,36 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 pub(super) fn olean(name: &str) -> PathBuf {
-    Path::new(".lake/build/lib/lean").join(format!("{name}.olean"))
+    Path::new(".lake/build/lib/lean").join(name.replace('.', "/")).with_extension("olean")
+}
+
+// Lake resolves an arbitrary number of shards under one user-owned root.
+// The generator uses flat filenames, so qualify imports and move only the
+// modules in its validated manifest. Declaration names stay unchanged.
+fn qualify_shards() -> Result<()> {
+    let names = artifact_names(true)?;
+    let qualify = |name: &str| match name.strip_prefix("Artifact") {
+        Some(tail) if !tail.is_empty() => format!("Artifact.{tail}"),
+        _ => name.to_owned(),
+    };
+    let mut manifest = String::new();
+    for name in names {
+        let source = format!("{name}.lean");
+        let mut text = String::new();
+        for line in fs::read_to_string(&source)?.lines() {
+            match line.strip_prefix("import Artifact") {
+                Some(rest) if !rest.is_empty() => text.push_str(&format!("import Artifact.{rest}")),
+                _ => text.push_str(line),
+            }
+            text.push('\n');
+        }
+        let qualified = qualify(&name);
+        write_changed(&format!("{}.lean", qualified.replace('.', "/")), &text)?;
+        if name != qualified { fs::remove_file(source)?; }
+        manifest += &format!("{qualified}\n");
+    }
+    write_changed("Artifact.modules", &manifest)?;
+    Ok(())
 }
 
 fn artifact_names(split: bool) -> Result<Vec<String>> {
@@ -12,7 +41,7 @@ fn artifact_names(split: bool) -> Result<Vec<String>> {
     let text = fs::read_to_string("Artifact.modules")?;
     let mut names = vec![];
     for name in text.lines() {
-        if !name.starts_with("Artifact") || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        if !name.starts_with("Artifact") || !name.trim_start_matches("Artifact.").bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err("invalid proof module name".into());
         }
         names.push(name.to_owned());
@@ -75,7 +104,7 @@ fn generated(mut key: cache::Key, module: &str, split: bool) -> Result<cache::Ke
     // shortened list turn an imported proof into an unreplayed dependency.
     let mut seen = std::collections::BTreeSet::new();
     for name in artifact_names(split)? {
-        let text = fs::read_to_string(format!("{name}.lean"))?;
+        let text = fs::read_to_string(format!("{}.lean", name.replace('.', "/")))?;
         for import in text.lines().filter_map(|s| s.strip_prefix("import ")) {
             if import.starts_with("Artifact") && !seen.contains(import) {
                 return Err(format!("missing proof dependency {import}").into());
@@ -107,7 +136,7 @@ fn build_shards(
     let mut pending = vec![];
     let mut groups = Vec::<(String, Vec<String>)>::new();
     for name in names {
-        let source = fs::read_to_string(format!("{name}.lean"))?;
+        let source = fs::read_to_string(format!("{}.lean", name.replace('.', "/")))?;
         let mut key = common.clone();
         key.add(name);
         key.add(&source);
@@ -144,14 +173,13 @@ fn build_shards(
 }
 
 fn prune_parts(names: &[String]) -> Result<()> {
-    for item in fs::read_dir(".")? {
+    if !Path::new("Artifact").is_dir() { return Ok(()); }
+    for item in fs::read_dir("Artifact")? {
         let path = item?.path();
         let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
             continue;
         };
-        let Some(tail) = name.strip_prefix("Artifact") else {
-            continue;
-        };
+        let tail = name;
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let numbered = tail.strip_prefix("Part").is_some_and(digits)
             || tail.strip_prefix("Sat").is_some_and(|s| {
@@ -164,7 +192,7 @@ fn prune_parts(names: &[String]) -> Result<()> {
                 path.extension().and_then(|s| s.to_str()),
                 Some("lean" | "modules")
             )
-            && !names.iter().any(|n| n == name)
+            && !names.iter().any(|n| n.strip_prefix("Artifact.") == Some(name))
         {
             fs::remove_file(path)?;
         }
@@ -185,7 +213,7 @@ impl Project {
 
     /// Check the proof of the bytes in `out/`, or build where there are none.
     pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
-        let out = Path::new("out");
+        let out = Path::new("../out");
         if out.join(&self.name).with_extension("hex").is_file() {
             self.check_proof(false, out)
         } else {
@@ -354,6 +382,7 @@ impl Project {
             if split && !has("low") && bundle.is_none() {
                 fs::remove_file("Artifact.unsplit")?;
             }
+            if split { qualify_shards()?; }
             generated(inputs, module, split)?.save(stamp)?;
         }
         let artifacts = artifact_names(split)?;
@@ -363,7 +392,7 @@ impl Project {
             fs::remove_file("Artifact.modules")?;
         }
         prune_parts(&artifacts)?;
-        self.configure()?;
+
 
         let spec = fs::read_to_string(format!("{module}.spec"))?;
         let dispatch = spec.strip_prefix("Dispatch ");
@@ -472,6 +501,17 @@ example : _root_.Tarn.ABI.layoutsOK _root_.{entry}.methods = true := by decide +
 
 open _root_.Tarn.ABI in
 seal _root_.Tarn.EVM.Runs in
+theorem perMethod (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own){pins} :
+    _root_.Tarn.EVM.Runs cd own code (_root_.Tarn.EVM.ended own
+      (ReturnEncoding.apply cd.toCall (dispatch _root_.{entry}.methods cd.toCall (.perMethod (.error []))) .{enc})) := by
+  have unpaid : ∀ m ∈ _root_.{entry}.methods, m.payable = false := by
+    simp [_root_.{entry}.methods]
+  rw [← dispatch_nonpayable _ _ unpaid]
+  apply bytecode
+  all_goals assumption
+
+open _root_.Tarn.ABI in
+seal _root_.Tarn.EVM.Runs in
 theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
     (vs : List _root_.SolidityABI.AbiValue) (ok : Canonical m vs)
     (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own) (sent : cd.toCall = m.input cd.chain vs){pins} :
@@ -491,7 +531,7 @@ theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
 #print axioms encodedCall
 "#
             );
-            ("import Tarn.Proof.AbiDispatch\n", encoded)
+            ("import Tarn.Proof.AbiDispatch\nimport Tarn.Proof.Policy\n", encoded)
         } else {
             ("", String::new())
         };
@@ -545,6 +585,9 @@ example : _root_.Tarn.Kernel.tableOk _root_.Artifact.ctx.table _root_.Artifact.c
 end Verified
 "#
         );
+        if fs::read_to_string("Statements.lean").is_ok_and(|s| !s.starts_with("import Artifact\n")) {
+            return Err("src/Statements.lean contains a user statement. Move it before generating a contract proof".into());
+        }
         if audit
             && Path::new("Statements.lean").exists()
             && fs::read_to_string("Statements.lean")? != statements
@@ -619,7 +662,7 @@ end Verified
         println!("  ∀ cd own{pins}, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own {framed})");
         println!("  Axioms [propext, Quot.sound] · 2 tamper checks passed");
         println!("  Runtime SHA-256 {:x}", Sha256::digest(&code));
-        println!("  .tarn/Statements.lean");
+        println!("  src/Statements.lean");
         Ok(code)
     }
 }

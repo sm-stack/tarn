@@ -48,9 +48,7 @@ impl State {
 pub(super) fn settings(p: &Project) -> Result<cache::Key> {
     let mut key = cache::Key::compiler()?;
     let mut manifest: toml::Table = toml::from_str(&fs::read_to_string(cache::manifest())?)?;
-    for name in ["tarn_path", "tarn_git", "tarn_rev", "theorems"] {
-        manifest.remove(name);
-    }
+    manifest.remove("theorems");
     key.add(toml::to_string(&manifest)?);
     p.add_calldata(&mut key);
     key.add(cache::Key::library(p)?.digest());

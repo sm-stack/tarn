@@ -21,11 +21,11 @@ regen:
 tamper: regen
 	cd src && lake build +Reject
 	cd src && lake env lean ../Dependencies.lean
-	cd src && ! ../$(TARN) audit --tx dispatch 0x00 --raw-entry > ../out/mismatch.log 2>&1
+	cd src && ! ../$(TARN) audit --entry dispatch 0x00 --raw-entry > ../out/mismatch.log 2>&1
 	grep -q 'runtime mismatch at byte 0' out/mismatch.log
-	cd src && ! ../$(TARN) audit --tx dispatch.read Witness.hex --raw-entry > ../out/type.log 2>&1
+	cd src && ! ../$(TARN) audit --entry dispatch.read Witness.hex --raw-entry > ../out/type.log 2>&1
 	grep -q 'expected a single Tx entry' out/type.log
-	cd src && ! ../$(TARN) audit --tx transfer Witness.hex --raw-entry > ../out/entry.log 2>&1
+	cd src && ! ../$(TARN) audit --entry transfer Witness.hex --raw-entry > ../out/entry.log 2>&1
 	grep -q 'wrong kernel type' out/entry.log
 
 audit: regen

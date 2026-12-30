@@ -171,7 +171,7 @@ impl Case {
         format!(
             "@[external \"{name}(address,uint256,uint256[],bytes,(uint256,uint256))(bytes32)\"]\n\
              def {name} (to : Address) (n : U256) (xs : CallArray U256) (data : CallBytes) (p : Pair) : Tx (List Nat) := tarn_do\n  {}\n\
-             tx_dispatch {name}_entry [{name}]\n",
+             contract {name}_entry [{name}]\n",
             indent(&self.body(), 2)
         )
     }
@@ -308,14 +308,14 @@ fn work(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_BIN_EXE_tarn")).parent().unwrap().parent().unwrap().join("smith").join(name);
     let _ = fs::remove_dir_all(&dir);
     for part in ["formal", "out"] { fs::create_dir_all(dir.join(part)).unwrap(); }
-    fs::copy(root().join("formal/lean-toolchain"), dir.join("formal/lean-toolchain")).unwrap();
+    fs::copy(root().join("src/lean-toolchain"), dir.join("src/lean-toolchain")).unwrap();
     dir
 }
 
 /// What Lean says of a file, a message in JSON a line. Exit code 1 is an error
 /// in the source, which can be a refusal. A panic or a signal gives another one.
 fn lean(dir: &Path, file: &str) -> String {
-    let out = Command::new("lean").current_dir(dir).env("LEAN_PATH", root().join("formal/.lake/build/lib/lean"))
+    let out = Command::new("lean").current_dir(dir).env("LEAN_PATH", root().join("src/.lake/build/lib/lean"))
         .env("LEAN_ABORT_ON_PANIC", "1").args(["--json", file]).output().expect("lean of the pinned toolchain");
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(matches!(out.status.code(), Some(0 | 1)), "Lean ended with {} on {file}: {said}{}", out.status, String::from_utf8_lossy(&out.stderr));
@@ -336,9 +336,9 @@ fn attempt_with(cmd: &str, name: &str, cases: &[Case]) -> Vec<Status> {
             // Each has files of its own: none may read those of another.
             write!(text, "{}#eval Smith.lay \"c{at}_{i}\" {cmd:?} c{i}_entry.ap (embedded_image% c{i}_entry).length\n\n", case.source(&format!("c{i}"))).unwrap();
         }
-        fs::write(dir.join(format!("formal/Cases{at}.lean")), text).unwrap();
+        fs::write(dir.join(format!("src/Cases{at}.lean")), text).unwrap();
         let mut found: Vec<Option<Status>> = vec![None; some.len()];
-        for line in lean(&dir.join("formal"), &format!("Cases{at}.lean")).lines() {
+        for line in lean(&dir.join("src"), &format!("Cases{at}.lean")).lines() {
             let Ok(said) = serde_json::from_str::<serde_json::Value>(line) else { panic!("{line}") };
             let text = said["data"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(!text.starts_with("smith broken:"), "no refusal: {text}");
@@ -661,14 +661,14 @@ fn prove(some: &[Case]) -> Result<u64, String> {
     let head = include_str!("../tests/smith/Head.lean").split_once("/-- As TxExport").expect("the part that lays out").0;
     let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
     let names: Vec<_> = (0..some.len()).map(|i| format!("c{i}")).collect();
-    let methods: String = some.iter().zip(&names).map(|(case, name)| case.source(name).split_once("tx_dispatch").unwrap().0.to_string()).collect();
-    write("Tarn.toml", "kind = \"tx\"\nname = \"smith\"\nentry = \"dispatch\"\noptimizer_runs = 200\n");
-    write("formal/Main.lean", &format!("{}{methods}tx_dispatch dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.join(", ")));
-    write("formal/lakefile.toml", &format!(
+    let methods: String = some.iter().zip(&names).map(|(case, name)| case.source(name).split_once("contract").unwrap().0.to_string()).collect();
+    write("Tarn.toml", "name = \"smith\"\nentry = \"dispatch\"\noptimizer_runs = 200\n");
+    write("src/Main.lean", &format!("{}{methods}contract dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.join(", ")));
+    write("src/lakefile.toml", &format!(
         "name = \"smith\"\ndefaultTargets = [\"Statements\"]\n\n[[require]]\nname = \"tarn\"\npath = {:?}\n\n[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\"]\n",
-        root().join("formal")
+        root().join("src")
     ));
-    write("formal/Statements.lean",
+    write("src/Statements.lean",
         "import Main\nimport Witness\nimport Tarn.Tx.Segments\nopen Tarn.Tx\nnamespace Verified\ntx_segments dispatch code witness cuts states\n\
          example : ∀ (cd : TxCall) (pre : Own), Runs cd pre code (dispatch cd pre) := bytecode\n\
          /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in #print axioms Verified.bytecode\nend Verified\n");
@@ -825,14 +825,14 @@ fn slice_tells_a_crash_from_a_refusal() {
         let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("no failure");
         why.downcast_ref::<String>().expect("a message").clone()
     };
-    fs::write(dir.join("formal/Panic.lean"), "#eval (panic! \"a bug\" : Nat)\n").unwrap();
+    fs::write(dir.join("src/Panic.lean"), "#eval (panic! \"a bug\" : Nat)\n").unwrap();
     // Act and assert
     assert_eq!(attempt_with(&fake("none", 1), "crash-1", &case), [Status::Refused(NO_LAYOUT.into())]);
     for (cmd, said) in [(fake("bug", 101), "exited with 101"), ("/no/optimizer".into(), "smith broken:")] {
         let why = ends(&|| drop(attempt_with(&cmd, "crash-2", &case)));
         assert!(why.contains("no refusal") && why.contains(said), "{why}");
     }
-    let why = ends(&|| drop(lean(&dir.join("formal"), "Panic.lean")));
+    let why = ends(&|| drop(lean(&dir.join("src"), "Panic.lean")));
     assert!(why.contains("Lean ended with"), "{why}");
 }
 

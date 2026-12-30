@@ -87,7 +87,7 @@ library Pins {
 pub fn pins(generator: Generator) -> Result {
     generator.emit(
         "adapter/Pins.sol",
-        solidity(&load(".tarn/out/bundle.json")?),
+        solidity(&load("out/bundle.json")?),
     )
 }
 
@@ -202,7 +202,7 @@ pub fn measure(baseline: bool) -> Result {
     if baseline {
         return Ok(());
     }
-    let modules = chain.bundle("airbender", &load(".tarn/out/bundle.json")?)?;
+    let modules = chain.bundle("airbender", &load("out/bundle.json")?)?;
     let mut cost = 0;
     let mut addresses = vec![];
     for (name, receipt, _) in &modules {

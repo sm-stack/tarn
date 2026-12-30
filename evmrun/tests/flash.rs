@@ -38,7 +38,7 @@ fn answering(answer: U256) -> Vec<u8> {
 }
 
 fn lender(answer: U256) -> World {
-    let mut world = World::new(&load_code("../tests/flash/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/flash/src/Witness.hex"));
     world.deploy(TOKEN, &answering(n(1)));
     world.deploy(BORROWER, &answering(answer));
     world

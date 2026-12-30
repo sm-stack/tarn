@@ -161,7 +161,7 @@ fn init_says_which_library_the_project_takes() {
     let temp = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
     let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
-    for (tx, file, path) in [(None, "Tarn.toml", root.clone()), (Some("--tx"), "formal/lakefile.toml", root.join("formal"))] {
+    for (tx, file, path) in [(None, "Tarn.toml", root.clone()), (Some("--tx"), "src/lakefile.toml", root.join("src"))] {
         for (name, flags, kept, said) in [
             ("release", &[][..], format!("rev = \"{tag}\"\n"), format!("Tarn library: {tag} of https://github.com/sm-stack/tarn\n")),
             ("other", &["--rev", "v9.9.9"], "rev = \"v9.9.9\"\n".into(), "Tarn library: v9.9.9 of https://github.com/sm-stack/tarn\n".into()),
@@ -267,7 +267,7 @@ revert = ""
 import Tarn.Surface.Forward
 open Tarn
 @[external "pair(bytes)(uint256)"]
-def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := kernel_do
+def pair (cd : Call) (s : Prelude.CallBytes) : May Nat := kernel_do
 "#;
     let standard = "  Precompiles.slice cd .bn254Pairing s.off s.len\n";
     let raw = r#"  match precompileWord cd .bn254Pairing (dataBytes cd s.off s.len) with
@@ -404,7 +404,7 @@ fn optimizer_jobs_preserve_release_sha256() {
         );
         assert!(log.contains("passing candidates") && !log.contains("cache hit"));
         ["benchmath.hex", "benchmath.creation.hex"].map(|name| {
-            let hex = fs::read_to_string(dir.join(".tarn/out").join(name)).unwrap();
+            let hex = fs::read_to_string(dir.join("out").join(name)).unwrap();
             let bytes = evmrun::from_hex(hex.trim());
             assert!(!bytes.is_empty());
             Sha256::digest(bytes)
@@ -713,7 +713,7 @@ fn forge_router(dir: &Path) {
     let foundry = dir.join("foundry");
     fs::create_dir_all(foundry.join("test")).unwrap();
     fs::copy(
-        dir.join(".tarn/out/router.sol"),
+        dir.join("out/router.sol"),
         foundry.join("test/Router.sol"),
     )
     .unwrap();
@@ -762,11 +762,11 @@ def mix (x n : Word) : May (Word × Word) := kernel_do
 open Tarn.Prelude
 error! BadLength()
 @[external "first(bytes data)(uint256 value)"]
-def first (cd : Call) (s : BytesSlice) : May Word := kernel_do
+def first (cd : Call) (s : CallBytes) : May Word := kernel_do
   requireErr! s.len != 0, BadLength
   return cd.byteAt s.off
 @[external "digest(bytes data)(bytes32 value)"]
-def digest (cd : Call) (s : BytesSlice) : Word := keccakSlice cd s
+def digest (cd : Call) (s : CallBytes) : Word := keccakSlice cd s
 @[external "items(uint256[] data)(uint256 count)"]
 def items (s : ArraySlice) : May Word := kernel_do
   return s.len
@@ -842,25 +842,25 @@ revert = ""
         let run = |args: &[&str]| tarn(&dir, args, true);
         run(&["check"]);
         let log = run(&["test"]);
-        assert!(!dir.join(".tarn/out/bundle.json").exists());
+        assert!(!dir.join("out/bundle.json").exists());
         run(&["build", "--fast"]);
         let profile = run(&["test", "--profile"]);
         let proof = run(&["build", "--proof-only"]);
         assert!(proof.contains("Tarn.Outcome.of (contract.entry cd.toCall)"));
-        let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
+        let statements = fs::read_to_string(dir.join("src/Statements.lean")).unwrap();
         assert!(statements.contains("theorem encodedCall"), "{statements}");
         assert!(
             statements.contains("layoutsOK _root_.contract.entry.methods = true := by decide +kernel"),
             "{statements}"
         );
-        assert!(!dir.join(".tarn/out/bundle.json").exists());
+        assert!(!dir.join("out/bundle.json").exists());
         if name == "routes" {
             assert!(
                 log.lines().any(|line| line.contains("PASS  empty byte") && line.ends_with("→ revert with BadLength()")),
                 "{log}"
             );
             run(&["build", "--proof-only"]);
-            let sol = fs::read_to_string(dir.join(".tarn/out/routes.sol")).unwrap();
+            let sol = fs::read_to_string(dir.join("out/routes.sol")).unwrap();
             for method in [
                 "first(bytes calldata",
                 "digest(bytes calldata",
@@ -955,7 +955,7 @@ def length (len : Word) : May Result := kernel_do
                 r#"import Tarn.Prelude
 open Tarn.Surface
 @[external "verify(bytes pk, bytes msg, bytes sig)(bool ok)"]
-def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := kernel_do
+def verify [CallCtx] (pk msg sig : CallBytes) : May Bool := kernel_do
   if pk.len = 0 then throw []
   if sig.len = 0 then throw []
   return Tarn.wadd (pk.byteAt 0).val msg.len == (sig.byteAt 0).val
@@ -965,7 +965,7 @@ def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := kernel_do
             fs::write(&main, "import Extra\n").unwrap();
             run(&["build", "--fast"]);
             run(&["build", "--proof-only"]);
-            let spans = fs::read_to_string(dir.join(".tarn/Export.source")).unwrap();
+            let spans = fs::read_to_string(dir.join("src/Export.source")).unwrap();
             assert!(spans.contains("abi src/Extra.lean:3"), "{spans}");
             fs::write(
                 &main,
@@ -1073,7 +1073,7 @@ revert = "07"
     )
     .unwrap();
     tarn(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
+    let frames = fs::read_to_string(dir.join("src/Export.frames")).unwrap();
     assert!(
         frames.contains("checkedStep") && frames.contains("checkOnly"),
         "{frames}"
@@ -1241,13 +1241,13 @@ returns = [12,7,5,33,21]
     .unwrap();
     tarn(dir, &["build", "--fast"], true);
     tarn(dir, &["test", "--profile"], true);
-    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
+    let frames = fs::read_to_string(dir.join("src/Export.frames")).unwrap();
     assert_eq!(frames, "sumPair\nlocalWord");
     assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 
     // Relocation can give two reads of the same graph node distinct ROM
     // offsets. Duplicate the image and repoint just the first PUSH2.
-    let path = dir.join(".tarn/out/check.hex");
+    let path = dir.join("out/check.hex");
     let hex = fs::read_to_string(&path).unwrap();
     let table = "050b151b212a587f";
     let code = hex.trim().strip_suffix(table).unwrap();
@@ -1476,7 +1476,7 @@ fn code_over_the_size_limit_is_for_measuring_only() {
     text.truncate(text.find("[[test]]").unwrap());
     text.push_str("[build]\nsplit = \"never\"\n[[test]]\nname = \"bound\"\nselector = \"771602f7\"\nargs = [2, 4096]\nrevert = \"\"\n");
     fs::write(&manifest, text).unwrap();
-    let out = dir.join(".tarn/out");
+    let out = dir.join("out");
     let has = |name: &str| out.join(name).exists();
 
     // Act and assert: a refusal without the flag, and one contract with it.
@@ -1753,9 +1753,9 @@ revert = "42"
         fs::write(dir.join("Tarn.toml"), cases).unwrap();
         tarn(dir, &["build", "--no-verify"], true);
         tarn(dir, &["build", "--proof-only"], true);
-        let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
+        let proof = fs::read_to_string(dir.join("src/Artifact.lean")).unwrap();
         assert!(proof.contains("turnJump_to"));
-        tarn(dir, &["audit", ".tarn/out/scan.hex"], true);
+        tarn(dir, &["audit", "out/scan.hex"], true);
     }
 }
 
@@ -1815,7 +1815,7 @@ mod projects {
         if name == "router" {
             assert_eq!(
                 fs::read_to_string(dir.join("src/Main.lean")).unwrap(),
-                include_str!("Main.lean")
+                include_str!("tx-init/Main.lean")
             );
             run(&["check"]);
         }
@@ -1927,17 +1927,17 @@ revert = ""
         };
         let built = run(&["build", "--no-verify"]);
         assert!(built.contains(expected));
-        let base = dir.join(".tarn/out").join(name);
+        let base = dir.join("out").join(name);
         assert!(base.with_extension(proof).exists());
         if name == "array" {
             // The measured placement prices all calls of a frame together.
             assert_eq!(form(&dir, name)["inline"], "squarePlus");
-            let graph = fs::read_to_string(dir.join(".tarn/Planned.graph")).unwrap();
+            let graph = fs::read_to_string(dir.join("src/Planned.graph")).unwrap();
             assert!(!graph.contains("wcall"));
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
-        assert!(!dir.join(".tarn/out/bundle.json").exists());
+        assert!(!dir.join("out/bundle.json").exists());
         let tests = if name == "dynamic" {
             let log = run(&["test", "--fuzz", "96"]);
             assert!(log.contains("96 passed · Lean vs revm"));
@@ -2050,12 +2050,12 @@ revert = ""
         assert!(certificate.contains("[propext, Quot.sound]"));
         assert!(certificate.contains("2 tamper checks passed"));
         if name == "router" {
-            let parts = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
+            let parts = fs::read_to_string(dir.join("src/Artifact.modules")).unwrap();
             assert!(parts.lines().count() > 1);
         }
         if matches!(name, "router" | "field" | "dynamic") {
             let audit = match name {
-                "router" => run(&["audit", ".tarn/out/router.hex"]),
+                "router" => run(&["audit", "out/router.hex"]),
                 "field" => run(&["audit", &format!("0x{runtime}")]),
                 _ => run(&["audit"]),
             };
@@ -2136,11 +2136,11 @@ returns=[2]
         }
         if name == "array" {
             assert!(certificate.contains("GenArr (modules)"));
-            let parts = fs::read_to_string(dir.join(".tarn/Artifact.modules")).unwrap();
+            let parts = fs::read_to_string(dir.join("src/Artifact.modules")).unwrap();
             assert!(parts.lines().count() > 1);
             for part in parts.lines() {
                 assert!(dir
-                    .join(format!(".tarn/.lake/build/lib/lean/{part}.olean"))
+                    .join(format!("src/.lake/build/lib/lean/{part}.olean"))
                     .exists());
             }
             fs::write(
@@ -2207,7 +2207,7 @@ returns=[5]
                 .starts_with("UNROLL\n"));
             run(&["build", "--proof-only"]);
             assert!(
-                fs::read_to_string(dir.join(".tarn/Artifact.modules"))
+                fs::read_to_string(dir.join("src/Artifact.modules"))
                     .unwrap()
                     .lines()
                     .count()
@@ -2217,7 +2217,7 @@ returns=[5]
         }
         if name == "router" {
             run(&["build", "--proof-only"]);
-            assert!(!dir.join(".tarn/out/bundle.json").exists());
+            assert!(!dir.join("out/bundle.json").exists());
             forge_router(&dir);
             let mut flipped = evmrun::from_hex(&runtime);
             flipped[1] ^= 1;
@@ -2231,7 +2231,7 @@ returns=[5]
                 );
             }
             assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
-            let theorem = dir.join(".tarn/Statements.lean");
+            let theorem = dir.join("src/Statements.lean");
             let original = fs::read_to_string(&theorem).unwrap();
             fs::write(&theorem, original.replace(&runtime, &corrupt)).unwrap();
             assert!(tarn(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
@@ -2384,7 +2384,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
             assert!(build.contains("no applicable library equations"), "{build}");
         }
         if entry == rounds {
-            let graph = fs::read_to_string(dir.join(".tarn/Refined.graph")).unwrap();
+            let graph = fs::read_to_string(dir.join("src/Refined.graph")).unwrap();
             assert_eq!(graph.lines().filter(|s| *s == "B").count(), 1);
             // The Ap turn emits a constant zero stop flag before its single multiply.
             assert!(graph.starts_with("B\nWV 0\nWV 1\nU 0\nwmul 0 1\nN 3 1\n"));
@@ -2404,7 +2404,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         );
         if name == "bits" {
             assert!(tarn(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
-            fs::write(dir.join(format!(".tarn/out/{name}.export.json")), "unexpected").unwrap();
+            fs::write(dir.join(format!("out/{name}.export.json")), "unexpected").unwrap();
             assert!(tarn(dir, &["build", "--proof-only"], false).contains("no record of the export"));
             let fast = tarn(dir, &["build", "--fast"], true);
             assert!(form(dir, name) == "plain" && !fast.contains("Selected library"));
@@ -2435,7 +2435,7 @@ fn frontend_control_cursor() {
         assert!(tarn(dir, &["audit"], true).contains(
             "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
         ));
-        evmrun::from_hex(&fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap())
+        evmrun::from_hex(&fs::read_to_string(dir.join(format!("out/{name}.hex"))).unwrap())
     };
     build(
         "turns",
@@ -2711,7 +2711,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
     tarn(dir, &["build", "--no-verify"], true);
     // `test` fuzzes the fast layout. Exercise the optimized bytes we
     // actually audit on both sides, including the short out-of-bounds read.
-    let runtime = fs::read_to_string(dir.join(".tarn/out/join.hex")).unwrap();
+    let runtime = fs::read_to_string(dir.join("out/join.hex")).unwrap();
     let code = evmrun::from_hex(&runtime);
     let world = evmrun::World::new(&code);
     for (flag, len, first, last, gas) in [(0, 2, 33, 0, 518), (1, 3, 0, 44, 527)] {
@@ -2725,7 +2725,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
     let log = tarn(dir, &["test", "--fuzz", "64"], true);
     assert!(log.contains("64 passed · Lean vs revm"));
     assert!(tarn(dir, &["build", "--proof-only"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
-    let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
+    let proof = fs::read_to_string(dir.join("src/Artifact.lean")).unwrap();
     for rule in [
         "ArrayJoin.count_to",
         "WordCopy.open_checked",
@@ -2762,7 +2762,7 @@ fn direct_branches_dispatch_and_skip_fallible_calls() {
     let name = fixture(dir, "tests/fixtures/direct-branches", |_| {});
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
-    let plan = fs::read_to_string(dir.join(format!(".tarn/out/{name}.plan"))).unwrap();
+    let plan = fs::read_to_string(dir.join(format!("out/{name}.plan"))).unwrap();
     // Three selectors need two forks. Both the single call and the
     // two calls sharing a computed argument need one fork each.
     for (op, count) in [("FORK", 4), ("ONCE", 7), ("SKIP", 7), ("LOOP", 0), ("HEAD", 0)] {
@@ -2779,7 +2779,7 @@ fn checked_square_preserves_panic_order() {
     let name = fixture(dir, "tests/fixtures/checked-square", |_| {});
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
-    let witness = fs::read_to_string(dir.join(format!(".tarn/out/{name}.rewrite"))).unwrap();
+    let witness = fs::read_to_string(dir.join(format!("out/{name}.rewrite"))).unwrap();
     for op in ["shrby ", "JOIN "] {
         assert!(witness.lines().any(|line| line.starts_with(op)), "{witness}");
     }
@@ -2800,7 +2800,7 @@ fn fast_build_streams_all_36_sphincs_endpoints() {
     }
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--fast"], true);
-    let base = dir.join(".tarn/out").join(name);
+    let base = dir.join("out").join(name);
     let model = fs::read_to_string(base.with_extension("gas")).unwrap();
     let ways: Vec<_> = model.lines().filter(|s| s.starts_with("ways ")).collect();
     assert_eq!(ways.len(), 36);
@@ -2824,8 +2824,8 @@ fn osaka_build(dir: &Path, example: &str, configure: impl FnOnce(&mut toml::Tabl
     let name = fixture(dir, &format!("examples/{example}"), configure);
     tarn(dir, &["build", "--no-verify"], true);
     tarn(dir, &["build", "--proof-only"], true);
-    let main = format!(".tarn/out/{name}.hex");
-    let rom = format!(".tarn/out/{name}.rom.hex");
+    let main = format!("out/{name}.hex");
+    let rom = format!("out/{name}.rom.hex");
     let mut args = vec!["audit", main.as_str()];
     if dir.join(&rom).exists() {
         args.push(&rom);
@@ -2902,7 +2902,7 @@ fn osaka_features() {
         let dir = temp.path();
         let name = fixture(dir, &format!("examples/{example}"), |_| {});
         tarn(dir, &["build", "--fast"], true);
-        let out = dir.join(".tarn/out");
+        let out = dir.join("out");
         let hex = out.join(format!("{name}.hex"));
         let code = evmrun::from_hex(&fs::read_to_string(&hex).unwrap());
         let mut world = evmrun::World::new(&code);
@@ -2935,7 +2935,7 @@ fn osaka_rom() {
     tarn(dir, &["test", "--profile"], true);
     let read = |ext: &str| {
         evmrun::from_hex(
-            &fs::read_to_string(dir.join(format!(".tarn/out/twiddle.{ext}"))).unwrap(),
+            &fs::read_to_string(dir.join(format!("out/twiddle.{ext}"))).unwrap(),
         )
     };
     let mut rom = read("rom.hex");
@@ -2945,7 +2945,7 @@ fn osaka_rom() {
     assert_eq!(deployed.code, rom);
     assert_eq!(rom.len(), 513);
     assert_eq!(rom[0], 0);
-    let statement = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
+    let statement = fs::read_to_string(dir.join("src/Statements.lean")).unwrap();
     assert!(statement.contains(&format!(
         "cd.chain.codeAt 0x{} = _root_.Tarn.bytesOf 513 0x{}",
         evmrun::to_hex(deployed.at.as_slice()),
@@ -2960,9 +2960,9 @@ fn osaka_rom() {
     assert_ne!(tampered.call(&first).output, world.call(&first).output);
     let bad = evmrun::to_hex(&rom);
     fs::write(dir.join("bad.hex"), &bad).unwrap();
-    let msg = tarn(dir, &["audit", ".tarn/out/twiddle.hex", "bad.hex"], false);
+    let msg = tarn(dir, &["audit", "out/twiddle.hex", "bad.hex"], false);
     assert!(msg.contains("ROM mismatch"), "{msg}");
-    fs::write(dir.join(".tarn/out/twiddle.rom.hex"), bad).unwrap();
+    fs::write(dir.join("out/twiddle.rom.hex"), bad).unwrap();
     let msg = tarn(dir, &["build", "--proof-only"], false);
     assert!(msg.contains("proof generation failed"), "{msg}");
 
@@ -2973,12 +2973,12 @@ fn osaka_rom() {
         &evmrun::to_hex(deployed.at.as_slice()),
         &evmrun::to_hex(addr.as_slice()),
     );
-    fs::write(dir.join(".tarn/out/twiddle.hex"), relinked).unwrap();
+    fs::write(dir.join("out/twiddle.hex"), relinked).unwrap();
     let msg = tarn(dir, &["build", "--proof-only"], false);
     assert!(msg.contains("bad packed table"), "{msg}");
 
     let inline = osaka_build(dir, "rom", |c| c["build"]["external_rom"] = false.into());
-    assert!(!dir.join(".tarn/out/twiddle.rom.creation.hex").exists());
+    assert!(!dir.join("out/twiddle.rom.creation.hex").exists());
     assert!(external.len() < inline.len());
     let local = evmrun::World::new(&inline);
     println!(
@@ -3273,8 +3273,8 @@ returns = ["{answer}"]
             format!(
                 r#"// SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.20;
-import {{INested}} from "../.tarn/out/INested.sol";
-import {{NestedDeploy}} from "../.tarn/out/NestedDeploy.sol";
+import {{INested}} from "../out/INested.sol";
+import {{NestedDeploy}} from "../out/NestedDeploy.sol";
 
 contract NestedTest {{
     function testBundle() public {{
@@ -3293,7 +3293,7 @@ contract NestedTest {{
 
 fn check_nested(dir: &Path, shared: bool, forge: bool) {
     tarn(dir, &["build", "--no-verify"], true);
-    let out = dir.join(".tarn/out");
+    let out = dir.join("out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
     let sats = bundle["satellites"].as_array().unwrap();
@@ -3721,7 +3721,7 @@ fn a_proof_takes_the_frames_of_the_bytes() {
     let ask = |frames: &str| fs::write(dir.join("Tarn.toml"), format!(
         "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[build]\n{frames}\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
         env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let graph = || fs::read(dir.join(".tarn/Export.graph")).unwrap();
+    let graph = || fs::read(dir.join("src/Export.graph")).unwrap();
     // A fast build does not expand the frame.
     ask("frames = [\"squarePlus\"]");
     tarn(dir, &["build", "--fast", "-j", "1"], true);
@@ -3749,13 +3749,13 @@ fn a_proof_takes_the_frames_of_the_bytes() {
 
 /// How the export was made that the bytes of `name` are of.
 fn form(dir: &Path, name: &str) -> serde_json::Value {
-    let record = fs::read(dir.join(format!(".tarn/out/{name}.export.json"))).unwrap();
+    let record = fs::read(dir.join(format!("out/{name}.export.json"))).unwrap();
     serde_json::from_slice::<serde_json::Value>(&record).unwrap()["plan"]["form"].take()
 }
 
 /// The files of a project's out/ by name.
 fn products(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-    fs::read_dir(dir.join(".tarn/out"))
+    fs::read_dir(dir.join("out"))
         .unwrap()
         .map(|file| file.unwrap())
         .map(|file| (file.file_name().into_string().unwrap(), fs::read(file.path()).unwrap()))
@@ -3840,7 +3840,7 @@ fn a_search_that_was_stopped_goes_on_in_the_next_build() {
         (out.status.success(), log)
     };
     let kept = |dir: &Path, cache: &str| -> std::collections::BTreeMap<String, std::time::SystemTime> {
-        fs::read_dir(dir.join(".tarn/cache").join(cache)).map_or_else(|_| Default::default(), |found| found
+        fs::read_dir(dir.join("src/cache").join(cache)).map_or_else(|_| Default::default(), |found| found
             .map(|e| e.unwrap().path().join("digest")).filter(|stamp| stamp.is_file())
             .map(|stamp| (stamp.display().to_string(), stamp.metadata().unwrap().modified().unwrap())).collect())
     };
@@ -3856,7 +3856,7 @@ fn a_search_that_was_stopped_goes_on_in_the_next_build() {
         // Act
         let (built, first) = build(dir, &[vars]);
         let before = kept(dir, stopped);
-        let stamps = ["build", "search"].map(|cache| fs::read_dir(dir.join(".tarn/cache").join(cache)).map_or(0, Iterator::count));
+        let stamps = ["build", "search"].map(|cache| fs::read_dir(dir.join("src/cache").join(cache)).map_or(0, Iterator::count));
         let strict = build(dir, &[vars, ("TARN_STRICT_TRIALS", "1")]);
         let (again, second) = build(dir, &[]);
         let after = kept(dir, stopped);
@@ -3917,16 +3917,16 @@ fn a_comment_edit_reuses_the_search() {
     // An edit of the code is searched again, and so is a damaged entry.
     let other = ARRAY.replace("x * x + x + y", "x * x * x + x + y");
     assert!(!build(&other, &[]));
-    for entry in fs::read_dir(dir.join(".tarn/cache/search")).unwrap() {
+    for entry in fs::read_dir(dir.join("src/cache/search")).unwrap() {
         fs::write(entry.unwrap().path().join("data/array.hex"), "00").unwrap();
     }
     assert!(!build(&format!("-- damaged\n{ARRAY}"), &[]));
     // The proof text is that of the first build. Lake checks it again.
     tarn(dir, &["build", "--proof-only", "-j", "1"], true);
-    let artifact = fs::read(dir.join(".tarn/Artifact.lean")).unwrap();
+    let artifact = fs::read(dir.join("src/Artifact.lean")).unwrap();
     assert!(build(&edited, &[]));
     assert!(tarn(dir, &["build", "--proof-only", "-j", "1"], true).contains("Proof generation cache hit"));
-    assert_eq!(fs::read(dir.join(".tarn/Artifact.lean")).unwrap(), artifact);
+    assert_eq!(fs::read(dir.join("src/Artifact.lean")).unwrap(), artifact);
 }
 
 #[test]
@@ -4145,7 +4145,7 @@ fn highlevel_returns() {
     assert!(audit
         .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
     run(&["build", "--proof-only"]);
-    let base = dir.join(".tarn/out/mixed");
+    let base = dir.join("out/mixed");
     let abi: serde_json::Value =
         serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap()).unwrap();
     let routes = abi.as_array().unwrap();
@@ -4232,10 +4232,10 @@ revert = ""
         dir.join("src/Main.lean"),
         r#"import Tarn.Prelude
 open Tarn
-open Tarn.Prelude (BytesSlice)
+open Tarn.Prelude (CallBytes)
 
 @[external "trim(bytes)(bytes)"]
-def trim (bs : BytesSlice) : May BytesSlice := kernel_do
+def trim (bs : CallBytes) : May CallBytes := kernel_do
   if bs.len = 0 then throw []
   let mut sizes := Array.replicate 8 0
   sizes := sizes.set! 1 (wsub bs.len 1)
@@ -4249,7 +4249,7 @@ def trim (bs : BytesSlice) : May BytesSlice := kernel_do
     assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 
     // Force proof generation to check each damaged exit against the same kernel.
-    let path = dir.join(".tarn/out/slice.hex");
+    let path = dir.join("out/slice.hex");
     let code = evmrun::from_hex(&fs::read_to_string(&path).unwrap());
     for (_, altered) in damaged_exits(&code) {
         fs::write(&path, altered).unwrap();
@@ -4320,7 +4320,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
     fs::write(&path, &manifest).unwrap();
     let pass = tarn(dir, &["test"], true);
     let traced = tarn(dir, &["test", "--trace"], true);
-    let runtime = dir.join(".tarn/test/proof.hex");
+    let runtime = dir.join("src/test/proof.hex");
     let before = fs::read(&runtime).unwrap();
     let changed = manifest
         .lines()
@@ -4574,7 +4574,7 @@ def contract : Pure (List Nat) := tarn_do
     assert!(check("Example.unknown", false).contains("unknown definition"));
     check("Example.read", true);
     tarn(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
+    let frames = fs::read_to_string(dir.join("src/Export.frames")).unwrap();
     for name in ["Example.read", "Example.legacy", "Example.twice"] {
         assert!(frames.contains(name), "{frames}");
     }
@@ -4585,7 +4585,7 @@ def contract : Pure (List Nat) := tarn_do
         env!("CARGO_MANIFEST_DIR")
     )).unwrap();
     tarn(dir, &["build", "--fast"], true);
-    let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
+    let frames = fs::read_to_string(dir.join("src/Export.frames")).unwrap();
     assert!(frames.contains("Example.read"), "{frames}");
     assert!(frames.contains("Example.legacy"), "{frames}");
     assert!(!frames.contains("Example.twice"), "{frames}");
@@ -4613,7 +4613,7 @@ fn split_pgo_replays_and_pins_each_winner() {
             .unwrap();
         project["tarn_path"] = root.to_str().unwrap().into();
         fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
-        let out = dir.join(".tarn/out");
+        let out = dir.join("out");
         let build = |jobs: &str| {
             let log = tarn(dir, &["build", "--no-verify", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
             assert!(
@@ -4628,7 +4628,7 @@ fn split_pgo_replays_and_pins_each_winner() {
         };
         let manifest = build("1");
         if name == "inlining" {
-            let names = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
+            let names = fs::read_to_string(dir.join("src/Export.frames")).unwrap();
             assert_eq!(names.lines().collect::<Vec<_>>(), ["squareAt", "cubeAt"]);
             project["build"]
                 .as_table_mut()
@@ -4721,11 +4721,11 @@ fn a_profile_adds_up_over_every_contract() {
         assert!(missing.contains("no frame `absent`"), "{missing}");
 
         // The check of the codes is there for a bundle and goes with it.
-        let checked = dir.join(format!(".tarn/out/{codes}Codes.sol"));
+        let checked = dir.join(format!("out/{codes}Codes.sol"));
         assert_eq!(checked.exists(), satellite.is_some(), "{path}");
         if let Some(text) = satellite.map(|_| fs::read_to_string(&checked).unwrap()) {
             for file in [format!("{name}.hex"), "sat_0.hex".into()] {
-                let code = evmrun::from_hex(fs::read_to_string(dir.join(".tarn/out").join(&file)).unwrap().trim());
+                let code = evmrun::from_hex(fs::read_to_string(dir.join("out").join(&file)).unwrap().trim());
                 assert!(text.contains(&evmrun::to_hex(&evmrun::keccak(&code))), "{file}: {text}");
             }
         }
@@ -4748,7 +4748,7 @@ fn a_refused_witness_names_its_frame_and_line() {
         ("sat_0", "BODY 2 : 9", "BODY 1 : 9", "src/Main.lean:26:2 in cubeSum (loop in `for i in [0:4] do`): a turn of the loop"),
         ("tableSums", "RET 26 : 4 5", "RET 26 : 5 5", "src/Main.lean:10:16 in squareAt: the checker refuses the instruction AND"),
     ] {
-        let plan = dir.join(format!(".tarn/out/{file}.plan"));
+        let plan = dir.join(format!("out/{file}.plan"));
         let honest = fs::read_to_string(&plan).unwrap();
         assert_eq!(honest.matches(row).count(), 1, "{honest}");
         fs::write(&plan, honest.replace(row, changed)).unwrap();
@@ -4788,7 +4788,7 @@ fn satellite_loop_passes_scratch_to_a_word_leaf() {
     // Assert
     assert!(build.contains("Main + 1 satellites"), "{build}");
     assert!(verify.contains("Axioms [propext, Quot.sound]"), "{verify}");
-    let out = dir.join(".tarn/out");
+    let out = dir.join("out");
     let plan = fs::read_to_string(out.join("sat_0.plan")).unwrap();
     // Three words of the turn and the cursor; one word of the leaf and it.
     let line = |start: &str| plan.lines().find(|l| l.starts_with(start)).unwrap();
@@ -4860,7 +4860,7 @@ returns = [42]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
     tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
     tarn(dir, &["build", "--proof-only"], true);
-    let hex = fs::read_to_string(dir.join(".tarn/out/guards.hex")).unwrap();
+    let hex = fs::read_to_string(dir.join("out/guards.hex")).unwrap();
     let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
     let mut data = evmrun::from_hex("95270080");
     data.extend(U256::from(41).to_be_bytes::<32>());
@@ -4966,7 +4966,7 @@ def check (cd : Call) : May (List Word) := kernel_do
     let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], false);
     assert!(log.contains("tarn: workload error · ") && log.contains("test 'declared' failed in revm")
         && log.contains("so returns in Tarn.toml is wrong"), "{log}");
-    assert!(!log.contains("Skipping trial") && !dir.join(".tarn/out/wrong.hex").exists(), "{log}");
+    assert!(!log.contains("Skipping trial") && !dir.join("out/wrong.hex").exists(), "{log}");
     assert!(kept().is_empty());
 
     // The flag keeps what is not a bug of the compiler.
@@ -5112,10 +5112,10 @@ returns = [46]
     )
     .unwrap();
     tarn(dir, &["build", "--no-verify", "--verify-ir"], true);
-    let path = dir.join(".tarn/out/demo.rewrite");
+    let path = dir.join("out/demo.rewrite");
     let witness = fs::read_to_string(&path).unwrap();
     assert_eq!(witness.matches("STATE ").count(), 2, "{witness}");
-    assert!(!dir.join(".tarn/Planned.lean").exists());
+    assert!(!dir.join("src/Planned.lean").exists());
     assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
     let bad = witness.replacen("STATE 0 1", "STATE 1 1", 1);
     assert_ne!(witness, bad);
@@ -5163,7 +5163,7 @@ optimizer_runs = 10000
     )
     .unwrap();
     tarn(root, &["build", "--no-verify", "--verify-ir"], true);
-    let witness = fs::read_to_string(root.join(".tarn/out/demo.rewrite")).unwrap();
+    let witness = fs::read_to_string(root.join("out/demo.rewrite")).unwrap();
     assert_eq!(
         witness
             .lines()
@@ -5277,7 +5277,7 @@ fn a_build_says_what_ranks_its_layouts() {
     let build = |cases: &str, flags: &[&str], success| {
         fs::write(&path, format!("{head}{cases}")).unwrap();
         let log = tarn(&dir, &[&["build", "--no-verify", "--opt-jobs", "1"], flags].concat(), success);
-        (fs::read(dir.join(".tarn/out/starter.hex")).unwrap_or_default(), log)
+        (fs::read(dir.join("out/starter.hex")).unwrap_or_default(), log)
     };
     let gas = |log: &str| log.lines().find(|l| l.contains("Measured revm gas")).unwrap().to_owned();
     let [notice, warning, tests] = ["note: [[bench]] in Tarn.toml is deprecated", "warning: Tarn.toml has no [[profile]]", "Ranking layouts by the [[test]] cases"];
@@ -5388,7 +5388,7 @@ fn a_new_project_passes_every_command_as_it_is() {
     let config = dir.join("Tarn.toml");
     let manifest = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("theorems = [\"Proof.identity\"]\n{manifest}")).unwrap();
-    let export = dir.join(".tarn/out/starter.sol");
+    let export = dir.join("out/starter.sol");
 
     let check = tarn(&dir, &["check"], true);
     let test = tarn(&dir, &["test"], true);
@@ -5528,7 +5528,7 @@ fn init_bootstraps_missing_library_build_once() {
     // removing (or rebuilding) the workspace's real library.
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let formal = dir.join("formal");
+    let formal = dir.join("src");
     fs::create_dir_all(formal.join("Tarn/Surface")).unwrap();
     fs::write(
         formal.join("lean-toolchain"),
@@ -5582,7 +5582,7 @@ fn surface_project(dir: &Path, source: &str, config: &str) -> Vec<u8> {
     )
     .unwrap();
     tarn(dir, &["build", "--fast"], true);
-    evmrun::from_hex(fs::read_to_string(dir.join(".tarn/out/surface.hex")).unwrap().trim())
+    evmrun::from_hex(fs::read_to_string(dir.join("out/surface.hex")).unwrap().trim())
 }
 
 #[test]
@@ -5752,7 +5752,7 @@ open Tarn.Surface
     let raw = source.replace("in [0:xs.size] do", "in [0:xs.size] do unchecked do")
         .replace("let x ← xs[i]", "let x := xs[i]");
     assert_eq!(code, surface_project(&dir.join("raw"), &raw, ""));
-    let graph = fs::read_to_string(dir.join(".tarn/Export.graph")).unwrap();
+    let graph = fs::read_to_string(dir.join("src/Export.graph")).unwrap();
     assert!(!graph.contains("4e487b71"), "{graph}");
     let world = evmrun::World::new(&code);
     for (sig, args, expected) in [

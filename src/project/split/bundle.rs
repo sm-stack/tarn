@@ -379,7 +379,7 @@ fn script<'a>(modules: impl IntoIterator<Item = (String, &'a [u8])>) -> Result<(
         let init = deploy::creation(code, if modules.peek().is_none() { &pins } else { &[] })?;
         pins.push(code);
         body += &format!(
-            "        deployed = install(\"out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
+            "        deployed = install(\"../out/{file}.creation.hex\", hex\"{}\", hex\"{}\");\n",
             to_hex(&keccak(&init)),
             to_hex(&keccak(code))
         );
@@ -415,13 +415,13 @@ contract Deploy {{
 "#,
         evmrun::PROXY_CODE
     );
-    write_changed("out/Deploy.s.sol", &source)?;
+    write_changed("../out/Deploy.s.sol", &source)?;
     write_changed(
         "foundry.toml",
         r#"[profile.default]
-src = "out"
+src = "../out"
 out = "forge-out"
-fs_permissions = [{ access = "read", path = "./out" }]
+fs_permissions = [{ access = "read", path = "../out" }]
 "#,
     )?;
     Ok(())
@@ -438,13 +438,13 @@ impl Project {
 
     pub(in crate::project) fn deploy(&self, runs: u64, rpc: Option<&str>) -> Result<()> {
         let code = self.verify(runs)?;
-        if let Some(b) = Bundle::load("out", &code)? {
+        if let Some(b) = Bundle::load("../out", &code)? {
             b.script(&self.name)?;
         } else {
-            self.main_script(&code, self.rom("out")?.as_ref())?;
+            self.main_script(&code, self.rom("../out")?.as_ref())?;
         }
         let mut cmd = Command::new("forge");
-        cmd.args(["script", "out/Deploy.s.sol:Deploy", "--root", "."]);
+        cmd.args(["script", "../out/Deploy.s.sol:Deploy", "--root", "."]);
         if let Some(url) = rpc {
             cmd.args(["--rpc-url", url, "--broadcast"]);
         }

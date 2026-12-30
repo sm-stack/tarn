@@ -5,7 +5,7 @@ import Lean
 import Std
 import Tarn.Tx.Dispatch
 import Tarn.Tx.Timer
-import Tarn.Spec
+import Tarn.Tx.Spec.Pure
 open Lean
 
 run_cmd Elab.Command.liftCoreM do

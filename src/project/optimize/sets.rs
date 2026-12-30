@@ -125,7 +125,7 @@ impl Project {
                 costs.discarded.push(Discarded { plan: serde_json::to_value(&rival.plan)?, why });
                 if rival.proving {
                     self.export(&self.plan(Form::Plain))?;
-                    self.check_proof(false, Path::new("out"))?;
+                    self.check_proof(false, Path::new("../out"))?;
                 }
                 None
             }
@@ -145,7 +145,7 @@ impl Project {
                 files_to(held.dir.path(), stage.path())?;
                 self.promote(stage.path(), code, true)?;
             }
-            None => write_new(file(Path::new("out")), &text)?,
+            None => write_new(file(Path::new("../out")), &text)?,
         }
         let mut plans = std::mem::take(&mut *self.plans.lock().unwrap());
         let whole = stats.unanswered() == 0 && plans.values().all(Option::is_some);
@@ -255,7 +255,7 @@ impl Project {
             };
             match capacity::within(self.trial_memory, &mut proof) {
                 Ok(Some(code)) => {
-                    self.announce(layout, &report, "out");
+                    self.announce(layout, &report, "../out");
                     return Ok(Raced::Won(stage, code));
                 }
                 Ok(None) => drop(rival.costs.pop()),

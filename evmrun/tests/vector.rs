@@ -49,7 +49,7 @@ fn returned(words: &[U256]) -> Did {
 }
 
 fn ours() -> Vec<u8> {
-    load_code("../tests/vector/formal/Witness.hex")
+    load_code("../tests/vector/src/Witness.hex")
 }
 
 fn solc(runs: &str) -> String {

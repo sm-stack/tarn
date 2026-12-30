@@ -302,13 +302,13 @@ impl Project {
 
     /// `disasm` asks for the instructions too: of one frame or of each that ran.
     pub(super) fn profile(&self, runs: u64, disasm: Option<Option<&str>>) -> Result<()> {
-        if self.test.is_empty() && self.profiled.is_empty() && !Path::new("out/bundle.json").exists() {
+        if self.test.is_empty() && self.profiled.is_empty() && !Path::new("../out/bundle.json").exists() {
             return Err("add a [[test]] case to Tarn.toml".into());
         }
-        let base = Path::new("out").join(&self.name);
+        let base = Path::new("../out").join(&self.name);
         let hex = base.with_extension("hex");
         if !hex.exists() {
-            self.build(false, runs, "out")?;
+            self.build(false, runs, "../out")?;
         }
         let code = bytes(fs::read_to_string(hex)?.trim())?;
         if code.is_empty() {
@@ -323,13 +323,13 @@ impl Project {
                 return Err("source or runtime changed. Run tarn build before tarn test --profile".into());
             }
         }
-        println!("Profile {} · .tarn/out/{}.hex", self.name, self.name);
+        println!("Profile {} · out/{}.hex", self.name, self.name);
         println!(
             "  Runtime {}",
             headroom(code.len())
         );
-        let bundle = split::Bundle::load("out", &code)?;
-        let rom = self.rom("out")?;
+        let bundle = split::Bundle::load("../out", &code)?;
+        let rom = self.rom("../out")?;
         if let Some(r) = &rom {
             println!("  ROM {} B at 0x{}", r.code.len(), r.address());
         }

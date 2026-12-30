@@ -41,7 +41,7 @@ pub fn sphincs(up: &Path, generator: Generator) -> Result {
 }
 
 pub fn roundtrip() -> Result {
-    let world = World::new(&hex(&read("mixed-returns/.tarn/out/mixed.hex")?));
+    let world = World::new(&hex(&read("mixed-returns/out/mixed.hex")?));
     let call = |sig: &str, args: &[&str], expected: &str| -> Result {
         let data = output(Command::new("cast").args(["calldata", sig]).args(args))?;
         let result = world.call(&hex(&data));
@@ -184,13 +184,13 @@ pub fn compare() -> Result {
     }
     compare_calls(
         &runtime("sum-checked"),
-        &showcase.join(".tarn/out/sum.hex"),
+        &showcase.join("out/sum.hex"),
         &sums,
         |_| 62,
     )?;
     compare_calls(
         &runtime("verify-checked"),
-        &showcase.join("merklePath/.tarn/out/verify.hex"),
+        &showcase.join("merklePath/out/verify.hex"),
         &paths,
         // The project decoder costs 91 extra gas. Each four-sibling group
         // saves a swap, while each remaining sibling needs one extra swap.
@@ -243,10 +243,10 @@ pub fn compare() -> Result {
         fs::copy(source, project.join("src/Main.lean"))?;
         output(Command::new(&tarn).current_dir(&project).arg("build"))?;
         identical(
-            &project.join(".tarn/Export.graph"),
+            &project.join("src/Export.graph"),
             &out.join(format!("{baseline}.graph")),
         )?;
-        let file = format!(".tarn/out/{name}.hex");
+        let file = format!("out/{name}.hex");
         let a = project.join(&file);
         let b = showcase.join(sub).join(file);
         identical(&a, &b)?;

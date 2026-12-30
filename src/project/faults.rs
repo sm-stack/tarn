@@ -63,11 +63,10 @@ def total : Tx U256 := tarn_do
   let all ← Book.total.get
   return all
 
-tx_dispatch dispatch [sync, save, take, total]
+contract dispatch [sync, save, take, total]
 "#;
 
 const MANIFEST: &str = r#"
-kind = "tx"
 name = "small"
 entry = "dispatch"
 opt = "size"
@@ -81,10 +80,10 @@ const WEIGHT: &str = "0x2ddbd13a=20";
 
 /// The project, built once so that the script and the objects are there.
 fn built(tmp: &Path) -> std::path::PathBuf {
-    tarn(tmp, &["init", "--tx", "small", "--local"], true);
+    tarn(tmp, &["init", "small", "--local"], true);
     let project = tmp.join("small");
-    fs::write(project.join("formal/Main.lean"), MAIN).unwrap();
-    fs::remove_file(project.join("formal/Statements.lean")).unwrap();
+    fs::write(project.join("src/Main.lean"), MAIN).unwrap();
+    fs::remove_file(project.join("src/Statements.lean")).unwrap();
     fs::write(project.join("Tarn.toml"), MANIFEST).unwrap();
     let log = tarn(&project, &["build", "--no-verify", "--strict-trials"], true);
     assert!(log.contains("[dispatch] 4 methods by weight") && log.contains("[region] kept"), "{log}");
@@ -99,7 +98,7 @@ fn built(tmp: &Path) -> std::path::PathBuf {
 fn export(project: &Path, goal: &[&str], vars: &[(&str, &str)]) -> (bool, String) {
     let calls = project.join("calls");
     fs::write(&calls, "").unwrap();
-    let out = lake(&project.join("formal"))
+    let out = lake(&project.join("src"))
         .args(["env", "lean", "--run", ".lake/TxExport.lean"])
         .arg(project.join("optimizer"))
         .args(["lean", "../out/Witness.graph", "../out", "Witness", "--runs", "200", "--byte-gas", "1530"])
@@ -185,7 +184,7 @@ fn a_region_that_was_not_looked_for_to_the_end_leaves_the_code_to_the_full_searc
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let project = built(tmp.path());
-    let script = project.join("formal/.lake/TxExport.lean");
+    let script = project.join("src/.lake/TxExport.lean");
     let found = fs::read_to_string(&script).unwrap();
     let find = "pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)";
     assert_eq!(found.matches(find).count(), 1);

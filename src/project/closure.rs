@@ -326,7 +326,7 @@ fn place(c: &Constant, s: &Source, main: Option<&Embedded>) -> String {
         if a > e.offset && b <= e.offset + e.lines {
             (a, b) = (a - e.offset, b - e.offset);
         } else {
-            generated = format!(".tarn/{}.lean", e.module);
+            generated = format!("src/{}.lean", e.module);
             shown = &generated;
         }
     }
@@ -535,8 +535,20 @@ fn imported(report: &Report, sources: &[Option<Source>]) -> (String, Option<Stri
         .filter(|(_, s)| s.as_ref().is_some_and(|s| s.owner == owner))
         .map(|(m, _)| m.name.as_str())
         .collect::<Vec<_>>();
-    let (same, edited) = (named(Owner::Pinned), named(Owner::Edited));
+    // Check the bytes of every imported elaborator. Only add ordered modules
+    // to the reading list when a definition in the statement reaches them.
+    let ordered = report.closure.iter().any(|c| {
+        let module = &report.modules[c.module].name;
+        module.starts_with("Tarn.Tx.") && module != "Tarn.Tx.Tree"
+    });
+    let (mut same, edited) = (named(Owner::Pinned), named(Owner::Edited));
+    if !ordered {
+        let base: BTreeSet<_> = pins::all().map(|(name, ..)| format!("Tarn.{}", name.replace('/', "."))).collect();
+        same.retain(|module| base.contains(*module));
+    }
+
     let mut out = format!("imports (macros and elaborators act without a constant above)\n  {} pinned modules have the pinned bytes\n", same.len());
+    wrapped(&mut out, "    ", same.iter().map(|name| (*name).to_string()));
     for name in &edited {
         writeln!(out, "  {name}  DIFFERS FROM ITS PIN").unwrap();
     }
@@ -658,45 +670,31 @@ impl Request {
 
     /// In the directory of a manifest, or in a Lake package without one.
     pub(super) fn execute(&self) -> Result<()> {
-        if let Some(project) = tx::manifest()? {
-            env::set_current_dir("formal")?;
-            lakefile::check(Path::new("."))?;
-            // Those that `run` builds.
-            let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
-            let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs, None)).map(|(m, _)| m).collect();
-            let modules: Vec<_> = modules.iter().map(String::as_str).collect();
-            // A claim may lead to a module that an audit refuses. What that one
-            // imports is not known, so then no object is kept.
-            if audit::look_imports(&modules).is_ok() {
-                project.clear(&modules)?;
-            } else {
-                objects::clear(Path::new("."), &[])?;
-            }
-            project.renew()?;
-            return self.run(Path::new(".."), &|_| Ok(None), &project.price(), true);
-        }
-        if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
+        let Some(project) = tx::manifest()? else {
             return self.run(Path::new("."), &|_| Ok(None), "none: there is no Tarn.toml here", false);
-        }
-        let p = Project::open()?;
-        p.ensure_formal()?;
-        // Main is no module of its own. A verified project has it in the
-        // export that Statements imports.
-        let of_main = |name: &str| name.starts_with("Main.");
-        if self.0.iter().any(|asked| asked.name.starts_with("Statements.")) && !Path::new("Statements.lean").is_file() {
-            return Err("there is no compiler claim yet. Run tarn build first".into());
-        }
-        if self.0.iter().any(|asked| of_main(&asked.name)) {
-            p.export(&p.plan(Form::Plain))?;
-        }
-        // The claim is of the export that the bytes are of.
-        let base = Path::new("out").join(&p.name);
-        let main = |name: &str| {
-            let module = ExportPlan::load(&base).ok().filter(|_| !of_main(name)).map_or("Export", |plan| plan.module());
-            Ok(Some(Embedded { module, offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? }))
         };
-        let price = price("Osaka", tarn::codegen::OSAKA_BYTE, "of every stateless project");
-        self.run(Path::new(".."), &main, &price, false)
+        env::set_current_dir("src")?;
+        lakefile::check(Path::new("."))?;
+        let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
+        let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs, None)).map(|(m, _)| m).collect();
+        let modules: Vec<_> = modules.iter().map(String::as_str).collect();
+        if audit::look_imports(&modules).is_ok() {
+            project.clear(&modules)?;
+        } else {
+            objects::clear(Path::new("."), &[])?;
+        }
+        project.renew()?;
+        // Generated kernel proofs import an export embedding Main. Use that
+        // only for source locations. Direct Main claims always read Main.
+        let base = Path::new("../out").join(&project.name);
+        let generated = fs::read_to_string("Statements.lean").is_ok_and(|s| s.starts_with("import Artifact\n"));
+        let main = |name: &str| {
+            if !generated || !name.starts_with("Statements.") { return Ok(None); }
+            let module = ExportPlan::load(&base).map(|plan| plan.module()).unwrap_or("Export");
+            Ok(Some(Embedded { module, offset: export_offset(), lines: read_lines(Path::new("Main.lean"))? }))
+        };
+        let price = if generated { price("Osaka", tarn::codegen::OSAKA_BYTE, "of the kernel layout") } else { project.price() };
+        self.run(Path::new(".."), &main, &price, true)
     }
 }
 
@@ -742,7 +740,7 @@ impl Placed<'_> {
         println!("  {}", if *cleared {
             "The project's modules were compiled again by this command, and those of the library were not."
         } else {
-            "Modules that Lake found up to date were not compiled again. Remove .lake or .tarn first where others built them."
+            "Modules that Lake found up to date were not compiled again. Remove .lake first where others built them."
         });
         let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| strict);
         Ok(pins.chain(error).collect())
@@ -887,6 +885,29 @@ mod tests {
         assert!(say(&json).contains("  code        no premise says") && say(&json).contains("none given, though"));
         json["closure"] = serde_json::json!([]);
         assert!(say(&json).contains("the statement reaches no fork of EthLib"));
+    }
+
+    #[test]
+    fn reading_list_follows_the_statement_even_when_imports_are_identical() {
+        let at = |name: &str, module| serde_json::json!({
+            "name": name, "kind": "def", "via": "f", "lines": null, "module": module
+        });
+        let module = |name: &str| serde_json::json!({ "name": name, "olean": "", "core": false });
+        let mut report: Report = serde_json::from_value(serde_json::json!({
+            "claim": at("f", 0), "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "said": { "head": null, "names": false, "binders": [] },
+            "modules": [module(MACHINE), module("Tarn.Tx.Tree"), module(CLAIMS)],
+            "closure": [at("Tarn.EVM.Runs", 0), at("Tarn.Tx.Own", 1)],
+        })).unwrap();
+        let file = |owner| Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None });
+        let mut sources = [file(Owner::Pinned), file(Owner::Pinned), file(Owner::Pinned)];
+        let (pure, error) = imported(&report, &sources);
+        assert!(error.is_none() && pure.contains("Tarn.Tx.Tree") && !pure.contains(CLAIMS));
+        sources[2] = file(Owner::Edited);
+        assert!(imported(&report, &sources).1.unwrap().contains(CLAIMS));
+        sources[2] = file(Owner::Pinned);
+        report.closure.push(serde_json::from_value(at("Tarn.Tx.Tx.OnSuccess", 2)).unwrap());
+        assert!(imported(&report, &sources).0.contains(CLAIMS));
     }
 
     #[test]

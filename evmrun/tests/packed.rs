@@ -47,7 +47,7 @@ fn returned(result: ExecutionResult) -> Vec<U256> {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/packed check"]
 fn two_neighbors_change_and_the_others_stay() {
-    let code = load_code("../tests/packed/formal/Witness.hex");
+    let code = load_code("../tests/packed/src/Witness.hex");
     let edges = [U256::ZERO, U256::MAX, mask(216), !mask(216), mask(248), !mask(248)];
     for seed in 0..200 {
         let key = random(5 * seed);
@@ -68,7 +68,7 @@ fn two_neighbors_change_and_the_others_stay() {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/packed check"]
 fn an_upper_field_goes_to_the_bottom_of_another_word() {
-    let code = load_code("../tests/packed/carry/formal/Witness.hex");
+    let code = load_code("../tests/packed/carry/src/Witness.hex");
     for seed in 0..200 {
         let (from, to) = (random(4 * seed), if seed % 8 == 0 { random(4 * seed) } else { random(4 * seed + 1) });
         let mut world = World::new(&code);
@@ -89,8 +89,8 @@ fn an_upper_field_goes_to_the_bottom_of_another_word() {
 #[ignore = "requires the generated witness, run make -C tests/packed check"]
 fn no_ether_and_no_short_call_is_taken() {
     for (path, signature, words) in [
-        ("../tests/packed/formal/Witness.hex", "cross(uint256,uint256,uint256)", 3),
-        ("../tests/packed/carry/formal/Witness.hex", "carry(uint256,uint256)", 2),
+        ("../tests/packed/src/Witness.hex", "cross(uint256,uint256,uint256)", 3),
+        ("../tests/packed/carry/src/Witness.hex", "carry(uint256,uint256)", 2),
     ] {
         let mut world = World::new(&load_code(path));
         world.fund(SENDER, n(1));

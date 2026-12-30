@@ -233,8 +233,8 @@ fs_permissions = [{access="read",path="./"}]
             )
         } else {
             (
-                hex(&read(".tarn/out/broadcaster.creation.hex")?),
-                hex(&read(".tarn/out/broadcaster.hex")?),
+                hex(&read("out/broadcaster.creation.hex")?),
+                hex(&read("out/broadcaster.hex")?),
             )
         };
         let receipt = chain.create2(&init)?;

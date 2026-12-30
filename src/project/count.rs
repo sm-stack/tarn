@@ -10,17 +10,16 @@ const NO_BOUND: &str = "a loop that writes a list ends at a count the path knows
 /// nothing is known of `total` and of `c`.
 fn method(project: &Path, body: &str) {
     let source = format!(
-        "import Tarn.Tx.Dispatch
+        "import Tarn
 
 open Tarn hiding dispatch
 open Tarn.Tx Tarn.Surface
 
-@[external \"m(uint256,uint256,uint256)(bytes32)\"]
 def m (a b c : U256) : Tx (List Nat) := tarn_do
   let supplied := wand a.val 0xffffffff
   let total := b.val
 {body}
-tx_dispatch dispatch [m]
+contract dispatch [m \"m(uint256,uint256,uint256)(bytes32)\"]
 "
     );
     fs::write(project.join("formal/Main.lean"), source).unwrap();
@@ -55,10 +54,10 @@ fn enclosed(guard: &str) -> String {
 }
 
 fn project(tmp: &Path) -> std::path::PathBuf {
-    tarn(tmp, &["init", "--tx", "small", "--local"], true);
+    tarn(tmp, &["init", "small", "--local"], true);
     let project = tmp.join("small");
     fs::remove_file(project.join("formal/Statements.lean")).unwrap();
-    fs::write(project.join("Tarn.toml"), "kind = \"tx\"\nname = \"small\"\nentry = \"dispatch\"\n").unwrap();
+    fs::write(project.join("Tarn.toml"), "name = \"small\"\nentry = \"dispatch\"\n").unwrap();
     project
 }
 

@@ -5,10 +5,10 @@ use super::*;
 
 pub(super) const HELP: &str = "Usage: tarn <command> [options]
 
-  init     Create a project (--tx for a stateful one)
+  init     Create a project
   check    Elaborate the source and check that Tarn supports it. No code
   build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
-  test     Run the [[test]] cases in revm, or the Forge tests of a stateful project
+  test     Run the [[test]] cases in revm, or the contract's Forge tests
   audit    Replay the proof afresh and compare deployed bytes with it
   deploy   Check the proof and run the deployment script in Forge
 
@@ -16,13 +16,12 @@ pub(super) const HELP: &str = "Usage: tarn <command> [options]
 
 'tarn <command> --help' lists the options of one.";
 
-const INIT: &str = "Usage: tarn init [--tx] <dir> [--rev REV | --local [path]]
+const INIT: &str = "Usage: tarn init <dir> [--rev REV | --local [path]]
 
-Creates Tarn.toml and src/Main.lean, a stateless contract with two tests. The project takes
+Creates a Lake package in src/, a counter contract, a specification and a Foundry test. The project takes
 the Tarn library from GitHub: at the commit of the release if this is a release binary, and
 at the tag of its version if this tarn was built from source.
 
-  --tx            A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test
   --rev REV       Another release tag or full commit of the library. Use the tarn of that revision
   --local [path]  The library of a Tarn checkout on this machine, for work on Tarn itself
                     tarn init --local <project>         the checkout this tarn was built in
@@ -38,7 +37,7 @@ Compiles the entry, checks the theorem about the bytes in Lean's kernel and writ
 ABI and the Solidity files. Takes the cheapest layout that has a proof, and leaves no
 output if none has.
 
-  --fast             A small layout search for development, and no proof. For stateful projects
+  --fast             A small layout search for development, and no proof. For View and Tx methods
                      try one layout and fit it, then search fully before any split
   --no-verify        The whole search, and no proof
   --proof-only       Check and export the bytes of the last build. Compiles only if there are none
@@ -46,20 +45,20 @@ output if none has.
   --allow-oversize   Development only: let the runtime pass the EIP-170 limit of 24,576 B.
                      No chain deploys such code, and tarn audit and tarn deploy refuse it
   --strict-trials    Fail on an internal error in any trial, or on one that was stopped. A
-                     stateful build always does, and with this fails on code that the
+                     build with View or Tx methods always does, and with this fails on code the
                      checker does not follow
 
-Stateful projects only:
+For tables with View or Tx methods:
   --opt gas|size     The least gas or the fewest bytes, for this build
 
-Stateless projects only:
+For pure tables and kernel entries:
   -j N               Concurrent Lean jobs (default CHECK_JOBS, or one for every 8 GiB of RAM)
   --opt-jobs N       Concurrent layout searches (default the CPUs, up to eight)
   --trial-memory MB  Memory for each process of a trial with other frames (default
                      TARN_TRIAL_MEMORY_MB, or 3500). Past it the build goes on without the trial
   --no-cache         Compile without Tarn's caches
   --verify-ir        Check the compiler's own IR at each stage
-  --keep-failed      Keep refused trials under .tarn/failed, up to eight";
+  --keep-failed      Keep refused trials under src/failed, up to eight";
 
 const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
        tarn test --profile [--disasm [frame]] [--allow-oversize]
@@ -69,12 +68,12 @@ Builds with --fast and runs the [[test]] cases in revm, or checks [[profile]] in
 Lean. A case that fails is run once more: where it reverted in the Lean source, through
 which functions and in which turn of a loop.
 
-For a stateful project it runs forge test, after a build if the source changed since the
+For View or Tx methods it runs forge test, after a build if the source changed since the
 last one, and says where the contract reverted in the tests that failed. There --trace is
 -vvvv of Forge, --fuzz N its --fuzz-runs N, and what follows -- goes to Forge as it is:
 tarn test -- --match-test testIncrement
 
-  --fast             For a stateful project, use the first layout and check its proof before
+  --fast             For View or Tx methods, use the first layout and check its proof before
                      running Forge. An oversized layout gets the full search before splitting
   --trace            Say so of every case that reverts, and give the frames of each case with
                      their gas
@@ -95,7 +94,7 @@ deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
   --checker C        Kernel for the replay: leanchecker (default), leap or both
   -j N, --opt-jobs N, --no-cache
                      As in tarn build
-  --ethlib[=assume]  Stateful projects: also carry the theorem to frames of Ethereum's EthLib.
+  --ethlib[=assume]  For View or Tx methods, carry the theorem to frames of Ethereum's EthLib.
                      With =assume, closed STATICCALLs and code copies stay premises
   --fork F           With --ethlib, osaka (default) or glamsterdam
   --invariant <Module.theorem>
@@ -104,14 +103,14 @@ deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
 
 These read, and replay no proof:
   --summary          The ABI routing table, the entry, its axioms and safety notes. For a module
-                     of a stateful project, its selectors and event topics
+                     with events, its selectors and event topics
   --expanded         The entry as the macros left it, or the definition named
   --claim            Every definition that a theorem's statement reaches. Fails on any axiom
                      outside the allowed set. Repeated, it compiles once for all of them
 
 In a bare Lake package, with no Tarn.toml:
-  tarn audit --tx <entry> <runtime.hex> [--raw-entry]
-  tarn audit --summary --tx [module]
+  tarn audit --entry <entry> <runtime.hex> [--raw-entry]
+  tarn audit --summary --module [module]
 
 'tarn ethlib fetch' downloads the pinned EthLib sources, once for each Tarn checkout.";
 
@@ -121,7 +120,7 @@ const DEPLOY: &str = "Usage: tarn deploy [--rpc-url URL --broadcast]
 Checks the proof of the last build and runs the CREATE2 deployment script in Forge, as a
 local simulation without the two options. Refuses code over 24,576 B (EIP-170).
 
-The second form is of a stateful project. It takes the constructor's arguments, writes
+Use the second form with a constructor. It takes the constructor's arguments, writes
 out/Deploy.s.sol over the library in out/<Name>Deploy.sol and runs it with CREATE. The
 key is one of Forge's options: tarn deploy 41 --rpc-url URL --broadcast -- --account NAME
 To simulate against a chain and send nothing: tarn deploy 41 -- --rpc-url URL";
@@ -174,7 +173,6 @@ pub(super) enum Source {
 #[derive(Debug, PartialEq)]
 pub(super) struct Init {
     pub(super) dir: PathBuf,
-    pub(super) tx: bool,
     pub(super) source: Source,
 }
 
@@ -183,11 +181,10 @@ impl Init {
     /// its path.
     pub(super) fn parse(args: &[String]) -> Result<Self> {
         let wrong = |what: &str| misuse("init", what);
-        let (mut tx, mut rev, mut local, mut words) = (false, None, None, Vec::new());
+        let (mut rev, mut local, mut words) = (None, None, Vec::new());
         let mut args = args.iter().map(String::as_str).peekable();
         while let Some(arg) = args.next() {
             let again = match arg {
-                "--tx" => std::mem::replace(&mut tx, true),
                 "--rev" => {
                     let name = args.next().filter(|rev| !rev.is_empty() && !rev.starts_with('-'))
                         .ok_or_else(|| wrong("--rev expects a tag or a commit"))?;
@@ -220,7 +217,7 @@ impl Init {
             (None, Some(_)) => Source::Local(path),
             (None, None) => Source::Own,
         };
-        Ok(Self { dir: dir.into(), tx, source })
+        Ok(Self { dir: dir.into(), source })
     }
 
     pub(super) fn library(&self) -> Result<InitLibrary> {
@@ -365,12 +362,12 @@ impl Look {
             _ => None,
         };
         let look = match args {
-            [flag, tx, rest @ ..] if flag == "--summary" && tx == "--tx" => name(rest).map(|m| Self::Package(m.unwrap_or("Main".into()))),
+            [flag, tx, rest @ ..] if flag == "--summary" && tx == "--module" => name(rest).map(|m| Self::Package(m.unwrap_or("Main".into()))),
             [flag, rest @ ..] if flag == "--summary" => name(rest).map(Self::Summary),
             [flag, rest @ ..] if flag == "--expanded" => name(rest).map(Self::Expanded),
             _ => None,
         };
-        look.map(Some).ok_or_else(|| misuse("audit", "expected --summary [module], --summary --tx [module] or --expanded [name], and no other option"))
+        look.map(Some).ok_or_else(|| misuse("audit", "expected --summary [module], --summary --module [module] or --expanded [name], and no other option"))
     }
 }
 
@@ -469,23 +466,19 @@ mod tests {
     fn init_takes_a_directory_and_one_place_of_the_library() {
         let init = |line: &str| Init::parse(&words(line));
         let local = |path: Option<&str>| Source::Local(path.map(str::to_owned));
-        for (line, dir, tx, source) in [
-            ("sum", "sum", false, Source::Own),
-            ("--tx sum", "sum", true, Source::Own),
-            ("sum --tx --rev v1.2.3", "sum", true, Source::Rev("v1.2.3".into())),
-            ("--rev v0.1.0-beta.1 sum", "sum", false, Source::Rev("v0.1.0-beta.1".into())),
-            ("sum --local", "sum", false, local(None)),
-            ("--local sum", "sum", false, local(None)),
-            ("--local --tx sum", "sum", true, local(None)),
-            ("sum --local ../lib", "sum", false, local(Some("../lib"))),
-            ("--local ../lib sum --tx", "sum", true, local(Some("../lib"))),
+        for (line, dir, source) in [
+            ("sum", "sum", Source::Own),
+            ("--rev v0.1.0-beta.1 sum", "sum", Source::Rev("v0.1.0-beta.1".into())),
+            ("sum --local", "sum", local(None)),
+            ("--local sum", "sum", local(None)),
+            ("sum --local ../lib", "sum", local(Some("../lib"))),
         ] {
-            assert_eq!(init(line).unwrap(), Init { dir: dir.into(), tx, source }, "{line}");
+            assert_eq!(init(line).unwrap(), Init { dir: dir.into(), source }, "{line}");
         }
 
         let checkout = format!("--local {}", env!("CARGO_MANIFEST_DIR"));
         for (line, why) in [
-            ("", "expected one directory"), ("--tx", "expected one directory"), ("a b", "expected one directory"),
+            ("", "expected one directory"), ("--tx", "no option --tx"), ("a b", "expected one directory"),
             ("a b --local", "expected one directory"), ("a --local b c", "expected one directory"),
             ("a --rev", "--rev expects"), ("a --rev --tx", "--rev expects"), ("a --git x", "no option --git"),
             ("a --rev v1 --rev v2", "duplicate --rev"), ("a --rev main", "neither a release tag"), ("a --rev deadbeef", "nor a full commit"), ("a --local --local", "duplicate --local"),
@@ -501,7 +494,7 @@ mod tests {
     fn nothing_but_build_and_test_takes_oversized_code() {
         for line in [
             "audit --allow-oversize", "audit --allow-oversize=1 code.hex", "audit --ethlib --allow-oversize",
-            "audit --tx dispatch code.hex --allow-oversize", "audit --summary --allow-oversize",
+            "audit --entry dispatch code.hex --allow-oversize", "audit --summary --allow-oversize",
             "deploy --allow-oversize", "deploy --rpc-url http://x --broadcast --allow-oversize",
             "check --allow-oversize", "init --allow-oversize", "doctor --allow-oversize",
         ] {

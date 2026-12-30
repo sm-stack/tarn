@@ -182,7 +182,7 @@ pub fn all() -> impl Iterator<Item = &'static Pin> {
     CORE.iter().chain(SURFACE)
 }
 
-// Additional pins checked at build time and by audit --tx only.
+// Additional pins for transaction semantics and elaboration. Claim reports select them by closure.
 pub const TX: &[Pin] = &[
     (
         "Kernel",

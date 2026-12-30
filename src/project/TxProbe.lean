@@ -184,7 +184,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
         unless d.value.appArg!.isAppOf ``throw do here := here.push "fallback()"
     doors := doors ++ here
     if entry == target then
-      if handlers.isEmpty && here.isEmpty then stop s!"empty tx_dispatch table for {entry}"
+      if handlers.isEmpty && here.isEmpty then stop s!"empty contract table for {entry}"
       registered := true
       methods := handlers.size
     let some d := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
@@ -215,14 +215,14 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
   for (signature, name, selector) in rows Tarn.Tx.errors env modules do
     let some d := definition? env modules name | stop s!"unknown error {name}"
     let bytes := d.value.getLambdaBody
-    unless bytes.isAppOfArity `Tarn.Tx.callData 2 && (bytes.getArg! 0).isConstOf selector do
+    unless bytes.isAppOfArity `Tarn.errorPayload 2 && (bytes.getArg! 0).isConstOf selector do
       stop s!"invalid error {name}"
     let some s := definition? env modules selector | stop s!"unknown error selector {selector}"
     let some n ← pure (literal? s.value) | stop s!"invalid error selector {selector}"
     errors := errors.push (signature,n)
   let calls ← stubs env modules
   -- Raw entries can wrap other definitions. Follow the compiled constants,
-  -- including aliases, so raw_entry cannot opt an ABI interpreter out.
+  -- including aliases, so a direct entry cannot opt an ABI interpreter out.
   let mut pending := if registered || target.isAnonymous then [] else [target]
   let mut seen : NameSet := {}
   let mut usesABI := false
@@ -626,7 +626,7 @@ def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) 
     that it or `create` can reach, and the arguments of `create`. -/
 def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (create : Option Name) : IO Unit := do
   let some (_, handlers) := (rows Tarn.Tx.External.tables env modules).find? (·.1 == entry)
-    | stop s!"entry {entry} has no tx_dispatch table to export"
+    | stop s!"entry {entry} has no contract table to export"
   let some d := definition? env modules entry | stop s!"unknown entry {entry}"
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
   let mut functions : Array (String × Nat × String × List (String × Option Struct)) := #[]
@@ -651,7 +651,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     -- be payable: Solidity sends no value to a view function.
     let mutability ← match (m.getArg! 1).constName with
       | ``true => pure "payable"
-      | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
+      | ``false => pure (if result.isAppOf `Tarn.Surface.Pure then "pure" else if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
     let (tuples, inner) ← inputs h.type handler
     places := join places inner
