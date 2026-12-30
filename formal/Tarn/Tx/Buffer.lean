@@ -2125,18 +2125,9 @@ theorem ends_open {g w gr code cd} {stop goal : Stop} {ex : Extra} {s t js ys z 
     Going g w gr stop code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
   intro e own m hz he hm hh
   obtain ⟨fs,h⟩ := Bool.and_eq_true_iff.mp h
-  simp only [ends,opcode_eq] at h
-  split at h <;> try contradiction
-  rename_i d ts tags
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨dec,dest,tt,nd,len⟩,words⟩,known⟩,ok⟩ := h
-  replace dec := ex.fetch dec
-  replace dest := ex.dest dest
-  have stack := hm.2.1
-  rw [tags] at stack
-  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
-  change x = d at hx
-  subst x
+  simp only [ends,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+  obtain ⟨⟨nd,len⟩,ts,back,⟨words,known⟩,ok⟩ := h
+  refine backStack_ok v back hm (fun r hs => ?_)
   have same := same_assign e js (ys.map (value g cd e))
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
@@ -2160,9 +2151,9 @@ theorem ends_open {g w gr code cd} {stop goal : Stop} {ex : Extra} {s t js ys z 
     refine ⟨⟨(comes top).trans hh.1.1,fun l is => ?_⟩,hh.2.1,hh.2.2.1,fun is => hh.2.2.2 (both.trans is)⟩
     obtain ⟨x,a1,low⟩ := low l is
     exact (comes low).trans (hh.1.2 _ a1)
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩ ending)
-  · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
-  · exact slots_ok v he lt (taken _ _) same at_ ok hs
+  refine next _ own ⟨t.pc,r,m.mem⟩ ⟨e,hz,same⟩ lt
+    ⟨rfl,?_,keeps_ok known (taken _ _) same hm.2.2⟩ ending
+  exact slots_ok v he lt (taken _ _) same at_ ok hs
 
 /-- The jump of `hop`. -/
 theorem hop_open {g w gr stop code cd ex s t z k} (h : hop code s = some t)

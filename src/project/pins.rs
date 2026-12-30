@@ -296,7 +296,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "7f93fc854a849ef77365f57d92ea33b7d67f28cfac99037a5b98bcc728965184",
+        "e2fd92bf38f5db11bf1cb3cd1f35daa4a780bd78589f77fb3a857697cb00d045",
         HashOnly,
     ),
     (
@@ -306,7 +306,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Loop",
-        "73241a35545554e0512df9413197f82d825f52fd5d27d24134ba87e49d6fceea",
+        "4f7344925c0b282daf6269923c9de9db8bd3557b979b0ac2a3661741bb65e770",
         HashOnly,
     ),
     (
