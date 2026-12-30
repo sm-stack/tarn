@@ -10,10 +10,19 @@ private def seenExpr (st : Seen) : Expr :=
   mkAppN (mkConst ``Seen.mk) #[toExpr st.seen,toExpr st.done,toExpr st.top,toExpr st.tip,toExpr st.yes,toExpr st.no,
     toExpr st.caps,toExpr st.same]
 
+/-- About how many nodes a part has. -/
+private def visited := 1024
+
+/-- How many steps a part has of an entry with so many steps and nodes: `limit`,
+    or fewer where a step has many nodes. What fills a buffer is one step,
+    however many nodes its turns have. -/
+def stepsWithin (limit steps nodes : Nat) : Nat := min limit (max 1 (visited * steps / max 1 nodes))
+
 /-- That `b` does what `a` does by `follow`, where `m` and `t` are its match and
     plan: a theorem `tidyCheck<i>` for each part of more than `limit` steps, and
     `tidyAt<i>` for what is known at a cut. -/
 partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (a b : Entry) (limit : Nat) : CommandElabM Term := do
+  let limit := stepsWithin limit a.body.steps a.nodes.length
   let count ← IO.mkRef (0,0)
   let check (type : Term) : CommandElabM Term := do
     let i ← count.modifyGet fun (i,j) => (i,(i+1,j))
