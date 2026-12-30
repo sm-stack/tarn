@@ -36,7 +36,6 @@ def finish (size used : Nat) (out : List Nat) (last : U256) : Tx (List Nat) := d
 
 def encodeWith (data : CallBytes) (safe bare : Bool) : Tx (List Nat) := do
   let groups := wdiv (wadd data.len 2) 3
-  Core.req (decide (groups < 2^64)) []
   let mut out : List Nat := []
   let mut last : U256 := 0
   for i in [0:groups] do
@@ -79,7 +78,6 @@ def unpack (data : CallBytes) : Tx (List Nat) := do
   let endWord ← argument (wsub (wadd data.off data.len) 32)
   let size := decodedSize data.len endWord.val
   let groups := wdiv (wadd size 2) 3
-  Core.req (decide (groups < 2^64)) []
   let mut out : List Nat := []
   let mut last : U256 := 0
   for i in [0:groups] do

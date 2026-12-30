@@ -127,14 +127,13 @@ theorem unpack_exact (off : Nat) (bs : List Nat) (cd : TxCall) (s : Own)
     unpack ⟨off,bs.length⟩ cd s = output (encoded [.ofBytes (plain bs)]) s := by
   let size := plainLength bs
   have bound : size < 2^64 := Nat.lt_of_le_of_lt (size_le bs).1 short
-  have few : (size+2)/3 < 2^64 := by omega
   unfold unpack
   dsimp only
   let pos := wsub (wadd off bs.length) 32
   have lastWord : argument pos cd s = .pure ⟨_,cd.toCall.word_lt pos⟩ s := rfl
   refine (bind_ok lastWord).trans ?_
   dsimp only
-  rw [size_exact off bs cd lies short lo hi empty, count_eq bound, req_ok few]
+  rw [size_exact off bs cd lies short lo hi empty, count_eq bound]
   obtain ⟨b,run,same⟩ := collect (n := (size+2)/3) (cd := cd) (s := s)
     (f := fun i r => do
       let x ← argument (wadd off (wmul 4 i))

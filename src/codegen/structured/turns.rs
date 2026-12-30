@@ -27,11 +27,29 @@ impl Turn {
 
 #[derive(Clone)]
 struct Foot {
+    index: u32,
+    dynamic: bool,
     test: Vec<u8>,
     word: u32,
     positive: bool,
     body: usize,
     exit: usize,
+}
+
+/// A branch selected once per period of the loop index cannot amortize
+/// a second copy of the guard when the period exceeds the estimated turns.
+/// Keep its ordinary jump to the head. Other arms can still skip that jump.
+fn infrequent(ops: &[LOp], index: u32, path: &[(u32, bool)]) -> bool {
+    let periodic = |v: u32| {
+        let Some(&LOp::WMod(i, m)) = ops.get(v as usize) else { return false };
+        index == i && matches!(ops[m as usize], LOp::Num(n) if n > U256::from(TURNS))
+    };
+    path.iter().any(|&(test, taken)| taken && match ops.get(test as usize) {
+        Some(&LOp::Eq(x, y)) => (periodic(x) && matches!(ops[y as usize], LOp::Num(_)))
+            || (periodic(y) && matches!(ops[x as usize], LOp::Num(_))),
+        Some(&LOp::IsZero(x)) => periodic(x),
+        _ => false,
+    })
 }
 
 /// Where the code after a loop starts, for the turns that leave it.
@@ -477,8 +495,8 @@ impl Emitter<'_> {
         Ok(at)
     }
 
-    /// A break already needs a landing pad. Add one only where the
-    /// first test always succeeds, so zero turns never cost more.
+    /// A break already needs a landing pad. Without a break, charge for
+    /// the extra JUMPDEST on exit, including the zero-turn path.
     pub(super) fn repeat_test(&mut self, test: u32, body: usize, exit: Option<(usize, usize)>, at: &LiveState) -> Option<usize> {
         let &(head, up, word) = self.feet.get(&test)?;
         if exit.is_some_and(|(h, _)| h != head) { return None; }
@@ -502,8 +520,7 @@ impl Emitter<'_> {
         let positive = matches!(self.low.ops[count as usize], LOp::Num(n) if !n.is_zero());
         let turns = match self.low.ops[count as usize] {
             LOp::Num(n) => u64::try_from(n).unwrap_or(u64::MAX),
-            _ if exit.is_some() => TURNS,
-            _ => return None,
+            _ => TURNS,
         };
         // With a break the count is only a ceiling. Use the same
         // estimate as other passes and never exceed that ceiling.
@@ -522,7 +539,10 @@ impl Emitter<'_> {
         if ends == 0 || by.total(bytes, 1, 0) >= by.total(0, 1, saved) { return None; }
         let test = test.to_vec();
         let label = exit.map_or_else(|| self.label(), |(_, label)| label);
-        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, positive, body, exit: label });
+        self.heads.get_mut(&head)?.foot = Some(Foot {
+            index, dynamic: !matches!(self.low.ops[count as usize], LOp::Num(_)),
+            test, word, positive, body, exit: label,
+        });
         Some(label)
     }
 
@@ -582,7 +602,7 @@ impl Emitter<'_> {
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
         let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
-        if let Some(foot) = turn.foot {
+        if let Some(foot) = turn.foot.filter(|f| !f.dynamic || !infrequent(&self.low.ops, f.index, &at.path)) {
             self.code.extend(foot.test);
             self.steps += 3;
             self.wit.push(self.position.len() as u32);
@@ -608,5 +628,23 @@ impl Emitter<'_> {
         // The turn begins at its head's JUMPDEST.
         self.whole.turns.push(at.cost + 12 - turn.cost);
         Ok(at.cost + 11)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_periodic_arm_reuses_the_head() {
+        use LOp::*;
+        let ops = [Num(U256::from(TURNS + 1)), Num(U256::from(1)), WMod(7, 0),
+            Eq(2, 1), Eq(1, 2), IsZero(2), WMod(7, 1), Eq(6, 1)];
+        for test in [3, 4, 5] {
+            assert!(infrequent(&ops, 7, &[(test, true)]));
+            assert!(!infrequent(&ops, 7, &[(test, false)]));
+            assert!(!infrequent(&ops, 8, &[(test, true)]));
+        }
+        assert!(!infrequent(&ops, 7, &[(7, true)]));
     }
 }

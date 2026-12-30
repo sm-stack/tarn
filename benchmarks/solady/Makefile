@@ -26,6 +26,7 @@ LIBS := fixed-point bit merkle date-time ecdsa hash sort base64 ownable ownable-
 
 check: $(LIBS:%=check-%)
 	python3 ../../tests/tx/sha2/check.py
+	python3 ../../tests/tx/base64/check.py
 	@$(MAKE) --no-print-directory digest
 
 # One library: the build, the proof of its bytes and then its Spec.lean.

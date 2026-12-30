@@ -95,10 +95,9 @@ theorem encode_exact (off : Nat) (bs : List Nat) (safe bare : Bool) (cd : TxCall
     encodeWith ⟨off,bs.length⟩ safe bare cd s = output (encoded [.ofBytes (text bs safe bare)]) s := by
   let n := (bs.length+2)/3
   have hn : n = (bs.length+2)/3 := rfl
-  have few : n < 2^64 := by omega
   unfold encodeWith
   dsimp only
-  rw [count_eq short, req_ok few]
+  rw [count_eq short]
   obtain ⟨b,run,same⟩ := collect (n := n) (cd := cd) (s := s)
     (f := fun i r => do
       let x ← argument (wadd off (wmul 3 i))

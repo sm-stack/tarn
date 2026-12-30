@@ -157,6 +157,20 @@ example : (few (bare (power (2^64))) [2,0] 9,few (bare (power (2^64))) [] 9,few 
 example : (few (bare chain) (before chain true 6) 1,few (bare chain) [] 1,few (bare chain) (before chain true 12) 1) =
   (true,false,false) := by decide +kernel
 
+-- A count rounded up after subtracting padding. The two copies of the
+-- unpadded length are equal by their structure. Neither an insufficient
+-- addend nor a non-Boolean multiplier justifies the bound.
+private def paddedCount (bias bit : Nat) : Nodes :=
+  [.wvar 0,.num 63,.op .and [0,1],.num 2,.op .sub [2,3],.op .and [0,1],
+   .op .xor [5,4],.num bit,.op .mul [7,6],.op .xor [2,8],.num bias,
+   .op .add [9,10],.num 3,.op .div [11,12]]
+
+example : (most (paddedCount 2 1) [] 13,most (paddedCount 1 1) [] 13,most (paddedCount 2 2) [] 13) =
+    (65,W,W) := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.Bounds.rounded_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Bounds.rounded_ok
+
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bounds_ok
 

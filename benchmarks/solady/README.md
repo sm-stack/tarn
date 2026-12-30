@@ -341,28 +341,33 @@ of 0, 1, 2 and so on, and no element is there twice:
 
 ### Base64
 
+The checker bounds both loop counts from the calldata length, including
+the padding subtraction in the decoder. Neither loop needs a separate
+count check. The [gas test](../../tests/tx/base64/check.py) compares all
+four selectors with the guarded runtime on 3, 30, 1,024 and 3,000 bytes.
+
 The number is that of the input bytes. The first six rows take just the
 bytes, the seventh a flag as well and the next two both flags. The last
 two decode the encodings of 32 and 1,024 bytes.
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| encode, 0 | **455** | 952 | 933 | 669 | 669 | -32.0% | **399** | 593 | -32.7% |
-| encode, 1 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
-| encode, 2 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
-| encode, 3 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
-| encode, 32 | 5328 | 3130 | 2935 | **2710** | **2710** | +96.6% | 5272 | **2634** | +100.2% |
-| encode, 1024 | 151003 | 60127 | **56154** | 57584 | 57584 | +168.9% | 150947 | **56058** | +169.3% |
-| encode, 32, file safe | 5665 | 3260 | 3065 | **2847** | **2847** | +99.0% | 5587 | **2727** | +104.9% |
-| encode, 32, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
-| encode, 32, file safe, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
-| decode, 0 | **607** | 879 | 863 | 657 | 657 | -7.6% | **488** | 559 | -12.7% |
-| decode, 4, two pads | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
-| decode, 4, one pad | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
-| decode, 4 | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
-| decode, 3, file safe | 1136 | 1305 | 1210 | **1040** | **1040** | +9.2% | 1017 | **942** | +8.0% |
-| decode, 44 | 6116 | 2940 | 2846 | **2761** | **2761** | +121.5% | 5997 | **2663** | +125.2% |
-| decode, 1368 | 171937 | 58145 | **55695** | 58258 | 58258 | +208.7% | 171818 | **55577** | +209.2% |
+| encode, 0 | **433** | 952 | 933 | 669 | 669 | -35.2% | **377** | 593 | -36.4% |
+| encode, 1 | **910** | 1435 | 1336 | 1061 | 1061 | -14.2% | **854** | 985 | -13.3% |
+| encode, 2 | **910** | 1435 | 1336 | 1061 | 1061 | -14.2% | **854** | 985 | -13.3% |
+| encode, 3 | **910** | 1435 | 1336 | 1061 | 1061 | -14.2% | **854** | 985 | -13.3% |
+| encode, 32 | 5197 | 3130 | 2935 | **2710** | **2710** | +91.7% | 5141 | **2634** | +95.2% |
+| encode, 1024 | 147392 | 60127 | **56154** | 57584 | 57584 | +162.4% | 147336 | **56058** | +162.8% |
+| encode, 32, file safe | 5534 | 3260 | 3065 | **2847** | **2847** | +94.3% | 5456 | **2727** | +100.1% |
+| encode, 32, no padding | 5936 | 3334 | 3139 | **2925** | **2925** | +102.9% | 5836 | **2786** | +109.5% |
+| encode, 32, file safe, no padding | 5936 | 3334 | 3139 | **2925** | **2925** | +102.9% | 5836 | **2786** | +109.5% |
+| decode, 0 | **581** | 879 | 863 | 657 | 657 | -11.5% | **462** | 559 | -17.4% |
+| decode, 4, two pads | 1109 | 1351 | 1257 | **1092** | **1092** | +1.5% | **990** | **994** | -0.4% |
+| decode, 4, one pad | 1109 | 1351 | 1257 | **1092** | **1092** | +1.5% | **990** | **994** | -0.4% |
+| decode, 4 | 1109 | 1351 | 1257 | **1092** | **1092** | +1.5% | **990** | **994** | -0.4% |
+| decode, 3, file safe | 1109 | 1305 | 1210 | **1040** | **1040** | +6.6% | 990 | **942** | +5.1% |
+| decode, 44 | 5969 | 2940 | 2846 | **2761** | **2761** | +116.1% | 5850 | **2663** | +119.7% |
+| decode, 1368 | 167818 | 58145 | **55695** | 58258 | 58258 | +201.3% | 167699 | **55577** | +201.7% |
 
 ### For each level and each turn
 
@@ -406,7 +411,7 @@ ir-clz is the same as ir here.
   element costs 445.27 gas in Tarn and 246.59 in the original. Tarn clears
   the table with one CODECOPY and tests each slot against the size. The
   original clears the table with one CALLDATACOPY.
-- Base64 takes 151,003 gas to encode 1,024 bytes and 171,937 to decode
+- Base64 takes 147,392 gas to encode 1,024 bytes and 167,818 to decode
   the result. Osaka takes 56,154 and 55,695. Each character costs two
   lookups by BYTE to encode and three to decode. The original has one
   MLOAD for each. Tarn also keeps a partial word and tests at each turn
@@ -469,7 +474,7 @@ since that path has only a check in Rust and no theorem.
 | ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
 | EfficientHashLib (Hash + Sha) | **2,902** | 4,528, less two | 4,378, less two | 3,073 | 3,073 | -5.6% |
 | LibSort | 4,264 | 2,788 | **2,749** | 2,947 | 2,947 | +55.1% |
-| Base64 | 2,418 | 1,407 | **1,348** | 1,741 | 1,741 | +79.4% |
+| Base64 | 2,413 | 1,407 | **1,348** | 1,741 | 1,741 | +79.0% |
 
 For EfficientHashLib the Solidity figures sum the two wrappers compiled separately.
 Tarn previously used 2,422 bytes for Keccak and 644 for SHA-256. The shared
@@ -487,7 +492,7 @@ the sizes and not measured, and is without the rest of a creation:
 | ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
 | EfficientHashLib (Hash + Sha) | **4,440,060** | 4,701,690 | -261,630 |
 | LibSort | 6,523,920 | **4,205,970** | +2,317,950 |
-| Base64 | 3,699,540 | **2,062,440** | +1,637,100 |
+| Base64 | 3,691,890 | **2,062,440** | +1,629,450 |
 
 FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
 Base64 are larger than all of them. All of Tarn's are builds for gas.
@@ -504,7 +509,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | `b54659716be311254a8ddf9f8e8ef1777991f5bfd7a17cf3c58f080d121f1c42` |
 | sort | `0de8523f9f9bbc788eb3f512d5410db4d59022eabcae27af792aa96bcfb3d5c9` |
-| base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
+| base64 | `92a605be86b8ff54f34649b5a45c6f68e3c75ef71a5825f92876178f0be82a58` |
 
 ## What is checked by running
 
@@ -767,8 +772,6 @@ The steps, the constants and the rounding are the original's. These differ:
 | What | Where | Why |
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
-| `decode` tests the number of groups against 2^64 before its loop | [base64](base64/src/Main.lean) | The build asks for a bound of the bytes that a loop writes. It finds none here, since the count comes from a difference, the size less the padding, which it does not know to stay above 0. The test cannot fail, since the length is below 2^64 |
-| `encode` does the same | [base64](base64/src/Main.lean) | The build finds the bound of this count by itself. Without the test the first two forms take 23 gas less, but the third has its stack in another order and takes 13 gas more for each 24 bytes, 500 more for 960 bytes |
 | `decode(string)` reads the offset and length itself | [base64](base64/src/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 

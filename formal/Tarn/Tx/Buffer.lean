@@ -18,7 +18,7 @@
    counted by how often the inner one turns. That has to be known to be small. -/
 import Tarn.Tx.Open
 import Tarn.Tx.Data
-import Tarn.Tx.Bounds
+import Tarn.Tx.Biased
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -2810,7 +2810,11 @@ def stated (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
     the word is made. A bound above 2^160 is of no use to a loop. -/
 def atMost (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
   let b := stated c fs n
-  cond (Nat.ble b (2^64)) b (let m := (bounds c fs 8 n).hi; cond (Nat.ble m (2^160)) (Bounds.least b m) b)
+  cond (Nat.ble b (2^64)) b (
+    let m := (bounds c fs 8 n).hi
+    cond (Nat.ble m (2^160)) (Bounds.least b m) (
+      let r := Bounds.rounded c (bounds c fs 6) 5 n
+      cond (Nat.blt r (2^160)) (Bounds.least b r) b))
 
 private theorem least_ok {v m b : Nat} (any : v ≤ b) (h : v ≤ m) : v ≤ cond (Nat.ble m b) m b := by
   cases Nat.ble m b
@@ -2886,7 +2890,9 @@ private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : ∀ i, value
   dsimp only
   cases Nat.ble (stated (bare g) fs n) (2^64)
   · cases Nat.ble (bounds (bare g) fs 8 n).hi (2^160)
-    · exact h
+    · cases Nat.blt (Bounds.rounded (bare g) (bounds (bare g) fs 6) 5 n) (2^160)
+      · exact h
+      · exact Bounds.le_least h (Bounds.rounded_ok (bounds_ok l lt 6) lt 5 n)
     · exact Bounds.le_least h (bounds_ok l lt 8 n).2
   · exact h
 
