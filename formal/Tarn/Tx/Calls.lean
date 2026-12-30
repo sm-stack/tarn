@@ -3,7 +3,7 @@
 
    `Run` has `call` and `static`. A reply is a status and the bytes that came
    back. The address is cut to 160 bits, as the EVM does. -/
-import Tarn.Tx.Actions
+import Tarn.Tx.ImageDef
 
 namespace Tarn.Tx
 open Surface

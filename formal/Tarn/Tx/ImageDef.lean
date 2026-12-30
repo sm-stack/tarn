@@ -1,12 +1,11 @@
 /- Bytes around a frame's checked code, as a source names them: the words of
-   what a frame returns, what a constructor installs and the initcode an entry
-   embeds. Statement definitions only. Their lemmas are in Image. -/
-import Tarn.Tx.Run
-import Tarn.Lang
-import Tarn.Proof.WordBounds
+   what a frame returns, what a constructor reads and installs, the immutable
+   words behind a runtime and the initcode an entry embeds. Statement
+   definitions only. Their lemmas are in Image and Immutable. -/
+import Tarn.Tx.Actions
 
 namespace Tarn.Tx
-open Kernel
+open Kernel Surface
 
 /-- Word `i` of some bytes, zeros past their end. -/
 def wordAt (bs : List Nat) (i : Nat) : Nat := loadWord (fun k => bs.getD k 0) (32*i)
@@ -35,4 +34,35 @@ def deploy (image words : List Nat) : Tx (List Nat) := fun _ s =>
     then ABI words. -/
 def embed (image words : List Nat) : List Nat := image.map (· % 256) ++ wordsBytes words
 
+/-- The last `n` words of the account's own code. -/
+def ownData (n : Nat) (cd : TxCall) : List Nat :=
+  let code := cd.chain.codeAt (cd.self % 2^160)
+  code.drop (code.length - 32*n)
+
+/-- Word `i` of the `n` immutable words. -/
+def View.immutable (n i : Nat) : View U256 := fun cd _ =>
+  .ok ⟨wordAt (ownData n cd) i,Kernel.loadWord_lt _ _⟩
+
+def immutable (n i : Nat) : Tx U256 := (View.immutable n i).toTx
+
+/-! What `tx_constructor` makes an entry of: it refuses value and reads the
+arguments in order, each with the test that its type asks for. -/
+namespace Constructor
+
+abbrev Entry := Tx (List Nat)
+
+def unpaid (k : Entry) : Entry :=
+  Core.callValue >>= fun v => Core.req (decide (v = 0)) [] >>= fun _ => k
+
+def word (args : List Nat) (i : Nat) (k : U256 → Entry) : Entry := codeArg args i >>= k
+
+def addr (args : List Nat) (i : Nat) (k : Address → Entry) : Entry :=
+  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 2^160-1)) [] >>= fun _ =>
+    k (Address.ofWord w.val)
+
+def flag (args : List Nat) (i : Nat) (k : Bool → Entry) : Entry :=
+  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 1)) [] >>= fun _ =>
+    k (decide (w.val = 1))
+
+end Constructor
 end Tarn.Tx

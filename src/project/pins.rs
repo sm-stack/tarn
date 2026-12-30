@@ -196,18 +196,28 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Run",
-        "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
+        "80d7c6cdde0141a55644e734d5c4d05c6f2eacc59565614483c9f9b7e3e30231",
         Semantic,
     ),
     (
+        "Tx/RunProof",
+        "805a364449cad54eb08aab882bd7f6827677bc98b46a52ada1745d2b9661d396",
+        HashOnly,
+    ),
+    (
         "Tx/Lift",
-        "227541374a388e2a99faa893814e81ab179cdd443119a8763708ed5929aed1db",
+        "989d079219e4a7ce4361021f825d89f1c4688d0d6c0003338cd7b473eeb4c8a3",
         HashOnly,
     ),
     (
         "Tx/Answers",
-        "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
+        "233bef1f5cfdcc55cc3b3d7246b17bee62dc85c5ec0f52dbf86f9533ab64232a",
         Semantic,
+    ),
+    (
+        "Tx/AnswersProof",
+        "551c6f0445ef92faef4b6b2104f18896d2dab47dd05072d9464e5f8ff67ffc86",
+        HashOnly,
     ),
     (
         "Tx/Claims",
@@ -216,8 +226,13 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Ghost",
-        "987a2f7b4ef2ab78f7fceb590a42a7b29f031153d7b608e345e92c866a1517b3",
+        "5f7f8b947206739a2729beeec54545f57dcfb2bd99907f90e1fbd2b97b1e7471",
         Semantic,
+    ),
+    (
+        "Tx/GhostProof",
+        "8d018325670b9d03d5dc3f24aac700acc23bff843f2cb29f6150395d6db7a341",
+        HashOnly,
     ),
     (
         "Tx/Tables",
@@ -226,7 +241,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "194bf32791fd7a49226b9a0111777253e5bb4c57f889dd1c8813f3a26ffa348f",
+        "43758252bf3505e8dd59bd3d46ed97ff3f91c1f60caf2fc295c03ed1051ecb89",
         HashOnly,
     ),
     (
@@ -236,7 +251,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/ImageDef",
-        "9b0ef0f91b7e520cb0e734a460355bd7e8d91a5f6128d1d9737093fd708701f3",
+        "62c66e626c4257cfc60c749d6fa3a84b7c2ae3c08b1b7bb3884457d3329f2816",
         Semantic,
     ),
     (
@@ -246,7 +261,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Immutable",
-        "358322a7ed8e29e96916178958dc25eba8d55e9bd03dd3c75c53ffa0d1923fd5",
+        "af3c1b67ad2254c5bf77558656cc108ac1e0a0969facf06fb9d4a613ec7fe718",
         HashOnly,
     ),
     (
@@ -286,7 +301,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Flow",
-        "bfd7f376e5e91f219039d4b5552bd254dded912d8c2c5a39aa44df6c10973085",
+        "fb4e1842e15a5f449c9e54535bce16541ce729b1c65b308f93d24da591864496",
         HashOnly,
     ),
     (
@@ -301,8 +316,13 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Recover",
-        "e25ed43d81e1caace7116bfb55c47c35dca57f62a8ede31122a68769e1d890b4",
+        "1e4fc651488b138c25b9fce3c4328df721a873755458883208bb792730862dc0",
         Semantic,
+    ),
+    (
+        "Tx/RecoverProof",
+        "aa2dc625ac8795f009452bd3103d273927c233ceda73b7d806fa915f8f62b0e4",
+        HashOnly,
     ),
     (
         "Tx/Create",
@@ -326,7 +346,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Actions",
-        "aa7b95a35c10056c6cd58a0630335e80a0368a38827b6570fc9bfe800a9ccd2c",
+        "434f3d83a6bb1c48a89d126b76b32998368d3935067a6a39bf716cfc0d12a878",
         Semantic,
     ),
     (
@@ -336,17 +356,22 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Calls",
-        "1effecc6979fdf668a878c92a0753051ae731604e7d5bcfb6eae900ab13bb20f",
+        "ffbb2dcfa634f6f6e42b5f9fbd429190f4fa4160c1f6f9674547e471e57eb179",
         Semantic,
     ),
     (
         "Tx/Query",
-        "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
+        "8b69738f83ef37274c9ecb14e2c03243718dcbe8904ba88a004151311fab3668",
         Semantic,
     ),
     (
+        "Tx/ActionTypes",
+        "b6dcbd0e05780a86bc09902a7a9f81fb12e03f9be221c651f264cd600f52da56",
+        HashOnly,
+    ),
+    (
         "Tx/Reenter",
-        "7adc2c78d6cdaa2fb083246563f38fcc528617b54a211844855e5d2748108f1c",
+        "3da0e200f45d37cc5b104fd5805a8203e96706f1c83fc5885db3d1a02c1013e5",
         HashOnly,
     ),
     (
@@ -361,7 +386,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Constructor",
-        "53c25af7db3cb3e2d375ed6f544b2e14c220926288bfcca7655c11397012205d",
+        "1adafdbd23ecd5414d221257432b7e7ebad19a4b055bbe5e81bbca0f0c166da9",
         HashOnly,
     ),
     (
@@ -496,7 +521,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Normalize",
-        "cc234bc84039f00ca5a5ca3387f88920130293999b62664c2074388217b3f7ea",
+        "e2042d6fc6b5a6da6c600eb76971ec2ba20fd7b028522121521f5c53ee952e50",
         HashOnly,
     ),
 ];

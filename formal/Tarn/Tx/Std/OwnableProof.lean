@@ -1,7 +1,7 @@
 /- What the operations of `Ownable` do, for a Spec: who gets past `only`, and
    what a transfer leaves. No statement of a contract reads this file. -/
 import Tarn.Tx.Std.Ownable
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 import Tarn.Tx.FieldProof
 
 namespace Tarn.Tx.Std.Ownable

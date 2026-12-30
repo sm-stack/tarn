@@ -1,7 +1,7 @@
 /- A stock instruction in the middle of a Tx frame, one step at a time. The
    checkers of Check.lean prove runs of Evm.lean, and Proof/Machine takes a
    whole run over (`lift_runs`). -/
-import Tarn.Tx.Run
+import Tarn.Tx.RunProof
 import Tarn.Machine
 import Tarn.Proof.Machine
 

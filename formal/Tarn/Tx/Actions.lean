@@ -1,7 +1,8 @@
 /- Statement definitions for ordered actions and read-only methods. -/
 import Tarn.Tx.Run
-import Tarn.Tx.ImageDef
-import Tarn.Surface.Forward
+import Tarn.Surface.Pure
+import Tarn.Surface.Types
+import Tarn.Proof.WordBounds
 
 namespace Tarn.Tx
 open Surface
@@ -44,10 +45,6 @@ def logBytes (topics bs : List Nat) : Tx Unit := emit ⟨topics, bs⟩
 
 /-- Read-only computations have no output state or effect channel. -/
 def View (α : Type) := TxCall → Own → May α
-
-open Lean in
-run_cmd modifyEnv fun env =>
-  Forward.actionTypes.addEntry (Forward.actionTypes.addEntry env ``Tx) ``View
 
 def View.toTx (x : View α) : Tx α := fun cd s =>
   match x cd s with

@@ -5,7 +5,7 @@
    deep the calls go. That nothing else writes the storage is what remains
    assumed here. It fails for DELEGATECALL and CALLCODE, which run foreign
    code as the account. `bridges/ethlib` proves it of EthLib's runs. -/
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 
 namespace Tarn.Tx
 

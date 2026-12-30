@@ -1,11 +1,12 @@
 /- The Tx interpretation of Core: the monad over the execution trees of
-   Tree, and its actions. Reverts discard the entire frame. -/
+   Tree, and its actions. Reverts discard the entire frame. The laws of the
+   monad are in RunProof. -/
 import Tarn.Core
 import Tarn.Tx.Tree
 
 namespace Tarn.Tx
 
-variable {α β γ : Type}
+variable {α β : Type}
 
 def Run.bind (r : RunWith α) (k : α → Own → RunWith β) : RunWith β :=
   match r with
@@ -16,34 +17,11 @@ def Run.bind (r : RunWith α) (k : α → Own → RunWith β) : RunWith β :=
   | .destroys to s => .destroys to s
   | .ask q s f => .ask q s fun a => bind (f a) k
 
-theorem Run.bind_pure (r : RunWith α) : bind r .pure = r := by
-  induction r <;> simp only [bind, *]
-
-theorem Run.bind_assoc (r : RunWith α) (k : α → Own → RunWith β)
-    (g : β → Own → RunWith γ) :
-    bind (bind r k) g = bind r (fun x s => bind (k x s) g) := by
-  induction r <;> simp only [bind, *]
-
 def Tx (α : Type) := TxCall → Own → RunWith α
 
 instance : Monad Tx where
   pure a := fun _ s => .pure a s
   bind x k := fun cd s => Run.bind (x cd s) (fun a => k a cd)
-
-theorem Tx.pure_bind (a : α) (k : α → Tx β) :
-    (pure a >>= k) = k a := by rfl
-
-theorem Tx.bind_pure (x : Tx α) : (x >>= pure) = x := by
-  funext cd s
-  exact Run.bind_pure (x cd s)
-
-theorem Tx.bind_assoc (x : Tx α) (k : α → Tx β) (g : β → Tx γ) :
-    ((x >>= k) >>= g) = (x >>= fun a => k a >>= g) := by
-  funext cd s
-  exact Run.bind_assoc (x cd s) (fun a => k a cd) (fun b => g b cd)
-
-instance lawfulTx : LawfulMonad Tx := LawfulMonad.mk' Tx
-  (fun x => Tx.bind_pure x) Tx.pure_bind Tx.bind_assoc
 
 -- A handler restarts from the saved state. An exceptional halt is uncatchable.
 def Run.recover (r : RunWith α) (k : List Nat → RunWith α) : RunWith α :=

@@ -233,11 +233,13 @@ audit also scans project sources and the nine core, IR and checker files (`Lang`
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
 `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}` as well,
-where the one `run_cmd` of `Actions` and of `Query` may stand exactly as it
-is. `Tx/Field`, `Tx/Place`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
+and none of them runs a command. `Tx/Field`, `Tx/Place`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
 as an unpinned module: they may define no syntax, instance or attribute.
-Only a Spec imports `Claims` and `Ghost`. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
-contain `elab`.
+Only a Spec imports `Claims` and `Ghost`. But for `Schema`, which those
+of `Std/` import, none of these files imports a module of `Tx/` that is hash-pinned only. `Tx/Immutable` and `Tx/Constructor` are, because they
+contain `elab`, and no statement names a definition of theirs. So are the rules and
+lemmas in `Tx/{Run,Answers,Ghost,Recover}Proof`, and `Tx/ActionTypes`, which registers
+`Tx`, `View` and `Query` as the types of an action.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
@@ -322,10 +324,10 @@ The default runtime is `out/Witness.hex`.
    facets (`RunsBundle`) also reads `Bundle`: the closed DELEGATECALL, and
    `TxCall.Padded`, what it assumes of the calldata. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
-   immutables also read `ownData` and `View.immutable` in `Immutable`: the
-   theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,
-   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. `ImageDef`
-   imports `Proof/WordBounds` (64 lines over `Lang`): bounds of words, no definition. The gasless model begins after message setup. For
+   immutables also read `ownData` and `View.immutable` in `ImageDef`: the
+   theorem assumes that the account's code is the runtime and then the words. For a constructor also read there
+   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`, and in its namespace
+   `Constructor` what refuses value and reads the arguments. `Actions` imports `Proof/WordBounds` (64 lines over `Lang`): bounds of words, no definition. The gasless model begins after message setup. For
    calls of unknown code also read `delegate`, `callcode`, `codeSize`,
    `callData`, `forward` (with `packed` and `padding`), `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
    `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For bytes and
@@ -348,7 +350,8 @@ The default runtime is `out/Witness.hex`.
    is stuck. Opcodes without a rule are listed at the head of `Machine.lean`:
    CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
 2. **Frontend.** Review `Schema`, `Interface`, `Dispatch`, `Tables`, `Reader` and
-   `Segments` with the shared frontend. Action types register through `Surface/Helpers`.
+   `Segments` with the shared frontend. `ActionTypes` registers the action types through `Surface/Helpers`. `Immutable` and
+   `Constructor` have the commands `immutables!`, `tx_constructor` and `tx_deploys`, and lemmas.
    `struct!` (fields of a mapping's value) in `Schema` and `interface!` (stubs of
    calls) in `Interface` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
@@ -359,7 +362,7 @@ The default runtime is `out/Witness.hex`.
    `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
    signatures.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`, `Buffer`, `Written`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Data`, `Flow`, `Fuse`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `RunProof`, `RecoverProof`, `Open`, `Code`, `Create`, `Narrow`, `Data`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`, `Follows`,
    `Regions`, `Mirror`, `Sharing`, `Asking`, `Regional`, `Following`, `Resume`, `Facet`,
    `Marking`, `Moved`, `Split`, `Splitting`,
@@ -368,7 +371,7 @@ The default runtime is `out/Witness.hex`.
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
    and so do `Proof/AbiPlace` (what a `Place` reads of a call that Solidity
    encodes), `Proof/AbiArgs` (`encoded` gives what the codec of `SolidityABI` does),
-   `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
+   `FieldProof`, `AnswersProof`, `GhostProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
    `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
    accounts, and in `Auto` the tactic `tx_spec` and the lemmas `.runs`). State what a method
    does with the claims of `Claims` and prove it `by tx_spec [..]`, with the
@@ -384,7 +387,7 @@ The default runtime is `out/Witness.hex`.
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
    It refuses a router and its facets.
 
-Tx audit checks **92 pins** (29 stateless plus 63 additional). The
+Tx audit checks **97 pins** (29 stateless plus 68 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. Eighteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
@@ -544,7 +547,7 @@ handler output. The EthLib layer retains its own assumptions.
   pins it.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle,Immutable,Constructor}.lean`,
+  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}.lean`,
   `Tx/{Field,Place,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.

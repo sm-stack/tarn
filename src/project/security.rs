@@ -40,8 +40,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 }
 
 /// What the scan of the files that a statement reads, and of the checker and the
-/// lemmas beside them, lets through: each as it is, and in Actions and Query the
-/// one command it runs.
+/// lemmas beside them, lets through: each as it is, and no command that runs code.
 #[test]
 fn semantic_and_proved_files_have_the_same_scan() {
     let hole = concat!("sor", "ry");
@@ -58,35 +57,6 @@ fn semantic_and_proved_files_have_the_same_scan() {
             let line = good.lines().count() + 1;
             let error = source::library(&name, &format!("{good}{added}\n")).unwrap_err();
             assert_eq!(error, format!("{name}:{line}: prohibited Lean token {token}"));
-        }
-    }
-}
-
-#[test]
-fn a_registration_may_stand_whole_and_once_in_its_own_file() {
-    for (name, start, lines, registered, other) in [
-        ("Tx/Actions.lean", "open Lean in\nrun_cmd", 3, "``View\n", "Tx/Query.lean"),
-        ("Tx/Query.lean", "run_cmd", 1, "``Query\n", "Tx/Actions.lean"),
-    ] {
-        let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
-        let at = good.find(start).unwrap();
-        let command: String = good[at..].split_inclusive('\n').take(lines).collect();
-        let rest = good.replacen(&command, "", 1);
-        source::library(name, &command).unwrap();
-        for (file, text) in [
-            // Twice, with another type, with more on the last line.
-            (name, format!("{good}{command}")),
-            (name, good.replace(registered, "``Own\n")),
-            (name, good.replace(registered, &registered.replace('\n', " |> id\n"))),
-            // After something else on its first line.
-            (name, format!("{rest}set_option autoImplicit true in {command}")),
-            (name, format!("{rest} {command}")),
-            // In a file that registers another action, or none.
-            (other, command.clone()),
-            ("Tx/Calls.lean", command.clone()),
-        ] {
-            let error = source::library(file, &text).unwrap_err();
-            assert!(error.ends_with("prohibited Lean token run_cmd"), "{error}");
         }
     }
 }
@@ -370,7 +340,7 @@ fn tx_frontend_extensions_are_pinned() {
         String::from_utf8_lossy(&output.stderr)
     );
     let imports = String::from_utf8(output.stdout).unwrap();
-    for expected in ["Tx/Dispatch", "Tx/Actions", "Surface/Forward"] {
+    for expected in ["Tx/Dispatch", "Tx/Actions", "Tx/ActionTypes", "Surface/Forward"] {
         assert!(
             imports.lines().any(|name| name == expected),
             "missing {expected}"

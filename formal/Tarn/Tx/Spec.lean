@@ -5,7 +5,7 @@ import Tarn.Spec
 import Tarn.Tx.Normalize
 import Tarn.Tx.Contracts
 import Tarn.Tx.Logs
-import Tarn.Tx.Answers
+import Tarn.Tx.AnswersProof
 
 namespace Tarn.Tx
 open Std.WP

@@ -3,7 +3,7 @@
    that is called. Each declaration gives terms over the actions, and
    `Schema` declares storage with the same types. -/
 import Tarn.Tx.Place
-import Tarn.Tx.Query
+import Tarn.Tx.ActionTypes
 import Tarn.Tx.Signed
 import Tarn.Tx.Tables
 import Tarn.Surface.SurfaceAbi
