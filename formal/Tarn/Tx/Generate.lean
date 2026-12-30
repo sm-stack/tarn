@@ -71,7 +71,14 @@ def runtimeGraph (a : Entry) (graph : Tarn.Graph) : Tarn.Graph := Id.run do
     nodes := nodes.setIfInBounds f.i s!"effect ZeroWords {prev} {f.count} {f.dst}"
     for id in [head,write,end_,turn,j] do nodes := nodes.setIfInBounds id "U 0"
     to := (to.insert hd i).insert (toString j) no
-  let move (s : String) := to.getD s s
+  -- Consecutive fills can exit through several removed Selects. A path
+  -- without a cycle visits at most one edge per key.
+  let rec resolve : Nat → String → String
+    | 0,s => s
+    | fuel+1,s => match to[s]? with
+      | some next => resolve fuel next
+      | none => s
+  let move := resolve to.size
   nodes := nodes.map fun line => match line.splitOn " " with
     | "effect" :: op :: xs => " ".intercalate ("effect" :: op :: xs.map move)
     | _ => line

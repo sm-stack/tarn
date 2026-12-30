@@ -23,6 +23,16 @@ def ones (n : U256) : Tx (List Nat) := tarn_do
   for _ in [0:n.val] do t := t.push 1
   returnBytes (encoded [.ofWords (t.toList.map (·.val))])
 
-tx_dispatch dispatch [fill, ones]
+/-- Both tables stay live until the return reads them in memory order. -/
+@[external "pair(uint256,uint256)(bytes)"]
+def pair (n m : U256) : Tx (List Nat) := tarn_do
+  Core.req (decide (n.val < 2^16)) []
+  Core.req (decide (m.val < 2^16)) []
+  let a : Array U256 := Array.replicate n.val 0
+  let b : Array U256 := Array.replicate m.val 0
+  returnBytes (wordsBytes [32,wmul 32 (wadd n.val m.val)] ++
+    wordsBytes (a.toList.map (·.val)) ++ wordsBytes (b.toList.map (·.val)))
+
+tx_dispatch dispatch [fill, ones, pair]
 
 end Zeros
