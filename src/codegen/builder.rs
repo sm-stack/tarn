@@ -132,19 +132,28 @@ pub(super) struct Buffer {
 /// All operations between an `Open` and what takes its bytes after it. They are
 /// in the order of their effects.
 fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
-    use crate::graph::Effect::{Built, Open, Over};
+    use crate::graph::Effect::{Built, Next, Open, Over, Quit, Return, ZeroWords};
+    let tables = low.ops.iter().any(|op| matches!(op, LOp::Effect(ZeroWords, ..)));
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(taken @ (Built(..) | Over(_)), _, mut before) = *op else { continue };
+        let LOp::Effect(taken @ (Built(..) | Over(_) | Next(_) | Quit(_) | Return), _, mut before) = *op else { continue };
+        // An indexed table need never be handed to a Built. Its words
+        // must survive every turn, including spills after the last Peek.
+        let consumer = matches!(taken, Built(..) | Over(_));
+        if !consumer && !tables { continue; }
+        let mut takes = consumer;
         let lead = if let Built(_, span) = taken { 32 * span.stored() } else { 0 };
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
             if let Open(base) = op {
+                if !takes { break; }
                 let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
                 open.extend((id as usize..=end).map(|id| (id, buffer)));
                 break;
             }
+            if !consumer && matches!(op, Built(..)) { break; }
+            takes |= op == ZeroWords;
             first = id as usize;
             before = prev;
         }

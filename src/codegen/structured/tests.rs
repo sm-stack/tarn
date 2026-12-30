@@ -486,6 +486,17 @@ fn arms_that_revert_alike_are_one_whatever_lies_under_them() {
 }
 
 #[test]
+fn indexed_table_without_a_byte_consumer_reserves_its_memory() {
+    let (low, _) = lowered_with_stops("U 10\nU 40\neffect Open(64) -\neffect ZeroWords 2 0 1\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let mut b = Builder::new(&low, &Options::default());
+    b.keep_from(32);
+    let at = low.ops.iter().position(|op| matches!(op, LOp::Effect(crate::graph::Effect::Peek, ..))).unwrap();
+    let table = &b.open[&at];
+    assert_eq!((table.base, table.places), (64, 1));
+    assert!(table.first < at && at < table.end);
+}
+
+#[test]
 fn zero_fill_is_only_available_in_unmarked_runtime_code() {
     let (low, words) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Return 2 2\nO 3\n", true);
     let (creation, places) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Deploy 2 2\nO 3\n", true);

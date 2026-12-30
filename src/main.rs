@@ -891,6 +891,14 @@ impl Kernel {
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
                         enough(Some(&built));
+                        // In fast mode the first feasible schedule also
+                        // decides the room needed for spills. Redraw the
+                        // graph before searching further schedules.
+                        if opt.fast && !built.under.is_empty() && ROOM.get().is_some()
+                            && self.copies[copy].shared.graph.opens() == self.source.graph.opens() {
+                            self.asks_room(&built, self.source.graph.opens(), label);
+                            return None;
+                        }
                         if opt.fast && built.under.is_empty() {
                             let mut words = lowered[at].take()?.1;
                             if !built.foot_tests { words.omit_foot_tests(); }
