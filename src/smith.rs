@@ -225,7 +225,7 @@ const CAUSES: [(&str, &str); 16] = [
     ("up to a count", "N1"),
     ("a turn adds words to the end of its list", "R3"),
     ("a loop makes a table from an empty one", "R3"),
-    ("It writes no storage, and no two of its paths meet", "R4a"),
+    ("No two of its paths meet", "R4a"),
     ("a loop writes a list that nothing takes", "R4b"),
     ("a loop writes at most two lists", "R2"),
     ("of two lists that a loop writes", "R2-order"),
@@ -428,10 +428,46 @@ fn before() -> BTreeMap<U256, U256> { (0..64).map(|i| (slot(i), held(i))).chain(
 fn reverted(output: Vec<u8>) -> End { End { output, reverts: true, logs: vec![], storage: before() } }
 
 impl Case {
+    fn input(self) -> Vec<U256> {
+        let mut xs = items();
+        if matches!(self, Case::Named(i) if NAMED[i].0 == "K1-conduit") {
+            // Exercise a flush before the first item and another mid-list.
+            xs[0] = n(7);
+            xs[3] = n(7);
+        }
+        xs
+    }
+
     /// What a call with `count` for `n` has to do, from the atoms.
     fn expected(self, count: usize) -> End {
-        let Case::Made([d, c, e, b]) = self else { panic!("a named case has no model") };
-        let xs = items();
+        let xs = self.input();
+        let [d, c, e, b] = match self {
+            Case::Made(atoms) => atoms,
+            Case::Named(i) => {
+                let mut end = End { output: words(&[n(1)]), reverts: false, ..reverted(vec![]) };
+                let taken = &xs[..count];
+                match NAMED[i].0 {
+                    "K1-conduit" => {
+                        let mut batch = Vec::new();
+                        for &x in taken {
+                            if x == n(7) {
+                                end.logs.push((false, vec![], words(&batch)));
+                                batch.clear();
+                            }
+                            batch.extend([n(1), x]);
+                        }
+                        end.logs.push((false, vec![], words(&batch)));
+                    }
+                    "K2-zone-event" => {
+                        let data = [words(&[n(count)]), words(taken)].concat();
+                        end.logs.push((false, vec![], [&data[..], &words(&[n(1), n(2)])].concat()));
+                        end.logs.push((true, vec![n(1)], data));
+                    }
+                    _ => panic!("no model for {}", self.id()),
+                }
+                return end;
+            }
+        };
         let m = match BOUND[b].0 {
             "literal" => 5,
             "guard" => count,
@@ -505,7 +541,7 @@ impl Case {
         let other = evmrun::Address::repeat_byte(0x77);
         world.deploy(other, &answers());
         before().into_iter().for_each(|(slot, x)| world.set_storage(TARGET, slot, x));
-        let xs = items();
+        let xs = self.input();
         let mut data = keccak(format!("{name}(address,uint256,uint256[],bytes,(uint256,uint256))").as_bytes())[..4].to_vec();
         let to = U256::from_be_slice(other.as_slice());
         data.extend(words(&[to, n(count), n(0xc0), n(0xe0 + 32 * xs.len()), n(PAIR[0]), n(PAIR[1]), n(xs.len())]));
@@ -635,7 +671,13 @@ fn chosen(cases: &[Case], now: &[Status], had: &BTreeMap<String, Status>) -> Vec
         atoms(&best).iter().for_each(|a| { open.remove(a); });
         out.push(best);
     }
-    for case in cases { if matches!(had.get(&case.id()), Some(Status::Proves(Some(_)))) && !out.contains(case) { out.push(*case); } }
+    for case in cases {
+        let previous = had.get(&case.id());
+        let regions = previous.is_some_and(|s| matches!(s.cause(), "K1" | "K2"));
+        if (matches!(previous, Some(Status::Proves(Some(_)))) || regions && proved.contains(case)) && !out.contains(case) {
+            out.push(*case);
+        }
+    }
     out
 }
 
