@@ -436,7 +436,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
           checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
         (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
   | .arg i j _,fs,s => (((l.next w code s).bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
-  | .closed pc xs j _,fs,s => (((l.next w code s).bind fun t => checkClosed g w code t pc xs j).map fun t => (kept g [j] fs,t)).toList
+  | .closed pc xs j _,fs,s => (((l.next w code s).bind fun t => checkCall g w code t pc xs j).map fun t => (kept g [j] fs,t)).toList
   | .ask q x j _,fs,s =>
     (((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
   | .create a salt x j _,fs,s =>

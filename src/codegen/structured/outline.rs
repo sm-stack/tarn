@@ -93,12 +93,12 @@ impl Item {
     /// a closed call, which leaves one word and has a jump of its own. With room
     /// after its REVERT it is longer.
     pub(super) fn whole(&self) -> bool {
-        self.size() >= 27 && self.op() == 0x5f
+        self.size() >= 27 && matches!(self.op(), 0x5f | 0x81)
     }
 
     /// How many words it takes from the stack and leaves there.
     pub(super) fn words(&self) -> Option<(usize, usize)> {
-        if self.whole() { Some((0, 1)) } else { depth::words(self.op()) }
+        if self.whole() { Some((if self.op() == 0x81 { 2 } else { 0 }, 1)) } else { depth::words(self.op()) }
     }
 
     /// The call ends here or goes elsewhere.
@@ -648,9 +648,10 @@ impl Program {
                 Item::Code(bytes) => {
                     out.code.extend(bytes);
                     if step.item.whole() {
-                        let wide = bytes[1] == 0x61;
-                        let room = bytes.len() - if wide { 32 } else { 27 };
-                        let kind = RelocKind::Closed { wide, room };
+                        let slice = bytes[0] == 0x81;
+                        let wide = slice || bytes[1] == 0x61;
+                        let room = bytes.len() - if slice { 30 } else if wide { 32 } else { 27 };
+                        let kind = RelocKind::Closed { wide, slice, room };
                         out.relocs.push(RelocSite { at: from, len: bytes.len(), kind, frame: 0 });
                     }
                 }

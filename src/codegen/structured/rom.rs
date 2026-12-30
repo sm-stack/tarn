@@ -142,7 +142,7 @@ pub(super) fn jumps(kind: RelocKind) -> Vec<(usize, usize)> {
     match kind {
         RelocKind::PackLow => vec![(7, 26), (32, 10)],
         RelocKind::CopyWords => vec![(2, 11), (8, 40), (34, 19)],
-        RelocKind::Closed { wide, room } => {
+        RelocKind::Closed { wide, room, .. } => {
             let extra = if wide { 4 } else { 0 };
             vec![(17 + extra, 23 + extra + room)]
         }

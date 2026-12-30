@@ -207,6 +207,9 @@ example : registered.all (fun p => !accepts p 0x50) = true := by decide +kernel
 /-- info: 'Tarn.Tx.DAG.closed_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms closed_ok
 
+/-- info: 'Tarn.Tx.DAG.checkedCall_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms checkedCall_ok
+
 -- A creation from words, and one from an image that is copied from 0 on.
 example : left (make sent (plain sent) [0xf0] 0 (before_ [.lit 0,.lit 0,.lit 32]) 0 none (.plain (.words [12])) 13) =
     some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel

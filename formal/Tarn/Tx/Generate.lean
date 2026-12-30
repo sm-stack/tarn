@@ -943,7 +943,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .look q j _ => (look a.nodes w code t q j).isSome
       | .code i off js _ => (codeCopy a.nodes w code t i off js).isSome
       | .reply i j _ => (copy a.nodes w code t i j).isSome
-      | .closed pc xs j _ => (checkClosed a.nodes w code t pc xs j).isSome
+      | .closed pc xs j _ => (checkCall a.nodes w code t pc xs j).isSome
       | .ask q x j _ => (ask a.nodes w code t q x j (elem · fs)).isSome
       | .create v salt x j _ => (make a.nodes w code l.image t v salt x j).isSome
       | .revert x => raises a.nodes w code t x
@@ -954,9 +954,13 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)
       | .closed pre xs .. =>
         let n := 32 * xs.length
-        let b := wideCall pre n
-        let start pc := [0,3].any fun z => isRoom code (pc+(23+4*b)) z &&
-          (closedCode pre n b (pc+(23+4*b+z)) z).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
+        let start pc := [0,3].any fun z =>
+          let (at_,steps) := match pre with
+            | .words p =>
+              let b := wideCall p n
+              (pc+(23+4*b),closedCode p n b (pc+(23+4*b+z)) z)
+            | .slice p => (pc+27,sliceCode p (pc+(27+z)) z)
+          isRoom code at_ z && steps.all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
         span w code s (← stop "closed precompile" start) (takes := takes)
       | .ask q x .. =>
         let start pc := match x with
@@ -1052,7 +1056,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           .error {said := s!"another stack at the join at PC {t.pc}, {Gen.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
         pure {exit := some j}
       | .closed pc xs j p => do
-        let some u := checkClosed a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
+        let some u := checkCall a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {Gen.state t}")

@@ -141,6 +141,7 @@ def tableCount := 22
     place. -/
 def peekCount := 23
 def pokeCount := 24
+def sliceCount := 25
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -623,7 +624,7 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
         if n == askCount || n == createCount then match rest with
           | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
           | _ => throw "a call names its kind and its input"
-        else if n == lookCount || n == closedCount then match rest with
+        else if n == lookCount || n == closedCount || n == sliceCount then match rest with
           | .num kind :: rest => pure (n,(kind,0),rest)
           | _ => throw "a question names its kind"
         else pure (n,(0,0),rest)
@@ -669,10 +670,14 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
       | .basefee, [] => pure ("BaseFee", Flow.read .basefee)
       | .blobbasefee, [] => pure ("BlobBaseFee", Flow.read .blobbasefee)
       | .log, ds =>
-        if count == closedCount then
+        if count == sliceCount then
+          let some pc := Precompile.ofAddr call.1 | throw "invalid precompile address"
+          unless ds.length == 2 do throw "a calldata slice needs an offset and length"
+          pure (s!"ClosedSlice({call.1})", Flow.closed (.slice pc) ds)
+        else if count == closedCount then
           let some pc := Precompile.ofAddr call.1 | throw "invalid precompile address"
           unless 32 * ds.length < 65536 do throw "precompile input length exceeds PUSH2"
-          pure (s!"Closed({call.1})", Flow.closed pc ds)
+          pure (s!"Closed({call.1})", Flow.closed (.words pc) ds)
         else if count == askCount then
           let some x := askOf call.1 call.2 ds | throw "invalid call operands"
           pure x

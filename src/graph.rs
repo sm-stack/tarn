@@ -66,7 +66,7 @@ pub enum Form {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
-    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Closed(u16),
+    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Closed(u16), ClosedSlice(u16),
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -117,7 +117,7 @@ impl Effect {
         use Effect::*;
         match self {
             Call(_) | CallCode(_) => 3,
-            Delegate(_) | Static(_) | Create2(_) => 2,
+            Delegate(_) | Static(_) | Create2(_) | ClosedSlice(_) => 2,
             Create(_) => 1,
             Built(Taker::Call | Taker::CallCode, _) | Over(Taker::Call | Taker::CallCode) => 3,
             Built(Taker::Delegate | Taker::Static, _) | Over(Taker::Delegate | Taker::Static) => 2,
@@ -134,7 +134,7 @@ impl Effect {
         match self {
             Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
                 !matches!(form, Form::Words | Form::Typed),
-            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | ClosedSlice(_) | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
         }
     }
 
@@ -143,7 +143,7 @@ impl Effect {
     pub fn result_at(self, inputs: usize) -> Option<usize> {
         match self {
             Effect::Closed(_) => Some(32 * inputs),
-            Effect::ReplyWord | Effect::CodeArg(_) => Some(0),
+            Effect::ReplyWord | Effect::CodeArg(_) | Effect::ClosedSlice(_) => Some(0),
             _ => None,
         }
     }
@@ -164,6 +164,11 @@ impl Effect {
 
     fn parse(s: &str, arity: usize) -> Self {
         use Effect::*;
+        if let Some(address) = s.strip_prefix("ClosedSlice(").and_then(|n| n.strip_suffix(')')) {
+            let address = address.parse().expect("precompile address");
+            assert!(matches!(address, 1..=17 | 256) && arity == 2, "invalid closed slice");
+            return ClosedSlice(address);
+        }
         if let Some(address) = s.strip_prefix("Closed(").and_then(|n| n.strip_suffix(')')) {
             let address = address.parse().expect("precompile address");
             assert!(matches!(address, 1..=17 | 256) && arity <= 2047, "invalid closed call");

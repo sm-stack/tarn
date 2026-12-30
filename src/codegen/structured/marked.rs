@@ -101,7 +101,7 @@ mod tests {
         let wide = roomy(&recover);
         assert_eq!(wide.len(), recover.len() + ROOM);
         assert_eq!(rom::jumps(kind), [(17, 23)]);
-        let [(site, target)] = rom::jumps(RelocKind::Closed { wide: false, room: ROOM })[..] else { panic!("one jump") };
+        let [(site, target)] = rom::jumps(RelocKind::Closed { wide: false, slice: false, room: ROOM })[..] else { panic!("one jump") };
         assert_eq!((wide[site - 1], wide[target]), (0x61, 0x5b));
         assert!(Item::Code(wide).whole() && Item::Code(recover.to_vec()).whole() && !Item::Code([&[0x7f][..], &[0; 32]].concat()).whole());
     }

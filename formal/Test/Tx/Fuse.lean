@@ -46,7 +46,7 @@ example : ([(.ask (.call 1 1 1) (.words []) 6),(.ask (.callcode 1 1 1) (.words [
       kept (.read (.slot 0) 4 (.branch 3 (f .pass) .pass (.read (.slot 0) 5 (.finish [5]))))) = true := by
   decide +kernel
 -- A STATICCALL, a precompile and what is read of accounts and replies write nothing.
-example : ([(.ask (.static 1 1) (.words []) 6),(.closed .ecRecover [0,0,0,0] 6),(.look .gas 6),(.look (.balance 1) 6),
+example : ([(.ask (.static 1 1) (.words []) 6),(.closed (.words .ecRecover) [0,0,0,0] 6),(.look .gas 6),(.look (.balance 1) 6),
     (.code 1 1 [6,7]),(.reply 0 6)] : List (Flow → Flow)).all (fun f =>
       fused (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5])))) ==
         .read (.slot 0) 4 (f (.alias 4 5 (.finish [5]))) &&
@@ -55,7 +55,7 @@ example : ([(.ask (.static 1 1) (.words []) 6),(.closed .ecRecover [0,0,0,0] 6),
       fused (.read (.slot 0) 4 (.branch 3 (f .pass) .pass (.read (.slot 0) 5 (.finish [5])))) ==
         .read (.slot 0) 4 (.branch 3 (f .pass) .pass (.alias 4 5 (.finish [5])))) = true := by decide +kernel
 -- Each binds a word anew: what was known of the old one ends.
-example : ([(.ask (.static 1 1) (.words []) 4),(.closed .ecRecover [0,0,0,0] 4),(.look .gas 4),(.code 1 1 [4]),
+example : ([(.ask (.static 1 1) (.words []) 4),(.closed (.words .ecRecover) [0,0,0,0] 4),(.look .gas 4),(.code 1 1 [4]),
     (.code 1 1 [6,4]),(.reply 0 4)] : List (Flow → Flow)).all
       (fun f => kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5]))))) = true := by decide +kernel
 -- Another key and the other store.
@@ -133,7 +133,7 @@ theorem static_sees (cd : Tarn.Tx.TxCall) (st : cd.static = true) (zero : cd.toC
     simp [Entry.run,Entry.runWith,Flow.run,Flow.eval,this]
 
 -- Everything else keeps it: another key of the store may be this one.
-example : ([(.read (.slot 3) 4),(.require 3 []),(.closed .ecRecover [0,0,0,0] 4),(.look .gas 4),
+example : ([(.read (.slot 3) 4),(.require 3 []),(.closed (.words .ecRecover) [0,0,0,0] 4),(.look .gas 4),
     (.look (.balance 1) 4),(.code 1 1 [4]),(.create 1 none (.plain (.words [])) 4),(.ask (.static 1 1) (.words []) 4),
     (.reply 0 4),(.method),(fun p => .choose 3 p p),(.branch 3 .pass .pass),(loop (.next [10] [4]))] :
     List (Flow → Flow)).all (fun f => kept (.write false 0 1 (f (.write false 0 3 (.finish []))))) = true := by

@@ -655,7 +655,7 @@ private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p
   | closed pc xs j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
-    exact congrArg (closedCall cd pc _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
@@ -748,7 +748,7 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | closed pc xs j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
-    exact congrArg (closedCall cd pc _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]

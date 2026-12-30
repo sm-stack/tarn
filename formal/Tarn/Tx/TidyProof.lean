@@ -919,11 +919,9 @@ private theorem firstWord_lt (bs : List Nat) : firstWord bs < W := by
   simp only [List.length_append,List.length_map,List.length_take,List.length_replicate]
   omega
 
-theorem recovered_same {cd pc xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : closedCall cd pc xs k = closedCall cd pc xs k' := by
-  unfold closedCall recovered
-  split
-  · rfl
-  · exact same _ _ (firstWord_lt _)
+theorem recovered_same {cd pc xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : closedRun cd pc xs k = closedRun cd pc xs k' := by
+  simp only [closedRun,closedCall,recovered]
+  repeat' first | rfl | split | exact same _ _ (firstWord_lt _)
 
 theorem pick_word {bs : List Nat} {off : Nat} : ∀ n i, ∀ x ∈ pick (codeWord bs off) n i, x < W
   | 0,_,_,h => by cases h
