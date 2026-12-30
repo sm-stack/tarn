@@ -404,6 +404,33 @@ private def masked : Nodes :=
 private def copied : Flow := .built 128 11 (.raw 0 2 12 (.done 2)) {} (.log []) (.finish [])
 #guard checks masked (.require 4 [] (.require 8 [] copied)) = some 1
 #guard checks (masked.take 11) (.require 4 [] (.require 8 [] (.finish [2]))) = some 0
+-- The same while a buffer is open, where the test and the copy have a length
+-- each. `len k c` is node `k` as the length of word `c`, from the constant
+-- before it.
+private def mask32 (k c : Nat) : Nodes := [.num 0xffffffff,.op .and [c,k-1]]
+private def mask16 (k c : Nat) : Nodes := [.num 0xffff,.op .and [c,k-1]]
+private def top32 (k c : Nat) : Nodes := [.num 224,.op .shr [k-1,c]]
+private def testing (c : Nat) (tested copied : Nat → Nat → Nodes) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.wvar 2,.num 128] ++ tested 5 c ++ [.num (2^64),.op .lt [5,6],.wvar 8] ++ copied 10 0 ++
+    [.op .add [3,10],.wvar 12,.wvar 13,.wvar 14],
+   .built 128 3 (.require 7 [] (.raw 1 10 11 (.done 10))) {} (.log []) (.finish [])⟩
+/-- For each length that is copied, whether the checker of the code knows it. -/
+private def bounds (a : DAG.Entry) : Option (List Bool) :=
+  (tidied a).map fun (b,_) => (Tidying.lengths b.nodes (· == ·) b.body []).map (·.2)
+
+#guard [mask32,mask16,top32].all fun len => bounds (testing 0 len len) == some [true]
+-- The test is of another word, or of other bits of it.
+#guard bounds (testing 1 mask32 mask32) == some [false] && bounds (testing 0 mask16 mask32) == some [false] &&
+  bounds (testing 0 mask32 mask16) == some [false] && bounds (testing 0 top32 mask32) == some [false]
+#guard only (testing 0 mask32 mask32) [testing 1 mask32 mask32,testing 0 mask16 mask32,testing 0 mask32 mask16]
+
+/-- Both sides of a test copy the bytes, and the first alone tests the length. -/
+private def oneSide : DAG.Entry :=
+  ⟨[.word 4,.word 36,.wvar 2,.num 128] ++ mask32 5 0 ++ [.num (2^64),.op .lt [5,6],.wvar 8] ++ mask32 10 0 ++
+    [.op .add [3,10],.wvar 12] ++ mask32 14 0 ++ [.op .add [3,14],.wvar 16,.wvar 17,.wvar 18,.wvar 19],
+   .built 128 3 (.fork 1 (.require 7 [] (.raw 1 10 11 (.done 10))) (.raw 1 14 15 (.done 14))) {} (.log []) (.finish [])⟩
+#guard bounds oneSide == some [true,false]
+
 -- A fact about a word goes when the word is bound again.
 example : kept [.word 4,.wvar 1,.op .add [0,1]] [1] [0,1,2] = [0] := by decide +kernel
 
@@ -427,6 +454,9 @@ private def starts (b : DAG.Entry) (base : Nat) : Bool := match b.body with
 #guard [64,320].all fun to => (raised listed to).any (starts ·.1 to)
 -- Lower than it was there is no such start.
 #guard (raised listed 32).any (starts ·.1 64)
+-- The length and its test are one from there too.
+#guard (raised (testing 0 mask32 mask32) 320).any fun (b,_) => starts b 320 &&
+  (Tidying.lengths b.nodes (· == ·) b.body []).map (·.2) == [true]
 -- The list may not have its own end as a word: from another start that is
 -- another one.
 #guard (tidied (listed 7)).isSome && (raised (listed 7) 320).isNone

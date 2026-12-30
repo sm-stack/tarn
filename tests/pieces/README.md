@@ -16,6 +16,7 @@ does.
 | `marked` in [marked](marked) | such a loop in one side of an `if` and pieces that the other side logs |
 | `check` in [crowded](crowded) | a loop with more words than a DUP reaches, and a call in it whose data has any length |
 | `mixed` in [kept](kept) | 18 words that each turn of a loop reads while it writes a list |
+| the seven methods of [lengths](lengths) | bytes behind an open list, whose length is a mask, a shift or a sum |
 | `four`, `order`, `pressed` in [words](words) | hashes of 4 and 12 words, a digest of 66 bytes, and 18 words that are read again after a hash |
 
 `bytesOf n x` is the last `n` bytes of a word. It may stand between other
@@ -48,12 +49,18 @@ A hash of bytes whose number the source fixes is no buffer: it is a node of the
 graph, and words may stay in memory across it. `words` has those, and `pressed`
 has no layout without that.
 
+`lengths` is of what the source says twice. `CallBytes.bytes` tests a length and
+then copies as many bytes, and where the length is `wand size 0xffffffff` each has
+a node of its own. The checker of the code learns a length from its test alone, so
+the two have to be one node, before a list opens and while it is open.
+
 [Statements.lean](formal/Statements.lean) proves the runtime for calldata of
 any length and every answer of the accounts called. That the bytes are what
 Solidity's `abi.encode` gives is tested and not proved.
 [Negative.lean](formal/Negative.lean) and those of [marked](marked/formal/Negative.lean),
-[words](words/formal/Negative.lean) and [kept](kept/formal/Negative.lean) have
+[words](words/formal/Negative.lean), [kept](kept/formal/Negative.lean) and
+[lengths](lengths/formal/Negative.lean) have
 changes of one place in the runtime or in what is claimed of it, and the check
-refuses them. `make check` also runs the five runtimes in revm
+refuses them. `make check` also runs the six runtimes in revm
 ([test](../../evmrun/tests/pieces.rs)). What no rule covers is in
 [Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the message of each.

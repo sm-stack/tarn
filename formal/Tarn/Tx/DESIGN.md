@@ -2397,7 +2397,10 @@ Of the length of bytes the checker takes what a test said and not what a mask
 says. `x & 0xffffffff < 2^64` always holds, so nothing but the checker needs that
 test. `lengths` in Tidying says of each length whether the checker has seen a test of it, in the entry as it was
 and in the simpler one. Where only the first has it, `find` runs again and keeps
-the first test on the way ([tests/witness](../../../tests/witness/README.md)).
+the first test on the way ([tests/witness](../../../tests/witness/README.md)). It also
+makes one node of that length and of the one in its test, while a buffer is open
+too ([tests/pieces/lengths](../../../tests/pieces/README.md)). All else that is
+computed there stays as it is.
 
 ### Each rule, its mutant and its users
 

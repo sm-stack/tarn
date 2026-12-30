@@ -1,7 +1,8 @@
 //! The runtime of tests/pieces: pieces shorter than a word, what a call
 //! returned in the data of a return and of a revert, a list whose loop stops
 //! early, also in tests/pieces/marked, the loops of tests/pieces/crowded and
-//! tests/pieces/kept and the hashes of tests/pieces/words. Run by `make -C tests/pieces check`.
+//! tests/pieces/kept, the lengths of tests/pieces/lengths and the hashes of
+//! tests/pieces/words. Run by `make -C tests/pieces check`.
 use evmrun::{from_hex, keccak, load_code, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
@@ -316,5 +317,73 @@ fn a_crowded_loop_asks_with_the_bytes_and_adds_up() {
         assert!(reverted(&check(&args(&other, 3, 21, 9))).is_empty(), "{len}: other bytes for who is asked");
         let twice = [shown(owners[0]), shown(owners[0])].concat();
         assert!(reverted(&check(&args(&twice, 2, 10, 9))).is_empty(), "{len}: an owner twice");
+    }
+}
+
+/// `len` bytes of `args` behind a selector, from byte `at` of the calldata on,
+/// and zeros where it ends.
+fn slice(args: &[u8], at: usize, len: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = args.iter().skip(at - 4).take(len).copied().collect();
+    out.resize(len, 0);
+    out
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn bytes_follow_a_list_by_a_length_that_is_worked_out() {
+    let high = n(0xabcd) << 200;
+    for len in LENGTHS {
+        for count in [0, 1, 3] {
+            // Arrange: what the methods cut off is set, but for the shift.
+            let args = |size: U256, x: U256| [words(&[high + n(count as u64), size, x]), data(150)].concat();
+            let mut world = running("lengths/formal", ECHOES);
+            let mut logged = |name: &str, args: &[u8]| {
+                let result = call(&mut world, name, args);
+                output(&result);
+                result.logs()[0].data.clone()
+            };
+            let masked = args(high + n(len as u64), n(7));
+            let list = |args: &[u8]| slice(args, 100, 32 * count);
+            let cases = [
+                ("masked(uint256,uint256)", masked.clone(), len),
+                ("early(uint256,uint256)", masked.clone(), len),
+                ("field(uint256,uint256)", args((n(len as u64) << 224) + high, n(7)), len),
+                ("sum(uint256,uint256)", masked.clone(), len + 2 * count),
+                ("whole(uint256,uint256)", args(n(len as u64), n(7)), len),
+            ];
+
+            for (name, args, len) in cases {
+                // Act
+                let log = logged(name, &args);
+
+                // Assert
+                assert_eq!(log.data.as_ref(), [list(&args), slice(&args, 68, len)].concat(), "{name} {count} {len}");
+                assert_eq!(log.topics()[0].0.to_vec(), args[..32], "{name} {count} {len}");
+            }
+            for (x, between) in [(4, vec![]), (5, vec![5])] {
+                let args = args(high + n(len as u64), n(x));
+                let log = logged("sides(uint256,uint256,uint256)", &args);
+                assert_eq!(log.data.as_ref(), [list(&args), between, slice(&args, 68, len)].concat(), "sides {count} {len} {x}");
+            }
+            let args = args(high + n(len as u64), high + n(33));
+            let one = slice(&args, 68, len);
+            let hash = keccak(&[list(&args), one.clone(), slice(&args, 36, 33), one.clone()].concat());
+            let twice = call(&mut world, "twice(uint256,uint256,uint256)", &args);
+            assert_eq!(output(&twice), keccak(&[one, hash.to_vec()].concat()), "twice {count} {len}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn a_length_of_64_bits_or_more_reverts() {
+    for size in [n(1) << 64, U256::MAX] {
+        for count in [0, 2] {
+            let mut world = running("lengths/formal", ECHOES);
+
+            let result = call(&mut world, "whole(uint256,uint256)", &[words(&[n(count), size]), data(64)].concat());
+
+            assert!(reverted(&result).is_empty(), "{size} {count}");
+        }
     }
 }
