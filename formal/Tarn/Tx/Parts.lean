@@ -1199,6 +1199,7 @@ so an entry that `follow` accepts as a whole is accepted in parts too. -/
 /-- The parts of `follow`: whole, up to a cut and from there on, or the ways
     and the rest of a `choose`, a `branch` or a loop. -/
 inductive Split where
+  | buffer (a b : Grow) (on : Seen)
   | whole
   | cut (n : Nat × Nat) (on : Seen) (rest : Split)
   | fork (yes no : Split)
@@ -1279,7 +1280,9 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
   let rec go (at_ : Stop) (p' : Flow) (pl' : Plan) (q' : Flow) (found : List Stop) : List Stop :=
     let next := p'.drop 1
     let own := p'.steps - next.steps
-    if limit < own then found else match p' with
+    -- Leave a large buffer for its own check, including one inside a turn.
+    let separate := 1024 < m.a.nodes && p'.buffered && (own > 1 || p' matches .built ..)
+    if limit < own || separate then found else match p' with
     | .choose .. => found
     | _ => match m.past pl' at_.on p' q' with
       | none => found
@@ -1292,7 +1295,9 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
 
 /-- The parts of a check that holds, each of about `limit` steps. -/
 partial def split (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : Split :=
-  if p.steps ≤ limit then .whole else match p,q with
+  let deep := 1024 < m.a.nodes && p.buffered
+  if p.steps ≤ limit && !deep then .whole else match p,q with
+  | .built _ _ a _ _ _,.built _ _ b _ _ _ => .buffer a b (m.visits pl.size pl.lo st)
   | .choose _ x y,.choose _ x' y' =>
     .fork (split limit x (pl.side true) (m.side true p pl st) x') (split limit y (pl.side false) (m.side false p pl st) y')
   | _,_ => match m.stops limit p pl st q with
