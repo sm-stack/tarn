@@ -403,6 +403,23 @@ fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words)
 }
 
 #[test]
+fn fixed_tables_reserve_their_words_until_a_scalar_return() {
+    let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let mut builder = Builder::new(&low, &Options::default());
+    builder.keep_from(32);
+    let free = builder.asides();
+    let mut seen = 0;
+    for (id, op) in low.ops.iter().enumerate() {
+        if matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)) {
+            assert_eq!(free[&id], [0]);
+            assert_eq!(builder.open[&id].places, 0);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 2);
+}
+
+#[test]
 fn ordered_guard_cannot_cross_a_write() {
     let (_, _, built) = laid("W 0\nU 1\neffect SStore - 1 0\neffect Check 2 0\neffect SStore 3 0 1\neffect Finish 4 0\nO 5\n");
     let world = evmrun::World::new(&built.linked());

@@ -132,14 +132,18 @@ pub(super) struct Buffer {
 /// All operations between an `Open` and what takes its bytes after it. They are
 /// in the order of their effects.
 fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
-    use crate::graph::Effect::{Built, Open, Over};
+    use crate::graph::Effect::{Built, Finish, Open, Over};
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(taken @ (Built(..) | Over(_)), _, mut before) = *op else { continue };
+        let LOp::Effect(taken, _, mut before) = *op else { continue };
+        // A fixed table can go out of scope without handing its bytes to
+        // another operation. Keep its addresses reserved up to the exit.
+        if !matches!(taken, Built(..) | Over(_) | Finish) && !taken.exits() { continue; }
         let lead = if let Built(_, span) = taken { 32 * span.stored() } else { 0 };
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
+            if matches!(op, Built(..) | Over(_)) { break; }
             if let Open(base) = op {
                 let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
                 open.extend((id as usize..=end).map(|id| (id, buffer)));
