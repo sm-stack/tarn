@@ -1844,6 +1844,8 @@ private structure Lists where
   now : List Listed := []
   /-- The scalar turn for which the stack already has fresh names. -/
   abstracted : Option Expr := none
+  /-- The unchanged table expected by a surrounding scalar continuation. -/
+  beside : Option Expr := none
 
 /-- Transport the byte equations of each live region into a child loop. -/
 private def suspendedLists (suspended : List Listed) (us below : Expr) (skip : Option Nat := none) : MetaM (List Listed) := do
@@ -2304,7 +2306,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     -- stack before binding a turn and transport all its byte equations.
     -- A scalar captured before the loop keeps the original memory, even
     -- when its expression contains the same table as the current turn.
-    unless l.bs.isFVar && l.us.isFVar && (l.table.isNone || l.apart || words.isSome || lists.abstracted == some src) do
+    unless l.bs.isFVar && l.us.isFVar && (l.table.isNone || (l.apart && !more.isEmpty) || lists.beside == some l.bs || words.isSome || lists.abstracted == some src) do
       return ← withLocalDeclD `bs (toTypeExpr (List Nat)) fun bs => do
         withLocalDeclD `us (← inferType l.us) fun us => do
         withLocalDeclD `same (← mkEq bs l.bs) fun same => do
@@ -2346,7 +2348,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           withLocalDeclD `o goes fun o => do
           withLocalDeclD `hn (← leads next k) fun hn => do
           withLocalDeclD `ho (← leads out o) fun ho => withLocalDeclD `s own fun s => do
-            let h ← linkAction cd hash eq {lists with now := lists.now.map around} s (turn.beta #[i,make ys,next,out])
+            let h ← linkAction cd hash eq {lists with now := lists.now.map around, beside := some bs} s (turn.beta #[i,make ys,next,out])
             let to ← checked [next,out] h none
             return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,← mkLambdaFVars #[i,ys,next,out,k,o,hn,ho,s] h)
         let (R,hr) ← withLocalDeclD `s own fun s => do

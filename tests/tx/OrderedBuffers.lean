@@ -105,3 +105,30 @@ def captured : Tx (List Nat) := Tarn.Tx.View.toTx (liftM capturedBody)
 plain_kernel captured
 /-- info: 'captured.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms captured.stdCore
+
+-- The inner scalar loop returns to the same surrounding continuation.
+-- The later table loop still has to distinguish a captured read from the
+-- current iteration's read, even when the index has the same expression.
+def nestedScalarBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 8 (0 : Nat)
+    for i in [0:8] do
+      a[i] := loadWord (32*i)
+    let mut count := 0
+    for i in [0:4] do
+      let mut sum := a[i]
+      for j in [0:4] do
+        sum := sum + a[j]
+      count := count + sum
+    for i in [0:4] do
+      let old := a[i]
+      let mut sum := count
+      for j in [0:4] do
+        sum := sum + a[j] + old
+      a[i] := sum
+    return [count,a[2]]
+
+def nestedScalar : Tx (List Nat) := Tarn.Tx.View.toTx (liftM nestedScalarBody)
+plain_kernel nestedScalar
+/-- info: 'nestedScalar.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms nestedScalar.stdCore
