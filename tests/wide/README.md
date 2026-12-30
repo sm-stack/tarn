@@ -1,11 +1,11 @@
 # A table of 32 methods
 
-What a wide contract costs to check. Each row of `tx_dispatch` in
-[Main.lean](formal/Main.lean) has two views, two setters with checked
+What a wide contract costs to check. Each row of `contract` in
+[Main.lean](src/Main.lean) has two views, two setters with checked
 arithmetic, two methods with a mapping and an event, a call of unknown code
 and a loop, so the first row or two are the same mix with 8 or 16 methods.
 
-[Statements.lean](formal/Statements.lean) gives `tx_segments` no names: the
+[Statements.lean](src/Statements.lean) gives `tx_segments` no names: the
 blocks are called after the methods, and those after a call `deposit1`,
 `deposit2` and so on. [Negative.lean](formal/Negative.lean) has a changed
 index, a changed arm and a changed certificate that each check refuses, and

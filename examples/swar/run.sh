@@ -45,7 +45,7 @@ MANIFEST
         echo "$name $action"
         args=("$action")
         if [[ $action == build ]]; then args+=(--fast); fi
-        if [[ $action == audit ]]; then args+=(.tarn/out/bench.hex); fi
+        if [[ $action == audit ]]; then args+=(out/bench.hex); fi
         log="$work/$name.$action"
         guard /usr/bin/time -l tarn "${args[@]}" > "$log" 2>&1 || {
             cat "$log" >&2

@@ -9,8 +9,8 @@ TARN := ../../target/release/tarn
 
 check: regen
 	test -f out/Witness.sites
-	grep -q '^def asks : Asking.Asks := .first 2 ' formal/Witness.lean
-	cd formal && lake build +Negative
+	grep -q '^def asks : Asking.Asks := .first 2 ' src/Witness.lean
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test weights -- --ignored
 
 regen:

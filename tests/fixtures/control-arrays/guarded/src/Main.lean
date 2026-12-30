@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 /- A guard before an array in a project that is a bundle. The cheapest bundle

@@ -22,7 +22,7 @@ upper list has gone for the last time.
 Memory costs what the room does, whether the lower list fills it or not. A
 source that has the choice hands over last the list with fewer words a turn.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length and every answer of the accounts called. It says nothing of gas.
 [Negative.lean](formal/Negative.lean) has changes of one place in the runtime,
 which the check refuses. `make check` also runs the runtime in revm

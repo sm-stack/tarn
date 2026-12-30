@@ -1,5 +1,4 @@
 name = "chosen"
-tarn_path = "../../../.."
 
 [[test]]
 name = "the array itself"

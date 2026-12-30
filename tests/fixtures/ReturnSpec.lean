@@ -1,8 +1,6 @@
 import «mixed-returns».src.Main
 import Tarn.Surface.DynamicReturn
 
--- Generate the same dispatcher that the project verifies.
-run_cmd do discard <| Tarn.Prelude.exportContract `Mixed
 
 namespace Mixed
 open Tarn Kernel Kernel.DynamicReturn

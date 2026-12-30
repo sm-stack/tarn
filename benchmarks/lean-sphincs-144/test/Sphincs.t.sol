@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.34;
 
-import {SphincsDeploy} from "../.tarn/out/SphincsDeploy.sol";
+import {SphincsDeploy} from "../out/SphincsDeploy.sol";
 
 interface Vm {
     struct Gas {

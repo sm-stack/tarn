@@ -1,7 +1,6 @@
 name = "mix"
 entry = "mix"
 signatures = ["mix(uint256,uint256)(uint256,uint256)"]
-tarn_path = "../../.."
 
 [[test]]
 name = "mix 7 and 11"

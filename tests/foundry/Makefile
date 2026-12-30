@@ -29,4 +29,4 @@ bundle:
 	cp -R $(BUNDLE)/src out/bundle/
 	sed 's|^tarn_path = .*|tarn_path = "../../../.."|' $(BUNDLE)/Tarn.toml > out/bundle/Tarn.toml
 	cd out/bundle && $(abspath $(TARN)) build --no-verify
-	cp out/bundle/.tarn/out/*TableSums*.sol out/src
+	cp out/bundle/out/*TableSums*.sol out/src

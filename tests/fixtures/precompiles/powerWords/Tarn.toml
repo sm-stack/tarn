@@ -1,5 +1,4 @@
 name = "powerwords"
-tarn_path = "../../../.."
 
 [[test]]
 name = "modexp two words"

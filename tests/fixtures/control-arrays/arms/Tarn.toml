@@ -1,6 +1,5 @@
 name = "arms"
 entry = "arms"
-tarn_path = "../../../.."
 
 [[test]]
 name = "small"

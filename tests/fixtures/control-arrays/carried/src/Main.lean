@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
@@ -6,7 +6,6 @@ open scoped Tarn.Surface.WordOps
    of one turn at most, and `dst`, `claim` and `digest` start in its state: they
    are not handed over a second time beside it. -/
 
-@[external "carried(uint256,uint256)(uint256)"]
 def carried (seed start : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut s := Array.replicate 96 (0 : Nat)
@@ -27,3 +26,5 @@ def carried (seed start : Nat) : Pure Nat := tarn_do
           s[dst+k] := claim
         dst := dst + 12
     return claim + s[9] + s[40]
+
+contract [carried "carried(uint256,uint256)(uint256)"]

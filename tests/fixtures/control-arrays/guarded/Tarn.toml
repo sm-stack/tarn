@@ -1,6 +1,5 @@
 name = "guarded"
 entry = "guarded"
-tarn_path = "../../../.."
 
 # Room for the array and four frames in one contract, and two in the other.
 [build]

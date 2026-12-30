@@ -1,4 +1,3 @@
-kind = "tx"
 name = "morpho"
 entry = "dispatch"
 constructor = "create"

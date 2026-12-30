@@ -26,8 +26,8 @@ contract ZkLighterTest {
 
     address immutable pinned = deploy(".tarn/reference/ZkLighterVerifier.bin");
     address immutable deployedKey = deploy(".tarn/reference/mainnet/ZkLighterVerifier.bin");
-    address immutable tarn = deploy(".tarn/out/zklighter.creation.hex");
-    address immutable tarnMainnet = deploy(".tarn/mainnet/.tarn/out/zklighter.creation.hex");
+    address immutable tarn = deploy("out/zklighter.creation.hex");
+    address immutable tarnMainnet = deploy(".tarn/mainnet/out/zklighter.creation.hex");
 
     function deploy(string memory path) private returns (address target) {
         bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(path)));

@@ -226,7 +226,7 @@ against `0xde8f50a1` using EthLib. EthLib's evaluated Keccak-256 of the runtime 
 `0x8d9411f823e5d0470107e3d2280b11fb0775e8d8304a6dad81a506a50154c4d9`.
 Compare this with EXTCODEHASH at the intended address. The reference
 comes from the generated runtime, without init code. Reproduce it from
-the benchmark directory with `cast keccak "0x$(cat .tarn/out/xmss160.hex)"`.
+the benchmark directory with `cast keccak "0x$(cat out/xmss160.hex)"`.
 This build-time cross-check does not attest to any deployment.
 
 The optional target shares Level 2's Tarn dependency. The default build
@@ -277,9 +277,9 @@ lake env leanchecker --fresh Bridge
 
 The isolated Lake project uses Lean 4.36.0. Its [contract wrapper](bridge/contract/lakefile.toml)
 loads the generated proof parts. The relative link `contract/Compiled.lean`
-points to the generated `.tarn/Statements.lean` so upstream's
+points to the generated `src/Statements.lean` so upstream's
 `Statements.Security` and `Statements.Correctness` remain resolvable during
 fresh replay. Build the contract first. If a different runtime changes the
-number of proof parts, update the wrapper's globs from `.tarn/Artifact.modules`.
+number of proof parts, update the wrapper's globs from `src/Artifact.modules`.
 The [verification record](bridge/Verification.md) lists wall times, theorem
 names and Lean's axiom reports.

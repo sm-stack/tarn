@@ -26,7 +26,7 @@ check:
 	@$(MAKE) --no-print-directory layout digest
 
 layout:
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 digest:

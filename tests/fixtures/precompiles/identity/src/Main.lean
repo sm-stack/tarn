@@ -1,6 +1,7 @@
-import Tarn.Precompiles
+import Tarn
 open Tarn.Surface
 
-@[external "run(bytes)(bytes32)"]
-def run [CallCtx] (input : BytesSlice) : May Bytes32 :=
+def run [CallCtx] (input : CallBytes) : May Bytes32 :=
   identityWord input
+
+contract [run "run(bytes)(bytes32)"]

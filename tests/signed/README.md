@@ -24,7 +24,7 @@ data. `price` takes a `uint160` and a `uint24` as they are.
 definitions are Solidity's is not proved but compared:
 [tests/foundry](../foundry/README.md) has the same contract in Solidity and
 holds the answer, the logs and the slots of both side by side, on words next to
-every limit and on random ones. [Spec.lean](formal/Spec.lean) proves of `owe`
+every limit and on random ones. [Spec.lean](src/Spec.lean) proves of `owe`
 that the sum is that of the integers.
 [Negative.lean](formal/Negative.lean) takes the sign out of an instruction, and
 the check refuses each such code.

@@ -9,5 +9,5 @@ cache_path = ".tarn/forge-cache"
 fs_permissions = [
   { access = "read", path = "./fixtures" },
   { access = "read", path = "./test/mode3.abi" },
-  { access = "read", path = "./.tarn/out" },
+  { access = "read", path = "./out" },
 ]

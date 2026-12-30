@@ -2,7 +2,7 @@
 pragma solidity 0.8.39;
 
 import {LeanSphincs} from "./LeanSphincs.sol";
-import {Sphincs160Deploy} from "../.tarn/out/Sphincs160Deploy.sol";
+import {Sphincs160Deploy} from "../out/Sphincs160Deploy.sol";
 
 interface Vm {
     struct Gas {

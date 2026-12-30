@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def hashPair [ChainCtx] (a b : Bytes32) : Bytes32 :=
@@ -12,7 +12,6 @@ def MerklePath.step [CallCtx] (state : Bytes32 × Nat) : Bytes32 × Nat :=
   (hashPair state.1 x, Tarn.wadd state.2 32)
 
 -- Process four siblings at a time, then finish the remaining zero to three.
-@[external]
 def MerklePath.verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32) : Pure Bool := tarn_do
   let mut s := (leaf, proof.off)
   for _ in [0:Tarn.wshr 2 proof.len] do
@@ -23,3 +22,5 @@ def MerklePath.verify [CallCtx] (proof : CallArray Bytes32) (root leaf : Bytes32
   for _ in [0:Tarn.wand proof.len 3] do
     s := step s
   return s.1 == root
+
+contract TypedVerify [MerklePath.verify]

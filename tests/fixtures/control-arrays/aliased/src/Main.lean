@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 /-- The array it returns is the one it is given. -/
@@ -6,7 +6,6 @@ open Tarn Tarn.Prelude
   return (c, wadd c[0]! n)
 
 /-- `t` starts in the memory of `c`, which is read after a write to `t`. -/
-@[external "aliased(uint256,uint256)(uint256,uint256)"]
 def aliased (n v : Word) : May (Word × Word) := kernel_do
   let i := wand n 3
   let mut c := zeros 4
@@ -17,3 +16,5 @@ def aliased (n v : Word) : May (Word × Word) := kernel_do
   t[i] := v
   let (u, _) ← same t s
   return (u[0]!, c[i]!)
+
+contract [aliased "aliased(uint256,uint256)(uint256,uint256)"]

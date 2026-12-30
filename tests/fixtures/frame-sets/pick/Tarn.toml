@@ -1,6 +1,5 @@
 name = "pick"
 entry = "contract"
-tarn_path = "../../../.."
 
 [[profile]]
 name = "pick"

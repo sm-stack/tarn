@@ -23,7 +23,7 @@ LIBS := fixed-point bit merkle date-time ecdsa hash sort base64 ownable ownable-
 PURE := sha2
 ALL  := $(LIBS) $(PURE)
 # Where the proved runtime of one is.
-code = $(if $(filter $(PURE),$1),$1/.tarn/out/$1.hex,$1/out/Witness.hex)
+code = $(if $(filter $(PURE),$1),$1/out/$1.hex,$1/out/Witness.hex)
 
 .PHONY: check $(ALL:%=check-%) copies digest record fetch reference compare audit $(ALL:%=audit-%)
 # Lean runs one at a time: a build takes 2.3 GB.
@@ -34,7 +34,7 @@ check: $(ALL:%=check-%)
 
 # One library: the build, the proof of its bytes and then its Spec.lean.
 $(LIBS:%=check-%): check-%: copies
-	cd $* && ../$(TARN) build && cd formal && lake build +Spec
+	cd $* && ../$(TARN) build && cd src && lake build +Spec
 $(PURE:%=check-%): check-%: copies
 	cd $* && ../$(TARN) build && cd spec && lake build
 
@@ -42,14 +42,14 @@ $(PURE:%=check-%): check-%: copies
 # only its own directory.
 copies:
 	@for file in Words Encoded; do for lib in bit date-time; do \
-	  cmp fixed-point/formal/$$file.lean $$lib/formal/$$file.lean || exit 1; done; done
-	@for lib in ecdsa sort base64; do cmp hash/formal/Given.lean $$lib/formal/Given.lean || exit 1; done
-	@cmp hash/formal/Given.lean sha2/spec/Given.lean
-	@for file in Words WideProof; do cmp fixed-point/formal/$$file.lean erc4626/formal/$$file.lean || exit 1; done
-	@cmp erc721/formal/Nested.lean erc4626/formal/Nested.lean
-	@for file in Owned OwnedSpec; do cmp ownable/formal/$$file.lean ownable-roles/formal/$$file.lean || exit 1; done
+	  cmp fixed-point/src/$$file.lean $$lib/src/$$file.lean || exit 1; done; done
+	@for lib in ecdsa sort base64; do cmp hash/src/Given.lean $$lib/src/Given.lean || exit 1; done
+	@cmp hash/src/Given.lean sha2/spec/Given.lean
+	@for file in Words WideProof; do cmp fixed-point/src/$$file.lean erc4626/src/$$file.lean || exit 1; done
+	@cmp erc721/src/Nested.lean erc4626/src/Nested.lean
+	@for file in Owned OwnedSpec; do cmp ownable/src/$$file.lean ownable-roles/src/$$file.lean || exit 1; done
 	@for file in Token TokenSpec; do for lib in weth erc4626; do \
-	  cmp erc20/formal/$$file.lean $$lib/formal/$$file.lean || exit 1; done; done
+	  cmp erc20/src/$$file.lean $$lib/src/$$file.lean || exit 1; done; done
 
 digest:
 	@shasum -a 256 -c --quiet proved.sha256 || { echo "out/ is not the code that was proved. Run make check"; exit 1; }
@@ -129,7 +129,7 @@ audit: $(ALL:%=audit-%)
 $(LIBS:%=audit-%): audit-%: check-%
 	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
 	cd $* && ../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms
-	cd $*/formal && lake env leanchecker --fresh Spec
+	cd $*/src && lake env leanchecker --fresh Spec
 $(PURE:%=audit-%): audit-%: check-%
 	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
 	cd $*/spec && ../../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms

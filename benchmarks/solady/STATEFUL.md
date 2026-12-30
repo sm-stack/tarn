@@ -469,7 +469,7 @@ the source:
    own directory. So Owned.lean and Token.lean are copies in two and three projects,
    and Words.lean, WideProof.lean and Nested.lean are in the vault again.
    `make copies` compares them.
-6. The rules of `tx_spec` have none for a `Query` with a packed hash. Each Spec has
+6. The rules of `tarn_spec` have none for a `Query` with a packed hash. Each Spec has
    its own (`slot_wp`), of a few lines.
 7. A parameter cannot be a `bytes4`. `supportsInterface` is `raw` in the table: it reads
    its calldata itself and has the test of the size and of the bits below the four
@@ -481,5 +481,5 @@ the source:
    passed on in a branch of its own.
 10. A build for gas has no limit on how often it writes a shared step again but the
    size of a contract. What that costs is [above](#size-and-deployment).
-11. The rules of `tx_spec` have none for `Tx.gas`, and one in each Spec is of three
+11. The rules of `tarn_spec` have none for `Tx.gas`, and one in each Spec is of three
    lines.

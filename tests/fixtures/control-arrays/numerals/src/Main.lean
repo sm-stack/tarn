@@ -1,11 +1,11 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
 /- A table of numerals named above a branch and read below it, where the code
    after the branch is a loop of one turn that takes the array it writes. -/
 
-error! BadRound()
+error! BadRound
 
 @[internal] def low (input : Array Nat) (x : Nat) : Pure (Array Nat) := tarn_do
   unchecked do
@@ -30,7 +30,6 @@ error! BadRound()
     s[2] := s[2] ^^^ roots[round]
     return s
 
-@[external "numerals(uint256,uint256)(uint256,uint256,uint256)"]
 def numerals (round x : Nat) : Pure (Nat × Nat × Nat) := tarn_do
   require! round < 3, BadRound
   unchecked do
@@ -39,3 +38,5 @@ def numerals (round x : Nat) : Pure (Nat × Nat × Nat) := tarn_do
     s[1] := 1
     s ← step s round x
     return (s[0], s[1], s[2])
+
+contract [numerals "numerals(uint256,uint256)(uint256,uint256,uint256)"]

@@ -1,5 +1,4 @@
 name = "ripemd"
-tarn_path = "../../../.."
 
 [[test]]
 name = "RIPEMD160 abc"

@@ -11,7 +11,7 @@ SMALL := 200
 .PHONY: check regen split audit
 
 check: regen split
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test tables -- --ignored --nocapture
 
 regen:

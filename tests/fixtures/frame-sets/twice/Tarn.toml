@@ -1,6 +1,5 @@
 name = "twice"
 entry = "contract"
-tarn_path = "../../../.."
 optimizer_runs = 100000
 
 [build]

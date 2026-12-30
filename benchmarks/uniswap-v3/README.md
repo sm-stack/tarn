@@ -11,13 +11,13 @@ that of this repository, and the two files of FullMath are under MIT: see
 | --- | --- | --- |
 | [FullMath.lean](formal/FullMath.lean) | FullMath.sol | `a * b / d` through 512 bits. It needs nothing else of this directory |
 | [FullMathProof.lean](formal/FullMathProof.lean) | | That it is exact |
-| [Spec.lean](formal/Spec.lean) | | That the bytecode is, for a call of `mulDiv` |
+| [Spec.lean](src/Spec.lean) | | That the bytecode is, for a call of `mulDiv` |
 | [BitMath.lean](formal/V3/BitMath.lean) | BitMath.sol | The highest and the lowest bit, with CLZ |
 | [TickMath.lean](formal/V3/TickMath.lean) | TickMath.sol | The price at a tick and back |
 | [SqrtPriceMath.lean](formal/V3/SqrtPriceMath.lean) | SqrtPriceMath.sol | Amounts between two prices and the price after an amount |
 | [SwapMath.lean](formal/V3/SwapMath.lean) | SwapMath.sol | One step of a swap |
 | [UnsafeMath.lean](formal/V3/UnsafeMath.lean), [LiquidityMath.lean](formal/V3/LiquidityMath.lean) | the same | A quotient rounded up, and liquidity with its change |
-| [Main.lean](formal/Main.lean) | | Each of the 15 functions as a method, to compare it by itself |
+| [Main.lean](src/Main.lean) | | Each of the 15 functions as a method, to compare it by itself |
 
 ## Two builds of the original
 
@@ -251,7 +251,7 @@ FullMath computes, for all words `a`, `b` and `d`, with the same two axioms:
 | `mulDivRoundingUp_exact` | The same with the quotient rounded up |
 | `mulDivRound_exact` | Both, by a flag |
 
-[Spec.lean](formal/Spec.lean) puts the two together, with the same axioms.
+[Spec.lean](src/Spec.lean) puts the two together, with the same axioms.
 `runtime_mulDiv` says that the proved bytes, called with Solidity's encoding of
 `mulDiv(a, b, d)` and no value, return `a * b / d` rounded down if `d` is not 0
 and that is a word, and otherwise revert with no data. The storage stays as it

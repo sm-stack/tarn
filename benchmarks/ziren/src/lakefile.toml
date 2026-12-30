@@ -1,0 +1,10 @@
+name = "ziren"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Air", "Artifact", "Chips", "Constants", "Draw", "DryRun", "Export", "Extension", "Initial", "Jagged", "Lanes", "Main", "Monomials", "Params", "Paths", "Planned", "Poseidon", "Powers", "Quartic", "Reduction", "Refined", "Rounds", "Selectors", "Sponge", "Statements", "Transcript", "Whir", "Wire"]

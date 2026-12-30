@@ -1,5 +1,4 @@
 name = "handed"
-tarn_path = "../../../.."
 
 [[test]]
 name = "a small word"

@@ -1,5 +1,4 @@
 name = "ForwardArray"
-tarn_path = "../../.."
 
 [[test]]
 name = "replaced middle lane"

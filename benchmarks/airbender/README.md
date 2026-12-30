@@ -228,7 +228,7 @@ for this two-contract bundle, run
 
 ```sh
 sat=$(sed -n 's/.*SAT_0 = address(bytes20(hex"\([0-9a-f]*\)")).*/\1/p' adapter/Pins.sol)
-evmrun prof .tarn/out/airbender.hex file:.tarn/measure/proof.hex "0x$sat=.tarn/out/sat_0.hex"
+evmrun prof out/airbender.hex file:.tarn/measure/proof.hex "0x$sat=out/sat_0.hex"
 ```
 
 Foundry checks empty input and the proof extended with 12 zero bytes.

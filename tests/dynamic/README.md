@@ -19,7 +19,7 @@ But for `getOwners`, which is Safe's, the contract does nothing useful.
 | `ask` | a contract and two `bytes` | calls it with both |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does, for calldata of any length. The exported
+[Main.lean](src/Main.lean) does, for calldata of any length. The exported
 ABI and interface have `bytes32[]` as the source does. `Verified.encodedCall`
 speaks of the words of the array and not of their type. That the bytes are what
 Solidity's `abi.encode` gives is tested here and not proved.

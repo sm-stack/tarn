@@ -1,6 +1,5 @@
 name = "standalone"
 entry = "next"
-tarn_path = "../../../.."
 [[test]]
 name = "some"
 selector = "00000000"

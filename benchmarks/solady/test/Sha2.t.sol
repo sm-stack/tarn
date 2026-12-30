@@ -16,7 +16,7 @@ contract Sha2Test is Beside {
     }
 
     function with(string memory wrapper) private {
-        installFile("sha2/.tarn/out/sha2.hex", wrapper);
+        installFile("sha2/out/sha2.hex", wrapper);
     }
 
     function text(uint256 seed, uint256 n) private pure returns (bytes memory out) {

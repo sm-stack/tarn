@@ -133,7 +133,7 @@ The measurement checks both ABI hashes and copies the raw call to
 after measurement. The native Lean executable imports Main directly.
 Run `cargo run --release -p bench -- check-integrity ziren` to check the bundle.
 Verification, audit and the 24 EVM mutation checks use the release bundle
-in `.tarn/out`. Forge deploys the generated
+in `out`. Forge deploys the generated
 creation code via the deterministic deployer and checks every Tarn runtime.
 The separate Mode 3 wrapper expands the packet and calls Main.
 Use the named gas logs for this fixture. Forge's test totals include file

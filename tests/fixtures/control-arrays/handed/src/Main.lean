@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
@@ -16,10 +16,11 @@ open scoped Tarn.Surface.WordOps
     s[2] := s[2] ^^^ (x >>> round)
     return s
 
-@[external "handed(uint256)(uint256,uint256,uint256)"]
 def handed (x : Nat) : Pure (Nat × Nat × Nat) := tarn_do
   unchecked do
     let mut s := Array.replicate 3 (0 : Nat)
     for round in [0:3] do
       s ← step s round x
     return (s[0], s[1], s[2])
+
+contract [handed "handed(uint256)(uint256,uint256,uint256)"]

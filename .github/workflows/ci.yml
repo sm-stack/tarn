@@ -473,12 +473,12 @@ jobs:
           hash=$({
             git ls-files formal/Tarn formal/Tarn.lean formal/lakefile.toml formal/lake-manifest.json formal/lean-toolchain
             git ls-files src/main.rs src/project.rs src/project
-            git ls-files "$PROJECT/formal" "$PROJECT/Tarn.toml" "$PROJECT/storage.lock.json"
-            printf "$PROJECT/formal/%s\n" Witness.lean Witness.hex
+            git ls-files "$PROJECT/src" "$PROJECT/Tarn.toml" "$PROJECT/storage.lock.json"
+            printf "$PROJECT/src/%s\n" Witness.lean Witness.hex
             # Where a large one has its data.
-            find "$PROJECT/formal/Witness" -name '*.lean' 2>/dev/null || true
+            find "$PROJECT/src/Witness" -name '*.lean' 2>/dev/null || true
             # Only a project with a constructor has one.
-            if grep -q '^constructor' "$PROJECT/Tarn.toml"; then echo "$PROJECT/formal/Creation.lean"; fi
+            if grep -q '^constructor' "$PROJECT/Tarn.toml"; then echo "$PROJECT/src/Creation.lean"; fi
           } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
           echo "key=$BENCH-proved-$hash" | tee -a "$GITHUB_OUTPUT"
 

@@ -1,6 +1,6 @@
 # Minimal ERC-721
 
-[Main.lean](formal/Main.lean) has `balanceOf`, `ownerOf`, `getApproved`,
+[Main.lean](src/Main.lean) has `balanceOf`, `ownerOf`, `getApproved`,
 `approve` and `transferFrom` with both events, and a `mint` for the account
 its constructor names. It is **not a complete ERC-721**: there are no
 operators (`setApprovalForAll`), no `safeTransferFrom` with its call of the
@@ -9,10 +9,10 @@ one ABI word, the minter, which becomes the immutable word of the runtime.
 
 ## What is proved
 
-`Verified.bytecode` in [Statements](formal/Statements.lean) states that the
+`Verified.bytecode` in [Statements](src/Statements.lean) states that the
 672-byte runtime followed by the minter's word behaves as `dispatch`, **if
 the account's code is exactly that**. `Created.bytecode` covers the creation
-frame. [Spec](formal/Spec.lean) derives `transfer_result`: a transfer that
+frame. [Spec](src/Spec.lean) derives `transfer_result`: a transfer that
 returned was of a token its `src` owned, was sent by that owner or the
 approved account, and leaves `dst` as the owner.
 

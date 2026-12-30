@@ -12,8 +12,8 @@ TARN := ../../target/release/tarn
 .PHONY: check regen pay many bytes loop audit
 
 check: regen pay many bytes loop
-	cd formal && lake build +Negative
-	cd formal && lake env lean ../Mutants.lean
+	cd src && lake build +Negative
+	cd src && lake env lean ../Mutants.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test region -- --ignored
 
 # Under this limit only the region saves the code: the scout has 767 B without
@@ -34,23 +34,23 @@ regen:
 pay:
 	cd pay && ../$(TARN) build --runs $(RUNS)
 	test -f pay/out/Shared.region.graph
-	cd pay/formal && lake env lean ../Mutants.lean
+	cd pay/src && lake env lean ../Mutants.lean
 
 many:
 	cd many && ../$(TARN) build --runs $(RUNS)
 	test -f many/out/Shared.region.graph
-	grep -q '^def asks' many/formal/Witness.lean
+	grep -q '^def asks' many/src/Witness.lean
 
 bytes:
 	cd bytes && ../$(TARN) build --runs $(RUNS)
 	test -f bytes/out/Shared.region.graph
-	grep -q '^def asks' bytes/formal/Witness.lean
-	cd bytes/formal && lake env lean ../Mutants.lean
+	grep -q '^def asks' bytes/src/Witness.lean
+	cd bytes/src && lake env lean ../Mutants.lean
 
 # Within the limit an entry with a loop has no region, and the build says why.
 # Under 500 B, which no other build of it meets, the script that `tarn build`
 # leaves finds one. The same script under 450 B says what takes the bytes.
-FITTED = cd loop/formal && lake env lean --run .lake/TxExport.lean $(abspath $(TARN)) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530
+FITTED = cd loop/src && lake env lean --run .lake/TxExport.lean $(abspath $(TARN)) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530
 
 loop:
 	cd loop && ../$(TARN) build --runs $(RUNS) --opt size --no-verify
@@ -59,9 +59,9 @@ loop:
 	grep -q "B before any code is shared" loop/out/over.log
 	$(FITTED) --fit 500
 	test -f loop/out/Shared.region.graph
-	cp loop/out/Witness.lean loop/formal/Witness.lean
-	cd loop/formal && lake build +Statements && lake env lean ../Mutants.lean
-	cd loop/formal && lake env lean ../Parts.lean
+	cp loop/out/Witness.lean loop/src/Witness.lean
+	cd loop/src && lake build +Statements && lake env lean ../Mutants.lean
+	cd loop/src && lake env lean ../Parts.lean
 
 audit: check
 	$(TARN) audit --summary

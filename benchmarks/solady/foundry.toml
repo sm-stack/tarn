@@ -23,7 +23,7 @@ fs_permissions = [
   { access = "read", path = "weth/out" },
   { access = "read", path = "erc721/out" },
   { access = "read", path = "erc4626/out" },
-  { access = "read", path = "sha2/.tarn/out" },
+  { access = "read", path = "sha2/out" },
 ]
 # The EVM that Tarn's model describes.
 evm_version = "osaka"

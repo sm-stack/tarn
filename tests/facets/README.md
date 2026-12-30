@@ -12,7 +12,7 @@ such a contract is cut and proved.
 that no chain has, which makes it a router with two facets. `close` and `peek`
 may not leave the router, and `balanceOf` and `shares` are laid out once. The
 facet of six methods finds them behind a fork.
-[Statements.lean](formal/Statements.lean) has the theorem of all three codes, that
+[Statements.lean](src/Statements.lean) has the theorem of all three codes, that
 the constructor deploys the router and that it looks for both facets before.
 [The Foundry test](test/Facets.t.sol) runs on the exported library, by `tarn test`,
 and `make audit` replays every proof. What an audit refuses is in

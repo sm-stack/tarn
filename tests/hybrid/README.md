@@ -1,7 +1,7 @@
 # A table that is searched by halves
 
 18 methods, a `receive` and a `fallback`, as a wallet has them. The list of
-`tx_dispatch` in [Main.lean](formal/Main.lean) says nothing of an order. The
+`contract` in [Main.lean](src/Main.lean) says nothing of an order. The
 build asks for the four methods with a weight in [Tarn.toml](Tarn.toml) first,
 the heaviest before the others, and finds the other 14 by comparisons of the
 selector: 5 forks, with two or three methods after the last one. Which half a

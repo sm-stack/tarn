@@ -1,3 +1,4 @@
+import Tarn
 -- SPDX-License-Identifier: MIT
 /- That each method of src/Main.lean returns the SHA2-256 hash of exactly the
    bytes that its name says, for the deployed code and for arguments that a
@@ -33,7 +34,7 @@ theorem selectors : methods.map (·.selector) = [0x07283091,0xa9ebe2d3,0xcfe72f3
 private def ends (cd : Call) (own : Own) (x : May Bytes32) : Run :=
   EVM.ended own (Outcome.of (x.bind fun w => .ok [w.val]))
 
-private theorem slice_ends (cd : TxCall) (own : Own) (b : BytesSlice) :
+private theorem slice_ends (cd : TxCall) (own : Own) (b : CallBytes) :
     ends cd.toCall own (@sha256 ⟨cd.toCall⟩ b) = hashed cd own (bytesAt cd.data b.off b.len) := by
   show ends cd.toCall own ((Precompiles.slice cd.toCall .sha256 b.off b.len).bind _) = _
   unfold Precompiles.slice hashed dataBytes
@@ -64,7 +65,7 @@ private theorem cut_at (f : Nat → Nat) (o n first last : Nat) (le : first ≤ 
   rw [Kernel.bytesAt_add, List.drop_left' (Kernel.bytesAt_length ..), Kernel.bytesAt_take _ _ (by omega)]
 
 /-- `last` is not past the end. -/
-private theorem between_ends (cd : TxCall) (own : Own) (b : BytesSlice) (first last : Nat)
+private theorem between_ends (cd : TxCall) (own : Own) (b : CallBytes) (first last : Nat)
     (room : b.off + b.len < W) (hi : last ≤ b.len) :
     ends cd.toCall own (@between ⟨cd.toCall⟩ b first last) = hashed cd own (cut (bytesAt cd.data b.off b.len) first last) := by
   unfold between
@@ -78,7 +79,7 @@ private theorem between_ends (cd : TxCall) (own : Own) (b : BytesSlice) (first l
     rw [show cut _ first last = [] by simp [cut, Nat.sub_eq_zero_of_le (Nat.le_of_not_lt h)]]
     rfl
 
-private theorem part_ends (cd : TxCall) (own : Own) (b : BytesSlice) (first last : U256) (room : b.off + b.len < W) :
+private theorem part_ends (cd : TxCall) (own : Own) (b : CallBytes) (first last : U256) (room : b.off + b.len < W) :
     ends cd.toCall own (@part ⟨cd.toCall⟩ b first last) =
       hashed cd own (cut (bytesAt cd.data b.off b.len) first.val last.val) := by
   unfold part
@@ -92,7 +93,7 @@ private theorem part_ends (cd : TxCall) (own : Own) (b : BytesSlice) (first last
   · simp only [h, ite_false]
     exact between_ends cd own b _ _ room (Nat.le_of_not_lt h)
 
-private theorem rest_ends (cd : TxCall) (own : Own) (b : BytesSlice) (first : U256) (room : b.off + b.len < W) :
+private theorem rest_ends (cd : TxCall) (own : Own) (b : CallBytes) (first : U256) (room : b.off + b.len < W) :
     ends cd.toCall own (@rest ⟨cd.toCall⟩ b first) = hashed cd own ((bytesAt cd.data b.off b.len).drop first.val) := by
   unfold rest
   rw [between_ends cd own b _ _ room (Nat.le_refl _)]

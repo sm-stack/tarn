@@ -1,6 +1,5 @@
 name = "walk"
 entry = "contract"
-tarn_path = "../../../.."
 
 [build]
 frames = "auto"

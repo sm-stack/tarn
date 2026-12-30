@@ -50,7 +50,7 @@ export SOLMATE
 
 check:
 	$(TARN) build
-	cd formal && lake build +Spec
+	cd src && lake build +Spec
 	forge test
 
 fetch:

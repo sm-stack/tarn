@@ -7,13 +7,13 @@ TARN := ../../target/release/tarn
 .PHONY: check layout regen carried zeros audit
 
 check: regen carried zeros
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test ticks -- --ignored
 
 layout:
 	mkdir -p out
-	cd formal && lake build +Main +Tarn.Tx.Generate
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake build +Main +Tarn.Tx.Generate
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 regen: layout
@@ -23,7 +23,7 @@ regen: layout
 # in the optimizer.
 carried:
 	cd carried && ../$(TARN) build --runs $(RUNS)
-	cd carried/formal && lake build +Negative
+	cd carried/src && lake build +Negative
 
 # A loop with ten words that all start as zero.
 zeros:

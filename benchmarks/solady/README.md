@@ -495,7 +495,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
 | sort | `6ed2c28b9b119b0d743aa17441083a9e5a4fb6081daf388ed2ad64d08642cd2c` |
 | base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
-| sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
+| sha2, of `out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
 

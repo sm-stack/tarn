@@ -1,5 +1,4 @@
 name = "rlp"
-tarn_path = "../../../.."
 
 [[test]]
 name = "empty list"

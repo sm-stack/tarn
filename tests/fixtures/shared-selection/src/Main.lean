@@ -1,9 +1,8 @@
 /- Select four limbs on the same nested tests in an array loop. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
-@[external "point(uint256,uint256)(uint256)"]
 def point (flags x : Nat) : Nat := Id.run kernel_do
   let mut a := Array.replicate 4 0
   for i in [0:32] do
@@ -18,3 +17,5 @@ def point (flags x : Nat) : Nat := Id.run kernel_do
     a := a.set! 2 r
     a := a.set! 3 s
   return a[0]! + a[1]! + a[2]! + a[3]!
+
+contract [point "point(uint256,uint256)(uint256)"]

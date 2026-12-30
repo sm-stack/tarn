@@ -1,5 +1,6 @@
-import Tarn.Prelude
+import Tarn
 import Tarn.Swar
+import Tarn
 open Tarn.Surface Tarn.Swar
 
 open Tarn.Prelude in

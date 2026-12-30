@@ -1,5 +1,5 @@
 name = "mixed"
-tarn_path = "../../.."
+entry = "Mixed"
 
 [[test]]
 name = "one word"

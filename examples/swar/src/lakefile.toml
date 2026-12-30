@@ -1,0 +1,10 @@
+name = "binary"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Artifact", "BabyPacked", "BabyScalar", "BinaryPacked", "BinaryScalar", "DryRun", "Export", "FalconPacked", "FalconScalar", "Main", "Planned", "Refined", "Statements"]

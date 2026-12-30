@@ -1,5 +1,4 @@
 name = "unrelated"
-tarn_path = "../../../.."
 
 [[test]]
 name = "weigh"

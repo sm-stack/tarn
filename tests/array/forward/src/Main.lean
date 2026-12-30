@@ -1,7 +1,7 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external] def lane (index : U256) : Pure U256 := tarn_do
+def lane (index : U256) : Pure U256 := tarn_do
   let mut a := Array.replicate 4 (0 : Nat)
   for i in [0:4] do
     if i == 2 then
@@ -9,3 +9,5 @@ open Tarn.Surface
     else
       a[i] := i
   return Checked.Operand.pack (← a[index.val])
+
+contract [lane]

@@ -18,7 +18,7 @@ the `if`, and the search has to know it in both sides. In `deep` a SWAP does not
 reach the lowest words. They come up through memory, which must not lie where an
 open list is.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length and every answer of the account called. It says nothing of gas.
 [Negative.lean](formal/Negative.lean) has changes of one place in the runtime,
 which the check refuses. `make check` also runs the runtime in revm

@@ -16,7 +16,7 @@ methods do nothing but log or call, so that what is measured is the encoding.
 | `pay` | a call with a `uint8` and an array of addresses | |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does, for calldata of any length. What the macros
+[Main.lean](src/Main.lean) does, for calldata of any length. What the macros
 mean without the macros is stated by `rfl` in
 [the tests of the library](../../formal/Test/Tx/Interface.lean). That the bytes
 are what Solidity's `abi.encode` gives is tested here and not proved.

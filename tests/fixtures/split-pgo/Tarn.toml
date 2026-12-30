@@ -1,6 +1,5 @@
 name = "splitLoop"
 entry = "splitLoop"
-tarn_path = "../../.."
 
 [build]
 max_module_bytes = 425

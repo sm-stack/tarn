@@ -13,8 +13,8 @@ TURNS := 493
 .PHONY: check regen meet depths turns audit
 
 check: regen meet depths turns
-	cd formal && lake build +Negative
-	cd formal && lake env lean ../Parts.lean
+	cd src && lake build +Negative
+	cd src && lake env lean ../Parts.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test outline -- --ignored
 
 # The build for gas comes first: the other leaves its witness.
@@ -31,14 +31,14 @@ meet:
 	cd meet && ../$(TARN) build --runs $(RUNS)
 	test -f meet/out/Witness.sites
 	test -f meet/out/Shared.region.graph
-	cd meet/formal && lake build +Negative
+	cd meet/src && lake build +Negative
 
 # The limits are made up here, so the script that `tarn build` leaves is run by
 # hand. Under 1,550 B it is enough to share what is alike. Under 1,100 B the
 # code fits only with one body for all three copies. With an optimizer that
 # says something wrong of that body the build has to end without it, which is
 # the build for gas here, and a strict one has to fail. `make check` is strict.
-FIT = cd depths/formal && env $(3) TARN=$(abspath $(TARN)) lake env lean --run .lake/TxExport.lean $(1) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530 --fit $(2)
+FIT = cd depths/src && env $(3) TARN=$(abspath $(TARN)) lake env lean --run .lake/TxExport.lean $(1) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530 --fit $(2)
 
 depths:
 	cd depths && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
@@ -54,9 +54,9 @@ depths:
 	$(call FIT,$(abspath $(TARN)),1100) > ../out/fit.log
 	grep -q "over the limit of 1100 B. What a call that returns pays at most" depths/out/fit.log
 	test -f depths/out/Witness.unified
-	cp depths/out/Witness.lean depths/formal/Witness.lean
-	cp depths/out/Witness.hex depths/formal/Witness.hex
-	cd depths/formal && lake build +Statements
+	cp depths/out/Witness.lean depths/src/Witness.lean
+	cp depths/out/Witness.hex depths/src/Witness.hex
+	cd depths/src && lake build +Statements
 
 # Where the checker does not follow the shared code there are no sites.
 turns:

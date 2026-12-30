@@ -1,6 +1,5 @@
 name = "fast"
 entry = "target"
-tarn_path = "../../../.."
 
 [[test]]
 name = "small"

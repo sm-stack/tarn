@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 -- Large enough for discovery to keep it as a frame, though its two calls cost
@@ -9,7 +9,9 @@ def step (acc i limit : U256) : Pure U256 := tarn_do
   let next ← next + 7
   return ← next % limit
 
-@[external] def twice (seed limit : U256) : Pure U256 := tarn_do
+def twice (seed limit : U256) : Pure U256 := tarn_do
   let once ← step seed 3 limit
   let again ← step once seed limit
   return ← once + again
+
+contract [twice]

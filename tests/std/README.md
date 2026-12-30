@@ -1,13 +1,13 @@
 # The standard modules together
 
-A locker of one token. [Main.lean](formal/Main.lean) keeps an owner and a flag
+A locker of one token. [Main.lean](src/Main.lean) keeps an owner and a flag
 in one slot, takes a lock around whatever calls the token, and takes tokens
 that answer with nothing. It is made of the three modules of
 [Tarn.Tx.Std](../../formal/Tarn/Tx/Std.lean), and declares every field, error,
 event and method itself. A token that takes a fee, or whose balances move by
 themselves, breaks its books, so it is no locker to deploy.
 
-[Spec.lean](formal/Spec.lean) proves of the source of `Verified.bytecode`, from
+[Spec.lean](src/Spec.lean) proves of the source of `Verified.bytecode`, from
 the lemmas of [Tarn.Tx.StdProof](../../formal/Tarn/Tx/StdProof.lean):
 
 | Theorem | What it says |

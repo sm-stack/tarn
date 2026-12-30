@@ -1,5 +1,3 @@
-kind = "tx"
 name = "phaseb"
 entry = "accumulate"
-raw_entry = true
 optimizer_runs = 500

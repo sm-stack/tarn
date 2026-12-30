@@ -1,4 +1,3 @@
-kind = "tx"
 name = "zero"
 entry = "Zero.dispatch"
 optimizer_runs = 2000

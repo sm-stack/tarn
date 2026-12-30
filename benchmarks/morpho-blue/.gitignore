@@ -1,12 +1,12 @@
-formal/.lake/
+src/.lake/
 forge-out/
 forge-cache/
 cache/
 out/
-formal/Witness.lean
-formal/Witness/
-formal/Witness.hex
-formal/Creation.lean
+src/Witness.lean
+src/Witness/
+src/Witness.hex
+src/Creation.lean
 
 # Fetched, patched and built by `make fetch` and `make reference`
 reference/upstream/

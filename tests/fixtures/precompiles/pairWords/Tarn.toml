@@ -1,5 +1,4 @@
 name = "pairwords"
-tarn_path = "../../../.."
 
 [[test]]
 name = "snarkjs Groth16 pairing equation"

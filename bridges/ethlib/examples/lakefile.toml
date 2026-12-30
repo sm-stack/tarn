@@ -23,21 +23,21 @@ name = "ExamplesCheckGlamsterdam"
 
 [[lean_lib]]
 name = "Token"
-srcDir = "../../../tests/erc20/formal"
+srcDir = "../../../tests/erc20/src"
 roots = ["Main", "Statements", "Spec", "Witness", "Creation"]
 
 # The projects below name their witnesses, so one module can import several.
 [[lean_lib]]
 name = "Safe"
-srcDir = "../../../tests/router/vault/formal"
+srcDir = "../../../tests/router/vault/src"
 roots = ["Safe", "SafeSpec"]
 
 [[lean_lib]]
 name = "Wallet"
-srcDir = "../../../tests/factory/wallet/formal"
+srcDir = "../../../tests/factory/wallet/src"
 roots = ["Wallet", "WalletSpec"]
 
 [[lean_lib]]
 name = "Factory"
-srcDir = "../../../tests/factory/factory/formal"
+srcDir = "../../../tests/factory/factory/src"
 roots = ["Factory", "WalletCode", "FactorySpec"]

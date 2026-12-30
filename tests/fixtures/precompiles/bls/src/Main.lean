@@ -1,5 +1,6 @@
-import Tarn.Precompiles
+import Tarn
 open Tarn.Surface
 
-@[external "blsPairing(bytes)(bool)"]
-def blsPairing [CallCtx] (pairs : BytesSlice) : May Bool := bls12Pairing pairs
+def blsPairing [CallCtx] (pairs : CallBytes) : May Bool := bls12Pairing pairs
+
+contract [blsPairing "blsPairing(bytes)(bool)"]

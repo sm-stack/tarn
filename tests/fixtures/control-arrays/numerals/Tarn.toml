@@ -1,5 +1,4 @@
 name = "numerals"
-tarn_path = "../../../.."
 
 [[test]]
 name = "the first side"

@@ -1,6 +1,6 @@
 # Structs and lists in an answer
 
-What the contract of [Main.lean](formal/Main.lean) calls answers with more than a
+What the contract of [Main.lean](src/Main.lean) calls answers with more than a
 word. `generateOrder` is the method that Seaport calls on a contract that offers
 items: it returns two lists of structs. The contract is made for the reads and is of
 no use otherwise.
@@ -21,7 +21,7 @@ an item, and `attempt` at no item.
 A list, a struct or `bytes` of a reply cannot be passed to an `event!` or to another
 call yet. `generate` writes the words in a loop and hands the list to `logBytes`.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for every calldata and
+[Statements.lean](src/Statements.lean) proves the runtime for every calldata and
 every reply. It says what is read as `ReplyPlace` in
 [Place](../../formal/Tarn/Tx/Place.lean) has it. That these are the values that
 Solidity encoded is in no theorem: the tests compare them.

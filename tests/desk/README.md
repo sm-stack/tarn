@@ -14,7 +14,7 @@ made up for it, and runs in minutes.
 | the router | 24,156 | 25 |
 | the facet | 18,709 | 11 |
 
-[Statements.lean](formal/Statements.lean) states nothing by hand but the
+[Statements.lean](src/Statements.lean) states nothing by hand but the
 constructor. `tarn audit` compares the type of `Bundled.bytecode`.
 [The Foundry test](test/Desk.t.sol) calls every method of every token through the
 exported library, with rates that rise and with two reverts of a facet.

@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Tarn.Prelude
-import Tarn.Precompiles
+import Tarn
 open Tarn.Core hiding call
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
@@ -28,7 +27,8 @@ def readTable (x : Nat) : Pure Nat := tarn_do
   require! (← t[0]) == x, stringPayload "entry"
   return ← t[3]
 
-@[external "checkLayout(uint256)(uint256)"]
 def checkLayout (x : Nat) : Pure Nat := tarn_do
   let y ← checkedWords x
   readTable y
+
+contract [checkLayout "checkLayout(uint256)(uint256)"]

@@ -79,6 +79,6 @@ TARN_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
 (cd benchmarks/nitro-p384/test/layout && ../../../../target/release/tarn audit --no-cache -j 1)
 ```
 
-The Makefile runs each project sequentially through `tarn test`, `tarn build -j 1 --opt-jobs 1`, `tarn audit --summary` and `tarn audit -j 1`. Both manifests use 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.tarn/out/`.
+The Makefile runs each project sequentially through `tarn test`, `tarn build -j 1 --opt-jobs 1`, `tarn audit --summary` and `tarn audit -j 1`. Both manifests use 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `out/`.
 
 `make bench` in this directory repeats just the comparison with existing builds. It checks the SHA-256 digests in [upstream.sha256](upstream.sha256) and fetches missing reference files at Base revision `0ea0d12366b4fa44f9e07e4755f2ad36561cb674`. See [LICENSE-UPSTREAM](LICENSE-UPSTREAM) for the Base and Solarity terms.

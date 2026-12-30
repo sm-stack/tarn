@@ -1,6 +1,5 @@
 # Its sides are checked as two methods without a join, where the bound on `n`
 # is not known.
-kind = "tx"
 name = "marked"
 entry = "Marked.dispatch"
 join_after = 0

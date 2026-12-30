@@ -1,6 +1,5 @@
 name = "branchless"
 entry = "branchless"
-tarn_path = "../../../.."
 [[test]]
 name = "sample"
 args = [5,17,32]

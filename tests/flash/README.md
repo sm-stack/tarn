@@ -1,6 +1,6 @@
 # Bytes in a callback
 
-A flash lender as in ERC-3156. [Main.lean](formal/Main.lean) sends the `bytes`
+A flash lender as in ERC-3156. [Main.lean](src/Main.lean) sends the `bytes`
 that came with a loan on to the borrower, after four words, and checks the word
 that the standard asks for. The token and the borrower are declared with
 `interface!`, whose stubs compute the selectors and check the answers. It has no

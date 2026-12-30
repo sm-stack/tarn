@@ -5,10 +5,10 @@ The basic-order path of
 under MIT: see [LICENSE](LICENSE). It is a part of Seaport and no replacement for
 it. [What is here](#what-is-here) says which part.
 
-[Main.lean](formal/Main.lean) is the contract in Lean, with the storage, the
+[Main.lean](src/Main.lean) is the contract in Lean, with the storage, the
 checks, their order, the calls, the events and the errors of the original. The
 compiler proves that the bytecode computes that source, and
-[Spec.lean](formal/Spec.lean) proves of the bytecode what a call can do to the
+[Spec.lean](src/Spec.lean) proves of the bytecode what a call can do to the
 storage: see [what is proved](#what-is-proved).
 
 ## What is here
@@ -111,7 +111,7 @@ Of the 39 calls Tarn is the lowest on 38 and loses on one.
 
 ## What is proved
 
-[Statements.lean](formal/Statements.lean) has four theorems, checked by the
+[Statements.lean](src/Statements.lean) has four theorems, checked by the
 kernel and dependent on `propext` and `Quot.sound` alone:
 
 - `Verified.bytecode`: for every call and every state of the account, the
@@ -124,7 +124,7 @@ kernel and dependent on `propext` and `Quot.sound` alone:
 - `layoutLocked`: the storage has the layout of
   [storage.lock.json](storage.lock.json), which is that of the original.
 
-[Spec.lean](formal/Spec.lean) has six more about the deployed bytes, as
+[Spec.lean](src/Spec.lean) has six more about the deployed bytes, as
 `Tarn.EVM.Runs`. They depend on the same two axioms. The sender, the calldata, the
 block and the state are arbitrary in each:
 

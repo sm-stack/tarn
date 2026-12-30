@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.20;
 
-import {IMixed} from "../.tarn/out/IMixed.sol";
-import {MixedDeploy} from "../.tarn/out/MixedDeploy.sol";
+import {IMixed} from "../out/IMixed.sol";
+import {MixedDeploy} from "../out/MixedDeploy.sol";
 
 contract MixedTest {
     IMixed private target;

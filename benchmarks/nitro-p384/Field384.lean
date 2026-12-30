@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Tarn.Prelude
-import Tarn.Precompiles
+import Tarn
 open Tarn.Core
 open Tarn.Surface
 
@@ -124,7 +123,7 @@ def read384 (off : Nat) : Pure F := tarn_do
   let lo ← Pure.loadWord (Tarn.wadd off 16)
   return ⟨top >>> 128, lo⟩
 
-def readHash (hash : BytesSlice) : Pure F := tarn_do
+def readHash (hash : CallBytes) : Pure F := tarn_do
   require! hash.len <= 48, stringPayload "U384: not 384"
   -- Load ending at the slice boundary. Mask bytes before the digest.
   let stop := Tarn.wadd hash.off hash.len
@@ -134,7 +133,7 @@ def readHash (hash : BytesSlice) : Pure F := tarn_do
   return ⟨(hi >>> 128) &&& ((1 <<< (bits - 256)) - 1) * (1 - carry bits 256),
           lo &&& ((1 <<< bits) - 1)⟩
 
-def inputs (signature pubKey : BytesSlice) : Pure (F × F × Point) := tarn_do
+def inputs (signature pubKey : CallBytes) : Pure (F × F × Point) := tarn_do
   require! signature.len == 96 && pubKey.len == 96, stringPayload "U384: not 768"
   let r ← read384 signature.off
   let s ← read384 (Tarn.wadd signature.off 48)

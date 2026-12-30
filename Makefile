@@ -182,7 +182,7 @@ test-programs:
 # Prebuild shared imports. The example Makefiles run the three full suites by
 # name, and check-tutorial the fourth.
 check-smoke: lean
-	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
+	TARN_STRICT_TRIALS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=$(CHECK_JOBS) --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
 
 check-abi:
 	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
@@ -346,12 +346,12 @@ check-morpho-code: build lean
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --no-verify
 	test ! -f benchmarks/morpho-blue/out/facets.json
 	! grep -q '^  .split. scout' benchmarks/morpho-blue/out/Witness.trace
-	cd benchmarks/morpho-blue/formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd benchmarks/morpho-blue/src && lake env lean --run Export.lean > ../out/storage.lock.json
 	cd benchmarks/morpho-blue && diff -u storage.lock.json out/storage.lock.json
 
 check-morpho-proof:
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --proof-only
-	cd benchmarks/morpho-blue/formal && lake build +Spec
+	cd benchmarks/morpho-blue/src && lake build +Spec
 
 check-safe: build lean
 	$(MAKE) -C benchmarks/safe check
@@ -373,7 +373,7 @@ check-univ3-code: build lean
 
 check-univ3-proof:
 	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --proof-only
-	cd benchmarks/uniswap-v3/formal && lake build +Spec
+	cd benchmarks/uniswap-v3/src && lake build +Spec
 
 check-solady: build lean
 	$(MAKE) -C benchmarks/solady check
@@ -423,7 +423,7 @@ endif
 
 # A directory whose Lake package requires another's by a path is checked
 # after that one: two builds of one package at once may each write its files.
-requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
+requires = $(patsubst $(CURDIR)/%/src,%,$(abspath $(addprefix $(1)/src/,$(if $(wildcard $(1)/src/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/src/lakefile.toml)))))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
 # This one exports what the checks of ten others built.

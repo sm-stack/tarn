@@ -5,7 +5,7 @@ All 30 methods, `receive` and `fallback` of the singleton of
 under LGPL-3.0-only. The licence is that of the original and not of this
 repository: see [LICENSE](LICENSE).
 
-[Main.lean](formal/Main.lean) is the contract in Lean, with the storage, the
+[Main.lean](src/Main.lean) is the contract in Lean, with the storage, the
 checks, their order, the arithmetic, the calls, the events and the revert
 strings of the original. The compiler proves that the bytecode computes that
 source. Nothing is proved here about the source itself: see
@@ -202,7 +202,7 @@ by 6,037 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
 
 ## What is proved
 
-[Statements.lean](formal/Statements.lean) has four theorems, checked by the
+[Statements.lean](src/Statements.lean) has four theorems, checked by the
 kernel and dependent on `propext` and `Quot.sound` alone:
 
 - `Verified.bytecode`: for every call and every state of the account, the
@@ -268,7 +268,7 @@ then runs all builds and fails where a figure here is another. `make audit`
 is `tarn audit`.
 
 With one thread of Lean the search for the code took 21 minutes and the proof
-eight. `tarn build` puts the checks in three modules, `formal/Witness/Part1.lean` to
+eight. `tarn build` puts the checks in three modules, `src/Witness/Part1.lean` to
 `Part3.lean`. The proof has 3.2 to 3.4 GB at its peak, and at most 3.5 GB with all that
 runs beside it. In one module it has 3.4: the peak is that of one check, the loop over the
 signatures in `checkSignatures`. The audit replays each module in a process of its

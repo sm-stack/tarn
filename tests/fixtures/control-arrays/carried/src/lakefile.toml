@@ -1,0 +1,10 @@
+name = "carried"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Artifact", "DryRun", "Export", "Main", "Planned", "Refined", "Statements"]

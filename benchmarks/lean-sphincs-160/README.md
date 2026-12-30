@@ -123,12 +123,12 @@ tarn build -j 2 --opt-jobs 2
 tarn audit --summary
 tarn audit -j 2
 RAYON_NUM_THREADS=2 forge test -vv
-evmrun prof .tarn/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
+evmrun prof out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
 ```
 
 The optimizer profiles two [calls](fixtures/) from `test/vectors.bin`,
 the valid `key0_0` signature and the invalid `sum_below_layer0` signature.
-Foundry deploys the generated `.tarn/out/Sphincs160Deploy.sol` and the
+Foundry deploys the generated `out/Sphincs160Deploy.sol` and the
 unmodified upstream Solidity source side by side. Tarn's audit checks the
 compiled statement, two negative proof tests and a fresh kernel replay.
 The contract package has no dependency on the optional bridge.
@@ -170,7 +170,7 @@ The Lake package imports Tarn from `../../../formal` and the pinned upstream
 relative to the bridge directory. It lists exact module names so Lake leaves
 `Statements.Correctness` and `Statements.Security` to upstream. If regenerating
 a different runtime changes the proof part count, match the wrapper's
-`ArtifactPart` entries to the names in `.tarn/Artifact.modules` before rebuilding.
+`ArtifactPart` entries to the names in `src/Artifact.modules` before rebuilding.
 
 ### What the bridge proves
 
@@ -333,7 +333,7 @@ above, run from the repository root. This optional target is outside CI,
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 bridges/ethlib/fetch.sh
 make -C benchmarks/lean-sphincs-160 check-composition
-cast keccak "0x$(cat benchmarks/lean-sphincs-160/.tarn/out/sphincs160.hex)"
+cast keccak "0x$(cat benchmarks/lean-sphincs-160/out/sphincs160.hex)"
 cast sig 'verify(bytes32,bytes32,bytes32,bytes32,bytes)'
 ```
 

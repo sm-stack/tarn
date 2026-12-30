@@ -1,11 +1,10 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 open scoped Tarn.Surface.Unchecked in
 def sum [CallCtx] (xs : CallArray U256) : U256 :=
   xs.foldl 0 (· + ·)
 
-@[external]
 def Balances.sum (xs : CallArray U256) : Pure U256 := tarn_do
   let mut acc : U256 := 0
   let mut pos := xs.off
@@ -15,3 +14,5 @@ def Balances.sum (xs : CallArray U256) : Pure U256 := tarn_do
       acc := acc + x
       pos := Tarn.wadd pos 32
     return acc
+
+contract TypedSum [Balances.sum]

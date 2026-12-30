@@ -11,16 +11,16 @@ TARN := ../../../target/release/tarn
 .PHONY: check layout wallet code regen audit
 
 check: regen
-	cd wallet/formal && lake build +WalletSpec +Negative
-	cd factory/formal && lake build +FactorySpec +Negative
+	cd wallet/src && lake build +WalletSpec +Negative
+	cd factory/src && lake build +FactorySpec +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test factory -- --ignored
 
 layout:
 	mkdir -p wallet/out factory/out
-	cd wallet/formal && lake build +Main +Tarn.Tx.Generate
-	cd factory/formal && lake build +Main +Tarn.Tx.Generate
-	cd wallet/formal && lake env lean --run Export.lean > ../out/storage.lock.json
-	cd factory/formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd wallet/src && lake build +Main +Tarn.Tx.Generate
+	cd factory/src && lake build +Main +Tarn.Tx.Generate
+	cd wallet/src && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd factory/src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u wallet/storage.lock.json wallet/out/storage.lock.json
 	diff -u factory/storage.lock.json factory/out/storage.lock.json
 
@@ -28,10 +28,10 @@ wallet: layout
 	cd wallet && $(TARN) build --runs $(RUNS)
 
 code: wallet
-	sh code.sh > factory/formal/WalletCode.lean
+	sh code.sh > factory/src/WalletCode.lean
 
 regen: wallet
-	sh code.sh | cmp - factory/formal/WalletCode.lean
+	sh code.sh | cmp - factory/src/WalletCode.lean
 	cd factory && $(TARN) build --runs $(RUNS)
 
 audit: check

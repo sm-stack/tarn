@@ -1,6 +1,5 @@
 name = "twiddle"
 entry = "products"
-tarn_path = "../.."
 signatures = ["products(uint256,uint256,uint256,uint256)(uint256,uint256)"]
 
 [build]

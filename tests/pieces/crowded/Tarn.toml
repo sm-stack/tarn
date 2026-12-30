@@ -1,3 +1,2 @@
-kind = "tx"
 name = "crowded"
 entry = "Crowded.dispatch"

@@ -1,6 +1,5 @@
 name = "tableSums"
 entry = "tableSums"
-tarn_path = "../../.."
 
 [build]
 split = "auto"

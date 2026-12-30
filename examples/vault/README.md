@@ -7,9 +7,9 @@ the assets back that the shares stand for.
 
 | File | Contents |
 | --- | --- |
-| [formal/Main.lean](formal/Main.lean) | The contract |
-| [formal/Spec.lean](formal/Spec.lean) | What is proved of it, the runtime and the constructor among it |
-| [formal/Statements.lean](formal/Statements.lean) | That the bytecode computes Main.lean |
+| [src/Main.lean](src/Main.lean) | The contract |
+| [src/Spec.lean](src/Spec.lean) | What is proved of it, the runtime and the constructor among it |
+| [src/Statements.lean](src/Statements.lean) | That the bytecode computes Main.lean |
 | [test/Vault.t.sol](test/Vault.t.sol) | Foundry tests of the exported contract, with tokens that misbehave |
 
 The [tutorial](../../docs/user-guide.md#tutorial-your-first-stateful-contract)

@@ -1,6 +1,6 @@
 # Packed fields and immutable words
 
-[Main.lean](formal/Main.lean) is a contract whose first slot holds four
+[Main.lean](src/Main.lean) is a contract whose first slot holds four
 fields and whose third holds two, with two immutable words that its
 constructor writes after the runtime. Nothing of value moves. The fixture
 exists for the masks, the code suffix and the rules that check them.
@@ -17,10 +17,10 @@ and `paused`. The account then holds the 753-byte runtime and the words
 
 ## What is proved
 
-`Verified.bytecode` in [Statements](formal/Statements.lean) states for any 64
+`Verified.bytecode` in [Statements](src/Statements.lean) states for any 64
 bytes `data` that the runtime followed by `data` behaves as `dispatch`, **if
 the account's code is exactly that**. `Created.bytecode` covers the creation
-frame for any argument bytes. [Spec](formal/Spec.lean) derives
+frame for any argument bytes. [Spec](src/Spec.lean) derives
 
 - for each setter, its own field is replaced, the neighbours in the slot and
   every other slot are unchanged,

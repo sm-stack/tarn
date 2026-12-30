@@ -1,5 +1,6 @@
 /- Falcon-512 verification with ZKNOX Keccak-CTR and a prepared public key.
    The caller must authenticate the key and bind the message. -/
+import Tarn
 import Tarn.Swar
 import Tables
 open Tarn.Surface Tarn.Swar

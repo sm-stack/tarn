@@ -1,5 +1,4 @@
 name = "sum"
-tarn_path = "../../../.."
 
 [[test]]
 name = "three elements"

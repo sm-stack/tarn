@@ -25,7 +25,7 @@ A `return` in a turn is refused where it is read, with its message in
 [Test/Tx/Nested](../../formal/Test/Tx/Nested.lean). A loop in the turn of one that
 writes a list is in [tests/lists](../lists/README.md).
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length and any storage. It says nothing of gas, and the slots of a mapping are
 hashes that the theorem takes as a parameter.
 [Negative.lean](formal/Negative.lean) has jumps of the innermost and the middle

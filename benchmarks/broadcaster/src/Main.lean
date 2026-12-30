@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 open Tarn.Surface.Pure
 open Tarn.Surface.WordOps
@@ -15,14 +15,14 @@ private abbrev accountFields : Nat := 4
 private abbrev stateRootIdx : Nat := 3
 private abbrev storageRootIdx : Nat := 2
 
-error! InvalidRlp()
-error! InvalidRoot()
-error! WrongHeader()
-error! InvalidProof()
-error! WrongNode()
-error! InvalidPath()
-error! MissingAccount()
-error! InvalidValue()
+error! InvalidRlp
+error! InvalidRoot
+error! WrongHeader
+error! InvalidProof
+error! WrongNode
+error! InvalidPath
+error! MissingAccount
+error! InvalidValue
 
 structure Frame where
   start : Nat
@@ -117,7 +117,7 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : Pure Pa
 
 -- Proof strings wrap encoded nodes. Once the list ends, follow any
 -- remaining embedded children in place.
-def walk (proof : BytesSlice) (key root : Bytes32) : Pure (Option Frame) := tarn_do
+def walk (proof : CallBytes) (key root : Bytes32) : Pure (Option Frame) := tarn_do
   let limit := proof.off + proof.len
   let outer ← item proof.off limit
   let tagByte ← Pure.byteAt proof.off
@@ -174,9 +174,8 @@ def walk (proof : BytesSlice) (key root : Bytes32) : Pure (Option Frame) := tarn
     depth := depth + (if branch then 1 else path.length)
   return result
 
-@[external]
-def getSlotFromBlockHeader (expected : Bytes32) (header : BytesSlice)
-    (account : Address) (slot : U256) (accounts storage : BytesSlice) : Pure Bytes32 := tarn_do
+def getSlotFromBlockHeader (expected : Bytes32) (header : CallBytes)
+    (account : Address) (slot : U256) (accounts storage : CallBytes) : Pure Bytes32 := tarn_do
   require! (← Pure.keccakBytes header.off header.len) == expected, WrongHeader
   let state ← rootAt header.off (Tarn.wadd header.off header.len) stateRootIdx 32
   let accountKey ← keccak account
@@ -190,3 +189,5 @@ def getSlotFromBlockHeader (expected : Bytes32) (header : BytesSlice)
   let tagByte ← Pure.byteAt value.start
   require! size <= 32 && (size == 0 || tagByte != 0), InvalidValue
   return ← Pure.readScalar value.start size
+
+contract [getSlotFromBlockHeader]

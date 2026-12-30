@@ -16,7 +16,7 @@ RECOVER := 300
 .PHONY: check regen refill recover audit
 
 check: regen refill recover
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test facets -- --ignored --nocapture
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) test
 	# The theorem of the split code is about a run, and the other about none.

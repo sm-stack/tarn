@@ -40,8 +40,8 @@ succeeds. Hashes are EthLib's Keccak-256 and not a parameter.
 | Raw Main | `Verified.code` | 21,290 | `16cbd244c94cc6fe3ad67786c95e327d61fa4387700d5c5c7e2e453cdbbea575` |
 | Satellite | `ArtifactSat0.code` | 22,153 | `9e1f235502e5189ba4d21de0359c41f649a72f3aa38b8671bdb3602a8fb21146` |
 
-The digests are of the raw bytes in `.tarn/out/airbender.hex` and
-`.tarn/out/sat_0.hex`. The theorem names the bytes, not the digests.
+The digests are of the raw bytes in `out/airbender.hex` and
+`out/sat_0.hex`. The theorem names the bytes, not the digests.
 
 ## What it does not say
 

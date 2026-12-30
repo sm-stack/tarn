@@ -8,9 +8,9 @@ TARN := ../../target/release/tarn
 .PHONY: check regen turns audit
 
 check: regen turns
-	cd formal && lake build +Negative +Wrong
-	cd formal && lake env lean ../Parts.lean
-	cd formal && lake env lean ../Resumed.lean
+	cd src && lake build +Negative +Wrong
+	cd src && lake env lean ../Parts.lean
+	cd src && lake env lean ../Resumed.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test join -- --ignored
 
 regen:

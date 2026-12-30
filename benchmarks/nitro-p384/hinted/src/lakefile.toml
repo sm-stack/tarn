@@ -1,0 +1,10 @@
+name = "hinted"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Artifact", "DryRun", "Export", "Field384", "Main", "Planned", "Refined", "Statements"]

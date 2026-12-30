@@ -1,3 +1,4 @@
+import Tarn
 -- SPDX-License-Identifier: MIT
 import Field384
 open Tarn.Core hiding call
@@ -115,8 +116,7 @@ def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : Pure XYZ := tar
   let alt := plus r n
   Tarn.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
 
-@[external]
-def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : Pure Bool := tarn_do
+def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : CallBytes) : Pure Bool := tarn_do
   let (r, s, q) ← inputs signature pubKey
   if valid r s q = 0 then return false
   else
@@ -127,3 +127,5 @@ def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSli
     let (xh, xl, yh, yl) ← joint q.x.hi q.x.lo q.y.hi q.y.lo
     let (xh, xl, yh, yl, zh, zl) ← shamir u.1 u.2 v.1 v.2 q.x.hi q.x.lo q.y.hi q.y.lo xh xl yh yl
     return matchesX ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩ r == 1
+
+contract [verifyP384SignatureWithHints]

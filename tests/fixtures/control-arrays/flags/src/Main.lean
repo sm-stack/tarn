@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 @[internal] def adjust (ok : Bool) (v : Option Word) : May (Option Word) := kernel_do
   let x := v.getD 0

@@ -1,6 +1,5 @@
 name = "flags"
 entry = "flags"
-tarn_path = "../../../.."
 
 [[test]]
 name = "increment twice"

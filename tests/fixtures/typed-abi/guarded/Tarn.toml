@@ -1,6 +1,5 @@
 name = "guarded"
 entry = "target"
-tarn_path = "../../../.."
 
 [[test]]
 name = "canonical"

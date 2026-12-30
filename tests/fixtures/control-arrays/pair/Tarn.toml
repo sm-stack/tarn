@@ -1,6 +1,5 @@
 name = "pair"
 entry = "pair"
-tarn_path = "../../../.."
 
 [[test]]
 name = "even"

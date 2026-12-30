@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 @[internal] def scaledSquare (y extra divisor : U256) : Pure U256 := tarn_do
@@ -7,5 +7,7 @@ open Tarn.Surface
   let quotient ← total / divisor
   return ← quotient - 1
 
-@[external] def quote (y extra divisor : U256) : Pure U256 := tarn_do
+def quote (y extra divisor : U256) : Pure U256 := tarn_do
   return ← scaledSquare y extra divisor
+
+contract [quote]

@@ -5,7 +5,7 @@ Where both sides of an `if` go on, what follows is compiled once
 also opens a buffer: it hashes bytes of any length, sends them or logs them. A
 guard that is called only where there is one has this shape.
 
-`tell` in [Main.lean](formal/Main.lean) has two such `if`s, one inside a side of
+`tell` in [Main.lean](src/Main.lean) has two such `if`s, one inside a side of
 the other. Two rules meet in it:
 
 - `Flow.lands` in [Join.lean](../../formal/Tarn/Tx/Join.lean) says that a side
@@ -24,6 +24,6 @@ the bound from it, and the check that `CallArray.bytes` makes is left out.
 little follows it. Without it the method is short enough to be written out for
 each side.
 
-[Statements.lean](formal/Statements.lean) proves the runtime. `make check` also
+[Statements.lean](src/Statements.lean) proves the runtime. `make check` also
 runs `tell` in revm with 0 to 200 bytes on each of the three ways and with a
 callee that reverts, and `mark` with 63 to 96 bytes ([test](../../evmrun/tests/sides.rs)).

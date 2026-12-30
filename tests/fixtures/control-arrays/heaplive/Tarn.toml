@@ -1,6 +1,5 @@
 name = "heaplive"
 entry = "heaplive"
-tarn_path = "../../../.."
 
 [[test]]
 name = "turns4"

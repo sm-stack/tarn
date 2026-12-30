@@ -13,5 +13,5 @@ commands:
 	tarn build
 	tarn test
 	tarn audit
-	(cd formal && lake build +Spec)
+	(cd src && lake build +Spec)
 	tarn audit --claim Spec.VaultSpec.redeem_open --strict-axioms

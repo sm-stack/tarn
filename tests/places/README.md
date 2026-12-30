@@ -1,6 +1,6 @@
 # Structs with lists in them, and lists of those
 
-The structs of [Main.lean](formal/Main.lean) are those of an exchange of orders.
+The structs of [Main.lean](src/Main.lean) are those of an exchange of orders.
 `OrderComponents` has a list of structs, a list of numbers, a struct and words,
 and `Order` has one of these and a signature of any length. A method takes such
 an argument as a `Place`, and each member is read where the method asks for it.
@@ -13,7 +13,7 @@ an argument as a `Place`, and each member is read where the method asks for it.
 | `itemAt` | A struct of words, a nested struct and a number, each an argument |
 | `terms` | A struct within a struct, a flag, a signed number and an element |
 
-[Statements.lean](formal/Statements.lean) proves the runtime for every calldata,
+[Statements.lean](src/Statements.lean) proves the runtime for every calldata,
 and that the table of the entry has the types of the two structs. It also has
 `encodedCall`, for calls as Solidity encodes them. What the parts of such a call
 are is a theorem of the library, `Place.member_ok` and those beside it in

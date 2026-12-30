@@ -1,10 +1,10 @@
 # ERC-20 beside OpenZeppelin, Solmate and Solady
 
 A token with an owner who can mint, written in Lean as
-[one file of source](formal/Main.lean). It answers every call as OpenZeppelin's
+[one file of source](src/Main.lean). It answers every call as OpenZeppelin's
 ERC20 v5 does: the same return values, events, custom errors (ERC-6093) and
 order of checks. The compiler proves that the bytecode computes that source,
-and [Spec.lean](formal/Spec.lean) proves what the source does to balances,
+and [Spec.lean](src/Spec.lean) proves what the source does to balances,
 allowances and the supply.
 
 ## Results
@@ -121,7 +121,7 @@ SHA-256 digest is
   holder under Osaka they are 11,756 gas by calculation, which leaves 355 for
   the code of Tarn, 796 for OpenZeppelin, 723 for Solmate and 653 for Solady.
 - `totalSupply` and `decimals` lose, by up to 22 and 47 gas. The runtime
-  compares selectors one after the other, in the order that `tx_dispatch` lists
+  compares selectors one after the other, in the order that `contract` lists
   them, and these two are the seventh and the tenth. With 2,000 runs `approve`
   is one gas behind Solady.
 - Solmate and Solady do more in their bytes: both have EIP-2612 `permit`, and
@@ -152,7 +152,7 @@ SHA-256 digest is
   with those arguments.
 - `Created.bytecode`: the same of the constructor.
 
-[Spec.lean](formal/Spec.lean) adds what the source means, with the same two
+[Spec.lean](src/Spec.lean) adds what the source means, with the same two
 axioms:
 
 | Theorem | Says |

@@ -117,7 +117,7 @@ check: lean tamper diff cost rom nested slices workspace scoped precompiles vers
 .PHONY: optimization
 optimization: tools variants
 	cd optimization && ../$(TARN) build --no-verify
-	grep -q 'pairStep' optimization/.tarn/out/mix.export.json
+	grep -q 'pairStep' optimization/out/mix.export.json
 	cd optimization && ../$(TARN) build --proof-only
 
 # Force each rewrite even when another candidate would win on gas.

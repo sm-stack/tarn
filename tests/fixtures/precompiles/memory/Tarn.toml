@@ -1,5 +1,4 @@
 name = "memory"
-tarn_path = "../../../.."
 
 [[test]]
 name = "hash a live array"

@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 open Tarn.Prelude
 

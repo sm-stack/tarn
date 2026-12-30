@@ -12,7 +12,7 @@ it may have.
 | `last : U128` | none: it lies behind them | `mark`, with indices that are numbers |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does. [Spec.lean](formal/Spec.lean) proves for
+[Main.lean](src/Main.lean) does. [Spec.lean](src/Spec.lean) proves for
 every caller, state and index that `appoint` and `vote` change the slots of the
 element they name and no other slot of the account, and that an index past the end
 reverts with Panic(0x32). [Negative.lean](formal/Negative.lean) has declarations

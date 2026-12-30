@@ -1,6 +1,5 @@
 name = "baby"
 entry = "computeScalar"
-tarn_path = "../../.."
 
 [build]
 refine = true

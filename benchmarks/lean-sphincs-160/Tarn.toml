@@ -1,6 +1,5 @@
 name = "sphincs160"
 entry = "verify"
-tarn_path = "../.."
 optimizer_runs = 10000
 
 [build]

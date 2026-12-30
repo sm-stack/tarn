@@ -1,5 +1,4 @@
 name = "verify"
-tarn_path = "../../../.."
 
 [[test]]
 name = "empty path"

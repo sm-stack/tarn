@@ -9,16 +9,16 @@ TARN := ../../../target/release/tarn
 .PHONY: check layout regen audit
 
 check: regen
-	cd vault/formal && lake build +SafeSpec +Negative
-	cd router/formal && lake build +Negative
+	cd vault/src && lake build +SafeSpec +Negative
+	cd router/src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test router -- --ignored
 
 layout:
 	mkdir -p vault/out router/out
-	cd vault/formal && lake build +Main +Tarn.Tx.Generate
-	cd router/formal && lake build +Main +Tarn.Tx.Generate
-	cd vault/formal && lake env lean --run Export.lean > ../out/storage.lock.json
-	cd router/formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd vault/src && lake build +Main +Tarn.Tx.Generate
+	cd router/src && lake build +Main +Tarn.Tx.Generate
+	cd vault/src && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd router/src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u vault/storage.lock.json vault/out/storage.lock.json
 	diff -u router/storage.lock.json router/out/storage.lock.json
 

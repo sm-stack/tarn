@@ -27,7 +27,7 @@ at 32 times the index past the start, and the check asks for the test of the
 index before either. The size never changes after the loop, so nothing that a
 later write does can reach what lies behind the table or before it.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length and every answer of the accounts called. It says nothing of gas, and
 nothing of what the source computes: that `sort` puts the words in order is
 tested and not proved. [Parts.lean](Parts.lean) checks the same witness in

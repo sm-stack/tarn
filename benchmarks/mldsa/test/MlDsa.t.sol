@@ -60,8 +60,8 @@ contract MlDsaTest {
     function setUp() public {
         helper = deployCode(readHex("fireblocks/f1600_170.hex"));
         fireblocks = new MLDSA44Verifier(helper);
-        kernel = deploy(readHex(".tarn/out/mldsa.creation.hex"));
-        require(kernel.codehash == keccak256(readHex(".tarn/out/mldsa.hex")), "wrong kernel");
+        kernel = deploy(readHex("out/mldsa.creation.hex"));
+        require(kernel.codehash == keccak256(readHex("out/mldsa.hex")), "wrong kernel");
         tarn = new TarnVerifier(kernel);
         (seedKey, message, signature) = this.split(vm.readFileBinary("test/vectors/seed.bin"));
     }

@@ -7,7 +7,7 @@ TARN := ../../target/release/tarn
 .PHONY: check regen marked words crowded kept lengths audit
 
 check: regen marked words crowded kept lengths
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test pieces -- --ignored
 
 regen:
@@ -15,11 +15,11 @@ regen:
 
 marked:
 	cd marked && ../$(TARN) build --runs $(RUNS)
-	cd marked/formal && lake build +Negative
+	cd marked/src && lake build +Negative
 
 words:
 	cd words && ../$(TARN) build --runs $(RUNS)
-	cd words/formal && lake build +Negative
+	cd words/src && lake build +Negative
 
 # The words of its loop leave the stack in no schedule but the one that keeps the
 # fewest, so a build without that schedule has no layout.
@@ -31,12 +31,12 @@ crowded:
 kept:
 	cd kept && ../$(TARN) build --runs $(RUNS)
 	grep -q '\[room\] the buffers start at' kept/out/Witness.trace
-	cd kept/formal && lake build +Negative
+	cd kept/src && lake build +Negative
 
 # A length and its test are two nodes of the source each.
 lengths:
 	cd lengths && ../$(TARN) build --runs $(RUNS)
-	cd lengths/formal && lake build +Negative
+	cd lengths/src && lake build +Negative
 
 audit: check
 	$(TARN) audit --summary

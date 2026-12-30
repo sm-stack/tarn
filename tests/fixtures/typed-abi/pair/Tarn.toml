@@ -1,5 +1,4 @@
 name = "pair"
-tarn_path = "../../../.."
 
 [[test]]
 name = "two words"

@@ -1,5 +1,4 @@
 name = "broadcaster"
-tarn_path = "../.."
 
 # No layout is found without these frames.
 [build]

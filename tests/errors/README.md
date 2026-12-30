@@ -10,7 +10,7 @@
 | `withdrawPlain` | none | `withdraw` with no data in any revert, to compare |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does, so a call that fails reverts with exactly
+[Main.lean](src/Main.lean) does, so a call that fails reverts with exactly
 the bytes of the first error in source order. That the four bytes are the
 selector of the name is not in the theorem: Lean computes it in `error!`, and
 `tarn audit` computes it again from the signature.

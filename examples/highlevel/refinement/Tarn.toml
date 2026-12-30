@@ -1,7 +1,6 @@
 name = "binary"
 entry = "binary"
 signatures = ["binary(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)(uint256,uint256,uint256,uint256)"]
-tarn_path = "../../.."
 
 [build]
 refine = true

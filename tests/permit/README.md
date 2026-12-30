@@ -1,6 +1,6 @@
 # EIP-2612 permit
 
-[Main.lean](formal/Main.lean) takes an allowance from a signature and spends
+[Main.lean](src/Main.lean) takes an allowance from a signature and spends
 it with `transferFrom`. The digest is EIP-712's for the name "Tarn Permit",
 version "1", the chain and this account. Precompile 1 names the signer. The
 high root of a signature is refused, as OpenZeppelin does and EIP-2612 does
@@ -9,9 +9,9 @@ Deploy `out/Creation.hex` followed by two ABI words, `owner` and `amount`.
 
 ## What is proved
 
-`Verified.bytecode` in [Statements](formal/Statements.lean) states that the
+`Verified.bytecode` in [Statements](src/Statements.lean) states that the
 947-byte runtime behaves as `dispatch` for every call and storage.
-`Created.bytecode` covers the creation frame. [Spec](formal/Spec.lean)
+`Created.bytecode` covers the creation frame. [Spec](src/Spec.lean)
 derives `permit_result`: a permit that returned was in time, had the low `s`,
 and ecrecover answered with the owner for the digest at the owner's nonce.
 The nonce and the allowance are its only writes, with the Approval event.

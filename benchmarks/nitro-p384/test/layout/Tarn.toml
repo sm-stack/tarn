@@ -1,5 +1,4 @@
 name = "layout"
-tarn_path = "../../../.."
 proof_split_segments = 8
 
 [build]

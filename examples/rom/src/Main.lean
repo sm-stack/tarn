@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 -- First half of the powers of the primitive 512th root 11^24 mod 12289.

@@ -1,6 +1,5 @@
 name = "heapstress"
 entry = "heapstress"
-tarn_path = "../../../.."
 
 [[test]]
 name = "full"

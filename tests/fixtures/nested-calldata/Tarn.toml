@@ -1,5 +1,4 @@
 name = "proof"
-tarn_path = "../../.."
 
 [[test]]
 name = "nested words"

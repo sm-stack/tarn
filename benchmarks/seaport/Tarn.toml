@@ -1,4 +1,3 @@
-kind = "tx"
 name = "seaport"
 entry = "Seaport.dispatch"
 constructor = "Seaport.create"

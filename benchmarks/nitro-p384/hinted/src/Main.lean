@@ -1,3 +1,4 @@
+import Tarn
 -- SPDX-License-Identifier: MIT
 import Field384
 open Tarn.Core hiding call
@@ -110,8 +111,7 @@ def doubleScalar (off len uh ul vh vl qx ql qy qt : Nat) : Pure (Nat × Nat) := 
   require! cursor == len, stringPayload "unused inverse hints"
   return (xh, xl)
 
-@[external]
-def verifyP384SignatureWithHints (hash signature pubKey inverseHints : BytesSlice) : Pure Bool := tarn_do
+def verifyP384SignatureWithHints (hash signature pubKey inverseHints : CallBytes) : Pure Bool := tarn_do
   let (r, s, q) ← inputs signature pubKey
   let off := inverseHints.off
   let len := inverseHints.len
@@ -127,3 +127,5 @@ def verifyP384SignatureWithHints (hash signature pubKey inverseHints : BytesSlic
     let (xh, xl) ← doubleScalar off len u.1 u.2 v.1 v.2 q.x.hi q.x.lo q.y.hi q.y.lo
     let x : F := ⟨xh, xl⟩
     return (equal x r ||| equal x (plus r n)) == 1
+
+contract [verifyP384SignatureWithHints]

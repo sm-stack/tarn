@@ -1,6 +1,6 @@
 /- leanXMSS-160 verification on canonical Solidity calldata. Signing and
    the one-use policy for leaf indices are outside this entry. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 open Tarn.Surface.Pure hiding foldRange mapRange
 
