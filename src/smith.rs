@@ -259,6 +259,16 @@ impl Status {
         }
     }
 
+    /// A refusal for a cause of `limit`, a limit of the design, is inherent. One
+    /// for another cause stays a refusal, and `hold` fails on an unknown one.
+    fn meets(self, limit: &str) -> Status {
+        let of = !limit.is_empty() && self.cause().starts_with(limit);
+        match self {
+            Status::Refused(why) if of => Status::Inherent(limit.into(), why),
+            status => status,
+        }
+    }
+
     fn read(text: &str) -> Status {
         if let Some(why) = text.strip_prefix("refused:") { return Status::Refused(why.into()); }
         if let Some((limit, why)) = text.strip_prefix("inherent:").and_then(|t| t.split_once(':')) { return Status::Inherent(limit.into(), why.into()); }
@@ -337,7 +347,7 @@ fn attempt_with(cmd: &str, name: &str, cases: &[Case]) -> Vec<Status> {
         all.extend(found.into_iter().zip(some).map(|(status, case)| {
             let status = status.unwrap_or_else(|| panic!("{} has no status", case.id()));
             match (case, status) {
-                (Case::Named(i), Status::Refused(why)) if !NAMED[*i].1.is_empty() => Status::Inherent(NAMED[*i].1.into(), why),
+                (Case::Named(i), status) => status.meets(NAMED[*i].1),
                 (_, status) => status,
             }
         }));
@@ -554,6 +564,27 @@ fn a_crash_is_no_refusal() {
     }
     assert_eq!(Status::Refused("the optimizer exited with 101".into()).cause(), UNKNOWN);
     assert_eq!(Status::Refused("(deterministic) timeout at `whnf`".into()).cause(), UNKNOWN);
+}
+
+#[test]
+fn only_a_refusal_for_its_cause_is_inherent() {
+    let ends = |why: &str| Status::Refused(why.into()).meets("R2");
+    assert_eq!(ends("a loop writes at most two lists"), Status::Inherent("R2".into(), "a loop writes at most two lists".into()));
+    assert_eq!(ends("of two lists that a loop writes the one").cause(), "R2");
+    for (why, cause) in [("(deterministic) timeout at `whnf`", UNKNOWN), ("Unknown identifier `x`", UNKNOWN), ("a loop writes a list while a table is there", "K1")] {
+        assert_eq!((ends(why), ends(why).cause()), (Status::Refused(why.into()), cause));
+    }
+    assert_eq!(Status::Proves(None).meets("R2"), Status::Proves(None));
+    // Without a limit nothing is.
+    let why = Status::Refused("a loop writes at most two lists".into());
+    assert_eq!(why.clone().meets(""), why);
+}
+
+#[test]
+#[should_panic(expected = "CAUSES has no such refusal")]
+fn an_unknown_refusal_of_a_limit_fails() {
+    let at = NAMED.iter().position(|n| n.0 == "R2-three").unwrap();
+    hold(&[Case::Named(at)], &[Status::Refused("(deterministic) timeout at `whnf`".into()).meets("R2")]);
 }
 
 /// Prove `some` as the methods of one project and run each. The peak of memory
