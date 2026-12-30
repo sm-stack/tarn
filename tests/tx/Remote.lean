@@ -80,3 +80,17 @@ example : PackedCall.path [0x60,64,0x52,0x36,0x60,96,0x60,96,0x37,
     (PackedCall.prepare 96 64 1 4096) = none := by decide
 /-- info: 'Tarn.Tx.PackedCall.transfer_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.transfer_ok
+
+-- The mask is mandatory. ADD alone would let a wrapped offset read a
+-- saved stack word, and copying without the second SWAP changes the destination.
+example : PackedCall.path [0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x35] 0
+    (PackedCall.loadOps 32) = some 11 := by decide
+example : PackedCall.path [0x60,32,1,0x35] 0 (PackedCall.loadOps 32) = none := by decide
+example : PackedCall.path [0x90,0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x90,0x37] 0
+    (PackedCall.copyOps 32) = some 13 := by decide
+example : PackedCall.path [0x90,0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x37] 0
+    (PackedCall.copyOps 32) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.loadOps_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.loadOps_ok
+/-- info: 'Tarn.Tx.PackedCall.copyOps_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.copyOps_ok
