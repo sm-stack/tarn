@@ -708,7 +708,7 @@ theorem fork_open {g w gr stop code cd ex s i a b k} {z : Kernel.Env → Prop} (
   split at h
   · rename_i ways hj
     cases h
-    exact jumps_open hj (fun _ _ _ ok he hs => pop v ok he hs) ha hb
+    exact jumps_open hj (fun _ _ _ ok he hs => testOperand_ok v ok he hs) ha hb
   split at h <;> try contradiction
   rename_i r hr
   obtain ⟨⟨u,t⟩,hj,eq⟩ := Option.map_eq_some_iff.mp h

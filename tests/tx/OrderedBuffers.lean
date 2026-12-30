@@ -224,3 +224,11 @@ def parentLane : Tx (List Nat) := Tarn.Tx.View.toTx (liftM parentLaneBody)
 plain_kernel parentLane
 /-- info: 'parentLane.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms parentLane.stdCore
+
+-- A constant LT remains an ordered guard even when the stack holds
+-- the result as a literal. Check both outcomes and both node indices.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let c := bare [.num 8, .num (2^64), .op .lt [0,1], .op .lt [1,0], .op .lt [0,5], .num 9]
+  return foldedTest c [.lit 1] 2 && foldedTest c [.lit 0] 3 &&
+    !foldedTest c [.lit 0] 2 && !foldedTest c [.lit 2] 2 && !foldedTest c [.lit 1] 4
