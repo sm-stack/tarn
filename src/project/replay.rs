@@ -2,18 +2,19 @@
 //! `leanchecker --fresh Statements` holds what it imports twice, as it was
 //! loaded and as the kernel makes it, with all that the kernel keeps of the
 //! largest proofs on top. Here Main goes that way, with everything it imports.
-//! Each module after it is replayed in a process of its own over what was
-//! replayed before, in the order of the imports, and so is one below Main with
-//! a proof that the first replay leaves out.
+//! Each remaining module is replayed in its own process, including any below
+//! Main with a proof that the first replay leaves out. These processes read
+//! compiled imports and write nothing for one another.
 //!
-//! That says as much as one replay does if a later process finds what an
-//! earlier one checked. The probe rules out what a replay does not compare
-//! (`Apart.lean`), and `alone` what it could read in place of a module. Where
+//! That says as much as one replay does if every process finds the same
+//! objects that the others check. The probe rules out what a replay does not
+//! compare (`Apart.lean`), and `alone` what it could read in place of a module. Where
 //! one of these does not hold, one replay goes over all. Either way the objects
 //! have to be the same before the probe and after the last process (`Seal`).
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What `leanchecker` would replay other than the object that an import loads:
 /// it takes a part beside the object whether that says it has one or not, and
@@ -89,14 +90,28 @@ fn hashes(objects: &[PathBuf]) -> Result<BTreeMap<PathBuf, String>> {
     }).collect()
 }
 
-/// Run `check` for `leanchecker`'s arguments of each process in turn.
-fn each(report: &str, seal: &Seal, mut check: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
+/// Keep the fresh replay on its own. For the rest, the first failure in
+/// import order wins, even if a later module finishes first.
+fn each(report: &str, seal: &Seal, jobs: usize, check: impl Fn(&[&str]) -> Result<()> + Sync) -> Result<()> {
     seal.covers(report)?;
     match rest(report)? {
         Ok(modules) => {
             check(&["--fresh", "Main"])?;
-            for module in &modules {
-                check(&[module])?;
+            // Skip queued work past a refusal. Earlier checks must still
+            // run, including one that a worker has taken but not started.
+            let failed = AtomicUsize::new(modules.len());
+            let errors = parallel(jobs, modules.into_iter().enumerate().collect(), |(i, module)| {
+                if i > failed.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let error = check(&[&module]).err()?;
+                failed.fetch_min(i, Ordering::Relaxed);
+                // The boxed error cannot cross threads. Keep the distinction
+                // run_command makes between an interrupted and a failed check.
+                Some((error.is::<Unfinished>(), error.to_string()))
+            });
+            if let Some((unfinished, message)) = errors.into_iter().flatten().next() {
+                return Err(if unfinished { Unfinished(message).into() } else { message.into() });
             }
         }
         Err(why) => {
@@ -109,12 +124,17 @@ fn each(report: &str, seal: &Seal, mut check: impl FnMut(&[&str]) -> Result<()>)
 
 /// Replay what the probe of Statements reported, over the objects of `seal`.
 pub(super) fn every(report: &str, seal: &Seal) -> Result<()> {
-    each(report, seal, |args| lake(&[&["env", "leanchecker"], args].concat()))
+    let limit = auto_jobs(cpus(), host_ram_bytes());
+    let jobs = ["TARN_JOBS", "CHECK_JOBS"].into_iter()
+        .find_map(|name| env::var(name).ok()?.parse::<usize>().ok().filter(|&n| n > 0))
+        .unwrap_or(limit).min(limit);
+    each(report, seal, jobs, |args| lake(&[&["env", "leanchecker"], args].concat()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     const MODULES: [&str; 3] = ["Main", "Witness", "Statements"];
 
@@ -130,14 +150,14 @@ mod tests {
         Seal::new(modules.iter().map(|name| dir.join(format!("{name}.olean"))).collect()).unwrap()
     }
 
-    fn run(report: &str, seal: &Seal, mut then: impl FnMut(&str)) -> (Vec<String>, Result<()>) {
-        let mut ran = vec![];
-        let result = each(report, seal, |args| {
-            ran.push(args.join(" "));
+    fn run(report: &str, seal: &Seal, jobs: usize, then: impl Fn(&str) + Sync) -> (Vec<String>, Result<()>) {
+        let ran = Mutex::new(vec![]);
+        let result = each(report, seal, jobs, |args| {
+            ran.lock().unwrap().push(args.join(" "));
             then(args[args.len() - 1]);
             Ok(())
         });
-        (ran, result)
+        (ran.into_inner().unwrap(), result)
     }
 
     #[test]
@@ -145,7 +165,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let report = project(tmp.path());
 
-        let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
+        let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), 1, |_| ());
 
         result.unwrap();
         assert_eq!(ran, ["--fresh Main", "Witness", "Statements"]);
@@ -166,7 +186,7 @@ mod tests {
 
                 // Act: the probe is over, or the last process is about to end.
                 if !during { change() }
-                let (_, result) = run(&report, &seal, |module| if during && module == "Statements" { change() });
+                let (_, result) = run(&report, &seal, 2, |module| if during && module == "Statements" { change() });
 
                 // Assert
                 assert!(result.unwrap_err().to_string().contains("changed during the audit"), "{file} {during} {at_once}");
@@ -179,7 +199,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let report = project(tmp.path());
 
-        let (ran, result) = run(&report, &seal(tmp.path(), &["Main", "Statements"]), |_| ());
+        let (ran, result) = run(&report, &seal(tmp.path(), &["Main", "Statements"]), 2, |_| ());
 
         assert!(result.unwrap_err().to_string().contains("Witness was loaded") && ran.is_empty());
     }
@@ -193,14 +213,14 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "").unwrap();
 
-            let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
+            let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), 2, |_| ());
 
             result.unwrap();
             assert_eq!(ran, ["--fresh Statements"], "{beside}");
         }
         let tmp = tempfile::tempdir().unwrap();
         let report = project(tmp.path()).replace("Tx replay [", "Tx replay as one: the kernel makes another T than Main has [");
-        let (ran, _) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
+        let (ran, _) = run(&report, &seal(tmp.path(), &MODULES), 2, |_| ());
         assert_eq!(ran, ["--fresh Statements"]);
     }
 
@@ -211,21 +231,65 @@ mod tests {
         let imports = whole.lines().next().unwrap();
         for replay in ["", "Tx replay []\n", "Tx replay [[\"Witness\",\"/w.olean\"]]\n"] {
             let report = &format!("{imports}\n{replay}");
-            let (ran, result) = run(report, &seal(tmp.path(), &MODULES), |_| ());
+            let (ran, result) = run(report, &seal(tmp.path(), &MODULES), 2, |_| ());
 
             assert!(result.is_err() && ran.is_empty(), "{report}");
         }
     }
 
     #[test]
-    fn a_refused_module_ends_the_replay() {
+    fn a_failed_fresh_replay_starts_no_named_checks() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut ran = 0;
-
         let report = project(tmp.path());
-        let result = each(&report, &seal(tmp.path(), &MODULES), |args| { ran += 1; if args == ["Witness"] { Err("no".into()) } else { Ok(()) } });
+        let result = each(&report, &seal(tmp.path(), &MODULES), 2, |args| {
+            assert_eq!(args, ["--fresh", "Main"]);
+            Err("main failed".into())
+        });
+        assert_eq!(result.unwrap_err().to_string(), "main failed");
+    }
 
-        assert!(result.is_err());
-        assert_eq!(ran, 2);
+    #[test]
+    fn one_job_stops_at_the_first_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let report = project(tmp.path());
+        let ran = Mutex::new(vec![]);
+        let result = each(&report, &seal(tmp.path(), &MODULES), 1, |args| {
+            ran.lock().unwrap().push(args.join(" "));
+            if args == ["Witness"] { Err("no".into()) } else { Ok(()) }
+        });
+
+        assert_eq!(result.unwrap_err().to_string(), "no");
+        assert_eq!(ran.into_inner().unwrap(), ["--fresh Main", "Witness"]);
+    }
+
+    #[test]
+    fn concurrent_checks_join_and_report_the_first_error_in_import_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let report = project(tmp.path());
+        let seal = seal(tmp.path(), &MODULES);
+        for both in [false, true] {
+            let (send, recv) = std::sync::mpsc::channel();
+            let recv = Mutex::new(recv);
+            let ran = Mutex::new(vec![]);
+            let result = each(&report, &seal, 2, |args| {
+                if args == ["Witness"] {
+                    recv.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                }
+                ran.lock().unwrap().push(args.join(" "));
+                match args {
+                    ["Statements"] => {
+                        send.send(()).unwrap();
+                        Err("rejected".into())
+                    }
+                    ["Witness"] if both => Err(Unfinished("interrupted".into()).into()),
+                    _ => Ok(()),
+                }
+            });
+
+            let error = result.unwrap_err();
+            assert_eq!(ran.into_inner().unwrap(), ["--fresh Main", "Statements", "Witness"]);
+            assert_eq!(error.is::<Unfinished>(), both);
+            assert_eq!(error.to_string(), if both { "interrupted" } else { "rejected" });
+        }
     }
 }

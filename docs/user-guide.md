@@ -3256,7 +3256,15 @@ then the two last modules over both.
 
 ### How the replay works
 
-A normal audit checks the compiled theorem type and uses
+For a stateful project, `tarn audit` normally replays `Main` and its imports
+first. It then checks the remaining modules in separate processes and reports
+the first failure in import order. Set `TARN_JOBS=1` for serial replay. Tarn
+uses the first positive value of `TARN_JOBS` and `CHECK_JOBS`, up to the
+[automatic job limit](#large-contracts-and-memory). With neither set, it
+uses that limit. When the checks require a single replay, the audit prints
+why and runs `leanchecker --fresh Statements`.
+
+For a stateless project, a normal audit checks the compiled theorem type and uses
 `leanchecker --fresh AuditReplay` for the import closure. Run
 `make check-smoke` for the parallel project suite and `make check` for
 the examples. Smoke audits reuse the prebuilt library.
