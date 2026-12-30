@@ -128,11 +128,11 @@ audit: $(ALL:%=audit-%)
 
 $(LIBS:%=audit-%): audit-%: check-%
 	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
-	@cd $* && for claim in $(CLAIMS_$*); do ../$(TARN) audit --claim $$claim --strict-axioms || exit 1; done
+	cd $* && ../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms
 	cd $*/formal && lake env leanchecker --fresh Spec
 $(PURE:%=audit-%): audit-%: check-%
 	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
-	@cd $*/spec && for claim in $(CLAIMS_$*); do ../../$(TARN) audit --claim $$claim --strict-axioms || exit 1; done
+	cd $*/spec && ../../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms
 	cd $*/spec && lake env leanchecker --fresh Spec
 
 # Gas that each code spends up to the jump to a method, from the first word of

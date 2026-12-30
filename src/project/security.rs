@@ -2198,6 +2198,122 @@ fn a_claim_of_a_stateful_spec_shows_what_its_words_mean() {
     assert!(shown(&log).is_empty() && unpinned(&log, "small").is_some(), "{log}");
 }
 
+/// What says of a claim whether it is about bytecode, for a router with facets
+/// as for one code. tests/facets asks it of a contract that is split.
+#[test]
+fn a_claim_about_a_router_is_about_a_run_and_one_about_nothing_is_not() {
+    // Arrange: the code `5f5ff3` as a router that enters no facet, the same
+    // claim over a definition that only has the name, and two without a run.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let formal = tmp.path().join("formal");
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Spec','Own'")).unwrap();
+    fs::write(formal.join("Spec.lean"), "import Statements\nimport Tarn.Tx.Bundle\nimport Tarn.Tx.Claims\nopen Tarn.Tx\n\
+        theorem split (cd : TxCall) (pre : Own) (_real : cd.Padded) :\n    \
+          Tarn.EVM.RunsBundle cd pre Verified.code (dispatch cd pre) := by\n  unfold Verified.code\n  exact .done 3 rfl\n\
+        theorem both (cd : TxCall) (pre : Own) : Runs cd pre Verified.code (dispatch cd pre) ∧\n    \
+          (cd.Padded → Tarn.EVM.RunsBundle cd pre Verified.code (dispatch cd pre)) := ⟨Verified.bytecode cd pre, split cd pre⟩\n\
+        theorem vacuous : 1 = 1 := rfl\n\
+        theorem source : Tx.OnSuccess .any (fun _ _ => True) dispatch (fun _ _ _ _ => True) := fun _ _ _ => trivial\n").unwrap();
+    fs::write(formal.join("Own.lean"), "def Tarn.EVM.RunsBundle (_ : Nat) : Prop := True\ntheorem Own.split : Tarn.EVM.RunsBundle 0 := trivial\n").unwrap();
+    let report = |name: &str, more: &[&str]| tarn(tmp.path(), &[&["audit", "--claim", name], more].concat(), true);
+    let warning = "the statement is about no run of bytecode in the model";
+
+    // Act
+    let log = tarn(tmp.path(), &["audit", "--strict-axioms", "--claim", "Spec.split", "--claim", "Spec.both", "--claim", "Spec.vacuous", "--claim", "Spec.source"], true);
+    let logs: Vec<_> = log.split("\nClaim ").collect();
+
+    // Assert
+    let [split, both, vacuous, source] = &logs[..] else { panic!("{log}") };
+    let machine = |log: &str| granted(log, "machine").into_iter().map(str::to_owned).collect::<Vec<_>>();
+    assert!(matches!(&machine(split)[..], [one] if one.starts_with("reaches Tarn.EVM.RunsBundle, a run of a router and the facets")), "{split}");
+    assert!(!split.contains(warning) && split.contains("  Tarn.EVM.RunsBundle  Tarn/Tx/Bundle.lean:") && split.contains("  | def RunsBundle "), "{split}");
+    assert_eq!(granted(split, "axioms"), ["[propext]"], "{split}");
+    assert!(closure_lines(split, "Tarn.Tx.Bundle", "pinned") > 0);
+    assert!(matches!(&machine(both)[..], [one, two] if one.starts_with("reaches Tarn.EVM.Runs, ") && two.starts_with("reaches Tarn.EVM.RunsBundle, ")), "{both}");
+    for log in [vacuous, source] {
+        assert!(matches!(&machine(log)[..], [one] if one.starts_with("does not reach ") && one.ends_with(warning)), "{log}");
+    }
+    let own = report("Own.split", &[]);
+    assert_eq!(machine(&own), ["reaches a Tarn.EVM.RunsBundle of Own, which is not the pinned Tarn.Tx.Bundle. Read that definition"], "{own}");
+}
+
+/// Below Statements nothing that was there before is kept, so each command
+/// compiles the proofs again. The claims of one command do that once.
+#[test]
+fn claims_of_one_command_share_one_build_and_are_judged_apart() {
+    // Arrange: modules that say in a file when they are compiled.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let formal = tmp.path().join("formal");
+    let seen = tmp.path().canonicalize().unwrap().join("compiled");
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Spec','Apart'")).unwrap();
+    fs::write(formal.join("Spec.lean"), "import Statements\nimport Tarn.Tx.RuleSets\nopen Tarn.Tx\n\
+        theorem runs (cd : TxCall) (pre : Own) : ∃ r, Runs cd pre Verified.code r := ⟨_, Verified.bytecode cd pre⟩\n\
+        theorem one : 1 = 1 := rfl\ntheorem chosen (p : Prop) : p ∨ ¬p := Classical.em p\n").unwrap();
+    fs::write(formal.join("Apart.lean"), "import Main\ntheorem Apart.ends : dispatch = pure [] := rfl\n").unwrap();
+    for name in ["Main", "Witness", "Statements", "Spec", "Apart"] {
+        let path = formal.join(format!("{name}.lean"));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{text}\n#eval show IO Unit from do (← IO.FS.Handle.mk {seen:?} .append).putStrLn \"{name}\"\n")).unwrap();
+    }
+    // The report, and the modules compiled for it.
+    let audit = |args: &[&str], success| {
+        let _ = fs::remove_file(&seen);
+        let log = tarn(tmp.path(), &[&["audit"], args].concat(), success);
+        let mut compiled: Vec<_> = fs::read_to_string(&seen).unwrap_or_default().lines().map(str::to_owned).collect();
+        compiled.sort();
+        (log, compiled)
+    };
+    let titles = |log: &str| log.lines().filter_map(|l| l.strip_prefix("Claim ")).map(|l| l.split("  ").next().unwrap().to_owned()).collect::<Vec<_>>();
+    let below = ["Main", "Spec", "Statements", "Witness"];
+
+    // Act and assert: three claims compile what one does, each time anew.
+    let (single, compiled) = audit(&["--claim", "Spec.runs"], true);
+    assert_eq!(compiled, below, "{single}");
+    let three = ["--claim", "Spec.runs", "--claim", "Spec.one", "--claim", "Statements.Verified.bytecode"];
+    let (log, compiled) = audit(&three, true);
+    assert_eq!((compiled, titles(&log)), (below.map(String::from).to_vec(), ["runs", "one", "Verified.bytecode"].map(String::from).to_vec()), "{log}");
+    assert!(log.starts_with(single.trim_end()), "{log}");
+
+    // One claim that needs no proof below it keeps none of them for another.
+    let (log, compiled) = audit(&["--claim", "Apart.ends"], true);
+    assert_eq!(compiled, ["Apart", "Main"], "{log}");
+    let (log, compiled) = audit(&["--claim", "Apart.ends", "--claim", "Spec.runs"], true);
+    assert_eq!(compiled, ["Apart", "Main", "Spec", "Statements", "Witness"], "{log}");
+
+    // Two names of one theorem, with its module's name and without: only the
+    // first has a report. Those of two theorems are two claims.
+    for (first, again) in [("Apart.ends", "Apart.Apart.ends"), ("Apart.Apart.ends", "Apart.ends")] {
+        let (log, _) = audit(&["--claim", first, "--claim", again], false);
+        assert!(log.contains(&format!("tarn: {again}: this is Apart.ends of Apart, which --claim {first} names too")), "{log}");
+        assert_eq!(titles(&log), ["Apart.ends"], "{log}");
+    }
+
+    // Choice is a user's to use, and the flag is for every claim. Whichever
+    // fails, the others have their reports.
+    let mixed = ["--claim", "Spec.chosen", "--claim", "Spec.absent", "--claim", "Spec.runs", "--claim", "Statements.Verified.bytecode"];
+    let fine = [&mixed[..2], &mixed[4..]].concat();
+    let (log, _) = audit(&fine, true);
+    assert_eq!(log.matches("Allowed here: [propext, Quot.sound, Classical.choice]").count(), 2, "{log}");
+    assert_eq!(log.matches("Allowed here: [propext, Quot.sound]").count(), 1, "{log}");
+    let (log, compiled) = audit(&[&fine[..], &["--strict-axioms"]].concat(), false);
+    assert_eq!(compiled, below, "{log}");
+    assert_eq!(log.matches("Allowed here: [propext, Quot.sound]").count(), 3, "{log}");
+    assert!(log.contains("tarn: chosen rests on axioms that are not allowed: Classical.choice"), "{log}");
+    let (log, _) = audit(&[&mixed[..], &["--strict-axioms"]].concat(), false);
+    assert_eq!(titles(&log), ["chosen", "runs", "Verified.bytecode"], "{log}");
+    for error in ["chosen rests on axioms that are not allowed: Classical.choice", "Spec.absent: ", "no theorem of that name"] {
+        assert!(log.contains(error), "no {error} in\n{log}");
+    }
+
+    // A name that no module has is refused before anything is compiled.
+    let (log, compiled) = audit(&["--claim", "Spec.one", "--claim", "Absent.one"], false);
+    assert!(log.contains("no module of this package begins Absent.one") && !log.contains("Claim one") && compiled.is_empty(), "{log}");
+}
+
 #[test]
 fn claim_axioms_fail_closed() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -2606,6 +2722,10 @@ fn claims_of_a_stateless_project() {
 
     let log = tarn(&dir, &["audit", "--claim", "Main.capped", "--strict-axioms"], true);
     assert!(unpinned(&log, "limit").is_some_and(|l| l.contains(&format!("src/Main.lean:{line} "))), "{log}");
+
+    // Each is read against its own export and module.
+    let both = tarn(&dir, &["audit", "--claim", "Spec.small", "--claim", "Main.capped", "--strict-axioms"], true);
+    assert!(both.starts_with("Claim Spec.small  src/Spec.lean:2\n") && both.ends_with(&format!("\n\n{log}")), "{both}");
 }
 
 /// A Tx project with items of every kind that an ABI has, some of them out of

@@ -17,6 +17,10 @@ check: regen refill
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test facets -- --ignored --nocapture
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) test
+	# The theorem of the split code is about a run, and the other about none.
+	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) audit --claim Statements.split --claim Statements.apart --strict-axioms > out/claims.log
+	test "$$(grep -c "^  machine  .*reaches Tarn.EVM.RunsBundle, a run" out/claims.log)" = 1
+	test "$$(grep -c "^  machine  .*the statement is about no run of bytecode" out/claims.log)" = 1
 	! TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) audit --ethlib > out/ethlib.log 2>&1
 	grep -q "does not take a contract that is a router and facets" out/ethlib.log
 
