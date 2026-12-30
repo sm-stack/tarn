@@ -232,10 +232,8 @@ fs_permissions = [{access="read",path="./"}]
                 hex(string(&v["deployedBytecode"]["object"])),
             )
         } else {
-            (
-                hex(&read("out/broadcaster.creation.hex")?),
-                hex(&read("out/broadcaster.hex")?),
-            )
+            let code = hex(&read("out/Witness.hex")?);
+            (evmrun::init_code(&code), code)
         };
         let receipt = chain.create2(&init)?;
         assert!(

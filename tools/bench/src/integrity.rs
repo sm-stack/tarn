@@ -24,7 +24,7 @@ pub fn check(project: &str) -> Result {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
     if project == "broadcaster" {
-        let code = hex(&read("out/broadcaster.hex")?);
+        let code = hex(&read("out/Witness.hex")?);
         for target in [0x20, 0x35, 0x57] {
             let mut pc = 0;
             while code.get(pc) != Some(&target) {
@@ -41,7 +41,7 @@ pub fn check(project: &str) -> Result {
             fs::write(&path, to_hex(&bad))?;
             expect(
                 Path::new("."),
-                &["audit", "-j", "2", path.to_str().unwrap()],
+                &["audit", path.to_str().unwrap()],
                 Some(&format!("runtime mismatch at byte {pc} ")),
             )?;
             println!("Rejected mutation at {pc} (opcode 0x{target:02x})");

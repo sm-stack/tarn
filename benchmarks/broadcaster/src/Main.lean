@@ -50,8 +50,6 @@ def decodeItem (pos limit : Nat) : Pure Frame := tarn_do
   require! pos < limit && stop <= limit && canonical, InvalidRlp
   return ⟨start, stop⟩
 
-def item (pos limit : Nat) := decodeItem pos limit
-
 structure Scan where
   count : Nat
   selected : Nat
@@ -119,7 +117,7 @@ def compact (pos start stop : Nat) (key : Bytes32) (depth count : Nat) : Pure Pa
 -- remaining embedded children in place.
 def walk (proof : CallBytes) (key root : Bytes32) : Pure (Option Frame) := tarn_do
   let limit := proof.off + proof.len
-  let outer ← item proof.off limit
+  let outer ← decodeItem proof.off limit
   let tagByte ← Pure.byteAt proof.off
   require! outer.stop == limit && tagByte >= rlpList, InvalidProof
   let mut cursor := outer.start
@@ -130,7 +128,7 @@ def walk (proof : CallBytes) (key root : Bytes32) : Pure (Option Frame) := tarn_
   for _ in [0:65] do
     -- After the last wrapper, read embedded children from their parent.
     let direct := embedded != 0 && cursor == limit
-    let wrapper ← item (if direct then embedded else cursor) limit
+    let wrapper ← decodeItem (if direct then embedded else cursor) limit
     let pos := if direct then embedded else wrapper.start
     let last := wrapper.stop
     let tagByte ← Pure.byteAt cursor
@@ -140,19 +138,19 @@ def walk (proof : CallBytes) (key root : Bytes32) : Pure (Option Frame) := tarn_
     require! depth == 0 || (if size < 32 then embedded != 0 else embedded == 0), WrongNode
     require! (← Pure.keccakBytes pos size) == expected, WrongNode
     cursor := if direct then cursor else last
-    let node ← item pos last
+    let node ← decodeItem pos last
     let tagByte ← Pure.byteAt pos
     require! node.stop == last && tagByte >= rlpList, InvalidProof
     -- A branch selects by key nibble. Extensions and leaves have two fields.
     let nibble := keyNibble key depth
-    let first ← item node.start last
-    let second ← item first.stop last
+    let first ← decodeItem node.start last
+    let second ← decodeItem first.stop last
     let scan ← fields node.start last nibble (if second.stop == last then 2 else branchArity)
     let branch := scan.count == branchArity
     require! branch || scan.count == 2, InvalidProof
     let path ← compact node.start first.start first.stop key depth scan.count
     let child := if branch then scan.selected else first.stop
-    let target ← item child last
+    let target ← decodeItem child last
     let tag ← Pure.byteAt child
     let firstByte ← Pure.byteAt first.start
     let leaf := firstByte >= 32 && !branch
@@ -175,7 +173,7 @@ def walk (proof : CallBytes) (key root : Bytes32) : Pure (Option Frame) := tarn_
   return result
 
 def getSlotFromBlockHeader (expected : Bytes32) (header : CallBytes)
-    (account : Address) (slot : U256) (accounts storage : CallBytes) : Pure Bytes32 := tarn_do
+    (account : Address) (slot : U256) (accounts storage : CallBytes) : Tarn.Tx.View Bytes32 := liftM (m := Tarn.Surface.Pure) <| tarn_do
   require! (← Pure.keccakBytes header.off header.len) == expected, WrongHeader
   let state ← rootAt header.off (Tarn.wadd header.off header.len) stateRootIdx 32
   let accountKey ← keccak account
@@ -190,4 +188,4 @@ def getSlotFromBlockHeader (expected : Bytes32) (header : CallBytes)
   require! size <= 32 && (size == 0 || tagByte != 0), InvalidValue
   return ← Pure.readScalar value.start size
 
-contract [getSlotFromBlockHeader]
+contract dispatch [getSlotFromBlockHeader]

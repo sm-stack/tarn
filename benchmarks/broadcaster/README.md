@@ -4,28 +4,24 @@
 
 The verifier checks a block header and two Merkle Patricia trie proofs
 against a trusted block hash. The caller must establish block finality.
-The verified runtime occupies **3,638 bytes**. On [mainnet slot 2](mainnet.json)
-the [Solidity wrapper](Reference.sol) used 4.15× as much execution gas.
+The ordered runtime occupies **3,519 bytes**, down from 3,638 bytes.
+The compiler shares repeated RLP decoding and checks each use in the
+ordered proof. The manifest needs no frame list.
 
-| Input | Result | Tarn execution gas | Solidity execution gas | Tarn transaction gas |
+| Input | Result | Previous execution gas | Ordered execution gas | Solidity execution gas |
 | --- | ---: | ---: | ---: | ---: |
-| Slot 2 | 18 | **191,850** | 796,502 | 331,906 |
-| Slot 5 | 0 | **191,431** | 777,481 | 333,655 |
+| Slot 2 | 18 | 191,850 | **189,714** | 796,502 |
+| Slot 5 | 0 | 191,431 | **189,186** | 777,481 |
 
-Verification passed for **35 proof modules**. The audit matched the runtime
-to `Verified.code`, checked both tamper cases and passed fresh kernel replay
-(`leanchecker --fresh AuditReplay`). The expanded `contract.entry` and the
-proof use `[propext, Quot.sound]`.
+The [statement](src/Statements.lean) connects `dispatch` to the runtime in
+`out/Witness.hex`. Strict audit of `Verified.bytecode` reports
+`[propext, Quot.sound]`. The runtime SHA-256 is
+`92152672858620caed8020d550c63a34105dd8dbf11fc4f4977127ef27e943e4`.
 
-Runtime SHA-256 is `1a18247531f9cef8ed4aa7b996260a6e40d8af988813916ceb0f3eae6303505b`.
-
-[Forge](test/Broadcaster.t.sol) passed all three tests, including a wrong
-header hash that reverted with `WrongHeader`. Its slot 2 execution log
-matched revm. On all [45 vectors](../../tools/bench/src/broadcaster/),
-Lean, Anvil and revm gave the expected Tarn results. Solidity agreed on
-40 of 45. Only Tarn accepted an inline-only proof. Tarn rejected four
-inputs that Solidity accepted (bad padding, a trailing node, a leading
-zero and a value trailer).
+[Forge](test/Broadcaster.t.sol) checks both mainnet results and a wrong
+header hash that must revert with `WrongHeader`. The optional
+[45-vector comparison](../../tools/bench/src/broadcaster/) also checks
+inline children, padding, trailing nodes, leading zeros and value trailers.
 
 ## Reproduce
 
@@ -33,15 +29,13 @@ From the repository root with Rust, elan and Foundry installed, run
 the following commands.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 (cd formal && lake build Tarn)
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/broadcaster
-tarn test
-tarn build --strict-trials -j 2 --opt-jobs 2
-tarn audit --summary
-tarn audit -j 2
+tarn build
+tarn audit --claim Statements.Verified.bytecode --strict-axioms
 forge test -vv
 ```
 
@@ -51,9 +45,9 @@ its Solidity dependencies.
 
 ```sh
 cargo run --release -p bench -- broadcaster-fetch
-make CHECK_JOBS=2 reference
+make reference
 cargo run --release -p bench -- broadcaster-vectors
-(cd .tarn && lake env lean ../Replay.lean)
+(cd src && lake env lean ../Replay.lean)
 cargo run --release -p bench -- broadcaster-measure
 ```
 
@@ -66,8 +60,5 @@ to a local Anvil instance. These optional commands run the separate
 cargo run --release -p bench -- check-integrity broadcaster
 ```
 
-The [slot 2 call](fixtures/mainnet-slot-2.bin) supplies the profile for
-`tarn build`. Run `tarn test --profile` after building to measure that call.
-`broadcaster-vectors` checks its encoding against `mainnet.json` and generates
-the shallow and embedded cases. `make profile` runs all three against the
-same release runtime in a temporary project.
+After generating the vectors, `make profile` runs the [slot 2 call](fixtures/mainnet-slot-2.bin)
+and the shallow and embedded cases against the same runtime with revm.
