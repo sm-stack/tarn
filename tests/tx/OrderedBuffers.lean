@@ -148,3 +148,29 @@ def initialLane : Tx (List Nat) := Tarn.Tx.View.toTx (liftM initialLaneBody)
 plain_kernel initialLane
 /-- info: 'initialLane.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms initialLane.stdCore
+
+-- A selection still denotes a word even when it is outside the loop.
+example : Tarn.Tx.DAG.wordy (.ite 0 1 2) = true := by decide
+example : Tarn.Tx.DAG.wordy (.avar 0) = false := by decide
+
+-- An unreachable constant table read must not become a ROM dependency.
+def selectedIndex (n i : Nat) : Nat :=
+  let order : Array Nat := #[2, 1, 0, 3]
+  Tarn.choose (Tarn.weq n 4) order[i]! i
+
+def selectedBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 4 (0 : Nat)
+    for i in [0:4] do
+      a[i] := loadWord (32*i)
+    let mut total := 0
+    for i in [0:3] do
+      total := total + a[selectedIndex 3 i]
+    return [total]
+
+def selected : Tx (List Nat) := Tarn.Tx.View.toTx (liftM selectedBody)
+plain_kernel selected
+/-- info: 'selected.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms selected.stdCore
+#guard (Tarn.Tx.DAG.lowerMany selected.ap).toOption.any fun (_,g) =>
+  g.nodes.all fun line => !line.startsWith "effect Data("

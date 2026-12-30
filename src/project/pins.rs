@@ -322,7 +322,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Loop",
-        "0d5abb96ae17d76b097fc219b37d2818552704411e4d074d7f01790c66afe636",
+        "1e47c9f6815b887cbb4136dc5ea321c1e852dd3add18fb4386ff87e1f6924879",
         HashOnly,
     ),
     (

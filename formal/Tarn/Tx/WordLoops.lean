@@ -206,6 +206,13 @@ private def forwardLane (e : Expr) : MetaM (Option Simp.Result) := do
 private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
   let base := Simp.mkDefaultMethodsCore #[]
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
+    -- A closed selector can discard a whole ROM read. Do this before
+    -- binding either arm to a memory operation, including in a loop.
+    if e.isAppOfArity ``Tarn.choose 3 then
+      let test := e.getArg! 0
+      unless test.hasFVar || test.hasMVar do
+        if let some n ← getNatValue? (← whnfD test) then
+          return .visit {expr := if n == 0 then e.appArg! else e.getArg! 1}
     if let some r ← forwardLane e then return .visit r
     let breaks := e.isAppOfArity ``Link.filled 5
     unless breaks || e.isAppOfArity ``Link.loop 5 do return ← base.pre e
@@ -234,7 +241,18 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
         return (← mkLambdaFVars (#[i,a] ++ fresh) rhs,← mkLambdaFVars (#[i,a] ++ old) (← r.getProof))
     let proof ← mkAppM (if breaks then ``filled_eq else ``loop_eq) #[get,n,init,b,turn,body,rest,h,step]
     let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a loop equation"
-    return .visit {expr := rhs,proof? := some proof}
+    -- The initial state and body already have their own equality proofs.
+    -- Lower the count separately since it can read a live array. Only
+    -- the continuation sees the new decoded argument. Revisiting the
+    -- full right side duplicates every nested turn under fresh binders.
+    Meta.resetCache
+    let after ← lower ctx edges rhs.appArg!
+    let count ← lower ctx #[] n
+    let fn := mkApp rhs.getAppFn typed
+    let joined ← if count.expr == n then mkCongrArg rhs.appFn! (← after.getProof) else do
+      let same ← mkCongrArg fn (← count.getProof)
+      mkCongr (← mkCongrFun (← mkCongrFun same b) body) (← after.getProof)
+    return .done {expr := mkApp4 fn count.expr b body after.expr,proof? := some (← mkEqTrans proof joined)}
   let post (e : Expr) : Simp.SimpM Simp.Step := do
     if e.isAppOfArity ``Array.set! 4 && (unpair (e.getArg! 1)).isAppOfArity ``values 1 then
       let a := unpair (e.getArg! 1)
@@ -253,7 +271,7 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
 
 def wordLoops (e : Expr) : MetaM Simp.Result := do
   let rules ← (← ({} : SimpTheorems).addConst ``get).addConst ``getValue
-  lower (← Simp.mkContext {maxSteps := 1000000} (simpTheorems := #[rules])) #[] e
+  lower (← Simp.mkContext {maxSteps := 1000000, singlePass := true} (simpTheorems := #[rules])) #[] e
 
 private def resultOf (proof : Expr) : MetaM Simp.Result := do
   let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a word operation equation"

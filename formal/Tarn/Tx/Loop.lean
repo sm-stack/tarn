@@ -207,7 +207,7 @@ theorem steady {g : Nodes} {n i ids cd e e'} (h : (g.take n).all (avoids ids) = 
 def wordy : Kernel.Node → Bool
   | .num x => Nat.blt x W
   | .op o xs => Nat.beq xs.length o.arity
-  | .word _ | .read _ | .wvar _ | .size | .value | .keccak _ | .hash _ _ | .hashOf _ => true
+  | .ite .. | .word _ | .read _ | .wvar _ | .size | .value | .keccak _ | .hash _ _ | .hashOf _ => true
   | _ => false
 
 private theorem nth_lt : ∀ {l : List Nat}, (∀ x ∈ l, x < W) → ∀ i, nth l i < W
@@ -228,6 +228,8 @@ private theorem eval_lt {e : Kernel.Env} (he : Bounded e) (cd : Call) : ∀ (g :
     · rw [List.mem_singleton.mp hx]
       have pos : 0 < W := by decide
       cases nd <;> simp only [wordy] at h1 <;> try contradiction
+      · simp only [Kernel.evalNode]
+        split <;> exact nth_lt hv _
       · exact cd.word_lt _
       · exact cd.word_lt _
       · exact Nat.mod_lt _ pos
