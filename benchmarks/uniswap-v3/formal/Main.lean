@@ -69,7 +69,6 @@ end Math
 
 open Math
 
-set_option maxRecDepth 1000000 in
 tx_dispatch dispatch [Math.mulDiv, Math.mulDivRoundingUp, Math.divRoundingUp, Math.mostSignificantBit,
   Math.leastSignificantBit, Math.getSqrtRatioAtTick, Math.getTickAtSqrtRatio, Math.getNextSqrtPriceFromInput,
   Math.getNextSqrtPriceFromOutput, Math.getAmount0Delta, Math.getAmount1Delta, Math.getAmount0Signed,

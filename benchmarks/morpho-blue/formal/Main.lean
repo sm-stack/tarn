@@ -667,7 +667,6 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     res := res ++ [word.val]
   returnBytes (encoded [.ofWords res])
 
-set_option maxRecDepth 65536 in
 tx_dispatch dispatch [supply, withdraw, borrow, repay, supplyCollateral, withdrawCollateral, liquidate, flashLoan,
   accrueInterest, createMarket, setFee, setAuthorization, setAuthorizationWithSig, setOwner, enableIrm, enableLltv, setFeeRecipient,
   owner, feeRecipient, position, market, isIrmEnabled, isLltvEnabled, isAuthorized, nonce, idToMarketParams,

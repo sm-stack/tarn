@@ -259,10 +259,6 @@ What the language has no form for is written in another way:
   return bytes yet. The selectors are the same, but Solidity
   that imports the interface makes a CALL and not a STATICCALL.
 
-`tx_dispatch` stands under `set_option maxRecDepth 64000`. The reader gives itself a
-depth of 16,000, and with that it stops at this table of 30 methods. This is a
-limit of Lean's elaborator: no theorem names it and the kernel does not see it.
-
 ## Reproduce
 
 `make check` builds, proves and compares the storage with its lock. It needs no

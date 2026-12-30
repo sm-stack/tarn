@@ -301,12 +301,11 @@ its proof 351 s and 2,831 MB.
 
 ### What is there for the compiler
 
-Two things are here because of what Tarn cannot do yet, and not for Uniswap.
-Neither is trusted: the theorem is about the source as it stands.
+One thing is here because of what Tarn cannot do yet, and not for Uniswap. It is not
+trusted: the theorem is about the source as it stands.
 
 | What | Where | Why, and until when |
 | --- | --- | --- |
-| `set_option maxRecDepth 1000000 in` before `tx_dispatch` | [Main.lean](formal/Main.lean) | Lets Lean's elaborator recurse as deep as these 15 methods need. By default and at 16,000, which other projects here set, it stops with "maximum recursion depth has been reached". It changes no check of the kernel |
 | The shape of `computeSwapStep` | [SwapMath.lean](formal/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
 
 ## Reproduce

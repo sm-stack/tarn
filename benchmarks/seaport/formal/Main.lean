@@ -580,7 +580,6 @@ def fulfillBasicOrder_efficient_6GL6yc : Tx (List Nat) := validateAndFulfillBasi
 
 def receive_ : Tx Unit := assertAcceptingNativeTokens
 
-set_option maxRecDepth 64000 in
 tx_dispatch dispatch [raw fulfillBasicOrder, raw fulfillBasicOrder_efficient_6GL6yc, incrementCounter, getOrderStatus, getCounter, information,
   getContractOffererNonce, name] receive receive_
 

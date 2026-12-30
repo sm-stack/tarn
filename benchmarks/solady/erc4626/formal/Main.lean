@@ -248,7 +248,6 @@ end Vault4626
 open Vault4626
 
 -- The table has 28 methods.
-set_option maxRecDepth 65536 in
 tx_dispatch dispatch [
   name, symbol, decimals, totalSupply, balanceOf, allowance, approve, transfer, transferFrom,
   nonces, permit, separator, assetOf, totalAssets, convertToShares, convertToAssets,
