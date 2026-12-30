@@ -144,6 +144,8 @@ structure Graphs (cd : Call) (m : Match) (A B : Nat → Nat) : Prop where
   word : ∀ {x v}, m.a.node x = some (.word v) → A x = cd v
   size : ∀ {x}, m.a.node x = some .size → A x = cd.size % W
   value : ∀ {x}, m.a.node x = some .value → A x = cd.value % W
+  select : ∀ {i c x y}, m.a.node i = some (.ite c x y) → allBelowB i [c,x,y] = true →
+    A i = if A c = 0 then A y else A x
   read : ∀ {x y}, m.a.node x = some (.read y) → y < x → A x = cd (A y)
   keccak : ∀ {x xs}, m.a.node x = some (.keccak xs) → allBelowB x xs = true → A x = cd.hashWords (xs.map A)
   hash : ∀ {x xs cs}, m.a.node x = some (.hash xs cs) → allBelowB x xs = true → A x = cd.hashParts (xs.map A) cs
@@ -152,6 +154,8 @@ structure Graphs (cd : Call) (m : Match) (A B : Nat → Nat) : Prop where
   word' : ∀ {x v}, m.b.node x = some (.word v) → B x = cd v
   size' : ∀ {x}, m.b.node x = some .size → B x = cd.size % W
   value' : ∀ {x}, m.b.node x = some .value → B x = cd.value % W
+  select' : ∀ {i c x y}, m.b.node i = some (.ite c x y) → allBelowB i [c,x,y] = true →
+    B i = if B c = 0 then B y else B x
   read' : ∀ {x y}, m.b.node x = some (.read y) → y < x → B x = cd (B y)
   keccak' : ∀ {x xs}, m.b.node x = some (.keccak xs) → allBelowB x xs = true → B x = cd.hashWords (xs.map B)
   hash' : ∀ {x xs cs}, m.b.node x = some (.hash xs cs) → allBelowB x xs = true → B x = cd.hashParts (xs.map B) cs
@@ -163,6 +167,9 @@ theorem graphs {ga gb : Nodes} {m : Match} (ha : CtxOk ga m.a) (hb : CtxOk gb m.
   word h := Kernel.den_word _ _ _ _ _ (ctx_node ha h)
   size h := Kernel.den_size _ _ _ _ _ (ctx_node ha h)
   value h := Kernel.den_value _ _ _ _ _ (ctx_node ha h)
+  select h l :=
+    let lt := allBelowB_sound _ l
+    Kernel.den_ite _ _ _ _ _ (ctx_node ha h) lt.1 lt.2.1 lt.2.2.1
   read h l := Kernel.den_read _ _ _ _ _ (ctx_node ha h) l
   keccak h l := Kernel.den_keccak _ _ _ _ _ (ctx_node ha h) (allBelowB_sound _ l)
   hash h l := Kernel.den_hash _ _ _ _ _ (ctx_node ha h) (allBelowB_sound _ l)
@@ -171,6 +178,9 @@ theorem graphs {ga gb : Nodes} {m : Match} (ha : CtxOk ga m.a) (hb : CtxOk gb m.
   word' h := Kernel.den_word _ _ _ _ _ (ctx_node hb h)
   size' h := Kernel.den_size _ _ _ _ _ (ctx_node hb h)
   value' h := Kernel.den_value _ _ _ _ _ (ctx_node hb h)
+  select' h l :=
+    let lt := allBelowB_sound _ l
+    Kernel.den_ite _ _ _ _ _ (ctx_node hb h) lt.1 lt.2.1 lt.2.2.1
   read' h l := Kernel.den_read _ _ _ _ _ (ctx_node hb h) l
   keccak' h l := Kernel.den_keccak _ _ _ _ _ (ctx_node hb h) (allBelowB_sound _ l)
   hash' h l := Kernel.den_hash _ _ _ _ _ (ctx_node hb h) (allBelowB_sound _ l)
@@ -292,6 +302,14 @@ theorem Fits.own (hg : Graphs cd m A B) (h : Fits m st A B) {x v} (e : m.own st 
     refine ⟨Tarn.Op.eval_lt _ (by simpa using len) fun y hy => ?_,h.range hg (all_seen ok.1.2) len⟩
     obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hy
     exact (h.seen i (all_seen ok.1.2 i hi)).2.1
+  · rename_i c a b n
+    cases ok : allBelowB x [c,a,b] && bit st.seen a && bit st.seen b <;> rw [ok] at e
+    · cases e
+    · simp only [Bool.and_eq_true] at ok
+      rw [hg.select n ok.1.1]
+      split
+      · exact whole (h.seen b ok.2).2.1 e
+      · exact whole (h.seen a ok.1.2).2.1 e
   · rename_i y n
     cases lt : Nat.blt y x <;> rw [lt] at e
     · cases e
@@ -581,6 +599,10 @@ theorem Fits.pair (hg : Graphs cd m A B) (h : Fits m st A B) {i t} (e : m.pair s
   · rename_i n n'; rw [hg.word n,hg.word' n',beq_iff.mp e]
   · rename_i n n'; rw [hg.size n,hg.size' n']
   · rename_i n n'; rw [hg.value n,hg.value' n']
+  · rename_i n n'
+    simp only [Bool.and_eq_true] at e
+    obtain ⟨⟨⟨⟨l,r⟩,c⟩,a⟩,b⟩ := e
+    rw [hg.select n l,hg.select' n' r,h.like c,h.like a,h.like b]
   · rename_i n n'
     simp only [Bool.and_eq_true] at e
     rw [hg.read n (Nat.blt_eq.mp e.1.1),hg.read' n' (Nat.blt_eq.mp e.1.2),h.like e.2]

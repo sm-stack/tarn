@@ -101,6 +101,7 @@ def own (x : Nat) : Option Nat :=
   | some (.num v) => cond (Nat.blt v W) (some v) none
   | some (.op o xs) => cond (allBelowB x xs && xs.all (bit st.seen) && Nat.beq xs.length o.arity)
       (some (m.range st o xs)) none
+  | some (.ite c a b) => cond (allBelowB x [c,a,b] && bit st.seen a && bit st.seen b) (some (W-1)) none
   | some (.read y) => cond (Nat.blt y x) (some (W-1)) none
   | some (.keccak xs) | some (.hash xs _) => cond (allBelowB x xs) (some (W-1)) none
   | some (.word _) | some .size | some .value => some (W-1)
@@ -185,6 +186,8 @@ def pair (i t : Nat) : Bool :=
   match m.a.node i,m.b.node t with
   | some (.num v),some (.num w) | some (.word v),some (.word w) => Nat.beq v w
   | some .size,some .size | some .value,some .value => true
+  | some (.ite c x y),some (.ite d a b) => allBelowB i [c,x,y] && allBelowB t [d,a,b] &&
+      m.like st c d && m.like st x a && m.like st y b
   | some (.read x),some (.read y) => Nat.blt x i && Nat.blt y t && m.like st x y
   | some (.keccak xs),some (.keccak ys) => allBelowB i xs && allBelowB t ys && Kernel.all2 (m.like st) xs ys
   | some (.hash xs c),some (.hash ys d) => decide (c = d) && allBelowB i xs && allBelowB t ys &&
@@ -350,6 +353,7 @@ def Out.args : Out → List Nat
 def Tidying.args : Kernel.Node → List Nat
   | .op _ xs | .keccak xs | .hash xs _ => xs
   | .read x => [x]
+  | .ite c x y => [c,x,y]
   | _ => []
 
 /-! ### The steps of an open buffer

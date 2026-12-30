@@ -196,3 +196,13 @@ def freshReads : Tx (List Nat) := Tarn.Tx.View.toTx (liftM freshReadsBody)
 plain_kernel freshReads
 /-- info: 'freshReads.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms freshReads.stdCore
+
+-- Removing a dead number renumbers the test and both alternatives.
+-- Interchanging the alternatives invalidates the same certificate.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let a : Entry := ⟨[.num 99, .word 0, .word 32, .word 64, .ite 1 2 3, .wvar 5], .finish [4]⟩
+  let .ok r := Tidying.find a | return false
+  let swapped : Entry := ⟨[.word 0, .word 32, .word 64, .ite 0 2 1, .wvar 4], .finish [3]⟩
+  return r.entry.nodes == [.word 0, .word 32, .word 64, .ite 0 1 2, .wvar 4] &&
+    !tidyOk a.fuse swapped r.tidy

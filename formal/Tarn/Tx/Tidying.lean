@@ -98,6 +98,7 @@ private def image (m : Match) (st : Seen) (x : Nat) : Nat :=
 
 def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
   | .op o xs => .op o (xs.map f)
+  | .ite c x y => .ite (f c) (f x) (f y)
   | .read x => .read (f x)
   | .keccak xs => .keccak (xs.map f)
   | .hash xs cs => .hash (xs.map f) cs
