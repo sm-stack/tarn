@@ -78,6 +78,9 @@ pub(super) struct TxProject {
     /// `--strict-trials`. The scripts read TARN_STRICT_TRIALS themselves.
     #[serde(skip)]
     strict: bool,
+    /// First layout for development. Forge still requires a checked export.
+    #[serde(skip)]
+    fast: bool,
 }
 
 impl TxProject {
@@ -360,6 +363,10 @@ const BUILT: &str = "join_after.built";
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
+/// Keep the build mode with the bytes across a Lake clean. Only a full
+/// build records their digest here. A proof cannot recover the mode.
+const MODE: &str = "../out/Witness.mode";
+const FAST: &str = "--fast";
 
 /// The modules that the last build wrote, each by its name: the module
 /// `witness` with its parts, the creation code beside it and, of a router, the
@@ -461,6 +468,7 @@ impl TxProject {
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         self.allow_oversize = o.allow_oversize;
         self.strict = o.strict_trials;
+        self.fast = o.fast;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
         if cmd == "audit" {
@@ -532,9 +540,14 @@ impl TxProject {
 
     /// The options of the optimizer that say how gas and bytes are compared,
     /// with the selector of each weight.
-    fn objective(&self, asked: Asked, weights: &[(u32, u32)]) -> Vec<String> {
+    fn objective(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Vec<String> {
         let mut args = vec!["--runs".into(), asked.runs.to_string(), "--byte-gas".into(), self.fork.byte_gas().to_string()];
+        // The first layout shares only if needed to fit.
         match asked.goal {
+            _ if fast => {
+                let limit = facets::limit().saturating_sub(self.deposit(0)).max(1);
+                args.extend(["--fast".into(), "1".into(), "--fit".into(), limit.to_string()]);
+            }
             Goal::Size => args.extend(["--small".into(), "1".into()]),
             Goal::Gas => {
                 let limit = facets::limit().saturating_sub(self.deposit(0)).max(1);
@@ -594,7 +607,10 @@ impl TxProject {
             return Ok(());
         }
         self.export()?;
-        self.exported(source)?.save(Path::new(EXPORTED))
+        if let Some(key) = self.exported(source)? {
+            key.save(Path::new(EXPORTED))?;
+        }
+        Ok(())
     }
 
     /// The manifest and the Lean files that a build reads, without those that
@@ -618,32 +634,50 @@ impl TxProject {
         Ok(key)
     }
 
-    /// `source` with the library and the files of the export.
-    fn exported(&self, mut source: cache::Key) -> Result<cache::Key> {
+    /// The outputs of the layout, before any proof or Forge export.
+    fn artifacts() -> Result<cache::Key> {
+        let mut key = cache::Key::default();
+        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json"] {
+            let path = Path::new("../out").join(file);
+            if path.try_exists()? { key.file(path)?; }
+        }
+        for (i, _) in facets::read()?.unwrap_or_default().iter().enumerate() {
+            key.file(format!("../out/Facet{i}.hex"))?;
+        }
+        Ok(key)
+    }
+
+    /// Only a confirmed full build can have a deployable export.
+    fn exported(&self, mut source: cache::Key) -> Result<Option<cache::Key>> {
+        let artifacts = Self::artifacts()?;
+        if !artifacts.matches(MODE) { return Ok(None); }
+        source.add(artifacts.digest());
         if let Some(library) = library(Path::new(".")) {
             for path in lean_sources(&library.join("Tarn"))? {
                 source.file(path)?;
             }
         }
         let out = Path::new("../out");
-        let facets: Vec<_> = facets::read()?.unwrap_or_default().iter().enumerate().map(|(i, _)| format!("Facet{i}.hex")).chain(["facets.json".into()]).collect();
-        for file in ["Witness.hex", "Creation.hex"].map(String::from).iter().chain(&foundry::tx_files(&self.name)).chain(&facets) {
+        for file in &foundry::tx_files(&self.name) {
             let path = out.join(file);
             source.add(file);
             source.add(if path.exists() { fs::read(path)? } else { vec![] });
         }
-        Ok(source)
+        Ok(Some(source))
     }
 
     /// Whether the export is of a build that passed on the present source.
     fn current(&self) -> Result<bool> {
-        Ok(self.exported(self.source()?)?.matches(EXPORTED))
+        Ok(self.exported(self.source()?)?.is_some_and(|key| key.matches(EXPORTED)))
     }
 
     /// Build unless the export is of this source, then run Forge's tests.
     fn test(&self, o: &cli::Options, own: &[String]) -> Result<()> {
         forge::ready()?;
-        if !self.current()? {
+        if self.fast {
+            println!("Testing {} with --fast. Checking the proof before the Forge export.", self.name);
+            self.make(&Default::default())?;
+        } else if !self.current()? {
             println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
             self.make(&Default::default())?;
         }
@@ -662,6 +696,9 @@ impl TxProject {
     /// Check the proof of the last build again, then deploy it. Bytes that
     /// nobody has seen yet are not built here.
     fn deploy(&self, deployment: &forge::Deployment, own: &[String]) -> Result<()> {
+        if fs::read_to_string(MODE).as_deref().ok() == Some(FAST) {
+            return Err("Cannot deploy a --fast build. Run 'tarn build' first, then deploy its output.".into());
+        }
         if !self.current()? {
             return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
         }
@@ -809,6 +846,7 @@ impl TxProject {
     }
 
     fn remove_export(&self) -> Result<()> {
+        if Path::new(EXPORTED).try_exists()? { fs::remove_file(EXPORTED)?; }
         foundry::tx_remove(&self.name, Path::new("../out"))
     }
 
@@ -830,18 +868,28 @@ impl TxProject {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)]) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Result<(String, usize)> {
+        let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         let trace = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
-                .args(self.objective(asked, weights)),
+                .args(["--witness-limit", &room.to_string()])
+                .args(self.objective(asked, weights, fast)),
             self.strict,
         )?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         Ok((String::from_utf8(trace)?, audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2))
+    }
+
+    fn fits_monolith(&self, size: usize) -> Result<()> {
+        self.fits(size)?;
+        if !self.allow_oversize && self.deposit(size) > facets::limit() {
+            return Err(format!("the code exceeds the split limit of {} B", facets::limit()).into());
+        }
+        Ok(())
     }
 
     /// The build that `lay` makes for the goal. The searches for the two goals
@@ -852,7 +900,7 @@ impl TxProject {
         let first = lay(asked);
         let (before, why) = match &first {
             _ if asked.goal == Goal::Gas => return first,
-            Ok((trace, size)) => match self.fits(*size) {
+            Ok((trace, size)) => match self.fits_monolith(*size) {
                 Ok(()) => return first,
                 Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
             },
@@ -861,7 +909,7 @@ impl TxProject {
         };
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
         match lay(Asked { goal: Goal::Gas, ..asked }) {
-            Ok((trace, size)) if self.fits(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
+            Ok((trace, size)) if self.fits_monolith(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
             // Of two that do not fit the first says more: it was asked for.
             Ok(_) => first,
             Err(why) if no_layout(&*why) => first,
@@ -871,9 +919,16 @@ impl TxProject {
     }
 
     fn build(&self, asked: Asked) -> Result<()> {
-        fs::create_dir_all("../out")?;
-        // An export of the bytes that this build replaces.
         self.remove_export()?;
+        // Invalidate the old mode before replacing any bytes, including
+        // when a proof or audit has to build missing artifacts.
+        write_new(MODE, if self.fast { FAST } else { "" })?;
+        self.compile(asked)?;
+        if !self.fast { Self::artifacts()?.save(Path::new(MODE))?; }
+        Ok(())
+    }
+
+    fn compile(&self, asked: Asked) -> Result<()> {
         progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
         let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
         let weights = weighted(&self.weights, &methods)?;
@@ -883,10 +938,21 @@ impl TxProject {
         write_changed(".lake/TxExport.lean", &script)?;
         facets::remove(&self.module("Bundled"))?;
         parts::remove(&self.module("Witness"))?;
-        let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
+        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false));
+        let (trace, size) = if self.fast {
+            match self.lay_out(asked, &weights, true) {
+                Ok(done) if self.fits_monolith(done.1).is_ok() => done,
+                Err(why) if !no_layout(&*why) => return Err(why),
+                _ => {
+                    println!("  [fast] no fitting first layout. Searching all layouts before splitting.");
+                    full()?
+                }
+            }
+        } else { full()? };
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
-            return self.cut(asked, &weights, &trace, size);
+            if methods.is_empty() { methods = Self::methods().unwrap_or_default(); }
+            return self.cut(asked, &weights, &methods, &trace, size);
         }
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
@@ -924,9 +990,8 @@ impl TxProject {
 
     /// The router and the facets of a code that is over the limit however much
     /// it shares. `trace` is of that code, which has `size` bytes.
-    fn cut(&self, asked: Asked, weights: &[(u32, u32)], trace: &str, size: usize) -> Result<()> {
-        let methods = Self::methods().unwrap_or_default();
-        println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), &methods));
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<()> {
+        println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
         // No later step may take it for the last build.
@@ -951,8 +1016,8 @@ impl TxProject {
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
                 .arg(own_exe()?)
-                .args([size - image, room, limit].map(|n| n.to_string()))
-                .args(self.objective(asked, weights)),
+                .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
+                .args(self.objective(asked, weights, false)),
             self.strict,
         ).map_err(|why| {
             // What it tried last is no build either.
@@ -961,7 +1026,7 @@ impl TxProject {
         })?;
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
-        println!("{}", with_names(&trace, &methods));
+        println!("{}", with_names(&trace, methods));
         for name in ["Witness", "Bundled"] {
             self.install(name, &format!("../out/{name}.lean"))?;
         }
@@ -1010,7 +1075,8 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
-                .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()]),
+                .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()])
+                .args(if self.fast { &["--fast", "1"][..] } else { &[] }),
             self.strict,
         )?;
         write_new("../out/Prologue.trace", &trace)?;
@@ -1074,12 +1140,14 @@ mod tests {
         let args = |lines: &str, flags: &[&str], weights: &[(u32, u32)]| {
             let p = project(lines);
             let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
-            p.objective(p.asked(&cli::Options::parse("build", &flags).unwrap()), weights).join(" ")
+            let o = cli::Options::parse("build", &flags).unwrap();
+            p.objective(p.asked(&o), weights, o.fast).join(" ")
         };
 
         assert_eq!(args("", &[], &[]), "--runs 200 --byte-gas 1530 --fit 24576");
         assert_eq!(args("immutables = 2\nfork = \"osaka\"\nmax_regress = 100", &["--runs", "7"], &[(0xa9059cbb, 90), (1, 0)]),
             "--runs 7 --byte-gas 200 --fit 24512 --max-regress 100 --weight 0xa9059cbb=90 --weight 0x00000001=0");
+        assert_eq!(args("immutables = 2\nopt = \"size\"", &["--fast"], &[]), "--runs 200 --byte-gas 1530 --fast 1 --fit 24512");
         // A build for size shares all it can, and has its own regress.
         assert_eq!(args("opt = \"size\"", &[], &[]), "--runs 200 --byte-gas 1530 --small 1");
         assert_eq!(args("max_regress = 100", &["--opt", "size"], &[]), "--runs 200 --byte-gas 1530 --small 1");

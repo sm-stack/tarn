@@ -14,21 +14,23 @@ pub(super) type Arranged = (Vec<u32>, u32, Vec<u8>);
 
 /// Per-thread byte budget for each cache. Once full, search again.
 const ROOM: usize = 128 << 20;
-/// A slot is one byte: the place of its value in `names`, or this and the
-/// number of an immediate.
-const PUSHED: u8 = 0x80;
+/// A searched operation reads at most sixteen operands. Reserve the last
+/// sixteen slot numbers for its immediates, leaving room for long stacks.
+const PUSHED: u8 = 240;
 
 /// All that a search reads, with each value by its place in `names`.
-pub(super) struct Repeat {
+pub(super) struct Repeat<'a> {
+    start: &'a [u32],
     key: Vec<u8>,
     names: Vec<u32>,
-    small: bool,
 }
 
 /// The arrangements in one piece: for each the length of its stack and of
 /// its bytes and its cost, then all stacks and all bytes.
 struct Found {
     work: u64,
+    /// All the answers begin with these words of the caller's stack.
+    prefix: usize,
     each: Box<[(u16, u16, u32)]>,
     all: Box<[u8]>,
 }
@@ -40,7 +42,7 @@ pub(super) struct Kept {
     size: usize,
     // Keep misses separate so they never displace a cached answer. A miss
     // still counts against both the search budget and the trial limit.
-    misses: FxHashMap<Box<[u8]>, (bool, u64, u64)>,
+    misses: FxHashMap<Box<[u8]>, (u64, u64)>,
     miss_size: usize,
 }
 
@@ -81,7 +83,7 @@ impl Kept {
             if kept.miss_size + batch.miss_size <= ROOM {
                 for (key, miss) in batch.misses {
                     if !kept.misses.contains_key(&key) {
-                        kept.miss_size += key.len() + size_of::<(Box<[u8]>, (bool, u64, u64))>();
+                        kept.miss_size += key.len() + size_of::<(Box<[u8]>, (u64, u64))>();
                         kept.misses.insert(key, miss);
                     }
                 }
@@ -140,7 +142,7 @@ pub(super) fn record(asked: Option<&Repeat>, start: &[u32], op: &Op, need: &[u32
     COUNTS.with_borrow_mut(|counts| {
         let Some(counts) = counts else { return };
         counts.calls += 1;
-        let compact = asked.map(|r| r.key.clone()).or_else(|| Repeat::new(start, op, need, dup_ok, opt, mem).map(|r| r.key));
+        let compact = asked.map(|r| r.key.clone()).or_else(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem).map(|r| r.key));
         let mut key = match compact {
             Some(mut key) => { key.push(0); key }
             None => {
@@ -158,9 +160,9 @@ pub(super) fn record(asked: Option<&Repeat>, start: &[u32], op: &Op, need: &[u32
     });
 }
 
-impl Repeat {
+impl<'a> Repeat<'a> {
     /// None where there are too many values for a byte each.
-    pub(super) fn new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, mem: &[(u32, u16)]) -> Option<Self> {
+    pub(super) fn new(start: &'a [u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Option<Self> {
         let mut names: Vec<u32> = Vec::with_capacity(start.len());
         let mut key = Vec::with_capacity(64 + 2 * (start.len() + op.req.len()) + 40 * op.imms.len());
         let runs = if opt.objects { u64::MAX } else { opt.runs };
@@ -170,7 +172,8 @@ impl Repeat {
         key.extend(runs.to_le_bytes());
         // With an array a short search that finds nothing goes on another way.
         let array = opt.array_base > 0;
-        key.push(u8::from(opt.places > 0) | u8::from(op.commutes) << 1 | u8::from(op.is_call()) << 2 | u8::from(array) << 3);
+        key.push(u8::from(opt.places > 0) | u8::from(op.commutes) << 1 | u8::from(op.is_call()) << 2 | u8::from(array) << 3
+            | u8::from(deep) << 4 | u8::from(opt.objects) << 5 | u8::from(opt.small) << 6);
         for &slot in start.iter().chain(&op.req) {
             if slot & IMM == 0 && !names.contains(&slot) { names.push(slot); }
             key.push(name(&names, slot)?);
@@ -190,7 +193,7 @@ impl Repeat {
             key.push(name(&names, v)?);
             key.extend(place.to_le_bytes());
         }
-        Some(Self { key, names, small: opt.small })
+        Some(Self { start, key, names })
     }
 
     /// What the search found and the work it took, where it was made before.
@@ -199,9 +202,7 @@ impl Repeat {
         KEPT.with_borrow(|kept| {
             let key = &self.key[..];
             let Some(found) = kept.found.get(key).or_else(|| kept.earlier.as_ref()?.found.get(key)) else {
-                // A retry for size may change the cost of a constant.
-                let &(small, work, layouts) = kept.misses.get(key).or_else(|| kept.earlier.as_ref()?.misses.get(key))?;
-                if small != self.small { return None; }
+                let &(work, layouts) = kept.misses.get(key).or_else(|| kept.earlier.as_ref()?.misses.get(key))?;
                 crate::effort::layouts(layouts);
                 return Some((None, work));
             };
@@ -212,7 +213,7 @@ impl Repeat {
                     Some(k) => IMM | u32::from(k),
                     None => self.names[s as usize],
                 });
-                (stack.collect(), cost, next(len).to_vec())
+                (self.start[..found.prefix].iter().copied().chain(stack).collect(), cost, next(len).to_vec())
             });
             Some((Some(each.collect()), found.work))
         })
@@ -220,26 +221,32 @@ impl Repeat {
 
     pub(super) fn keep(self, found: Option<&[Arranged]>, work: u64, layouts: u64) {
         let Some(found) = found else {
-            let size = self.key.len() + size_of::<(Box<[u8]>, (bool, u64, u64))>();
+            let size = self.key.len() + size_of::<(Box<[u8]>, (u64, u64))>();
             KEPT.with_borrow_mut(|kept| {
                 if kept.miss_size + size <= ROOM {
                     kept.miss_size += size;
-                    kept.misses.insert(self.key.into(), (self.small, work, layouts));
+                    kept.misses.insert(self.key.into(), (work, layouts));
                 }
             });
             return;
         };
+        let mut prefix = self.start.len();
+        for (stack, _, _) in found {
+            prefix = self.start[..prefix].iter().zip(stack).take_while(|(a, b)| a == b).count();
+            if prefix == 0 { break; }
+        }
         let mut all = Vec::new();
         let mut each = Vec::with_capacity(found.len());
         for (stack, cost, bytes) in found {
-            for &slot in stack {
+            for &slot in &stack[prefix..] {
                 let Some(name) = name(&self.names, slot) else { return };
                 all.push(name);
             }
             all.extend(bytes);
-            each.push((stack.len() as u16, bytes.len() as u16, *cost));
+            let (Ok(slots), Ok(len)) = (u16::try_from(stack.len() - prefix), u16::try_from(bytes.len())) else { return };
+            each.push((slots, len, *cost));
         }
-        let answer = Found { work, each: each.into(), all: all.into() };
+        let answer = Found { work, prefix, each: each.into(), all: all.into() };
         let size = answer.size(self.key.len());
         KEPT.with_borrow_mut(|kept| {
             if kept.size + size <= ROOM {
@@ -251,11 +258,11 @@ impl Repeat {
 }
 
 fn name(names: &[u32], slot: u32) -> Option<u8> {
-    let (at, flag) = match slot & IMM {
-        0 => (names.iter().position(|&v| v == slot)?, 0),
-        _ => ((slot & !IMM) as usize, PUSHED),
-    };
-    u8::try_from(at).ok().filter(|&at| at < PUSHED).map(|at| at | flag)
+    if slot & IMM != 0 {
+        PUSHED.checked_add(u8::try_from(slot & !IMM).ok()?)
+    } else {
+        u8::try_from(names.iter().position(|&v| v == slot)?).ok().filter(|&at| at < PUSHED)
+    }
 }
 
 #[cfg(test)]
@@ -265,7 +272,7 @@ mod tests {
     #[test]
     fn a_cached_miss_replays_the_search_effort() {
         // Arrange
-        let ask = |small| Repeat { key: vec![1], names: vec![], small };
+        let ask = |small| Repeat { start: &[], key: vec![u8::from(small)], names: vec![] };
         ask(false).keep(None, 10, 17);
         let before = crate::effort::done().layouts;
 

@@ -116,16 +116,27 @@ def codeOf (name : String) : IO (List Nat) :=
 def hex (xs : List Nat) : String :=
   String.join (xs.map fun n => String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)])
 
-/-- The bytes of `cut` laid out. -/
-def lay (cmd : String) (options : List String) (name : String) (cut : Split.Cut) : IO (List Nat) := do
+/-- Printing changes stdout, so finish each graph before starting workers. -/
+def draw (name : String) (cut : Split.Cut) : IO Unit := do
   let graph ← IO.ofExcept (redraw cut.entry cut.graph)
   IO.FS.withFile s!"../out/{name}.graph" .write fun h => do
     let out ← IO.setStdout (.ofHandle h)
     try graph.print finally discard <| IO.setStdout out
   (← IO.getStdout).flush
+
+/-- Rebuild with the new constants. A schedule that no longer works or fits
+    gives way to a fresh search before another cut is made. -/
+def lay (cmd : String) (options : List String) (name : String) (room : Nat)
+    (replay := false) (jobs := 1) : IO (List Nat) := do
   let args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray
-  -- A trial. What is kept of the traces is one line for each code.
-  let out ← IO.Process.output {cmd, args}
+  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs))]}
+  if replay then
+    let out ← run #["--replay","1"]
+    if out.exitCode != 1 then
+      ended out.exitCode s!", asked for {name}: {out.stderr}"
+      let code ← codeOf name
+      if code.length ≤ room then return code
+  let out ← run #["--record","1"]
   ended out.exitCode s!", asked for {name}: {out.stderr}"
   codeOf name
 
@@ -151,7 +162,9 @@ structure Facet where
   hash : Nat
 
 def run (args : List String) : IO Unit := do
-  let cmd :: whole :: room :: limit :: options := args | throw (.userError "expected the optimizer command, two sizes and a limit")
+  let cmd :: whole :: room :: limit :: jobs :: options := args | throw (.userError "expected the optimizer command, two sizes, a limit and a job count")
+  let some jobs := jobs.toNat? | throw (.userError "a job count")
+  unless 1 ≤ jobs && jobs ≤ 4 do throw (.userError "expected one to four facet jobs")
   let some limit := limit.toNat? | throw (.userError "a limit")
   let some room := room.toNat? | throw (.userError "a limit of the router")
   let some size := whole.toNat? | throw (.userError "a size")
@@ -164,7 +177,7 @@ def run (args : List String) : IO Unit := do
   let methods ← IO.ofExcept (Split.methods entry graph first n)
   let said := methods.map fun m => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
   -- The router has the image after its code, and a facet none.
-  let mine := options ++ (if image.isEmpty then [] else ["--image",toString image.length])
+  let mine := options ++ ["--router","1"] ++ (if image.isEmpty then [] else ["--image",toString image.length])
   let small := options.filter (· != "--fit") != options
   let theirs := (if small then (options.takeWhile (· != "--fit")) ++ ["--fit",toString (limit-12)] ++ (options.dropWhile (· != "--fit")).drop 2
     else options) ++ ["--marked","1"]
@@ -192,7 +205,16 @@ def run (args : List String) : IO Unit := do
     takes := (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
     gone := (takes.map (·.length)).sum
     let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
-    size := (← lay cmd mine "Witness" cut).length
+    draw "Witness" cut
+    -- A fitting trial suffices to begin the address rounds. Confirm any
+    -- refusal with the full search before moving another method.
+    let trial ← try
+      pure (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
+    catch why =>
+      let .userError msg := why | throw why
+      unless msg.startsWith "the optimizer exited with 1," do throw why
+      pure (room+1)
+    size ← if trial ≤ room then pure trial else do pure (← lay cmd mine "Witness" room false jobs).length
     if size ≤ room then
       found := true
       break
@@ -202,30 +224,44 @@ def run (args : List String) : IO Unit := do
   -- The length of the router is in each facet, and so in its address.
   for _ in [0:4] do
     let base := size + image.length
+    let previous := facets
     facets := #[]
     let mut todo := takes
     while !todo.isEmpty do
-      let xs :: rest := todo | break
-      let name := s!"Facet{facets.size}"
-      let asks ← route true fun m => if xs.contains m.selector then some (toString m.like) else none
-      let (cut,held) ← IO.ofExcept (Split.facet entry graph first n asks base words)
-      let code ← lay cmd theirs name cut
-      if limit < code.length + 12 then
-        if xs.length < 2 then throw (.userError s!"a facet of one method has {code.length} B, and a code may have {limit}")
-        let xs := xs.mergeSort
-        todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
-        continue
-      unless Tarn.EVM.marks code 0 0 do throw (.userError s!"no place for the marks of {name}")
-      let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
-      IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
-      let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
-      let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
-        | throw (.userError s!"an address and a hash: {said}")
-      facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
-      todo := rest
+      let batch := (todo.take jobs).zipIdx facets.size
+      let ready ← batch.mapM fun (xs,i) => do
+        let asks ← route true fun m => if xs.contains m.selector then some (toString m.like) else none
+        let (cut,held) ← IO.ofExcept (Split.facet entry graph first n asks base words)
+        let name := s!"Facet{i}"
+        draw name cut
+        let replay := previous[i]?.any fun f => f.takes == xs
+        return (name,asks,cut,held,replay)
+      let tasks ← ready.mapM fun (name,_,_,_,replay) =>
+        IO.asTask (lay cmd theirs name (limit-12) replay (jobs / batch.length)) Task.Priority.dedicated
+      -- Join even on failure. A split may reuse a later file name.
+      let results ← tasks.mapM fun task => do pure (← IO.wait task)
+      for (name,asks,cut,held,_) in ready, result in results do
+        let xs :: rest := todo | break
+        let code ← match result with
+          | .ok code => pure code
+          | .error why => throw why
+        if limit < code.length + 12 then
+          if xs.length < 2 then throw (.userError s!"a facet of one method has {code.length} B, and a code may have {limit}")
+          let xs := xs.mergeSort
+          todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
+          break
+        unless Tarn.EVM.marks code 0 0 do throw (.userError s!"no place for the marks of {name}")
+        let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
+        IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
+        let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
+        let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
+          | throw (.userError s!"an address and a hash: {said}")
+        facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
+        todo := rest
     takes := facets.toList.map (·.takes)
     let (asks,cut,routed) ← router (facets.toList.map fun f => (f.address,f.takes))
-    let now := (← lay cmd mine "Witness" cut).length
+    draw "Witness" cut
+    let now := (← lay cmd mine "Witness" room true jobs).length
     if now == size then
       last := some (asks,cut,routed)
       break

@@ -1,0 +1,125 @@
+//! Reuse the winning method schedules between address rounds of one split.
+//! The graph, lowering, fit and witness are always those of the new round.
+use serde::{Deserialize, Serialize};
+use std::{cell::RefCell, collections::BTreeMap};
+use tarn::codegen::{self, Options};
+
+/// Identical forms from different passes can emit different code. Keep the
+/// pass with each layout, including uniform trials saved for the size pass.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Pass {
+    Osaka,
+    Project,
+    Regress,
+}
+
+impl Pass {
+    fn of(opt: &Options) -> Self {
+        if opt.max_regress > 0 { Self::Regress }
+        else if opt.byte_gas > codegen::OSAKA_BYTE { Self::Project }
+        else { Self::Osaka }
+    }
+
+    fn options(self, initial: &Options, asked: &Options) -> Options {
+        match self {
+            Self::Osaka => *initial,
+            Self::Project => Options { max_regress: 0, ..*asked },
+            Self::Regress => *asked,
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum Schedule {
+    #[default]
+    Original,
+    One { pass: Pass, form: u8, trim: bool },
+    Arms { pass: Pass, pressure: bool, bare: bool, trim: bool, forms: Vec<u8> },
+}
+
+impl Schedule {
+    pub fn one(opt: &Options, form: u8, trim: bool) -> Self {
+        Self::One { pass: Pass::of(opt), form, trim }
+    }
+
+    pub fn arms(opt: &Options) -> Self {
+        if !WRITE.with_borrow(Option::is_some) { return Self::Original; }
+        Self::Arms { pass: Pass::of(opt), pressure: opt.pressure, bare: opt.bare, trim: opt.trim, forms: opt.arm_forms.to_vec() }
+    }
+
+    pub fn options(&self, initial: &Options, asked: &Options) -> Option<Options> {
+        match self {
+            Self::Original => None,
+            Self::One { pass, form, trim } if *form < 2 * codegen::EITHER =>
+                Some(Options { shapes: false, trim: *trim, ..codegen::form(&pass.options(initial, asked), *form) }),
+            Self::Arms { pass, pressure, bare, trim, forms } if forms.iter().all(|&f| f < 2 * codegen::EITHER) =>
+                Some(Options { pressure: *pressure, bare: *bare, shapes: false, trim: *trim,
+                    arm_forms: forms.as_slice().try_into().ok()?, ..pass.options(initial, asked) }),
+            _ => None,
+        }
+    }
+}
+
+// Only the driver reads and records choices. No worker owns a schedule file.
+type Table = BTreeMap<String, (Schedule, Option<Schedule>)>;
+thread_local! {
+    static READ: RefCell<Table> = RefCell::default();
+    static WRITE: RefCell<Option<Table>> = const { RefCell::new(None) };
+}
+
+pub fn begin(path: &str, replay: bool) {
+    if replay {
+        let table = std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok());
+        READ.set(table.unwrap_or_default());
+    }
+    WRITE.set(Some(Table::new()));
+}
+
+pub fn get(key: &str) -> Option<(Schedule, Option<Schedule>)> {
+    READ.with_borrow(|table| table.get(key).cloned())
+}
+
+pub fn keep(key: String, schedule: Schedule, gas: Option<Schedule>) {
+    WRITE.with_borrow_mut(|table| {
+        if let Some(table) = table { table.insert(key, (schedule, gas)); }
+    });
+}
+
+pub fn finish(path: &str) {
+    if let Some(table) = WRITE.take() {
+        super::write(path, serde_json::to_vec(&table).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_kinds_of_schedule_keep_the_price_of_the_emission() {
+        // Arrange
+        let initial = Options::default();
+        let asked = Options { byte_gas: 1530, max_regress: 17, ..initial };
+        WRITE.set(Some(Table::new()));
+
+        // Act
+        let mut schedules = Vec::new();
+        for (byte_gas, max_regress) in [(200, 0), (1530, 0), (1530, 17)] {
+            let opt = Options { byte_gas, max_regress, ..asked };
+            schedules.push([Schedule::one(&opt, 1, true), Schedule::arms(&opt)]);
+        }
+        WRITE.set(None);
+        let saved = serde_json::to_vec(&schedules).unwrap();
+        let read: Vec<[Schedule; 2]> = serde_json::from_slice(&saved).unwrap();
+
+        // Assert: the gas baseline is retained even when the forms match.
+        for kind in 0..2 {
+            assert!(read[0][kind] != read[1][kind] && read[1][kind] != read[2][kind]);
+            let prices: Vec<_> = read.iter().map(|pair| {
+                let opt = pair[kind].options(&initial, &asked).unwrap();
+                (opt.byte_gas, opt.max_regress)
+            }).collect();
+            assert_eq!(prices, [(200, 0), (1530, 0), (1530, 17)]);
+        }
+    }
+}

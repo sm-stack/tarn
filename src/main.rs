@@ -105,6 +105,9 @@
 //! Budget is the estimated number of additional bytes for expansion.
 mod frame_plan;
 mod project;
+mod schedules;
+
+use schedules::Schedule;
 
 use tarn::codegen::{self, Fitted, Objective, Unify};
 use tarn::effort::{self, Effort};
@@ -688,7 +691,7 @@ impl Kernel {
     /// two searches do not see each other: a copy that leads halfway can end
     /// behind. A frame that is the same in both orders is searched once.
     fn or_first_use(&self, first: Option<(codegen::Structured, tarn::words::Words)>, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        if !self.copies.iter().any(|copy| copy.first_use) { return first; }
+        if opt.fast && first.is_some() || !self.copies.iter().any(|copy| copy.first_use) { return first; }
         let Some((new, words)) = self.laid_out_of(true, opt, base, label) else { return first };
         let Some((named, _)) = &first else { return Some((new, words)) };
         let keep = named.stays(&new, opt);
@@ -759,7 +762,7 @@ impl Kernel {
             }
             let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
             let at = lowered.len();
-            let words = match self.words(shared, &low) {
+            let mut words = match self.words(shared, &low) {
                 Ok(words) => words,
                 Err(why) => {
                     println!("  [{label}, {how}] not used: {}", said(why));
@@ -785,6 +788,11 @@ impl Kernel {
             let (built, spent) = codegen::worked(|| analysis.emit(&words.places, opt, base));
             match built {
                 Ok(built) => {
+                    if ordered && opt.fast && built.under.is_empty() {
+                        println!("  [{label}, {how}] first layout: {} B", built.linked().len());
+                        if !built.foot_tests { words.omit_foot_tests(); }
+                        return Some((built, words));
+                    }
                     probe(&built);
                     words.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
                     // With its tables, as it would be alone.
@@ -842,6 +850,11 @@ impl Kernel {
                 let how = self.copies[copy].how;
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
+                        if opt.fast && built.under.is_empty() {
+                            let mut words = lowered[at].take()?.1;
+                            if !built.foot_tests { words.omit_foot_tests(); }
+                            return Some((built, words));
+                        }
                         probe(&built);
                         println!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
                         if best.as_ref().is_none_or(|(kept, _)| raised(&built) < raised(kept)) { best = Some((built, at)); }
@@ -915,6 +928,12 @@ impl Kernel {
         // the whole search for each global pressure setting also rebuilds
         // all cold frames and can discard the selected hot schedules.
         if opt.objects && opt.hot_frames[0].is_some() { return Some((built, words)); }
+        // A split can change the constants in a frame. Reuse only the
+        // choice of schedules and calculate every cost on the new graph.
+        let key = format!("{label}:{first_use}:{}:{}:{}:{at}:{}:{}:{}", opt.small, opt.by_need, low.ops.len(),
+            built.methods.len(), asked.byte_gas, asked.max_regress);
+        let replay = schedules::get(&key).filter(|_| ordered);
+        let replaying = replay.is_some();
         // Compare complete layouts after choosing the original copy.
         // Local savings can make a join or a later loop more expensive.
         if low.ops.len() >= 24 || low.loops.iter().any(|l| l.body.ops.len() >= 12 || l.body.ops.iter().any(|op| matches!(op, LOp::Hash(..)))) {
@@ -944,7 +963,33 @@ impl Kernel {
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
             }
-            if ordered { each_method(&analysis, &words, &mut built, opt, base, label, false, &mut laid); }
+            // A router that missed its gas target is retried for size.
+            // Once it fits, keep that schedule for the address rounds.
+            if !replaying && asked.router && asked.small && built.linked().len() <= fit_limit(asked) {
+                schedules::keep(key, Schedule::Original, None);
+                if !built.foot_tests { words.omit_foot_tests(); }
+                return Some((built, words));
+            }
+            if ordered && !replaying { each_method(&analysis, &words, &mut built, opt, base, label, false, &mut laid); }
+        }
+        if let Some((schedule, gas)) = replay {
+            let emit = |schedule: &Schedule| match schedule {
+                Schedule::Original => Some(built.clone()),
+                _ => schedule.options(opt, asked).and_then(|trial| codegen::worked(|| analysis.emit(&words.places, &trial, base)).0.ok()),
+            }.filter(|new| new.under.is_empty());
+            let mut new = emit(&schedule)?;
+            // A call's allowance is relative to the winner for gas. A
+            // change of constants can alter both layouts and the difference.
+            if let Some(first) = &gas {
+                let first = emit(first)?;
+                let objective = if opt.small { Objective::size(opt) } else { Objective::gas(asked) };
+                if !new.improves_ways(&first, &first.whole, &objective) { return None; }
+                charge(&mut new, first.methods);
+            }
+            println!("  [{label}] replayed method schedules");
+            schedules::keep(key, schedule, gas);
+            if !new.foot_tests { words.omit_foot_tests(); }
+            return Some((new, words));
         }
         // Then with the operands of a sum or an equality in either order.
         if ordered { each_method(&analysis, &words, &mut built, opt, base, label, true, &mut laid); }
@@ -953,16 +998,23 @@ impl Kernel {
         }
         // This is the build for gas. What a call may pay is counted from it.
         let first = built.methods.clone();
+        let gas = laid.winner.clone();
         if ordered && asked.max_regress > 0 {
             (laid.whole, laid.methods) = (built.whole.clone(), first.clone());
             each_method(&analysis, &words, &mut built, asked, base, label, true, &mut laid);
         }
-        if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, laid); }
-        for (m, first) in built.methods.iter_mut().zip(first) {
-            m.paid = m.succeeding().zip(first.succeeding()).map(|(new, old)| new.saturating_sub(old)).max().unwrap_or(0);
-        }
+        if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
+        let changed = gas != laid.winner;
+        schedules::keep(key, laid.winner, changed.then_some(gas));
+        charge(&mut built, first);
         if !built.foot_tests { words.omit_foot_tests(); }
         Some((built, words))
+    }
+}
+
+fn charge(built: &mut codegen::Structured, first: Vec<codegen::Method>) {
+    for (m, first) in built.methods.iter_mut().zip(first) {
+        m.paid = m.succeeding().zip(first.succeeding()).map(|(new, old)| new.saturating_sub(old)).max().unwrap_or(0);
     }
 }
 
@@ -975,7 +1027,8 @@ struct Laid {
     /// may cost more is counted from there.
     whole: codegen::Method,
     methods: Vec<codegen::Method>,
-    all: Vec<((bool, bool, bool), Vec<(u8, codegen::Structured)>)>,
+    all: Vec<((bool, bool, bool), Vec<(u8, codegen::Structured, Schedule)>)>,
+    winner: Schedule,
     /// The dispatch of the mix that was kept last. Later ones have it too.
     kept: Option<(bool, bool)>,
 }
@@ -998,9 +1051,13 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     if !several {
         // One way in: the frame has one schedule as an arm would.
         let forms = (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER).filter(|_| either));
-        let trials: Vec<_> = forms.map(|form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
-        for new in analysis.uniform(&words.places, &trials, base).into_iter().flatten() {
-            if new.improves_ways(built, &laid.whole, &objective) || built.whole.returns.is_empty() && new.improves(built) { *built = new; }
+        let trials: Vec<_> = forms.clone().map(|form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
+        for (form, new) in forms.zip(analysis.uniform(&words.places, &trials, base)) {
+            let Some(new) = new else { continue };
+            if new.improves_ways(built, &laid.whole, &objective) || built.whole.returns.is_empty() && new.improves(built) {
+                laid.winner = Schedule::one(opt, form, either);
+                *built = new;
+            }
         }
         return;
     }
@@ -1024,7 +1081,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             let forms: Vec<_> = forms.iter().copied().chain(more).collect();
             let trials: Vec<_> = forms.iter().map(|&form| trial(std::array::from_fn(|k| of(k, form)))).collect();
             let built = analysis.uniform(&words.places, &trials, base);
-            laid.all.push((kind, forms.into_iter().zip(built).filter_map(|(form, new)| Some((form, new?))).collect()));
+            laid.all.push((kind, forms.into_iter().zip(built).zip(&trials).filter_map(|((form, new), trial)| Some((form, new?, Schedule::arms(trial)))).collect()));
             laid.all.len() - 1
         });
         let all = &laid.all[known].1;
@@ -1035,7 +1092,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             let mut mixed = [0u8; codegen::ARMS];
             for (k, form) in mixed.iter_mut().enumerate() {
                 let (Some(kept), Some(first)) = (built.methods.get(k), laid.methods.get(k)) else { break };
-                let fair = all.iter().filter(|(form, _)| of(k, *form) == *form).filter_map(|(form, new)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
+                let fair = all.iter().filter(|(form, ..)| of(k, *form) == *form).filter_map(|(form, new, _)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
                     let gas = m.expected(&objective).1;
                     let price = objective.total(m.size, calls, gas);
                     (if thrift { price } else { gas }, price, *form)
@@ -1050,6 +1107,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
             if take {
                 new.notes.iter().for_each(|note| println!("  [{label}] {note}"));
+                laid.winner = Schedule::arms(&trial(mixed));
                 (*built, laid.kept) = (new, Some((pressure, bare)));
             }
         }
@@ -1059,16 +1117,20 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
 /// For `opt = "size"`: of the layouts that were tried, the one with the fewest
 /// bytes once `outline` has shared what they repeat. The one that was cheapest
 /// in gas is `built`, and bounds what a call may pay (`Objective::size`).
-fn smallest(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, laid: Laid) {
+fn smallest(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, laid: &mut Laid) {
     let (first, objective) = (built.whole.clone(), Objective::size(opt));
     let forms = (0..codegen::LOOPING).flat_map(|form| [form, form + codegen::EITHER]);
     let alone = if laid.all.is_empty() {
-        let trials: Vec<_> = forms.map(|form| codegen::Options { shapes: false, trim: form >= codegen::EITHER, ..codegen::form(opt, form) }).collect();
-        analysis.uniform(&words.places, &trials, base).into_iter().flatten().collect()
+        let trials: Vec<_> = forms.clone().map(|form| codegen::Options { shapes: false, trim: form >= codegen::EITHER, ..codegen::form(opt, form) }).collect();
+        forms.zip(analysis.uniform(&words.places, &trials, base)).filter_map(|(form, new)|
+            Some((form, new?, Schedule::one(opt, form, form >= codegen::EITHER)))).collect()
     } else { Vec::new() };
     let before = built.linked().len();
-    for new in laid.all.into_iter().flat_map(|(_, all)| all).map(|(_, new)| new).chain(alone) {
-        if new.improves_ways(built, &first, &objective) { *built = new; }
+    for (_, new, schedule) in laid.all.drain(..).flat_map(|(_, all)| all).chain(alone) {
+        if new.improves_ways(built, &first, &objective) {
+            laid.winner = schedule;
+            *built = new;
+        }
     }
     println!("  [{label}, for size] {} B for {before} B before anything is shared", built.linked().len());
 }
@@ -1406,7 +1468,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
         let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
-        if let Some((candidate, proof)) = scalar {
+        if let Some((candidate, proof)) = scalar.filter(|_| !opt.fast) {
             // Keep the array proof protocol even if all slots disappeared.
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(candidate, share) {
@@ -1418,7 +1480,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
-        if let Some((flat, n, proof)) = unrolled {
+        if let Some((flat, n, proof)) = unrolled.filter(|_| !opt.fast) {
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(flat, share) {
                 if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
@@ -1448,7 +1510,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Pre-sharing may increase stack pressure. Keep a word rewrite
         // only where the actual layout wins with no dearer path.
-        if let Some((candidate, witness)) = alternative {
+        if let Some((candidate, witness)) = alternative.filter(|_| !opt.fast) {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
                 if better(&new, &built, opt, ordered) {
@@ -1465,6 +1527,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
+            // A tentative layout cannot decide that a code needs splitting.
+            // Leave it oversized so the caller can run the full search.
+            Ok(Fitted::TooLarge(_)) if opt.fast => None,
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
@@ -1529,7 +1594,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
         }
         if ordered {
-            write_code(outdir, name, &code);
+            write_code(outdir, name, &code, opt);
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
@@ -1736,7 +1801,11 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 }
 
 /// The Lean module with the bytes of an ordered frame, for its witness.
-fn write_code(outdir: &str, name: &str, code: &[u8]) {
+fn write_code(outdir: &str, name: &str, code: &[u8], opt: &codegen::Options) {
+    if code.len() + opt.image > opt.witness_limit {
+        remove(&format!("{outdir}/{name}.lean"));
+        return;
+    }
     write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.Flow\nnamespace Verified\n\
         @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
         end Verified\n", code.len(), to_hex(code)));
@@ -1905,7 +1974,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     write(file(name, "hex"), to_hex(&code));
     write(file(name, "gas"), built.model());
     write(file(name, "plan"), built.plan.join("\n") + "\n");
-    write_code(outdir, name, &code);
+    write_code(outdir, name, &code, opt);
     for (name, words, proof) in parts {
         write_low(outdir, name, &words.low);
         write(file(name, "ir"), words.graph);
@@ -2018,7 +2087,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
         }
         let value = value.map_err(|_| format!("{} expects a nonnegative integer, not {:?}", pair[0], pair[1]))?;
         match pair[0].as_str() {
-            "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" | "--most-layouts" | "--most-sums" => {}
+            "--record" | "--replay" | "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" | "--most-layouts" | "--most-sums" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -2031,6 +2100,9 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--byte-gas" => opt.byte_gas = value as u64,
             "--small" => opt.small = value != 0,
             "--fit" => opt.fit = value,
+            "--router" => opt.router = value != 0,
+            "--fast" => opt.fast = value != 0,
+            "--witness-limit" => opt.witness_limit = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,
@@ -2180,6 +2252,9 @@ fn main() {
             let phase = Phase::start("Rust layout");
             if phase.is_some() { codegen::start_counting(); }
             let flags = &args[5..];
+            let schedule = format!("{}/{}.schedule", args[3], args[4]);
+            let replay = flag(flags, "--replay") == Some("1");
+            if replay || flag(flags, "--record") == Some("1") { schedules::begin(&schedule, replay); }
             if let Some(region) = flag(flags, "--region") {
                 let beside = flag(flags, "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
                 lean_region(&args[2], region, &args[3], &args[4], &options(flags), sharing(flags), beside);
@@ -2187,6 +2262,7 @@ fn main() {
                 lean(&args[2], &args[3], &args[4], &options(flags), sharing(flags), placed(flags),
                     first_form(flags), &or_refuse(forms(flags)), hint_graph(flags), None);
             }
+            schedules::finish(&schedule);
             if let Some((calls, distinct)) = codegen::search_counts() {
                 println!("  [probe] search_moves={calls} distinct={distinct}");
             }
