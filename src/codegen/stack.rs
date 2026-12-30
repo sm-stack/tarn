@@ -58,7 +58,7 @@ type Asked = (
     Vec<u32>,
     Vec<bool>,
     Vec<(u32, u16)>,
-    [u64; 7],
+    [u64; 8],
 );
 
 thread_local! {
@@ -115,6 +115,7 @@ pub(super) fn arrangements(
         opt.places as u64,
         opt.reach as u64,
         opt.max_swap as u64,
+        u64::from(opt.small),
     ];
     let asked: Asked = (
         op.commutes,

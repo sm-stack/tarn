@@ -47,6 +47,25 @@ fn search_counts_exclude_hits_and_deduplicate_workers() {
 }
 
 #[test]
+fn a_size_retry_prices_a_mask_again() {
+    // Arrange
+    let op = reads(vec![IMM], vec![U256::from(u128::MAX)]);
+    let ask = |small| {
+        let opt = Options { max_moves: 3, small, ..Options::default() };
+        arrangements_new(&[], &op, &[], &[], &opt, false, &[])[0].2.clone()
+    };
+
+    // Act
+    let gas = ask(false);
+    let size = ask(true);
+
+    // Assert
+    assert_eq!(gas.len(), 17);
+    assert_eq!(size, [0x5f, 0x19, 0x60, 128, 0x1b, 0x19]);
+    assert_eq!(ask(false), gas);
+}
+
+#[test]
 fn deep_and_shallow_searches_remap_long_stacks_independently() {
     // Arrange
     let opt = Options { max_moves: 1, slack: 0, ..Options::default() };
