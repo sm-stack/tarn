@@ -550,17 +550,80 @@ theorem shut_ok {g : Nodes} {code cd} {ex : Extra} {s t a k} {z z' : Kernel.Env 
 
 /-! ### Rules that write nothing past `base` -/
 
+/- Fixed tables share Grow's proof of the live bytes. The last segment
+   records the constant width separately from scratch writes. regionAt
+   rejects intervening writes reaching the table. A literal size cannot
+   serve as a stock .arr proof about an unrelated graph node. -/
+def fixedTable (ws : List Seg) : Option (Nat × Nat) :=
+  match regionAt 0 ws 0 with
+  | some (base,.lit n) => some (base,n)
+  | _ => none
+
+def stamp (ws : List Seg) : Option (Nat × Nat) → List Seg
+  | none => ws
+  | some (base,n) => ws ++ [⟨.region 0 base,0,.lit n,0⟩]
+
+/-- The span checker checks just the scratch writes. -/
+def tableScratch : List Seg → List Seg
+  | [] => []
+  | [⟨.region _ _,_,_,_⟩] => []
+  | x::xs => x :: tableScratch xs
+
+private theorem lastRegion (ws : List Seg) (j base n t start asm k) :
+    wordTag asm (ws ++ [⟨.region j base,n,t,start⟩]) k = wordTag asm ws k ∧
+    byteTag asm (ws ++ [⟨.region j base,n,t,start⟩]) k = byteTag asm ws k := by
+  induction ws with
+  | nil => simp [wordTag,byteTag,Place.reach]
+  | cons x xs ih => simp only [List.cons_append,wordTag,byteTag,ih.1,ih.2, and_self]
+
+private theorem tableScratch_tags (asm k) : ∀ ws,
+    wordTag asm (tableScratch ws) k = wordTag asm ws k ∧ byteTag asm (tableScratch ws) k = byteTag asm ws k
+  | [] => ⟨rfl,rfl⟩
+  | x::xs => by
+    have ih := tableScratch_tags asm k xs
+    cases xs with
+    | nil =>
+      obtain ⟨place,len,tag,start⟩ := x
+      cases place <;> simp [tableScratch,wordTag,byteTag,Place.reach]
+    | cons y ys =>
+      rw [tableScratch]
+      simp only [wordTag,byteTag,ih.1,ih.2,and_self]
+      simp
+
+private theorem tableScratch_ok {g cd e ws mem} (h : Holding g cd e ws mem) : Holding g cd e (tableScratch ws) mem := by
+  intro asm ha
+  have ok := h asm ha
+  exact ⟨fun o t ht => ok.1 o t ((tableScratch_tags asm o ws).1 ▸ ht),
+    fun k t i ht => ok.2 k t i ((tableScratch_tags asm k ws).2 ▸ ht)⟩
+
+private theorem stamp_ok {g cd e ws mem} (p) (h : Holding g cd e ws mem) : Holding g cd e (stamp ws p) mem := by
+  match p with
+  | none => exact h
+  | some (base,n) =>
+    intro asm ha
+    have ok := h asm ha
+    exact ⟨fun o t ht => ok.1 o t ((lastRegion ws 0 base 0 (.lit n) 0 asm o).1 ▸ ht),
+      fun k t i ht => ok.2 k t i ((lastRegion ws 0 base 0 (.lit n) 0 asm k).2 ▸ ht)⟩
+
+def withTable (s : CState) (p : Option (Nat × Nat)) : CState :=
+  {s with mem := stamp s.mem p}
+
+private theorem withTable_ok {g cd e s m} (p) (h : At g cd e s m) :
+    At g cd e (withTable s p) m :=
+  ⟨h.1,h.2.1,stamp_ok p h.2.2⟩
+
 /-- A span with every write below the buffer. -/
 def hold (w : Witness) (code : List Nat) (base : Nat) (s : CState) (b : Span) : Option CState :=
-  (advance w.graph code s b).bind fun t => cond (beneath base t.mem) (some t) none
+  (advance w.graph code {s with mem := tableScratch s.mem} b).bind fun t =>
+    cond (beneath base t.mem) (some (withTable t (fixedTable s.mem))) none
 
 theorem hold_ok {g w gr stop code cd ex s b t z k} (v : Valid g w) (h : hold w code gr.lit s b = some t)
     (next : Going g w gr stop code cd ex t z k) : Going g w gr stop code cd ex s z k := by
   intro e own m hz he hm hh
   obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
   cases ok : beneath gr.lit u.mem <;> rw [ok] at h <;> cases h
-  refine advance_kept (x := w.graph) (g := w.low) (R := [(0,gr.lit)]) v.low.graph hu _ hm ok fun m' hm' kept => ?_
-  refine next e own m' hz he hm' (held_kept (fun k hk => kept k ?_) hh)
+  refine advance_kept (x := w.graph) (g := w.low) (R := [(0,gr.lit)]) v.low.graph hu _ ⟨hm.1,hm.2.1,tableScratch_ok hm.2.2⟩ ok fun m' hm' kept => ?_
+  refine next e own m' hz he (withTable_ok _ hm') (held_kept (fun k hk => kept k ?_) hh)
   rintro ⟨p,hp,lo,hi⟩
   cases List.mem_singleton.mp hp
   simp only at hi
@@ -3031,13 +3094,13 @@ def peekAt (g : Nodes) (w : Witness) (stop : Stop) (code : List Nat) (a j : Nat)
   let ts := drop 1 s.tags
   if stop.calm g [j] = true ∧ opcode code s.pc = some (ofStock .mload,s.pc+1) ∧ operands g w s.tags [a] = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
-    some ⟨s.pc+1,.is r :: ts,remember (live r) s.mem⟩ else none
+    some ⟨s.pc+1,.is r :: ts,stamp (remember (live r) s.mem) (fixedTable s.mem)⟩ else none
 
 /-- MSTORE of node `x` at node `a`, which lies in the region. -/
 def pokeAt (g : Nodes) (w : Witness) (code : List Nat) (base a x : Nat) (s : CState) : Option CState :=
   let ts := drop 2 s.tags
   if opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [a,x] = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+    some ⟨s.pc+1,ts,stamp (remember flat s.mem) (fixedTable s.mem)⟩ else none
 
 private theorem cell_mem {mem : Nat → Nat} {at_ i : Nat} {bs : List Nat} (h : bytesAt mem at_ bs.length = bs) (fits : 32*i+32 ≤ bs.length) :
     loadWord mem (at_+32*i) = cellOf bs i := by
@@ -3070,7 +3133,7 @@ theorem peek_ok {g w gr} {stop : Stop} {d a i j code cd ex s t z k} (v : Valid g
   simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
   subst eq
   refine onward (m' := frame ⟨s.pc+1,cellOf (e.arr d) (value g cd e i)::rest,mem⟩ own ex.ret) ?_
-    (next _ _ _ (reach_bind hz j _) (bounded he ha) ⟨rfl,bound v ha node fr hs,rebind_mem fr _ hm.2.2⟩ (held_same calm (same_bind _ _ _) hh))
+    (next _ _ _ (reach_bind hz j _) (bounded he ha) ⟨rfl,bound v ha node fr hs,stamp_ok _ (rebind_mem fr _ hm.2.2)⟩ (held_same calm (same_bind _ _ _) hh))
   refine step_next dec ?_
   simp only [execI]
   rw [at_,cell_mem (hh.2.read d live) fits]
@@ -3130,8 +3193,8 @@ theorem poke_ok {g w gr} {stop : Stop} {d a i x code cd ex s t z k} (v : Valid g
       exact List.take_of_length_le (by rw [List.length_drop]; exact Nat.le_refl _)
 
   refine onward (m' := frame ⟨s.pc+1,rest,mem'⟩ own ex.ret) (step_next dec rfl)
-    (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk =>
-      storeWord_out _ _ _ (.inl (by rw [at_]; omega))) ?_)
+    (next _ own _ ⟨e,hz,rfl⟩ he (withTable_ok _ (filled_state lw tid hs hm.2.2 fun k hk =>
+      storeWord_out _ _ _ (.inl (by rw [at_]; omega)))) ?_)
   have len := length_setRegion e.arr d bs all
   refine ⟨⟨(fill_value gw cd e _ _).trans (hh.1.1.trans (congrArg _ (len 0).symm)),
     fun l is => (fill_value gw cd e _ _).trans ((hh.1.2 l is).trans (congrArg _ (len 1).symm))⟩,?_⟩
@@ -3201,6 +3264,13 @@ private theorem pastCode {code : List Nat} {off : Nat} (h : code.length ≤ off)
     EVM.bytesFrom code off i = 0 := by
   simp [EVM.bytesFrom,List.getD_eq_getElem?_getD,List.getElem?_eq_none (by omega : code.length ≤ off+i)]
 
+def allocation (g : Nodes) (base first count : Nat) : Option (Nat × Nat) :=
+  if isNum (bare g) first base then
+    match (bare g).node count with
+    | some (.num n) => some (base,n)
+    | _ => none
+  else none
+
 /-- The operands are the current end on top of the count. The count
     remains as the final loop index. The literal includes all bytes after
     the instructions. No bound is supplied for creation code. -/
@@ -3218,7 +3288,7 @@ def zeroCopy (g : Nodes) (w : Witness) (code : List Nat) (suffix : Option Nat)
         code.length + bytes ≤ off ∧ operands g w s.tags [stop.top,h.count] = true ∧
         (bare w.low).node r = some (.wvar h.i) ∧ fresh w.low h.i r ts = true ∧
         tidy base ts (remember (live r) s.mem) = true then
-      some ⟨q+2,.is r :: ts,remember flat (remember (live r) s.mem)⟩ else none
+      some ⟨q+2,.is r :: ts,stamp (remember flat (remember (live r) s.mem)) (allocation g base stop.top h.count)⟩ else none
   | _,_ => none
 
 private theorem zeroSteps {code cd pc q off own dst n mem run} {ex : Extra} {st : List Nat}
@@ -3955,7 +4025,7 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
   have ts := filled_state (w := w) (pc := q+2) (mem' := mem') (bs := (lay u bs).arr) lw tid
     (rebind fr n hs) (rebind_mem fr n hm.2.2) (fun a ha => low a (by omega))
   refine zeroSteps d0 d1 d2 d3 d4 d5 d6 limit len <|
-    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨?_,?_⟩ bu ⟨rfl,⟨flat_ok lw rfl nd,ts.2.1⟩,ts.2.2⟩
+    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨?_,?_⟩ bu ⟨rfl,⟨flat_ok lw rfl nd,ts.2.1⟩,stamp_ok _ ts.2.2⟩
       (held_on gw old ?_ ?_ fun a ha => low a (by omega))
   · rw [Head.ids,js]
     exact ⟨e,(lay u bs).arr,hz,same_refill same _⟩
