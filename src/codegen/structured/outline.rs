@@ -410,7 +410,7 @@ impl Structured {
 
     /// Nothing in it can move: a table of jump targets would have to as well.
     fn fixed(&self, region: Option<Entered>) -> bool {
-        self.objects || self.calls.is_empty() != region.is_none() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
+        self.objects || self.wide_offsets || self.calls.is_empty() != region.is_none() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
     }
 
     /// Take `program` in place of the code, where it shares anything.

@@ -1187,10 +1187,15 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let samples = i128::from(counts.end - counts.start);
     let gas_at = u64::try_from((counts.map(at).sum::<i128>() / samples).max(0))
         .map_err(|_| "gas estimate exceeds u64")?;
+    let wide = wide::widen(&mut e)?;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
-        e.code[at..at+2].copy_from_slice(&u16::try_from(target).map_err(|_| "jump exceeds PUSH2")?.to_be_bytes());
+        if wide {
+            e.code[at..at+3].copy_from_slice(&(target as u32).to_be_bytes()[1..]);
+        } else {
+            e.code[at..at+2].copy_from_slice(&u16::try_from(target).map_err(|_| "jump exceeds PUSH2")?.to_be_bytes());
+        }
         jumps.push(at);
     }
     for (at, base, to) in e.ways {
@@ -1247,5 +1252,5 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let foot_tests = e.heads.values().any(turns::Turn::tests_at_foot);
     let mut head_stacks: Vec<_> = e.heads.iter().filter_map(|(&id, turn)| turn.hint(&e.low.ops[id], &e.position)).collect();
     head_stacks.sort_unstable();
-    Ok(Laid::Whole(Structured { head_stacks, early: None, foot_tests, under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, exact: false, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
+    Ok(Laid::Whole(Structured { wide_offsets: wide, head_stacks, early: None, foot_tests, under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, exact: false, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
 }

@@ -4561,3 +4561,24 @@ fn a_value_to_store_is_made_before_the_hash_that_is_its_slot() {
         assert_eq!((same, less), (stored, gas - saved), "{then}");
     }
 }
+
+#[test]
+fn ordered_program_relocates_tables_past_push2_before_packing() {
+    // A full 64 KiB table puts the second table beyond PUSH2. Neither
+    // payload can be mistaken for control flow by the address pass.
+    let table = vec![U256::MAX.to_string(); 2048].join(",");
+    let text = format!("W 0\neffect Check - 0\neffect Data({table}) 1 0\neffect Data(42,73) 2 0\neffect Return 3 2 3\nO 4\n");
+    let (low, words) = lowered_with_stops(&text, true);
+    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+    let code = built.linked();
+    let operand = |at: usize| {
+        assert_eq!(code[at - 1], 0x62);
+        code[at..at + 3].iter().fold(0usize, |n, &b| 256 * n + b as usize)
+    };
+    assert!(built.wide_offsets);
+    assert!(!built.jumps.is_empty());
+    for &at in &built.jumps { assert_eq!(code[operand(at)], 0x5b); }
+    assert_eq!(built.refs.len(), 2);
+    for &(at, delta) in &built.refs { assert_eq!(operand(at), built.code.len() + delta); }
+    assert_eq!(&code[built.code.len() + 65536..], &[42, 73]);
+}

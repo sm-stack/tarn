@@ -113,6 +113,7 @@ use frames::{gather, strip_frames};
 mod rom;
 use rom::{append_tables, place_rom, link_rom};
 mod narrow;
+mod wide;
 mod marked;
 use narrow::{narrow, narrowed};
 mod variants;
@@ -205,6 +206,8 @@ pub struct Raise {
 
 #[derive(Clone)]
 pub struct Structured {
+    /// Three-byte jump and table operands before partitioning a large ordered program.
+    wide_offsets: bool,
     /// Lowered index and stack words, top first, for ordered loop discovery.
     pub head_stacks: Vec<Vec<u32>>,
     /// This frame before the schedules that are tried last. Two copies of a
@@ -845,15 +848,21 @@ const TOO_LONG: &str = "table offset exceeds PUSH2";
 /// code (`Structured::exact`).
 pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec<u8>, String> {
     let mut data: Vec<u8> = Vec::new();
-    let mut patch = |start: usize, at: usize, offset: usize| -> Result<(), String> {
+    let mut patch = |start: usize, at: usize, offset: usize, wide: bool| -> Result<(), String> {
         let at = start.checked_add(at).ok_or("relocation site overflow")?;
+        if wide {
+            let target = code.len().saturating_add(offset);
+            if target >= 1 << 24 { return Err("table offset exceeds PUSH3".into()); }
+            code.get_mut(at..at+3).ok_or("invalid data relocation")?.copy_from_slice(&(target as u32).to_be_bytes()[1..]);
+            return Ok(());
+        }
         let target = u16::try_from(code.len().saturating_add(offset)).map_err(|_| TOO_LONG)?;
         code.get_mut(at..at.saturating_add(2)).ok_or("invalid data relocation")?.copy_from_slice(&target.to_be_bytes());
         Ok(())
     };
     for &(start, part) in parts {
         for &(at, offset) in &part.refs {
-            patch(start, at, data.len().saturating_add(offset))?;
+            patch(start, at, data.len().saturating_add(offset), part.wide_offsets)?;
         }
         data.extend(&part.data);
     }
@@ -866,7 +875,7 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
                 data.extend(bytes);
                 offset
             });
-            for &at in sites { patch(start, at, *offset)?; }
+            for &at in sites { patch(start, at, *offset, false)?; }
         }
     }
     if !parts.iter().any(|(_, part)| part.exact) {
