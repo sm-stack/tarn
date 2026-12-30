@@ -37,7 +37,7 @@ private theorem Same.carry : ∀ (js xs : List Nat) {e e'}, Same ids e e' → Sa
 def Grow.apart (ids : List Nat) : Grow → Bool
   | .loop h _ _ a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .fork _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .peek _ _ _ _ p | .poke _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .write _ _ _ p | .put _ _ p | .peek _ _ _ _ _ p | .poke _ _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.apart ids
   | .built _ _ _ b _ _ p => b.apart ids && p.apart ids
   | .take _ _ _ p | .clear _ p => p.apart ids
@@ -87,10 +87,10 @@ private theorem turns {h : Head} {e e' : Kernel.Env} (hv : ∀ {e e'}, Same ids 
       exact Head.back_same rfl this (fun _ ys => last _ _ s (Same.carry _ _ (he.bind _ _))) (fun ys => ih ys s)
   exact go _ _ _
 
-private theorem quiet_out (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : Extra) (f : Lead) (o : Out) {k k' : List Nat → Tail}
+private theorem quiet_out (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : Extra) (bs : (Nat → List Nat) → List Nat) (f : Lead) (o : Out) {k k' : List Nat → Tail}
     {e e' : Kernel.Env} {s} (he : Same ids e e') (hk : ∀ d e e' s, Same ids e e' → k d e s = k' d e' s) :
-    o.eval v cd ex (fun e => f.bytes (v e) ++ contents e) k e s = o.eval v cd ex (fun e => f.bytes (v e) ++ contents e) k' e' s := by
-  have bytes : contents e' = contents e := by obtain ⟨f,rfl,_⟩ := he; rfl
+    o.eval v cd ex (fun e => f.bytes (v e) ++ bs e.arr) k e s = o.eval v cd ex (fun e => f.bytes (v e) ++ bs e.arr) k' e' s := by
+  have bytes : bs e'.arr = bs e.arr := by obtain ⟨f,rfl,_⟩ := he; rfl
   cases o with
   | ret | revert => simp only [Out.eval,hv he]; rw [bytes]
   | log ts =>
@@ -117,8 +117,8 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
   | .read _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
-  | .peek _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
-    simp only [Grow.run,hv he,contents,arrs he]
+  | .peek _ _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he,arrs he]
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
   | .look _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
@@ -130,7 +130,7 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
     split
     · exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
     · rfl
-  | .require _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+  | .write _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .require _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
     split
     · rfl
@@ -142,7 +142,7 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
     · exact quiet_run hv ex b o o' k k' h.2 ho hk _ _ _ he
     · exact quiet_run hv ex a o o' k k' h.1 ho hk _ _ _ he
   | .put _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .under _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .bytes _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .raw _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he
-  | .poke _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .part _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+  | .poke _ _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .part _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
     simp only [lay,layUnder,contents,unders_same (arrs he),arrs he]
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_refill he _)
@@ -175,11 +175,11 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
     simp only [Grow.apart,Bool.and_eq_true] at h
     simp only [Grow.run,arrs he]
     refine quiet_run hv ex b _ _ _ _ h.1 (fun _ _ _ _ => rfl) (fun a a' s same => ?_) _ _ s (same_refill he _)
-    refine quiet_out hv ex f.lead u same fun d a a' s same => ?_
+    refine quiet_out hv ex (· 0) f.lead u same fun d a a' s same => ?_
     simp only [unders_same (arrs same)]
     exact quiet_run hv _ p o o' k k' h.2 ho hk _ _ _ (same_refill same _)
   | .take f _ u p,o,o',k,k',h,ho,hk,e,e',s,he =>
-    quiet_out hv ex f.lead u he fun d a a' s same => quiet_run hv _ p o o' k k' h ho hk _ _ _ same
+    quiet_out hv ex (fun a => gathered a f.span.1 f.span.2) f.lead u he fun d a a' s same => quiet_run hv _ p o o' k k' h ho hk _ _ _ same
   | .clear _ p,o,o',k,k',h,ho,hk,e,e',s,he => quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_lay he _)
   | .relay _,_,_,_,_,_,_,_,_,_,_,_ => rfl
   | .next _ _,_,_,_,_,_,ho,hk,_,_,_,he => by
@@ -258,7 +258,7 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
     simp only [Flow.apart,Bool.and_eq_true] at h
     simp only [Flow.eval]
     refine b.quiet_run hv ex _ _ _ _ h.1 (fun _ _ _ _ => rfl) (fun a a' s same => ?_) _ _ s (same_refill he _)
-    refine quiet_out hv ex l o same fun d c c' s it => ?_
+    refine quiet_out hv ex (· 0) l o same fun d c c' s it => ?_
     rw [show e'.arr = e.arr by obtain ⟨f,rfl,_⟩ := he; rfl]
     exact quiet_eval hv p _ k k' h.2 hk _ _ _ (same_refill it _)
   | .revert _,_,_,_,_,_,_,_,_,he | .buffer _ _,_,_,_,_,_,_,_,_,he | .finish _,_,_,_,_,_,_,_,_,he
