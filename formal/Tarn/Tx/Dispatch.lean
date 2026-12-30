@@ -66,10 +66,8 @@ private theorem payload (s : Nat) (args : List Nat) : errorPayload s args = call
   congr 1
   simp [selectorBytes,bytesOf,bytesRev,Nat.div_div_eq_div_mul]
 
-private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) := do
-  let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
-  let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
-    | throwErrorAt id "missing contract signature"
+private def buildMethod (id : Ident) (raw : Bool) (route : Name × String) : CommandElabM (Name × Term) := do
+  let (n,sig) := route
   let .ok (sel,_,_) := ABI.route sig | throwErrorAt id "invalid signature"
   let .ok (ins,outs) := ABI.types sig | throwErrorAt id "invalid types"
   if raw && ins.isEmpty then throwErrorAt id "raw is for a method whose signature has arguments"
@@ -148,7 +146,7 @@ elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fa
   if !ordered && !fs.isEmpty then
     discard <| Prelude.declareContract ((← getCurrNamespace) ++ id.getId) routes
     return
-  let methods ← (ms.getElems.zip fs).mapM fun (m,f) => buildMethod f (!m.raw[0].isNone)
+  let methods ← ((ms.getElems.zip fs).zip routes).mapM fun ((m,f),route) => buildMethod f (!m.raw[0].isNone) route
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"
   let selectors ← liftTermElabM <| methods.mapM fun (_,m) => do

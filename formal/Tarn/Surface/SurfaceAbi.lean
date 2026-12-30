@@ -161,7 +161,7 @@ def checkNatInput (ty : String) : MetaM Unit := do
     throwError "Nat parameters only support uint256 or bytes32. Use Address for address, Bool for bool, or a typed decoder for {ty}"
 
 /-- Register a signature only when a contract lists the handler. -/
-def registerMethod (decl : Name) (stx : Syntax) (signature : Option String) : CoreM Unit := do
+def registerMethod (decl : Name) (stx : Syntax) (signature : Option String) : CoreM String := do
     let sig ← if let some sig := signature then do
       if let .error e := route sig then throwErrorAt stx e
       -- An action without a value has no results, and they can be left out.
@@ -182,7 +182,12 @@ def registerMethod (decl : Name) (stx : Syntax) (signature : Option String) : Co
       let sig ← MetaM.run' (inferSignature decl)
       if let .error e := types sig then throwErrorAt stx "invalid ABI signature {sig}: {e}"
       pure sig
-    modifyEnv fun env => routes.addEntry env (decl, sig)
+    let prior := (routes.getState (← getEnv)).filter (·.1 == decl)
+    for (_,previous) in prior do
+      unless previous == sig do
+        throwErrorAt stx "conflicting ABI signature for {decl}: already registered as {previous}, requested {sig}"
+    if prior.isEmpty then modifyEnv fun env => routes.addEntry env (decl, sig)
+    return sig
 
 end Tarn.ABI
 

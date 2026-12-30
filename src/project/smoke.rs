@@ -71,6 +71,51 @@ fn tarn_command(dir: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+#[ignore = "requires make lean"]
+fn pure_call_bytes_keeps_the_common_reading_list() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "sample", "--local"], true);
+    let dir = tmp.path().join("sample");
+    // Keep the Lake package and replace the entire starter counter, including its proofs.
+    for file in ["src/Statements.lean", "src/Spec.lean"] {
+        fs::remove_file(dir.join(file)).unwrap();
+    }
+    fs::write(dir.join("Tarn.toml"), "name = 'sample'\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn
+open Tarn.Surface
+
+def byteCount (data : CallBytes) : Pure U256 := pure (Checked.Operand.pack data.len)
+contract [byteCount]
+"#).unwrap();
+    tarn(&dir, &["build"], true);
+    let log = tarn(&dir, &["audit", "--claim", "Statements.Verified.bytecode", "--claim", "Statements.Verified.perMethod"], true);
+    assert_eq!(log.matches("29 pinned modules have the pinned bytes").count(), 2, "{log}");
+    assert!(!log.contains("Tarn.Tx.Calls"), "{log}");
+}
+
+#[test]
+#[ignore = "requires make lean"]
+fn grade_probe_refreshes_join_after_before_elaborating_main() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "counter", "--local"], true);
+    let dir = tmp.path().join("counter");
+    let manifest = dir.join("Tarn.toml");
+    let initial = fs::read_to_string(&manifest).unwrap();
+    let stamp = dir.join("src/.lake/join_after");
+    fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+    // The reader rejects a stale nonnumeric stamp if the probe builds Main first.
+    fs::write(&stamp, "stale").unwrap();
+    for key in ["17", "0", ""] {
+        let extra = if key.is_empty() { String::new() } else { format!("join_after = {key}\n") };
+        fs::write(&manifest, format!("{initial}{extra}")).unwrap();
+        tarn(&dir, &["check"], true);
+        assert_eq!(fs::read_to_string(&stamp).unwrap(), key);
+    }
+}
+
+#[test]
 fn unknown_subcommand_is_a_usage_error() {
     let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
         .arg("nonexistent-subcommand")

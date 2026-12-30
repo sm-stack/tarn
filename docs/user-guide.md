@@ -266,6 +266,8 @@ List all public methods in one declaration. The default entry needs no
 manifest key. To supply a signature, write
 `contract [add "add(uint256 a, uint256 b)(uint256 result)", less]`.
 A raw `Nat` parameter needs an explicit `uint256` or `bytes32` signature.
+If several tables list the same Lean handler, their inferred or explicit ABI
+signatures must agree. Use distinct wrapper functions for different selectors.
 Give helpers the `@[internal]` attribute to keep them as separate functions.
 
 ```lean
@@ -325,6 +327,11 @@ negative indices too.
 | `CallBytes` | `bytes` | `off` is absolute and `len` counts bytes |
 | `CallArray U256`, `CallArray Bytes32` | `uint256[]`, `bytes32[]` | `len` counts elements |
 | `Unit`, `U256 × Bool` | No result, two results | A static record instead returns one tuple in field order |
+
+Use `open Tarn.Surface` for the shared `CallBytes` type. If a file also
+needs the entire transaction namespace, write `open Tarn.Tx hiding CallBytes`
+so Lean resolves the name unambiguously. Both names describe the same
+calldata array.
 
 An immutable `Array U256` or `Array Bytes32` input also exposes a dynamic
 array. Direct size and index observations become calldata reads. See the
@@ -937,9 +944,9 @@ first: `Main`, a module under `src/`, or `Statements` for
 `Statements.Verified.bytecode` after `tarn build`. The command exits with
 an error if the proof rests on an axiom other than `propext`, `Quot.sound`
 and `Classical.choice`. `--strict-axioms`, which claims in `Verified` always
-have, refuses `Classical.choice` too, and also an edited pinned module among
-the imports, a definition of Tarn in the statement that no pin covers and a
-toolchain other than the library's. `lean-toolchain` has to name the pinned
+have, also rejects `Classical.choice`, changes to the statement's pins or
+imported frontend extensions, unpinned Tarn definitions in the statement and
+a toolchain other than the library's. `lean-toolchain` has to name the pinned
 Lean for every claim. It replays no proof, which a plain
 `tarn audit` does for the theorems listed in `Tarn.toml`.
 

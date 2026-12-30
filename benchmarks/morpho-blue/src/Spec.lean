@@ -36,7 +36,8 @@ set_option maxRecDepth 16000
 
 namespace MorphoSpec
 open Tarn hiding dispatch
-open Tarn.Tx Tarn.Surface
+open Tarn.Tx
+open Tarn.Surface hiding CallBytes
 
 /-! ### `extSloads` only reads -/
 

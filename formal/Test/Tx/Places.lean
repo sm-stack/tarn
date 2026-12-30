@@ -6,7 +6,7 @@ import Tarn.Proof.AbiPlace
 
 namespace PlacesTest
 open Tarn hiding dispatch
-open Tarn.Tx Surface SolidityABI
+open Tarn.Tx SolidityABI
 
 abi_struct! Leg { token : Address, amount : U256, open_ : Bool }
 abi_struct! Order { maker : Address, legs : CallArray Leg, fees : CallArray U256, note : CallBytes, fee : Leg, tick : I24, kind : U8, salt : Bytes32 }

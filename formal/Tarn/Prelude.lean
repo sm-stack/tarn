@@ -401,7 +401,6 @@ private partial def decodeInput (cd : Ident) (base slot width : Term) (ty : Stri
     unless ← isDefEq t expected do throwError "expected {expected} for {ty}"
     let cap ← if ty == "bytes" then `(fun n => Tarn.wmul n 32) else `(fun n => n)
     let p ← outer (← `(abiTailAt $cd $base $slot $cap $width))
-    if ty == "bytes" then return ← `(Tarn.CallArray.mk $p.1 $p.2)
     return ← `(Tarn.CallArray.mk $p.1 $p.2)
   let off ← `(Tarn.wadd $base (Tarn.wmul $slot 32))
   if t.isAppOf ``IntN then
@@ -695,9 +694,7 @@ def contractRoutes (fs : Array Ident) (signatures : Array (Option String)) :
     let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
     let r := (← getConstInfo n).type.getForallBody
     actions := actions || [`Tarn.Tx.Tx, `Tarn.Tx.View, `Tarn.Tx.Query].any r.isAppOf
-    unless (ABI.routes.getState (← getEnv)).any (·.1 == n) do
-      liftCoreM <| ABI.registerMethod n f sig
-    let some (_,signature) := (ABI.routes.getState (← getEnv)).find? (·.1 == n) | throwErrorAt f "missing method"
+    let signature ← liftCoreM <| ABI.registerMethod n f sig
     routes := routes.push (n,signature)
   return (routes,actions)
 

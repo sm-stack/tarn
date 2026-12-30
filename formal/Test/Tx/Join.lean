@@ -119,7 +119,7 @@ end Test.Tx.Join
 
 namespace Test.Tx.Joined
 open Tarn hiding dispatch
-open Tarn.Tx Tarn.Surface
+open Tarn.Tx
 
 storage! Kept {
   tick : I24,

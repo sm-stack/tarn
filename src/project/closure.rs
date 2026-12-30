@@ -16,8 +16,8 @@
 //! that a claim is made with, as their files have them, so that `OnSuccess` is
 //! read with what it says and leaves open. The last one is judged: an axiom
 //! outside the allowed set is an error. Under a compiler claim or
-//! `--strict-axioms` so is a pinned module that was edited, wherever it is
-//! imported, a definition of the library in the statement that no pin covers,
+//! `--strict-axioms` so is an edited statement pin or imported frontend
+//! extension, a library definition in the statement that no pin covers,
 //! and another toolchain than the library's. No section replays a proof, as a
 //! plain `audit` does.
 use super::{doctor::PIN, *};
@@ -296,7 +296,7 @@ fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
     }
 }
 
-fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>) -> Result<Source> {
+fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>, frontend_only: bool) -> Result<Source> {
     let stem = m.name.replace('.', "/");
     let object = Path::new(".lake/build/lib/lean").join(format!("{stem}.olean"));
     let package = m.olean.to_str().zip(object.to_str())
@@ -304,7 +304,10 @@ fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>) -> Resu
         .map(|p| PathBuf::from(p.trim_end_matches('/')))
         .ok_or_else(|| format!("unexpected object path for {}: {}", m.name, m.olean.display()))?;
     let text = fs::read_to_string(path)?;
-    let owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, text.as_bytes());
+    let mut owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, text.as_bytes());
+    if frontend_only && owner == Owner::Edited && source::unpinned(path, &text).is_ok() {
+        owner = Owner::Library;
+    }
     let pinned = (owner == Owner::Pinned).then_some(text);
     let (path, lines) = match main.filter(|e| e.module == m.name) {
         Some(e) => (root.join("src/Main.lean"), e.lines),
@@ -527,24 +530,30 @@ fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>)
     out
 }
 
-/// A compiler claim means what the pinned files say. An edited one may give
-/// its words another meaning, and a macro or an elaborator can do so without
-/// a constant in the closure. So every pinned module that is imported counts.
+/// Tx.Tree supplies the common call and state types even for pure entries.
+/// Only a reference from the statement can add transaction semantics.
+fn reads_transactions(report: &Report) -> bool {
+    report.closure.iter().any(|c| {
+        let module = &report.modules[c.module].name;
+        module.starts_with("Tarn.Tx.") && module != "Tarn.Tx.Tree"
+    })
+}
+
+fn base_module(module: &str) -> bool {
+    let Some(rel) = module.strip_prefix("Tarn.") else { return false };
+    let stem = rel.replace('.', "/");
+    pins::all().any(|&(name, ..)| name == stem)
+}
+
+/// Keep frontend integrity failures separate from the semantic reading list.
 fn imported(report: &Report, sources: &[Option<Source>]) -> (String, Option<String>) {
     let named = |owner| report.modules.iter().zip(sources)
         .filter(|(_, s)| s.as_ref().is_some_and(|s| s.owner == owner))
         .map(|(m, _)| m.name.as_str())
         .collect::<Vec<_>>();
-    // Check the bytes of every imported elaborator. Only add ordered modules
-    // to the reading list when a definition in the statement reaches them.
-    let ordered = report.closure.iter().any(|c| {
-        let module = &report.modules[c.module].name;
-        module.starts_with("Tarn.Tx.") && module != "Tarn.Tx.Tree"
-    });
     let (mut same, edited) = (named(Owner::Pinned), named(Owner::Edited));
-    if !ordered {
-        let base: BTreeSet<_> = pins::all().map(|(name, ..)| format!("Tarn.{}", name.replace('/', "."))).collect();
-        same.retain(|module| base.contains(*module));
+    if !reads_transactions(report) {
+        same.retain(|module| base_module(module));
     }
 
     let mut out = format!("imports (macros and elaborators act without a constant above)\n  {} pinned modules have the pinned bytes\n", same.len());
@@ -683,7 +692,7 @@ impl Request {
         } else {
             objects::clear(Path::new("."), &[])?;
         }
-        project.renew()?;
+        project.renew(Path::new("."))?;
         // Generated kernel proofs import an export embedding Main. Use that
         // only for source locations. Direct Main claims always read Main.
         let base = Path::new("../out").join(&project.name);
@@ -722,9 +731,12 @@ impl Placed<'_> {
         let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();
         let mut files = origin::sources(Path::new("."), &names, dirs)?.into_iter();
         let mut sources = vec![];
+        let ordered = reads_transactions(&report);
         for (i, m) in report.modules.iter().enumerate() {
             let path = if read(i, m) { files.next() } else { None };
-            sources.push(path.map(|p| source(m, &p, root, main)).transpose()?);
+            let frontend_only = !ordered && pin(&m.name).is_some() && !base_module(&m.name)
+                && !report.closure.iter().any(|c| c.module == i);
+            sources.push(path.map(|p| source(m, &p, root, main, frontend_only)).transpose()?);
         }
         let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
         println!("Claim {}  {at}\n{active}\n", report.claim.name);

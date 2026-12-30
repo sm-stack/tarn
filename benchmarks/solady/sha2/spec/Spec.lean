@@ -9,7 +9,8 @@ import Given
 
 namespace Sha
 open Tarn hiding dispatch
-open Tarn.Surface Tarn.Tx SolidityABI
+open Tarn.Tx SolidityABI
+open Tarn.Surface hiding CallBytes
 
 /-- The bytes from `first` up to `last`, or up to their end if that comes
     first. There are none where `last` is no higher than `first`. -/

@@ -87,6 +87,7 @@ pub(super) fn ordered(auditing: bool) -> Result<Option<Ordered>> {
         env::set_current_dir(root)?;
         checked?;
     }
+    p.renew(src)?;
     let grade = grade(src, &p.entry).map_err(diag::tx)?;
     if grade == "pure" {
         if p.constructor.is_some() || p.immutables != 0 {
@@ -480,7 +481,6 @@ impl Ordered {
         if cmd == "audit" {
             self.recompile(look.as_ref(), target.is_some())?;
         }
-        self.renew()?;
         // An audit compares the lock itself and goes by no stamp.
         if cmd != "audit" {
             if let Some(lock) = lock()? {
@@ -576,9 +576,9 @@ impl Ordered {
         Asked { runs: o.runs.or(self.optimizer_runs).unwrap_or(DEFAULT_RUNS), goal: o.opt.unwrap_or(self.opt) }
     }
 
-    /// Before Lake compiles Main. Called in `src/`.
-    pub(super) fn renew(&self) -> Result<()> {
-        renew(Path::new(".lake"), READ, &self.join_key(), "Main")
+    /// Main reads the stamp during elaboration, including the first grade probe.
+    pub(super) fn renew(&self, src: &Path) -> Result<()> {
+        renew(&src.join(".lake"), READ, &self.join_key(), "Main")
     }
 
     /// The key as a stamp has it. Without the key it is empty.

@@ -41,6 +41,9 @@ namespace Tarn.Prelude
 
 export Tarn (Call May Outcome wclz)
 
+/-- ABI bytes are a calldata offset and a length in bytes. -/
+abbrev CallBytes := CallArray (Tarn.Fp 256)
+
 /-- ABI argument i after the four-byte selector, zero padded like CALLDATALOAD. -/
 def argWord (cd : Call) (i : Nat) := cd (wadd 4 (wmul 32 i))
 def arg0 (cd : Call) := cd 4
@@ -245,6 +248,7 @@ def Tarn.U256.mulmod (a b m : Tarn.U256) : Tarn.U256 :=
 def Tarn.Word256.bitNot {d} (x : Tarn.Word256 d) : Tarn.Word256 d := ~~~x
 
 namespace Tarn.Surface
+export Tarn.Prelude (CallBytes)
 export Tarn.U256 (clz)
 export Tarn (ChainCtx CallCtx hashTwo May U256 I256 I128 IntN Bytes32 Address CallArray)
 namespace U256

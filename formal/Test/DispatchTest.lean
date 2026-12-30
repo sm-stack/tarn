@@ -18,6 +18,12 @@ set_option maxHeartbeats 4000000
 set_option maxRecDepth 65536
 contract [identityN, blobSize, scalars "scalars(bool,address,int256,uint256,bytes32)(bool)", nested]
 
+-- Repeating an inferred signature explicitly is valid. A rename changes the selector.
+contract repeated [identityN "identityN(uint256)(uint256)"]
+/-- error: conflicting ABI signature for DispatchTest.identityN: already registered as identityN(uint256)(uint256), requested renamed(uint256)(uint256) -/
+#guard_msgs in
+contract conflicting [identityN "renamed(uint256)(uint256)"]
+
 theorem distinct : Distinct contract.entry.methods :=
   List.pairwise_map.mp (show (contract.entry.methods.map Method.selector).Nodup by decide +kernel)
 

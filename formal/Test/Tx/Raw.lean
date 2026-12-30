@@ -35,4 +35,8 @@ example : dispatch.methods[1] =
 
 example : dispatch.methods.map (·.params.length) = [1,0,1] := rfl
 
+/-- error: conflicting ABI signature for Raw.third: already registered as third((uint256,(address,bytes)[]) order,uint256)(uint256), requested third(bytes)(uint256) -/
+#guard_msgs in
+contract conflict [raw third "third(bytes)(uint256)"]
+
 end Raw

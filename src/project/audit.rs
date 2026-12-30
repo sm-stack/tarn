@@ -543,20 +543,45 @@ pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
     imports::check(modules, library, &[], Path::new(".")).map(drop)
 }
 
+/// A module outside the statement's reading list can still change how a
+/// declaration elaborates. Accept plain definitions under the unpinned
+/// source policy. Extensions must match the reviewed implementation.
+fn frontend_only(stem: &str, text: &str) -> Result<()> {
+    let name = format!("{stem}.lean");
+    if let Err(reason) = source::unpinned(Path::new(&name), text) {
+        let Some((_, expected, _)) = pins::TX.iter().find(|&&(n, ..)| n == stem) else {
+            return Err(reason.into());
+        };
+        if format!("{:x}", Sha256::digest(text)) != *expected {
+            return Err(format!("core hash mismatch for {name}: imported frontend extension").into());
+        }
+    }
+    Ok(())
+}
+
 /// The entry probe imports Main. Check every project file it will load
 /// and discard project objects before running the first elaborator.
 pub(super) fn before_grade() -> Result<()> {
     objects::clear(Path::new("."), &[])?;
     clone::renew(Path::new("."), false)?;
     let core = tx_core()?;
-    library_hashes(&core, pins::TX)?;
-    library_origins(&core, pins::TX)?;
+    // Only the common pins are required before the entry grade is known.
+    // tx_sources checks the full inventory for ordered bytecode proofs.
+    library_hashes(&core, &[])?;
+    library_origins(&core, &[])?;
     let library = core.parent().ok_or("missing Tarn package root")?;
     if fs::read_to_string(library.join("Tarn.lean"))? != include_str!("../../formal/Tarn.lean") {
         return Err("unexpected imports in Tarn.lean".into());
     }
-    for module in imports::check(&["Main"], library, &[], Path::new("."))? {
-        if module == "Tarn" || module.starts_with("Tarn.") { continue; }
+    for module in imports::check(&["Main", "Tarn"], library, &[], Path::new("."))? {
+        if module == "Tarn" { continue; }
+        if let Some(rel) = module.strip_prefix("Tarn.") {
+            let stem = rel.replace('.', "/");
+            if !pins::all().any(|&(name, ..)| name == stem) {
+                frontend_only(&stem, &fs::read_to_string(core.join(format!("{stem}.lean")))?)?;
+            }
+            continue;
+        }
         let path = module_path(&module);
         scan(&path, &fs::read_to_string(&path)?)?;
     }
@@ -997,6 +1022,15 @@ mod tests {
         assert!(why(&[(at(&one), &one), (at(&one), &one)]).starts_with("two facets at 0x"));
         assert!(why(&[]).contains("without facets"));
         assert!(why(&[(at(&one), &vec![0; CODE_LIMIT + 1])]).starts_with("facet 0: "));
+    }
+
+    #[test]
+    fn unrelated_definitions_need_no_transaction_digest_but_extensions_do() {
+        frontend_only("Tx/Calls", "def extra := 1").unwrap();
+        assert!(frontend_only("Tx/Calls", "instance : Inhabited Nat := ⟨0⟩").is_err());
+        let dispatch = include_str!("../../formal/Tarn/Tx/Dispatch.lean");
+        frontend_only("Tx/Dispatch", dispatch).unwrap();
+        assert!(frontend_only("Tx/Dispatch", &format!("{dispatch}\n")).is_err());
     }
 
     #[test]

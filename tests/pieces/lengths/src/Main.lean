@@ -5,7 +5,8 @@
 import Tarn
 
 open Tarn hiding dispatch
-open Tarn.Tx Tarn.Surface
+open Tarn.Tx
+open Tarn.Surface hiding CallBytes
 
 namespace Lengths
 

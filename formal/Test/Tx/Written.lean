@@ -312,7 +312,7 @@ error: no rule for a second loop between one that writes a list and a place wher
 One loop makes it with a `push` at the end of each turn. Later ones read and
 write its words. -/
 section
-open Tarn.Surface
+open Tarn.Surface hiding CallBytes
 
 -- It grows only in the loop that makes it.
 def later (xs : CallArray U256) : Tx Unit := do

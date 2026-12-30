@@ -28,7 +28,8 @@ set_option synthInstance.maxSize 4000
 
 namespace SeaportSpec
 open Tarn hiding dispatch
-open Tarn.Tx Tarn.Surface Seaport
+open Tarn.Tx Seaport
+open Tarn.Surface hiding CallBytes
 
 /-! ### What the claims say -/
 

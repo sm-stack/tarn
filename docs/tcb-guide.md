@@ -121,11 +121,17 @@ the specification, not that the specification matches your business intent.
 
 ## Reading one contract
 
-`tarn audit --claim Statements.Verified.bytecode` checks imported pins for
-edits and follows definitions from the type of the theorem. The reading list
-includes the shared pins, including `Tx/Tree` for the machine state. When the
-statement reaches other `Tarn.Tx` modules it also lists the imported pins for
-ordered actions. A proof can import more modules than its statement needs.
+`tarn audit --claim Statements.Verified.bytecode` follows definitions from
+the type of the theorem. A pure table uses the 29 shared pins, including
+`Tx/Tree` for the machine state. Its `CallBytes` is defined in
+`Surface/PreludeSpec` as `CallArray (Fp 256)`. When the statement reaches
+other `Tarn.Tx` modules, the report also lists imported transaction pins.
+
+The common import loads elaborators for all three method grades. Before the
+grade probe builds `Main`, the audit checks the shared pins and the origins
+of imported modules. Extra imports must pass the scan for plain definitions
+or match the reviewed hash of a frontend extension. An imported elaborator
+can affect the source even when its name never occurs in the statement.
 For a nonpayable table, `Verified.perMethod` applies
 [`ABI.dispatch_nonpayable`](../formal/Tarn/Proof/Policy.lean) to the same runtime.
 

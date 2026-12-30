@@ -78,7 +78,7 @@ pub const CORE: &[Pin] = &[
 pub const SURFACE: &[Pin] = &[
     (
         "Prelude",
-        "b6cee6f24d14839d0545bbfdffbee44a003b9dc9cde05cff314d0eee70b52a31",
+        "c60e01deee28f889684b286e8f638ce291171bd98efea6da4be4d871224c9c93",
         HashOnly,
     ),
     (
@@ -113,7 +113,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/PreludeSpec",
-        "0f3ccb1188fe0b15aaac14328e6002b82b69045503330e3e43f056931e2f2bd0",
+        "7788fd352e7b4dc7a4950292cd5b5f8d0bf413f19c1d2c1dc24894d3b01d1282",
         HashOnly,
     ),
     (
@@ -123,7 +123,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/SurfaceAbi",
-        "a4ecb330a6bcbd7cc3e0efcbbf58c82f64afb5a9ca6a1a30c880c167a25cd8e1",
+        "6e9e17d7b944fbdf7d7372c1f9412798a40097bf8c015fbe09e9e1c738ad9b5a",
         HashOnly,
     ),
     (
@@ -426,7 +426,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "921f2bc30c777e924f9a8a575ca22b0ea12f82da10a0a056b462028a1c263dfe",
+        "d7a693eb4631ddbf427890fccd6f6dc48fd32f1d3fa0b5d2ed4a81bd90ea4a9e",
         HashOnly,
     ),
     (
