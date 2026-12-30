@@ -251,7 +251,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/ImageDef",
-        "9b0ef0f91b7e520cb0e734a460355bd7e8d91a5f6128d1d9737093fd708701f3",
+        "62c66e626c4257cfc60c749d6fa3a84b7c2ae3c08b1b7bb3884457d3329f2816",
         Semantic,
     ),
     (
@@ -261,7 +261,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Immutable",
-        "358322a7ed8e29e96916178958dc25eba8d55e9bd03dd3c75c53ffa0d1923fd5",
+        "af3c1b67ad2254c5bf77558656cc108ac1e0a0969facf06fb9d4a613ec7fe718",
         HashOnly,
     ),
     (
@@ -346,7 +346,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Actions",
-        "27e3dc242caf8b3060c85f5753d3d2f4d1c3452a8d5e1ab0fcc0715e2c6c31dd",
+        "434f3d83a6bb1c48a89d126b76b32998368d3935067a6a39bf716cfc0d12a878",
         Semantic,
     ),
     (
@@ -356,7 +356,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Calls",
-        "1effecc6979fdf668a878c92a0753051ae731604e7d5bcfb6eae900ab13bb20f",
+        "ffbb2dcfa634f6f6e42b5f9fbd429190f4fa4160c1f6f9674547e471e57eb179",
         Semantic,
     ),
     (
@@ -386,7 +386,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Constructor",
-        "53c25af7db3cb3e2d375ed6f544b2e14c220926288bfcca7655c11397012205d",
+        "1adafdbd23ecd5414d221257432b7e7ebad19a4b055bbe5e81bbca0f0c166da9",
         HashOnly,
     ),
     (

@@ -1,23 +1,13 @@
 /- Immutable words: the last bytes of the account's own code, written by the
-   constructor and read with CODECOPY. The definitions name the code the
-   chain has at `self`. That it is the checked runtime with its words after
-   it is a premise of the final theorem, as for satellites. -/
+   constructor and read with CODECOPY. The definitions are in ImageDef and
+   name the code the chain has at `self`. That it is the checked runtime with
+   its words after it is a premise of the final theorem, as for satellites.
+   Here are their lemmas and the command that names the words. -/
 import Tarn.Tx.Schema
 import Tarn.Tx.Image
 
 namespace Tarn.Tx
 open Lean Elab Command
-
-/-- The last `n` words of the account's own code. -/
-def ownData (n : Nat) (cd : TxCall) : List Nat :=
-  let code := cd.chain.codeAt (cd.self % 2^160)
-  code.drop (code.length - 32*n)
-
-/-- Word `i` of the `n` immutable words. -/
-def View.immutable (n i : Nat) : View U256 := fun cd _ =>
-  .ok ⟨wordAt (ownData n cd) i,Kernel.loadWord_lt _ _⟩
-
-def immutable (n i : Nat) : Tx U256 := (View.immutable n i).toTx
 
 theorem View.immutable_eq (n i : Nat) : (View.immutable n i).toTx = Tx.immutable n i := rfl
 

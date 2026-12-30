@@ -1,8 +1,8 @@
 /- Statement definitions for ordered actions and read-only methods. -/
 import Tarn.Tx.Run
-import Tarn.Tx.ImageDef
 import Tarn.Surface.Pure
 import Tarn.Surface.Types
+import Tarn.Proof.WordBounds
 
 namespace Tarn.Tx
 open Surface

@@ -2,7 +2,8 @@
    `tx_constructor` derives the deployed entry `create image args`: refuse
    value, decode ABI words from the bytes after the image, run the body and
    return the image with the immutable words after it. The chain's part, what
-   it installs from those bytes, is outside: see bridges/ethlib.
+   it installs from those bytes, is outside: see bridges/ethlib. What the
+   entry is made of is in ImageDef.
 
    Arguments shorter than their head read as zeros. solc reverts there. -/
 import Tarn.Tx.Dispatch
@@ -10,21 +11,6 @@ import Tarn.Tx.Image
 
 namespace Tarn.Tx.Constructor
 open Lean Meta Elab Command
-
-abbrev Entry := Tx (List Nat)
-
-def unpaid (k : Entry) : Entry :=
-  Core.callValue >>= fun v => Core.req (decide (v = 0)) [] >>= fun _ => k
-
-def word (args : List Nat) (i : Nat) (k : U256 → Entry) : Entry := codeArg args i >>= k
-
-def addr (args : List Nat) (i : Nat) (k : Address → Entry) : Entry :=
-  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 2^160-1)) [] >>= fun _ =>
-    k (Address.ofWord w.val)
-
-def flag (args : List Nat) (i : Nat) (k : Bool → Entry) : Entry :=
-  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 1)) [] >>= fun _ =>
-    k (decide (w.val = 1))
 
 /-- `tx_constructor create := construct`. The body returns `Unit`, or the
     immutable words that follow the image. -/
