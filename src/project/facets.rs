@@ -1,7 +1,7 @@
 //! Which methods of a stateful contract leave its router for a facet, where
 //! the code is over the limit of a deployed code however much it shares.
 //!
-//! The methods that are called least go first, as far as it takes. Those with
+//! The costliest methods go first unless the project gives call weights. Those with
 //! one body go together, since it is laid out once for all of them. Bytes are
 //! guessed from the steps of a method until a layout says how many there are:
 //! TxSplit.lean asks again with what it measured. Once the router fits, small
@@ -95,6 +95,8 @@ impl Facet {
 pub struct Method {
     pub selector: u32,
     pub steps: usize,
+    /// Estimated gas of the source arm, or zero when the manifest supplies weights.
+    cost: u64,
     /// The first method with the same body: itself if no other has it.
     pub like: u32,
     /// Why no facet can have it.
@@ -129,6 +131,7 @@ impl<'a> Bodies<'a> {
         }
         let steps = order.iter().map(|of| of[0].steps).sum::<usize>().max(1);
         order.retain(|of| of[0].stays.is_none());
+        // A stable sort leaves exact ties in the source table's order.
         order.sort_by_key(|of| (calls(of, weight), Reverse(of[0].steps)));
         Bodies { order, steps, whole }
     }
@@ -165,9 +168,14 @@ impl<'a> Bodies<'a> {
     }
 }
 
-/// How often the methods with one body are called.
+/// A fixed forwarding charge costs a larger fraction of a cheap call.
+/// Use reciprocal gas as its weight for both eviction and refill. Scale to
+/// the range of manifest weights and count each selector of a shared body.
 fn calls(of: &[&Method], weight: &impl Fn(u32) -> u64) -> u64 {
-    of.iter().map(|m| weight(m.selector)).sum()
+    of.iter().map(|m| match m.cost {
+        0 => weight(m.selector),
+        gas => (u64::from(u32::MAX) / gas).max(1),
+    }).sum()
 }
 
 /// The selectors of each facet for the next layout. `whole` is the size with
@@ -208,15 +216,16 @@ pub fn refill(methods: &[Method], weight: impl Fn(u32) -> u64, whole: usize, gon
     bodies.facets(gone, limit)
 }
 
-/// A method as the script writes it: `<selector>:<steps>:<like>:<why it stays>`.
+/// A method as the script writes it: `<selector>:<steps>:<like>:<cost>:<why it stays>`.
 pub fn method(said: &str) -> std::result::Result<Method, String> {
     let wrong = || format!("a method: {said}");
-    let mut parts = said.splitn(4, ':');
+    let mut parts = said.splitn(5, ':');
     let selector = parts.next().and_then(|s| s.parse().ok()).ok_or_else(wrong)?;
     let steps = parts.next().and_then(|s| s.parse().ok()).ok_or_else(wrong)?;
     let like = parts.next().and_then(|s| s.parse().ok()).ok_or_else(wrong)?;
+    let cost = parts.next().and_then(|s| s.parse().ok()).ok_or_else(wrong)?;
     let stays = parts.next().filter(|why| !why.is_empty()).map(str::to_owned);
-    Ok(Method { selector, steps, like, stays })
+    Ok(Method { selector, steps, like, cost, stays })
 }
 
 #[cfg(test)]
@@ -231,7 +240,38 @@ mod tests {
     }
 
     fn methods(steps: &[usize]) -> Vec<Method> {
-        steps.iter().enumerate().map(|(i, &steps)| Method { selector: i as u32, steps, like: i as u32, stays: None }).collect()
+        steps.iter().enumerate().map(|(i, &steps)| Method { selector: i as u32, steps, cost: 0, like: i as u32, stays: None }).collect()
+    }
+
+    #[test]
+    fn expensive_calls_and_writes_leave_before_views_and_come_back_last() {
+        // A pure method, a warm SLOAD, a cold CALL and a nonzero SSTORE.
+        // Give them the same size to isolate the cost of the effects.
+        let mut all = methods(&[10; 4]);
+        for (m, cost) in all.iter_mut().zip([30, 127, 2627, 2927]) { m.cost = cost; }
+        let next = |size| plan(&all, |_| 1, 4000, Tried { gone: 0, size }, 3000).unwrap();
+        assert_eq!(next(3001), [[3]]);
+        assert_eq!(next(4001), [[2, 3]]);
+        assert_eq!(refill(&all, |_| 1, 4000, &[1, 2, 3], 1000, 3000), [[2, 3]]);
+    }
+
+    #[test]
+    fn a_partial_weight_table_keeps_the_default_of_one_for_unlisted_methods() {
+        let all = methods(&[10; 4]);
+        let weight = |id| if id == 3 { 100 } else { 1 };
+        assert_eq!(plan(&all, weight, 4000, Tried { gone: 0, size: 4001 }, 3000).unwrap(), [[0, 1]]);
+        assert_eq!(refill(&all, weight, 4000, &[0, 1, 3], 1000, 3000), [[0, 1]]);
+    }
+
+    #[test]
+    fn equal_cost_and_size_leave_in_source_order_across_router_retries() {
+        let mut all = methods(&[10; 4]);
+        all.reverse();
+        for m in &mut all { m.cost = 100; }
+        let next = |gone| plan(&all, |_| 1, 4000, Tried { gone, size: 3001 }, 3000).unwrap();
+        assert_eq!(next(0), [[3]]);
+        assert_eq!(next(1), [[2, 3]]);
+        assert_eq!(next(0), [[3]]);
     }
 
     #[test]
@@ -357,10 +397,10 @@ mod tests {
 
     #[test]
     fn a_method_is_read_as_the_script_writes_it() {
-        let read = |s| method(s).map(|m| (m.selector, m.steps, m.like, m.stays));
-        assert_eq!(read("7:3:5:"), Ok((7, 3, 5, None)));
-        assert_eq!(read("7:3:7:it stays: here"), Ok((7, 3, 7, Some("it stays: here".into()))));
-        for wrong in ["", "7", "7:3:", "x:3:7:", "7:y:7:", "4294967296:1:7:"] {
+        let read = |s| method(s).map(|m| (m.selector, m.steps, m.like, m.cost, m.stays));
+        assert_eq!(read("7:3:5:103:"), Ok((7, 3, 5, 103, None)));
+        assert_eq!(read("7:3:7:0:it stays: here"), Ok((7, 3, 7, 0, Some("it stays: here".into()))));
+        for wrong in ["", "7", "7:3:", "7:3:7:x:", "x:3:7:0:", "7:y:7:0:", "4294967296:1:7:0:"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }

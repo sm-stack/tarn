@@ -92,4 +92,17 @@ theorem tame_built : (Flow.built 0 0 (.done 0) ⟨none,[1]⟩ .ret .pass).tame =
 theorem closed_of : Split.closed 2 (.choose 5 arm (.require 7 [] arm)) = .choose 5 arm (.method (.require 7 [] arm)) ∧
     Split.closed 2 (.choose 5 arm (.method (.require 7 [] arm))) = .choose 5 arm (.method (.require 7 [] arm)) := by decide +kernel
 
+-- Only the method body contributes to its split cost. In particular,
+-- CALLER and a call to another account have different costs.
+private def armCost (op : String) : Option Nat := do
+  let entry : DAG.Entry := ⟨[.word 0,.num 7,.op .eq [0,1],.wvar 3,.wvar 4,.wvar 5],.require 2 [] arm⟩
+  let graph : Tarn.Graph := ⟨0,[],["W 0","U 7","E 0 1","effect Check - 2",s!"effect {op} -","effect Return 4"],[5],[]⟩
+  let [m] ← (Split.methods entry graph false 1).toOption | none
+  return m.cost
+
+#guard armCost "Caller" == some 6 && armCost "SLoad" == some 103
+#guard armCost "SStore" == some 2903 && armCost "LogWords(2)" == some 378
+#guard ["Call(Words)", "StaticOver", "DelegateBytes(0,0,0)"].all fun op => armCost op == some 2603
+#guard armCost "Create2(Words)" == some 32003
+
 end Tarn.Tx.SplitTest

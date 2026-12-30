@@ -232,7 +232,8 @@ def run (args : List String) : IO Unit := do
   if ← System.FilePath.pathExists slots then IO.FS.removeDirAll slots
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
-  let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
+  let weighted := options.contains "--weight"
+  let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{if weighted then 0 else m.cost}:{m.stays.getD ""}"
   let said := methods.map told
   -- The router has the image after its code, and a facet none.
   let mine := options ++ ["--router","1"] ++ (if image.isEmpty then [] else ["--image",toString image.length])
