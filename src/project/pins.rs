@@ -271,7 +271,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Graph",
-        "d3edc1632a2c142d46a1ebf4db42fd1eae8e3ff2102d24147f0b745e5146b101",
+        "7ab68844150dd43b4b14b285b136fb69dd3babd18bd93e9040fad0afc3993819",
         HashOnly,
     ),
     (
@@ -342,6 +342,11 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Signed",
         "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
+        Semantic,
+    ),
+    (
+        "Tx/Precompiles",
+        "b839be030c9101272b7a7be4a1dfdeec22ee2ed3447ecfe95dc1b6b1393c8d82",
         Semantic,
     ),
     (

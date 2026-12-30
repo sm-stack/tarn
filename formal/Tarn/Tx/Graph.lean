@@ -4,24 +4,6 @@ import Tarn.Tx.Piece
 import Tarn.Proof.Rewrite
 import Tarn.Proof.Refine
 
-namespace Tarn.Tx
-
-/-- A closed call on whole words. Short output is padded on the right.
-    Failure reverts even when the continuation ignores the result. -/
-def precompile (p : Precompile) (xs : List Nat) : Tx Nat := fun cd own =>
-  match precompileWord cd.toCall p (wordsBytes xs) with
-  | none => .reverts []
-  | some w => .pure w own
-
-/-- The source spelling used by existing signature checks. Keep its
-    flatMap equation available to contracts that unfold it. -/
-def recover (h v r s : Nat) : Tx Nat := fun cd own =>
-  match precompileWord cd.toCall .ecRecover ([h,v,r,s].flatMap wordBytes) with
-  | none => .reverts []
-  | some w => .pure w own
-
-end Tarn.Tx
-
 namespace Tarn.Tx.DAG
 
 open Kernel

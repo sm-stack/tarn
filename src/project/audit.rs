@@ -1054,7 +1054,7 @@ mod tests {
             names
         };
         let semantic = vec![
-            "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
+            "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Precompiles", "Tx/Query",
             "Tx/Signed", "Tx/Claims", "Tx/Ghost", "Tx/Bundle",
         ];
         let plain = vec!["Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
@@ -1112,7 +1112,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [7, 2, 20]), (pins::TX, [25, 2, 70])] {
+        for (extra, counts) in [(&[][..], [7, 2, 20]), (pins::TX, [25, 2, 69])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));

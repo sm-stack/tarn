@@ -1,6 +1,7 @@
 /- Closed STATICCALL with word input and the first output word. Check the
    failure branch even for precompiles that only fail for lack of gas. -/
 import Tarn.Tx.Boundary
+import Tarn.Tx.Precompiles
 import Tarn.Proof.Precompile
 import Tarn.Surface.Export
 

@@ -4,23 +4,6 @@ import Tarn.Tx.Closed
 
 namespace Tarn.Tx
 
-def precompileSlice (p : Precompile) (off len : Nat) : Tx Nat := fun cd own =>
-  match precompileWord cd.toCall p (bytesAt cd.data off len) with
-  | none => .reverts []
-  | some w => .pure w own
-
-/-- Keep the complete response available to relay, replySize and replyWord.
-    A second call invalidates this response just as for an external call. -/
-def precompileReply (p : Precompile) (xs : List Nat) : Tx (List Nat) := fun cd own =>
-  match precompileBytes cd.toCall p (wordsBytes xs) with
-  | none => .reverts []
-  | some bs => .pure bs own
-
-def precompileSliceReply (p : Precompile) (off len : Nat) : Tx (List Nat) := fun cd own =>
-  match precompileBytes cd.toCall p (bytesAt cd.data off len) with
-  | none => .reverts []
-  | some bs => .pure bs own
-
 namespace DAG
 open Kernel
 open EVM (ofStock From frame)
