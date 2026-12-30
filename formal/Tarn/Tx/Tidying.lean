@@ -431,6 +431,9 @@ def _root_.Tarn.Tx.DAG.Pairing.past {σ : Type} (c : Pairing σ) (s s' : Grow) (
 
 /-- The nodes that a flow names, and the words only a read binds. -/
 def named : Flow → List Nat × List Nat
+  -- The probe binds a fixed group of reply words. Even unused projections
+  -- keep their graph positions when the live nodes are renumbered.
+  | .read (.padded _) j p => on [j] p
   | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
   | .write _ x y p => on [x,y] p
   | .log d ts p => on (d ++ ts) p

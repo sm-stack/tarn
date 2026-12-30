@@ -43,6 +43,14 @@ private def needed (g : Nodes) (p : Flow) : Bool :=
 
 private def checks (g : Nodes) (p : Flow) : Option Nat := (tidied ⟨g,p⟩).map (requires ·.1.body)
 
+-- Only the first two reply words are consumed, but the checked probe step
+-- binds all four positions together.
+private def shortReply : Flow :=
+  .closed (.probe .modexp 32) [0] 1
+    (.read (.padded 0) 2 (.read (.padded 1) 3 (.read (.padded 2) 4 (.read (.padded 3) 5 (.finish [2,3])))))
+
+#guard becomes [.word 0,.wvar 1,.wvar 2,.wvar 3,.wvar 4,.wvar 5,.wvar 6] shortReply shortReply
+
 /-! ### Bits -/
 
 -- A counter of 64 bits and one more: no sum of the two wraps.
