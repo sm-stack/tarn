@@ -47,7 +47,7 @@ def two : Op → Bounds → Bounds → Bounds
   | .mod,a,b => cond (Nat.blt a.hi b.lo) a ⟨0,least a.hi (b.hi-1)⟩
   | .and,a,b => ⟨0,least a.hi b.hi⟩
   | .shr,s,a => ⟨cond (Nat.blt s.hi 256) (a.lo/2^s.hi) 0,a.hi/2^least s.lo 256⟩
-  | .shl,s,a => cond (Nat.blt s.hi 256 && Nat.blt (a.hi*2^s.hi) W) ⟨a.lo*2^s.lo,a.hi*2^s.hi⟩ any
+  | .shl,s,a => cond (Nat.blt s.hi 256 && Nat.blt (a.hi*2^s.hi) W) ⟨a.lo*2^least s.lo 256,a.hi*2^s.hi⟩ any
   | .lt,_,_ | .eq,_,_ => ⟨0,1⟩
   | _,_,_ => any
 
@@ -150,7 +150,7 @@ theorem two_ok {o a b x y} (hx : a.Has x) (hy : b.Has y) (vx : x < W) (lt : o.ev
     have le := Nat.mul_le_mul yh (Nat.pow_le_pow_right (n := 2) (by decide) xh)
     show _ ≤ (if x < 256 then (y*2^x) % W else 0) ∧ (if x < 256 then (y*2^x) % W else 0) ≤ _
     rw [ite_eq_left (Nat.lt_of_le_of_lt xh (Nat.blt_eq.mp small)),Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt le (Nat.blt_eq.mp fits))]
-    exact ⟨Nat.mul_le_mul yl (Nat.pow_le_pow_right (by decide) xl),le⟩
+    exact ⟨Nat.mul_le_mul yl (Nat.pow_le_pow_right (by decide) (Nat.le_trans (least_left ..) xl)),le⟩
   · refine ⟨Nat.zero_le _,?_⟩
     show (if x < y then 1 else 0) ≤ 1
     split <;> decide

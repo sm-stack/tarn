@@ -120,6 +120,11 @@ example : (of (sums 10) (noWrap 10) 0,of (sums 10) (5::noWrap 10) 7) = (all,all)
 -- A list of words has none twice.
 example : Bounds.add [1,2,1,3] [2] = [3,1,2] := by decide +kernel
 
+-- On a path whose tests cannot all hold the least can be above the most. No power
+-- of such a word is worked out.
+example : (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).hi = 16 ∧ (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).lo = 2^256 := by decide +kernel
+#guard (Bounds.two .shl ⟨2^200,3⟩ ⟨1,2⟩).lo == 2^256
+
 /-! The tests that a path keeps before a list is open. -/
 
 private def before (g : Nodes) (yes : Bool) (x : Nat) : List Nat := learn (bare g) 16 yes x []
