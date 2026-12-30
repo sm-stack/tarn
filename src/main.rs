@@ -825,7 +825,9 @@ impl Kernel {
                     let better = |kept: &codegen::Structured| match another || opt.hot || built.hoisted() {
                         true => nowhere_dearer(&built, kept),
                         // A call may take any number of turns: nothing
-                        // before the loop pays for a dearer one.
+                        // before the loop pays for a dearer one. Where each
+                        // is dearer in some turn, all turns together decide.
+                        false if built.turns_dearer(kept) && kept.turns_dearer(&built) => built.turns_less_together(kept) && price(&built) < price(kept),
                         false => !built.turns_dearer(kept) && (kept.turns_dearer(&built) && built.whole.nowhere_dearer(&kept.whole)
                             || (price(&built), ways(&built)) < (price(kept), ways(kept))),
                     };

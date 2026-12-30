@@ -109,10 +109,13 @@ could not be laid out in the graph's order, they may be by first use, and then t
 build pays for a third search. For Morpho Blue that is the
 [longest](../../benchmarks/morpho-blue/README.md#the-three-passes-of-the-search).
 In one search the copy that leads after the first stage decides which one the
-later stages work on, and that cost `tests/deployer` 41 bytes. The frame by first
-use is the reference, as the one that its source has without names. The graph's
-own order replaces it only where no way through costs more, or for size where it
-has fewer bytes and all ways together cost no more.
+later stages work on, and that cost `tests/deployer` 41 bytes. Of two copies that are
+each dearer in the turn of some loop, the one whose turns cost less together leads
+if it is cheaper as well.
+
+The frame by first use is the reference, as the one that its source has without
+names. The graph's own order replaces it only where no way through costs more, or
+for size where it has fewer bytes and all ways together cost no more.
 
 This is a rule of the search and no proof. A way through an `if` between two
 values is priced by its dearer side, so the cheaper one can get dearer unseen.

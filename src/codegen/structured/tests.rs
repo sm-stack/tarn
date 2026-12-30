@@ -1383,6 +1383,22 @@ fn a_dearer_turn_is_told_apart_from_a_dearer_way() {
 }
 
 #[test]
+fn all_turns_together_decide_where_each_layout_has_a_dearer_one() {
+    // Arrange
+    let with = |turns: &[u32]| {
+        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\nO 3\n");
+        Structured { whole: Method { size: 0, returns: vec![100], reverts: vec![], turns: turns.to_vec(), ..Method::default() }, ..built }
+    };
+    let (kept, new) = (with(&[50, 60]), with(&[53, 40]));
+
+    // Assert
+    assert!(new.turns_dearer(&kept) && kept.turns_dearer(&new));
+    assert!(new.turns_less_together(&kept) && !kept.turns_less_together(&new));
+    assert!(!with(&[60, 50]).turns_less_together(&kept));
+    assert!(!with(&[53]).turns_less_together(&kept));
+}
+
+#[test]
 fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
     // Arrange: a check alone, and one whose word is returned as well.
     let alone = laid("W 0\nW 32\nE 0 1\neffect Check - 2\neffect Return 3 0\nO 4\n").2;
