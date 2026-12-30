@@ -9,6 +9,18 @@ def precompileSlice (p : Precompile) (off len : Nat) : Tx Nat := fun cd own =>
   | none => .reverts []
   | some w => .pure w own
 
+/-- Keep the complete response available to relay, replySize and replyWord.
+    A second call invalidates this response just as for an external call. -/
+def precompileReply (p : Precompile) (xs : List Nat) : Tx (List Nat) := fun cd own =>
+  match precompileBytes cd.toCall p (wordsBytes xs) with
+  | none => .reverts []
+  | some bs => .pure bs own
+
+def precompileSliceReply (p : Precompile) (off len : Nat) : Tx (List Nat) := fun cd own =>
+  match precompileBytes cd.toCall p (bytesAt cd.data off len) with
+  | none => .reverts []
+  | some bs => .pure bs own
+
 namespace DAG
 open Kernel
 open EVM (ofStock From frame)
@@ -37,6 +49,24 @@ theorem _root_.Tarn.Tx.Link.slicedCall (cd : TxCall) (s : Own) (p : Precompile) 
     (Tx.precompileSlice p off len >>= k) cd s = closedRun cd (.slice p) [off,len] R := by
   change Run.bind (Tx.precompileSlice p off len cd s) (fun a => k a cd) = _
   simp only [Tx.precompileSlice,closedRun,precompileWord]
+  cases precompileBytes cd.toCall p (bytesAt cd.data off len) with
+  | none => rfl
+  | some bs => exact hk bs _
+
+theorem _root_.Tarn.Tx.Link.fullCall (cd : TxCall) (s : Own) (p : Precompile) (xs : List Nat)
+    (k : List Nat → Tx (List Nat)) {R : List Nat → Nat → Run} (hk : ∀ d a, k d cd s = R d a) :
+    (Tx.precompileReply p xs >>= k) cd s = closedRun cd (.words p) xs R := by
+  change Run.bind (Tx.precompileReply p xs cd s) (fun d => k d cd) = _
+  simp only [Tx.precompileReply,closedRun,closedCall,recovered]
+  cases precompileBytes cd.toCall p (wordsBytes xs) with
+  | none => rfl
+  | some bs => exact hk bs _
+
+theorem _root_.Tarn.Tx.Link.fullSlice (cd : TxCall) (s : Own) (p : Precompile) (off len : Nat)
+    (k : List Nat → Tx (List Nat)) {R : List Nat → Nat → Run} (hk : ∀ d a, k d cd s = R d a) :
+    (Tx.precompileSliceReply p off len >>= k) cd s = closedRun cd (.slice p) [off,len] R := by
+  change Run.bind (Tx.precompileSliceReply p off len cd s) (fun d => k d cd) = _
+  simp only [Tx.precompileSliceReply,closedRun]
   cases precompileBytes cd.toCall p (bytesAt cd.data off len) with
   | none => rfl
   | some bs => exact hk bs _

@@ -745,6 +745,9 @@ private def fixedBytes? (e : Expr) : MetaM (Option (Option Expr × List Expr × 
   let some cuts := ps.mapM fun p => (p.fixed.filter (· ≤ 32)).map fun n => (p.args.back!,32-n,n) | return none
   return some (sel,xs,ps,(sel.map (·,28,4)).toList ++ xs.map (·,0,32) ++ cuts)
 
+private def fullReply (a : Expr) : Bool :=
+  a.isAppOfArity ``Tx.precompileReply 2 || a.isAppOfArity ``Tx.precompileSliceReply 3
+
 private def usesReply (e : Expr) : Bool := (e.find? (·.isConstOf ``DAG.latest)).isSome
 
 -- After another call the return buffer holds another reply.
@@ -1065,11 +1068,12 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOfArity ``Tx.recover 4 then
     forget k
     return marked DAG.closedCount (#[mkRawNatLit 1] ++ a.getAppArgs.map scalarArg) k
-  if a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 then
+  if a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
     forget k
     let addr ← whnf (mkApp (mkConst ``Precompile.addr) (a.getArg! 0))
     let some i ← getNatValue? addr | throwError "a closed call needs a literal precompile"
-    if a.isAppOf ``Tx.precompileSlice then
+    let k := if fullReply a then .lam `first (mkConst ``Nat) (k.beta #[mkConst ``DAG.latest]) .default else k
+    if a.isAppOf ``Tx.precompileSlice || a.isAppOf ``Tx.precompileSliceReply then
       return marked DAG.sliceCount #[mkRawNatLit i,scalarArg (a.getArg! 1),scalarArg a.appArg!] k
     return marked DAG.closedCount (#[mkRawNatLit i] ++ (← txWords a.appArg!)) k
   if a.isAppOfArity ``Link.peek 2 then
@@ -1262,7 +1266,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let breaks := t.isAppOf ``Link.filled
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
-    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile,``Tx.precompileSlice].any e.isAppOf).isSome
+    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile,``Tx.precompileSlice,``Tx.precompileReply,``Tx.precompileSliceReply].any e.isAppOf).isSome
     if calls && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     if let some words ← tabled? type then
@@ -2694,14 +2698,19 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← (if rule == ``Link.mapping then (continueWith ·) else changeWith) (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
-  if a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 then
+  if a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
     let here ← Track.here run ``DAG.Flow.closed
     let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
       let on := here.map fun (t,all) =>
         {t with run := goOn all all[9]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[8]! x) s d}
-      let h ← linkAction cd hash eq lists s (k.beta #[x]) on
+      let h ← linkAction cd hash eq lists s (k.beta #[if fullReply a then d else x]) on
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
-    return mkAppN (mkConst (if a.isAppOf ``Tx.recover then ``Link.recovered else if a.isAppOf ``Tx.precompileSlice then ``Link.slicedCall else ``Link.precompiled)) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
+    let law := if a.isAppOf ``Tx.recover then ``Link.recovered
+      else if a.isAppOf ``Tx.precompileSliceReply then ``Link.fullSlice
+      else if a.isAppOf ``Tx.precompileReply then ``Link.fullCall
+      else if a.isAppOf ``Tx.precompileSlice then ``Link.slicedCall
+      else ``Link.precompiled
+    return mkAppN (mkConst law) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   let under (x : Name) (type : Expr) (on : Expr → Option Track) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
     let h ← linkAction cd hash eq lists s (k.beta #[x]) (on x)
     return (← mkLambdaFVars #[x] (← inferType h).appArg!,← mkLambdaFVars #[x] h)
