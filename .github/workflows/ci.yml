@@ -22,7 +22,7 @@ env:
   CARGO_BUILD_JOBS: 4
   RAYON_NUM_THREADS: 4
 
-# What `make check` runs, in seven jobs after one that builds what they share.
+# What `make check` runs, in eleven jobs after one that builds what they share.
 # The Makefile says which directory is in which (`make list-shards`). A pull
 # request runs the jobs that its files can change. A run by hand skips nothing,
 # and `ci-ok` fails if it did.
@@ -35,8 +35,10 @@ jobs:
       shared: ${{ steps.filter.outputs.shared }}
       rust_a: ${{ steps.filter.outputs.rust_a }}
       rust_b: ${{ steps.filter.outputs.rust_b }}
-      tx_a: ${{ steps.filter.outputs.tx_a }}
-      tx_b: ${{ steps.filter.outputs.tx_b }}
+      tx_a1: ${{ steps.filter.outputs.tx_a1 }}
+      tx_a2: ${{ steps.filter.outputs.tx_a2 }}
+      tx_b1: ${{ steps.filter.outputs.tx_b1 }}
+      tx_b2: ${{ steps.filter.outputs.tx_b2 }}
       stateless: ${{ steps.filter.outputs.stateless }}
       fixtures: ${{ steps.filter.outputs.fixtures }}
       morpho: ${{ steps.filter.outputs.morpho }}
@@ -57,7 +59,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          shards="rust_a rust_b tx_a tx_b stateless fixtures"
+          tx="tx_a1 tx_a2 tx_b1 tx_b2"
+          shards="rust_a rust_b $tx stateless fixtures"
           large="morpho morpho_proof univ3 univ3_proof solady"
           want=" "
           if [ "$EVENT_NAME" != "pull_request" ]; then
@@ -75,7 +78,7 @@ jobs:
                 website/*|skills/*|.claude-plugin/*|README.md|AGENTS.md|.github/workflows/docs.yml) jobs= ;;
                 # check-tutorial follows the guide, check-tx-gas reads the table.
                 docs/user-guide.md) jobs="fixtures" ;;
-                docs/design/tx-gas.md) jobs="tx_a tx_b" ;;
+                docs/design/tx-gas.md) jobs=$tx ;;
                 docs/*) jobs= ;;
                 # A unit test reads the caps of the macro files in it.
                 CLAUDE.md) jobs="rust_a rust_b" ;;
@@ -206,9 +209,9 @@ jobs:
           make lean
           /usr/bin/time -v make test-units
 
-  # The project suite in two jobs, both on the output `rust_b`.
+  # The project suite in four jobs, all on the output `rust_b`.
   rust-b1:
-    name: "Rust: project tests (part A)"
+    name: "Rust: project tests (part 1 of 4)"
     needs: [changes, build-lean]
     if: needs.changes.outputs.rust_b == 'true'
     runs-on: ubuntu-latest
@@ -220,13 +223,13 @@ jobs:
       - *foundry
       - *lean-cache
       - *elan
-      - name: Run part A of the project suite
+      - name: Run part 1 of the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-project-a
+          /usr/bin/time -v make test-project-a1
 
   rust-b2:
-    name: "Rust: project tests (part B)"
+    name: "Rust: project tests (part 2 of 4)"
     needs: [changes, build-lean]
     if: needs.changes.outputs.rust_b == 'true'
     runs-on: ubuntu-latest
@@ -238,15 +241,51 @@ jobs:
       - *foundry
       - *lean-cache
       - *elan
-      - name: Run part B of the project suite
+      - name: Run part 2 of the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-project-b
+          /usr/bin/time -v make test-project-a2
 
-  tx-a:
+  rust-b3:
+    name: "Rust: project tests (part 3 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run part 3 of the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project-b1
+
+  rust-b4:
+    name: "Rust: project tests (part 4 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run part 4 of the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project-b2
+
+  tx-a1:
     name: "Check: stateful projects & their Solidity export"
     needs: [changes, build-lean]
-    if: needs.changes.outputs.tx_a == 'true'
+    if: needs.changes.outputs.tx_a1 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -257,25 +296,27 @@ jobs:
       - *lean-cache
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check-shard-tx-a
-      # For `tx-gas`, which reads projects of both shards.
-      - name: Pack the bytes that this shard proved
+        run: /usr/bin/time -v make check-shard-tx-a1
+      # For `tx-gas`, which reads projects of all four and the Gas.hex of tests/region.
+      - &tx-pack
+        name: Pack the bytes that this shard proved
         run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex \) -print0 \
-            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-a.tar"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
+            | tar --null --files-from=- -cf "$RUNNER_TEMP/$GITHUB_JOB.tar"
+      - &tx-upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tx-a-bytes
-          path: ${{ runner.temp }}/tx-a.tar
+          name: ${{ github.job }}-bytes
+          path: ${{ runner.temp }}/${{ github.job }}.tar
           retention-days: 1
           if-no-files-found: error
 
-  tx-b:
-    name: "Check: the other stateful projects"
+  tx-a2:
+    name: "Check: stateful projects (part 2 of 4)"
     needs: [changes, build-lean]
-    if: needs.changes.outputs.tx_b == 'true'
+    if: needs.changes.outputs.tx_a2 == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - *checkout
       - *rust
@@ -284,23 +325,52 @@ jobs:
       - *lean-cache
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check-shard-tx-b
-      # For `tx-gas`, which reads projects of both shards.
-      - name: Pack the bytes that this shard proved
-        run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
-            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-b.tar"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: tx-b-bytes
-          path: ${{ runner.temp }}/tx-b.tar
-          retention-days: 1
-          if-no-files-found: error
+        run: /usr/bin/time -v make check-shard-tx-a2
+      - *tx-pack
+      - *tx-upload
+
+  tx-b1:
+    name: "Check: stateful projects (part 3 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_b1 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-b1
+      - *tx-pack
+      - *tx-upload
+
+  tx-b2:
+    name: "Check: stateful projects (part 4 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_b2 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-b2
+      - *tx-pack
+      - *tx-upload
 
   tx-gas:
     name: Gas of the stateful projects
-    needs: [changes, tx-a, tx-b]
-    if: needs.changes.outputs.tx_a == 'true' && needs.changes.outputs.tx_b == 'true'
+    needs: [changes, tx-a1, tx-a2, tx-b1, tx-b2]
+    if: >-
+      needs.changes.outputs.tx_a1 == 'true' && needs.changes.outputs.tx_a2 == 'true' &&
+      needs.changes.outputs.tx_b1 == 'true' && needs.changes.outputs.tx_b2 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -314,7 +384,7 @@ jobs:
           merge-multiple: true
       - name: Compare with docs/design/tx-gas.md
         run: |
-          for part in tx-a tx-b; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
+          for part in tx-a1 tx-a2 tx-b1 tx-b2; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
           make check-tx-gas
 
   stateless:
@@ -528,7 +598,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
+    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, rust-b3, rust-b4, tx-a1, tx-a2, tx-b1, tx-b2, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

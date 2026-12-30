@@ -46,14 +46,16 @@
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
-# check-shard-tx-a, -tx-b, -stateless, -fixtures  a part of that queue each,
-#         for the jobs of CI. With test-units and test-project they are what
-#         check runs.
+# check-shard-tx-a1, -tx-a2, -tx-b1, -tx-b2, -stateless, -fixtures  a part of
+#         that queue each, for the jobs of CI. With test-units and test-project
+#         they are what check runs. -tx-a and -tx-b are two of them each, for the
+#         release.
 # test-units, test-project  test in two parts: the suite of whole projects,
 #         and all others.
-# test-project-a, -b  test-project in two halves of about the same time, for
-#         the jobs of CI. The second skips what the first names, so that each
-#         test is in one of them.
+# test-project-a1, -a2, -b1, -b2  test-project in four parts of about the same
+#         time, for the jobs of CI. The last skips what the others name, so that
+#         each test is in one of them. test-project-a and -b are two of them
+#         each, for the release.
 # check-shards  that each entry of the queue is in one shard and no more.
 #         Builds nothing. `list-shards` prints them for the path filter of CI.
 # rerun   every graph laid out again by the optimizer as it is, each by
@@ -84,34 +86,44 @@ BENCHES  := benchmarks/erc20
 ALL      := $(TESTS) $(WIDE) $(EXAMPLES) $(BENCHES)
 # Goals of this file that `check` queues beside the directories.
 GOALS    := check-abi check-tutorial
-# The longest first, so that none is left to run alone at the end. The
-# order decides only the time: what is not listed runs last.
-LONGEST  := test tests/pool tests/ticks examples/highlevel check-tutorial tests/array examples/clz examples/vault \
-  tests/wide tests/control \
-  examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
-  tests/hash benchmarks/erc20 tests/batch tests/permit tests/erc721 tests/straight \
-  tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
-  tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/flash tests/signed tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/memtable tests/tables tests/raw tests/places tests/zones tests/replies tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector tests/deployer tests/meaning
+# The longest first, by the times of three runs of CI, so that none is left to
+# run alone at the end. The order decides only the time: what is not listed runs
+# last.
+LONGEST  := test examples/highlevel check-tutorial tests/zones tests/lists tests/memtable tests/replies \
+  tests/stacked tests/pieces tests/region examples/vault tests/array tests/outline tests/join tests/hybrid \
+  tests/pool tests/encode tests/ticks tests/nested tests/erc20 tests/signed tests/control tests/dynamic \
+  tests/do tests/wide tests/places tests/pair tests/flags tests/tables tests/vault tests/factory tests/payouts \
+  examples/rom tests/witness tests/router tests/names tests/batch tests/phaseb tests/checked tests/tx \
+  examples/clz check-abi tests/vector tests/market tests/std tests/straight tests/calls tests/hash \
+  tests/facets tests/refund tests/errors tests/flash benchmarks/erc20 tests/permit tests/raw tests/weights \
+  tests/deployer tests/erc721 tests/evm tests/packed tests/arms tests/create tests/sides tests/meaning tests/unread
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 # What tests/foundry exports, and so has to be checked before it.
 FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory market flash signed ticks places zones replies)
-# The queue in four parts, for CI. Written out, so that a new directory fails
+# The queue in six parts, for CI. Written out, so that a new directory fails
 # `check-shards` until someone says where it runs. One that needs another's
-# check goes beside it: tests/do reads tests/control.
-# The job `tx-b` of ci.yml packs the Gas.hex of tests/region.
-SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry tests/lists tests/memtable tests/tables tests/pieces tests/outline
-SHARD_TX_B      := tests/pool tests/wide tests/tx tests/phaseb tests/batch tests/erc721 tests/permit \
-  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/stacked tests/pair tests/raw tests/packed tests/unread tests/witness tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector
+# check goes beside it: tests/do reads tests/control. Of the four of the stateful
+# projects the first has all that tests/foundry reads, and takes the longest.
+SHARD_TX_A1     := $(FOUNDRY_READS) tests/foundry
+SHARD_TX_A2     := tests/lists tests/outline tests/pool tests/dynamic tests/pair tests/tables tests/router \
+  tests/tx tests/facets tests/refund tests/evm tests/arms tests/sides
+SHARD_TX_B1     := tests/memtable tests/region tests/join tests/nested tests/wide tests/payouts tests/batch \
+  tests/phaseb tests/std tests/raw tests/weights tests/create tests/unread
+SHARD_TX_B2     := tests/stacked tests/pieces tests/hybrid tests/encode tests/flags tests/witness tests/names \
+  tests/checked tests/vector tests/permit tests/erc721 tests/packed
 SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
 SHARD_FIXTURES  := examples/highlevel check-tutorial
-SHARDED         := $(SHARD_TX_A) $(SHARD_TX_B) $(SHARD_STATELESS) $(SHARD_FIXTURES)
+SHARDED         := $(SHARD_TX_A1) $(SHARD_TX_A2) $(SHARD_TX_B1) $(SHARD_TX_B2) $(SHARD_STATELESS) $(SHARD_FIXTURES)
 
 # Every integration test of the workspace: those that Cargo.toml names and
 # those that Cargo finds in the other packages.
 ROOT_TESTS   := $(shell sed -n '/^\[\[test\]\]/{n;s/^name = "\(.*\)"$$/\1/p;}' Cargo.toml)
 MEMBER_TESTS := $(notdir $(basename $(wildcard $(addsuffix /tests/*.rs,evmrun tools/bench tests/*/rust tests/fixtures/legacy/*/rust))))
+
+SHARD_GOALS   := $(addprefix check-shard-,tx-a1 tx-a2 tx-b1 tx-b2 stateless fixtures)
+PROJECT_PARTS := $(addprefix test-project-,a1 a2 b1 b2)
 
 CHECK_JOBS ?= 2
 RERUN_JOBS ?= 4
@@ -120,7 +132,8 @@ RERUN_JOBS ?= 4
 export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
-  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
+  $(PROJECT_PARTS) $(SHARD_GOALS) \
+  check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
   check-univ3-code check-univ3-proof check-solady check-desk
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
@@ -138,15 +151,21 @@ test-units:
 test-project:
 	cargo test --release --workspace --test project
 
-# Most of these tests wait for one lock, so two runners halve the time and
-# more threads do not. Compare the two jobs in CI before you move a name.
-PROJECT_A := security::a lifecycle::
+# Most of these tests wait for one lock, so more runners cut the time and more
+# threads do not. A part takes each test whose name has one of its words in it.
+# Compare the four jobs in CI before you move one.
+PROJECT_A1 := divided:: security::tx_
+PROJECT_A2 := bundled:: security::nothing_ security::strict_
+PROJECT_B1 := security::a_ security::an_audit security::an_embedded security::audit_ security::the_compilers
 
-test-project-a:
-	cargo test --release --workspace --test project -- $(PROJECT_A)
+test-project-a1 test-project-a2 test-project-b1: test-project-%:
+	cargo test --release --workspace --test project -- $(PROJECT_$(shell echo $* | tr a-z A-Z))
 
-test-project-b:
-	cargo test --release --workspace --test project -- $(addprefix --skip ,$(PROJECT_A))
+test-project-b2:
+	cargo test --release --workspace --test project -- $(addprefix --skip ,$(PROJECT_A1) $(PROJECT_A2) $(PROJECT_B1))
+
+test-project-a: test-project-a1 test-project-a2
+test-project-b: test-project-b1 test-project-b2
 
 test-programs:
 	cargo test --release --workspace --no-run
@@ -272,8 +291,11 @@ prepare-queue: build test-programs lean opcodes
 check-queue: prepare-queue
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
 
-check-shard-tx-a check-shard-tx-b check-shard-stateless check-shard-fixtures: check-shard-%: prepare-queue
+$(SHARD_GOALS): check-shard-%: prepare-queue
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(SHARD_$(shell echo $* | tr a-z- A-Z_)),$(QUEUE)))
+
+check-shard-tx-a: check-shard-tx-a1 check-shard-tx-a2
+check-shard-tx-b: check-shard-tx-b1 check-shard-tx-b2
 
 check-shards:
 	@twice="$$(printf '%s\n' $(SHARDED) | sort | uniq -d | xargs)"; \
@@ -285,11 +307,13 @@ check-shards:
 	fi
 	@test $(words $(ROOT_TESTS)) = "$$(grep -c '^\[\[test\]\]' Cargo.toml)" \
 	  || { echo "test-units does not see every [[test]] of Cargo.toml"; exit 1; }
-	@echo "$(words $(SHARDED)) entries in four shards, $(words $(sort $(ALL) $(GOALS))) in the queue"
+	@echo "$(words $(SHARDED)) entries in six shards, $(words $(sort $(ALL) $(GOALS))) in the queue"
 
 list-shards:
-	@printf 'tx_a %s\n' $(SHARD_TX_A)
-	@printf 'tx_b %s\n' $(SHARD_TX_B)
+	@printf 'tx_a1 %s\n' $(SHARD_TX_A1)
+	@printf 'tx_a2 %s\n' $(SHARD_TX_A2)
+	@printf 'tx_b1 %s\n' $(SHARD_TX_B1)
+	@printf 'tx_b2 %s\n' $(SHARD_TX_B2)
 	@printf 'stateless %s\n' $(SHARD_STATELESS)
 	@printf 'fixtures %s\n' $(SHARD_FIXTURES)
 
