@@ -564,6 +564,10 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           let (t,q) ← if w.lengths.contains k && !(moved && n matches .num _) then node n' path else pure (← push n',path)
           path := q
           send k t
+          -- Keep the exit test of a fixed fill as a fact for later reads.
+          if let .op .iszero [test] := n then
+            if k == test+1 && (w.src[test]? matches some (.op .lt _)) then
+              modify fun w => {w with held := t :: w.held}
           if ends.contains k && counts.contains k then
             let t ← match n with
               | .num v => push (.num v)

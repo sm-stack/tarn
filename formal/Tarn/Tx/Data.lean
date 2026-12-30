@@ -4,7 +4,7 @@
    as those of `Copy` do, and asks for the bytes of every entry at once. An
    index past the end would read what follows, so a test on the way here or
    the index itself has to say that it is inside. -/
-import Tarn.Tx.Narrow
+import Tarn.Tx.Bounds
 import Tarn.Tx.Copy
 import Tarn.Tx.Open
 
@@ -182,7 +182,9 @@ def dataAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs xs : Lis
       cond (decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock (.push 0),q+2) ∧
           opcode code (q+2) = some (ofStock .codecopy,q+3) ∧ opcode code (q+3) = some (ofStock (.push 0),q+4) ∧
           opcode code (q+4) = some (ofStock .mload,q+5) ∧ n ≤ 5 ∧ base + 2^n * xs.length ≤ min code.length (2^32)) &&
-          operands g w [x] [i] && indexed (bare g) fs i xs.length && lies (2^n) xs (suffixAt code base) &&
+          operands g w [x] [i] &&
+          (indexed (bare g) fs i xs.length || (g.all wordy && Nat.blt (bounds (bare g) fs 8 i).hi xs.length)) &&
+          lies (2^n) xs (suffixAt code base) &&
           decide ((bare w.low).node r = some (.wvar j)) && fresh w.low j r ts)
         ((trims code n (q+5)).map fun pc => ⟨pc,.is r :: ts,Seg.word 0 .any :: remember (live r) s.mem⟩) none
     | _ => none
@@ -259,7 +261,11 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
   replace d3 := ex.fetch d3
   replace d4 := ex.fetch d4
   replace d5 := ex.fetch d5
-  have lt := indexed_ok v.given below lo
+  have lt : value g cd e i < xs.length := by
+    rcases Bool.or_eq_true_iff.mp below with direct | inferred
+    · exact indexed_ok v.given direct lo
+    obtain ⟨gw,b⟩ := Bool.and_eq_true_iff.mp inferred
+    exact Nat.lt_of_le_of_lt (bounds_ok lo (value_lt gw he cd) 8 i).2 (Nat.blt_eq.mp b)
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨a,_,eq,ha,h1⟩ := rel_cons stack

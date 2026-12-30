@@ -544,5 +544,45 @@ theorem belowBySub_ok {i n} (h : belowBySub (bare g) fs i n = true) :
       omega
   · cases h
 
+/-- Recompute an expression with one short loop index fixed. A shift and
+    its inverse in the same address then use the same shift amount. -/
+private def atIndex (c : Ctx) (fs : List Nat) (x v : Nat) : Nat → Nat → Bounds
+  | 0,i => bounds c fs 0 i
+  | k+1,i =>
+    if i == x then ⟨v,v⟩ else
+    match c.node i with
+    | some (.op ..) => Bounds.own c fs (atIndex c fs x v k) i
+    | _ => bounds c fs 0 i
+
+private theorem atIndex_ok (x : Nat) : ∀ k i,
+    (atIndex (bare g) fs x (value g cd e x) k i).Has (value g cd e i)
+  | 0,i => bounds_ok l lt 0 i
+  | k+1,i => by
+    rw [atIndex]
+    split
+    · rename_i h
+      cases beq_iff_eq.mp h
+      exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+    split
+    · exact own_ok l lt (atIndex_ok x k) i
+    · exact bounds_ok l lt 0 i
+
+/-- Try the short trip counts on the current path only when the ordinary
+    interval loses a dependency. Never enumerate a calldata-sized range. -/
+def belowByCases (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  let limit := (bounds c fs 0 n).lo
+  (Bounds.ties c fs).any fun t =>
+    let x := t.1
+    let hi := (bounds c fs 0 x).hi
+    Nat.blt hi 8 && (List.range (hi+1)).all fun v => Nat.blt (atIndex c fs x v 12 i).hi limit
+
+theorem belowByCases_ok {i n} (h : belowByCases (bare g) fs i n = true) :
+    value g cd e i < value g cd e n := by
+  obtain ⟨t,_,ok⟩ := List.any_eq_true.mp h
+  have mem := List.mem_range.mpr (Nat.lt_succ_of_le (bounds_ok l lt 0 t.1).2)
+  have hi := Nat.blt_eq.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 _ mem)
+  exact Nat.lt_of_le_of_lt (atIndex_ok l lt t.1 12 i).2 (Nat.lt_of_lt_of_le hi (bounds_ok l lt 0 n).1)
+
+
 end
 end Tarn.Tx.DAG

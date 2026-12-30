@@ -1,0 +1,200 @@
+/- Read word-valued natural-number states without assuming all naturals are
+   words. Encode the states at every actual edge, with a proof of decoding. -/
+import Tarn.Tx.WordState
+import Tarn.Tx.SignedLink
+
+namespace Tarn.Tx.FromPure
+open Lean Meta Surface
+
+partial def wordBound (v : Expr) : MetaM Expr := do
+  let v := v.consumeMData
+  if v.isAppOfArity ``Word256.val 2 then return mkApp2 (mkConst ``Word256.bound) v.appFn!.appArg! v.appArg!
+  let limit ← mkLt v (mkConst ``W)
+  if !v.hasFVar && !v.hasMVar then
+    if (← whnfD (← mkDecide limit)).isConstOf ``true then return ← mkDecideProof limit
+  if v.isAppOfArity ``wmulmod 3 then
+    return mkAppN (mkConst ``mulmod_lt) (v.getAppArgs.push (← wordBound v.appArg!))
+  if v.getAppNumArgs ≥ 2 then
+    let x := v.appFn!.appArg!
+    let y := v.appArg!
+    for (c,f) in [(``wadd,``Link.add_lt),(``wsub,``Link.sub_lt),(``wmul,``Link.mul_lt),(``wmod,``mod_lt),
+        (``wshl,``shl_lt),(``wxor,``Link.xor_lt)] do
+      let (a,b) := if c == ``wshl then (y,x) else (x,y)
+      if ← isDefEqGuarded v (mkApp2 (mkConst c) a b) then
+        let h := mkApp2 (mkConst f) a b
+        if c == ``wmod then return mkApp h (← wordBound b)
+        if c == ``wxor then return mkApp2 h (← wordBound a) (← wordBound b)
+        return h
+  throwError "a loop needs a bound below 2^256 for {v}"
+
+private def word (v : Expr) : MetaM Expr := do
+  if v.isAppOfArity ``Word256.val 2 && v.appFn!.appArg!.isConstOf ``Domain.uint then return v.appArg!
+  return mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) v (← wordBound v)
+
+private def isCells (t : Expr) := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+
+private partial def stateType (t : Expr) : Expr :=
+  if t.isConstOf ``Nat then mkConst ``U256
+  else if isCells t then mkApp (mkConst ``Array [0]) (mkConst ``U256)
+  else if t.isAppOfArity ``Prod 2 then mkApp2 t.getAppFn (stateType t.appFn!.appArg!) (stateType t.appArg!)
+  else t
+
+private def proj (v : Expr) (i : Nat) :=
+  if v.isAppOfArity ``Prod.mk 4 then v.getArg! (i+2) else Expr.proj ``Prod i v
+
+private partial def decode (t v : Expr) : Expr :=
+  if t.isConstOf ``Nat then mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) v
+  else if isCells t then mkApp (mkConst ``values) v
+  else if t.isAppOfArity ``Prod 2 then
+    let a := t.appFn!.appArg!
+    let b := t.appArg!
+    mkApp4 (mkConst ``Prod.mk [0,0]) a b (decode a (proj v 0)) (decode b (proj v 1))
+  else v
+
+private partial def unpair (x : Expr) : Expr := Id.run do
+  let x := x.consumeMData
+  let some (v,i) := (match x with
+    | .proj ``Prod i v => some (v,i)
+    | _ => if x.isAppOfArity ``Prod.fst 3 then some (x.appArg!,0) else
+      if x.isAppOfArity ``Prod.snd 3 then some (x.appArg!,1) else none) | return x
+  let y := unpair v
+  return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) else x
+
+private partial def encode (t v : Expr) : MetaM (Expr × Expr) := do
+  let v := unpair v
+  if t.isConstOf ``Nat then return (← word v, ← mkEqRefl v)
+  if t.isAppOfArity ``Prod 2 then
+    let a := t.appFn!.appArg!
+    let b := t.appArg!
+    let (x,y) := (proj v 0,proj v 1)
+    let (l,h) ← encode a x
+    let (r,g) ← encode b y
+    return (mkApp4 (mkConst ``Prod.mk [0,0]) (stateType a) (stateType b) l r,
+      ← mkAppM ``pair #[decode a l,x,decode b r,y,h,g])
+  if isCells t then
+    if v.isAppOfArity ``values 1 then return (v.appArg!,← mkEqRefl v)
+    if v.isAppOfArity ``Array.replicate 3 then
+      let w ← word v.appArg!
+      let n := v.appFn!.appArg!
+      return (← mkAppM ``Array.replicate #[n,w],mkApp2 (mkConst ``replicated) n w)
+    if v.isAppOfArity ``Array.set! 4 then
+      let xs := v.getArg! 1
+      let i := v.getArg! 2
+      let (a,h) ← encode t xs
+      let w ← word v.appArg!
+      return (← mkAppM ``Array.set! #[a,i,w],mkApp5 (mkConst ``set) a xs i w h)
+    throwError "unknown array state at a loop edge: {v}"
+  return (v,← mkEqRefl v)
+
+private structure Edge where
+  state : Expr
+  get : Expr
+  k : Expr
+  target : Expr
+  via : Expr
+
+private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
+  let base := Simp.mkDefaultMethodsCore #[]
+  let pre (e : Expr) : Simp.SimpM Simp.Step := do
+    let breaks := e.isAppOfArity ``Link.filled 5
+    unless breaks || e.isAppOfArity ``Link.loop 5 do return ← base.pre e
+    let #[state,n,init,turn,rest] := e.getAppArgs | return .continue
+    let typed := stateType state
+    if typed == state then return .continue
+    let (b,h) ← encode state init
+    let get ← withLocalDeclD `x typed fun x => mkLambdaFVars #[x] (decode state x)
+    let (body,step) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `a typed fun a => do
+      let tail ← mkArrow (mkConst ``Own) (mkConst ``Run)
+      let ks := Array.replicate (if breaks then 2 else 1) (`k,← mkArrow state tail)
+      let targets := Array.replicate ks.size (`next,← mkArrow typed tail)
+      withLocalDeclsDND ks fun old => withLocalDeclsDND targets fun fresh => do
+        let more ← old.zipWithM (fun k target => do
+          let via ← mkAppM ``Link.via #[get,k]
+          pure ({state,get,k,target,via} : Edge)) fresh
+        let r ← lower ctx more (turn.beta (#[i,decode state a] ++ old))
+        let rhs := r.expr.replace fun z => (more.find? (·.via == z)).map (·.target)
+        if old.any (rhs.containsFVar ·.fvarId!) then throwError "a loop continuation escapes a turn"
+        return (← mkLambdaFVars (#[i,a] ++ fresh) rhs,← mkLambdaFVars (#[i,a] ++ old) (← r.getProof))
+    let proof ← mkAppM (if breaks then ``filled_eq else ``loop_eq) #[get,n,init,b,turn,body,rest,h,step]
+    let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a loop equation"
+    return .visit {expr := rhs,proof? := some proof}
+  let post (e : Expr) : Simp.SimpM Simp.Step := do
+    if e.isAppOfArity ``Link.leave 3 then
+      if let some edge := edges.find? (·.k == e.appFn!.appArg!) then
+        let (b,h) ← encode edge.state e.appArg!
+        let proof ← mkAppM ``leave_eq #[edge.get,edge.k,e.appArg!,b,h]
+        let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a loop edge equation"
+        return .done {expr := rhs,proof? := some proof}
+    base.post e
+  return (← Simp.main source ctx (methods := {base with pre, post})).1
+
+def wordLoops (e : Expr) : MetaM Simp.Result := do
+  let rules ← ({} : SimpTheorems).addConst ``get
+  lower (← Simp.mkContext {maxSteps := 1000000} (simpTheorems := #[rules])) #[] e
+
+end Tarn.Tx.FromPure
+
+namespace Tarn.Tx.FromPure
+open Lean Meta Surface
+
+private def resultOf (proof : Expr) : MetaM Simp.Result := do
+  let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a word operation equation"
+  return {expr := rhs.headBeta,proof? := some proof}
+
+/-- Bind all the reads of the old version before the first destructive write.
+    Equal reads in the same expression share their bound variable. -/
+private def access (e : Expr) : MetaM (Option Simp.Result) := do
+  let use ← if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
+    else if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then pure (e.getArg! 1)
+    else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
+    else return none
+  unless ← isDefEq (← inferType e) (mkConst ``Link.Entry) do return none
+  let bind (x : Expr) (rule : Name) (args : Array Expr) : MetaM Simp.Result := do
+    let k ← withLocalDeclD `cell (← inferType x) fun y => do
+      mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
+    resultOf (← mkAppM rule (args.push k))
+  if let some x := use.find? fun z => z.isAppOfArity ``StdDo.uncheckedRead 4 && !z.hasLooseBVars && !z.appFn!.appArg!.hasFVar then
+    let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
+    return some (← bind x ``literal #[x.appFn!.appArg!,x.appArg!,small])
+  if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
+      z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 then
+    return some (← bind x ``load #[x.appFn!.appArg!,x.appArg!])
+  if let some x := use.find? fun z => z.isAppOfArity ``Array.set! 4 && !z.hasLooseBVars &&
+      !(z.getArg! 1).isAppOf ``Array.set! then
+    return some (← bind x ``store #[x.getArg! 1,x.getArg! 2,x.appArg!])
+  return none
+
+def memory (e : Expr) : MetaM Simp.Result := do
+  let pre (t : Expr) : Simp.SimpM Simp.Step := do
+    if let some r ← access t then return .visit r
+    return .continue
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {pre})).1
+
+end Tarn.Tx.FromPure
+
+namespace Tarn.Tx.FromPure
+open Lean Meta Surface
+
+/-- Supply the size premise of the calldata-copy rule from the field
+    width. A length outside the proved range cannot acquire a guard here. -/
+def shortSlice (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``action 2 && e.appArg!.isAppOfArity ``Surface.Pure.keccakBytes 2 do return none
+  let len := e.appArg!.appArg!
+  let off := e.appArg!.appFn!.appArg!
+  let prove (h : Expr) := resultOf (mkApp3 (mkConst ``slice) off len h)
+  if !len.hasFVar then
+    let lt ← mkLt len (mkNatLit (2^64))
+    if (← whnfD (← mkDecide lt)).isConstOf ``true then return some (← prove (← mkDecideProof lt))
+  if len.getAppNumArgs < 2 then return none
+  let base := len.appFn!.appArg!
+  let count := len.appArg!
+  if count.getAppNumArgs < 2 then return none
+  let (x,s) := if count.isAppOf ``wshr then (count.appArg!,count.appFn!.appArg!) else (count.appFn!.appArg!,count.appArg!)
+  unless x.isAppOfArity ``Word256.val 2 && !base.hasFVar && !s.hasFVar do return none
+  let h := mkApp3 (mkConst ``shifted) base s x.appArg!
+  let t ← inferType h
+  unless t.isForall && (← isDefEqGuarded t.bindingBody! (← mkLt len (mkNatLit (2^64)))) do return none
+  unless (← whnfD (← mkDecide t.bindingDomain!)).isConstOf ``true do return none
+  return some (← prove (mkApp h (← mkDecideProof t.bindingDomain!)))
+
+end Tarn.Tx.FromPure

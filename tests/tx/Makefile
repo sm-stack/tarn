@@ -40,6 +40,7 @@ osaka: regen
 ordered:
 	mkdir -p out
 	cd src && lake build +Ordered +Tarn.Tx.Build +Pipeline
+	cd src && lake env lean ../PureLink.lean
 	cd src && lake env lean --run OrderedExport.lean sh -ec 'cd ..; while read n counted; do \
 	  $(TARN) lean out/$$n.graph out "$$n" --verify-ir --counted-return $$counted > out/$$n.trace; done < out/entries'
 	cd src && lake build +OrderedProofs

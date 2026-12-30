@@ -440,7 +440,9 @@ private def blockNames (at_ : Syntax) (src : Name) (body : Flow) : CommandElabM 
   let env ← getEnv
   let ask := "name the blocks: `states [..]`"
   let some (_,ms) := (External.tables.getState env).find? (·.1 == src)
-    | throwErrorAt at_ "{src} has no table of methods to name its arms by, {ask}"
+    -- Raw entries have no selectors. Name their continuations by position
+    -- in the same order that the checker consumes the blocks.
+    | return (innerNames "arm" body).toArray.map fun x => mkIdent (.mkSimple x)
   let (receive,fallback) := (((External.doors.getState env).find? (·.1 == src)).map (·.2)).getD (false,false)
   let table := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
   let some names := doorNames body table

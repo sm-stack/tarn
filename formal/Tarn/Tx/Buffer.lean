@@ -3066,15 +3066,16 @@ private theorem directlyBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk
     · cases h
 
 def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
-  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n
+  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowByCases c fs i n
 
 private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (lt : ∀ j, value g cd e j < W)
     (h : isBelow (bare g) fs i n = true) : value g cd e i < value g cd e n := by
   simp only [isBelow,Bool.or_eq_true] at h
-  rcases h with (h | h) | h
+  rcases h with ((h | h) | h) | h
   · exact directlyBelow_ok l (bare_ok g) h
   · exact ordered_ok l lt h
   · exact belowBySub_ok l lt h
+  · exact belowByCases_ok l lt h
 
 /-- Node `a` is where word `i` of the region lies, which ends after `n` words. -/
 def inTable (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (fs : List Nat) (stop a i n : Nat) : Bool :=
@@ -3318,6 +3319,41 @@ def zeroLoop (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way)
         few (bare g) fs h.count && up.calm g [h.i] && stop.calm g [h.i])
     ((o.go s).bind (zeroCopy g w code o.suffix base stop h)) none
 
+/-- After a fixed zero fill the exit index is exactly the count. Keep the
+    negated loop test for Bounds, even when CODECOPY replaced the loop.
+    The optional node is proof data and needs no runtime instruction. -/
+def filledFacts (c : Ctx) (h : Head) (fs : List Nat) : List Nat :=
+  let known := note c h.i fs
+  let t := h.test
+  if h.i < t ∧ h.count < t ∧ c.node t = some (.op .lt [h.i,h.count]) ∧
+      c.node (t+1) = some (.op .iszero [t]) then
+    match c.node h.count with
+    | some (.num _) => (t+1)::known
+    | _ => known
+  else known
+
+private theorem filledFacts_ok {g cd e fs h} (low : Low g cd e fs) (small : value g cd e h.i < 2^160)
+    (done : ∀ n, (bare g).node h.count = some (.num n) → value g cd e h.i = n) :
+    Low g cd e (filledFacts (bare g) h fs) := by
+  have known := low.note small
+  unfold filledFacts
+  dsimp only
+  split
+  · rename_i check
+    obtain ⟨ix,ct,test,inv⟩ := check
+    split
+    · rename_i n num
+      have den : value g cd e h.test = if value g cd e h.i < value g cd e h.count then 1 else 0 :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) test) (⟨ix,ct,trivial⟩ : allBelow _ [_,_])
+      have exit : value g cd e (h.test+1) = if value g cd e h.test = 0 then 1 else 0 :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) inv)
+          (⟨Nat.lt_succ_self _,trivial⟩ : allBelow _ [_])
+      have cnt : value g cd e h.count = n := Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) num)
+      rw [den,cnt,done n num,ite_eq_right (Nat.lt_irrefl n),ite_eq_left rfl] at exit
+      exact known.test (Nat.le_of_eq exit) (by rw [exit]; decide)
+    · exact known
+  · exact known
+
 /-- `fs` are what is known, as in `checkFrom`. The region on top stands on
     `up`, and ends below `B` and at node `stop`. `turn` is where a turn of the
     loop around ends. `fin` checks what takes the bytes. The steps of the region
@@ -3366,7 +3402,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
         (check g w code base o p fin up fs {stop with top := stop'} (B+(2^160+32)) · turn)
   | .loop h at_ pace body rest,fin,up,fs,stop,B,s,turn =>
       ((zeroLoop g w code base o h at_ pace body up fs stop B s).any fun t =>
-        check g w code base o rest fin up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_}
+        check g w code base o rest fin up (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_}
           (B+32*atMost (bare g) fs h.count) t turn) ||
       let far := B + atMost (bare g) fs h.count*pace.room
       let head := fun n => ({top := at_, low := stop.low.map h.heir, room := .bytes n} : Stop)
@@ -3977,7 +4013,7 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
     (copy : zeroCopy g w code suffix gr.lit stop h s = some t)
     (fit : ∀ e, z e → Inside g cd gr up fs stop B t0 u0 e)
     (next : Going g w gr {stop with top := at_} code cd ex t
-      (fun e => ReachB h.ids z e ∧ Inside g cd gr up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_}
+      (fun e => ReachB h.ids z e ∧ Inside g cd gr up (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_}
         (B+32*atMost (bare g) fs h.count) t0 u0 e) k) :
     Going g w gr stop code cd ex s z (h.evalB (value g cd) (body.run (value g cd) cd ex) k) := by
   intro e own m hz he hm hh
@@ -4033,7 +4069,9 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
       (z := (· = u)) gw (fun a ha => ?_) ?_ _ ⟨u,rfl,rfl⟩
     · subst a
       have prior := inside_same calm free (fit e hz) same
-      exact ⟨prior.1.note (by rw [val]; exact bound),prior.2⟩
+      refine ⟨filledFacts_ok prior.1 (by rw [val]; exact bound) ?_,prior.2⟩
+      intro m num
+      exact val.trans (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) num))
     intro a _
     rw [List.length_append,List.length_replicate]
     exact Nat.add_le_add_left (Nat.mul_le_mul_left 32 (atMost_ok _ (fit e hz).1 (value_lt gw he cd))) _

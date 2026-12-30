@@ -831,7 +831,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       if suffix.isSome && zeroTurn g h stop.top at_ pace body && few c fs h.count then
         if let .ok (xs,t) := placeAt w code l (some (w.atN h.count)) "zero fill"
             (fun pc => opcode code pc == some (.dup 2,pc+1)) (zeroCopy g w code suffix base stop h) s then
-          return ← on xs rest (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
+          return ← on xs rest (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_} t
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do

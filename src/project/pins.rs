@@ -296,7 +296,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "33b19003d51f2f9000d8da5161da2424bf79498ee9ab4ddd6f3476b50477a4ef",
+        "f1d9a0d1bd31efbc5dd8f8ae8646b13cc8ca9761c31070e93ca25916dc9613a1",
         HashOnly,
     ),
     (
@@ -366,7 +366,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "09e932d6cdd55daed9e6985bdbb4824da234667131b24f906816b9e253b4b1c1",
+        "bc657d3f7797bda4aba500a192922054eee1d80379b7e6b923790050344ffe71",
         HashOnly,
     ),
     (
@@ -421,12 +421,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "f8105c6fc20b78038edfbc3432242f27d8b5d06056555f3659e41316734ebe9c",
+        "5184290a9e1a306b6879ac4b80492e217e79b23a3e4c235c8d537cdbb93409af",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "85061e49063749f1a4f9aabd0a59838af767d881159dbaa85a674dea44a3ad81",
+        "2b61ff04648af7ba5b847c1ff94f6dce8402059f983af736cfe2ebd0497f36d6",
         HashOnly,
     ),
     (
