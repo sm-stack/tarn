@@ -26,10 +26,9 @@
 #         check-morpho first. No job of CI runs them.
 # check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
 #         minutes on one thread. Not part of check: CI has a job of its own
-#         for it.
+#         for a change of the benchmark, and the nightly audits it.
 # check-morpho-code, check-morpho-proof  the same in two steps, for the job
-#         that skips the second where nothing it reads has changed, and for
-#         a pull request that does not touch the benchmark.
+#         that skips the second where nothing it reads has changed.
 # check-safe  the build and the proofs of benchmarks/safe, some 22 minutes. Of
 #         CI only the nightly and the release run it.
 # check-seaport  the build and the proofs of benchmarks/seaport, some 22 minutes.
@@ -41,7 +40,7 @@
 #         fetches the original.
 # check-solady  the builds and the proofs of the fourteen contracts of
 #         benchmarks/solady, about twenty minutes. Not part of check: CI has a job of
-#         its own for it.
+#         its own for a change of them, and the nightly audits them.
 # check-desk  the build and the proofs of tests/desk, a contract too large for one
 #         code, some two hours and a half. No CI job runs it.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
