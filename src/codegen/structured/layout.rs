@@ -1158,6 +1158,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     }
     e.lay_stubs();
     e.gather_apart();
+    if !e.heads.is_empty() { e.fall_into_exits(); }
     // The gas at the turns expected: the mean over the counts around that
     // number, the same counts whatever the form, so that a form that takes
     // its loop several turns at a time is priced on as many steps as one

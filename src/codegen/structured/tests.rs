@@ -881,8 +881,8 @@ fn a_break_and_an_exhausted_turn_share_one_exit() {
     let before = cold.linked();
     let after = hot.linked();
 
-    // Assert: a break skips the final jump. At exhaustion only the last
-    // turn takes it. The two conditional tests keep their polarity.
+    // Assert: a break jumps to the exit. Exhaustion falls straight
+    // into it. The two conditional tests keep their polarity.
     assert_eq!(build(1000, true).linked(), build(1, true).linked());
     assert!(!cold.foot_tests && hot.foot_tests);
     let original = words.graph.lines().count();
@@ -896,9 +896,9 @@ fn a_break_and_an_exhausted_turn_share_one_exit() {
         assert_eq!(new.error, None);
         assert_eq!(new.output, old.output);
         let turns = count.min(16);
-        assert_eq!(old.gas - new.gas, 12 * turns - 11 * u64::from(count >= 16));
+        assert_eq!(old.gas - new.gas, 12 * turns);
         assert_eq!(a.ops["JUMP"].1, turns + u64::from(count < 16));
-        assert_eq!(b.ops["JUMP"].1, 1);
+        assert_eq!(b.ops.get("JUMP").map_or(0, |x| x.1), u64::from(count < 16));
         assert_eq!(a.ops["JUMPI"].1, b.ops["JUMPI"].1);
         assert!(!b.ops.contains_key("ISZERO"));
     }

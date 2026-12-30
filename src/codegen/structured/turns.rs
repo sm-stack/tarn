@@ -29,6 +29,7 @@ impl Turn {
 struct Foot {
     test: Vec<u8>,
     word: u32,
+    positive: bool,
     body: usize,
     exit: usize,
 }
@@ -498,6 +499,7 @@ impl Emitter<'_> {
         if test.len() != width + 3 { return None; }
         // Each turn skips PUSH, JUMP and the head JUMPDEST. Exhaustion
         // takes one jump. Charge for all copies and full-width labels.
+        let positive = matches!(self.low.ops[count as usize], LOp::Num(n) if !n.is_zero());
         let turns = match self.low.ops[count as usize] {
             LOp::Num(n) => u64::try_from(n).unwrap_or(u64::MAX),
             _ if exit.is_some() => TURNS,
@@ -520,8 +522,51 @@ impl Emitter<'_> {
         if ends == 0 || by.total(bytes, 1, 0) >= by.total(0, 1, saved) { return None; }
         let test = test.to_vec();
         let label = exit.map_or_else(|| self.label(), |(_, label)| label);
-        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, body, exit: label });
+        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, positive, body, exit: label });
         Some(label)
+    }
+
+    /// With a positive literal bound the guard always enters the body.
+    /// Move the exit jump to the guard's unused side and put the exit
+    /// after the first back edge. Other ends can still jump there.
+    /// A dynamic bound keeps the zero-turn path free of an extra jump.
+    pub(super) fn fall_into_exits(&mut self) {
+        let mut exits: Vec<_> = self.heads.values().filter_map(|turn| {
+            let foot = turn.foot.as_ref()?;
+            foot.positive.then_some((foot.exit, foot.body))
+        }).collect();
+        exits.sort_unstable();
+        for (exit, body) in exits {
+            let (start, entry) = (self.labels[exit] - self.base, self.labels[body] - self.base);
+            if start >= entry || entry >= self.code.len() || self.code[start] != 0x5b || self.code[entry] != 0x5b { continue; }
+            // The fixups point just past PUSH2. Move whole instructions
+            // before linking or shortening any of the destinations.
+            let Some(jump) = self.fixups.windows(2).find_map(|pair| {
+                let [(a, to), (b, out)] = *pair else { unreachable!() };
+                (to == body && out == exit && a > entry && b == a + 4 &&
+                    self.code[a+2] == 0x57 && self.code[b+2] == 0x56).then_some(b - 1)
+            }) else { continue };
+            // [exit, body, jump] becomes [jump, body, exit].
+            self.code[start..jump+4].rotate_right(4);
+            self.code[start+4..jump+4].rotate_left(entry - start);
+            let moved = |pc: usize| {
+                if pc < start || pc >= jump + 4 { pc }
+                else if pc < entry { pc + (jump - entry) + 4 }
+                else if pc < jump { start + 4 + (pc - entry) }
+                else { start + (pc - jump) }
+            };
+            for pc in &mut self.labels {
+                if *pc != usize::MAX { *pc = self.base + moved(*pc - self.base); }
+            }
+            for (at, _) in self.fixups.iter_mut().chain(&mut self.calls).chain(&mut self.refs) { *at = moved(*at); }
+            for (at, ..) in &mut self.ways { *at = moved(*at); }
+            for (at, _) in &mut self.marks { *at = moved(*at); }
+            for (at, _) in &mut self.loops_at { *at = moved(*at); }
+            for at in &mut self.rets { *at = moved(*at); }
+            for site in &mut self.relocs { site.at = moved(site.at); }
+            self.relocs.sort_by_key(|r| r.at);
+            self.fixups.sort_unstable();
+        }
     }
 
     /// The end of a turn: back to its head with the next words in place.
