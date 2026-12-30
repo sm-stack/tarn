@@ -449,6 +449,79 @@ fn a_long_chain_of_calls_is_linked() {
     assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
 }
 
+/// `tarn.unroll` takes the turns of a loop whose count the call gives four at a
+/// time. A longer run costs less, a run of a turn or two more.
+#[test]
+fn a_loop_with_a_count_of_the_call_is_unrolled_on_request() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let (grouped, plain) = (tmp.path().join("grouped"), tmp.path().join("plain"));
+    for dir in [&grouped, &plain] {
+        fs::create_dir(dir).unwrap();
+        fixture(dir, "tests/fixtures/unrolled-loop");
+    }
+    let option = "set_option tarn.unroll 4\n";
+    let write = |dir: &Path, from: &str, to: &str| {
+        let file = dir.join("src/Main.lean");
+        let source = fs::read_to_string(&file).unwrap();
+        assert!(source.contains(from), "{source}");
+        fs::write(file, source.replace(from, to)).unwrap();
+    };
+    write(&plain, option, "");
+    let call = |signature: &str, words: &[u64]| {
+        let mut data = evmrun::keccak(signature.as_bytes())[..4].to_vec();
+        data.extend(words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()));
+        data
+    };
+    let power = |n: u64| {
+        let expected = (0..n).fold(1, |acc, _| acc * 3 % 1_000_003);
+        (call("power(uint256,uint256,uint256)", &[3, n, 1_000_003]), expected)
+    };
+    let capped = |n: u64| {
+        let xs: Vec<u64> = (0..n).map(|i| 977 * i % 1000).collect();
+        let data = [&[64, 500, n][..], &xs].concat();
+        (call("capped(uint256[],uint256)", &data), xs.iter().map(|&x| x.min(500)).sum())
+    };
+
+    // Act
+    let build = |dir: &Path| {
+        run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
+        evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/UnrolledLoop.hex")).unwrap())
+    };
+    let codes = [build(&grouped), build(&plain)];
+    let gas = |(data, expected): (Vec<u8>, u64)| {
+        codes.each_ref().map(|code| {
+            let (out, _) = evmrun::World::new(code).profile(&data);
+            assert_eq!(out.error, None);
+            assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+            out.gas
+        })
+    };
+    run(&grouped, &["build", "--proof-only", "-j", "1"]);
+    let audit = run(&grouped, &["audit", "--test-reuse-lib", "-j", "1"]);
+
+    // Assert
+    for n in 0..=17 {
+        let costs = [gas(power(n)), gas(capped(n))];
+        for [grouped, plain] in costs {
+            assert!(n < 8 || grouped < plain, "{n} turns: {grouped} and {plain} gas");
+            assert!(n > 2 || grouped > plain, "{n} turns: {grouped} and {plain} gas");
+        }
+    }
+    for [grouped, plain] in [gas(power(128)), gas(capped(128))] {
+        assert!(grouped * 100 < plain * 85, "{grouped} and {plain} gas");
+    }
+    assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+
+    // A contract without such a loop does not build as if it had one.
+    write(&plain, "open Tarn.Surface\n", &format!("open Tarn.Surface\n{option}"));
+    write(&plain, "[0:n.val]", "[0:9]");
+    write(&plain, "        total := total + cap\n", "        break\n");
+    let refusal = fail(&plain, &["build", "--no-verify", "-j", "1"], &[]);
+    assert!(refusal.contains("tarn.unroll finds no loop to take 4 turns at a time"), "{refusal}");
+}
+
 /// `aliased` and `chosen` once read an array from memory that a write to
 /// another had reached, and `unread` once reduced a word no function reads.
 #[test]
