@@ -1484,7 +1484,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if !witness.is_empty() { unrolled = None; }
         let expanded = !witness.is_empty();
         witness += &tarn::simplify::rewrite_inner(&mut candidate, false, false, tarn::simplify::Algebra {
-            reduce: expanded || share.algebra.reduce, ..share.algebra
+            reduce: expanded || share.algebra.reduce, ..loop_algebra(&source, share.algebra)
         });
         if arrays && !opt.objects && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::ANew(..)))) {
@@ -2021,7 +2021,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
         // The words as the source has them, and rewritten.
         let mut other = given_graph(path);
         let proof = if share.simplify && tarn::simplify::eligible(&source) {
-            tarn::simplify::rewrite_inner(&mut other, false, false, share.algebra)
+            tarn::simplify::rewrite_inner(&mut other, false, false, loop_algebra(&source, share.algebra))
         } else { String::new() };
         let kernel = Kernel::of(source, share);
         println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
@@ -2097,6 +2097,16 @@ fn region_note(new: &Price, old: &Price, limit: usize) -> Vec<String> {
         Some(format!("  {name}: {} gas", i64::from(*now) - i64::from(gas)))
     }));
     lines
+}
+
+/// Ordered loop heads are graph effects. The same algebra certificate
+/// covers their word operations in a monolith and in an outlined region.
+fn loop_algebra(source: &Parsed, mut algebra: tarn::simplify::Algebra) -> tarn::simplify::Algebra {
+    use tarn::graph::{Effect, FNode};
+    if source.graph.nodes.iter().any(|n| matches!(n, FNode::Effect(Effect::Head, ..))) {
+        algebra.lazy_mod = true;
+    }
+    algebra
 }
 
 /// `--share 0` lowers the source as it is written: for measuring what
@@ -2404,6 +2414,15 @@ fn stop_only_is_on_unless_explicitly_disabled() {
     assert!(sharing(&[]).stops);
     assert!(sharing(&["--stop-only".into(), "1".into()]).stops);
     assert!(!sharing(&["--share".into(), "1".into(), "--stop-only".into(), "0".into()]).stops);
+}
+
+#[test]
+fn ordered_heads_enable_the_lazy_mod_trial() {
+    let word = parse("W 0\nO 0\n");
+    let head = parse("U 0\neffect Carry - 0\neffect Head 1 1\nO 2\n");
+    let algebra = sharing(&[]).algebra;
+    assert!(!loop_algebra(&word, algebra).lazy_mod);
+    assert!(loop_algebra(&head, algebra).lazy_mod);
 }
 
 #[test]

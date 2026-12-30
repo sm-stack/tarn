@@ -2963,6 +2963,30 @@ private def closed? (e : Expr) : MetaM (Option Nat) := do
   if e.hasFVar || e.hasMVar || e.hasLooseBVars then return none
   return (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} e)).rawNatLit?
 
+/-- Try the straight expression for a short closed trip count. Only accept a
+    turn that hands a value straight to its continuation. Branches, effects
+    and arrays keep their loop. A shared expression counts once, so repeating
+    a large term or another loop cannot silently expand the method. -/
+private def fixedTurns (e : Expr) : MetaM (Option Expr) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let #[state,count,init,turn,rest] := e.getAppArgs | return none
+  let some n ← closed? count | return none
+  unless 2 ≤ n && n ≤ 4 do return none
+  if (state.find? (·.isConstOf ``Array)).isSome || (turn.find? (·.isAppOf ``Link.loop)).isSome then return none
+  let mut current := init
+  for i in [:n] do
+    let .lam _ _ body _ := (turn.beta #[mkNatLit i,current]).consumeMData | return none
+    let body := body.consumeMData
+    unless body.isAppOfArity ``Link.leave 3 && body.appFn!.appArg! == .bvar 0 &&
+        !body.appArg!.hasLooseBVars do return none
+    current := body.appArg!
+  let flat := rest.beta #[current]
+  let before ← (ShareCommon.shareCommon' e).numObjs
+  let after ← (ShareCommon.shareCommon' flat).numObjs
+  unless after ≤ before + 32 && after ≤ 512 do return none
+  unless ← withTransparency .all (isDefEq e flat) do return none
+  return some flat
+
 /-- Allocate repeated cells with the same checked writes as a push loop. -/
 private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
   let a := if e.isAppOfArity ``Bind.bind 6 then e.getArg! 4 else e
@@ -3636,6 +3660,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let r ← r.mkEqTrans filled
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
+  -- Once all method arguments are in place, try a definitionally equal
+  -- straight body. The kernel checks the same equation against the result.
+  let value ← if !(value.find? (·.isAppOf ``Link.loop)).isSome then pure value else
+    liftTermElabM <| Meta.transform value (pre := fun e => do
+      if let some flat ← fixedTurns e then return .done flat
+      return .continue)
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
