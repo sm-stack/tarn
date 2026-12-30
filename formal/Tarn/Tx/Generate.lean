@@ -947,7 +947,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .look q j _ => (look a.nodes w code t q j).isSome
       | .code i off js _ => (codeCopy a.nodes w code t i off js).isSome
       | .reply i j _ => (copy a.nodes w code t i j).isSome
-      | .closed pc xs j _ => (checkCall a.nodes w code t pc xs j).isSome
+      | .closed pc xs j p => (callStep a.nodes w code t pc xs j p).isSome
       | .ask q x j _ => (ask a.nodes w code t q x j (elem · fs)).isSome
       | .create v salt x j _ => (make a.nodes w code l.image t v salt x j).isSome
       | .revert x => raises a.nodes w code t x
@@ -964,6 +964,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
               let b := wideCall p n
               (pc+(23+4*b),closedCode p n b (pc+(23+4*b+z)) z)
             | .slice p => (pc+27,sliceCode p (pc+(27+z)) z)
+            | .probe p len => (pc,probeCode p len)
           isRoom code at_ z && steps.all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
         span w code s (← stop "closed precompile" start) (takes := takes)
       | .ask q x .. =>
@@ -1060,8 +1061,8 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           .error {said := s!"another stack at the join at PC {t.pc}, {Gen.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
         pure {exit := some j}
       | .closed pc xs j p => do
-        let some u := checkCall a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        let some (ids,u) := callStep a.nodes w code t pc xs j p | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
+        discover a w code l role (afterClosed pc p) u goal turn (kept a.nodes ids fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
@@ -1150,7 +1151,7 @@ private partial def ended (a : Entry) (w : Witness) (code : List Nat) (l : Layou
     Option CState :=
   match p with
   | .pass => (l.next w code s).map fun t => cut t.pc t.tags
-  | _ => (strides none a.nodes w l code none none true p fs s).firstM fun x => ended a w code l (p.onto true) x.1 x.2
+  | _ => (strides none a.nodes w l code none none true p fs s).firstM fun x => ended a w code l (p.walkNext true) x.1 x.2
 
 /-- The blocks of `p` from `s` on, with `n` blocks after them: one that ends at
     the first `choose` between methods, those of its two ways and those of a

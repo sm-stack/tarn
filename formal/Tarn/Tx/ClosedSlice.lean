@@ -11,14 +11,19 @@ open EVM (ofStock From frame)
 inductive Closed where
   | words (p : Precompile)
   | slice (p : Precompile)
+  | probe (p : Precompile) (len : Nat)
   deriving Repr, DecidableEq
 
 def Closed.addr : Closed → Nat
-  | .words p | .slice p => p.addr
+  | .words p | .slice p | .probe p _ => p.addr
 
 def closedRun (cd : TxCall) (pc : Closed) (xs : List Nat) (k : List Nat → Nat → Run) : Run :=
   match pc with
   | .words p => closedCall cd p xs k
+  | .probe p len =>
+    match precompileBytes cd.toCall p ((wordsBytes xs).take len) with
+    | none => k [] 0
+    | some bs => k bs 1
   | .slice p =>
     match xs with
     | [off,len] =>
@@ -172,6 +177,7 @@ def checkCall (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (pc : Clo
   match pc with
   | .words p => checkClosed g w code s p xs j
   | .slice p => checkSlice g w code s p xs j
+  | .probe .. => none
 
 theorem checkedCall_ok {z g w code cd pc} {ex : Extra} {s xs j t} {k : List Nat → Tail} (v : Valid g w)
     (h : checkCall g w code s pc xs j = some t) (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
@@ -180,6 +186,7 @@ theorem checkedCall_ok {z g w code cd pc} {ex : Extra} {s xs j t} {k : List Nat 
   cases pc with
   | words p => exact closed_ok v h next
   | slice p => exact slice_ok v h next
+  | probe => cases h
 
 end DAG
 end Tarn.Tx

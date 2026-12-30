@@ -55,6 +55,12 @@ theorem lift_if (p : Prop) [Decidable p] (x y : Surface.Pure α) :
 theorem lift_throw (e : List Nat) :
     (liftM (throw e : Surface.Pure α) : View α) = throw e := rfl
 
+theorem call_size : (liftM Pure.calldataLength : View Nat).toTx = Core.callSize := by
+  unfold Core.callSize
+  rfl
+
+theorem call_value : (liftM Pure.callValue : View U256).toTx = Tx.received := rfl
+
 theorem load_word (off : Nat) : (liftM (Pure.loadWord off) : View Nat).toTx =
     (Tx.argument off >>= fun w => pure w.val) := rfl
 

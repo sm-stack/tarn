@@ -66,6 +66,7 @@ deriving instance ToExpr for Tries
 deriving instance ToExpr for Kernel.Place
 deriving instance ToExpr for Kernel.Seg
 deriving instance ToExpr for Kernel.CState
+deriving instance ToExpr, DecidableEq for Span
 deriving instance ToExpr for Room
 deriving instance ToExpr for Stop
 deriving instance ToExpr for Stand
@@ -383,6 +384,25 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
         $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
     | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past))
+    | .long d b cuts t x rest => do
+      let span ← literal ``Span (toExpr b)
+      let stop ← literal ``Kernel.CState (toExpr t)
+      let at_ ← spot x
+      let found ← claim (← `(($l).spans.get (($l).key $s) = some $span))
+      let mut u ← `(($s,($span).witness))
+      let mut checks := []
+      for cut in cuts do
+        let id ← fresh "Cut"
+        discard <| addLiteral id (toTypeExpr Cursor) (toExpr cut)
+        let h ← claim (← `(portionAt ($w).graph $code strideSize $u = some $id))
+        checks := h :: checks
+        u := id
+      let mut run ← claim (← `(series ($w).graph $code (($span).steps % strideSize) 0 $u = some $stop))
+      for h in checks do run ← `(series_step $h $run)
+      let ends ← claim (← `(($l).sites.get ($stop).pc ≠ some 0))
+      let step ← part (← `((stridesAt none $g $w $l $code (some $stop) $goal $past $(quote d) $p $fs $s).any (fun y => decide (y = $at_))))
+      let next ← go (← `(($p).walkNext $(quote d))) (← `(($at_).1)) (← `(($at_).2)) goal past rest
+      `(stride_at (direct_next $found $run $ends) $step $next)
     | .walk ds x rest => do
       let at_ ← spot x
       let way ← steps ds

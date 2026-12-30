@@ -1613,6 +1613,7 @@ impl Lowered {
                     // The answer lies after the input.
                     Closed(_) => 32 * (input + 1),
                     ClosedSlice(_) => 32,
+                    Probe(..) => 128 + 32 * input,
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
                     // Nothing lies above a buffer, and the words of its bytes are below.
                     Open(base) if !under => usize::from(base),

@@ -1,5 +1,5 @@
 /- Ordered entries share the scalar reader with the Pure frontend. -/
-import Tarn.Tx.PureLift
+import Tarn.Tx.ProbeLift
 import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
@@ -805,6 +805,36 @@ private def madeHead (value salt init k : Expr) : MetaM (Option ActionHead) := d
   return marked DAG.createCount (#[mkRawNatLit (if salted.isSome then 1 else 0),mkRawNatLit form,scalarArg value] ++
     salted.toArray ++ xs) k
 
+-- Materialize the four possible output words once, addressed by literal lane.
+private partial def probeHead (p ws len k : Expr) : MetaM ActionHead := do
+  let some addr ← getNatValue? (← whnf (mkApp (mkConst ``Precompile.addr) p))
+    | throwError "expected a literal precompile"
+  let rec words (xs : Expr) (acc : Array Expr) : MetaM (Array Expr) := do
+    let xs ← whnf xs
+    if xs.isAppOf ``List.nil then return acc
+    unless xs.isAppOf ``List.cons do throwError "expected a fixed precompile input"
+    words xs.appArg! (acc.push (scalarArg xs.appFn!.appArg!))
+  let args ← words ws #[]
+  let n ← if let some n ← getNatValue? (← withTransparency .all (whnf len)) then pure n
+    else if ← isDefEq len (mkNatLit (32*args.size)) then pure (32*args.size)
+    else throwError "a precompile prefix needs a fixed byte count, got {len}"
+  let nat := mkConst ``Nat
+  let rec binds (ok : Expr) (i : Nat) (xs : Array Expr) : MetaM Expr := do
+    if i < 4 then
+      let next ← withLocalDeclD `word nat fun x => do mkLambdaFVars #[x] (← binds ok (i+1) (xs.push x))
+      return ← mkAppOptM ``Bind.bind #[mkConst ``Tx,none,nat,toTypeExpr (List Nat),
+        mkApp (mkConst ``DAG.codeWord) (mkRawNatLit i),next]
+    let r := mkApp2 (mkConst ``Link.AnswerWords.mk) ok (.lam `i nat (mkRawNatLit 0) .default)
+    return ← Meta.transform (k.beta #[r]) (pre := fun e => do
+      if e.isAppOfArity ``Link.AnswerWords.status 1 && e.appArg! == r then return .done ok
+      unless e.isAppOfArity ``Link.AnswerWords.word 2 && e.appFn!.appArg! == r do return .continue
+      let some i ← getNatValue? (← withTransparency .all (whnf e.appArg!)) | throwError "expected a literal precompile lane"
+      let some x := xs[i]? | throwError "precompile output exceeds four words"
+      return .done x)
+  let cont ← withLocalDeclD `status nat fun ok => do mkLambdaFVars #[ok] (← binds ok 0 #[])
+  let some h := marked DAG.probeCount (#[mkRawNatLit addr,mkRawNatLit n] ++ args) cont | unreachable!
+  return h
+
 -- One bind for the copy and one for each word. What follows may use a word
 -- only by a literal index.
 private def copyHead (a off n k : Expr) : MetaM ActionHead := do
@@ -1041,7 +1071,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     -- A failing final alternative is a guard on the last leaf.
     let b := e.appArg!.consumeMData
     if (b.isAppOf ``throw || b.isAppOf ``MonadExceptOf.throw) && (thrown? b).isNone then
-      unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "a revert has no data, that of an error! or bytes"
+      unless b.appArg!.consumeMData.isAppOf ``List.nil do throwError "a revert has no data, that of an error! or bytes, got {b.appArg!}"
       return some (.guard (← condition (e.getArg! 1)) (.lam `u (mkConst ``Unit) (e.getArg! 3) .default))
     return some (.result e)
   if e.isAppOf ``Pure.pure then
@@ -1079,6 +1109,9 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     let ps ← hashArgs a.appArg!
     unless ps.size ≤ 21 do throwError "a hash takes at most seven parts"
     return marked DAG.hashCount ps k
+  if a.isAppOfArity ``Link.probe 3 then
+    forget k
+    return some (← probeHead (a.getArg! 0) (a.getArg! 1) a.appArg! k)
   if a.isAppOfArity ``Tx.recover 4 then
     forget k
     return marked DAG.closedCount (#[mkRawNatLit 1] ++ a.getAppArgs.map scalarArg) k
@@ -1280,7 +1313,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let breaks := t.isAppOf ``Link.filled
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
-    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile,``Tx.precompileSlice,``Tx.precompileReply,``Tx.precompileSliceReply].any e.isAppOf).isSome
+    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Link.probe,``Tx.recover,``Tx.precompile,``Tx.precompileSlice,``Tx.precompileReply,``Tx.precompileSliceReply].any e.isAppOf).isSome
     if calls && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     if let some words ← tabled? type then
@@ -2714,14 +2747,16 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← (if rule == ``Link.mapping then (continueWith ·) else changeWith) (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
-  if a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
+  if a.isAppOfArity ``Link.probe 3 || a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 || a.isAppOfArity ``Tx.precompileSlice 3 || fullReply a then
     let here ← Track.here run ``DAG.Flow.closed
     let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
       let on := here.map fun (t,all) =>
         {t with run := goOn all all[9]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[8]! x) s d}
-      let h ← linkAction cd hash eq lists s (k.beta #[if fullReply a then d else x]) on
+      let arg := if a.isAppOf ``Link.probe then mkApp2 (mkConst ``Link.AnswerWords.mk) x (mkApp (mkConst ``DAG.lane) d)
+        else if fullReply a then d else x
+      let h ← linkAction cd hash eq lists s (k.beta #[arg]) on
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
-    let law := if a.isAppOf ``Tx.recover then ``Link.recovered
+    let law := if a.isAppOf ``Link.probe then ``Link.probed else if a.isAppOf ``Tx.recover then ``Link.recovered
       else if a.isAppOf ``Tx.precompileSliceReply then ``Link.fullSlice
       else if a.isAppOf ``Tx.precompileReply then ``Link.fullCall
       else if a.isAppOf ``Tx.precompileSlice then ``Link.slicedCall
@@ -2791,6 +2826,16 @@ private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 :
 /-- The bytes of an `Error(string)` with a written text are a selector and
     words, as those of an `error!` are. -/
 private def message (e : Expr) : MetaM (Option Simp.Result) := do
+  -- A literal byte update may change the selector, the ABI length or padding.
+  -- Preserve every byte and let the kernel compare the two encodings.
+  if e.isAppOfArity ``List.set 4 && (e.getArg! 1).isAppOf ``callData &&
+      !e.hasFVar && !e.hasMVar && !e.hasLooseBVars then
+    let bytes := (← entries e).toList.map fun x => x.rawNatLit?.getD 256
+    unless bytes.length % 32 == 4 && bytes.all (· < 256) do return none
+    let word (xs : List Nat) := xs.foldl (256 * · + ·) 0
+    let ws := (List.range (bytes.length / 32)).map fun i => mkNatLit (word ((bytes.drop (4+32*i)).take 32))
+    let to := mkApp2 (mkConst ``callData) (mkNatLit (word (bytes.take 4))) (← mkListLit (mkConst ``Nat) ws)
+    return some {expr := to,proof? := some (mkExpectedPropHint (← mkEqRefl to) (← mkEq e to))}
   unless e.isAppOfArity ``Surface.stringPayload 1 do return none
   let .lit (.strVal text) := e.appArg!.consumeMData | throwError "the text of Error(string) is a literal, not {e.appArg!}"
   let bytes := text.toUTF8.toList.map UInt8.toNat
@@ -3251,7 +3296,7 @@ private theorem sumGuard (a b : U256) (k : U256 → Link.Entry) :
   change ((if wadd a.val b.val < a.val then throw (Surface.panicPayload 0x11) else
     pure (Surface.Checked.Operand.pack (wadd a.val b.val))) >>= k) = _
   rw [Link.packAdd,← Link.panic_eq]
-  by_cases h : wadd a.val b.val < a.val <;> simp only [h, if_true, if_false, not_false_eq_true, not_true_eq_false] <;> rfl
+  by_cases h : wadd a.val b.val < a.val <;> simp only [h, ite_true, ite_false, not_false_eq_true, not_true_eq_false] <;> rfl
 
 private theorem diffGuard (a b : U256) (k : U256 → Link.Entry) :
     (Surface.Checked.sub a b >>= k) =
@@ -3260,7 +3305,7 @@ private theorem diffGuard (a b : U256) (k : U256 → Link.Entry) :
   change ((if a.val < b.val then throw (Surface.panicPayload 0x11) else
     pure (Surface.Checked.Operand.pack (wsub a.val b.val))) >>= k) = _
   rw [Link.packSub,← Link.panic_eq]
-  by_cases h : a.val < b.val <;> simp only [h, if_true, if_false, not_false_eq_true, not_true_eq_false] <;> rfl
+  by_cases h : a.val < b.val <;> simp only [h, ite_true, ite_false, not_false_eq_true, not_true_eq_false] <;> rfl
 
 private theorem sameFailure (p q : Prop) [Decidable p] [Decidable q] (go : Link.Entry) (sel : Nat) (xs : List Nat) :
     (if p then (if q then go else Link.abort sel xs) else Link.abort sel xs) =
@@ -3647,7 +3692,7 @@ private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
   return some {expr := rhs,proof? := some proof}
 
 /-- The helpers that `roots` use, directly or not: the definitions of this
-    file, which are opened without `tx_inline`. What else a file defines is
+    package, which are opened without `tx_inline`. What else a file defines is
     no helper: types, instances, projections and what Lean adds to a
     definition. One that calls itself and is an action would be opened
     without end. A function of words may: the reader opens it a call at a
@@ -3667,10 +3712,12 @@ private def helpers (roots : Array Name) (at_ : Name → Option Syntax) : MetaM 
       info.value.forEach fun e => do
         if e.isAppOfArity ``embed 2 then (e.getArg! 0).constName?.forM fun c => images.modify (·.insert c)
       for d in info.value.getUsedConstants do
-        if seen.contains d || (env.getModuleIdxFor? d).isSome then continue
+        if seen.contains d then continue
+        if let some m := env.getModuleIdxFor? d then
+          if [`Tarn,`Lean,`Init,`Std].contains env.header.moduleNames[m.toNat]!.getRoot then continue
         seen := seen.insert d
         let some (.defnInfo info) := env.find? d | continue
-        if d.isInternalDetail || (← isInstance d) || (← isProjectionFn d) || (← isMatcher d) ||
+        if (privateToUserName d).isInternalDetail || (← isInstance d) || (← isProjectionFn d) || (← isMatcher d) ||
           isAuxRecursor env d || isNoConfusion env d || info.type.getForallBody.isSort then continue
         -- A table stays a name until an entry is read.
         if info.type == mkApp (mkConst ``Array [0]) (mkConst ``Nat) then continue
@@ -3902,11 +3949,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
     for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+        ``Link.prefix_lift,``Link.words_lift,``Link.array_lift,``Link.use_projected,``Link.probe_again,
         ``View.slice_hash,``View.run_may,``View.lift_may,``View.run_add,``View.run_sub,
         ``View.run_mul,``View.run_div,``View.run_mod,``View.run_bind_pure,``View.run_bind,
         ``View.run_action,``View.run_pure,``View.run_throw,``View.run_if,``View.run_then,
         ``View.run_else,``View.load_u256,``View.run_lift,``View.lift_if,``View.lift_throw,
-        ``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
+        ``View.call_size,``View.call_value,``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
         ``View.wordParts,``View.addressParts,``View.power,``View.flag_decide,``View.lift_range,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,

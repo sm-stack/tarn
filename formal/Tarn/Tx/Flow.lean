@@ -4,7 +4,7 @@ import Tarn.Tx.Control
 import Tarn.Tx.Counted
 import Tarn.Tx.Copy
 import Tarn.Tx.Buffer
-import Tarn.Tx.ClosedSlice
+import Tarn.Tx.Probe
 import Tarn.Tx.Create
 import Tarn.Tx.Code
 
@@ -31,7 +31,7 @@ inductive Flow where
   | arg (i j : Nat) (next : Flow)
   /-- Return the image and then words `xs`. -/
   | deploy (xs : List Nat)
-  /-- Closed precompile on words or a calldata slice. A failed call reverts. -/
+  /-- Closed precompile. A probe exposes its status and padded reply. -/
   | closed (pc : Closed) (xs : List Nat) (id : Nat) (next : Flow)
   /-- A call of unknown code. Its status becomes word `id`. -/
   | ask (q : Ask) (input : Input) (id : Nat) (next : Flow)
@@ -127,7 +127,7 @@ that nothing after the cut reads the buffer before the next call. -/
 
 /-- The buffer at the start does not matter. -/
 def Flow.deaf : Flow → Bool
-  | .read .retSize _ _ | .reply _ _ _ | .relay _ => false
+  | .read .retSize _ _ | .read (.padded _) _ _ | .reply _ _ _ | .relay _ => false
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p
   | .code _ _ _ p | .alias _ _ p => p.deaf
   | .branch _ a b p => a.deaf && b.deaf && p.deaf
@@ -220,11 +220,70 @@ def Layout.key (l : Layout) (s : CState) : Nat :=
     | .lit r :: _ => r * 65536 + s.pc
     | _ => s.pc
 
+/-- Long straight-line runs are checked with small local instruction tables.
+    Each cut carries the exact unused suffix of the stock witness. -/
+abbrev Cursor := CState × List Nat
+
+def runTo : Ctx → Nat → Cursor → Option Cursor
+  | _,0,u => some u
+  | c,n+1,(s,ids) => match cstep P c s ids with
+    | .next t rest => runTo c n (t,rest)
+    | _ => none
+
+theorem runTo_ok {c n u v} (h : runTo c n u = some v) :
+    crun P c n u.1 u.2 = .at v.1 := by
+  induction n generalizing u with
+  | zero => cases h; rfl
+  | succ n ih =>
+    obtain ⟨s,ids⟩ := u
+    rw [runTo] at h
+    simp only [crun]
+    split at h <;> try contradiction
+    rename_i t rest step
+    rw [step]
+    exact ih h
+
+def portionAt (x : Graph) (code : List Nat) (n : Nat) (u : Cursor) : Option Cursor :=
+  let bs := suffixAt code u.1.pc
+  let len := width n bs
+  if piece x bs len then
+    (runTo (context x bs len) n ({u.1 with pc := 0},u.2)).map fun (t,ids) =>
+      ({t with pc := u.1.pc+t.pc},ids)
+  else none
+
+theorem portionAt_ok {x code n u v} (h : portionAt x code n u = some v) :
+    advance x code u.1 ⟨n,u.2⟩ = some v.1 := by
+  unfold portionAt at h
+  unfold advance
+  dsimp only at h ⊢
+  split at h <;> try contradiction
+  rename_i ok
+  obtain ⟨⟨t,ids⟩,run,rfl⟩ := Option.map_eq_some_iff.mp h
+  simp only [ok,ite_true,runTo_ok run]
+
+def strideSize := 160
+
+def series (x : Graph) (code : List Nat) (last : Nat) : Nat → Cursor → Option CState
+  | 0,u => advance x code u.1 ⟨last,u.2⟩
+  | n+1,u => (portionAt x code strideSize u).bind (series x code last n)
+
+def replay (x : Graph) (code : List Nat) (s : CState) (b : Span) : Option CState :=
+  series x code (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
+
+theorem series_ok {g w code last n u t k cd ex z} (v : Valid g w)
+    (h : series w.graph code last n u = some t) (next : Resume w.low code cd ex t z k) :
+    Resume w.low code cd ex u.1 z k := by
+  induction n generalizing u with
+  | zero => exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph h _ hm (fun _ => next e own _ hz he)
+  | succ n ih =>
+    obtain ⟨r,step,rest⟩ := Option.bind_eq_some_iff.mp h
+    exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph (portionAt_ok step) _ hm (fun _ => ih rest e own _ hz he)
+
 /-- The span of a state, and on through at most `n` JUMPs into shared code and
     out of it. It ends at any other JUMP, such as one to a join. -/
 def Layout.along (l : Layout) (w : Witness) (code : List Nat) : Nat → CState → Option CState
   | 0,_ => none
-  | n+1,s => ((l.spans.get (l.key s)).bind (advance w.graph code s)).bind fun t =>
+  | n+1,s => ((l.spans.get (l.key s)).bind (replay w.graph code s)).bind fun t =>
     match l.sites.get t.pc with
     | some 0 => match hop code t with
       | none => some t
@@ -400,6 +459,23 @@ def builtOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base start
       o.check g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t fun r => (shut r).any (go (kept g o.binds fs)))
       ⟨none,base+1,[]⟩ fs start (base+1) t none
 
+/-- A probe and the projections of its response form one checked step. -/
+def Flow.projected : Flow → Option (List Nat × Flow)
+  | .read (.padded 0) a (.read (.padded 1) b (.read (.padded 2) c (.read (.padded 3) d rest))) => some ([a,b,c,d],rest)
+  | _ => none
+
+def callStep (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
+    (pc : Closed) (xs : List Nat) (j : Nat) (p : Flow) : Option (List Nat × CState) :=
+  match pc with
+  | .probe q len => p.projected.bind fun (js,_) =>
+      (checkProbe g w code s q len xs j js).map (j::js,·)
+  | _ => (checkCall g w code s pc xs j).map ([j],·)
+
+def afterClosed (pc : Closed) (p : Flow) : Flow :=
+  match pc with
+  | .probe .. => (p.projected.map Prod.snd).getD p
+  | _ => p
+
 /-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
     for its address and for the length of bytes it sends on. `past` is there in
     a turn that can leave its loop: the word that says so, and the state after
@@ -434,7 +510,10 @@ def checkIn (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (c
     ((l.next w code s).bind fun t => arg w code t l.image i j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .deploy xs, _, s, _, _ => (l.next w code s).any fun t => installs g w code t l.image xs
   | .closed pc xs j p, fs, s, goal, past =>
-    ((l.next w code s).bind fun t => checkCall g w code t pc xs j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
+    ((l.next w code s).bind fun t => callStep g w code t pc xs j p).any fun (ids,u) =>
+      match pc,p with
+      | .probe ..,.read (.padded 0) _ (.read (.padded 1) _ (.read (.padded 2) _ (.read (.padded 3) _ rest))) => checkIn arms g w l code rest (kept g ids fs) u goal past
+      | _,rest => checkIn arms g w l code rest (kept g ids fs) u goal past
   | .ask q x j p, fs, s, goal, past =>
     ((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .create a salt x j p, fs, s, goal, past =>
@@ -485,7 +564,7 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
         · cases h; exact next
         · rename_i hu; exact hop_ok hu (ih h)
       · cases h; exact next
-    exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => on e own _ hz he)
+    exact series_ok (u := (s,b.witness)) (last := b.steps % strideSize) (n := b.steps / strideSize) v hb on
 
 theorem way_ok {g w} {l : Layout} {code base cd} (v : Valid g w) : Way.Ok (l.way w code base) g w base code cd where
   go {ex gr s t stop z k} hb h next := by
@@ -637,9 +716,23 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     exact next_ok v hs (installs_ok v size ht)
   | .closed pc xs j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
-    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (checkedCall_ok v ht fun d =>
-      checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
+    obtain ⟨⟨ids,u⟩,⟨t,hs,ht⟩,hp⟩ := h
+    cases pc with
+    | words q | slice q =>
+      obtain ⟨_,ht,eq⟩ := Option.map_eq_some_iff.mp ht
+      cases eq
+      exact next_ok v hs (checkedCall_ok v ht fun d =>
+        checkIn_ok v cd {ex with ret := d} size dataSize known p _ _ goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
+    | probe q len =>
+      simp only [callStep,Flow.projected] at ht
+      split at ht <;> try contradiction
+      rename_i a b c d rest
+      obtain ⟨_,ht,eq⟩ := Option.map_eq_some_iff.mp ht
+      cases eq
+      exact next_ok v hs (probe_ok v ht fun bs =>
+        checkIn_ok v cd {ex with ret := bs} size dataSize known rest _ _ goal past _ k hp (lows lo) fun ret t _ =>
+          (hk ret t nofun).mono fun e r => ⟨reach_reach (zs := [j,a,b,c,d] ++ rest.binds)
+            (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e r.1,r.2⟩)
   | .ask q x j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h

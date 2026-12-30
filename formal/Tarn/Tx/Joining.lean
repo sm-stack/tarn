@@ -4,7 +4,7 @@
    step has a proof, and the reader checks the whole. No syntax here. -/
 import Lean
 import Tarn.Tx.Join
-import Tarn.Tx.Written
+import Tarn.Tx.ProbeLift
 
 namespace Tarn.Tx.Joining
 open Lean Meta Surface
@@ -249,7 +249,7 @@ private def strays (j e : Expr) : MetaM Bool := do
     let .forallE _ _ to _ ← whnfR (← x.getType) | return false
     return (← isEntry to) || (← whnfR to).isForall
 
-def replies (e : Expr) : Bool := (e.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile].any e.isAppOf).isSome
+def replies (e : Expr) : Bool := (e.find? fun e => [``Link.asked,``Link.made,``Link.probe,``Tx.recover,``Tx.precompile].any e.isAppOf).isSome
 
 /-- A join in an entry: right at the `if` whose sides both lead there, or
     gone. `lane` says how to carry another type than U256. -/

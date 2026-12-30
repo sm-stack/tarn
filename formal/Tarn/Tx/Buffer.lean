@@ -2657,7 +2657,7 @@ def Grow.still : Grow → Bool
 
 /-- It reads nothing of the last reply that it finds. -/
 def Grow.deaf : Grow → Bool
-  | .read .retSize _ _ | .said _ _ _ | .reply _ _ _ _ _ | .relay _ => false
+  | .read .retSize _ _ | .read (.padded _) _ _ | .said _ _ _ | .reply _ _ _ _ _ | .relay _ => false
   | .read _ _ p | .look _ _ p | .require _ _ p | .write _ _ _ p | .put _ _ p | .peek _ _ _ _ _ p | .poke _ _ _ _ _ p | .under _ _ p | .bytes _ _ _ _ p
   | .raw _ _ _ p | .part _ _ _ _ p | .clear _ p => p.deaf
   | .fork _ a b => a.deaf && b.deaf

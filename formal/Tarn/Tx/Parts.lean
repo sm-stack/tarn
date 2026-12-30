@@ -333,9 +333,13 @@ theorem same_follow {a b : Entry} (m : Match) (_ : Tidy) (fits : m.fits a b = tr
 and the state, checking what lies beside the way. The two ways of a `choose`
 go on for themselves. `yes` says along which, and the other is beside it. -/
 
+def Flow.walkNext (yes : Bool) : Flow → Flow
+  | .closed pc _ _ p => afterClosed pc p
+  | p => p.onto yes
+
 def Flow.past : List Bool → Flow → Flow
   | [],p => p
-  | d::ds,p => (p.onto d).past ds
+  | d::ds,p => (p.walkNext d).past ds
 
 abbrev Spot := List Nat × CState
 
@@ -420,43 +424,47 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
 
 variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
 
-def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) : Flow → List Nat → CState → List Spot
-  | .require i data _,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
+def stridesAt (atPc : Option CState) (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) : Flow → List Nat → CState → List Spot
+  | .require i data _,fs,_ => ((atPc.bind fun t => fork g w code t i).bind fun x =>
       cond ((l.next w code x.2).any fun r => reverts w code r data) (some (learn (bare g) 16 true i fs,x.1)) none).toList
-  | .choose i a b,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
+  | .choose i a b,fs,_ => ((atPc.bind fun t => fork g w code t i).bind fun x =>
       cond yes
         (cond (checkIn arms g w l code b (learn (bare g) 16 false i fs) x.2 goal past) (some (learn (bare g) 16 true i fs,x.1)) none)
         (cond (checkIn arms g w l code a (learn (bare g) 16 true i fs) x.1 goal past) (some (learn (bare g) 16 false i fs,x.2)) none)).toList
-  | .read q j _,fs,s => (((l.next w code s).bind fun t => reads g w code t fs q j).map fun t =>
+  | .read q j _,fs,_ => ((atPc.bind fun t => reads g w code t fs q j).map fun t =>
       (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs),t)).toList
-  | .write temp x y _,fs,s => (((l.next w code s).bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
-  | .log d ts _,fs,s => (((l.next w code s).bind fun t => record g w code t d ts).map fun t => (fs,t)).toList
-  | .branch i a b p,fs,s => ((l.next w code s).bind fun t => (fork g w code t i).bind fun x => (l.join t).bind fun j =>
+  | .write temp x y _,fs,_ => ((atPc.bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
+  | .log d ts _,fs,_ => ((atPc.bind fun t => record g w code t d ts).map fun t => (fs,t)).toList
+  | .branch i a b p,fs,_ => (atPc.bind fun t => (fork g w code t i).bind fun x => (l.join t).bind fun j =>
       cond (((a.still && b.still) || p.deaf) && checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 (some j) &&
           checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
         (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
-  | .arg i j _,fs,s => (((l.next w code s).bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
-  | .closed pc xs j _,fs,s => (((l.next w code s).bind fun t => checkCall g w code t pc xs j).map fun t => (kept g [j] fs,t)).toList
-  | .ask q x j _,fs,s =>
-    (((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
-  | .create a salt x j _,fs,s =>
-    (((l.next w code s).bind fun t => make g w code l.image t a salt x j).map fun t => (address (bare g) j (kept g [j] fs),t)).toList
-  | .look q j _,fs,s => (((l.next w code s).bind fun t => look g w code t q j).map fun t => (kept g [j] fs,t)).toList
-  | .code a off js _,fs,s => (((l.next w code s).bind fun t => codeCopy g w code t a off js).map fun t => (kept g js fs,t)).toList
-  | .reply off j _,fs,s => (((l.next w code s).bind fun t => copy g w code t off j).map fun t => (kept g [j] fs,t)).toList
-  | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.join t).bind fun j =>
+  | .arg i j _,fs,_ => ((atPc.bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
+  | .closed pc xs j p,fs,_ => ((atPc.bind fun t => callStep g w code t pc xs j p).map
+      fun (ids,t) => (kept g ids fs,t)).toList
+  | .ask q x j _,fs,_ =>
+    ((atPc.bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
+  | .create a salt x j _,fs,_ =>
+    ((atPc.bind fun t => make g w code l.image t a salt x j).map fun t => (address (bare g) j (kept g [j] fs),t)).toList
+  | .look q j _,fs,_ => ((atPc.bind fun t => look g w code t q j).map fun t => (kept g [j] fs,t)).toList
+  | .code a off js _,fs,_ => ((atPc.bind fun t => codeCopy g w code t a off js).map fun t => (kept g js fs,t)).toList
+  | .reply off j _,fs,_ => ((atPc.bind fun t => copy g w code t off j).map fun t => (kept g [j] fs,t)).toList
+  | .loop h body rest,fs,_ => (atPc.bind fun t => (l.join t).bind fun j =>
       cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
         ((l.next w code j).bind fun u => (loopFork g w code u h.test).bind fun x =>
           cond ((h.flag.isNone || unbound w h.js body.binds x.2) &&
               checkIn arms g w l code body (kept g h.ids fs) x.1 (some (turned w h j)) (h.flag.map (·,x.2)))
             (some (kept g h.ids fs,x.2)) none) none).toList
   | .alias y j _,fs,s =>
-    ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
+    ((rename g w s y j) ++ atPc.toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
   | .built base start b xs o p,fs,s =>
     ((begin g base start s).bind fun t => b.leads g w code base (l.way w code base) (fun fs stop size t =>
       ((o.leads g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t).bind shut).map fun r => (kept g o.binds fs,r)) {most := 0} fs start t).toList.filter fun x =>
         (b.still || !o.still || p.deaf) && builtOk g w l code base start b xs o fs s fun fs r => decide ((fs,r) = x)
   | _,_,_ => []
+
+def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) (p : Flow) (fs : List Nat) (s : CState) :=
+  stridesAt arms g w l code (l.next w code s) goal past yes p fs s
 
 variable {arms g w l code}
 
@@ -562,7 +570,7 @@ theorem builtOk_mono {g w l code base start b xs o fs s} {go go' : List Nat → 
   exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ _ c⟩
 
 theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w l code goal past yes p fs s →
-    checkIn arms g w l code (p.onto yes) x.1 x.2 goal past = true → checkIn arms g w l code p fs s goal past = true := by
+    checkIn arms g w l code (p.walkNext yes) x.1 x.2 goal past = true → checkIn arms g w l code p fs s goal past = true := by
   have one {α} {o : Option α} {x : α} (h : x ∈ o.toList) : o = some x := Option.mem_toList.mp h
   have ends {α} {b : Bool} {x y : α} (h : cond b (some x) none = some y) : b = true ∧ x = y := by
     cases b <;> cases h; exact ⟨rfl,rfl⟩
@@ -617,7 +625,20 @@ theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms
     refine ⟨ok.1,builtOk_mono (fun fs r eq => ?_) ok.2⟩
     cases of_decide_eq_true eq
     exact next
-  | read | write | log | arg | closed | ask | create | look | code | reply =>
+  | closed pc xs j p =>
+    obtain ⟨⟨ids,t⟩,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
+    simp only [checkIn,ht,Option.any_some]
+    split
+    · exact next
+    · rename_i miss
+      cases pc with
+      | words | slice => exact next
+      | probe =>
+        simp only [Flow.walkNext,afterClosed,Flow.projected] at next
+        split at next
+        · exact absurd rfl (miss _ _ _ _ _ _ _ rfl)
+        · exact next
+  | read | write | log | arg | ask | create | look | code | reply =>
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
     simp only [checkIn,ht,Option.any_some]
     exact next
@@ -629,7 +650,7 @@ variable (arms g w l code)
     slots. -/
 def walks (goal : Option CState) (past : Option (Nat × CState)) : List Bool → Flow → List Nat → CState → List Spot
   | [],_,fs,s => [(fs,s)]
-  | d::ds,p,fs,s => (strides arms g w l code goal past d p fs s).flatMap fun x => walks goal past ds (p.onto d) x.1 x.2
+  | d::ds,p,fs,s => (strides arms g w l code goal past d p fs s).flatMap fun x => walks goal past ds (p.walkNext d) x.1 x.2
 
 def walked (goal : Option CState) (past : Option (Nat × CState)) (ds : List Bool) (p : Flow) (fs : List Nat) (s : CState) (x : Spot) : Bool :=
   (walks arms g w l code goal past ds p fs s).any fun y => decide (y = x)
@@ -700,6 +721,29 @@ theorem meets_ok {goal past} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l c
   cases eq
   simp only [checkIn,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
   exact ⟨ok,⟨yes,no⟩,rest⟩
+
+/-- Assemble the stock checks of one long span and discharge its effect separately. -/
+theorem series_step {x code last n u v t} (h : portionAt x code strideSize u = some v)
+    (rest : series x code last n v = some t) : series x code last (n+1) u = some t :=
+  Option.bind_eq_some_iff.mpr ⟨v,h,rest⟩
+
+theorem direct_next {l : Layout} {w : Witness} {code s b t}
+    (hb : l.spans.get (l.key s) = some b)
+    (run : series w.graph code (b.steps % strideSize) (b.steps / strideSize) (s,b.witness) = some t)
+    (stop : l.sites.get t.pc ≠ some 0) : l.next w code s = some t := by
+  change l.along w code (63+1) s = some t
+  rw [Layout.along,hb,Option.bind_some,replay,run,Option.bind_some]
+  split <;> first | rfl | contradiction
+
+theorem stride_at {goal past d p fs s t} {x : Spot}
+    (next : l.next w code s = some t)
+    (h : (stridesAt arms g w l code (some t) goal past d p fs s).any (fun y => decide (y = x)) = true)
+    (rest : checkIn arms g w l code (p.walkNext d) x.1 x.2 goal past = true) :
+    checkIn arms g w l code p fs s goal past = true := by
+  obtain ⟨y,mem,eq⟩ := List.any_eq_true.mp h
+  cases of_decide_eq_true eq
+  apply strides_ok (yes := d) (x := x) _ rest
+  rwa [strides,next]
 
 /-- The steps lead to `x`, and the check goes on from there. -/
 theorem walked_ok {goal past} {ds : List Bool} {p : Flow} {fs s} {x : Spot} (h : walked arms g w l code goal past ds p fs s x = true)
@@ -985,6 +1029,7 @@ inductive Fill where
 inductive Part where
   | whole
   | walk (ds : List Bool) (x : Spot) (rest : Part)
+  | long (d : Bool) (b : Span) (cuts : List Cursor) (t : CState) (x : Spot) (rest : Part)
   | fork (x y : Spot) (yes no : Part)
   | meet (x y z : Spot) (yes no rest : Part)
   | turn (x y : Spot) (back : CState) (turn rest : Part)
@@ -1070,14 +1115,33 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
   | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
   | _ => if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
 
+/-- Record intermediate states only for large spans without a shared-code jump.
+    Each state will be checked against its predecessor in a separate declaration. -/
+private def directCuts (l : Layout) (w : Witness) (code : List Nat) (s : CState) :
+    Option (Span × List Cursor × CState) := do
+  let b ← l.spans.get (l.key s)
+  _root_.guard (b.steps ≥ 2 * strideSize)
+  let mut u := (s,b.witness)
+  let mut cuts := []
+  for _ in [:b.steps / strideSize] do
+    u ← portionAt w.graph code strideSize u
+    cuts := u :: cuts
+  let t ← series w.graph code (b.steps % strideSize) 0 u
+  _root_.guard (l.sites.get t.pc != some 0)
+  return (b,cuts.reverse,t)
+
 /-- Find the parts of a check that holds, each of `most` instructions. `past`
     is as in `checkIn`. -/
 partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
     (p : Flow) (fs : List Nat) (s : CState) (past : Option (Nat × CState) := none) : Option Found := do
   let span := l.length w code hops
   let own := 2 + span s
+  let before (a : Found) (d : Bool) (n : Nat) (x : Spot) : Found :=
+    match directCuts l w code s with
+    | some (b,cuts,t) => ⟨n,a.total+n,.long d b cuts t x a.parts⟩
+    | none => a.before d n x most
   let on (beside : Nat) := (strides arms g w l code goal past true p fs s).firstM fun x =>
-    (Found.of most arms g w l code goal (p.onto true) x.1 x.2 past).map (·.before true (own+beside) x most)
+    (Found.of most arms g w l code goal (p.walkNext true) x.1 x.2 past).map (before · true (own+beside) x)
   match p with
   | .choose i a b =>
     let (u,v) ← (l.next w code s).bind (DAG.fork g w code · i)
@@ -1087,8 +1151,8 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     let beside (c : Found) := match c.parts with
       | .whole => own + c.cost ≤ most
       | _ => false
-    if beside d && (c.cost ≥ d.cost || !beside c) then return c.before true (own+d.cost) x most
-    if beside c then return d.before false (own+c.cost) y most
+    if beside d && (c.cost ≥ d.cost || !beside c) then return before c true (own+d.cost) x
+    if beside c then return before d false (own+c.cost) y
     return ⟨own,own+c.total+d.total,.fork x y c.parts d.parts⟩
   | .branch i a b _ =>
     let t ← l.next w code s

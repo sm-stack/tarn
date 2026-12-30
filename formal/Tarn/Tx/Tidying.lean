@@ -692,7 +692,7 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
   | b,.step lo hi true p q => let (b,p) := drop dead b p; (b,.step lo hi true p q)
   | .read q j r,.step lo hi false p o =>
     let (r,p) := drop dead r p
-    if dead j then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
+    if dead j && !(q matches .padded _) then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
   | .alias y j r,.step lo hi false p o =>
     let (r,p) := drop dead r p
     if dead j then (r,.step lo hi true p o) else (.alias y j r,.step lo hi false p o)

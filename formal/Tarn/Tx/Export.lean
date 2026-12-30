@@ -142,6 +142,7 @@ def tableCount := 22
 def peekCount := 23
 def pokeCount := 24
 def sliceCount := 25
+def probeCount := 26
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -566,6 +567,17 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
       let j ← effect s!"CodeArg({at_})" []
       let (r,p) ← graph stays done (ctx.put (i+1) i j) rest
       return (r,.arg at_ j p)
+    if let (.log,.num marker :: .num addr :: .num len :: input) := (op,xs) then
+      if marker == probeCount then
+        let some pc := Precompile.ofAddr addr | throw "invalid precompile address"
+        unless len ≤ 32 * input.length && len < 65536 do throw "invalid precompile prefix"
+        let args ← input.mapM (scalar ctx)
+        let j ← effect s!"Probe({addr},{len})" args
+        let some (vars,rest) := copiedWords 4 0 rest | throw "a precompile binds its output words"
+        let ids ← (List.range 4).mapM fun k => effect s!"CodeWord({k})" []
+        let ctx := (i::vars).zip (j::ids) |>.foldl (fun t (i,j) => t.put (i+1) i j) ctx
+        let (r,p) ← graph stays done ctx rest
+        return (r,.closed (.probe pc len) args j (ids.zipIdx.foldr (fun (x,k) p => .read (.padded k) x p) p))
     if let some (n,a,off) := copyRead op xs then
       let a ← scalar ctx a
       let off ← scalar ctx off

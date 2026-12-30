@@ -67,6 +67,8 @@ pub enum Form {
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
     Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Closed(u16), ClosedSlice(u16),
+    /// Byte prefix, returning status and four padded CodeWord projections.
+    Probe(u16, u16),
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -134,7 +136,7 @@ impl Effect {
         match self {
             Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
                 !matches!(form, Form::Words | Form::Typed),
-            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | ClosedSlice(_) | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | ClosedSlice(_) | Probe(..) | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
         }
     }
 
@@ -157,6 +159,7 @@ impl Effect {
     /// How a line of a graph names it.
     pub fn line(self, tables: &[Vec<U256>]) -> String {
         match self {
+            Effect::Probe(addr, len) => format!("Probe({addr},{len})"),
             Effect::Data(t) => format!("Data({})", tables[t as usize].iter().map(U256::to_string).collect::<Vec<_>>().join(",")),
             _ => format!("{self:?}"),
         }
@@ -168,6 +171,13 @@ impl Effect {
             let address = address.parse().expect("precompile address");
             assert!(matches!(address, 1..=17 | 256) && arity == 2, "invalid closed slice");
             return ClosedSlice(address);
+        }
+        if let Some(args) = s.strip_prefix("Probe(").and_then(|n| n.strip_suffix(')')) {
+            let (addr, len) = args.split_once(',').expect("precompile address and byte count");
+            let addr = addr.parse().expect("precompile address");
+            let len = len.parse().expect("precompile byte count");
+            assert!(matches!(addr, 1..=17 | 256) && usize::from(len) <= 32 * arity, "invalid precompile prefix");
+            return Probe(addr, len);
         }
         if let Some(address) = s.strip_prefix("Closed(").and_then(|n| n.strip_suffix(')')) {
             let address = address.parse().expect("precompile address");
@@ -2240,6 +2250,18 @@ pub fn record(inputs: usize, kernel: impl FnOnce(&[Sym]) -> Vec<Sym>) -> (FGraph
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precompile_preserves_the_exact_prefix() {
+        let probe = Effect::Probe(2, 45);
+        assert_eq!(Effect::parse(&probe.line(&[]), 2), probe);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid precompile prefix")]
+    fn precompile_rejects_missing_input_words() {
+        Effect::parse("Probe(2,45)", 1);
+    }
 
     #[test]
     fn worker_parts_are_interned_in_caller_order() {

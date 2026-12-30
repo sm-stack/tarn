@@ -540,6 +540,17 @@ impl<'a> Builder<'a> {
                             0x61,hi,lo,0x5f,0x19,0xfa,0x61,0,0,0x57,0x5f,0x5f,0xfd,0x5b,0x5f,0x51];
                         op.relocate(RelocKind::Closed { wide: true, room: 0 }, 0, op.tail.len());
                     }
+                    Probe(address, len) => {
+                        self.store_words(id, &args, 128, ops);
+                        self.emit(ops, &[], false, false, r, 0, 152, None);
+                        let [ah, al] = address.to_be_bytes();
+                        let [hi, lo] = len.to_be_bytes();
+                        // DAG.probeCode clears the four output words before the call.
+                        ops.last_mut().unwrap().tail = vec![
+                            0x5f, 0x5f, 0x52, 0x5f, 0x60, 32, 0x52, 0x5f, 0x60, 64, 0x52, 0x5f, 0x60, 96, 0x52,
+                            0x60, 128, 0x5f, 0x61, hi, lo, 0x60, 128, 0x61, ah, al, 0x5f, 0x19, 0xfa,
+                        ];
+                    }
                     Closed(address) => {
                         self.store_words(id, &args, 0, ops);
                         let (bytes, kind) = closed_call(address, args.len());

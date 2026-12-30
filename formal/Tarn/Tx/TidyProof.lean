@@ -921,7 +921,7 @@ private theorem firstWord_lt (bs : List Nat) : firstWord bs < W := by
 
 theorem recovered_same {cd pc xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : closedRun cd pc xs k = closedRun cd pc xs k' := by
   simp only [closedRun,closedCall,recovered]
-  repeat' first | rfl | split | exact same _ _ (firstWord_lt _)
+  repeat' first | rfl | split | exact same _ _ (firstWord_lt _) | exact same _ _ (by decide)
 
 theorem pick_word {bs : List Nat} {off : Nat} : ∀ n i, ∀ x ∈ pick (codeWord bs off) n i, x < W
   | 0,_,_,h => by cases h
