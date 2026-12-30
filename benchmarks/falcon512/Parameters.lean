@@ -1,6 +1,6 @@
 /- Check every packed ROM entry against a primitive root. This does not
    connect the loop implementation to a polynomial specification. -/
-import Export
+import Main
 
 namespace Parameters
 set_option maxRecDepth 8192

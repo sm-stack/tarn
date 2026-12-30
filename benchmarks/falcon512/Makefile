@@ -33,8 +33,9 @@ fetch:
 verify:
 	$(TARN) check
 	$(TARN) build --no-verify $(BUILD_FLAGS)
-	$(TARN) test --profile
 	$(TARN) build --proof-only
+	if test -z "$(BUILD_FLAGS)"; then cd src && lake env lean ../$(ROOT)/tests/tx/OrderedClosure.lean; fi
+	forge test --gas-report
 	cd src && lake env lean -R .. -o .lake/build/lib/lean/Parameters.olean ../Parameters.lean
 	cd src && lake env leanchecker Parameters
 
@@ -49,7 +50,7 @@ vectors:
 
 audit:
 	$(TARN) audit .tarn/deployed.hex
-	cd $(ROOT)/formal && lake env leanchecker Tarn.Gen.GenArr
+	cd $(ROOT)/formal && lake env leanchecker Tarn.Tx.Segments
 
 tamper:
 	@set -e; for file in short flip; do \

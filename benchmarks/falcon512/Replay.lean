@@ -1,12 +1,12 @@
 /- Execute the source on the same bytes as revm with a concrete chain
    hash. Exercise rejection exhaustion independently of Keccak. -/
 import Statements
-import Tarn.Gen.Gen
+import Tarn.Tx.OrderedText
 
 #eval do
   for (name, expected) in [("kat0",1), ("kat16",1),
       ("norm34034726",1), ("norm34034727",0)] do
-    let data := (Tarn.Kernel.Gen.fromHex (← IO.FS.readFile ("../.tarn/" ++ name ++ ".hex"))).toArray
+    let data := (Tarn.Kernel.OrderedText.fromHex (← IO.FS.readFile ("../.tarn/" ++ name ++ ".hex"))).toArray
     let cd : Tarn.Call := {
       data := fun i => data[i]?.getD 0
       size := data.size
