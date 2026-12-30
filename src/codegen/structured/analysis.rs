@@ -3,7 +3,6 @@ use super::*;
 use std::sync::OnceLock;
 use crate::{effort, graph::Parts};
 use crate::codegen::{order_untried, repeats, slots, untried, worked};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Keep the source and its projection together. Only the projection gets
 /// cached regions. Turns, subfunctions and rewritten array graphs have their
@@ -37,7 +36,7 @@ impl Analysis {
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        let jobs = Self::workers().min(trials.len());
+        let jobs = slots::workers(Self::workers().min(trials.len()));
         let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
         // Keep a process-wide budget on its original thread. The ordered
         // tree must already have interned its parts before taking a snapshot.
@@ -50,19 +49,20 @@ impl Analysis {
         let kept = repeats::Kept::snapshot();
         // The widest forms are the last of the trials and take the longest, so
         // they go first and no worker is left alone with one.
-        let begun = AtomicUsize::new(0);
+        let left = slots::Trials::new(trials.len());
         let mut additions = Vec::with_capacity(jobs);
         let mut results = std::thread::scope(|scope| {
-            let begun = &begun;
+            let left = &left;
+            // Starting a thread or taking its results can fail as well.
+            let _alarm = left.alarm();
             let run = |lane| {
+                let _alarm = left.alarm();
                 Parts::intern(&parts);
                 repeats::Kept::inherit(&kept);
                 if count { repeats::start_counting(); }
                 let mut next = parts.len();
                 let mut results = Vec::new();
-                // The first worker has the slot of the process.
-                while let Some(_slot) = if lane == 0 { Some(None) } else { slots::wait(|| begun.load(Relaxed) >= trials.len()) } {
-                    let Some(index) = trials.len().checked_sub(1 + begun.fetch_add(1, Relaxed)) else { break };
+                while let Some((index, _slot)) = left.next(lane) {
                     let built = emit(&trials[index]);
                     let added = Parts::since(next);
                     next += added.len();

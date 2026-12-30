@@ -2,12 +2,15 @@
 //!
 //! TxSplit.lean lays out several facets side by side and one ends long before
 //! another. Each process may start as many workers as the build has jobs, and
-//! a worker takes a slot for each layout it makes: a locked file in the
-//! directory of `TARN_SLOTS`. The system drops the lock with the process, so a
-//! facet that is done, or was stopped, leaves its slots to the others. Which
-//! worker makes a layout decides no layout.
-use std::fs::{self, File};
-use std::path::PathBuf;
+//! no worker makes a layout without a slot: a locked file in the directory of
+//! `TARN_SLOTS`. A process takes one before it does anything and keeps it for
+//! its first worker. The others take one for each layout. The system drops the
+//! locks with the process, so a facet that is done, or was stopped, leaves its
+//! slots to the others. Which worker makes a layout decides no layout.
+use std::fs::{self, File, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -17,61 +20,241 @@ struct Pool {
 }
 
 impl Pool {
-    /// A slot that no other worker has. A lock that cannot be asked for is
-    /// taken: then the first worker of the process goes on alone.
-    fn free(&self) -> Option<File> {
-        (0..self.slots).find_map(|i| {
-            let file = File::options().create(true).append(true).open(self.dir.join(i.to_string())).ok()?;
-            file.try_lock().ok()?;
-            Some(file)
-        })
+    fn at(dir: &Path, slots: usize) -> Self {
+        // Where this fails, so does each lock.
+        let _ = fs::create_dir_all(dir);
+        Self { dir: dir.into(), slots }
     }
+
+    fn open(&self, name: &str) -> io::Result<File> {
+        File::options().create(true).append(true).open(self.dir.join(name))
+    }
+
+    fn free(&self) -> io::Result<Option<File>> {
+        for i in 0..self.slots {
+            let file = self.open(&i.to_string())?;
+            if got(file.try_lock())? { return Ok(Some(file)); }
+        }
+        Ok(None)
+    }
+
+    /// The slot of a process. While it waits it has the door locked, so that
+    /// the workers of the others do not take what one of them gives back.
+    fn first(&self) -> io::Result<File> {
+        let door = self.open("door")?;
+        while !got(door.try_lock())? { pause(); }
+        loop {
+            if let Some(slot) = self.free()? { return Ok(slot); }
+            pause();
+        }
+    }
+
+    /// A slot for one more worker, if no process waits for its first.
+    fn more(&self) -> io::Result<Option<File>> {
+        let door = self.open("door")?;
+        if got(door.try_lock_shared())? { self.free() } else { Ok(None) }
+    }
+}
+
+fn got(lock: Result<(), TryLockError>) -> io::Result<bool> {
+    match lock {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(why)) => Err(why),
+    }
+}
+
+fn pause() {
+    std::thread::sleep(Duration::from_millis(20));
 }
 
 fn pool() -> Option<&'static Pool> {
     static POOL: OnceLock<Option<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let dir = PathBuf::from(std::env::var_os("TARN_SLOTS")?);
-        fs::create_dir_all(&dir).ok()?;
-        Some(Pool { dir, slots: super::Analysis::workers() })
-    }).as_ref()
+    POOL.get_or_init(|| Some(Pool::at(Path::new(&std::env::var_os("TARN_SLOTS")?), super::Analysis::workers()))).as_ref()
 }
 
-/// The slot of the process itself, which works from its start to its end. It
-/// goes on without one if it finds none, so that no build waits for another.
-pub fn join() -> Option<File> {
-    pool()?.free()
+/// Wait for the slot of this process, which has it to its end. Whether it has
+/// one: not where the system gives no lock.
+pub fn join() -> bool {
+    static SLOT: OnceLock<Option<File>> = OnceLock::new();
+    SLOT.get_or_init(|| pool()?.first().ok()).is_some()
 }
 
-/// A slot for one layout, or `None` once `done` says that none is left to
-/// make. With no pool every worker has one.
-pub(super) fn wait(done: impl Fn() -> bool) -> Option<Option<File>> {
-    let Some(pool) = pool() else { return Some(None) };
-    while !done() {
-        if let Some(slot) = pool.free() { return Some(Some(slot)); }
-        std::thread::sleep(Duration::from_millis(20));
+/// How many of `jobs` workers to start. With a pool and no lock it is one: a
+/// build starts no more processes than it has jobs.
+pub(super) fn workers(jobs: usize) -> usize {
+    if pool().is_some() && !join() { jobs.min(1) } else { jobs }
+}
+
+/// What the workers of one process share: the layouts that are left to make.
+pub(super) struct Trials<'a> {
+    pool: Option<&'a Pool>,
+    begun: AtomicUsize,
+    all: usize,
+    stopped: AtomicBool,
+}
+
+/// Held by a worker. If it panics the others stop, also those that wait.
+pub(super) struct Alarm<'a>(&'a AtomicBool);
+
+impl Drop for Alarm<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() { self.0.store(true, SeqCst); }
     }
-    None
+}
+
+impl Trials<'static> {
+    pub(super) fn new(all: usize) -> Self { Trials::of(pool(), all) }
+}
+
+impl<'a> Trials<'a> {
+    fn of(pool: Option<&'a Pool>, all: usize) -> Self {
+        Self { pool, begun: AtomicUsize::new(0), all, stopped: AtomicBool::new(false) }
+    }
+
+    pub(super) fn alarm(&self) -> Alarm<'_> { Alarm(&self.stopped) }
+
+    fn over(&self) -> bool {
+        self.stopped.load(SeqCst) || self.begun.load(SeqCst) >= self.all
+    }
+
+    /// The next layout for `worker`, from the last to the first, and the slot
+    /// to hold while it makes it. The first worker has that of the process.
+    pub(super) fn next(&self, worker: usize) -> Option<(usize, Option<File>)> {
+        let slot = match self.pool.filter(|_| worker > 0) {
+            Some(pool) => loop {
+                if self.over() { return None; }
+                match pool.more() {
+                    Ok(Some(slot)) => break Some(slot),
+                    Ok(None) => pause(),
+                    Err(_) => return None,
+                }
+            },
+            None => None,
+        };
+        if self.over() { return None; }
+        Some((self.all.checked_sub(1 + self.begun.fetch_add(1, SeqCst))?, slot))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use std::process::Command;
+    use std::sync::mpsc;
 
     #[test]
-    fn a_slot_is_one_workers_until_it_drops_it() {
+    fn a_process_that_waits_for_its_slot_comes_before_more_workers() {
+        // Arrange: one process has both slots.
+        let tmp = tempfile::tempdir().unwrap();
+        let pool = Pool::at(tmp.path(), 2);
+        let own = pool.first().unwrap();
+        let waits = pool.open("door").unwrap();
+        waits.lock().unwrap();
+        assert!(pool.more().unwrap().is_none(), "the free slot is for the one that waits");
+        drop(waits);
+        let more = (0..500).find_map(|_| pool.more().unwrap().or_else(|| { pause(); None }));
+        assert!(more.is_some() && pool.more().unwrap().is_none());
+
+        // Act: another comes, and then the first gives one back.
+        let (told, tells) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| told.send(Pool::at(tmp.path(), 2).first().unwrap()));
+            let door = pool.open("door").unwrap();
+            while got(door.try_lock_shared()).unwrap() { door.unlock().unwrap(); pause(); }
+            assert!(tells.try_recv().is_err(), "no slot was free");
+            drop(more);
+            let second = tells.recv_timeout(Duration::from_secs(20)).unwrap();
+
+            // Assert
+            assert!(pool.more().unwrap().is_none(), "both are taken again");
+            drop(second);
+            // A test beside this one that starts a process holds a copy of
+            // the lock until that process runs.
+            assert!((0..500).any(|_| pool.more().unwrap().is_some() || { pause(); false }));
+        });
+        drop(own);
+    }
+
+    /// Each process runs this test again with `LOG` set and then does what
+    /// `Analysis::uniform` does. A line is written after a slot is taken and
+    /// before it is given back, so the log never shows more than there were.
+    #[test]
+    fn processes_side_by_side_have_no_more_workers_than_slots() {
+        const LOG: &str = "TARN_TEST_SLOTS_LOG";
+        const SLOTS: usize = 3;
+        if let Some(log) = std::env::var_os(LOG) {
+            let log = File::options().append(true).open(log).unwrap();
+            assert!(join());
+            let trials = Trials::new(12);
+            std::thread::scope(|scope| for worker in 0..workers(super::super::Analysis::workers()) {
+                let (trials, mut log) = (&trials, &log);
+                scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
+                    log.write_all(b"+").unwrap();
+                    std::thread::sleep(Duration::from_millis(15));
+                    log.write_all(b"-").unwrap();
+                });
+            });
+            return;
+        }
+
         // Arrange
         let tmp = tempfile::tempdir().unwrap();
-        let pool = || Pool { dir: tmp.path().into(), slots: 2 };
-        let (one, other) = (pool(), pool());
+        let log = tmp.path().join("log");
+        File::create(&log).unwrap();
+        let start = || Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "codegen::slots::tests::processes_side_by_side_have_no_more_workers_than_slots"])
+            .env(LOG, &log).env("TARN_SLOTS", tmp.path().join("slots")).env("TARN_JOBS", SLOTS.to_string())
+            .stdout(std::process::Stdio::null()).spawn().unwrap();
 
-        // Act
-        let (first, second) = (one.free(), other.free());
-        let third = one.free();
-        drop(first);
-        let fourth = other.free();
+        // Act: the first has all slots by the time the others come.
+        let mut processes = vec![start()];
+        while fs::metadata(&log).unwrap().len() < 8 { pause(); }
+        processes.extend((0..3).map(|_| start()));
+        for process in &mut processes { assert!(process.wait().unwrap().success()); }
 
         // Assert
-        assert!(second.is_some() && third.is_none() && fourth.is_some());
+        let (mut now, mut most) = (0usize, 0);
+        let said = fs::read(&log).unwrap();
+        for &line in &said {
+            if line == b'+' { now += 1 } else { now -= 1 }
+            most = most.max(now);
+        }
+        assert_eq!((said.len(), now), (4 * 12 * 2, 0));
+        assert!((2..=SLOTS).contains(&most), "{most} at once with {SLOTS} slots");
+    }
+
+    #[test]
+    fn a_worker_that_panics_stops_those_that_wait_for_a_slot() {
+        // Arrange: other processes have every slot and keep them.
+        let tmp = tempfile::tempdir().unwrap();
+        let (told, tells) = mpsc::channel();
+        let dir = tmp.path().to_owned();
+        let others = Pool::at(&dir, 2);
+        let _held = (others.first().unwrap(), others.first().unwrap());
+
+        // Act
+        std::thread::spawn(move || {
+            let pool = Pool::at(&dir, 2);
+            let trials = Trials::of(Some(&pool), 5);
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| std::thread::scope(|scope| {
+                let trials = &trials;
+                let run = |worker| scope.spawn(move || {
+                    let _alarm = trials.alarm();
+                    while trials.next(worker).is_some() { panic!("a layout failed"); }
+                });
+                let waits = run(1);
+                std::thread::sleep(Duration::from_millis(60));
+                assert!(!waits.is_finished());
+                run(0).join().unwrap();
+            })));
+            told.send((ended.is_err(), trials.begun.load(SeqCst))).unwrap();
+        });
+
+        // Assert
+        let (panicked, begun) = tells.recv_timeout(Duration::from_secs(20)).expect("the worker still waits");
+        assert!(panicked);
+        assert_eq!(begun, 1);
     }
 }

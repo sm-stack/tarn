@@ -2,7 +2,7 @@
 //! Smoke workers own their project directories and import the prebuilt Lean library.
 use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fs, path::Path, process::{Command, Stdio}};
 
 #[path = "costs.rs"]
 #[allow(dead_code)] // The build compares, and this only reads.
@@ -5825,19 +5825,25 @@ O 14
     assert!(one.0.contains("each method"));
     assert_eq!(one, four);
 
-    // Several processes share their workers. One that finds every slot taken
-    // still works, on its first thread.
+    // Several processes share their workers. One that finds a single slot works
+    // on its first thread, and one that finds none waits for it.
     let slots = dir.join("slots");
     fs::create_dir(&slots).unwrap();
-    for taken in [0, 4] {
-        let held: Vec<_> = (0..taken).map(|i| {
+    for taken in [0, 3, 4] {
+        let mut held: Vec<_> = (0..taken).map(|i| {
             let file = fs::File::create(slots.join(i.to_string())).unwrap();
             file.lock().unwrap();
             file
         }).collect();
-        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
-            .env("TARN_JOBS", "4").env("TARN_SLOTS", &slots).env_remove("TARN_TIME")
-            .args(["lean", "entry.graph", "shared", "Witness", "--small", "1"]).output().unwrap();
+        let mut started = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("TARN_JOBS", "4").env("TARN_SLOTS", &slots).env_remove("TARN_TIME").stdout(Stdio::piped()).stderr(Stdio::piped())
+            .args(["lean", "entry.graph", "shared", "Witness", "--small", "1"]).spawn().unwrap();
+        if taken == 4 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(started.try_wait().unwrap().is_none(), "it works without a slot");
+            held.clear();
+        }
+        let out = started.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8(out.stdout).unwrap(), one.0, "{taken} slots taken");
         for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {

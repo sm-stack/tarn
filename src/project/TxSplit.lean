@@ -124,6 +124,9 @@ def draw (name : String) (cut : Split.Cut) : IO Unit := do
     try graph.print finally discard <| IO.setStdout out
   (← IO.getStdout).flush
 
+/-- Where the processes of a build keep the slots of their workers. -/
+def slots := ".lake/slots"
+
 /-- Rebuild with the new constants. A schedule that no longer works or fits
     gives way to a fresh search before another cut is made. `jobs` is of the
     build: processes that run side by side share it through their slots
@@ -131,7 +134,7 @@ def draw (name : String) (cut : Split.Cut) : IO Unit := do
 def lay (cmd : String) (options : List String) (name : String) (room : Nat)
     (replay := false) (jobs := 1) : IO (List Nat) := do
   let args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray
-  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some ".lake/slots")]}
+  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some slots)]}
   if replay then
     let out ← run #["--replay","1"]
     if out.exitCode != 1 then
@@ -225,6 +228,8 @@ def run (args : List String) : IO Unit := do
   let form : Split.Form := ⟨(image_name% _root_.@ENTRY@).map ("_root_." ++ ·),words_of% _root_.@ENTRY@⟩
   let words := form.words.getD 0
   let read := read_of% _root_.@ENTRY@
+  -- An optimizer that outlived a build that was stopped has slots of its own.
+  if ← System.FilePath.pathExists slots then IO.FS.removeDirAll slots
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
   let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
