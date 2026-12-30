@@ -1434,6 +1434,26 @@ fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
     }
 }
 
+#[test]
+fn closed_calls_relocate_short_and_wide_arguments() {
+    for (address, inputs) in [(2, 1), (4, 8), (256, 5)] {
+        let args = " 0".repeat(inputs);
+        let graph = format!("W 0\neffect Caller -\neffect Closed({address}) 1{args}\neffect Return 2 2\nO 3\n");
+        let (_, _, mut built) = laid(&graph);
+        for marked in [false, true] {
+            if marked { built.leave_room("").unwrap(); }
+            let code = built.linked();
+            let world = evmrun::World::new(&code);
+            let result = world.call(&[0; 32]);
+            assert_eq!(result.error, None);
+            let expected = if address == 2 {
+                evmrun::from_hex("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925")
+            } else { vec![0; 32] };
+            assert_eq!(result.output, expected);
+        }
+    }
+}
+
 const RECOVERS: &str = "W 0\nW 32\nW 64\nW 96\neffect Caller -\neffect Recover 4 0 1 2 3\neffect Return 5 5\nO 6\n";
 
 /// A digest, `v` and a signature of it, which is that of `SIGNER` for 28.

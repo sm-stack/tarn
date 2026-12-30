@@ -803,7 +803,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>
                 Some((0, xs.words()[op.operands()..].to_vec())),
             // The answer lies right after the input.
-            LOp::Effect(Recover, xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
+            LOp::Effect(Closed(_), xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
             LOp::Effect(ReplyWord | CodeArg(_) | Data(_), ..) => Some((0, vec![id as u32])),
             LOp::Effect(..) => Some((0, Vec::new())),
             LOp::Ite(..) if self.joins.contains(&id) => None,

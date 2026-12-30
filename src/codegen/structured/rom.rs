@@ -102,7 +102,7 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
                 patch(1, base + at + 7)?;
                 patch(4, base + entry)?;
             }
-            RelocKind::PackLow | RelocKind::CopyWords | RelocKind::Recover(_) => {
+            RelocKind::PackLow | RelocKind::CopyWords | RelocKind::Closed { .. } => {
                 if kind == RelocKind::PackLow {
                     built.loops_at.push((at + 34, 63));
                 } else if kind == RelocKind::CopyWords {
@@ -142,7 +142,10 @@ pub(super) fn jumps(kind: RelocKind) -> Vec<(usize, usize)> {
     match kind {
         RelocKind::PackLow => vec![(7, 26), (32, 10)],
         RelocKind::CopyWords => vec![(2, 11), (8, 40), (34, 19)],
-        RelocKind::Recover(room) => vec![(17, 23 + room)],
+        RelocKind::Closed { wide, room } => {
+            let extra = if wide { 4 } else { 0 };
+            vec![(17 + extra, 23 + extra + room)]
+        }
         _ => vec![],
     }
 }

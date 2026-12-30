@@ -1,7 +1,7 @@
 //! Room for the mark of a facet (`Tarn/Tx/Marking.lean`). The generator turns
 //! each REVERT of a proved code into a jump to one that also tells of a revert
 //! with no data. A jump takes four bytes, so a facet is laid out with three
-//! zeros after each REVERT, also after the one inside of `RECOVER`. Nothing runs
+//! zeros after each REVERT, also after the one inside of a closed call. Nothing runs
 //! them: every path keeps its gas.
 //!
 //! The mark itself is put in by Lean, after the proof of this code.
@@ -94,14 +94,15 @@ mod tests {
     #[test]
     fn only_the_known_sequence_with_a_revert_is_kept_whole() {
         // What a relocation covers is no list of instructions to `Program`.
+        let (recover, kind) = closed_call(1, 4);
         let packs = crate::codegen::ops::pack_low(4);
-        let with: Vec<&[u8]> = [&RECOVER[..], &CALL_COPY, &COPY_WORDS, &ARRAY_SELECT, &packs].into_iter().filter(|code| reverts(code).next().is_some()).collect();
-        assert_eq!(with, [&RECOVER[..]]);
-        let wide = roomy(&RECOVER);
-        assert_eq!(wide.len(), RECOVER.len() + ROOM);
-        assert_eq!(rom::jumps(RelocKind::Recover(0)), [(17, 23)]);
-        let [(site, target)] = rom::jumps(RelocKind::Recover(ROOM))[..] else { panic!("one jump") };
+        let with: Vec<&[u8]> = [&recover[..], &CALL_COPY, &COPY_WORDS, &ARRAY_SELECT, &packs].into_iter().filter(|code| reverts(code).next().is_some()).collect();
+        assert_eq!(with, [&recover[..]]);
+        let wide = roomy(&recover);
+        assert_eq!(wide.len(), recover.len() + ROOM);
+        assert_eq!(rom::jumps(kind), [(17, 23)]);
+        let [(site, target)] = rom::jumps(RelocKind::Closed { wide: false, room: ROOM })[..] else { panic!("one jump") };
         assert_eq!((wide[site - 1], wide[target]), (0x61, 0x5b));
-        assert!(Item::Code(wide).whole() && Item::Code(RECOVER.to_vec()).whole() && !Item::Code([&[0x7f][..], &[0; 32]].concat()).whole());
+        assert!(Item::Code(wide).whole() && Item::Code(recover.to_vec()).whole() && !Item::Code([&[0x7f][..], &[0; 32]].concat()).whole());
     }
 }

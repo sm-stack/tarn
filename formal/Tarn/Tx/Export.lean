@@ -112,7 +112,7 @@ code followed by a bind for each word, a word of arithmetic that what
 follows names, bytes that are hashed, logged or sent, and an entry of a
 table of constants. -/
 def argCount := 8
-def recoverCount := 9
+def closedCount := 9
 def readCount := 10
 def hashCount := 11
 def askCount := 12
@@ -623,7 +623,7 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
         if n == askCount || n == createCount then match rest with
           | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
           | _ => throw "a call names its kind and its input"
-        else if n == lookCount then match rest with
+        else if n == lookCount || n == closedCount then match rest with
           | .num kind :: rest => pure (n,(kind,0),rest)
           | _ => throw "a question names its kind"
         else pure (n,(0,0),rest)
@@ -669,9 +669,10 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
       | .basefee, [] => pure ("BaseFee", Flow.read .basefee)
       | .blobbasefee, [] => pure ("BlobBaseFee", Flow.read .blobbasefee)
       | .log, ds =>
-        if count == recoverCount then
-          unless ds.length == 4 do throw "ecrecover takes four words"
-          pure ("Recover", Flow.recover ds)
+        if count == closedCount then
+          let some pc := Precompile.ofAddr call.1 | throw "invalid precompile address"
+          unless 32 * ds.length < 65536 do throw "precompile input length exceeds PUSH2"
+          pure (s!"Closed({call.1})", Flow.closed pc ds)
         else if count == askCount then
           let some x := askOf call.1 call.2 ds | throw "invalid call operands"
           pure x
@@ -747,7 +748,7 @@ private def Flow.landing (js : List Nat) : Flow → Flow
   | .require i d p => .require i d (p.landing js)
   | .choose i a b => .choose i (a.landing js) (b.landing js)
   | .arg i j p => .arg i j (p.landing js)
-  | .recover xs j p => .recover xs j (p.landing js)
+  | .closed pc xs j p => .closed pc xs j (p.landing js)
   | .ask q x j p => .ask q x j (p.landing js)
   | .look q j p => .look q j (p.landing js)
   | .code a o ids p => .code a o ids (p.landing js)
@@ -1251,7 +1252,7 @@ private def edits (c : Kernel.Ctx) (n : Nat) (l : Bool) : Flow → Array (Nat ×
   | .log _ _ p => edits c n true p
   | .choose _ p q | .loop _ p q => both (edits c n l p) (edits c n l q)
   | .branch _ p q r => both (both (edits c n l p) (edits c n l q)) (edits c n l r)
-  | .read _ _ p | .arg _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p
+  | .read _ _ p | .arg _ _ p | .require _ _ p | .method p | .closed _ _ _ p | .ask _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => edits c n l p
   | .built _ _ _ _ o p => edits c n (l || o matches .log _) p
   | _ => (#[],#[])

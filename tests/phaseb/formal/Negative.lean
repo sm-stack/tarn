@@ -78,8 +78,8 @@ example : [Flow.read .retSize 0 (.finish []), .reply 0 0 (.finish []), .relay tr
     .loop ⟨0,0,0,0,0,[],[],false⟩ (.reply 0 0 .pass) (.finish [])].all (!·.deaf) = true := by decide +kernel
 example : (Flow.ask (.static 0 0) (.words []) 0 (.reply 0 0 (.finish []))).deaf = true := by decide +kernel
 -- And every instruction that leaves a reply, a creation and ecrecover too.
-example : [Flow.ask (.static 0 0) (.words []) 0 .pass, .recover [] 0 .pass, .create 0 none (.image []) 0 .pass,
-    .read .caller 0 (.choose 0 .pass (.recover [] 0 .pass))].all (!·.still) = true := by decide +kernel
+example : [Flow.ask (.static 0 0) (.words []) 0 .pass, .closed .ecRecover [] 0 .pass, .create 0 none (.image []) 0 .pass,
+    .read .caller 0 (.choose 0 .pass (.closed .ecRecover [] 0 .pass))].all (!·.still) = true := by decide +kernel
 
 -- Changed codes of the call before the join: another kind of call, the caller
 -- as its address, a value, the jump past the start of the join, and one word

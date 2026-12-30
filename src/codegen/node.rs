@@ -1,7 +1,7 @@
 use super::ops::pack_low;
 use super::structured::joined;
 use super::{
-    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, RECOVER,
+    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, closed_call,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 use crate::lower::{LOp, MemDomain};
@@ -530,12 +530,26 @@ impl<'a> Builder<'a> {
                         call.call = Some(TailSite::Call(u32::MAX));
                     }
                     Head => self.enter_turns(id, ops),
-                    Recover => {
+                    Closed(address) => {
                         self.store_words(id, &args, 0, ops);
-                        self.emit(ops, &[], false, false, r, 0, 3151, None);
+                        let (bytes, kind) = closed_call(address, args.len());
+                        // As for open calls, charge input-dependent work in the execution profile.
+                        let words = args.len() as u32;
+                        let work = match address {
+                            1 => 3000,
+                            2 => 60 + 12 * words,
+                            3 => 600 + 120 * words,
+                            4 => 15 + 3 * words,
+                            6 => 150,
+                            7 => 6000,
+                            8 => 45000 + 34000 * (words / 6),
+                            256 => 6900,
+                            _ => 0,
+                        };
+                        self.emit(ops, &[], false, false, r, 0, 151 + work, None);
                         let op = ops.last_mut().unwrap();
-                        op.tail = RECOVER.to_vec();
-                        op.relocate(RelocKind::Recover(0), 0, RECOVER.len());
+                        op.tail = bytes;
+                        op.relocate(kind, 0, op.tail.len());
                     }
                     Finish | Carry | Check | Panic(_) | Refuse(_) => {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
@@ -549,7 +563,7 @@ impl<'a> Builder<'a> {
                 if let (Data(_), Some(held)) = (op, self.held.get_mut(&region)) {
                     held.iter_mut().take(32).for_each(|byte| *byte = None);
                 }
-                if let Some(at) = op.result_at() {
+                if let Some(at) = op.result_at(xs.words().len()) {
                     let held = self.held.entry(region).or_default();
                     held.resize(held.len().max(at + 32), None);
                     (0..32).for_each(|j| held[at + j] = Some((id as u32, j as u8)));

@@ -83,7 +83,7 @@ def Match.forks (m : Match) (st : Seen) (pl : Plan) : Flow → Flow → Bool
 
 /-- What follows a step. The ways of a `choose` are two, and `yes` says which. -/
 def Flow.onto (yes : Bool) : Flow → Flow
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .branch _ _ _ p | .loop _ _ p
   | .built _ _ _ _ _ p => p
   | .choose _ a b => cond yes a b
@@ -115,7 +115,7 @@ def Flow.take : Flow → Nat → Flow
   | .require i d p,n+1 => .require i d (p.take n)
   | .method p,n+1 => .method (p.take n)
   | .arg i j p,n+1 => .arg i j (p.take n)
-  | .recover xs j p,n+1 => .recover xs j (p.take n)
+  | .closed pc xs j p,n+1 => .closed pc xs j (p.take n)
   | .ask q x j p,n+1 => .ask q x j (p.take n)
   | .look q j p,n+1 => .look q j (p.take n)
   | .code a off js p,n+1 => .code a off js (p.take n)
@@ -130,7 +130,7 @@ def Flow.take : Flow → Nat → Flow
 def Flow.drop : Flow → Nat → Flow
   | p,0 => p
   | .read _ _ p,n+1 | .write _ _ _ p,n+1 | .log _ _ p,n+1 | .branch _ _ _ p,n+1 | .require _ _ p,n+1 | .method p,n+1
-  | .arg _ _ p,n+1 | .recover _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
+  | .arg _ _ p,n+1 | .closed _ _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
   | .reply _ _ p,n+1 | .loop _ _ p,n+1 | .alias _ _ p,n+1 | .built _ _ _ _ _ p,n+1 => p.drop n
   | p,_ => p
 
@@ -140,7 +140,7 @@ def Plan.drop : Flow → Nat → Plan → Plan
   | .branch _ _ _ p,n+1,pl => drop p n pl.other.other
   | .loop _ _ p,n+1,pl => drop p n pl.other
   | .read _ _ p,n+1,pl | .write _ _ _ p,n+1,pl | .log _ _ p,n+1,pl | .require _ _ p,n+1,pl | .method p,n+1,pl
-  | .arg _ _ p,n+1,pl | .recover _ _ p,n+1,pl | .ask _ _ _ p,n+1,pl | .look _ _ p,n+1,pl | .code _ _ _ p,n+1,pl
+  | .arg _ _ p,n+1,pl | .closed _ _ _ p,n+1,pl | .ask _ _ _ p,n+1,pl | .look _ _ p,n+1,pl | .code _ _ _ p,n+1,pl
   | .create _ _ _ _ p,n+1,pl | .reply _ _ p,n+1,pl | .alias _ _ p,n+1,pl | .built _ _ _ _ _ p,n+1,pl => drop p n pl.next
   | _,_,pl => pl
 
@@ -170,7 +170,7 @@ theorem take_eval (v cd) : ∀ (p : Flow) (n : Nat) (ex : Extra) (k : Tail), ((p
     | succ n =>
       simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢
       rw [ih n ex k (by simp only [Flow.still,Bool.or_eq_true,Bool.and_eq_true] at h ⊢; exact h.imp (·.2) id)]
-  | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n ex k h
     cases n with
     | zero => rfl
@@ -203,7 +203,7 @@ theorem drop_buffered : ∀ {p : Flow} {n : Nat}, (p.drop n).buffered = true →
   intro p
   induction p with
   | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
-  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | reply _ _ p ih | alias _ _ p ih | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n h; cases n with
     | zero => exact h
     | succ n => exact ih (n := n) h
@@ -218,7 +218,7 @@ theorem take_buffered : ∀ {p : Flow} {n : Nat}, (p.take n).buffered = true →
   intro p
   induction p with
   | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
-  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+  | reply _ _ p ih | alias _ _ p ih | closed _ _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
     intro n h; cases n with
     | zero => cases h
     | succ n => exact ih (n := n) h
@@ -436,7 +436,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
           checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
         (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
   | .arg i j _,fs,s => (((l.next w code s).bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
-  | .recover xs j _,fs,s => (((l.next w code s).bind fun t => recover g w code t xs j).map fun t => (kept g [j] fs,t)).toList
+  | .closed pc xs j _,fs,s => (((l.next w code s).bind fun t => checkClosed g w code t pc xs j).map fun t => (kept g [j] fs,t)).toList
   | .ask q x j _,fs,s =>
     (((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
   | .create a salt x j _,fs,s =>
@@ -617,7 +617,7 @@ theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms
     refine ⟨ok.1,builtOk_mono (fun fs r eq => ?_) ok.2⟩
     cases of_decide_eq_true eq
     exact next
-  | read | write | log | arg | recover | ask | create | look | code | reply =>
+  | read | write | log | arg | closed | ask | create | look | code | reply =>
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
     simp only [checkIn,ht,Option.any_some]
     exact next
@@ -1027,7 +1027,7 @@ def Flow.steps : Flow → Nat
   | .method p => p.steps
   | .choose _ a b | .loop _ a b => a.steps + b.steps + 1
   | .branch _ a b p => a.steps + b.steps + p.steps + 1
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
   | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p | .built _ _ _ _ _ p => p.steps + 1
   | _ => 1
 
@@ -1111,7 +1111,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     if own + span j + c.total ≤ most then return ← on (span j + c.total)
     let e ← Found.of most arms g w l code goal rest fs b past
     return ⟨own+span j,own+span j+c.total+e.total,.turn (fs,a) (fs,b) back c.parts e.parts⟩
-  | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
+  | .require .. | .read .. | .write .. | .log .. | .arg .. | .closed .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .built base start b _ o q =>
     let y : Stage := ⟨fs,start,base+1,← begin g base start s⟩
@@ -1189,7 +1189,7 @@ def past (pl : Plan) (st : Seen) (p q : Flow) : Option Seen :=
   | .write .. | .log .. => some st
   | .method _ => some was
   | .require i _ _ => some (cond pl.skip st (m.know 16 true i st))
-  | .arg _ j _ | .recover _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
+  | .arg _ j _ | .closed _ _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
   | .ask _ _ j _ => m.both st 1 j
   | .create _ _ _ j _ => m.both st (2^160-1) j
   | .code _ _ js _ => m.boths js st

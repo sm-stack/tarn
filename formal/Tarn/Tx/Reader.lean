@@ -1064,7 +1064,12 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return marked DAG.hashCount ps k
   if a.isAppOfArity ``Tx.recover 4 then
     forget k
-    return marked DAG.recoverCount (a.getAppArgs.map scalarArg) k
+    return marked DAG.closedCount (#[mkRawNatLit 1] ++ a.getAppArgs.map scalarArg) k
+  if a.isAppOfArity ``Tx.precompile 2 then
+    forget k
+    let addr ← whnf (mkApp (mkConst ``Precompile.addr) (a.getArg! 0))
+    let some i ← getNatValue? addr | throwError "a closed call needs a literal precompile"
+    return marked DAG.closedCount (#[mkRawNatLit i] ++ (← txWords a.appArg!)) k
   if a.isAppOfArity ``Link.peek 2 then
     unless isTable (a.getArg! 0) do throwError noTable
     return marked DAG.peekCount #[(a.getArg! 0).getArg! 0,scalarArg a.appArg!] (taggedCont k)
@@ -1255,7 +1260,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let breaks := t.isAppOf ``Link.filled
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
-    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover].any e.isAppOf).isSome
+    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover,``Tx.precompile].any e.isAppOf).isSome
     if calls && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     if let some words ← tabled? type then
@@ -1861,7 +1866,7 @@ private partial def Flow.lists : DAG.Flow → List Writes
       | _ => []) ++ Grow.lists s ++ lists p
   | .choose _ a b | .loop _ a b => lists a ++ lists b
   | .branch _ a b p => lists a ++ lists b ++ lists p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => lists p
   | _ => []
 
@@ -2686,14 +2691,14 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← (if rule == ``Link.mapping then (continueWith ·) else changeWith) (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
-  if a.isAppOfArity ``Tx.recover 4 then
-    let here ← Track.here run ``DAG.Flow.recover
+  if a.isAppOfArity ``Tx.recover 4 || a.isAppOfArity ``Tx.precompile 2 then
+    let here ← Track.here run ``DAG.Flow.closed
     let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
       let on := here.map fun (t,all) =>
-        {t with run := goOn all all[8]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[7]! x) s d}
+        {t with run := goOn all all[9]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[8]! x) s d}
       let h ← linkAction cd hash eq lists s (k.beta #[x]) on
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
-    return mkAppN (mkConst ``Link.recovered) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
+    return mkAppN (mkConst (if a.isAppOf ``Tx.recover then ``Link.recovered else ``Link.precompiled)) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   let under (x : Name) (type : Expr) (on : Expr → Option Track) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
     let h ← linkAction cd hash eq lists s (k.beta #[x]) (on x)
     return (← mkLambdaFVars #[x] (← inferType h).appArg!,← mkLambdaFVars #[x] h)

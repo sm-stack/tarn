@@ -4,7 +4,7 @@ import Tarn.Tx.Control
 import Tarn.Tx.Counted
 import Tarn.Tx.Copy
 import Tarn.Tx.Buffer
-import Tarn.Tx.RecoverProof
+import Tarn.Tx.Closed
 import Tarn.Tx.Create
 import Tarn.Tx.Code
 
@@ -31,8 +31,8 @@ inductive Flow where
   | arg (i j : Nat) (next : Flow)
   /-- Return the image and then words `xs`. -/
   | deploy (xs : List Nat)
-  /-- ecrecover of four words. A failed call reverts. -/
-  | recover (xs : List Nat) (id : Nat) (next : Flow)
+  /-- Closed precompile on whole words. A failed call reverts. -/
+  | closed (pc : Precompile) (xs : List Nat) (id : Nat) (next : Flow)
   /-- A call of unknown code. Its status becomes word `id`. -/
   | ask (q : Ask) (input : Input) (id : Nat) (next : Flow)
   | look (q : Look) (id : Nat) (next : Flow)
@@ -82,8 +82,8 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .finish xs,_ => fun e s => .pure (xs.map (v e)) s
   | .arg i j p,k => fun e s => eval v cd ex p k (bindWord e j (wordAt ex.args i)) s
   | .deploy xs,_ => fun e s => Tx.deploy ex.image (xs.map (v e)) cd s
-  | .recover xs j p,k => fun e s =>
-    recovered cd (xs.map (v e)) fun d a => eval v cd {ex with ret := d} p k (bindWord e j a) s
+  | .closed pc xs j p,k => fun e s =>
+    closedCall cd pc (xs.map (v e)) fun d a => eval v cd {ex with ret := d} p k (bindWord e j a) s
   | .ask q x j p,k => fun e s =>
     q.eval cd (v e) s (x.bytes cd.toCall (v e)) fun d a s =>
       eval v cd {ex with ret := d} p k (bindWord e j a) s
@@ -107,7 +107,7 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
-  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .look _ j p | .reply _ j p
+  | .read _ j p | .arg _ j p | .closed _ _ j p | .ask _ _ j p | .look _ j p | .reply _ j p
   | .create _ _ _ j p | .alias _ j p => j :: p.binds
   | .code _ _ js p => js ++ p.binds
   | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
@@ -138,7 +138,7 @@ def Flow.deaf : Flow → Bool
 
 /-- No instruction here writes the buffer. -/
 def Flow.still : Flow → Bool
-  | .recover _ _ _ | .ask _ _ _ _ | .create _ _ _ _ _ => false
+  | .closed _ _ _ _ | .ask _ _ _ _ | .create _ _ _ _ _ => false
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p
   | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.still
   | .branch _ a b p => a.still && b.still && p.still
@@ -177,7 +177,7 @@ theorem deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Flow) (k : Tail)
     cases o <;> simp only [Out.eval,Out.still,Bool.not_true,Bool.not_false,Bool.false_or] at h ⊢
     all_goals rw [deaf_eval v cd ex d p k h.2,deaf_eval v cd ex ex.ret p k h.2]
   | .reply _ _ _,_,h | .relay _,_,h => by cases h
-  | .revert _,_,_ | .pass,_,_ | .buffer _ _,_,_ | .finish _,_,_ | .deploy _,_,_ | .recover _ _ _,_,_
+  | .revert _,_,_ | .pass,_,_ | .buffer _ _,_,_ | .finish _,_,_ | .deploy _,_,_ | .closed _ _ _ _,_,_
   | .ask _ _ _ _,_,_ | .create _ _ _ _ _,_,_ | .destroys _,_,_ | .next _ _,_,_ => rfl
 
 def Flow.run (g : Nodes) (cd : TxCall) := Flow.eval (value g cd) cd
@@ -433,8 +433,8 @@ def checkIn (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (c
   | .arg i j p, fs, s, goal, past =>
     ((l.next w code s).bind fun t => arg w code t l.image i j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .deploy xs, _, s, _, _ => (l.next w code s).any fun t => installs g w code t l.image xs
-  | .recover xs j p, fs, s, goal, past =>
-    ((l.next w code s).bind fun t => recover g w code t xs j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
+  | .closed pc xs j p, fs, s, goal, past =>
+    ((l.next w code s).bind fun t => checkClosed g w code t pc xs j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .ask q x j p, fs, s, goal, past =>
     ((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .create a salt x j p, fs, s, goal, past =>
@@ -635,10 +635,10 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     simp only [checkIn,Option.any_eq_true] at h
     obtain ⟨t,hs,ht⟩ := h
     exact next_ok v hs (installs_ok v size ht)
-  | .recover xs j p,fs,s,goal,past,z,k,h,lo,hk => by
+  | .closed pc xs j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (recover_ok v ht fun d =>
+    exact next_ok v hs (closed_ok v ht fun d =>
       checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
   | .ask q x j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h

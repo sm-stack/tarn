@@ -550,7 +550,7 @@ def Flow.buffered : Flow → Bool
   | .built .. => true
   | .choose _ a b | .loop _ a b => a.buffered || b.buffered
   | .branch _ a b p => a.buffered || b.buffered || p.buffered
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffered
   | _ => false
 
@@ -663,10 +663,10 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
     | .arg i' j' p' => Nat.beq i i' && Nat.beq j' (m.at_ j) &&
         (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
     | _ => false
-  | .recover xs j p,pl,st,b =>
+  | .closed pc xs j p,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     match b with
-    | .recover xs' j' p' => decide (xs' = xs.map m.at_) && st.has xs && Nat.beq j' (m.at_ j) &&
+    | .closed pc' xs' j' p' => decide (pc' = pc ∧ xs' = xs.map m.at_) && st.has xs && Nat.beq j' (m.at_ j) &&
         (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
     | _ => false
   | .ask q x j p,pl,st,b =>

@@ -9,7 +9,6 @@ import Tarn.Proof.CheckedNat
 import Tarn.Tx.RuleSets
 import Tarn.Tx.Cases
 import Tarn.Tx.Calls
-import Tarn.Tx.Recover
 import Tarn.Tx.Immutable
 import Tarn.Tx.Link
 import Tarn.Tx.Schema

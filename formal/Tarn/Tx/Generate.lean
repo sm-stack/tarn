@@ -41,7 +41,7 @@ private def Flow.zeroFills (g : Nodes) : Flow → List Nat → List ZeroFill
       p.zeroFills g (kept g (a.binds ++ b.binds) fs)
   | .built _ _ b _ o p,fs => b.zeroFills g fs ++ p.zeroFills g (kept g (b.binds ++ o.binds) fs)
   | .loop h b p,fs => b.zeroFills g (kept g h.ids fs) ++ p.zeroFills g (kept g h.ids fs)
-  | .read _ j p,fs | .arg _ j p,fs | .recover _ j p,fs | .ask _ _ j p,fs | .look _ j p,fs
+  | .read _ j p,fs | .arg _ j p,fs | .closed _ _ j p,fs | .ask _ _ j p,fs | .look _ j p,fs
   | .create _ _ _ j p,fs | .reply _ j p,fs | .alias _ j p,fs => p.zeroFills g (kept g [j] fs)
   | .code _ _ js p,fs => p.zeroFills g (kept g js fs)
   | .write _ _ _ p,fs | .log _ _ p,fs => p.zeroFills g fs
@@ -943,7 +943,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .look q j _ => (look a.nodes w code t q j).isSome
       | .code i off js _ => (codeCopy a.nodes w code t i off js).isSome
       | .reply i j _ => (copy a.nodes w code t i j).isSome
-      | .recover xs j _ => (recover a.nodes w code t xs j).isSome
+      | .closed pc xs j _ => (checkClosed a.nodes w code t pc xs j).isSome
       | .ask q x j _ => (ask a.nodes w code t q x j (elem · fs)).isSome
       | .create v salt x j _ => (make a.nodes w code l.image t v salt x j).isSome
       | .revert x => raises a.nodes w code t x
@@ -952,10 +952,12 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | _ => true
     let (b,t) ← match p with
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)
-      | .recover .. =>
-        let start pc := [0,3].any fun z => isRoom code (pc+23) z &&
-          (recoverCode (pc+(23+z)) z).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
-        span w code s (← stop "call of ecrecover" start) (takes := takes)
+      | .closed pre xs .. =>
+        let n := 32 * xs.length
+        let b := wideCall pre n
+        let start pc := [0,3].any fun z => isRoom code (pc+(23+4*b)) z &&
+          (closedCode pre n b (pc+(23+4*b+z)) z).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
+        span w code s (← stop "closed precompile" start) (takes := takes)
       | .ask q x .. =>
         let start pc := match x with
           | .tail .. => opcode code pc == some (EVM.ofStock .mstore,pc+1) &&
@@ -1049,8 +1051,8 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         unless goal.all fun g => g.tags.isEmpty || g == j do
           .error {said := s!"another stack at the join at PC {t.pc}, {Gen.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
         pure {exit := some j}
-      | .recover xs j p => do
-        let some u := recover a.nodes w code t xs j | .error (halted code t s!"ecrecover at PC {t.pc}, {Gen.state t}")
+      | .closed pc xs j p => do
+        let some u := checkClosed a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {Gen.state t}")

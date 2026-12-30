@@ -271,7 +271,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Graph",
-        "8c43ad5540c00430f59e27d02f58f50192cf73419afddb79c488a2103982d441",
+        "d3edc1632a2c142d46a1ebf4db42fd1eae8e3ff2102d24147f0b745e5146b101",
         HashOnly,
     ),
     (
@@ -301,7 +301,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Flow",
-        "c3c3606500d04d0f40f333a083895a58351dc0fe370395285c21ebc1670bac6a",
+        "308f3d623d216958cca64893cb039b05cb755f43d2fd63c7299e8641b914e292",
         HashOnly,
     ),
     (
@@ -312,16 +312,6 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Countdown",
         "62495caf471cf45e2dc28fa05e0421658f0f703c273070807b3fb28a3bd79680",
-        HashOnly,
-    ),
-    (
-        "Tx/Recover",
-        "1e4fc651488b138c25b9fce3c4328df721a873755458883208bb792730862dc0",
-        Semantic,
-    ),
-    (
-        "Tx/RecoverProof",
-        "bd624a96160ccf9b112cc4f0cb7bf223f0a8a00dcc6ac59678168aa945604ac1",
         HashOnly,
     ),
     (
@@ -376,7 +366,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "db0c185feb13f0cf73a40156026a4e354365cd13bdb1dd5e24f9419a4f3b601b",
+        "7d470860de1dee99433e26d8279525402bcbe5041300b16a10df25f8a7007011",
         HashOnly,
     ),
     (
@@ -431,7 +421,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "32ae4dfc57b6e27c9d195e07aca5120026d556df07b7716d0441848279bd5341",
+        "41573592bd9e6d98562fac9ee4fdc191037ac7c777621ffcf4a73ac49b611dd4",
         HashOnly,
     ),
     (
