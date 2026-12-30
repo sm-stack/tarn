@@ -21,9 +21,9 @@ private def changed (old new : List Nat) : Option (List Nat) := (patch code 0 ol
 
 theorem original : refused code = [] := by decide +kernel
 
-/-- Where a call is, by its place in `program`, and the region at three depths. -/
+/-- Where a call is, by its place in `program`, and the region at four depths. -/
 private def calls := [1,4,7,9]
-private def region := [11,12,13]
+private def region := [11,12,13,14]
 
 theorem places : (program.zipIdx.filterMap fun (b,k) => match b.exit with | .call .. => some k | _ => none) = calls ∧
     (program.zipIdx.filterMap fun (b,k) => match b.exit with | .back => some k | _ => none) = region := by decide +kernel
@@ -32,11 +32,11 @@ theorem places : (program.zipIdx.filterMap fun (b,k) => match b.exit with | .cal
 
 /-- PUSH1 of the return address, PUSH1 of the region, JUMP: `sync` goes back to
     another JUMPDEST, or to none. -/
-theorem rejectReturn : changed [0x60,0x55,0x60,0xfb,0x56] [0x60,0x57,0x60,0xfb,0x56] = some [1] ∧
-    changed [0x60,0x55,0x60,0xfb,0x56] [0x60,0x56,0x60,0xfb,0x56] = some [1] := by decide +kernel
+theorem rejectReturn : changed [0x60,0x58,0x60,0xfa,0x56] [0x60,0x5a,0x60,0xfa,0x56] = some [1] ∧
+    changed [0x60,0x58,0x60,0xfa,0x56] [0x60,0x59,0x60,0xfa,0x56] = some [1] := by decide +kernel
 
 /-- It goes to another place than the region. -/
-theorem rejectTarget : changed [0x60,0x55,0x60,0xfb,0x56] [0x60,0x55,0x60,0x57,0x56] = some [1] := by decide +kernel
+theorem rejectTarget : changed [0x60,0x58,0x60,0xfa,0x56] [0x60,0x58,0x60,0x5a,0x56] = some [1] := by decide +kernel
 
 /-- TIMESTAMP, or the slot of the rate: NUMBER, or the slot after it. All
     depths refuse the region, and no caller. -/

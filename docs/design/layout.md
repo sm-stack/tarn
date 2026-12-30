@@ -145,6 +145,45 @@ frame is laid out once for each schedule. Two things keep that short:
   frame takes it from there. Its work is counted again, so the limits of the
   search, and with them the bytes, are the same as without it.
 
+### Schedules of an ordered frame
+
+The frame of a contract with `kind = "tx"` keeps the order of what it does, with
+storage or without. Each of these is one more schedule beside those that were
+there, and a mix of them is taken only where no way that returns gets dearer
+(`improves_ways`).
+
+- **A value before its slot** (`Options::ahead`,
+  [stores.rs](../../src/codegen/stores.rs)). SSTORE takes the slot from on top of
+  the value. Where the source has the slot first, its hash lies under the value
+  and a SWAP1 follows. A value that needs neither the slot nor memory is made
+  before the words that the slot is hashed from, and copied there if it is read
+  again. The schedules with `EITHER` try both orders in each stretch with a write.
+- **A dead word stays** (`Options::idle`). The search ranks a stack by what it
+  takes to drop its dead words, and so pops the selector at the start of a method
+  that does not read it. No frame that ends has to drop one. The two schedules
+  with `IDLE` leave that price out.
+- **A constant below the forks** (`Options::sink`,
+  [sink.rs](../../src/codegen/structured/sink.rs)). A wide constant that is read
+  twice lies on the stack. Pushed at the entry it costs every call 3 gas. Here it
+  goes to the last fork that leads to all its readers, right before the first of
+  them in a method. A second copy, on the other side of a fork, has to be worth
+  its bytes: 33 bytes are 6,600 gas at Osaka's price, and 200 runs without a
+  PUSH32 save 600 at most. So a constant with readers on both sides of the first
+  fork stays at the entry.
+
+The last two are tried after the others (`Round::Late`), from the best mix without
+them, so their bytes buy no way that is dearer than there. An ordered frame is laid
+out at Osaka's price of a byte first, whatever the project pays for one. A mix of
+this round has to be worth its bytes at the price of the project too: in `tests/std` 5
+bytes save each method 3 to 9 gas, which pays at 200 gas a byte and not at 1,530.
+
+A copy of the graph is chosen by its frame before that round (`Structured::early`).
+A way that gets cheaper in one copy alone would else refuse the other one, which is
+better on the rest.
+
+Between the address rounds of a split build `schedules.rs` keeps the schedule of
+that frame beside the winner, so a replay compares the copies as the search did.
+
 ## Scheduling constraints
 
 The scheduler considers runs of pure operations and, where enabled,

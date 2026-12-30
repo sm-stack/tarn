@@ -34,7 +34,7 @@ bytes more for less gas and has [a table of its own](#the-build-for-gas).
 
 | Osaka | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | **2,580,172** | 3,434,706 | 2,838,328 | 3,739,896 | -9.1% |
+| creation transaction | **2,579,351** | 3,434,706 | 2,838,328 | 3,739,896 | -9.1% |
 | supply, assets | **72,812** | 77,531 | 78,811 | 78,135 | -6.1% |
 | supply, assets, with a fee | **97,691** | 103,418 | 104,970 | 104,174 | -5.5% |
 | supply, assets, same block | **34,423** | 37,378 | 38,238 | 37,845 | -7.9% |
@@ -63,11 +63,11 @@ bytes more for less gas and has [a table of its own](#the-build-for-gas).
 | createMarket | **171,977** | 173,668 | 174,147 | 173,799 | -1.0% |
 | createMarket, no rate model | **120,310** | 121,629 | 121,975 | 121,714 | -1.1% |
 | setAuthorization | **24,651** | 25,690 | 25,784 | 25,711 | -4.0% |
-| setAuthorizationWithSig | **35,086** | 36,634 | 36,954 | 36,753 | -4.2% |
+| setAuthorizationWithSig | **35,083** | 36,634 | 36,954 | 36,753 | -4.2% |
 | setFee | **49,966** | 52,902 | 53,464 | 53,028 | -5.5% |
-| setFeeRecipient | **8,575** | 9,412 | 9,527 | 9,440 | -8.9% |
-| setOwner | **6,435** | 6,750 | 6,839 | 6,776 | -4.7% |
-| enableIrm | **25,729** | 26,396 | 26,490 | 26,427 | -2.5% |
+| setFeeRecipient | **8,574** | 9,412 | 9,527 | 9,440 | -8.9% |
+| setOwner | **6,434** | 6,750 | 6,839 | 6,776 | -4.7% |
+| enableIrm | **25,728** | 26,396 | 26,490 | 26,427 | -2.5% |
 | enableLltv | **25,556** | 26,347 | 26,444 | 26,399 | -3.0% |
 | owner | **2,281** | 2,676 | 2,692 | 2,674 | -14.7% |
 | feeRecipient | **2,301** | 2,412 | 2,431 | 2,410 | -4.5% |
@@ -96,7 +96,7 @@ under Osaka, and its table leaves them out.
 
 | Glamsterdam | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | **18,215,624** | 24,387,018 | 20,035,522 | 26,583,732 | -9.1% |
+| creation transaction | **18,209,483** | 24,387,018 | 20,035,522 | 26,583,732 | -9.1% |
 | supply, assets | **204,832** | 209,551 | 210,831 | 210,155 | -2.3% |
 | supply, assets, with a fee | **317,731** | 323,458 | 325,010 | 324,214 | -1.8% |
 | supply, assets, same block | **63,723** | 66,678 | 67,538 | 67,145 | -4.4% |
@@ -124,11 +124,11 @@ under Osaka, and its table leaves them out.
 | createMarket | **787,917** | 790,008 | 790,487 | 790,139 | -0.3% |
 | createMarket, no rate model | **559,910** | 561,629 | 561,975 | 561,714 | -0.3% |
 | setAuthorization | **112,671** | 113,710 | 113,804 | 113,731 | -0.9% |
-| setAuthorizationWithSig | **130,206** | 131,854 | 132,174 | 131,973 | -1.2% |
+| setAuthorizationWithSig | **130,203** | 131,854 | 132,174 | 131,973 | -1.3% |
 | setFee | **159,886** | 162,822 | 163,384 | 162,948 | -1.8% |
-| setFeeRecipient | **15,775** | 16,612 | 16,727 | 16,640 | -5.0% |
-| setOwner | **13,635** | 13,950 | 14,039 | 13,976 | -2.3% |
-| enableIrm | **113,749** | 114,416 | 114,510 | 114,447 | -0.6% |
+| setFeeRecipient | **15,774** | 16,612 | 16,727 | 16,640 | -5.0% |
+| setOwner | **13,634** | 13,950 | 14,039 | 13,976 | -2.3% |
+| enableIrm | **113,748** | 114,416 | 114,510 | 114,447 | -0.6% |
 | enableLltv | **113,576** | 114,367 | 114,464 | 114,419 | -0.7% |
 | withdraw, more than is there, reverts | **60,835** | 64,209 | 65,121 | 64,650 | -5.3% |
 | borrow, over the limit, reverts | **79,715** | 85,597 | 87,060 | 86,266 | -6.9% |
@@ -141,8 +141,8 @@ Osaka and 1,530 under Glamsterdam.
 
 | Bytes | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| runtime | **11,572** | 15,569 | 12,746 | 16,991 | -9.2% |
-| creation | **11,735** | 16,001 | 13,149 | 17,394 | -10.8% |
+| runtime | **11,568** | 15,569 | 12,746 | 16,991 | -9.2% |
+| creation | **11,730** | 16,001 | 13,149 | 17,394 | -10.8% |
 
 What Morpho itself runs on four paths, without what its callees run. JUMPI
 counts the guards and the branches.
@@ -250,8 +250,8 @@ them and 2 less for the rest.
 
 An array or `bytes` of 2^64 elements or more reverts before the method runs, as in
 the decoder of solc. Before, only `extSloads` and what sends bytes on had that
-test, in the method. The runtime had 11,583 bytes then and has 11,572 now, and
-its creation costs 2,018 gas less under Osaka and 16,648 under Glamsterdam. Of
+test, in the method. The runtime had 11,583 bytes then and 11,572 after it, and
+its creation cost 2,018 gas less under Osaka and 16,648 under Glamsterdam. Of
 the 55 calls under Osaka 18 got dearer, all still below the three builds of the
 original, 36 cost the same and one got 3 cheaper, `supply` with a callback:
 
@@ -317,7 +317,7 @@ This section and the next two were measured before the build chose the order of
 the table, with the first eight methods asked for one after another. Each build
 in them has that same table. `extSloads` was not here yet.
 The code for size had 11,775 bytes then without the immutable word and has
-11,540 now. Without the region it had 15,135 then, and 15,952 at the last
+11,536 now. Without the region it had 15,135 then, and 15,952 at the last
 measurement, before the table tested the length of an array.
 
 Measured under Osaka beside the build for size without the region, which had
@@ -726,7 +726,7 @@ state the theorem in full. Its premises:
   contract at Morpho's address.
 - At Glamsterdam, that Morpho is not at the system address.
 
-The audit was not run on today's runtime of 11,572 bytes. At Osaka it was last
+The audit was not run on today's runtime of 11,568 bytes. At Osaka it was last
 run on [the older one of 11,791 bytes](#what-the-smallest-code-costs-some-paths),
 `extSloads` among its methods, in the order of the build and with the region, and
 proved this of those. Their table has 739 labels at 460 places. The walk that

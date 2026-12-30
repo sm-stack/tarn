@@ -34,7 +34,7 @@ Execution gas under Osaka, printed by the test. solc is 0.8.34 with `via_ir`, as
 
 | Call | Tarn | solc, 2,000 runs | solc, 999,999 runs |
 | --- | ---: | ---: | ---: |
-| observe | 29,082 | 29,527 | 29,521 |
+| observe | 29,076 | 29,527 | 29,521 |
 | grow, by 1 | 27,593 | 27,668 | 27,662 |
 | grow, by 5 | 116,429 | 116,500 | 116,482 |
 | grow, by none | 2,298 | 2,391 | 2,388 |
@@ -52,5 +52,5 @@ Execution gas under Osaka, printed by the test. solc is 0.8.34 with `via_ir`, as
 | checkpoints | 4,449 | 4,633 | 4,630 |
 | mark | 66,504 | 66,646 | 66,640 |
 
-The runtimes have 1,789, 1,725 and 2,255 bytes: ours is the larger one beside
+The runtimes have 1,787, 1,725 and 2,255 bytes: ours is the larger one beside
 solc for 2,000 runs. The test fails if a call costs as much as with solc.

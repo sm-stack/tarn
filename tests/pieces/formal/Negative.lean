@@ -49,7 +49,7 @@ theorem rejectCaller :
 /-! ### The bytes of a reply -/
 
 -- The size of the reply below 2^64.
-private def few := [0x3d,0x8b,0x81,0x10,0x61]
+private def few := [0x3d,0x88,0x81,0x10,0x61]
 -- A zero where they end, and RETURNDATACOPY from 0 on to byte 0x60.
 private def replied := [0x5f,0x60,0x60,0x5f,0x84,0x93,0x52,0x3e]
 -- The same without a zero, to byte 0x40.
@@ -61,7 +61,7 @@ theorem originalReplies :
   decide +kernel
 
 /-- The test of the size the other way round. -/
-theorem rejectFew : refused executeBlock executeInfo few [0x3d,0x8b,0x81,0x11,0x61] = true := by decide +kernel
+theorem rejectFew : refused executeBlock executeInfo few [0x3d,0x88,0x81,0x11,0x61] = true := by decide +kernel
 /-- Bytes of the calldata, to another place, from another one of the reply. -/
 theorem rejectReplied :
     (refused executeBlock executeInfo replied [0x5f,0x60,0x60,0x5f,0x84,0x93,0x52,0x37] &&
@@ -87,22 +87,22 @@ theorem rejectPassed :
 /-! ### The way out of a loop -/
 
 -- The next module and the last one take their places, and the turn leaves.
-private def leaves := [0x92,0x85,0x16,0x92,0x91,0x60,0xfa,0x56]
+private def leaves := [0x94,0x84,0x16,0x94,0x91,0x60,0xf7,0x56]
 -- Whether the next one is 1.
-private def over := [0x60,0x01,0x81,0x14,0x61,0x02,0x2c,0x57]
+private def over := [0x60,0x01,0x81,0x14,0x61,0x02,0x26,0x57]
 
 theorem originalWayOut : [leaves,over].all (stood pageBlock pageInfo) = true := by decide +kernel
 
 /-- The two in each other's place, back to the head of the loop, and to
     behind the JUMPDEST. -/
 theorem rejectLeaves :
-    (refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x5b,0x60,0xfa,0x56] &&
-     refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x91,0x60,0xeb,0x56] &&
-     refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x91,0x60,0xfb,0x56]) = true := by decide +kernel
+    (refused pageBlock pageInfo leaves [0x94,0x84,0x16,0x94,0x5b,0x60,0xf7,0x56] &&
+     refused pageBlock pageInfo leaves [0x94,0x84,0x16,0x94,0x91,0x60,0xe8,0x56] &&
+     refused pageBlock pageInfo leaves [0x94,0x84,0x16,0x94,0x91,0x60,0xf8,0x56]) = true := by decide +kernel
 /-- The end of the list is 2, or anything else. -/
 theorem rejectOver :
-    (refused pageBlock pageInfo over [0x60,0x02,0x81,0x14,0x61,0x02,0x2c,0x57] &&
-     refused pageBlock pageInfo over [0x60,0x01,0x81,0x18,0x61,0x02,0x2c,0x57]) = true := by decide +kernel
+    (refused pageBlock pageInfo over [0x60,0x02,0x81,0x14,0x61,0x02,0x26,0x57] &&
+     refused pageBlock pageInfo over [0x60,0x01,0x81,0x18,0x61,0x02,0x26,0x57]) = true := by decide +kernel
 
 /-! ### What the state after a loop says of a turn
 
@@ -133,7 +133,7 @@ private def leavesAt (to : Nat) (free : Option Bool) : Bool :=
   let l := {cuts with spans := each (fun s => {s with witness := s.witness.map f}) cuts.spans, joins := each (state f) cuts.joins}
   let g := tidied.nodes
   let o := l.way w code 96
-  (list pageBlock.body).any fun (h,at_,pace,body) => (l.joins.get 235).any fun j =>
+  (list pageBlock.body).any fun (h,at_,pace,body) => (l.joins.get 232).any fun j =>
     (o.go j).any fun u => (fork g w code u h.test).any fun (a,b) =>
       match body with
       | .fork i out _ => (o.go a).any fun t => (fork g w code t i).any fun (x,_) =>

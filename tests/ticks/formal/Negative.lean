@@ -17,25 +17,25 @@ private def stood := stands tidied.nodes witness cuts code infos
 /-! ### Where a turn starts and ends -/
 
 -- PUSH1 16, the index, LT.
-private def test := [0x60,0x10,0x84,0x10]
+private def test := [0x60,0x10,0x8b,0x10]
 -- The rest against the cost, and the jump out.
-private def leave := [0x84,0x83,0x12,0x61,0x04,0xef,0x57]
+private def leave := [0x80,0x8a,0x12,0x61,0x04,0xd7,0x57]
 -- The liquidity and what is carried of it, PUSH2 head, JUMP.
-private def back_ := [0x57,0x92,0x61,0x03,0x15,0x56]
+private def back_ := [0x57,0x99,0x61,0x03,0x01,0x56]
 
 theorem original : (stood swapBlock swapInfo test && stood swapBlock swapInfo leave && stood swapBlock swapInfo back_) = true := by decide +kernel
 
 /-- One turn more, or a test that holds past the last. -/
 theorem rejectTurns :
-    (refused swapBlock swapInfo test [0x60,0x11,0x84,0x10] && refused swapBlock swapInfo test [0x60,0x10,0x84,0x11]) = true := by decide +kernel
+    (refused swapBlock swapInfo test [0x60,0x11,0x8b,0x10] && refused swapBlock swapInfo test [0x60,0x10,0x8b,0x11]) = true := by decide +kernel
 /-- The rest and the cost are compared without a sign, or the other way. -/
 theorem rejectLeave :
-    (refused swapBlock swapInfo leave [0x84,0x83,0x10,0x61,0x04,0xef,0x57] &&
-     refused swapBlock swapInfo leave [0x84,0x83,0x13,0x61,0x04,0xef,0x57]) = true := by decide +kernel
+    (refused swapBlock swapInfo leave [0x80,0x8a,0x10,0x61,0x04,0xd7,0x57] &&
+     refused swapBlock swapInfo leave [0x80,0x8a,0x13,0x61,0x04,0xd7,0x57]) = true := by decide +kernel
 /-- The turn that changed the liquidity goes on with another word of it. -/
-theorem rejectStaleWord : refused swapBlock swapInfo back_ [0x57,0x91,0x61,0x03,0x15,0x56] = true := by decide +kernel
+theorem rejectStaleWord : refused swapBlock swapInfo back_ [0x57,0x98,0x61,0x03,0x01,0x56] = true := by decide +kernel
 /-- Past the test of the index. -/
-theorem rejectUntested : refused swapBlock swapInfo back_ [0x57,0x92,0x61,0x03,0xd8,0x56] = true := by decide +kernel
+theorem rejectUntested : refused swapBlock swapInfo back_ [0x57,0x99,0x61,0x03,0xc3,0x56] = true := by decide +kernel
 
 /-! ### What a turn does -/
 
@@ -47,30 +47,30 @@ theorem rejectStep :
 theorem rejectNet : refused swapBlock swapInfo [0x54,0x60,0x80,0x1d] [0x54,0x60,0x80,0x1c] = true := by
   decide +kernel
 /-- The way down adds what the way up adds. -/
-theorem rejectWay : refused swapBlock swapInfo [0x1d,0x8a,0x61,0x04,0x97] [0x1d,0x5f,0x61,0x04,0x97] = true := by decide +kernel
+theorem rejectWay : refused swapBlock swapInfo [0x1d,0x87,0x61,0x04,0x80] [0x1d,0x5f,0x61,0x04,0x80] = true := by decide +kernel
 
 /-! ### What the witness says of the head -/
 
-private def tags : List Tag := ((cuts.joins.get 789).map CState.tags).getD []
+private def tags : List Tag := ((cuts.joins.get 769).map CState.tags).getD []
 
 /-- The code as it is, with other words at the head. -/
 private def refusedAt (tags : List Tag) : Bool :=
-  let mem := ((cuts.joins.get 789).map CState.mem).getD []
-  !blockHolds tidied.nodes witness {cuts with joins := cuts.joins.put 790 789 ⟨789,tags,mem⟩} code infos swapBlock swapInfo
+  let mem := ((cuts.joins.get 769).map CState.mem).getD []
+  !blockHolds tidied.nodes witness {cuts with joins := cuts.joins.put 770 769 ⟨769,tags,mem⟩} code infos swapBlock swapInfo
 
 private def swap (ts : List Tag) (i j : Nat) : List Tag :=
   match ts[i]?, ts[j]? with
   | some a, some b => (ts.set i b).set j a
   | _, _ => []
 
--- The tick, the rest and the index are at 1 to 3, and the liquidity at 4.
+-- The liquidity is at 0, the tick at 5, the rest at 9 and the index at 10.
 theorem originalHead : tags.length = 11 ∧ refusedAt tags = false := by decide +kernel
 
 /-- Two words of the state change places. -/
-theorem rejectSwapped : (refusedAt (swap tags 1 2) && refusedAt (swap tags 2 4) && refusedAt (swap tags 1 3)) = true := by
+theorem rejectSwapped : (refusedAt (swap tags 5 9) && refusedAt (swap tags 9 0) && refusedAt (swap tags 5 10)) = true := by
   decide +kernel
 /-- The rest is said to be the amount that the call gave. -/
-theorem rejectFirstTurn : refusedAt (tags.set 2 (.word 36)) = true := by decide +kernel
+theorem rejectFirstTurn : refusedAt (tags.set 9 (.word 36)) = true := by decide +kernel
 /-- A word is forgotten, or there is one more. -/
 theorem rejectLength : (refusedAt tags.tail && refusedAt (.lit 0 :: tags)) = true := by decide +kernel
 
@@ -78,9 +78,9 @@ theorem rejectLength : (refusedAt tags.tail && refusedAt (.lit 0 :: tags)) = tru
 
 /-- The flag is set to another word, and `most` is compared without a sign. -/
 theorem rejectFlag :
-    (refused richestBlock richestInfo [0x50,0x60,0x01,0x61,0x01,0x43] [0x50,0x60,0x02,0x61,0x01,0x43] &&
+    (refused richestBlock richestInfo [0x50,0x60,0x01,0x60,0xdf] [0x50,0x60,0x02,0x60,0xdf] &&
      refused richestBlock richestInfo [0x80,0x84,0x12] [0x80,0x84,0x10]) = true := by decide +kernel
 /-- An element that is no address goes on. -/
-theorem rejectElement : refused richestBlock richestInfo [0x80,0x87,0x10] [0x80,0x87,0x11] = true := by decide +kernel
+theorem rejectElement : refused richestBlock richestInfo [0x80,0x88,0x10] [0x80,0x88,0x11] = true := by decide +kernel
 
 end Verified

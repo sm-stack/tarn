@@ -384,9 +384,11 @@ impl<'a> Builder<'a> {
                         self.store_words(id, &args[..count], 0, ops);
                         let topics = &mut args[count..];
                         topics.reverse();
-                        let gas = 380 + 256 * count as u32 + 375 * topics.len() as u32;
+                        let mut tail = push_bytes(U256::from(32 * count));
+                        let gas = 380 - u32::from(count == 0) + 256 * count as u32 + 375 * topics.len() as u32;
                         self.emit(ops, topics, false, false, None, 0, gas, None);
-                        ops.last_mut().unwrap().tail = vec![0x60, 32 * count as u8, 0x5f, 0xa0 + topics.len() as u8];
+                        tail.extend([0x5f, 0xa0 + topics.len() as u8]);
+                        ops.last_mut().unwrap().tail = tail;
                     }
                     CodeArg(i) => {
                         self.emit(ops, &[], false, false, r, 0, 19, None);

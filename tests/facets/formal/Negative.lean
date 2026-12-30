@@ -128,8 +128,8 @@ theorem rejectMarks : EVM.marks Bundled.Facet0.code 0 0 = true ∧ EVM.marks [0x
     EVM.marks [0x39] 0 0 = false ∧ EVM.marks [0x60,0xfd,0] 0 0 = true := by decide +kernel
 
 /-- The deployed code is the proved one with its marks and nothing else. -/
-theorem rejectRuntime : EVM.mark 1 131 Bundled.Facet0.code 0 0 = Bundled.Facet0.runtime ∧
-    Bundled.Facet0.code ≠ Bundled.Facet0.runtime ∧ EVM.mark 1 130 Bundled.Facet0.code 0 0 ≠ Bundled.Facet0.runtime := by decide +kernel
+theorem rejectRuntime : EVM.mark 1 130 Bundled.Facet0.code 0 0 = Bundled.Facet0.runtime ∧
+    Bundled.Facet0.code ≠ Bundled.Facet0.runtime ∧ EVM.mark 1 129 Bundled.Facet0.code 0 0 ≠ Bundled.Facet0.runtime := by decide +kernel
 
 end
 end Facets

@@ -487,6 +487,17 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            if opt.ahead && !tidy && start.mem.is_empty() {
+                if let Some((trial, names)) = crate::codegen::stores::values_first(ops, need) {
+                    let first = need.len();
+                    let mut counts = [&need[..], &vec![1; names]].concat();
+                    let from = LiveState { stack: start.stack.clone(), parked: at.parked.clone(), ..Default::default() };
+                    if self.check_fresh(&trial, &from, &counts).is_err() {
+                    } else if let Ok(states) = schedule_segment(&trial, vec![start.clone()], &mut counts, self.p, opt, tidy) {
+                        candidates.extend(states.into_iter().filter(|s| s.stack.iter().chain(s.mem.iter().map(|m| &m.0)).all(|&v| v & IMM != 0 || (v as usize) < first)));
+                    }
+                }
+            }
             let mut beam = schedule_segment(ops, vec![start], need, self.p, opt, tidy)?;
             beam.extend(candidates);
             if opt.pin {
@@ -560,7 +571,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[]) } else { 0 };
+        let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[], false) } else { 0 };
         let best = beam.iter().min_by_key(|s| s.cost + owed(s)).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
             for &(v, slot) in &best.mem {

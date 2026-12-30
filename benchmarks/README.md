@@ -72,8 +72,8 @@ built with two versions of solc:
 | borrow | **80,644** | 87,688 | 89,507 |
 | liquidate | **99,933** | 108,329 | 110,126 |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 |
-| creation transaction | **2,580,172** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,572** | 15,569 | 12,746 |
+| creation transaction | **2,579,351** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,568** | 15,569 | 12,746 |
 
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.
@@ -151,31 +151,35 @@ via IR, all with 1,000 runs:
 | mulWad | **133** | 438 | **100** | 167 |
 | fullMulDiv, of 512 bits | **602** | 759 | **437** | 551 |
 | sqrt | 445 | **363** | **217** | 243 |
-| lnWad | 534 | **533** | **391** | 435 |
-| rpow, exponent 512 | 2,017 | **1,670** | 1,808 | **1,528** |
-| popCount | 272 | **252** | **147** | 170 |
+| lnWad | **531** | 533 | **388** | 435 |
+| rpow, exponent 512 | 1,909 | **1,670** | 1,700 | **1,528** |
+| popCount | 255 | **252** | **142** | 170 |
 | verify, 10 levels | **1,822** | 2,473 | **1,789** | 2,391 |
 | verifyCalldata, 1 level | **463** | 508 | 411 | **405** |
 | verifyCalldata, 32 levels | 5,178 | **4,352** | 5,126 | **4,249** |
-| timestampToDate | **419** | 606 | **314** | 412 |
-| recover, 65 bytes | **3,617** | 3,830 | **3,523** | 3,732 |
-| canonicalHash of v, r and s | **322** | 392 | **172** | 228 |
+| timestampToDate | **412** | 606 | **307** | 412 |
+| recover, 65 bytes | **3,602** | 3,830 | **3,511** | 3,732 |
+| canonicalHash of v, r and s | **319** | 392 | **172** | 228 |
 | hash, 4 words | **258** | 460 | **155** | 208 |
-| union, 32 elements and as many | **14,626** | 17,446 | **14,412** | 17,326 |
-| Runtime bytes, FixedPointMathLib | 2,049 | **1,847** | | |
-| Runtime bytes, LibBit, MerkleProofLib and DateTimeLib together | **2,115** | 2,619 | | |
-| Runtime bytes, ECDSA | 3,188 | **2,383** | | |
-| Runtime bytes, EfficientHashLib | **2,431** | 2,594 | | |
-| Runtime bytes, LibSort | 2,354 | **1,782** | | |
+| union, 32 elements and as many | **16,214** | 17,446 | **16,094** | 17,326 |
+| Runtime bytes, FixedPointMathLib | 2,069 | **1,847** | | |
+| Runtime bytes, LibBit, MerkleProofLib and DateTimeLib together | **2,073** | 2,619 | | |
+| Runtime bytes, ECDSA | 3,078 | **2,383** | | |
+| Runtime bytes, EfficientHashLib | **2,422** | 2,594 | | |
+| Runtime bytes, LibSort with all 13 methods | 4,362 | **2,749** | | |
 
 Of the 77 methods it is lower in every row of 71 as called and of 75 with the
-method alone, which is 147 and 151 of 162 rows. Four of those rows have the same
+method alone, which is 149 and 152 of 162 rows. Four of those rows have the same
 gas as another, since the call takes the same path. `rpow` with a long exponent
 and `verifyCalldata` lose by themselves, the second from 3 levels on as called
-too, and `sqrt`, `lnWad`, `popCount` and an `expWad` that overflows by the entry
-alone. Most of what `verify` and the methods of LibSort gain is that the original
-copies its array from calldata to memory and Tarn does not: `verifyCalldata` is
-the row without that copy.
+too, and `sqrt`, `popCount`, `lnWad` of 0 and an `expWad` that overflows by the
+entry alone. Most of what `verify` and the methods of LibSort gain is that the
+original copies its array from calldata to memory and Tarn does not:
+`verifyCalldata` is the row without that copy.
+
+Four more methods of LibSort and those of Base64 are on that page and not in these
+counts. Tarn takes more gas for `sort` and `insertionSort` of longer arrays that are
+not in order, and for `hasDuplicate` and Base64 of all but the shortest inputs.
 
 An eighth, `sha2` of `EfficientHashLib`, costs 3 to 126 gas more in each of its seven
 rows than the original that reads the calldata.

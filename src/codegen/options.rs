@@ -195,6 +195,15 @@ pub struct Options {
     /// Keep no wide constant on the stack of an ordered frame: every call pays
     /// for one, whichever method reads it.
     pub bare: bool,
+    /// Try the value of a write to storage before the hash that is its slot
+    /// (`stores`).
+    pub ahead: bool,
+    /// A dead word costs nothing while the search ranks stacks. No frame that
+    /// ends has to drop one.
+    pub idle: bool,
+    /// Push such a constant below the forks of the dispatch, where it is read
+    /// (`structured::sink`).
+    pub sink: bool,
     /// Split cheap live ranges in the pressure layout.
     pub remat: bool,
 }
@@ -276,6 +285,9 @@ impl Default for Options {
             either: false,
             trim: false,
             bare: false,
+            ahead: false,
+            idle: false,
+            sink: false,
             remat: false,
         }
     }
@@ -382,9 +394,11 @@ pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static st
 /// on they are for a frame with a loop: as given with swaps to any depth and
 /// few moves before an operation, or one more in a wider search. An arm there
 /// may also first drop what is dead on top, which `DROPS` more says, and
-/// `EITHER` more is `Options::either`.
+/// `EITHER` more is `Options::either` with `Options::ahead`. `IDLE` more is
+/// `Options::idle`.
 pub const DROPS: u8 = 8;
 pub const EITHER: u8 = 16;
+pub const IDLE: u8 = 32;
 pub const FORMS: usize = DROPS as usize;
 pub const LOOPING: u8 = 6;
 /// The last of them, whose search is by far the longest.
@@ -395,8 +409,8 @@ pub const ARMS: usize = 128;
 
 /// The options of a form, less `DROPS`.
 pub fn form(opt: &Options, form: u8) -> Options {
-    let either = opt.either || form & EITHER != 0;
-    Options { either, ..forms(opt)[usize::from(form % DROPS)] }
+    let (either, ahead, idle) = (opt.either || form & EITHER != 0, opt.ahead || form & EITHER != 0, opt.idle || form & IDLE != 0);
+    Options { either, ahead, idle, ..forms(opt)[usize::from(form % DROPS)] }
 }
 
 /// The options of a stretch that goes through memory (`Options::mends`).
@@ -404,9 +418,10 @@ pub(super) fn by_memory(opt: &Options) -> Options {
     Options { places: 16, deep_operands: true, bounded_joins: true, ..*opt }
 }
 
-/// Each form of an arm, and after them each with `EITHER`.
-pub(super) fn arm_options(opt: &Options) -> [Options; 2 * FORMS] {
-    std::array::from_fn(|k| form(opt, (k % FORMS) as u8 + if k < FORMS { 0 } else { EITHER }))
+/// Each form of an arm, and after them each with `EITHER`, with `IDLE` and with
+/// both.
+pub(super) fn arm_options(opt: &Options) -> [Options; 4 * FORMS] {
+    std::array::from_fn(|k| form(opt, (k % FORMS) as u8 + EITHER * (k / FORMS) as u8))
 }
 
 fn forms(opt: &Options) -> [Options; FORMS] {

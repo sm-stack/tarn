@@ -273,16 +273,19 @@ With `opt = "size"` in Tarn.toml they have 3,295 and 6,799 bytes, which is still
 73.1% more than the smallest build of the original. These two were built once to see
 their size, without a proof, and no gas here is of them.
 
-The figures are of these codes, which `make check` compares with what it built:
+`make check` compares what it built with these codes. They are newer than the figures
+above, which are of the codes before the
+[schedules of an ordered frame](../../docs/design/layout.md#schedules-of-an-ordered-frame).
+The page is to be measured again. No row of the tables above got dearer as called:
 
-| Code | SHA-256 of `out/Witness.hex` |
-| --- | --- |
-| ownable | `125cca18c1c4b693d9322d5b5f7588464d2e9919304096394b806c057b49182c` |
-| ownable-roles | `0f6da1b94518b404cac59ec3a8c8569984448f6a117fb7171c8aefbacf7994ce` |
-| erc20 | `f7382e721d1806faba22503f21ae68aa5236b0d08181dffca326cf18158f14a5` |
-| weth | `634dc6322ecc97e88fc9f66b2ff98e2dc6281f4789c15bd28bd4b078459213e5` |
-| erc721 | `56c30629ab90e3a02b1588409308dfa9874d80989b0b9ec86242a128bc3a0ea9` |
-| erc4626 | `b36d49bea74cfcccafa3dcba4f2a100e7d1e49de7fe6e3eef105cdc32352bb02` |
+| Code | Bytes now | SHA-256 of `out/Witness.hex` |
+| --- | ---: | --- |
+| ownable | 525 | `83668663e676983c63202d43d4b7ddb22ae23cc856cbe5e81f74ebd3c3758e4d` |
+| ownable-roles | 1,218 | `0f99c31a7d57ac57eb93458ac55aa474c8dc0a2aba7dd7b70cffe8a58047bc37` |
+| erc20 | 1,703 | `1ce16f3214dc3ef4bcd023941a727b7db62b49b0fdd61da552b969b66fea90d9` |
+| weth | 1,722 | `16b723a2719bdbed913b8a832fb33d751eb2a18965f2a1a7f3c6ea57bdbe7600` |
+| erc721 | 4,443 | `92c8f89c837b26bb6d70acf70e80bf36d25b1803547eba17048665fba7e8f588` |
+| erc4626 | 9,053 | `395aff585109de7ce8dc9e1e4695032642e31add800fbc70a27050736a8f738a` |
 
 ## What is checked by running
 

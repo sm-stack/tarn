@@ -34,7 +34,7 @@ pub enum Schedule {
     #[default]
     Original,
     One { pass: Pass, form: u8, trim: bool },
-    Arms { pass: Pass, pressure: bool, bare: bool, trim: bool, forms: Vec<u8> },
+    Arms { pass: Pass, pressure: bool, bare: bool, sink: bool, trim: bool, forms: Vec<u8> },
 }
 
 impl Schedule {
@@ -44,24 +44,35 @@ impl Schedule {
 
     pub fn arms(opt: &Options) -> Self {
         if !WRITE.with_borrow(Option::is_some) { return Self::Original; }
-        Self::Arms { pass: Pass::of(opt), pressure: opt.pressure, bare: opt.bare, trim: opt.trim, forms: opt.arm_forms.to_vec() }
+        Self::Arms { pass: Pass::of(opt), pressure: opt.pressure, bare: opt.bare, sink: opt.sink, trim: opt.trim, forms: opt.arm_forms.to_vec() }
     }
 
     pub fn options(&self, initial: &Options, asked: &Options) -> Option<Options> {
         match self {
             Self::Original => None,
-            Self::One { pass, form, trim } if *form < 2 * codegen::EITHER =>
+            Self::One { pass, form, trim } if *form < 2 * codegen::IDLE =>
                 Some(Options { shapes: false, trim: *trim, ..codegen::form(&pass.options(initial, asked), *form) }),
-            Self::Arms { pass, pressure, bare, trim, forms } if forms.iter().all(|&f| f < 2 * codegen::EITHER) =>
-                Some(Options { pressure: *pressure, bare: *bare, shapes: false, trim: *trim,
+            Self::Arms { pass, pressure, bare, sink, trim, forms } if forms.iter().all(|&f| f < 2 * codegen::IDLE) =>
+                Some(Options { pressure: *pressure, bare: *bare, sink: *sink, shapes: false, trim: *trim,
                     arm_forms: forms.as_slice().try_into().ok()?, ..pass.options(initial, asked) }),
             _ => None,
         }
     }
 }
 
+/// What a search kept of one copy: its layout, and those that it was held to
+/// where they have another schedule.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Kept {
+    pub winner: Schedule,
+    /// The cheapest in gas, from which a call's allowance is counted.
+    pub gas: Option<Schedule>,
+    /// The one before the last round (`Structured::early`).
+    pub early: Option<Schedule>,
+}
+
 // Only the driver reads and records choices. No worker owns a schedule file.
-type Table = BTreeMap<String, (Schedule, Option<Schedule>)>;
+type Table = BTreeMap<String, Kept>;
 thread_local! {
     static READ: RefCell<Table> = RefCell::default();
     static WRITE: RefCell<Option<Table>> = const { RefCell::new(None) };
@@ -75,13 +86,13 @@ pub fn begin(path: &str, replay: bool) {
     WRITE.set(Some(Table::new()));
 }
 
-pub fn get(key: &str) -> Option<(Schedule, Option<Schedule>)> {
+pub fn get(key: &str) -> Option<Kept> {
     READ.with_borrow(|table| table.get(key).cloned())
 }
 
-pub fn keep(key: String, schedule: Schedule, gas: Option<Schedule>) {
+pub fn keep(key: String, kept: Kept) {
     WRITE.with_borrow_mut(|table| {
-        if let Some(table) = table { table.insert(key, (schedule, gas)); }
+        if let Some(table) = table { table.insert(key, kept); }
     });
 }
 
@@ -121,5 +132,26 @@ mod tests {
             }).collect();
             assert_eq!(prices, [(200, 0), (1530, 0), (1530, 17)]);
         }
+    }
+
+    #[test]
+    fn the_last_round_is_replayed_as_it_was_kept() {
+        // Arrange: constants below the forks, and an arm that leaves dead words.
+        let initial = Options::default();
+        let form = codegen::EITHER + codegen::IDLE + codegen::DROPS + 1;
+        let mut opt = Options { sink: true, trim: true, ..initial };
+        opt.arm_forms[1] = form;
+        WRITE.set(Some(Table::new()));
+        let kept = Kept { winner: Schedule::arms(&opt), gas: None, early: Some(Schedule::one(&initial, form, true)) };
+        WRITE.set(None);
+
+        // Act
+        let read: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
+        let late = read.winner.options(&initial, &initial).unwrap();
+        let early = read.early.unwrap().options(&initial, &initial).unwrap();
+
+        // Assert
+        assert!(late.sink && late.trim && late.arm_forms == opt.arm_forms);
+        assert!(early.idle && early.either && !early.sink);
     }
 }
