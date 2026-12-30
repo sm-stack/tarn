@@ -3,9 +3,6 @@ open Tarn.Surface
 open Tarn.Surface.Pure hiding foldRange mapRange
 open S160
 
--- Check each frame against its source before composing the calls.
-set_option tarn.closedFrames true
-
 def node (x : Nat) : BytesN 20 := ⟨x⟩
 def header (a : S160.Address) (tag : Nat) : BytesN 14 := ⟨a.base ||| (tag <<< 176)⟩
 

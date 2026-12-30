@@ -298,6 +298,35 @@ fn allow(table: &toml::Table, keys: &[&str], place: &str) -> std::result::Result
 mod tests {
     use super::*;
 
+    /// Benchmarks use the compiler defaults. None needs extra kernel heartbeats.
+    #[test]
+    fn benchmarks_keep_the_default_frame_unroll_and_heartbeat_options() {
+        let files = Command::new("git")
+            .args(["ls-files", "-z", "benchmarks/*.lean", "benchmarks/*Tarn.toml"])
+            .output().unwrap();
+        assert!(files.status.success() && !files.stdout.is_empty());
+        for file in String::from_utf8(files.stdout).unwrap().split_terminator('\0') {
+            // Links point at another tracked source or at the generated XMSS statements.
+            if Path::new(file).is_symlink() {
+                continue;
+            }
+            let text = fs::read_to_string(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let forbidden = ["tarn.closedFrames", "tarn.unroll", "tarn.kernelHeartbeats"];
+            if file.ends_with(".lean") {
+                for pair in liveness::tokens(&text).windows(2) {
+                    if pair[0] == "set_option" {
+                        assert!(!forbidden.contains(&pair[1].as_str()), "{file} overrides {}", pair[1]);
+                    }
+                }
+            } else {
+                let manifest = text.parse::<toml::Table>().unwrap().to_string();
+                for name in forbidden {
+                    assert!(!manifest.contains(name), "{file} overrides {name}");
+                }
+            }
+        }
+    }
+
     /// No rule here costs a project of this repository anything.
     #[test]
     fn the_projects_of_this_repository_keep_to_the_listed_keys() {
