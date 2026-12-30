@@ -174,3 +174,25 @@ plain_kernel selected
 #guard_msgs in #print axioms selected.stdCore
 #guard (Tarn.Tx.DAG.lowerMany selected.ap).toOption.any fun (_,g) =>
   g.nodes.all fun line => !line.startsWith "effect Data("
+
+-- A scalar loop reads an initialized region before the region becomes
+-- part of another loop's state.
+buffer! Pair [first : 1, rest : 3]
+
+def freshReadsBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut layer := Pair.zeros
+    layer[Pair.first] := loadWord 0
+    layer[Pair.rest 0] := loadWord 32
+    let mut total := 0
+    for i in [0:2] do
+      total := total + layer[i]
+    layer[Pair.rest 1] := total
+    for i in [0:2] do
+      layer[i] := layer[i] + total
+    return [layer[Pair.first]]
+
+def freshReads : Tx (List Nat) := Tarn.Tx.View.toTx (liftM freshReadsBody)
+plain_kernel freshReads
+/-- info: 'freshReads.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms freshReads.stdCore

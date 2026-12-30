@@ -254,12 +254,14 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
       mkCongr (← mkCongrFun (← mkCongrFun same b) body) (← after.getProof)
     return .done {expr := mkApp4 fn count.expr b body after.expr,proof? := some (← mkEqTrans proof joined)}
   let post (e : Expr) : Simp.SimpM Simp.Step := do
-    if e.isAppOfArity ``Array.set! 4 && (unpair (e.getArg! 1)).isAppOfArity ``values 1 then
+    -- A named initializer can be written and then read by a scalar turn
+    -- before the first loop carrying the array. Encode that first write
+    -- as well so the memory pass only ever stores bounded words.
+    if e.isAppOfArity ``Array.set! 4 && (e.getArg! 0).isConstOf ``Nat then
       let a := unpair (e.getArg! 1)
-      let w ← word e.appArg!
-      let h := mkApp5 (mkConst ``set) a.appArg! a (e.getArg! 2) w (← mkEqRefl a)
-      let some (_,lhs,_) := (← inferType h).eq? | throwError "expected an array equation"
-      return .done {expr := lhs,proof? := some (← mkEqSymm h)}
+      if a.isAppOfArity ``values 1 || !a.hasFVar then
+        let (xs,h) ← encode (mkApp (mkConst ``Array [0]) (mkConst ``Nat)) e
+        return .done {expr := mkApp (mkConst ``values) xs,proof? := some (← mkEqSymm h)}
     if e.isAppOfArity ``Link.leave 3 then
       if let some edge := edges.find? (·.k == e.appFn!.appArg!) then
         let (b,h) ← encode edge.state e.appArg!
@@ -344,7 +346,7 @@ def memory (e : Expr) : MetaM Simp.Result := do
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access t then return .visit r
     return .continue
-  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {pre})).1
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true}) (methods := {pre})).1
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/
@@ -378,7 +380,7 @@ def expandPasses (e : Expr) : MetaM Simp.Result := do
   let post (x : Expr) : Simp.SimpM Simp.Step := do
     if let some r ← splitPass? x then return .done r
     return .continue
-  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {post})).1
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true}) (methods := {post})).1
 
 private def buffered (ps : Expr) : MetaM (Option Simp.Result) := do
   let mut rest := ps
