@@ -1796,8 +1796,8 @@ same storage and see the same caller. No key asks for this:
 Large methods leave small ones room. Once the runtime fits, methods that left
 come back into the bytes it has left, those with the most calls for a byte first.
 A view of one word takes about 40 bytes and saves its caller the 2,900 gas of a
-facet. None comes back where the runtime had to share code to fit, and none with
-the weight 0.
+facet. None comes back where the runtime shares code, as a build for size mostly
+does, and none with the weight 0.
 
 A fork is a test of the selector against a number between two methods. With
 enough of them the runtime and the facets find theirs by halves, as a contract

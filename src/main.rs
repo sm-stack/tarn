@@ -1566,7 +1566,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         if ordered {
             let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
-            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &sizes(&built.methods));
+            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
         }
         write_sites(outdir, name, outlined.as_ref());
         if !built.external_rom.is_empty() {
@@ -1910,10 +1910,11 @@ impl Price {
     }
 }
 
-/// The bytes of each method before any code is shared, after its price in the
-/// same file. A split fills a router by them.
-fn sizes(methods: &[codegen::Method]) -> String {
-    methods.iter().filter_map(|m| m.selector.map(|id| format!("size {id} {}\n", m.size))).collect()
+/// What a split asks of a layout, after its price in the same file: whether any
+/// code is shared, for whatever reason, and the bytes of each method before.
+fn for_split(shared: bool, methods: &[codegen::Method]) -> String {
+    let sizes: String = methods.iter().filter_map(|m| m.selector.map(|id| format!("size {id} {}\n", m.size))).collect();
+    format!("shared {}\n{sizes}", u8::from(shared))
 }
 
 /// The build of an ordered frame that enters a region (`Enter`), and of the

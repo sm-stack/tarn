@@ -27,10 +27,11 @@ audit: check
 	tail -n 9 out/audit.log
 	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) audit
 
-# Both views leave before `mix` does, and come back once it has.
+# Both views leave before `mix` does, and come back once it has. `mix` stays out.
 refill:
 	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) build > out.log && mv out.log out/split.log
 	grep -q "^  .facets. the router, .*: 3 of 4 methods" refill/out/split.log
+	grep -q "Facet0 at .*: 0xb4bb58fb$$" refill/out/split.log
 
 # A method that has to stay in the router is in no facet. One body with two
 # selectors is in one facet, once. With so many runs a fork is worth its bytes
