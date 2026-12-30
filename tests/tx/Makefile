@@ -39,7 +39,7 @@ osaka: regen
 .PHONY: ordered
 ordered:
 	mkdir -p out
-	cd src && lake build +Ordered +Tarn.Tx.Build +Tarn.Tx.Relay +Tarn.Tx.Transport +Pipeline
+	cd src && lake build +Ordered +Tarn.Tx.Build +Tarn.Tx.Relay +Tarn.Tx.RemoteData +Tarn.Tx.Transport +Pipeline
 	cd src && lake env lean ../PureLink.lean
 	cd src && lake env lean ../OrderedBuffers.lean
 	cd src && lake env lean ../Remote.lean

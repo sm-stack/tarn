@@ -1,3 +1,4 @@
+import Tarn.Tx.RemoteData
 import Tarn.Tx.Relay
 import Tarn.Tx.Transport
 
@@ -58,3 +59,10 @@ example : PackedCall.checked (statusCode 0xfd) 0 12 = false := by decide
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.calldata
 /-- info: 'Tarn.Tx.PackedCall.memory' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.memory
+
+-- The copied window can extend past a table and past the code.
+example : PackedCall.tableAt [99,4,5] [0,4,5,0] 1 1 2 = true := by decide
+example : PackedCall.tableAt [99,4,5,6] [0,4,5] 1 1 2 = false := by decide
+example : PackedCall.tableAt [99,4,5] [0,4,6] 1 1 2 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.relocated' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.relocated
