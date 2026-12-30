@@ -127,21 +127,23 @@ def draw (name : String) (cut : Split.Cut) : IO Unit := do
 /-- Where the processes of a build keep the slots of their workers. -/
 def slots := ".lake/slots"
 
+/-- Run the optimizer on `name`. `jobs` is of the build: processes that run side
+    by side share it through their slots (`slots.rs`), so the last of them has
+    all. -/
+def optimized (cmd : String) (options : List String) (name : String) (jobs : Nat) : IO IO.Process.Output :=
+  IO.Process.output {cmd, args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some slots)]}
+
 /-- Rebuild with the new constants. A schedule that no longer works or fits
-    gives way to a fresh search before another cut is made. `jobs` is of the
-    build: processes that run side by side share it through their slots
-    (`slots.rs`), so the last of them has all. -/
+    gives way to a fresh search before another cut is made. -/
 def lay (cmd : String) (options : List String) (name : String) (room : Nat)
     (replay := false) (jobs := 1) : IO (List Nat) := do
-  let args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray
-  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some slots)]}
   if replay then
-    let out ← run #["--replay","1"]
+    let out ← optimized cmd (options ++ ["--replay","1"]) name jobs
     if out.exitCode != 1 then
       ended out.exitCode s!", asked for {name}: {out.stderr}"
       let code ← codeOf name
       if code.length ≤ room then return code
-  let out ← run #["--record","1"]
+  let out ← optimized cmd (options ++ ["--record","1"]) name jobs
   ended out.exitCode s!", asked for {name}: {out.stderr}"
   codeOf name
 
@@ -186,6 +188,19 @@ def dropFacets : IO Unit := do
     let facet := (name.drop 5).toNat?.any fun i => name == s!"Facet{i}"
     if facet && facetFiles.contains (".".intercalate rest) then
       IO.FS.removeFile file.path
+
+/-- The length of the code from a fresh search, or its bytes with nothing shared
+    where a few layouts say that it is far over `limit` with everything shared
+    (`scout.rs`). There is no code then. -/
+def searched (cmd : String) (options : List String) (name : String) (limit jobs : Nat) : IO Nat := do
+  let file := s!"../out/{name}.scout"
+  let out ← optimized cmd (options ++ ["--scout",toString limit,"--record","1"]) name jobs
+  ended out.exitCode s!", asked for {name}: {out.stderr}"
+  unless ← System.FilePath.pathExists file do return (← codeOf name).length
+  let said ← IO.FS.readFile file
+  IO.FS.removeFile file
+  let some [_,_,alone] := (said.trimAscii.toString.splitOn " ").mapM (·.toNat?) | throw (.userError s!"what the scout says is not read: {said}")
+  return alone
 
 /-- For the output, where a table has any. -/
 def forks (t : Asking.Asks) : String :=
@@ -279,9 +294,10 @@ def run (args : List String) : IO Unit := do
       let takes ← plan "__split" said (toString gone) size
       gone := count takes
       without takes
-      -- The full search, since each facet has this length in its code: that of
-      -- a trial would have them all laid out once more.
-      size ← tried full
+      -- Where a few layouts say that it is far too large, more methods leave
+      -- with no full search. Else that one, since each facet has this length in
+      -- its code: that of a trial would have them all laid out once more.
+      size ← tried (searched cmd mine "Witness" (room+image.length) jobs)
       if size ≤ room then return ← Fits.now takes size
     throw (.userError "no router within the limit")
   let before ← leave

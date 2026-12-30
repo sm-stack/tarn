@@ -3011,6 +3011,20 @@ picks the methods, lowest weight first and the longest of one weight first, and
 [TxSplit.lean](../../../src/project/TxSplit.lean) lays the codes out and writes
 the modules that prove them. Both are untrusted.
 
+The first layout of the full search says of most contracts that they are not far
+over the limit: within 1.25 times what the immutable words and the embedded code
+leave, with nothing shared. The search then goes on. After one that is over,
+[scout.rs](../../../src/scout.rs) makes a few layouts for size, one after another,
+and stops at the first that is within that with everything shared. It runs on a
+thread of its own, so the search that goes on makes the code that it makes
+without it. Where every layout is over, and so is every one with
+[a region](#regions-in-a-project) if the entry has one, the search ends there, the
+build splits and its trace says `[split] scout N B over M B`.
+A router that is as far over loses more methods in the same way, and one that is
+not gets the full search. The margin is wide since a split is not free: it adds a
+DELEGATECALL and the premises below. `make check-scout` fails if the full search
+finds a code smaller than the scout's by more than 1.18 times.
+
 `Bundled.bytecode` says what all of it does: `RunsBundle` of the router's code
 and the source as it was written. It is put together from these parts:
 

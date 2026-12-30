@@ -142,7 +142,7 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
 /// Stands between TxSplit.lean and the optimizer. Once a first layout of the
 /// router fits, `$MODE` says which later one is refused or said to share code.
 /// `$LOG` has the schedule that each layout of the router left, and that each
-/// replay starts from.
+/// replay starts from. A router that the scout calls too large has none.
 const BETWEEN: &str = r#"#!/bin/sh
 if [ "$1" != lean ]; then exec "$TARN" "$@"; fi
 case " $* " in *" --fast 1 "*) kind=fast;; *" --replay 1 "*) kind=replay;; *) kind=full;; esac
@@ -153,6 +153,7 @@ if [ "$4 $kind" = "Witness replay" ]; then echo "replay $(cat $schedule)" >> "$L
 if [ "$MODE $4 $kind" = "back Witness full" ] && [ -e "$LOG.fits" ]; then refuse; fi
 if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
 "$TARN" "$@" || exit $?
+if [ -e "../out/$4.scout" ]; then exit 0; fi
 if [ "$4 $kind" = "Witness full" ]; then
   if [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"
   elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then

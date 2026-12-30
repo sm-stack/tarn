@@ -1844,7 +1844,9 @@ no rule for the call of a facet yet. If you deploy by hand, send the facets firs
 `out/facets.json` has the address of each.
 
 A contract of this size takes long to build, since the build looks for one code
-that fits before it splits. [tests/desk](../tests/desk/README.md), with 24 KB in
+that fits before it splits. It leaves that search out where a few layouts all
+have more than 1.25 times what a code may have, and says so in the line
+`[split] scout`. [tests/desk](../tests/desk/README.md), with 24 KB in
 the runtime and 19 KB in a facet, takes 90 minutes to build and prove, in
 3.4 GB of memory, and 25 minutes to audit.
 
