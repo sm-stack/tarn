@@ -106,8 +106,16 @@ def setCap (id cap : U256) : Tx U256 := tarn_do
 @[external "half(uint256)(uint256)"]
 def half (x : U256) : Tx U256 := x / (2 : U256)
 
+open Tarn.Surface in
+/-- A caller can fill a buffer while other methods share a region. -/
+@[external "zeros(uint256)(uint256[])"]
+def zeros (n : U256) : Tx (List Nat) := tarn_do
+  Core.req (decide (n.val < 2^16)) []
+  let t : Array U256 := Array.replicate n.val 0
+  returnBytes (encoded [.ofWords (t.toList.map (·.val))])
+
 end Many
 
 open Many
 
-tx_dispatch dispatch [sync, model, stamp, save, total, cap, held, take, setModel, double, less, product, setCap, half]
+tx_dispatch dispatch [sync, model, stamp, save, total, cap, held, take, setModel, double, less, product, setCap, half, zeros]
