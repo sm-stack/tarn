@@ -82,4 +82,38 @@ private def stuck (n : Nat) : String :=
 #guard (stuck 8).startsWith "loop test at PC 9, "
 #guard (stuck 3).startsWith "loop test at PC 4, "
 
+/-! ### A loop that shared code goes back to
+
+Two words are written by one body, which lies behind everything else, and the
+second call of it goes back to the head of a loop. So the loop starts at the
+JUMP out of the body, and no JUMPDEST need be behind that. -/
+
+private def marked : Tarn.Tx.DAG.Entry :=
+  ⟨[.num 0,.num 1,.num 3,.num 5,.num 2,.wvar 5,.op .add [5,1],.op .lt [5,2]],
+    .write false 1 3 (.write false 4 3 (.loop ⟨5,0,7,6,2,[],[],false⟩ (.next [] []) (.finish [0])))⟩
+private def markedWitness : Witness :=
+  let own := List.range marked.nodes.length
+  let tags : List Tag := [.lit 0,.lit 1,.lit 3,.lit 5,.lit 2,.is 5,.is 6,.is 7]
+  ⟨marked.nodes,own,marked.nodes,own,(tags.zip marked.nodes).mapIdx fun i (t,nd) =>
+    .node ⟨i,t,match nd with | .op _ xs => xs | _ => []⟩,own⟩
+
+/-- The counter, `[1] = 5`, `[2] = 5` and three turns, and then `end_`. The
+    second call comes back at 20, the head is at 21 and the body at 43. -/
+private def calls (back : Nat) (end_ : List Nat) : List Nat :=
+  [0x5f,0x60,10,0x60,5,0x60,1,0x60,43,0x56,0x5b,0x60,back,0x60,5,0x60,2,0x60,43,0x56] ++
+  [0x5b,0x5b,0x60,3,0x81,0x10,0x60,36,0x57,0x5f,0x5f,0x52,0x60,0x20,0x5f,0xf3] ++
+  [0x5b,0x60,1,0x01,0x60,21,0x56] ++ [0x5b,0x55,0x56] ++ end_
+
+private def follows (code : List Nat) : Bool :=
+  let sites := [(9,0),(19,0),(43,2),(44,2),(45,0)]
+  match discover marked markedWitness code (layout [] [] 0 sites) none marked.body (cut 0 []) none with
+  | .ok d => accepts marked markedWitness (layout d.spans d.joins 0 sites) code
+  | .error _ => false
+
+-- The body is last, or a JUMPDEST that is no head lies behind it.
+#guard follows (calls 20 [])
+#guard follows (calls 20 [0x5b,0x5f,0x5f,0xfd])
+-- The body goes back to the turn, or to no JUMPDEST.
+#guard !follows (calls 36 []) && !follows (calls 22 [])
+
 end Test.Tx.Heads

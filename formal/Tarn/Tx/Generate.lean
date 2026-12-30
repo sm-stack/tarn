@@ -492,13 +492,19 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
     (turn : CState → Except Fault (Discovery × CState)) (rest : CState → Except Fault Discovery) : Except Fault Discovery := do
   -- A guard right before the loop ends at a JUMPDEST of its own.
   let dest pc := opcode code pc == some (.jumpdest,pc+1)
-  let some first := seek code dest code.length s.pc | throw s!"no loop head after PC {s.pc}"
-  let later := if first == s.pc then seek code dest code.length (s.pc+1) else none
-  let mut failed : Fault := ""
+  -- Shared code can be last and go back to the loop, with no JUMPDEST behind it.
+  let first := seek code dest code.length s.pc
+  let later := if first == some s.pc then seek code dest code.length (s.pc+1) else none
+  let mut failed : Fault := s!"no loop head after PC {s.pc}"
   -- The open slots of the loops around this one that some way here waits for.
-  let mut waits := some []
-  for head in first :: later.toList do
-    let (b,t) ← span w code s (some head) (h.xs.head?.map w.atN)
+  let mut waits := if first.isSome then some [] else none
+  for head in first.toList ++ later.toList do
+    let (b,t) ← match span w code s (some head) (h.xs.head?.map w.atN) with
+      | .ok r => pure r
+      | .error e =>
+        failed := e
+        waits := do return (← waits) ++ (← e.waits)
+        continue
     let n := (w.low.takeWhile (avoids (h.ids ++ binds))).length
     let known := steadyWords n t.mem
     let known := if built then remember flat known else known
@@ -817,7 +823,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     let onward (xs : Spans) (u : CState) := do
       let next ← discover a w code l role p u goal turn fs true
       return {next with spans := xs ++ next.spans}
-    let shared := if p matches .built .. then none else cross w code l s goal
+    -- The head of a loop can stand right before a JUMP into shared code, so
+    -- `headed` looks for it first and crosses by itself.
+    let shared := if p matches .built .. | .loop .. then none else cross w code l s goal
     if let some (xs,u) := shared then
       unless p matches .method .. do
         match p,onward xs u with

@@ -1,7 +1,7 @@
 //! The runtime of tests/outline, built for size, beside the build for gas:
 //! the same results, storage and logs in fewer bytes, and what each way that
-//! returns pays for it. The two of tests/outline/meet and of tests/outline/depths
-//! beside each other as well. Run by `make -C tests/outline check`.
+//! returns pays for it. The two of tests/outline/meet, tests/outline/depths and
+//! tests/outline/turns beside each other as well. Run by `make -C tests/outline check`.
 use evmrun::{keccak, load_code, Profile, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, hardfork::SpecId, Address, U256};
@@ -212,4 +212,44 @@ fn copies_at_other_depths_do_the_same_from_one_body() {
     // No call is dearer than in the build for gas. Each has one copy, for which
     // `unify.rs` lets it pay 60 gas.
     assert!(most[0].iter().all(|&more| more <= 0) && most[1].iter().all(|&more| more <= 60), "{most:?}");
+}
+
+/// Every method of turns, whose loops start with a jump into shared code: no
+/// turn, some that return, and one that reverts at each place.
+#[test]
+#[ignore = "requires both builds, run make -C tests/outline check"]
+fn loops_that_start_in_shared_code_do_the_same() {
+    // Arrange
+    let codes = ["out/Gas.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/turns/{file}")));
+    let arrays = [vec![], vec![0], vec![0; 2], vec![0; 9], vec![0, 0, 5], vec![7, 0], vec![0, 99, 100], vec![100]];
+    let mut returned = 0;
+    for name in ["one", "two", "three"] {
+        for words in &arrays {
+            // The length is right, or says one more word than there is.
+            for more in [0, 1] {
+                let turns = words.len() as u64;
+                let args = [n(32), n(turns + more)].into_iter().chain(words.iter().map(|&w| n(w))).collect();
+                let call = (format!("{name}(uint256[])"), args, 0);
+
+                // Act
+                let [(plain, old), (small, new)] = codes.each_ref().map(|code| {
+                    let (result, profile) = send(&mut world(code, 0, false), &call);
+                    (result, profile.steps.iter().map(|step| step.2 as i64).sum::<i64>())
+                });
+
+                // Assert
+                assert_eq!((small.is_success(), small.output(), small.logs()), (plain.is_success(), plain.output(), plain.logs()), "{call:?}");
+                assert_eq!(small.is_success(), more == 0 && words.iter().all(|&w| w == 0), "{call:?}");
+                if small.is_success() {
+                    assert_eq!(small.logs().len() as u64, turns, "{call:?}");
+                    // The test of the loop is in the body, and runs once more
+                    // than its turns. That of `three` is in place.
+                    let most = if name == "three" { 63 } else { 81 + 30 * turns as i64 };
+                    assert!(new - old <= most, "{call:?}: {} gas more", new - old);
+                    returned += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(returned, 12);
 }
