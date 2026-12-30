@@ -206,11 +206,30 @@ def reach (up : Bool) (ts : List Tie) : List Tie → List (Nat × Nat) → List 
     let next := ts.foldl (climb up) ws
     cond (Nat.beq (reached next) (reached ws)) ws (reach up ts left next)
 
-/-- What `of` says of word `n` and of all words that the ties lead to. -/
-def through (ts : List Tie) (of : Nat → Bounds) (n : Nat) : Bounds :=
+/-- What `of` says of word `n`, of the words below it and of those above it. -/
+def within (of : Nat → Bounds) (n : Nat) (down up : List (Nat × Nat)) : Bounds :=
   let s := of n
-  ⟨(reach false ts ts [(n,0)]).foldl (fun l x => cond (Nat.beq x.1 n) l (most l ((of x.1).lo+x.2))) s.lo,
-   (reach true ts ts [(n,0)]).foldl (fun h x => cond (Nat.beq x.1 n) h (least h ((of x.1).hi-x.2))) s.hi⟩
+  ⟨down.foldl (fun l x => cond (Nat.beq x.1 n) l (most l ((of x.1).lo+x.2))) s.lo,
+   up.foldl (fun h x => cond (Nat.beq x.1 n) h (least h ((of x.1).hi-x.2))) s.hi⟩
+
+/-! ### Each word once
+
+A test can compare a word with one that is made from it, as `x ≤ x + y` does. The
+ways from a word over tests and operands then go around, and there are more of
+them with each step. So what is known is worked out for all words of a depth
+together, and is in a list that has each word once. -/
+
+abbrev Table := List (Nat × Bounds)
+
+/-- What the table says of word `n`, or `of` where it has no such word. -/
+def look (of : Nat → Bounds) (n : Nat) : Table → Bounds
+  | [] => of n
+  | (w,b)::r => cond (Nat.beq w n) b (look of n r)
+
+/-- `seen` with the words of the first list that it does not have. -/
+def add : List Nat → List Nat → List Nat
+  | [],seen => seen
+  | w::r,seen => add r (cond (elem w seen) seen (w::seen))
 
 section
 variable {v : Nat → Nat}
@@ -280,8 +299,8 @@ private theorem reach_ok {n up ts} (all : ∀ x ∈ ts, Tied v x) : ∀ {left : 
     · exact reach_ok all (climbs_ok all far)
     · exact far
 
-theorem through_ok {of : Nat → Bounds} (is : ∀ i, (of i).Has (v i)) {ts n} (all : ∀ x ∈ ts, v x.1 + x.2.2 ≤ v x.2.1) :
-    (through ts of n).Has (v n) := by
+theorem within_ok {of : Nat → Bounds} (is : ∀ i, (of i).Has (v i)) {ts n} (all : ∀ x ∈ ts, v x.1 + x.2.2 ≤ v x.2.1) :
+    (within of n (reach false ts ts [(n,0)]) (reach true ts ts [(n,0)])).Has (v n) := by
   have start (up) : Far v n up [(n,0)] := fun x m => by cases List.mem_singleton.mp m; cases up <;> exact Nat.le_refl _
   have low : ∀ (ws : List (Nat × Nat)) l, Far v n false ws → l ≤ v n →
       ws.foldl (fun l x => cond (Nat.beq x.1 n) l (most l ((of x.1).lo+x.2))) l ≤ v n := by
@@ -310,6 +329,15 @@ theorem through_ok {of : Nat → Bounds} (is : ∀ i, (of i).Has (v i)) {ts n} (
       · exact h
   exact ⟨low _ _ (reach_ok all (start _)) (is n).1,high _ _ (reach_ok all (start _)) (is n).2⟩
 
+theorem look_ok {of : Nat → Bounds} (is : ∀ i, (of i).Has (v i)) (n) : ∀ {t : Table}, (∀ x ∈ t, x.2.Has (v x.1)) → (look of n t).Has (v n)
+  | [],_ => is n
+  | (w,b)::r,all => by
+    unfold look
+    cases eq : Nat.beq w n
+    · exact look_ok is n fun x m => all x (List.mem_cons_of_mem _ m)
+    · cases Nat.eq_of_beq_eq_true eq
+      exact all _ (List.mem_cons_self ..)
+
 end
 end Bounds
 
@@ -328,11 +356,26 @@ def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bound
     | _ => .any
   ⟨Bounds.most s.lo made.lo,Bounds.least s.hi made.hi⟩
 
-/-- What is known of word `n`: from the words that it is made of, no deeper than
-    the first argument says, and from those that tests lead to. -/
-def bounds (c : Ctx) (fs : List Nat) : Nat → Nat → Bounds
-  | 0,n => Bounds.through (Bounds.ties c fs) (plain c fs) n
-  | k+1,n => Bounds.through (Bounds.ties c fs) (Bounds.own c fs (bounds c fs k)) n
+def Bounds.operands (c : Ctx) (n : Nat) : List Nat :=
+  match c.node n with
+  | some (.op _ [x]) => [x]
+  | some (.op _ [x,y]) => [x,y]
+  | _ => []
+
+/-- What is known of the words `ws`: from the words that they are made of, no
+    deeper than the number says, and from those that tests lead to. -/
+def Bounds.table (c : Ctx) (fs : List Nat) (ts : List Bounds.Tie) : Nat → List Nat → Bounds.Table
+  | 0,ws => ws.map fun n => (n,within (plain c fs) n (reach false ts ts [(n,0)]) (reach true ts ts [(n,0)]))
+  | k+1,ws =>
+    let rows := ws.map fun n => (n,reach false ts ts [(n,0)],reach true ts ts [(n,0)])
+    let all := rows.foldl (fun s x => add (x.2.1.map (·.1)) (add (x.2.2.map (·.1)) s)) []
+    let below := table c fs ts k (all.foldl (fun s n => add (operands c n) s) [])
+    let made := all.map fun n => (n,own c fs (look (plain c fs) · below) n)
+    rows.map fun x => (x.1,within (look (plain c fs) · made) x.1 x.2.1 x.2.2)
+
+/-- What is known of word `n`, by a table of that depth. -/
+def bounds (c : Ctx) (fs : List Nat) (k n : Nat) : Bounds :=
+  Bounds.look (plain c fs) n (Bounds.table c fs (Bounds.ties c fs) k [n])
 
 section
 variable {g : Nodes} {cd : TxCall} {e : Kernel.Env} {fs : List Nat}
@@ -433,9 +476,20 @@ private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g c
     exact Bounds.two_ok (all x) (all y) (lt x) small
   · exact .any (lt n)
 
-theorem bounds_ok : ∀ k n, (bounds (bare g) fs k n).Has (value g cd e n)
-  | 0,_ => Bounds.through_ok (plain_ok l lt) (ties_ok l fun _ h => h)
-  | k+1,_ => Bounds.through_ok (own_ok l lt (bounds_ok k)) (ties_ok l fun _ h => h)
+private theorem table_ok : ∀ k ws, ∀ x ∈ Bounds.table (bare g) fs (Bounds.ties (bare g) fs) k ws, x.2.Has (value g cd e x.1)
+  | 0,ws => fun x m => by
+    obtain ⟨n,_,rfl⟩ := List.mem_map.mp m
+    exact Bounds.within_ok (plain_ok l lt) (ties_ok l fun _ h => h)
+  | k+1,ws => fun x m => by
+    unfold Bounds.table at m
+    obtain ⟨y,my,rfl⟩ := List.mem_map.mp m
+    obtain ⟨n,_,rfl⟩ := List.mem_map.mp my
+    refine Bounds.within_ok (fun i => Bounds.look_ok (plain_ok l lt) i fun x m => ?_) (ties_ok l fun _ h => h)
+    obtain ⟨n,_,rfl⟩ := List.mem_map.mp m
+    exact own_ok l lt (fun i => Bounds.look_ok (plain_ok l lt) i (table_ok k _)) n
+
+theorem bounds_ok (k n) : (bounds (bare g) fs k n).Has (value g cd e n) :=
+  Bounds.look_ok (plain_ok l lt) n (table_ok l lt k [n])
 
 end
 end Tarn.Tx.DAG

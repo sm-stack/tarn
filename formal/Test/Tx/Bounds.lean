@@ -101,6 +101,25 @@ private def long (n : Nat) : Nodes := (List.range (n+1)).map .wvar ++ [.num (2^3
 example : (of (long 20) ((List.range 21).map (· + 22)) 0,of (long 20) ((List.range 21).map (42 - ·)) 0 0) =
   ((0,2^32-21),(0,2^32-21)) := by decide +kernel
 
+/-! Tests that a sum does not wrap. Each compares word 0 with one that is made from
+it, so there is a way from word 0 back to itself for each of them. Word 3 is
+word 1 below 2^32 and node 5 says `0 ≤ 3`. Node `9+4*i` says that word 0 is no
+more than its sum with word `6+4*i`, which is node `7+4*i`. -/
+
+private def sums (n : Nat) : Nodes := [.wvar 0,.wvar 1,.num (2^32-1),.op .and [1,2],.op .lt [3,0],.op .iszero [4]] ++
+  (List.range n).flatMap fun i => [.wvar (i+2),.op .add [0,6+4*i],.op .lt [7+4*i,0],.op .iszero [8+4*i]]
+private def noWrap (n : Nat) : List Nat := (List.range n).map fun i => 9+4*i
+
+-- A table has each word once, so more depth costs no more than as much again for
+-- each step. With each way followed on its own, ten tests would take ten times as
+-- long for each step, and there are eight.
+example : (of (sums 10) (5::noWrap 10) 0,of (sums 10) (noWrap 10++[5]) 0) = ((0,2^32-1),(0,2^32-1)) := by decide +kernel
+example : of (sums 20) (5::noWrap 20) 0 = (0,2^32-1) := by decide +kernel
+-- They bound nothing by themselves, and the sums can be any word.
+example : (of (sums 10) (noWrap 10) 0,of (sums 10) (5::noWrap 10) 7) = (all,all) := by decide +kernel
+-- A list of words has none twice.
+example : Bounds.add [1,2,1,3] [2] = [3,1,2] := by decide +kernel
+
 /-! The tests that a path keeps before a list is open. -/
 
 private def before (g : Nodes) (yes : Bool) (x : Nat) : List Nat := learn (bare g) 16 yes x []

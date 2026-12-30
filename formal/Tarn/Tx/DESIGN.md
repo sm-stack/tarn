@@ -1430,6 +1430,11 @@ least, and adds one for each `<`. So `n ≤ m` and `m < x & 0xffffffff` leave `n
 below 2^32 - 1. It goes over all ties at most as often as there are ties, which
 is enough for a chain that takes none twice, and stops before that where a round
 finds nothing. Tests that go around in a circle end there too.
+
+A test can also compare a word with one that is made from it, as `x ≤ x + y`
+does, and then there are ways back to the word at each depth. `Bounds.table`
+works out all words of a depth together and has each once, so the cost grows with
+the words and the tests and not with the ways between them.
 [tests/counts](../../../tests/counts/README.md) has a loop for each. It does not
 know these:
 

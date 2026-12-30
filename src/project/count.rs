@@ -69,8 +69,13 @@ fn a_test_against_a_bounded_word_bounds_the_count() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let project = project(tmp.path());
+    // Sums that do not wrap: each test compares `total` with a word made from it.
+    let sums: Vec<_> = (0..10).map(|i| format!("total ≤ wadd total (wshr {i} c.val)")).collect();
+    let mut guards: Vec<&str> = sums.iter().map(|g| g.as_str()).collect();
+    guards.push("supplied ≥ total");
 
     for body in [
+        list(&guards, "total"),
         list(&["supplied ≥ total"], "wand total 0xffffffff"),
         list(&["supplied ≥ total"], "total"),
         list(&["total < supplied"], "total"),
