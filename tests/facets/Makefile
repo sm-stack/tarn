@@ -1,16 +1,19 @@
 # check   the build as one code, then under a limit made up here, which makes
 #         it a router with facets and proves them. Negative, with a cut that is
 #         wrong each time, both side by side in revm, and the exported library
-#         under Foundry.
-# audit   check, then `tarn audit` of all three codes.
+#         under Foundry. Then refill, whose router takes two methods back.
+# audit   check, then `tarn audit` of all three codes, and of refill.
 RUNS ?= 5000
 TARN := ../../target/release/tarn
 # The code has 716 B and two immutable words. No chain has such a limit.
 LIMIT := 520
 
-.PHONY: check regen audit
+# The code of refill has 389 B and an immutable word.
+REFILL := 400
 
-check: regen
+.PHONY: check regen refill audit
+
+check: regen refill
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test facets -- --ignored --nocapture
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) test
@@ -22,6 +25,12 @@ audit: check
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) audit > out/audit.log 2>&1 || { cat out/audit.log; exit 1; }
 	! grep "In one process" out/audit.log
 	tail -n 9 out/audit.log
+	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) audit
+
+# Both views leave before `mix` does, and come back once it has.
+refill:
+	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) build > out.log && mv out.log out/split.log
+	grep -q "^  .facets. the router, .*: 3 of 4 methods" refill/out/split.log
 
 # A method that has to stay in the router is in no facet. One body with two
 # selectors is in one facet, once. With so many runs a fork is worth its bytes

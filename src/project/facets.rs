@@ -4,7 +4,8 @@
 //! The methods that are called least go first, as far as it takes. Those with
 //! one body go together, since it is laid out once for all of them. Bytes are
 //! guessed from the steps of a method until a layout says how many there are:
-//! TxSplit.lean asks again with what it measured. Nothing here is trusted. A
+//! TxSplit.lean asks again with what it measured. Once the router fits, small
+//! methods come back into the bytes that it has left. Nothing here is trusted. A
 //! wrong choice costs gas or a build, and `Split.split_ok` checks the cut.
 
 use super::Result;
@@ -108,51 +109,103 @@ pub struct Tried {
     pub size: usize,
 }
 
+/// The methods that may leave, those with one body together, in the order in
+/// which they do.
+struct Bodies<'a> {
+    order: Vec<Vec<&'a Method>>,
+    /// Of every body, those that stay too.
+    steps: usize,
+    whole: usize,
+}
+
+impl<'a> Bodies<'a> {
+    fn new(methods: &'a [Method], weight: &impl Fn(u32) -> u64, whole: usize) -> Self {
+        let mut order: Vec<Vec<&Method>> = Vec::new();
+        for m in methods {
+            match order.iter_mut().find(|of| of[0].selector == m.like) {
+                Some(of) => of.push(m),
+                None => order.push(vec![m]),
+            }
+        }
+        let steps = order.iter().map(|of| of[0].steps).sum::<usize>().max(1);
+        order.retain(|of| of[0].stays.is_none());
+        order.sort_by_key(|of| (calls(of, weight), Reverse(of[0].steps)));
+        Bodies { order, steps, whole }
+    }
+
+    fn bytes(&self, of: &[&Method]) -> usize {
+        (of[0].steps * self.whole).div_ceil(self.steps)
+    }
+
+    /// How many bodies `methods` of them are.
+    fn first(&self, methods: usize) -> usize {
+        let mut left = methods;
+        self.order.iter().take_while(|of| { let more = left > 0; left = left.saturating_sub(of.len()); more }).count()
+    }
+
+    /// The selectors of each facet, where `gone` is what leaves.
+    fn facets(&self, mut gone: Vec<&Vec<&Method>>, limit: usize) -> Vec<Vec<u32>> {
+        // A tenth is left for what the guess does not see.
+        let room = (limit - limit / 10).saturating_sub(STUB);
+        let mut facets: Vec<(usize, Vec<u32>)> = Vec::new();
+        // By their selectors, so that one test of the router can tell facets apart.
+        gone.sort_by_key(|of| of.iter().map(|m| m.selector).min());
+        for of in gone {
+            let size = self.bytes(of);
+            let selectors = of.iter().map(|m| m.selector);
+            match facets.last_mut() {
+                Some((held, takes)) if *held + size <= room => {
+                    *held += size;
+                    takes.extend(selectors);
+                }
+                _ => facets.push((size, selectors.collect())),
+            }
+        }
+        facets.into_iter().map(|(_, takes)| takes).collect()
+    }
+}
+
+/// How often the methods with one body are called.
+fn calls(of: &[&Method], weight: &impl Fn(u32) -> u64) -> u64 {
+    of.iter().map(|m| weight(m.selector)).sum()
+}
+
 /// The selectors of each facet for the next layout. `whole` is the size with
 /// every method in one code and `limit` what a code may have.
 pub fn plan(methods: &[Method], weight: impl Fn(u32) -> u64, whole: usize, tried: Tried, limit: usize) -> std::result::Result<Vec<Vec<u32>>, String> {
-    let mut bodies: Vec<Vec<&Method>> = Vec::new();
-    for m in methods {
-        match bodies.iter_mut().find(|of| of[0].selector == m.like) {
-            Some(of) => of.push(m),
-            None => bodies.push(vec![m]),
-        }
-    }
-    let steps = bodies.iter().map(|of| of[0].steps).sum::<usize>().max(1);
-    let bytes = |of: &[&Method]| (of[0].steps * whole).div_ceil(steps);
-    let mut order: Vec<_> = bodies.into_iter().filter(|of| of[0].stays.is_none()).collect();
-    order.sort_by_key(|of| (of.iter().map(|m| weight(m.selector)).sum::<u64>(), Reverse(of[0].steps)));
-    let mut left = tried.gone;
-    let mut gone = order.iter().take_while(|of| { let more = left > 0; left = left.saturating_sub(of.len()); more }).count();
+    let bodies = Bodies::new(methods, &weight, whole);
+    let mut gone = bodies.first(tried.gone);
     let mut over = tried.size.saturating_sub(limit);
     while over > 0 {
-        let Some(of) = order.get(gone) else {
+        let Some(of) = bodies.order.get(gone) else {
             let stay: Vec<_> = methods.iter()
                 .filter_map(|m| m.stays.as_ref().map(|why| format!("\n    0x{:08x}: {why}", m.selector))).collect();
             return Err(format!("the router has {} B with no method left to move, and a code may have {limit}{}", tried.size,
                 if stay.is_empty() { String::new() } else { format!(". These stay in it:{}", stay.concat()) }));
         };
-        over = over.saturating_sub(bytes(of));
+        over = over.saturating_sub(bodies.bytes(of));
         gone += 1;
     }
-    // A tenth is left for what the guess does not see.
-    let room = (limit - limit / 10).saturating_sub(STUB);
-    let mut facets: Vec<(usize, Vec<u32>)> = Vec::new();
-    // By their selectors, so that one test of the router can tell facets apart.
-    order.truncate(gone);
-    order.sort_by_key(|of| of.iter().map(|m| m.selector).min());
-    for of in &order {
-        let size = bytes(of);
-        let selectors = of.iter().map(|m| m.selector);
-        match facets.last_mut() {
-            Some((held, takes)) if *held + size <= room => {
-                *held += size;
-                takes.extend(selectors);
-            }
-            _ => facets.push((size, selectors.collect())),
+    Ok(bodies.facets(bodies.order[..gone].iter().collect(), limit))
+}
+
+/// The same once a router fits with the methods `gone` in facets and has `spare`
+/// bytes left: those with the most calls for a byte come back, as far as the
+/// bytes go. One that is never called has nothing to gain there. The last body
+/// in a facet stays, since all of them in one code were too much.
+pub fn refill(methods: &[Method], weight: impl Fn(u32) -> u64, whole: usize, gone: &[u32], spare: usize, limit: usize) -> Vec<Vec<u32>> {
+    let bodies = Bodies::new(methods, &weight, whole);
+    let mut gone: Vec<_> = bodies.order.iter().filter(|of| gone.contains(&of[0].selector)).collect();
+    let mut by_worth: Vec<_> = gone.iter().map(|of| (calls(of, &weight), bodies.bytes(of), of[0].selector)).filter(|of| of.0 > 0).collect();
+    by_worth.sort_by(|a, b| (u128::from(b.0) * a.1 as u128).cmp(&(u128::from(a.0) * b.1 as u128)).then(a.2.cmp(&b.2)));
+    let mut left = spare;
+    for (_, size, selector) in by_worth {
+        if size <= left && gone.len() > 1 {
+            left -= size;
+            gone.retain(|of| of[0].selector != selector);
         }
     }
-    Ok(facets.into_iter().map(|(_, takes)| takes).collect())
+    bodies.facets(gone, limit)
 }
 
 /// A method as the script writes it: `<selector>:<steps>:<like>:<why it stays>`.
@@ -234,6 +287,61 @@ mod tests {
         assert_eq!(cut, [vec![0, 1], vec![2, 3]]);
         // One method alone is a facet, also over the limit: the layout says.
         assert_eq!(plan(&all[..1], |_| 1, 4000, Tried { gone: 0, size: 4000 }, 2000).unwrap(), [[0]]);
+    }
+
+    /// 100 B a step: a large method that is called most, a large one and three
+    /// views that are called alike.
+    fn pool() -> Vec<Method> {
+        methods(&[150, 100, 1, 2, 1])
+    }
+
+    fn often(id: u32) -> u64 {
+        [100, 1, 1, 1, 1][id as usize]
+    }
+
+    #[test]
+    fn small_views_come_back_into_the_bytes_that_the_router_has_left() {
+        // Arrange: all but the first had to leave, for a limit of 20,000.
+        let all = pool();
+        let gone = plan(&all, often, 25_400, Tried { gone: 4, size: 15_000 }, 20_000).unwrap();
+        assert_eq!(gone, [[1, 2, 3, 4]], "without the bytes that are left the views stay out");
+
+        // Act
+        let after = |spare| refill(&all, often, 25_400, &[1, 2, 3, 4], spare, 20_000);
+
+        // Assert
+        assert_eq!(after(4800), [[1]], "the views are back, and what is too large stays");
+        assert_eq!(after(0), gone);
+    }
+
+    #[test]
+    fn those_with_the_most_calls_for_a_byte_come_back_first() {
+        let all = pool();
+        let after = |weights: [u64; 5], spare| refill(&all, |id| weights[id as usize], 25_400, &[1, 2, 3, 4], spare, 20_000);
+
+        assert_eq!(after([100, 1, 1, 1, 1], 200), [[1, 3]], "two of 100 B before one of 200 B");
+        assert_eq!(after([100, 1, 1, 9, 1], 200), [[1, 2, 4]], "9 calls for 200 B before one for 100 B");
+        assert_eq!(after([100, 1, 1, 9, 1], 100), [[1, 3, 4]], "and what fits where the first does not");
+    }
+
+    #[test]
+    fn a_method_that_is_never_called_does_not_come_back() {
+        assert_eq!(refill(&pool(), |id| [100, 1, 0, 1, 1][id as usize], 25_400, &[1, 2, 3, 4], 4800, 20_000), [[1, 2]]);
+    }
+
+    #[test]
+    fn methods_with_one_body_come_back_together_and_count_once() {
+        let mut all = pool();
+        all[4].like = 2;
+        assert_eq!(refill(&all, often, 25_300, &[1, 2, 3, 4], 100, 20_000), [[1, 3]]);
+        assert_eq!(refill(&all, often, 25_300, &[1, 2, 3, 4], 99, 20_000), [[1, 2, 4, 3]]);
+    }
+
+    #[test]
+    fn one_method_is_left_in_a_facet_and_none_that_did_not_leave_is_touched() {
+        let all = methods(&[10, 10, 10]);
+        assert_eq!(refill(&all, |id| id.into(), 3000, &[0], 9000, 2500), [[0]], "the last one");
+        assert_eq!(refill(&all, |id| 9 - u64::from(id), 3000, &[1, 2], 9000, 2500), [[2]]);
     }
 
     #[test]

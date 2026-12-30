@@ -1566,7 +1566,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         if ordered {
             let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
-            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text());
+            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &sizes(&built.methods));
         }
         write_sites(outdir, name, outlined.as_ref());
         if !built.external_rom.is_empty() {
@@ -1910,6 +1910,12 @@ impl Price {
     }
 }
 
+/// The bytes of each method before any code is shared, after its price in the
+/// same file. A split fills a router by them.
+fn sizes(methods: &[codegen::Method]) -> String {
+    methods.iter().filter_map(|m| m.selector.map(|id| format!("size {id} {}\n", m.size))).collect()
+}
+
 /// The build of an ordered frame that enters a region (`Enter`), and of the
 /// region from a graph of its own, by the same options as the build that
 /// `beside` is the price of. Each has a kernel of words and facts, and one code
@@ -2211,13 +2217,22 @@ fn main() {
             println!("{}", project::order(&selectors, &options(&args[2..at])).map_or("source".into(), |ask| ask.to_string()));
         }
         // Asked by TxSplit.lean for the facets of the next layout: a line each.
-        Some("__split") => {
+        // `__refill` is for a router that fits. It has the methods that left in
+        // place of their number, and the bytes left in place of its size.
+        Some(asked @ ("__split" | "__refill")) => {
             let at = args.iter().position(|arg| arg == "--").unwrap_or_else(|| refuse("expected methods after --"));
             let methods: Vec<_> = or_refuse(args[at + 1..].iter().map(|said| project::facets::method(said)).collect::<Result<_, _>>());
             let opt = options(&args[6..at]);
             let by = codegen::Objective::gas(&opt);
-            let tried = project::facets::Tried { gone: count(3), size: count(4) };
-            for takes in or_refuse(project::facets::plan(&methods, |id| by.weight(Some(id)), count(2), tried, count(5))) {
+            let weight = |id| by.weight(Some(id));
+            let (whole, size, limit) = (count(2), count(4), count(5));
+            let facets = if asked == "__refill" {
+                let gone: Vec<u32> = or_refuse(args[3].split(',').map(|s| s.parse()).collect::<Result<_, _>>().map_err(|e| format!("a selector: {e}")));
+                project::facets::refill(&methods, weight, whole, &gone, size, limit)
+            } else {
+                or_refuse(project::facets::plan(&methods, weight, whole, project::facets::Tried { gone: count(3), size }, limit))
+            };
+            for takes in facets {
                 println!("{}", takes.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
             }
         }

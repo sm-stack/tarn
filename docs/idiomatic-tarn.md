@@ -270,6 +270,7 @@ What a stateful build does with no key in `Tarn.toml`:
 - It moves methods into facets behind a router if the code is still over 24,576
   bytes. Such a contract also imports `Bundled` in `Statements.lean`, and
   a call of a method that moved costs about 2,900 gas more.
+  Small methods come back into the bytes that the router has left.
 - It decides how to cut its own proof. Import `Witness` and state
   `Verified.bytecode`. Name no generated part.
 

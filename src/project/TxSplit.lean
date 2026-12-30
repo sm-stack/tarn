@@ -175,7 +175,8 @@ def run (args : List String) : IO Unit := do
   let read := read_of% _root_.@ENTRY@
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
-  let said := methods.map fun m => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
+  let told := fun (m : Split.Known) => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
+  let said := methods.map told
   -- The router has the image after its code, and a facet none.
   let mine := options ++ ["--router","1"] ++ (if image.isEmpty then [] else ["--image",toString image.length])
   let small := options.filter (· != "--fit") != options
@@ -200,25 +201,62 @@ def run (args : List String) : IO Unit := do
   let mut (gone,size) := (0,size)
   let mut takes : List (List Nat) := []
   let mut found := false
-  for _ in [0:n+1] do
-    let plan ← ask cmd (["__split",whole,toString gone,toString size,toString room] ++ options ++ ["--"] ++ said)
-    takes := (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
-    gone := (takes.map (·.length)).sum
+  -- The bytes of each method in the one code, which steps say little of where
+  -- there is a loop.
+  let laid := (← IO.FS.readFile "../out/Witness.price").splitOn "\n" |>.filterMap fun line => match line.splitOn " " with
+    | ["size",id,bytes] => return (← id.toNat?,← bytes.toNat?)
+    | _ => none
+  let sized := methods.mapM fun m => (laid.lookup m.selector).map fun bytes => {m with steps := bytes}
+  let known := (sized.getD methods).map told
+  let plan (what : String) (said : List String) (gone : String) (size : Nat) : IO (List (List Nat)) := do
+    let plan ← ask cmd ([what,whole,gone,toString size,toString room] ++ options ++ ["--"] ++ said)
+    return (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
+  let count (takes : List (List Nat)) := (takes.map (·.length)).sum
+  let without (takes : List (List Nat)) : IO Unit := do
     let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
     draw "Witness" cut
-    -- A fitting trial suffices to begin the address rounds. Confirm any
-    -- refusal with the full search before moving another method.
-    let trial ← try
-      pure (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
+  let full : IO Nat := return (← lay cmd mine "Witness" room false jobs).length
+  -- One that cannot be laid out is as one that does not fit.
+  let tried (size : IO Nat) : IO Nat := do
+    try size
     catch why =>
       let .userError msg := why | throw why
       unless msg.startsWith "the optimizer exited with 1," do throw why
-      pure (room+1)
-    size ← if trial ≤ room then pure trial else do pure (← lay cmd mine "Witness" room false jobs).length
+      return room+1
+  let mut quick := false
+  for _ in [0:n+1] do
+    takes ← plan "__split" said (toString gone) size
+    gone := count takes
+    without takes
+    -- A fitting trial suffices to begin the address rounds. Confirm any
+    -- refusal with the full search before moving another method.
+    let trial ← tried do return (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" room false jobs).length
+    quick := trial ≤ room
+    size ← if quick then pure trial else full
     if size ≤ room then
       found := true
       break
   unless found do throw (.userError "no router within the limit")
+  -- Methods come back into the bytes that are left, but for a hundredth: the
+  -- facets are not laid out yet. No method may share code to make room for one,
+  -- so a router that does to stay within its limit takes none back. The address
+  -- rounds replay the last of these layouts.
+  let shares : IO Bool := return ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
+  let most := room - room / 100
+  let mut shared ← shares
+  if quick && shared then
+    let now ← tried full
+    if now ≤ room then (size,shared) := (now,← shares)
+  let mut spare := if shared then 0 else most - size
+  for _ in [0:3] do
+    let fewer ← plan "__refill" known (",".intercalate (takes.flatten.map toString)) spare
+    if count fewer == gone then break
+    without fewer
+    let now ← tried full
+    if now ≤ most && !(← shares) then
+      (takes,gone,size) := (fewer,count fewer,now)
+      spare := most - now
+    else spare := spare / 2
   let mut facets : Array Facet := #[]
   let mut last : Option (Asking.Asks × Split.Cut × Split.Routed) := none
   -- The length of the router is in each facet, and so in its address.
