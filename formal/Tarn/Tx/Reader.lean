@@ -4066,6 +4066,17 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
   -- Projection redexes and old Decidable instances can hide another use of
   -- exactly the same word in a dependent term.
   let (value,proof) ← if !(value.find? (·.isAppOf ``decision)).isSome then pure (value,proof) else liftTermElabM do
+    -- Simp can rebuild dependent arguments. Normalize the instances
+    -- after folding masks, immediately before substituting tuple slots.
+    let mut rules : SimpTheorems := {}
+    for n in [``mulZero,``xorZero,``zeroXor] do rules ← rules.addConst n
+    let before (e : Expr) : Simp.SimpM Simp.Step := do
+      if let some r ← foldMask e then return .done r
+      return .continue
+    let ctx ← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000} (simpTheorems := #[rules])
+    let (w,_) ← Simp.main value ctx (methods := {pre := before})
+    let value := w.expr
+    let proof ← mkEqTrans proof (← w.getProof)
     let value ← Meta.transform value (post := fun e => do
       if e.isAppOfArity ``_root_.ite 5 then
         let p := e.getArg! 1
@@ -4080,15 +4091,6 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         if let some u ← unfoldDefinition? e then
           if let some x ← reduceProj? u then return .done x
       return .done e)
-    let mut rules : SimpTheorems := {}
-    for n in [``mulZero,``xorZero,``zeroXor] do rules ← rules.addConst n
-    let before (e : Expr) : Simp.SimpM Simp.Step := do
-      if let some r ← foldMask e then return .done r
-      return .continue
-    let ctx ← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000} (simpTheorems := #[rules])
-    let (w,_) ← Simp.main value ctx (methods := {pre := before})
-    let value := w.expr
-    let proof ← mkEqTrans proof (← w.getProof)
     let pre (e : Expr) : Simp.SimpM Simp.Step := do
       if let some r ← choiceAction e then return .visit r
       return .continue

@@ -3,7 +3,8 @@
 //! from: a helper that was inlined at several places is found where its copies
 //! were laid out alike.
 //!
-//! `opt = "size"` shares all of it (`outline`). A build for gas shares none,
+//! First, `factor_loops` recovers common helpers in nested loops.
+//! `opt = "size"` shares all the rest (`outline`). A build for gas shares no more,
 //! unless it may cost a call more (`max_regress`) or is over the limit of a
 //! deployed code (`fit`). Then a copy is shared where its bytes are worth
 //! more than the gas of the calls that pass it (`Objective::gain`), and one
@@ -315,6 +316,28 @@ impl Structured {
             program.enter(Program::read(region)?, callee.args)?;
         }
         Ok(program)
+    }
+
+    /// Recover inlined helpers in a nested loop before exploring layouts.
+    /// Scheduling every copy independently can obscure the common body.
+    /// Only keep a frame with a real unification, and only at a net saving
+    /// under the deployment price and the estimated number of loop turns.
+    /// An unavailable stack layout leaves the original frame intact.
+    pub fn factor_loops(&mut self, objective: &Objective) -> Option<Outlined> {
+        if self.fixed(None) || self.whole.turns.is_empty() { return None; }
+        let mut program = self.program(None).ok()?;
+        let weights = weights(self, objective);
+        program.passed(self, &weights);
+        // A failed selector lookup never reaches the loop.
+        let calls = weights[..self.methods.len()].iter().sum::<u64>().max(1);
+        if !program.kinds.iter().any(|p| p.heat > calls.saturating_mul(TURNS)) { return None; }
+        let shapes = Shapes::of(&program);
+        let done = program.share(&mut Sharing {
+            objective: *objective, calls, left: None,
+            paid: vec![Paid::default(); self.methods.len()], unify: Some(&shapes),
+        });
+        if done.unified == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
+        self.take(&program, done, None).ok().flatten()
     }
 
     /// Share no more than it takes for the linked code to have at most `limit`
@@ -1434,6 +1457,17 @@ pub(super) mod tests {
         assert_eq!((done.bodies, done.calls), (1, 2));
         assert!(done.gas <= THERE);
         assert!(program.steps.iter().any(|step| step.above == Some(1)));
+    }
+
+    #[test]
+    fn nested_turns_are_priced_once_per_enclosing_loop() {
+        let p = program("5f outer: 6001 inner: 6002 @inner 57 @outer 57 6003 00");
+        let (by, kinds) = p.passes(&[], &[1]);
+        let heat = |n| {
+            let at = p.steps.iter().position(|s| s.item == Item::Code(vec![0x60, n])).unwrap();
+            kinds[by[at]].heat
+        };
+        assert_eq!((heat(1), heat(2), heat(3)), (TURNS, TURNS * TURNS, 1));
     }
 
     #[test]

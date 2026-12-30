@@ -54,13 +54,15 @@ impl Program {
         }
         let ends: Vec<usize> = (0..self.steps.len()).filter(|&at| matches!(self.steps[at].item.op(), 0x00 | 0xf3 | 0xff)).collect();
         let (returns, turns) = (self.leading(&ends), self.turning());
+        let depth = self.nesting(&turns);
         let mut kinds: Vec<Passes> = Vec::new();
         let mut known: HashMap<Passes, usize> = HashMap::new();
         let by = arms.into_iter().enumerate().map(|(at, mut arms)| {
             arms.sort_unstable();
             arms.dedup();
             let each = arms.iter().map(|&arm| weights[arm]).sum::<u64>();
-            let heat = if returns[at] { each * if turns[at] { TURNS } else { 1 } } else { 0 };
+            let turns_here = if turns[at] { TURNS.pow(depth[at].clamp(1, 3)) } else { 1 };
+            let heat = if returns[at] { each.saturating_mul(turns_here) } else { 0 };
             let passes = Passes { arms, turns: turns[at], returns: returns[at], heat };
             *known.entry(passes).or_insert_with_key(|passes| { kinds.push(passes.clone()); kinds.len() - 1 })
         }).collect();
@@ -97,6 +99,29 @@ impl Program {
             if let Item::Dest(label) = self.steps[at].item { todo.extend(&self.pushes[label]); }
         }
         seen
+    }
+
+    /// Walk backwards from all latches of each natural loop together.
+    /// The header cuts off the walk. A path from entry avoiding the
+    /// header means it is not a natural loop. Cap the exponent in passes
+    /// so a deep loop cannot dominate all other costs.
+    fn nesting(&self, turns: &[bool]) -> Vec<u32> {
+        let mut depth = vec![0; turns.len()];
+        for (label, &head) in self.dest.iter().enumerate() {
+            if !turns.get(head).copied().unwrap_or(false) { continue; }
+            let mut todo: Vec<_> = self.pushes[label].iter().copied().filter(|&p| p > head && turns[p]).collect();
+            if todo.is_empty() { continue; }
+            let mut members = HashSet::from([head]);
+            while let Some(at) = todo.pop() {
+                if !members.insert(at) { continue; }
+                if at > 0 && !self.steps[at - 1].item.ends() { todo.push(at - 1); }
+                if let Item::Dest(l) = self.steps[at].item { todo.extend(&self.pushes[l]); }
+            }
+            if !members.contains(&0) {
+                for at in members { depth[at] += 1; }
+            }
+        }
+        depth
     }
 
     /// What a call can come to again: the turns of a loop.

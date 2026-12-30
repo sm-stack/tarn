@@ -35,7 +35,7 @@ const MOVED_GAS: u32 = 60;
 
 /// The most words that a body takes, and that it leaves.
 const TAKES: usize = 5;
-const LEAVES: usize = 2;
+const LEAVES: usize = 6;
 
 /// How many words below the top a stretch may see. No instruction reaches
 /// further than 17, and a stretch that takes many words is none for a body.
@@ -345,8 +345,49 @@ impl Goal<'_> {
     }
 }
 
+/// For a wide return, balance multiplicities first. A swap then either
+/// places the top word or starts a cycle. Never touch the fixed prefix
+/// below the reach of DUP16 and SWAP16.
+fn arrange(start: &[Word], target: &[Word]) -> Option<Vec<u8>> {
+    let mut stack = start.to_vec();
+    let mut ops = Vec::new();
+    fn swap(stack: &mut [Word], ops: &mut Vec<u8>, i: usize) -> Option<()> {
+        let top = stack.len() - 1;
+        if top - i > 16 { return None; }
+        if i < top {
+            stack.swap(i, top);
+            ops.push(0x8f + (top - i) as u8);
+        }
+        Some(())
+    }
+    let count = |xs: &[Word], w| xs.iter().filter(|&&v| v == w).count();
+    for &w in target {
+        if count(&stack, w) >= count(target, w) { continue; }
+        let n = stack.len() - stack.iter().rposition(|&x| x == w)?;
+        if n > 16 { return None; }
+        ops.push(0x7f + n as u8);
+        stack.push(w);
+    }
+    while stack.len() > target.len() {
+        let i = stack.iter().rposition(|&w| count(&stack, w) > count(target, w))?;
+        swap(&mut stack, &mut ops, i)?;
+        stack.pop();
+        ops.push(0x50);
+    }
+    while stack != target {
+        let top = stack.len() - 1;
+        let i = (0..top).rev().filter(|&i| stack[i] != target[i])
+            .min_by_key(|&i| (target[i] != stack[top], stack[i] != target[top]))?;
+        swap(&mut stack, &mut ops, i)?;
+    }
+    Some(ops)
+}
+
 /// The cheapest DUPs, SWAPs and POPs that lead from `stack` to `goal`.
 fn settle(stack: &[Word], goal: &Goal) -> Option<Vec<u8>> {
+    if let Goal::Whole(target) = goal {
+        if stack.len() > TAKES { return arrange(stack, target); }
+    }
     if !goal.words().all(|w| stack.contains(w)) { return None; }
     let mut best: HashMap<Vec<Word>, u32> = HashMap::from([(stack.to_vec(), 0)]);
     let mut todo = BinaryHeap::from([(Reverse(0), 0usize)]);
@@ -561,6 +602,22 @@ impl Packed {
 /// stack was `start` and is `end` after the copy. `left` is what comes back.
 /// None where they take more than `most` gas.
 fn around(start: &[Word], end: &[Word], args: &[Word], left: &[Word], most: i64) -> Option<(Vec<u8>, Vec<u8>)> {
+    // For wide tuples, retain the original stack below the arguments.
+    // Searching all subsets of words to carry over the call is exponential.
+    if left.len() > 2 {
+        let mut stack = start.to_vec();
+        let mut before = Vec::new();
+        for &word in args {
+            let n = stack.len() - stack.iter().rposition(|&w| w == word)?;
+            if n > 16 { return None; }
+            stack.push(word);
+            before.push(0x7f + n as u8);
+        }
+        stack.truncate(start.len());
+        stack.extend_from_slice(left);
+        let after = arrange(&stack, end)?;
+        return (3 * (before.len() + after.len()) as i64 <= most).then_some((before, after));
+    }
     // What neither touches stays below.
     let same = start.iter().zip(end).take_while(|(a, b)| a == b).count().min(start.len().saturating_sub(1));
     let deep = start.iter().position(|w| args.contains(w)).unwrap_or(start.len()).min(same);
@@ -759,6 +816,11 @@ impl Program {
         left.dedup();
         if left.is_empty() || left.len() > LEAVES { return None; }
         let args: Vec<Word> = first.names.iter().map(|&k| Word::Found(k)).collect();
+        // Above three results, orders keeps just the proposed order.
+        // Match the first caller and allow two swaps per live slot for
+        // wide returns. The price of the actual moves is checked below.
+        if left.len() > 3 { left.sort_by_key(|w| stacks[0].1.iter().position(|v| v == w)); }
+        let budget = MOVED_GAS + if left.len() > 2 { 6 * SIGHT as u32 } else { 0 };
         let mut best: Option<(i64, Moved)> = None;
         for args in orders(&args) {
             for left in orders(&left) {
@@ -770,7 +832,7 @@ impl Program {
                 for ((from, end, _), (start, after)) in traces.iter().zip(&stacks) {
                     let old = &self.steps[*from..*end];
                     let Some(more) = self.dearer(old, inner) else { break };
-                    let most = i64::from(MOVED_GAS) - i64::from(THERE_AND_BACK) - more;
+                    let most = i64::from(budget) - i64::from(THERE_AND_BACK) - more;
                     let Some((before, behind)) = around(start, after, &args, &left, most) else { break };
                     let steps = |ops: &[u8]| ops.iter().map(|&op| code(op)).collect::<Vec<_>>();
                     let (before, behind) = (steps(&before), steps(&behind));
@@ -887,6 +949,23 @@ mod tests {
         let swap = |n: usize| if n == 1 { String::new() } else { format!("{:02x}", 0x8e + n) };
         let arm = |m: usize, factor: &str| format!("{} 60{m:02x} 16 @a{k}x{m} 57 @b{k}x{m} 56 a{k}x{m}: {s} 6b{factor} 02 6010 1c {s} b{k}x{m}:", dup(y), s = swap(x));
         [arm(1, "112233445566778899aabbcc"), arm(2, "aabbccddeeff001122334455"), arm(4, "0102030405060708090a0b0c")].join(" ")
+    }
+
+    #[test]
+    fn wide_returns_restore_duplicates_and_respect_opcode_reach() {
+        let start: Vec<_> = (0..SIGHT).map(Word::Found).collect();
+        let mut target = start.clone();
+        target.swap(10, 20);
+        target.swap(14, 21);
+        target[19] = target[18];
+        let mut stack = start.clone();
+        for op in arrange(&start, &target).unwrap() {
+            assert!(op <= 0x9f && shift(&mut stack, op));
+        }
+        assert_eq!(stack, target);
+        target.swap(0, 23);
+        assert!(arrange(&start, &target).is_none());
+        assert!(arrange(&start, &[Word::Made(0)]).is_none());
     }
 
     #[test]

@@ -1546,9 +1546,27 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
         kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
-        let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
+        // Recover repeated loop helpers on the canonical schedule. When
+        // this succeeds, the remaining search over independent schedules
+        // would discard the common calling convention and price the copies
+        // as inline code again. A failed trial leaves the full search open.
+        let mut helpers = None;
+        let trial = if ordered && opt.unify && !opt.small && opt.max_regress == 0
+            && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
+                .filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))).nth(1).is_some() {
+            kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
+                .and_then(|(mut built, words)| {
+                    let before = built.linked().len();
+                    if before > fit_limit(opt) || !built.under.is_empty() { return None; }
+                    let done = built.factor_loops(&Objective::gas(opt))?;
+                    helpers = Some((before, done));
+                    Some((built, words))
+                })
+        } else { None };
+        let (mut built, mut lowered) = trial.unwrap_or_else(|| kernel.structured(opt, 0, "structured"));
         let opt = &codegen::Options { scout: 0, ..*opt };
-        if let Some((candidate, proof)) = scalar.filter(|_| !opt.fast) {
+        let compare = !opt.fast && helpers.is_none();
+        if let Some((candidate, proof)) = scalar.filter(|_| compare) {
             // Keep the array proof protocol even if all slots disappeared.
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(candidate, share) {
@@ -1560,7 +1578,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
-        if let Some((flat, n, proof)) = unrolled.filter(|_| !opt.fast) {
+        if let Some((flat, n, proof)) = unrolled.filter(|_| compare) {
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(flat, share) {
                 if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
@@ -1590,7 +1608,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Pre-sharing may increase stack pressure. Keep a word rewrite
         // only where the actual layout wins with no dearer path.
-        if let Some((candidate, witness)) = alternative.filter(|_| !opt.fast) {
+        if let Some((candidate, witness)) = alternative.filter(|_| compare) {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
                 if better(&new, &built, opt, ordered) {
@@ -1602,9 +1620,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
-        let (before, mut limit) = (built.linked().len(), fit_limit(opt));
+        let before = helpers.as_ref().map_or_else(|| built.linked().len(), |(bytes, _)| *bytes);
+        let mut limit = fit_limit(opt);
         let over = opt.over || ordered && limit > 0 && before > limit;
-        let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
+        let fitted = if let Some((_, done)) = helpers { Ok(Fitted::Shared(done)) }
+            else if ordered { share_code(&mut built, opt, None) }
+            else { Ok(Fitted::AsItIs) };
+        let mut outlined = match fitted {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
             // A tentative layout cannot decide that a code needs splitting.

@@ -843,7 +843,7 @@ fn for_size_a_few_gas_buy_bytes_once() {
 }
 
 #[test]
-fn an_exit_leaves_dead_words_only_for_size() {
+fn an_ordered_exit_needs_no_pops_for_dead_words() {
     // Arrange: one of the ways out reads none of the words that are there.
     let (low, words) = lowered_with_stops("W 0\nW 32\nwadd 0 1\nwmul 2 0\neffect SStore - 1 3\neffect Return 4 3\nU 7\neffect Return - 6\neffect Select - 2 5 7\nO 8\n", true);
     let lay = |small| emit_structured(&low, &words.places, &Options { small, places: 16, ..Options::default() }, 0).unwrap();
@@ -853,11 +853,13 @@ fn an_exit_leaves_dead_words_only_for_size() {
 
     // Assert
     let pops = |built: &Structured| built.code.iter().filter(|&&b| b == 0x50).count();
-    assert!(size.code.len() < gas.code.len() && pops(&size) < pops(&gas), "{:02x?} {:02x?}", gas.code, size.code);
+    assert_eq!((pops(&gas), pops(&size)), (0, 0));
     for (x, y) in [(0u64, 0u64), (3, 4), (0, 9)] {
         let input = [U256::from(x).to_be_bytes::<32>(), U256::from(y).to_be_bytes::<32>()].concat();
         let ran = |built: &Structured| evmrun::World::new(&built.linked()).call(&input).output;
-        assert_eq!(ran(&size), ran(&gas), "{x} {y}");
+        let expected = U256::from(if x + y == 0 { 7 } else { (x + y) * x }).to_be_bytes::<32>();
+        assert_eq!(ran(&gas), expected, "{x} {y}");
+        assert_eq!(ran(&size), expected, "{x} {y}");
     }
 }
 

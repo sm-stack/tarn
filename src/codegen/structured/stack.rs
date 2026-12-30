@@ -513,7 +513,7 @@ impl<'a> Emitter<'a> {
             let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
             for state in &mut beam {
                 // Nothing reads the words that an exit leaves behind.
-                let over = self.opt.small && !self.in_body && !tidy && state.stack.iter().all(|&v| v & IMM != 0 || need[v as usize] == 0);
+                let over = (self.opt.small || self.ordered) && !self.in_body && !tidy && state.stack.iter().all(|&v| v & IMM != 0 || need[v as usize] == 0);
                 let (mut stack, cost, mut bytes) = if branch || over {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
@@ -781,7 +781,15 @@ impl<'a> Emitter<'a> {
         if self.local || bounded {
             let (clean, spent, mut code) = cleared(start, need);
             if done(&clean) { return Some((clean, spent, code)); }
-            if let Some((stack, cost, bytes)) = toward.and_then(|t| restore_order(&clean, t)).filter(|(s, ..)| done(s)) {
+            if let Some((stack, cost, bytes)) = toward.and_then(|t| {
+                let usual = restore_order(&clean, t);
+                if self.ordered {
+                    if let Some(cycle) = cycle_order(&clean, t) {
+                        if usual.as_ref().is_none_or(|x| cycle.1 < x.1) { return Some(cycle); }
+                    }
+                }
+                usual
+            }).filter(|(s, ..)| done(s)) {
                 code.extend(bytes);
                 return Some((stack, spent + cost, code));
             }
