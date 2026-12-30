@@ -276,7 +276,7 @@ their size, without a proof, and no gas here is of them.
 `make check` compares what it built with these codes. They are newer than the figures
 above, which are of the codes before the
 [schedules of an ordered frame](../../docs/design/layout.md#schedules-of-an-ordered-frame).
-The page is to be measured again. No row of the tables above got dearer:
+The page is to be measured again. No row of the tables above got dearer as called:
 
 | Code | Bytes now | SHA-256 of `out/Witness.hex` |
 | --- | ---: | --- |

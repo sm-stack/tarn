@@ -73,7 +73,7 @@ less the gas up to and with the jump to the method (`make entry`). The lowest
 there is of the build with the least gas in that column.
 
 Of the 31 methods of the first four contracts Tarn is lower in every row of 25
-as called, and of 29 with the method alone. That is 44 and 49 of 59 rows. Four
+as called, and of 29 with the method alone. That is 46 and 49 of 59 rows. Four
 of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
@@ -106,15 +106,15 @@ The rows Tarn loses are in the tables and [below](#where-tarn-loses).
 | fullMulDiv, of 512 bits | **602** | 832 | 824 | 759 | 759 | -20.7% | **437** | 551 | -20.7% |
 | fullMulDiv, too large, reverts | **347** | 498 | 490 | 514 | 514 | -29.2% | **182** | 306 | -40.5% |
 | fullMulDivUp, of 256 bits | **363** | 572 | 566 | 479 | 479 | -24.2% | **176** | 293 | -39.9% |
-| fullMulDivUp, of 512 bits | **666** | 919 | 910 | 797 | 797 | -16.4% | **479** | 611 | -21.6% |
+| fullMulDivUp, of 512 bits | **664** | 919 | 910 | 797 | 797 | -16.7% | **477** | 611 | -21.9% |
 | sqrt | 445 | 617 | 487 | 484 | 363 | +22.6% | **217** | 243 | -10.7% |
 | sqrt, of 256 bits | 445 | 617 | 487 | 484 | 363 | +22.6% | **217** | 243 | -10.7% |
 | expWad | **493** | 726 | 721 | 528 | 528 | -6.6% | **372** | 452 | -17.7% |
 | expWad, below 1 | **493** | 726 | 721 | 528 | 528 | -6.6% | **372** | 452 | -17.7% |
 | expWad, 0 | **194** | 366 | 362 | 212 | 212 | -8.5% | **73** | 136 | -46.3% |
 | expWad, too large, reverts | 219 | 323 | 318 | 214 | 214 | +2.3% | **98** | 138 | -29.0% |
-| lnWad | 534 | 858 | 725 | 669 | 533 | +0.2% | **391** | 435 | -10.1% |
-| lnWad, below 1 | 534 | 858 | 725 | 669 | 533 | +0.2% | **391** | 435 | -10.1% |
+| lnWad | **531** | 858 | 725 | 669 | 533 | -0.4% | **388** | 435 | -10.8% |
+| lnWad, below 1 | **531** | 858 | 725 | 669 | 533 | -0.4% | **388** | 435 | -10.8% |
 | lnWad of 0, reverts | 214 | 427 | 313 | 303 | 189 | +13.2% | **71** | 91 | -22.0% |
 | rpow, exponent 0 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
 | rpow, exponent 1 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
@@ -127,17 +127,17 @@ The rows Tarn loses are in the tables and [below](#where-tarn-loses).
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| fls | **182** | 477 | 346 | 357 | 235 | -22.6% | **77** | 107 | -28.0% |
-| clz | **178** | 505 | 342 | 391 | 228 | -21.9% | **51** | 78 | -34.6% |
-| ffs | **198** | 447 | 387 | 267 | 228 | -13.2% | **92** | 122 | -24.6% |
-| popCount | 272 | 418 | 414 | 252 | 252 | +7.9% | **147** | 170 | -13.5% |
-| countZeroBytes | **234** | 409 | 406 | 294 | 294 | -20.4% | **88** | 122 | -27.9% |
-| isPo2 | **177** | 405 | 401 | 406 | 406 | -55.9% | **73** | 105 | -30.5% |
-| reverseBits | **406** | 731 | 727 | 688 | 688 | -41.0% | **301** | 450 | -33.1% |
-| reverseBytes | **333** | 545 | 542 | 512 | 512 | -35.0% | **206** | 318 | -35.2% |
-| commonBitPrefix | **229** | 552 | 382 | 526 | 360 | -36.4% | **83** | 144 | -42.4% |
-| commonNibblePrefix | **222** | 558 | 388 | 582 | 416 | -42.8% | **96** | 156 | -38.5% |
-| commonBytePrefix | **240** | 595 | 410 | 604 | 438 | -41.5% | **95** | 156 | -39.1% |
+| fls | **167** | 477 | 346 | 357 | 235 | -28.9% | **77** | 107 | -28.0% |
+| clz | **163** | 505 | 342 | 391 | 228 | -28.5% | **51** | 78 | -34.6% |
+| ffs | **183** | 447 | 387 | 267 | 228 | -19.7% | **92** | 122 | -24.6% |
+| popCount | 255 | 418 | 414 | 252 | 252 | +1.2% | **142** | 170 | -16.5% |
+| countZeroBytes | **222** | 409 | 406 | 294 | 294 | -24.5% | **88** | 122 | -27.9% |
+| isPo2 | **159** | 405 | 401 | 406 | 406 | -60.3% | **73** | 105 | -30.5% |
+| reverseBits | **381** | 731 | 727 | 688 | 688 | -44.6% | **282** | 450 | -37.3% |
+| reverseBytes | **308** | 545 | 542 | 512 | 512 | -39.8% | **187** | 318 | -41.2% |
+| commonBitPrefix | **226** | 552 | 382 | 526 | 360 | -37.2% | **83** | 144 | -42.4% |
+| commonNibblePrefix | **204** | 558 | 388 | 582 | 416 | -47.4% | **96** | 156 | -38.5% |
+| commonBytePrefix | **222** | 595 | 410 | 604 | 438 | -45.9% | **95** | 156 | -39.1% |
 
 ### MerkleProofLib
 
@@ -162,51 +162,51 @@ The rows Tarn loses are in the tables and [below](#where-tarn-loses).
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| dateToEpochDay | **233** | 505 | 500 | 367 | 367 | -36.5% | **194** | 285 | -31.9% |
-| epochDayToDate | **367** | 687 | 684 | 532 | 532 | -31.0% | **306** | 404 | -24.3% |
-| dateToTimestamp | **285** | 546 | 541 | 405 | 405 | -29.6% | **202** | 299 | -32.4% |
-| timestampToDate | **419** | 797 | 787 | 606 | 606 | -30.9% | **314** | 412 | -23.8% |
+| dateToEpochDay | **231** | 505 | 500 | 367 | 367 | -37.1% | **192** | 285 | -32.6% |
+| epochDayToDate | **357** | 687 | 684 | 532 | 532 | -32.9% | **296** | 404 | -26.7% |
+| dateToTimestamp | **283** | 546 | 541 | 405 | 405 | -30.1% | **200** | 299 | -33.1% |
+| timestampToDate | **412** | 797 | 787 | 606 | 606 | -32.0% | **307** | 412 | -25.5% |
 | isLeapYear | **207** | 335 | 332 | 303 | 303 | -31.7% | **80** | 131 | -38.9% |
-| daysInMonth | **261** | 404 | 400 | 377 | 377 | -30.8% | **112** | 161 | -30.4% |
+| daysInMonth | **259** | 404 | 400 | 377 | 377 | -31.3% | **110** | 161 | -31.7% |
 | weekday | **245** | 389 | 386 | 336 | 336 | -27.1% | **74** | 101 | -26.7% |
-| isSupportedDate | **358** | 574 | 568 | 408 | 408 | -12.3% | **168** | 258 | -34.9% |
+| isSupportedDate | **356** | 574 | 568 | 408 | 408 | -12.7% | **166** | 258 | -35.7% |
 
 ### ECDSA
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| recover, 65 bytes | **3617** | 4063 | 4052 | 3830 | 3830 | -5.5% | **3523** | 3732 | -5.6% |
-| recover, 64 bytes | **3632** | 4064 | 4054 | 3834 | 3834 | -5.2% | **3538** | 3736 | -5.2% |
-| recover, 63 bytes, reverts | **351** | 752 | 744 | 598 | 598 | -41.3% | **257** | 500 | -48.6% |
-| recoverCalldata, 65 bytes | **3637** | 3927 | 3915 | 3901 | 3901 | -6.7% | **3523** | 3561 | -1.0% |
-| recoverCalldata, 64 bytes | **3652** | 3952 | 3941 | 3926 | 3926 | -6.9% | **3538** | 3586 | -1.3% |
-| recover of r and vs | **3393** | 3687 | 3678 | 3644 | 3644 | -6.8% | **3300** | 3370 | -2.0% |
-| recover of v, r and s | **3412** | 3715 | 3705 | 3676 | 3676 | -7.1% | **3297** | 3380 | -2.4% |
-| recover of v, r and s, no signer, reverts | **3409** | 3603 | 3593 | 3641 | 3641 | -5.1% | **3294** | 3345 | -1.5% |
-| tryRecover, 65 bytes | **3639** | 4055 | 4044 | 4072 | 4072 | -10.0% | **3505** | 3754 | -6.6% |
-| tryRecover, 64 bytes | **3651** | 4056 | 4046 | 4076 | 4076 | -9.7% | **3517** | 3758 | -6.4% |
-| tryRecover, 63 bytes | **388** | 837 | 830 | 849 | 849 | -53.2% | **254** | 531 | -52.1% |
-| tryRecoverCalldata, 65 bytes | **3621** | 3923 | 3911 | 3763 | 3763 | -3.7% | **3506** | 3577 | -1.9% |
-| tryRecoverCalldata, 64 bytes | **3636** | 3948 | 3937 | 3788 | 3788 | -4.0% | **3521** | 3602 | -2.2% |
-| tryRecover of r and vs | **3399** | 3642 | 3633 | 3498 | 3498 | -2.8% | **3283** | 3356 | -2.1% |
-| tryRecover of v, r and s | **3398** | 3760 | 3750 | 3486 | 3486 | -2.5% | **3282** | 3366 | -2.4% |
-| tryRecover of v, r and s, no signer | **3398** | 3760 | 3750 | 3486 | 3486 | -2.5% | **3282** | 3366 | -2.4% |
-| toEthSignedMessageHash of a word | **256** | 450 | 446 | 346 | 346 | -26.0% | **122** | 138 | -11.5% |
-| toEthSignedMessageHash, 5 bytes | **465** | 894 | 885 | 832 | 832 | -44.1% | **350** | 602 | -41.8% |
-| toEthSignedMessageHash, 50 bytes | **551** | 977 | 968 | 929 | 929 | -40.6% | **436** | 699 | -37.6% |
-| toEthSignedMessageHash, 500 bytes | **782** | 1210 | 1201 | 1176 | 1176 | -33.5% | **667** | 946 | -29.4% |
-| toEthSignedMessageHash, 5000 bytes | **2581** | 3018 | 3009 | 2998 | 2998 | -13.9% | **2466** | 2768 | -10.9% |
-| toEthSignedMessageHash, 50000 bytes | **24241** | 24712 | 24703 | 24706 | 24706 | -1.8% | **24126** | 24476 | -1.4% |
-| toEthSignedMessageHash, 500000 bytes | **665165** | 665916 | 665907 | 665924 | 665924 | -0.1% | **665050** | 665694 | -0.0% |
-| canonicalHash, 65 bytes | **536** | 913 | 904 | 686 | 686 | -21.8% | **401** | 610 | -34.2% |
-| canonicalHash, 65 bytes, the higher s | **549** | 940 | 931 | 719 | 719 | -23.6% | **414** | 643 | -35.6% |
-| canonicalHash, 64 bytes | **555** | 945 | 936 | 730 | 730 | -23.9% | **420** | 654 | -35.7% |
-| canonicalHash, 63 bytes | **462** | 972 | 963 | 752 | 752 | -38.5% | **327** | 676 | -51.6% |
-| canonicalHashCalldata, 65 bytes | **534** | 831 | 821 | 799 | 799 | -33.1% | **401** | 440 | -8.8% |
-| canonicalHashCalldata, 64 bytes | **553** | 869 | 859 | 849 | 849 | -34.8% | **420** | 490 | -14.2% |
-| canonicalHash of r and vs | **298** | 494 | 490 | 445 | 445 | -33.0% | **164** | 193 | -15.0% |
-| canonicalHash of v, r and s | **322** | 598 | 590 | 392 | 392 | -17.8% | **172** | 228 | -24.5% |
-| canonicalHash of v, r and s, the higher s | **331** | 629 | 621 | 433 | 433 | -23.5% | **181** | 269 | -32.7% |
+| recover, 65 bytes | **3602** | 4063 | 4052 | 3830 | 3830 | -6.0% | **3511** | 3732 | -5.9% |
+| recover, 64 bytes | **3616** | 4064 | 4054 | 3834 | 3834 | -5.7% | **3525** | 3736 | -5.6% |
+| recover, 63 bytes, reverts | **343** | 752 | 744 | 598 | 598 | -42.6% | **252** | 500 | -49.6% |
+| recoverCalldata, 65 bytes | **3622** | 3927 | 3915 | 3901 | 3901 | -7.2% | **3511** | 3561 | -1.4% |
+| recoverCalldata, 64 bytes | **3636** | 3952 | 3941 | 3926 | 3926 | -7.4% | **3525** | 3586 | -1.7% |
+| recover of r and vs | **3386** | 3687 | 3678 | 3644 | 3644 | -7.1% | **3296** | 3370 | -2.2% |
+| recover of v, r and s | **3407** | 3715 | 3705 | 3676 | 3676 | -7.3% | **3295** | 3380 | -2.5% |
+| recover of v, r and s, no signer, reverts | **3404** | 3603 | 3593 | 3641 | 3641 | -5.3% | **3292** | 3345 | -1.6% |
+| tryRecover, 65 bytes | **3624** | 4055 | 4044 | 4072 | 4072 | -10.4% | **3493** | 3754 | -7.0% |
+| tryRecover, 64 bytes | **3638** | 4056 | 4046 | 4076 | 4076 | -10.1% | **3507** | 3758 | -6.7% |
+| tryRecover, 63 bytes | **380** | 837 | 830 | 849 | 849 | -54.2% | **249** | 531 | -53.1% |
+| tryRecoverCalldata, 65 bytes | **3606** | 3923 | 3911 | 3763 | 3763 | -4.2% | **3494** | 3577 | -2.3% |
+| tryRecoverCalldata, 64 bytes | **3620** | 3948 | 3937 | 3788 | 3788 | -4.4% | **3508** | 3602 | -2.6% |
+| tryRecover of r and vs | **3392** | 3642 | 3633 | 3498 | 3498 | -3.0% | **3279** | 3356 | -2.3% |
+| tryRecover of v, r and s | **3391** | 3760 | 3750 | 3486 | 3486 | -2.7% | **3278** | 3366 | -2.6% |
+| tryRecover of v, r and s, no signer | **3391** | 3760 | 3750 | 3486 | 3486 | -2.7% | **3278** | 3366 | -2.6% |
+| toEthSignedMessageHash of a word | **253** | 450 | 446 | 346 | 346 | -26.9% | **122** | 138 | -11.5% |
+| toEthSignedMessageHash, 5 bytes | **456** | 894 | 885 | 832 | 832 | -45.2% | **344** | 602 | -42.9% |
+| toEthSignedMessageHash, 50 bytes | **533** | 977 | 968 | 929 | 929 | -42.6% | **421** | 699 | -39.8% |
+| toEthSignedMessageHash, 500 bytes | **760** | 1210 | 1201 | 1176 | 1176 | -35.4% | **648** | 946 | -31.5% |
+| toEthSignedMessageHash, 5000 bytes | **2562** | 3018 | 3009 | 2998 | 2998 | -14.5% | **2450** | 2768 | -11.5% |
+| toEthSignedMessageHash, 50000 bytes | **24225** | 24712 | 24703 | 24706 | 24706 | -1.9% | **24113** | 24476 | -1.5% |
+| toEthSignedMessageHash, 500000 bytes | **665152** | 665916 | 665907 | 665924 | 665924 | -0.1% | **665040** | 665694 | -0.1% |
+| canonicalHash, 65 bytes | **526** | 913 | 904 | 686 | 686 | -23.3% | **394** | 610 | -35.4% |
+| canonicalHash, 65 bytes, the higher s | **537** | 940 | 931 | 719 | 719 | -25.3% | **405** | 643 | -37.0% |
+| canonicalHash, 64 bytes | **547** | 945 | 936 | 730 | 730 | -25.1% | **415** | 654 | -36.5% |
+| canonicalHash, 63 bytes | **457** | 972 | 963 | 752 | 752 | -39.2% | **325** | 676 | -51.9% |
+| canonicalHashCalldata, 65 bytes | **524** | 831 | 821 | 799 | 799 | -34.4% | **394** | 440 | -10.5% |
+| canonicalHashCalldata, 64 bytes | **545** | 869 | 859 | 849 | 849 | -35.8% | **415** | 490 | -15.3% |
+| canonicalHash of r and vs | **291** | 494 | 490 | 445 | 445 | -34.6% | **160** | 193 | -17.1% |
+| canonicalHash of v, r and s | **319** | 598 | 590 | 392 | 392 | -18.6% | **172** | 228 | -24.5% |
+| canonicalHash of v, r and s, the higher s | **328** | 629 | 621 | 433 | 433 | -24.2% | **181** | 269 | -32.7% |
 
 Most of `recover` is the call of the precompile, 3,000 gas for its work.
 
@@ -214,37 +214,37 @@ Most of `recover` is the call of the precompile, 3,000 gas for its work.
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| hash, 1 word | **194** | 393 | 390 | 638 | 638 | -50.2% | **92** | 122 | -24.5% |
+| hash, 1 word | **194** | 393 | 390 | 638 | 638 | -50.3% | **92** | 122 | -24.5% |
 | hash, 2 words | **217** | 471 | 467 | 348 | 348 | -37.6% | **113** | 140 | -19.2% |
 | hash, 3 words | **237** | 538 | 533 | 653 | 653 | -55.5% | **134** | 181 | -25.9% |
 | hash, 4 words | **258** | 571 | 565 | 460 | 460 | -43.9% | **155** | 208 | -25.4% |
 | hash, 5 words | **281** | 600 | 594 | 333 | 333 | -15.6% | **176** | 235 | -25.1% |
 | hash, 6 words | **322** | 646 | 638 | 712 | 712 | -49.5% | **197** | 262 | -24.8% |
-| hash, 7 words | **343** | 696 | 688 | 585 | 585 | -41.3% | **218** | 289 | -24.5% |
-| hash, 8 words | **382** | 723 | 714 | 590 | 590 | -35.2% | **238** | 316 | -24.6% |
+| hash, 7 words | **343** | 696 | 688 | 585 | 585 | -41.4% | **218** | 289 | -24.5% |
+| hash, 8 words | **382** | 723 | 714 | 590 | 590 | -35.3% | **238** | 316 | -24.6% |
 | hash, 9 words | **386** | 795 | 785 | 529 | 529 | -27.0% | **260** | 343 | -24.1% |
-| hash, 10 words | **385** | 822 | 811 | 710 | 710 | -45.7% | **281** | 370 | -24.0% |
-| hash, 11 words | **446** | 871 | 859 | 627 | 627 | -28.8% | **301** | 397 | -24.1% |
-| hash, 12 words | **447** | 940 | 927 | 962 | 962 | -51.7% | **323** | 424 | -23.8% |
+| hash, 10 words | **385** | 822 | 811 | 710 | 710 | -45.8% | **281** | 370 | -24.0% |
+| hash, 11 words | **446** | 871 | 859 | 627 | 627 | -28.9% | **301** | 397 | -24.1% |
+| hash, 12 words | **447** | 940 | 927 | 962 | 962 | -51.8% | **323** | 424 | -23.8% |
 | hash, 13 words | **448** | none | none | 571 | 571 | -21.5% | **344** | 451 | -23.7% |
 | hash, 14 words | **491** | none | none | 642 | 642 | -23.5% | **365** | 478 | -23.6% |
-| hash of bytes32[], 0 | **425** | 723 | 720 | 565 | 565 | -24.7% | **280** | 423 | -33.8% |
-| hash of bytes32[], 1 | **434** | 819 | 816 | 639 | 639 | -32.0% | **289** | 497 | -41.8% |
-| hash of bytes32[], 8 | **518** | 1491 | 1488 | 1157 | 1157 | -55.2% | **373** | 1015 | -63.2% |
-| hash of bytes32[], 32 | **808** | 3797 | 3794 | 2935 | 2935 | -72.4% | **663** | 2793 | -76.2% |
-| eq of a word and bytes | **366** | 831 | 825 | 866 | 866 | -55.6% | **263** | 460 | -42.8% |
-| eq of a word and bytes, another length | **366** | 837 | 831 | 872 | 872 | -55.9% | **263** | 466 | -43.5% |
-| eq of bytes and a word | **388** | 848 | 842 | 888 | 888 | -53.9% | **263** | 460 | -42.8% |
+| hash of bytes32[], 0 | **422** | 723 | 720 | 565 | 565 | -25.3% | **277** | 423 | -34.5% |
+| hash of bytes32[], 1 | **431** | 819 | 816 | 639 | 639 | -32.6% | **286** | 497 | -42.5% |
+| hash of bytes32[], 8 | **515** | 1491 | 1488 | 1157 | 1157 | -55.5% | **370** | 1015 | -63.5% |
+| hash of bytes32[], 32 | **805** | 3797 | 3794 | 2935 | 2935 | -72.6% | **660** | 2793 | -76.4% |
+| eq of a word and bytes | **361** | 831 | 825 | 866 | 866 | -56.2% | **258** | 460 | -43.9% |
+| eq of a word and bytes, another length | **361** | 837 | 831 | 872 | 872 | -56.6% | **258** | 466 | -44.6% |
+| eq of bytes and a word | **383** | 848 | 842 | 888 | 888 | -54.5% | **258** | 460 | -43.9% |
 | hash, 256 bytes | **473** | 883 | 878 | 915 | 915 | -46.1% | **347** | 553 | -37.2% |
-| hash, 256 bytes from 100 | **527** | 941 | 935 | 983 | 983 | -43.6% | **374** | 599 | -37.5% |
+| hash, 256 bytes from 100 | **525** | 941 | 935 | 983 | 983 | -43.9% | **372** | 599 | -37.9% |
 | hash, 256 bytes from 300 | **417** | 911 | 905 | 953 | 953 | -53.9% | **264** | 569 | -53.6% |
 | hash, 256 bytes from 100 to 200 | **520** | 988 | 981 | 707 | 707 | -26.4% | **387** | 631 | -38.6% |
-| hash, 256 bytes from 100 to 300 | **535** | 994 | 987 | 713 | 713 | -24.9% | **402** | 637 | -36.8% |
+| hash, 256 bytes from 100 to 300 | **534** | 994 | 987 | 713 | 713 | -25.1% | **401** | 637 | -37.0% |
 | hashCalldata, 256 bytes | **489** | 775 | 768 | 700 | 700 | -30.1% | **344** | 382 | -9.9% |
-| hashCalldata, 256 bytes from 100 | **526** | 834 | 826 | 970 | 970 | -36.3% | **374** | 413 | -9.4% |
+| hashCalldata, 256 bytes from 100 | **524** | 834 | 826 | 970 | 970 | -36.6% | **372** | 413 | -9.9% |
 | hashCalldata, 256 bytes from 300 | **416** | 777 | 769 | 913 | 913 | -45.9% | **264** | 356 | -25.8% |
 | hashCalldata, 256 bytes from 100 to 200 | **540** | 875 | 866 | 930 | 930 | -37.6% | **387** | 436 | -11.2% |
-| hashCalldata, 256 bytes from 100 to 300 | **555** | 887 | 878 | 942 | 942 | -36.7% | **402** | 448 | -10.2% |
+| hashCalldata, 256 bytes from 100 to 300 | **554** | 887 | 878 | 942 | 942 | -36.9% | **401** | 448 | -10.5% |
 
 ### LibSort
 
@@ -255,7 +255,7 @@ array of the same length, whose elements are in part those of the first.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | isSorted, 0 | **312** | 752 | 748 | 656 | 656 | -52.4% | **234** | 426 | -45.1% |
 | isSortedAndUniquified, 0 | **312** | 752 | 748 | 589 | 589 | -47.0% | **234** | 425 | -44.9% |
-| searchSorted, 0 | **446** | 1002 | 989 | 790 | 790 | -43.5% | **346** | 582 | -40.5% |
+| searchSorted, 0 | **444** | 1002 | 989 | 790 | 790 | -43.8% | **344** | 582 | -40.9% |
 | inSorted, 0 | **387** | 1011 | 998 | 689 | 689 | -43.8% | **287** | 547 | -47.5% |
 | reverse, 0 | **360** | 870 | 866 | 853 | 853 | -57.8% | **261** | 535 | -51.2% |
 | uniquifySorted, 0 | **367** | 892 | 888 | 878 | 878 | -58.2% | **249** | 541 | -54.0% |
@@ -264,8 +264,8 @@ array of the same length, whose elements are in part those of the first.
 | union, 0 and as many | **595** | 1493 | 1486 | 1182 | 1182 | -49.7% | **475** | 1062 | -55.3% |
 | isSorted, 10 | **1528** | 2250 | 2246 | 2074 | 2074 | -26.3% | **1450** | 1844 | -21.4% |
 | isSortedAndUniquified, 10 | **1537** | 2108 | 2104 | 1981 | 1981 | -22.4% | **1459** | 1817 | -19.7% |
-| searchSorted, 10 | **894** | 1964 | 1951 | 1742 | 1742 | -48.7% | **794** | 1534 | -48.2% |
-| searchSorted, 10, not there | **1032** | 2096 | 2083 | 1869 | 1869 | -44.8% | **932** | 1661 | -43.9% |
+| searchSorted, 10 | **887** | 1964 | 1951 | 1742 | 1742 | -49.1% | **787** | 1534 | -48.7% |
+| searchSorted, 10, not there | **1030** | 2096 | 2083 | 1869 | 1869 | -44.9% | **930** | 1661 | -44.0% |
 | inSorted, 10 | **859** | 1973 | 1960 | 1641 | 1641 | -47.7% | **759** | 1499 | -49.4% |
 | reverse, 10 | **1770** | 2852 | 2848 | 2825 | 2825 | -37.3% | **1671** | 2507 | -33.3% |
 | uniquifySorted, 10 | **2227** | 3335 | 3331 | 3359 | 3359 | -33.1% | **2109** | 3022 | -30.2% |
@@ -274,8 +274,8 @@ array of the same length, whose elements are in part those of the first.
 | union, 10 and as many | **5502** | 6521 | 6514 | 6246 | 6246 | -11.9% | **5382** | 6126 | -12.1% |
 | isSorted, 32 | **4300** | 5684 | 5680 | 5266 | 5266 | -18.3% | **4222** | 5036 | -16.2% |
 | isSortedAndUniquified, 32 | **4331** | 5168 | 5164 | 5107 | 5107 | -15.2% | **4253** | 4943 | -14.0% |
-| searchSorted, 32 | **1278** | 3768 | 3755 | 3512 | 3512 | -63.6% | **1178** | 3304 | -64.3% |
-| searchSorted, 32, not there | **1416** | 3900 | 3887 | 3639 | 3639 | -61.1% | **1316** | 3431 | -61.6% |
+| searchSorted, 32 | **1271** | 3768 | 3755 | 3512 | 3512 | -63.8% | **1171** | 3304 | -64.6% |
+| searchSorted, 32, not there | **1414** | 3900 | 3887 | 3639 | 3639 | -61.1% | **1314** | 3431 | -61.7% |
 | inSorted, 32 | **1243** | 3777 | 3764 | 3411 | 3411 | -63.6% | **1143** | 3269 | -65.0% |
 | reverse, 32 | **4874** | 7139 | 7135 | 7090 | 7090 | -31.3% | **4775** | 6772 | -29.5% |
 | uniquifySorted, 32 | **6321** | 8777 | 8773 | 8867 | 8867 | -27.9% | **6203** | 8530 | -27.3% |
@@ -326,12 +326,12 @@ of 0, 1, 2 and so on, and no element is there twice:
 | hasDuplicate, 32 | 17100 | 7889 | **7884** | 8513 | 8513 | +116.9% | 16981 | **7699** | +120.6% |
 | hasDuplicate, 100 | 56921 | 23604 | **23599** | 25780 | 25780 | +141.2% | 56802 | **23414** | +142.6% |
 | hasDuplicate, 1,000 | 571063 | 245539 | **245534** | 268587 | 268587 | +132.6% | 570944 | **245349** | +132.7% |
-| copy, 0 | **400** | 921 | 917 | 878 | 878 | -54.4% | **281** | 604 | -53.5% |
-| copy, 2 | **412** | 1347 | 1343 | 1314 | 1314 | -68.6% | **293** | 1040 | -71.8% |
-| copy, 10 | **460** | 3053 | 3049 | 3060 | 3060 | -84.9% | **341** | 2786 | -87.8% |
-| copy, 32 | **594** | 7758 | 7754 | 7875 | 7875 | -92.3% | **475** | 7601 | -93.8% |
-| copy, 100 | **1020** | 22406 | 22402 | 22863 | 22863 | -95.4% | **901** | 22284 | -96.0% |
-| copy, 1,000 | **8360** | 231593 | 231589 | 236550 | 236550 | -96.4% | **8241** | 231471 | -96.4% |
+| copy, 0 | **399** | 921 | 917 | 878 | 878 | -54.6% | **280** | 604 | -53.6% |
+| copy, 2 | **411** | 1347 | 1343 | 1314 | 1314 | -68.7% | **292** | 1040 | -71.9% |
+| copy, 10 | **459** | 3053 | 3049 | 3060 | 3060 | -84.9% | **340** | 2786 | -87.8% |
+| copy, 32 | **593** | 7758 | 7754 | 7875 | 7875 | -92.4% | **474** | 7601 | -93.8% |
+| copy, 100 | **1019** | 22406 | 22402 | 22863 | 22863 | -95.5% | **900** | 22284 | -96.0% |
+| copy, 1,000 | **8359** | 231593 | 231589 | 236550 | 236550 | -96.4% | **8240** | 231471 | -96.4% |
 
 ### Base64
 
@@ -405,9 +405,9 @@ ir-clz is the same as ir here.
   lookups by BYTE to encode and three to decode. The original has one
   MLOAD for each. Tarn also keeps a partial word and tests at each turn
   whether it has a whole one to write.
-- By the entry alone, `popCount` (+7.9% as called), `sqrt` (+22.6%), `lnWad`
-  (+0.2%, and +13.2% where it reverts) and `expWad` that is too large (+2.3%).
-  By itself each takes less: -13.5%, -10.7%, -10.1%, -22.0% and -29.0%.
+- By the entry alone, `popCount` (+1.2% as called), `sqrt` (+22.6%), `lnWad`
+  where it reverts (+13.2%) and `expWad` that is too large (+2.3%). By itself each
+  takes less: -16.5%, -10.7%, -22.0% and -29.0%.
 
 The entry of FixedPointMathLib asks for its 10 methods one after another in the
 order of the source, 22 gas each, so `sqrt` is found last, for 228 gas. The best
@@ -456,13 +456,13 @@ since that path has only a check in Rust and no theorem.
 
 | Runtime bytes | Tarn | upstream | osaka | ir | ir-clz | Against the smallest |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FixedPointMathLib | 2,071 | 2,319 | 2,065 | 2,058 | **1,847** | +12.1% |
-| LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
+| FixedPointMathLib | 2,069 | 2,319 | 2,065 | 2,058 | **1,847** | +12.0% |
+| LibBit | **943** | 2,100 | 1,258 | 1,857 | 1,338 | -25.0% |
 | MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
-| DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
-| ECDSA | 3,188 | 2,966 | 2,854 | **2,383** | **2,383** | +33.8% |
-| EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
-| LibSort | 4,367 | 2,788 | **2,749** | 2,947 | 2,947 | +58.9% |
+| DateTimeLib | **783** | 1,204 | 1,177 | 865 | 865 | -9.5% |
+| ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
+| EfficientHashLib | **2,422** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.6% |
+| LibSort | 4,362 | 2,788 | **2,749** | 2,947 | 2,947 | +58.7% |
 | Base64 | 2,455 | 1,407 | **1,348** | 1,741 | 1,741 | +82.1% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -470,35 +470,32 @@ the sizes and not measured, and is without the rest of a creation:
 
 | Gas for the code | Tarn | Smallest build of the original | Difference |
 | --- | ---: | ---: | ---: |
-| FixedPointMathLib | 3,168,630 | **2,825,910** | +342,720 |
-| LibBit | **1,490,220** | 1,924,740 | -434,520 |
+| FixedPointMathLib | 3,165,570 | **2,825,910** | +339,660 |
+| LibBit | **1,442,790** | 1,924,740 | -481,950 |
 | MerkleProofLib | **530,910** | 758,880 | -227,970 |
-| DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
-| ECDSA | 4,877,640 | **3,645,990** | +1,231,650 |
-| EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
-| LibSort | 6,681,510 | **4,205,970** | +2,475,540 |
+| DateTimeLib | **1,197,990** | 1,323,450 | -125,460 |
+| ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
+| EfficientHashLib | **3,705,660** | 3,968,820 | -263,160 |
+| LibSort | 6,673,860 | **4,205,970** | +2,467,890 |
 | Base64 | 3,756,150 | **2,062,440** | +1,693,710 |
 
 FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
 Base64 are larger than all of them. All of Tarn's are builds for gas.
 A build with `opt = "size"` was not measured.
 
-`make check` compares what it built with these codes. Six of them are newer than the
-figures above: all but `merkle`, `base64` and `sha2` changed with the
-[schedules of an ordered frame](../../docs/design/layout.md#schedules-of-an-ordered-frame).
-The page is to be measured again. No row of the tables above got dearer:
+The figures are of these codes, which `make check` compares with what it built:
 
-| Code | Bytes now | SHA-256 of the code |
-| --- | ---: | --- |
-| fixed-point | 2,047 | `6c5bae96f1216cf9a9d00a0ad5bc30cf7fa6cdaa8c0a58bf88eae570f8f4d292` |
-| bit | 943 | `7126a5decb18c712764870408960e524099b9edc654f160a949585d5d48e52ea` |
-| merkle | 347 | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
-| date-time | 783 | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
-| ecdsa | 3,078 | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
-| hash | 2,422 | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
-| sort | 4,262 | `7deec2b3a508eb3afea247a2e039246fa1c542e6c6b7fb92c24716042c54152a` |
-| base64 | 2,455 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
-| sha2, of `.tarn/out/sha2.hex` | 644 | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
+| Code | SHA-256 of `out/Witness.hex` |
+| --- | --- |
+| fixed-point | `aab38d328e3feb20bcd5a6be25982b630fac18c4aa527cd04b2fc2fb19c0f3e8` |
+| bit | `7126a5decb18c712764870408960e524099b9edc654f160a949585d5d48e52ea` |
+| merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
+| date-time | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
+| ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
+| hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
+| sort | `f344762804d302c7b2a7d66fde78fcc046db000d3d2e016de2a65e3b55394581` |
+| base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
+| sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
 
