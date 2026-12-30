@@ -36,6 +36,16 @@ example : keeps 4 known (.word 32 .any :: known) = true := by decide +kernel
 example : keeps 4 [.word 0 (.is 4)] [.word 0 (.is 4)] = false := by decide +kernel
 example : keeps 5 [.word 0 (.is 4)] [.word 0 (.is 4)] = true := by decide +kernel
 
+-- The same field residue can arrive with a smaller proven bound. The
+-- new bound may not shrink and must name the word actually carried.
+private def lazyNodes : Nodes := [.num 1,.num 2,.wvar 2]
+
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 1 9) (.val 2 11) = true := by decide +kernel
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 1 9) (.val 2 8) = false := by decide +kernel
+example : slot lazyNodes (plain lazyNodes) 0 [2] [1] (.val 0 9) (.val 2 11) = false := by decide +kernel
+example : keeps 2 [.word 0 (.val 1 9)] [.word 0 (.val 1 9)] = true := by decide +kernel
+example : keeps 1 [.word 0 (.val 1 9)] [.word 0 (.val 1 9)] = false := by decide +kernel
+
 /-! ### A fork -/
 
 private def two : Nodes := [.word 0,.word 32]

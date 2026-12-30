@@ -444,10 +444,14 @@ def Heads.limit : Nat := 1024
     or none. The last one comes first, since that is how the layout by the
     present scheduler has them. Below `n` no node changes in a turn. -/
 private def heads (g : Nodes) (w : Witness) (n : Nat) (tags : List Tag) (ids : List (Nat × Nat)) : Option Heads :=
+  let carried (a : Tag) := ids.filterMap fun p =>
+    match a with
+    | .val i b => if i == w.atN p.2 then some (Tag.val (w.atN p.1) b) else none
+    | _ => if operands g w [a] [p.2] then some (Tag.is (w.atN p.1)) else none
   Heads.settle {
-    names := ids.map fun p => .is (w.atN p.1)
+    names := (ids.map fun p => Tag.is (w.atN p.1)) ++ (tags.flatMap carried).filter (· matches .val ..)
     slots := tags.map fun a =>
-      ((ids.filter fun p => operands g w [a] [p.2]).map fun p => Tag.is (w.atN p.1)).reverse ++
+      (carried a).reverse ++
         if lasting n a then [a] else []}
 
 /-- How a flow and its region know each other. -/
@@ -618,7 +622,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
             let next := match e.ends with
               | none => now
               | some (stack,to) => now.narrow base (fun a t => ((h.i,h.up)::to).any fun p =>
-                  Tag.is (w.atN p.1) == t && operands g w [a] [p.2]) stack
+                  residue g w p a t || (Tag.is (w.atN p.1) == t && operands g w [a] [p.2])) stack
             if next.slots == now.slots then guesses := guesses ++ now.pick k
             else left := next.settle.toList ++ left
           else waits := none

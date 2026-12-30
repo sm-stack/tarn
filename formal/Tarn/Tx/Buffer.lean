@@ -2205,6 +2205,7 @@ private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all
     cases t <;> simp only [lasting] at a <;> try contradiction
     · exact hx
     · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
+    · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
     · exact hx
 
 private theorem settles_ok {w : Witness} {js ids b cd e e' m} (h : settles w js ids b = true)

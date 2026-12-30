@@ -247,15 +247,23 @@ theorem value_lt {g : Nodes} {e : Kernel.Env} (h : g.all wordy = true) (he : Bou
 
 /-! ### Stack slots -/
 
+/-- A residue may keep a looser upper bound at the next head. The graph
+    names the residue, while the stack keeps the unreduced representative. -/
+def residue (g : Nodes) (w : Witness) (p : Nat × Nat) : Tag → Tag → Bool
+  | .val i bound, .val j limit =>
+    decide (p.2 < g.length ∧ i = w.atN p.2 ∧ j = w.atN p.1 ∧ bound ≤ limit ∧
+      (bare w.low).node j = some (.wvar p.1))
+  | _,_ => false
+
 /-- Slot `b` after `js` take the values of nodes `ys`, from slot `a`. The
     nodes below `n` read none of the words bound in between. -/
 def slot (g : Nodes) (w : Witness) (n : Nat) (js ys : List Nat) (a b : Tag) : Bool :=
   (match a with
     | .lit _ | .word _ => decide (b = a)
-    | .is r => decide (b = a) && Nat.blt r n
+    | .is r | .val r _ => decide (b = a) && Nat.blt r n
     | _ => false) ||
-  (js.zip ys).any fun p => decide (b = .is (w.atN p.1)) &&
-    decide ((bare w.low).node (w.atN p.1) = some (.wvar p.1)) && operands g w [a] [p.2]
+  (js.zip ys).any fun p => residue g w p a b || (decide (b = .is (w.atN p.1)) &&
+    decide ((bare w.low).node (w.atN p.1) = some (.wvar p.1)) && operands g w [a] [p.2])
 
 def slots (g : Nodes) (w : Witness) (n : Nat) (js ys : List Nat) : List Tag → List Tag → Bool
   | [], [] => true
@@ -282,8 +290,18 @@ theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he'
       · obtain ⟨eq,lt⟩ := Bool.and_eq_true_iff.mp h
         cases of_decide_eq_true eq
         exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp lt) s).symm,hx.2⟩
+      · obtain ⟨eq,lt⟩ := Bool.and_eq_true_iff.mp h
+        cases of_decide_eq_true eq
+        exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp lt) s).symm,hx.2⟩
       · contradiction
     · obtain ⟨p,mem,h⟩ := List.any_eq_true.mp h
+      rcases Bool.or_eq_true_iff.mp h with h | h
+      · unfold residue at h
+        split at h <;> try contradiction
+        obtain ⟨lt,rfl,rfl,le,node⟩ := of_decide_eq_true h
+        refine ⟨hx.1.trans ?_,Nat.le_trans hx.2 le⟩
+        rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node),named p mem]
+        exact v.refines cd e p.2 he lt
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨rfl,node⟩,ok⟩ := h
       have one : Stack w.low cd e [a] [x] := ⟨hx,trivial⟩
@@ -301,7 +319,7 @@ theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he'
 /-- `t` is a word that no turn changes: it is made of nodes below `n`. -/
 def lasting (n : Nat) : Tag → Bool
   | .lit _ | .word _ => true
-  | .is r => Nat.blt r n
+  | .is r | .val r _ => Nat.blt r n
   | _ => false
 
 /-- What a head knows of memory, `new`: each way there has it, as `old`, and
@@ -332,6 +350,7 @@ theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old
   refine remember_ok (fun t x ok hx => ?_) hm
   cases t <;> simp only [lasting] at ok <;> try contradiction
   · exact hx
+  · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
   · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
   · exact hx
 
@@ -402,6 +421,7 @@ private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all
     have hx := h.1
     cases t <;> simp only [lasting] at a <;> try contradiction
     · exact hx
+    · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
     · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
     · exact hx
 
