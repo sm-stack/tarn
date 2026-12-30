@@ -1,4 +1,5 @@
 use super::*;
+use crate::codegen::repeats;
 
 impl<'a> Emitter<'a> {
     /// The scheduler has stored every result. Nested forks have
@@ -533,6 +534,7 @@ impl<'a> Emitter<'a> {
         }
         let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), (self.opt, self.sweeps));
         if last.is_some() { super::IN_ARM.set(last); }
+        let clock = last.and_then(|_| repeats::clock());
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
         (self.opt, self.sweeps) = opt;
@@ -541,7 +543,9 @@ impl<'a> Emitter<'a> {
             // It has no JUMPDEST. The code before it is not moved any more.
             let entry = self.label();
             self.labels[entry] = self.base + start_at;
-            self.method(k, self.selector(c, Some(other)), entry, start_at, turned, from, &join.costs);
+            let selector = self.selector(c, Some(other));
+            repeats::arm(selector, self.opt.arm_forms.get(k).copied().unwrap_or(0), clock);
+            self.method(k, selector, entry, start_at, turned, from, &join.costs);
         }
         if flip { self.rejoin(); }
         let mut steps_other = self.trace.pop().expect("the side's steps");
@@ -634,13 +638,18 @@ impl<'a> Emitter<'a> {
             // An arm of the dispatch may have a schedule of its own.
             let opt = (self.opt, self.sweeps);
             if arm.is_some() { super::IN_ARM.set(arm); }
+            let clock = arm.and_then(|_| repeats::clock());
             if let Some(k) = arm { start = self.own_form(k, start, &need_taken)?; }
             let (start_at, turned) = (self.code.len(), self.whole.turns.len());
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
             (self.opt, self.sweeps) = opt;
             if arm.is_some() { super::IN_ARM.set(None); }
             if self.direct_returns { self.share_revert(to_taken); }
-            if let Some(k) = arm { self.method(k, self.selector(c, None), to_taken, start_at, turned, between, &join.costs); }
+            if let Some(k) = arm {
+                let selector = self.selector(c, None);
+                repeats::arm(selector, self.opt.arm_forms.get(k).copied().unwrap_or(0), clock);
+                self.method(k, selector, to_taken, start_at, turned, between, &join.costs);
+            }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
             // that goes the cheaper way costs that much less than the model's.

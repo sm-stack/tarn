@@ -7,7 +7,9 @@
 use super::{Op, Options, IMM};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// A stack, what the moves to it cost and their bytes.
 pub(super) type Arranged = (Vec<u32>, u32, Vec<u8>);
@@ -105,6 +107,11 @@ impl Found {
 pub(super) struct Counts {
     calls: u64,
     distinct: FxHashSet<Box<[u8]>>,
+    /// How many times a whole frame was laid out.
+    frames: u64,
+    /// How long each arm of the dispatch took by each form, and how often it
+    /// was laid out so. Workers add up: it is not the time that passed.
+    arms: BTreeMap<(Option<u32>, u8), (Duration, u32)>,
 }
 
 thread_local! {
@@ -127,12 +134,57 @@ pub fn search_counts() -> Option<(u64, usize)> {
     take_counts().map(|counts| (counts.calls, counts.distinct.len()))
 }
 
+/// The frames and the searches so far.
+pub fn counted() -> Option<(u64, u64)> {
+    COUNTS.with_borrow(|counts| counts.as_ref().map(|counts| (counts.frames, counts.calls)))
+}
+
+pub(super) fn frame() {
+    COUNTS.with_borrow_mut(|counts| if let Some(counts) = counts { counts.frames += 1; });
+}
+
+pub(super) fn clock() -> Option<Instant> {
+    counting().then(Instant::now)
+}
+
+pub(super) fn arm(selector: Option<u32>, form: u8, since: Option<Instant>) {
+    let Some(since) = since else { return };
+    COUNTS.with_borrow_mut(|counts| if let Some(counts) = counts {
+        let (time, n) = counts.arms.entry((selector, form)).or_default();
+        *time += since.elapsed();
+        *n += 1;
+    });
+}
+
+/// A line for each of the `most` arms that took longest, with its three
+/// slowest forms.
+pub fn slowest_arms(most: usize) -> Vec<String> {
+    COUNTS.with_borrow(|counts| {
+        let Some(counts) = counts else { return Vec::new() };
+        let mut arms: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (&(id, form), &(time, n)) in &counts.arms { arms.entry(id).or_default().push((time, form, n)); }
+        let mut arms: Vec<_> = arms.into_iter().map(|(id, forms)| (forms.iter().map(|f| f.0).sum::<Duration>(), id, forms)).collect();
+        arms.sort_by_key(|arm| std::cmp::Reverse(arm.0));
+        let all = arms.iter().map(|arm| arm.0).sum::<Duration>().as_secs_f64().max(1e-9);
+        arms.into_iter().take(most).map(|(time, id, mut forms)| {
+            forms.sort_by_key(|form| std::cmp::Reverse(form.0));
+            let slow: String = forms.iter().take(3).map(|(time, form, n)| format!(", form {form} {:.3} s in {n}", time.as_secs_f64())).collect();
+            format!("arm {} {:.3} s of {all:.3} s{slow}", id.map_or("-".into(), |id| format!("0x{id:08x}")), time.as_secs_f64())
+        }).collect()
+    })
+}
+
 impl Counts {
     pub(super) fn merge(self) {
         COUNTS.with_borrow_mut(|counts| {
             let total = counts.as_mut().unwrap();
             total.calls += self.calls;
             total.distinct.extend(self.distinct);
+            total.frames += self.frames;
+            for (arm, (time, n)) in self.arms {
+                let sum = total.arms.entry(arm).or_default();
+                (sum.0, sum.1) = (sum.0 + time, sum.1 + n);
+            }
         });
     }
 }

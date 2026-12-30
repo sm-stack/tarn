@@ -5824,6 +5824,17 @@ O 14
     // Assert
     assert!(one.0.contains("each method"));
     assert_eq!(one, four);
+
+    // Timing adds lines to the trace and changes no file.
+    let timed = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_JOBS", "2").env("TARN_TIME", "1")
+        .args(["lean", "entry.graph", "timed", "Witness", "--small", "1"]).output().unwrap();
+    let said = String::from_utf8(timed.stdout).unwrap();
+    for line in ["[time] structured, layouts for size: ", "[time] structured, each method: ", "[probe] arm 0x", " frames, "] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {
+        assert_eq!(&fs::read(dir.join(format!("timed/Witness.{ext}"))).unwrap(), bytes, "{ext}");
+    }
     fs::write(dir.join("entry.graph"), graph.replace("U 2\n", "U 3\n")).unwrap();
     let replay = run("4", &["--small", "1", "--replay", "1"]);
     assert!(replay.0.contains("replayed method schedules"));
