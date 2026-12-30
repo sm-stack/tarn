@@ -15,8 +15,8 @@ private def stood := stands tidied.nodes witness cuts code infos
 
 /-! ### The bytes that each turn hashes -/
 
--- The offset, the length and 0, CALLDATACOPY.
-private def copies := [0x84,0x84,0x5f,0x37,0x82]
+-- The length, the offset and 0, CALLDATACOPY.
+private def copies := [0x83,0x85,0x5f,0x37,0x82]
 -- The length again and 0, KECCAK256, and the key.
 private def hashes := [0x82,0x5f,0x20,0x81,0x55]
 -- The length below 2^64, once before the loop.
@@ -24,10 +24,12 @@ private def few := [0x93,0x81,0x10,0x61]
 
 theorem originalStamp : [copies,hashes,few].all (stood stampBlock stampInfo) = true := by decide +kernel
 
-/-- A turn copies or hashes as many bytes as another word says, or stores the
-    hash elsewhere. -/
+/-- A turn copies from another offset, copies or hashes another length, or
+    stores the hash elsewhere. -/
 theorem rejectTurn :
-    (refused stampBlock stampInfo copies [0x84,0x85,0x5f,0x37,0x82] && refused stampBlock stampInfo hashes [0x83,0x5f,0x20,0x81,0x55] &&
+    (refused stampBlock stampInfo copies (copies.set 0 0x84) &&
+     refused stampBlock stampInfo copies (copies.set 1 0x84) &&
+     refused stampBlock stampInfo hashes [0x83,0x5f,0x20,0x81,0x55] &&
      refused stampBlock stampInfo hashes [0x82,0x5f,0x20,0x82,0x55]) = true := by decide +kernel
 /-- The test before the loop is another one. -/
 theorem rejectFew : refused stampBlock stampInfo few [0x93,0x81,0x11,0x61] = true := by decide +kernel
@@ -37,11 +39,12 @@ theorem rejectFew : refused stampBlock stampInfo few [0x93,0x81,0x11,0x61] = tru
 -- The gas price below `most`, and the lesser of the two without a branch.
 private def least := [0x81,0x81,0x10,0x90,0x82,0x18,0x02,0x18]
 -- The gas left is above the gas at the start: a panic. Then the difference.
-private def spent := [0x80,0x84,0x10,0x60,0xb2,0x57,0x83,0x03]
+private def spent := [0x5a,0x80,0x84,0x10]
+private def used := [0x57,0x83,0x03,0x80,0x83,0x01]
 -- 2,300 times whether the payment is 0.
 private def gift := [0x5f,0x81,0x14,0x61,0x08,0xfc,0x02]
 
-theorem originalRefund : [least,spent,gift].all (stood refundBlock refundInfo) = true := by decide +kernel
+theorem originalRefund : [least,spent,used,gift].all (stood refundBlock refundInfo) = true := by decide +kernel
 
 /-- The greater of the two, and the sum of both. -/
 theorem rejectPrice :
@@ -49,9 +52,9 @@ theorem rejectPrice :
      refused refundBlock refundInfo least [0x81,0x81,0x10,0x90,0x82,0x01,0x02,0x18]) = true := by decide +kernel
 /-- No panic, one for all else, and the gas that is left in place of the used. -/
 theorem rejectSpent :
-    (refused refundBlock refundInfo spent [0x80,0x80,0x10,0x60,0xb2,0x57,0x83,0x03] &&
-     refused refundBlock refundInfo spent [0x80,0x84,0x11,0x60,0xb2,0x57,0x83,0x03] &&
-     refused refundBlock refundInfo spent [0x80,0x84,0x10,0x60,0xb2,0x57,0x83,0x50]) = true := by decide +kernel
+    (refused refundBlock refundInfo spent (spent.set 2 0x80) &&
+     refused refundBlock refundInfo spent (spent.set 3 0x11) &&
+     refused refundBlock refundInfo used (used.set 2 0x50)) = true := by decide +kernel
 /-- One gas more, and the gas for whoever is paid. -/
 theorem rejectGift :
     (refused refundBlock refundInfo gift [0x5f,0x81,0x14,0x61,0x08,0xfd,0x02] &&
@@ -75,7 +78,7 @@ theorem rejectLeft :
 -- Slot 5 below 100.
 private def guard_ := [0x60,0x05,0x54,0x60,0x64,0x81,0x10]
 -- The word in front of the list, the hash and the join.
-private def ends_ := [0x5f,0x52,0x50,0x5f,0x20,0x92,0x50]
+private def ends_ := [0x5f,0x52,0x5f,0x20,0x92,0x50]
 -- 7 and 0x40 in front of the list.
 private def front := [0x60,0x07,0x5f,0x52,0x60,0x40,0x60,0x20,0x52]
 
@@ -89,8 +92,8 @@ theorem rejectGuard :
 /-- The word goes to a byte that it names itself, or the join gets another word
     than the hash. -/
 theorem rejectList :
-    (refused closeBlock closeInfo ends_ [0x80,0x52,0x50,0x5f,0x20,0x92,0x50] &&
-     refused closeBlock closeInfo ends_ [0x5f,0x52,0x50,0x5f,0x20,0x50,0x5b]) = true := by decide +kernel
+    (refused closeBlock closeInfo ends_ [0x80,0x52,0x5f,0x20,0x92,0x50] &&
+     refused closeBlock closeInfo ends_ [0x5f,0x52,0x5f,0x20,0x50,0x5b]) = true := by decide +kernel
 /-- The log says that the list starts elsewhere. -/
 theorem rejectFront : refused closeBlock closeInfo front [0x60,0x07,0x5f,0x52,0x60,0x60,0x60,0x20,0x52] = true := by decide +kernel
 

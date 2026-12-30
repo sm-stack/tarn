@@ -993,6 +993,12 @@ structure Pairing.Law {σ : Type} (c : Pairing σ) (A B : Kernel.Env → Nat →
     rel st' (bindWord e j a) (bindWord e' q b)
   fill : ∀ {st e e'} a a', rel st e e' → rel st (refill e a) (refill e' a')
 
+  proved : ∀ {st e e' i}, rel st e e' → c.proved st i = true → A e i ≠ 0 := by intros; contradiction
+  arm : ∀ {st e e' i} (y : Bool), rel st e e' → (if y then A e i ≠ 0 else A e i = 0) →
+    rel (c.arm st y i) e e' := by intros; assumption
+  body : ∀ {st e e' x ys a} (h : Head), x < A e h.count →
+    rel st (refill (h.env e x ys) a) e' → rel (c.body st h) (refill (h.env e x ys) a) e' := by intros; assumption
+
 private theorem folded {α β : Type} {f : β → α → β} {p : β → Prop} (h : ∀ x b, p b → p (f b x)) : ∀ (xs : List α) b, p b → p (xs.foldl f b)
   | [],_,b => b
   | x::xs,_,b => folded h xs _ (h x _ b)
@@ -1181,6 +1187,11 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
+    · rename_i skip
+      have nz := l.proved r (Bool.and_eq_true_iff.mp skip).1
+      simp only [Grow.run,ite_eq_right nz]
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ h r eq go
+    split at h
     · dsimp only at h
       have known := fun zs => l.wants [i] zs r
       generalize now : c.wants [i] _ _ = st at h
@@ -1189,10 +1200,10 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨⟨rfl,rfl⟩,has⟩,h⟩ := h
       simp only [Grow.run]
-      rw [l.has r has]
+      rw [← l.has r has]
       split
       · rfl
-      · exact ih _ _ _ _ _ _ _ _ _ _ _ _ h r eq go
+      · exact ih _ _ _ _ _ _ _ _ _ _ _ _ h (l.arm true r (by assumption)) eq go
     · cases h
   | fork i p q ihp ihq =>
     intro b turn st o o' k k' e e' s h r eq go
@@ -1206,10 +1217,10 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨⟨rfl,has⟩,hp⟩,hq⟩ := h
       simp only [Grow.run]
-      rw [l.has r has]
+      rw [← l.has r has]
       split
-      · exact ihq _ _ _ _ _ _ _ _ _ _ _ _ hq r eq go
-      · exact ihp _ _ _ _ _ _ _ _ _ _ _ _ hp r eq go
+      · exact ihq _ _ _ _ _ _ _ _ _ _ _ _ hq (l.arm false r (by assumption)) eq go
+      · exact ihp _ _ _ _ _ _ _ _ _ _ _ _ hp (l.arm true r (by assumption)) eq go
     · cases h
   | put x _ p ih | under x _ p ih =>
     intro b turn st o o' k k' e e' s h r eq go
@@ -1341,12 +1352,14 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have env (m ys ys' a) (le : m ≤ A e h.count) (w : besides _ ys = besides _ ys') :
           rel st' (refill (h.env e m ys) a) (refill (h'.env e' m ys') a) :=
         l.fill _ _ (l.turns (l.both r o1 (l.count r sc le)) o2 w)
+      have body (m ys ys' a) (lt : m < A e h.count) (w : besides _ ys = besides _ ys') :=
+        l.body h lt (env m ys ys' a (Nat.le_of_lt lt) w)
       have first := (besides_map _ (A e) h.xs).trans ((map_same (l.all r sx)).symm.trans
         ((congrArg (List.map (B e')) hx).symm.trans (besides_map _ (B e') h'.xs).symm))
       simp only [Grow.run,Head.evalB]
       rw [hc,← l.has r sc]
       simp only [contents,unders_same eq,eq]
-      generalize A e h.count = n at env
+      generalize A e h.count = n at env body
       suffices ∀ (r : Nat) (ys ys' bs : List Nat) (us : Nat → List Nat) (s : Own), r ≤ n → besides _ ys = besides _ ys' →
           grow _ _ n r ys bs us s = grow _ _ n r ys' bs us s from this n _ _ _ _ s (Nat.le_refl _) first
       intro r
@@ -1354,7 +1367,7 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       | zero => intro ys ys' bs us s _ w; exact ihq _ _ _ _ _ _ _ _ _ _ _ _ cq (env n ys ys' _ (Nat.le_refl _) w) rfl go
       | succ r ih =>
         intro ys ys' bs us s le w
-        refine ihp _ _ _ _ _ _ _ _ _ _ _ _ cp (env _ ys ys' _ (Nat.sub_le _ _) w) rfl ⟨nd,nd',len,fun e e' s w same => ?_,fun e e' s w same => ?_⟩
+        refine ihp _ _ _ _ _ _ _ _ _ _ _ _ cp (body _ ys ys' _ (by omega) w) rfl ⟨nd,nd',len,fun e e' s w same => ?_,fun e e' s w same => ?_⟩
         · show grow _ _ n r _ _ _ s = grow _ _ n r _ _ _ s
           simp only [unders_same same,same]
           exact ih _ _ _ _ s (by omega) w
@@ -1440,6 +1453,87 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
   b.copies_ok l _ cd ex _ _ _ _ _ _ _ _ _ s ok (l.fill _ _ r) rfl fun _ _ _ s h r eq =>
     Pairing.hands_ok l fin cd ex s contents contents (congrFun eq 0) h r eq fun d _ _ _ s h r _ => same d _ _ _ s h (l.fill _ _ r)
 
+section guards
+variable {cd : Call} {m : Match} {st : Seen} {A B : Nat → Nat}
+
+private theorem Fits.prepareAux (g : Graphs cd m A B) : ∀ n i (s : Seen × Nat),
+    Fits m s.1 A B → Fits m (m.prepareAux n i s).1 A B
+  | 0,_,_,h => h
+  | n+1,i,s,h => by
+    rw [Match.prepareAux]
+    cases bit s.2 i
+    · simp only [Bool.cond_false]
+      split
+      · apply Fits.visit g
+        exact folded (p := fun t : Seen × Nat => Fits m t.1 A B) (fun x t h => Fits.prepareAux g n x t h) _ _ h
+      · exact h
+    · exact h
+
+private theorem Fits.prepare (g : Graphs cd m A B) (n i) (h : Fits m st A B) : Fits m (m.prepare n i st) A B :=
+  Fits.prepareAux g n i _ h
+
+private theorem Fits.interval (g : Graphs cd m A B) (h : Fits m st A B) :
+    ∀ k i, bit st.seen i = true → (m.interval st k i).Has (A i)
+  | 0,i,hi => ⟨least_le g i,(h.reach hi).le⟩
+  | k+1,i,hi => by
+    have lt := (h.seen i hi).2.1
+    rw [Match.interval]
+    refine (fun {b : Bounds} (ok : b.Has (A i)) =>
+      And.intro (Bounds.most_le (least_le g i) ok.1) (Bounds.le_least (h.reach hi).le ok.2)) ?_
+    split
+    · rename_i o x node
+      cases ok : Nat.blt x i && bit st.seen x
+      · exact .any lt
+      obtain ⟨l,s⟩ := Bool.and_eq_true_iff.mp ok
+      rw [g.op node (by simpa [allBelowB] using l)] at lt ⊢
+      exact Bounds.one_ok (h.interval g k x s) (h.seen x s).2.1 lt
+    · rename_i o x y node
+      cases ok : Nat.blt x i && Nat.blt y i && bit st.seen x && bit st.seen y
+      · exact .any lt
+      simp only [Bool.and_eq_true] at ok
+      obtain ⟨⟨⟨l,r⟩,sx⟩,sy⟩ := ok
+      rw [g.op node (below2 l r)] at lt ⊢
+      exact Bounds.two_ok (h.interval g k x sx) (h.interval g k y sy) (h.seen x sx).2.1 lt
+    · exact .any lt
+
+private theorem Fits.proved (g : Graphs cd m A B) (h : Fits m st A B) {i} (ok : m.proved st i = true) : A i ≠ 0 := by
+  unfold Match.proved at ok
+  have f := h.prepare g 32 i
+  dsimp only at ok
+  rcases Bool.or_eq_true_iff.mp ok with ok|ok
+  · exact f.nonzero g ok
+  split at ok
+  · rename_i x y node
+    simp only [Bool.and_eq_true,Bool.or_eq_true] at ok
+    obtain ⟨⟨l,r⟩,ok⟩ := ok
+    rw [g.op node (below2 l r)]
+    show (if A x < A y then 1 else 0) ≠ 0
+    rcases ok with earlier|⟨⟨sx,sy⟩,lt⟩
+    · obtain ⟨t,mem,test⟩ := List.any_eq_true.mp earlier
+      have nz := (f.yes _ mem).2
+      unfold Match.earlier at test
+      split at test
+      · rename_i u v nt
+        simp only [Bool.and_eq_true] at test
+        obtain ⟨⟨⟨lu,lv⟩,xu⟩,yv⟩ := test
+        rw [g.op nt (below2 lu lv)] at nz
+        rw [f.twins xu,f.twins yv]
+        exact nz
+      · cases test
+    · have lt := Nat.lt_of_le_of_lt (f.interval g 4 x sx).2 (Nat.blt_eq.mp lt)
+      rw [ite_eq_left (Nat.lt_of_lt_of_le lt (f.interval g 4 y sy).1)]
+      decide
+  · cases ok
+
+end guards
+
+private theorem carry_before {ga : Nodes} {cd : TxCall} (hn : DAG.named 0 ga = true) (i : Nat) :
+    ∀ js xs e, js.all (Nat.blt i) = true → value ga cd (carry e js xs) i = value ga cd e i
+  | [],_,_,_ => rfl
+  | j::js,xs,e,lt => by
+    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp (show (Nat.blt i j && js.all (Nat.blt i)) = true from lt)
+    exact (carry_before hn i js xs.tail _ r).trans (value_bind hn (Nat.blt_eq.mp l) _ _)
+
 /-- What `follow` knows is enough for it. -/
 theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) (hb : CtxOk gb m.b)
     (hn : DAG.named 0 ga = true) (hn' : DAG.named 0 gb = true) (wa : ga.all wordy = true) (wb : gb.all wordy = true) :
@@ -1447,7 +1541,29 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
   has h x := (h.done _ (Bool.and_eq_true_iff.mp x).1).2.2
   words lt := lt
   count h x le := Nat.lt_of_le_of_lt le (h.seen _ (Bool.and_eq_true_iff.mp x).2).2.1
-  learn x _ h := h.visit (graphs ha hb cd _ _) x
+  learn x _ h := h.prepare (graphs ha hb cd _ _) 32 x
+  proved h ok := h.proved (graphs ha hb cd _ _) ok
+  arm y h ok := h.know (graphs ha hb cd _ _) 16 y _ ok
+  body {st e e' x ys a} h lt f := by
+    change Fits m (m.body st h) _ _
+    unfold Match.body cond
+    split
+    · rename_i ok
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+      obtain ⟨⟨⟨⟨idx,test⟩,li⟩,lc⟩,js⟩ := ok
+      have lc := Nat.blt_eq.mp lc
+      have g := graphs ha hb cd (refill (h.env e x ys) a) e'
+      refine Fits.know g 4 true h.test (f.visit g _) ?_
+      show value ga cd _ h.test ≠ 0
+      rw [g.op test (below2 li (Nat.blt_eq.mpr (Nat.lt_trans lc (Nat.blt_eq.mp li))))]
+      show (if value ga cd _ h.i < value ga cd _ h.count then 1 else 0) ≠ 0
+      have lower : h.js.all (Nat.blt h.count) = true := List.all_eq_true.mpr fun j hj =>
+        Nat.blt_eq.mpr (Nat.lt_trans lc (Nat.blt_eq.mp (List.all_eq_true.mp js j hj)))
+      rw [fill_value wa,fill_value wa,Head.env,carry_before hn h.i _ _ _ js,
+        carry_before hn h.count _ _ _ lower,value_bind hn lc,
+        show value ga cd (bindWord e h.i x) h.i = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node ha idx)]
+      simp [bindWord_eq,put,lt]
+    · exact f
   both {st st' _ _ j q _} h o lt := by
     obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none = some st' from o)
     cases beq_iff.mp eq

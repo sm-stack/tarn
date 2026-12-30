@@ -12,6 +12,7 @@
    arms of a `branch` meet, what was known before its test stays, and the
    words that every arm names there are whole words. -/
 import Tarn.Tx.Fuse
+import Tarn.Tx.Bounds
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -356,7 +357,7 @@ def Tidying.args : Kernel.Node → List Nat
 
 /-! ### The steps of an open buffer
 
-Both flows take the same steps, over other nodes. This is all that is asked of
+Both flows take the same steps, apart from guards proved on the way. This is all that is asked of
 them: the checker of the code goes by the ends of the buffer that the second
 one names. `follow` and `mirror` each have their own way to say what is known,
 and `Pairing` is what the steps need of it. -/
@@ -373,6 +374,11 @@ structure Pairing (σ : Type) where
   both : σ → Nat → Nat → Option σ
   /-- Binds both words, which can differ. -/
   apart : σ → Nat → Nat → Option σ
+
+  /-- A guard that already holds, and what is learned in one arm or turn. -/
+  proved : σ → Nat → Bool := fun _ _ => false
+  arm : σ → Bool → Nat → σ := fun st _ _ => st
+  body : σ → Head → σ := fun st _ => st
 
 namespace Pairing
 variable {σ : Type} (c : Pairing σ)
@@ -404,6 +410,12 @@ def turns : Nat → List Nat → List Nat → σ → Option σ
   | n+1,j::js,q::qs,st => (c.apart st j q).bind (turns n js qs)
   | _+1,_,_,_ => none
   | 0,js,qs,st => c.boths js qs st
+
+/-- Prefer matching the next guard when its test is still present. -/
+def skips (st : σ) (i : Nat) (b : Grow) : Bool :=
+  c.proved st i && !(match b with
+    | .require j _ _ => let st := c.wants [i] [j] st; c.has st i && Nat.beq (c.at_ st i) j
+    | _ => false)
 
 end Pairing
 
@@ -444,15 +456,16 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       let st := c.wants [off] [off'] st
       decide (off' = c.at_ st off) && c.has st off && (c.both st j j').any (copies c fin p p' turn)
     | _ => false
-  | .require i d p,b,turn,st => match b with
+  | .require i d p,b,turn,st =>
+    if c.skips st i b then copies c fin p b turn st else match b with
     | .require i' d' p' =>
       let st := c.wants [i] [i'] st
-      decide (i' = c.at_ st i ∧ d' = d) && c.has st i && copies c fin p p' turn st
+      decide (i' = c.at_ st i ∧ d' = d) && c.has st i && copies c fin p p' turn (c.arm st true i)
     | _ => false
   | .fork i p q,b,turn,st => match b with
     | .fork i' p' q' =>
       let st := c.wants [i] [i'] st
-      decide (i' = c.at_ st i) && c.has st i && copies c fin p p' turn st && copies c fin q q' turn st
+      decide (i' = c.at_ st i) && c.has st i && copies c fin p p' turn (c.arm st true i) && copies c fin q q' turn (c.arm st false i)
     | _ => false
   | .put x _ p,b,turn,st => match b with
     | .put x' _ p' =>
@@ -506,7 +519,7 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       decide (h'.count = c.at_ st h.count ∧ besides free h'.xs = (besides free h.xs).map (c.at_ st) ∧ h.js.Nodup ∧
         h'.js.Nodup ∧ h.js.length = h'.js.length) && c.has st h.count && (besides free h.xs).all (c.has st) &&
         ((c.both st h.i h'.i).bind (c.turns free h.js h'.js)).any fun st =>
-          copies c fin p p' (some (free,h.js,h'.js)) st && copies c fin q q' turn st
+          copies c fin p p' (some (free,h.js,h'.js)) (c.body st h) && copies c fin q q' turn st
     | _ => false
   | .built _ _ wide p l o q,b,turn,st => match b with
     | .built _ _ wide' p' l' o' q' => l'.across == l.across && Bool.beq wide'.isSome wide.isSome && copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
@@ -561,12 +574,71 @@ def Flow.buffered : Flow → Bool
 def Match.worded (m : Match) (a : Flow) : Bool :=
   !a.buffered || allWords m.a m.a.nodes && allWords m.b m.b.nodes
 
+namespace Match
+variable (m : Match)
+
+/-- A removed operand has no matching target. Record its visit locally
+    without claiming the equality that `Seen.done` would certify. -/
+def prepareAux : Nat → Nat → Seen × Nat → Seen × Nat
+  | 0,_,s => s
+  | n+1,i,s => cond (bit s.2 i) s <|
+    match m.a.node i with
+    | some a =>
+      let r := (Tidying.args a).foldl (fun t x => prepareAux n x t) s
+      (m.visit i r.1,mark r.2 i)
+    | none => s
+
+/-- An identity can lose an operand, so visit the source even where the
+    target has no corresponding child. -/
+def prepare (n i : Nat) (st : Seen) : Seen :=
+  (m.prepareAux n i (st,Nat.land st.seen st.done)).1
+
+/-- Refine the bit bound by the arithmetic that produced the word.
+    Only checked operands can supply ranges. -/
+def interval (st : Seen) : Nat → Nat → Bounds
+  | 0,i => ⟨m.least i,m.reach st i⟩
+  | k+1,i =>
+    let made := match m.a.node i with
+      | some (.op o [x]) => cond (Nat.blt x i && bit st.seen x)
+          (Bounds.one o (interval st k x)) .any
+      | some (.op o [x,y]) => cond (Nat.blt x i && Nat.blt y i && bit st.seen x && bit st.seen y)
+          (Bounds.two o (interval st k x) (interval st k y)) .any
+      | _ => .any
+    ⟨Bounds.most (m.least i) made.lo,Bounds.least (m.reach st i) made.hi⟩
+
+/-- The test can have a fresh number even when its two operands are
+    the same as those of the loop test. -/
+def earlier (st : Seen) (x y t : Nat) : Bool :=
+  match m.a.node t with
+  | some (.op .lt [u,v]) => Nat.blt u t && Nat.blt v t && m.twins st x u && m.twins st y v
+  | _ => false
+
+def proved (st : Seen) (i : Nat) : Bool :=
+  let st := m.prepare 32 i st
+  m.nonzero st i || match m.a.node i with
+    | some (.op .lt [x,y]) => Nat.blt x i && Nat.blt y i &&
+      (st.yes.any (m.earlier st x y) || (bit st.seen x && bit st.seen y &&
+        Nat.blt (m.interval st 4 x).hi (m.interval st 4 y).lo))
+    | _ => false
+
+/-- A turn runs with the counter below the original count. Check that
+    binding the carried words cannot change either operand. -/
+def body (st : Seen) (h : Head) : Seen :=
+  cond (decide (m.a.node h.i = some (.wvar h.i) ∧ m.a.node h.test = some (.op .lt [h.i,h.count])) &&
+      Nat.blt h.i h.test && Nat.blt h.count h.i && h.js.all (Nat.blt h.i))
+    (m.know 4 true h.test (m.visit h.test st)) st
+
+end Match
+
 def Match.pairing (m : Match) : Pairing Seen where
   a := m.a
   b := m.b
   has st x := bit st.done x && bit st.seen x
   at_ _ x := m.at_ x
-  learn st x _ := m.visit x st
+  learn st x _ := m.prepare 32 x st
+  proved := m.proved
+  arm st y i := m.know 16 y i st
+  body := m.body
   both st j q := cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none
   apart st j q := cond (Nat.beq q (m.at_ j)) (m.apart st (W-1) j) none
 
