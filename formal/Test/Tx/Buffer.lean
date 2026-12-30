@@ -107,11 +107,12 @@ theorem look_parts (q j) : (lookB g w stop code s q j).isSome = (boundParts g st
   cases (stop : Stop).calm g [j] <;> simp
 
 def holdParts (b : DAG.Span) : Named :=
-  [("span",(advance w.graph code s b).isSome),("beneath",(advance w.graph code s b).all fun t => beneath base t.mem)]
+  let span := advance w.graph code {s with mem := tableScratch s.mem} b
+  [("span",span.isSome),("beneath",span.all fun t => beneath base t.mem)]
 
 theorem hold_parts (b) : (hold w code base s b).isSome = (holdParts w code base s b).holds := by
   unfold hold holdParts Named.holds
-  cases e : advance w.graph code s b with
+  cases e : advance w.graph code {s with mem := tableScratch s.mem} b with
   | none => simp
   | some t => cases h : beneath base t.mem <;> simp [h]
 
