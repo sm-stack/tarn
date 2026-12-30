@@ -38,6 +38,9 @@ partial def wordBound (v : Expr) : MetaM Expr := do
   if tableRead v then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     return mkApp3 (mkConst ``table_lt) v.appFn!.appArg! v.appArg! small
+  if v.isAppOfArity ``ByteSwap.reverse32 1 then return mkApp (mkConst ``reverse32_lt) v.appArg!
+  if v.isAppOfArity ``ByteSwap.reverse64 1 then return mkApp (mkConst ``reverse64_lt) v.appArg!
+  if v.isAppOfArity ``ByteSwap.reverse128 1 then return mkApp (mkConst ``reverse128_lt) v.appArg!
   if v.isAppOfArity ``ByteSwap.reverse256 1 then return mkApp (mkConst ``reverse_lt) v.appArg!
   if v.isAppOfArity ``MulMod.mulmod 5 then
     let a := mkApp3 (mkConst ``wmulmod) (v.getArg! 2) (v.getArg! 3) v.appArg!
@@ -169,9 +172,30 @@ private structure Edge where
   target : Expr
   via : Expr
 
+/-- Forward a constant lane from a freshly populated buffer before
+    encoding loop edges. A write at the read index needs a size proof
+    since an out-of-range set! leaves the array unchanged. -/
+private def forwardLane (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``StdDo.uncheckedRead 4 || e.isAppOfArity ``getElem! 8 do return none
+  let a := e.appFn!.appArg!
+  unless a.isAppOfArity ``Array.set! 4 && (a.getArg! 0).isConstOf ``Nat do return none
+  let #[_,xs,i,x] := a.getAppArgs | return none
+  let j := e.appArg!
+  if i.hasFVar || j.hasFVar then return none
+  let some m ← getNatValue? (← whnfD i) | return none
+  let some n ← getNatValue? (← whnfD j) | return none
+  if m == n then
+    let h ← mkLt i (← mkAppM ``Array.size #[xs])
+    unless (← whnfD (← mkDecide h)).isConstOf ``true do return none
+    return some {expr := x, proof? := some (mkApp4 (mkConst ``readSet) xs i x (← mkDecideProof h))}
+  let h := mkApp5 (mkConst ``readOther) xs i x j (← mkDecideProof (mkNot (← mkEq i j)))
+  let some (_,_,rhs) := (← inferType h).eq? | return none
+  return some {expr := rhs,proof? := some h}
+
 private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
   let base := Simp.mkDefaultMethodsCore #[]
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
+    if let some r ← forwardLane e then return .visit r
     let breaks := e.isAppOfArity ``Link.filled 5
     unless breaks || e.isAppOfArity ``Link.loop 5 do return ← base.pre e
     let #[state,n,init,turn,rest] := e.getAppArgs | return .continue
@@ -192,7 +216,10 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
           pure ({state,get,k,target,via} : Edge)) fresh
         let r ← lower ctx more (turn.beta (#[i,decode env state a] ++ old))
         let rhs := r.expr.replace fun z => (more.find? (·.via == z)).map (·.target)
-        if old.any (rhs.containsFVar ·.fvarId!) then throwError "a loop continuation escapes a turn"
+        -- Arithmetic may share the same product through many projections.
+        -- Visit each subterm once when testing for an escaping continuation.
+        let free := (collectFVars {} rhs).fvarSet
+        if old.any (free.contains ·.fvarId!) then throwError "a loop continuation escapes a turn"
         return (← mkLambdaFVars (#[i,a] ++ fresh) rhs,← mkLambdaFVars (#[i,a] ++ old) (← r.getProof))
     let proof ← mkAppM (if breaks then ``filled_eq else ``loop_eq) #[get,n,init,b,turn,body,rest,h,step]
     let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a loop equation"
@@ -303,8 +330,10 @@ private def splitPass? (e : Expr) : MetaM (Option Simp.Result) := do
     unless inner.isAppOfArity ``Link.loop 5 do return none
     let #[t,m,b,body,last] := inner.getAppArgs | return none
     unless state == t && (← getNatValue? m).getD 0 ≥ 16 do return none
-    if xs.any (m.containsFVar ·.fvarId!) || body.containsFVar a.fvarId! || body.containsFVar k.fvarId! then return none
-    unless body.containsFVar i.fvarId! do return none
+    let fv := (collectFVars {} body).fvarSet
+    let countVars := (collectFVars {} m).fvarSet
+    if xs.any (countVars.contains ·.fvarId!) || fv.contains a.fvarId! || fv.contains k.fvarId! then return none
+    unless fv.contains i.fvarId! do return none
     if n * (← (ShareCommon.shareCommon' body).numObjs) > 4096 then return none
     unless ← isDefEqGuarded b a do return none
     unless ← isDefEqGuarded last (mkApp2 (mkConst ``Link.leave) state k) do return none

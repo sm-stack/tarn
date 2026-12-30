@@ -3787,15 +3787,29 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
+    -- Normalize the control structure of a lifted pure program before
+    -- expanding scalar helpers. Expanding them under each intermediate
+    -- bind repeatedly simplifies the same arithmetic with fresh binders.
+    let rec scalar (t : Expr) : Bool :=
+      if let .forallE _ a b _ := t then a.isConstOf ``Nat && scalar b else t.isConstOf ``Nat
+    let (delayed,decls) := decls.partition fun n =>
+      rulesABI.contains ``FromPure.start && (env.find? n).any fun info => info.type.isForall && scalar info.type
     for n in (accessors.getState (← getEnv)) ++ decls ++ replied ++
         #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``CallArray.slice,``CallArray.wordAt,``Element.read,``instElementU256,``instElementBytes32,``instElementAddress,``signExtend] ++ casts do
       rules ← rules.addDeclToUnfold n
-    let config : Simp.Config := {maxSteps := 1000000}
+    let config : Simp.Config := {maxSteps := if delayed.isEmpty then 1000000 else 6000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
+    let mut full := rules
+    for n in delayed do full ← full.addDeclToUnfold n
+    let scalarCtx ← Simp.mkContext config (simpTheorems := #[full])
     let base := Simp.mkDefaultMethodsCore #[]
     let effort ← IO.mkRef ({} : Effort)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
       let steps := (← get).numSteps
+      -- Bound retention of terms from unrelated turns of a large program.
+      if steps / 180000 > (← effort.get).steps / 180000 then
+        modify fun s => {s with cache := {}, dsimpCache := {}}
+        Meta.resetCache
       effort.modify ({· with steps})
       if let some (e,h,done) ← settled e then
         let r : Simp.Result := {expr := e,proof? := some h}
@@ -3861,6 +3875,9 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       let r ← if some_ && Joining.copied r.expr > most || !some_ && !early then pure r else
         effort.set {again := true}
         pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+      let r ← if delayed.isEmpty then pure r else do
+        let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})
+        r.mkEqTrans t
       let r ← if !(r.expr.find? fun x => x.isAppOf ``Array.replicate ||
           (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome then pure r else do
         let words ← FromPure.wordLoops r.expr

@@ -132,3 +132,19 @@ def nestedScalar : Tx (List Nat) := Tarn.Tx.View.toTx (liftM nestedScalarBody)
 plain_kernel nestedScalar
 /-- info: 'nestedScalar.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms nestedScalar.stdCore
+
+-- The initial scalar loop state reads through a write to another lane.
+def initialLaneBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 4 (0 : Nat)
+    a[0] := loadWord 0
+    a[1] := loadWord 32
+    let mut s := a[0]
+    for i in [0:4] do
+      s := s + i
+    return [s]
+
+def initialLane : Tx (List Nat) := Tarn.Tx.View.toTx (liftM initialLaneBody)
+plain_kernel initialLane
+/-- info: 'initialLane.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms initialLane.stdCore

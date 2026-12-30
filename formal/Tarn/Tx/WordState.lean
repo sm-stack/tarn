@@ -86,6 +86,16 @@ theorem set (a : Array U256) (xs : Array Nat) (i : Nat) (v : U256) (h : values a
   subst xs
   simp only [values,Array.set!_eq_setIfInBounds,Array.map_setIfInBounds]
 
+theorem readSet (a : Array Nat) (i x : Nat) (h : i < a.size) :
+    StdDo.uncheckedRead (a.set! i x) i = x := by
+  rw [StdDo.uncheckedRead,Array.set!_eq_setIfInBounds,getElem!_def,
+    Array.getElem?_setIfInBounds_self_of_lt h]
+
+theorem readOther (a : Array Nat) (i x j : Nat) (h : i ≠ j) :
+    StdDo.uncheckedRead (a.set! i x) j = StdDo.uncheckedRead a j := by
+  simp only [StdDo.uncheckedRead,Array.set!_eq_setIfInBounds,getElem!_def,
+    Array.getElem?_setIfInBounds_ne h]
+
 theorem get (a : Array U256) (i : Nat) :
     StdDo.uncheckedRead (values a) i = (a[i]!).val := by
   unfold values StdDo.uncheckedRead
@@ -246,6 +256,18 @@ theorem offsetRange (a n : Nat) (pos : 0 < 1) (init : σ) (f : Nat → σ → Tx
   intro r hr le x
   rw [show wadd (n - a - min r (n-a)) a = a + (n - a - min r (n-a)) from
     (Nat.mod_eq_of_lt (by omega : n - a - min r (n-a) + a < 2^256)).trans (Nat.add_comm _ _)]
+
+theorem reverse32_lt (x : Nat) : Surface.ByteSwap.reverse32 x < W := by
+  unfold Surface.ByteSwap.reverse32
+  exact or_lt _ _ (shl_lt _ _) (and_lt _ _ (by decide))
+
+theorem reverse64_lt (x : Nat) : Surface.ByteSwap.reverse64 x < W := by
+  unfold Surface.ByteSwap.reverse64
+  exact or_lt _ _ (shl_lt _ _) (and_lt _ _ (by decide))
+
+theorem reverse128_lt (x : Nat) : Surface.ByteSwap.reverse128 x < W := by
+  unfold Surface.ByteSwap.reverse128
+  exact or_lt _ _ (shl_lt _ _) (and_lt _ _ (by decide))
 
 theorem reverse_lt (x : Nat) : Surface.ByteSwap.reverse256 x < W := by
   unfold Surface.ByteSwap.reverse256
