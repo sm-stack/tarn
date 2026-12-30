@@ -172,7 +172,7 @@ tarn build
 tarn audit --claim Spec.deployed_setFee   # builds Spec.lean, prints assumptions, definitions, closure and axioms
 ```
 
-`machine` has to say that the theorem reaches `Tarn.EVM.Runs`, and `axioms` has to be `[propext, Quot.sound]`. Pin that with `#guard_msgs in #print axioms`.
+`machine` has to say that the theorem reaches `Tarn.EVM.Runs`, or `Tarn.EVM.RunsBundle` for a contract split into facets, and `axioms` has to be `[propext, Quot.sound]`. Pin that with `#guard_msgs in #print axioms`.
 
 ## 4. What the Theorems Leave Out
 

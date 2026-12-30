@@ -80,5 +80,5 @@ CLAIMS := $(addprefix Spec.SeaportSpec.runtime_,effects guarded spent counter in
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
-	@for claim in $(CLAIMS); do $(TARN) audit --claim $$claim --strict-axioms || exit 1; done
+	$(TARN) audit $(CLAIMS:%=--claim %) --strict-axioms
 	cd formal && lake env leanchecker --fresh Spec

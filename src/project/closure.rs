@@ -1,5 +1,11 @@
 //! `audit --claim`: what a theorem says and what its proof rests on.
 //!
+//! Several theorems in one command share what comes before their reports: the
+//! objects of the project are removed once and Lake compiles once. Nothing of
+//! that lasts until the next command, which cannot know who wrote the objects
+//! that it finds. Each theorem is judged by itself, and one that fails fails
+//! the command.
+//!
 //! The first section sums up what a reader has to grant: the premises, the
 //! code they give an account, the fork and the axioms. All but the price of a
 //! byte is read from the compiled theorem and not from a source or a manifest.
@@ -18,22 +24,58 @@ use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
 
-const USAGE: &str = "expected audit --claim <Module.theorem> [--strict-axioms]";
+const USAGE: &str = "expected audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]";
 
 const STRICT: &[&str] = &["propext", "Quot.sound"];
 const CHOICE: &str = "Classical.choice";
 /// The module whose definitions are the claims of a stateful Spec, and those of
 /// other modules that say what a claim or a theorem about the bytecode means.
 const CLAIMS: &str = "Tarn.Tx.Claims";
-const WORDS: &[&str] = &["Tarn.EVM.Runs", "Tarn.Tx.Run.wp", "Tarn.Tx.Resolved", "Tarn.Tx.Preserves", "Tarn.Tx.Leaves", "Tarn.Tx.Locked", "Tarn.Tx.Reentered"];
-/// The module of the EVM that a theorem about the bytecode is about.
+const WORDS: &[&str] = &["Tarn.EVM.Runs", "Tarn.EVM.RunsBundle", "Tarn.Tx.Run.wp", "Tarn.Tx.Resolved", "Tarn.Tx.Preserves", "Tarn.Tx.Leaves", "Tarn.Tx.Locked", "Tarn.Tx.Reentered"];
+/// The module of the EVM that a theorem about the bytecode is about, and that
+/// of the same machine for a router with facets.
 const MACHINE: &str = "Tarn.Machine";
+const BUNDLE: &str = "Tarn.Tx.Bundle";
+/// What says that bytecode runs as a tree says, each with its module: from the
+/// start of a call, and from any state. The first two are made of the others.
+const CALLS: [(&str, &str, &str); 2] = [
+    ("Tarn.EVM.Runs", MACHINE, "a run of the model, which has no gas and names no fork"),
+    ("Tarn.EVM.RunsBundle", BUNDLE, "a run of a router and the facets it enters in the model, which has no gas and names no fork"),
+];
+const STATES: [(&str, &str, &str); 2] = [
+    ("Tarn.EVM.From", MACHINE, "a run of the model from a state that need not be the start of a call"),
+    ("Tarn.EVM.Enters", BUNDLE, "a run of a router and its facets from a state that need not be the start of a call"),
+];
 /// The type of a fork in EthLib.
 const FORK: &str = "EthLib.Base.Fork";
 
-pub(super) struct Request {
+/// The theorems to report, in the order given.
+pub(super) struct Request(Vec<Asked>);
+
+struct Asked {
     name: String,
     strict: bool,
+}
+
+/// A theorem before the build: each module that its name can begin with, with
+/// the rest of the name, and the embedded Main that it is read against.
+struct Placed<'a> {
+    asked: &'a Asked,
+    modules: Vec<(String, String)>,
+    main: Option<Embedded>,
+}
+
+/// What is the same for every claim of one command.
+struct Setting<'a> {
+    /// Where shown paths start.
+    root: PathBuf,
+    /// The line on the toolchain.
+    active: String,
+    dirs: Vec<PathBuf>,
+    /// The line on the price of a byte.
+    price: &'a str,
+    /// Whether Lake had to compile the modules of the project again.
+    cleared: bool,
 }
 
 /// None if these are the arguments of another form of audit.
@@ -41,25 +83,65 @@ pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
     if !args.iter().any(|a| a == "--claim" || a == "--strict-axioms") {
         return Ok(None);
     }
-    let (mut name, mut strict) = (None, false);
+    let (mut names, mut strict) = (Vec::<String>::new(), false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
-            "--claim" if name.is_none() => name = Some(rest.next().ok_or(USAGE)?.clone()),
+            "--claim" => {
+                let name = rest.next().ok_or(USAGE)?;
+                if names.contains(name) {
+                    return Err(format!("--claim {name} is given twice. {USAGE}").into());
+                }
+                names.push(name.clone());
+            }
             "--strict-axioms" if !strict => strict = true,
             _ => return Err(USAGE.into()),
         }
     }
-    let name = name.ok_or(USAGE)?;
     // Every part goes into Lean source as a string.
     let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_'!?".contains(c));
-    if name.split('.').count() < 2 || !name.split('.').all(plain) {
+    if names.is_empty() || names.iter().any(|name| name.split('.').count() < 2 || !name.split('.').all(plain)) {
         return Err(USAGE.into());
     }
     // A claim about generated code is one of the compiler's, which never
     // needs choice.
-    let strict = strict || name.split('.').any(|s| s == "Verified" || s == "Created");
-    Ok(Some(Request { name, strict }))
+    let compilers = |name: &str| name.split('.').any(|s| s == "Verified" || s == "Created");
+    Ok(Some(Request(names.into_iter().map(|name| Asked { strict: strict || compilers(&name), name }).collect())))
+}
+
+/// Each module that `name` can begin with and that has a source in `dirs`, with
+/// the rest of the name: a theorem may or may not repeat its module's name.
+/// `main` is the module that Main is embedded in.
+fn modules(name: &str, dirs: &[PathBuf], main: Option<&str>) -> Vec<(String, String)> {
+    let parts: Vec<&str> = name.split('.').collect();
+    (1..parts.len()).map(|i| {
+        let module = parts[..i].join(".");
+        (main.filter(|_| module == "Main").map_or(module, str::to_owned), parts[i..].join("."))
+    }).filter(|(module, _)| {
+        let file = format!("{}.lean", module.replace('.', "/"));
+        dirs.iter().any(|d| d.join(&file).is_file())
+    }).collect()
+}
+
+/// The rows on the machine: what the statement reaches that says bytecode runs.
+fn machine(report: &Report, sources: &[Option<Source>]) -> Vec<String> {
+    // The name alone says nothing: another file may define it too.
+    let rows = |names: &[(&str, &str, &str)]| names.iter().filter_map(|(name, module, says)| {
+        let c = report.closure.iter().find(|c| c.name == *name)?;
+        let own = &report.modules[c.module].name;
+        let pinned = own == module && sources[c.module].as_ref().is_some_and(|s| s.owner == Owner::Pinned);
+        Some(if pinned {
+            format!("reaches {name}, {says}")
+        } else {
+            format!("reaches a {name} of {own}, which is not the pinned {module}. Read that definition")
+        })
+    }).collect::<Vec<_>>();
+    let found = rows(&CALLS);
+    let found = if found.is_empty() { rows(&STATES) } else { found };
+    if found.is_empty() {
+        return vec!["does not reach Tarn.EVM.Runs or Tarn.EVM.RunsBundle: the statement is about no run of bytecode in the model".into()];
+    }
+    found
 }
 
 #[derive(Deserialize)]
@@ -373,13 +455,9 @@ fn assumptions(report: &Report, sources: &[Option<Source>], price: &str, opened:
     }
 
     let reached = |name: &str| report.closure.iter().any(|c| c.name == name);
-    // The name alone says nothing: another file may define it too.
-    row("machine", &match report.closure.iter().find(|c| c.name == "Tarn.EVM.Runs") {
-        None => "does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model".into(),
-        Some(c) if report.modules[c.module].name == MACHINE && sources[c.module].as_ref().is_some_and(|s| s.owner == Owner::Pinned) =>
-            "reaches Tarn.EVM.Runs, a run of the model, which has no gas and names no fork".into(),
-        Some(c) => format!("reaches a Tarn.EVM.Runs of {}, which is not the pinned {MACHINE}. Read that definition", report.modules[c.module].name),
-    });
+    for text in machine(report, sources) {
+        row("machine", &text);
+    }
     // `invoked` is the handler applied to decoded arguments, in `encodedCall`.
     if reached("Tarn.Tx.External.invoked") && !report.undecoded.is_empty() {
         let methods: Vec<_> = report.undecoded.iter().map(|hex| format!("0x{hex:0>8}")).collect();
@@ -526,12 +604,11 @@ fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
 }
 
 impl Request {
-    /// In a Lake package. `root` is where shown paths start and `main` the
-    /// embedded Main of a stateless project. `price` is the line on the price
-    /// of a byte. `cleared` is whether Lake had to compile the modules of the
-    /// project again.
-    fn run(&self, root: &Path, main: Option<&Embedded>, price: &str, cleared: bool) -> Result<()> {
-        let root = root.canonicalize()?;
+    /// In a Lake package. `root` is where shown paths start and `main` gives
+    /// the embedded Main of a stateless project for the name of a claim.
+    /// `price` is the line on the price of a byte. `cleared` is whether Lake
+    /// had to compile the modules of the project again.
+    fn run(&self, root: &Path, main: &dyn Fn(&str) -> Result<Option<Embedded>>, price: &str, cleared: bool) -> Result<()> {
         // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
         let named = here.ancestors().find(|d| d.join("lean-toolchain").symlink_metadata().is_ok())
@@ -541,7 +618,7 @@ impl Request {
         let version = String::from_utf8(run_command(Command::new("lean").arg("--version"))?)?;
         let (active, foreign) = toolchain(&version, file.as_deref());
         // Another Lean may fail on the probe, so say why first.
-        if let Some(e) = foreign.filter(|_| self.strict) {
+        if let Some(e) = foreign.filter(|_| self.0.iter().any(|asked| asked.strict)) {
             println!("{active}");
             return Err(e.into());
         }
@@ -549,60 +626,33 @@ impl Request {
         let toolchain = String::from_utf8(run_command(Command::new("lean").arg("--print-prefix"))?)?;
         let toolchain = Path::new(toolchain.trim()).canonicalize()?;
         refuse_shadows(&dirs, &toolchain)?;
-        let parts: Vec<&str> = self.name.split('.').collect();
-        // The theorem may or may not repeat its module's name.
-        let mut claims = vec![];
-        for i in 1..parts.len() {
-            let mut module = parts[..i].join(".");
-            if module == "Main" {
-                module = main.map_or(module, |e| e.module.into());
+        let mut placed = vec![];
+        for asked in &self.0 {
+            let main = main(&asked.name)?;
+            let modules = modules(&asked.name, &dirs, main.as_ref().map(|e| e.module));
+            if modules.is_empty() {
+                return Err(format!("no module of this package begins {}. {USAGE}", asked.name).into());
             }
-            let file = format!("{}.lean", module.replace('.', "/"));
-            if dirs.iter().any(|d| d.join(&file).is_file()) {
-                claims.push((module, parts[i..].join(".")));
-            }
+            placed.push(Placed { asked, modules, main });
         }
-        if claims.is_empty() {
-            return Err(format!("no module of this package begins {}. {USAGE}", self.name).into());
-        }
-        let mut build = vec!["build".to_owned()];
-        build.extend(claims.iter().map(|(m, _)| format!("+{m}")));
-        run_command(lake_command().args(&build))?;
+        // One build for all of them. No report below compiles anything.
+        let targets: BTreeSet<_> = placed.iter().flat_map(|p| &p.modules).map(|(m, _)| format!("+{m}")).collect();
+        run_command(lake_command().arg("build").args(&targets))?;
         // Object files without a source count too.
         refuse_shadows(&origin::search_path(Path::new("."), "LEAN_PATH")?, &toolchain)?;
-        let pairs: Vec<_> = claims.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{}\".toName])", self.name)).collect();
-        write_changed(".lake/Closure.lean", &format!(
-            "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
-        let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
-        let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
-        let report: Report = serde_json::from_str(line)?;
-        let read = |i: usize, m: &Module| !m.core
-            && (i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
-        let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();
-        let mut files = origin::sources(Path::new("."), &names, &dirs)?.into_iter();
-        let mut sources = vec![];
-        for (i, m) in report.modules.iter().enumerate() {
-            let path = if read(i, m) { files.next() } else { None };
-            sources.push(path.map(|p| source(m, &p, &root, main)).transpose()?);
+        let setting = Setting { root: root.canonicalize()?, active, dirs, price, cleared };
+        let mut errors = vec![];
+        for (i, claim) in placed.iter().enumerate() {
+            if i > 0 {
+                println!();
+            }
+            match claim.report(&setting) {
+                Ok(found) => errors.extend(found),
+                // One that did not run to its end says nothing of the claim.
+                Err(e) if e.is::<Unfinished>() => return Err(e),
+                Err(e) => errors.push(format!("{}: {e}", claim.asked.name)),
+            }
         }
-        let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
-        println!("Claim {}  {at}\n{active}\n", report.claim.name);
-        let words = words(&report, &sources);
-        println!("{}", assumptions(&report, &sources, price, &words.iter().map(|(c, ..)| &*c.name).collect::<Vec<_>>()));
-        print!("{}", meanings(&words));
-        println!("{}", closure(&report, &sources, main));
-        let (section, edited) = imported(&report, &sources);
-        println!("{section}");
-        let (section, error) = axioms(&report, self.strict);
-        print!("{section}");
-        println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
-        println!("  {}", if cleared {
-            "The project's modules were compiled again for this report, and those of the library were not."
-        } else {
-            "Modules that Lake found up to date were not compiled again. Remove .lake or .tarn first where others built them."
-        });
-        let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| self.strict);
-        let errors: Vec<_> = pins.chain(error).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("\n").into()) }
     }
 
@@ -611,11 +661,9 @@ impl Request {
         if let Some(project) = tx::manifest()? {
             env::set_current_dir("formal")?;
             lakefile::check(Path::new("."))?;
-            let parts: Vec<&str> = self.name.split('.').collect();
             // Those that `run` builds.
             let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
-            let modules: Vec<_> = (1..parts.len()).map(|i| parts[..i].join("."))
-                .filter(|m| dirs.iter().any(|d| d.join(format!("{}.lean", m.replace('.', "/"))).is_file())).collect();
+            let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs, None)).map(|(m, _)| m).collect();
             let modules: Vec<_> = modules.iter().map(String::as_str).collect();
             // A claim may lead to a module that an audit refuses. What that one
             // imports is not known, so then no object is kept.
@@ -625,28 +673,75 @@ impl Request {
                 objects::clear(Path::new("."), &[])?;
             }
             project.renew()?;
-            return self.run(Path::new(".."), None, &project.price(), true);
+            return self.run(Path::new(".."), &|_| Ok(None), &project.price(), true);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
-            return self.run(Path::new("."), None, "none: there is no Tarn.toml here", false);
+            return self.run(Path::new("."), &|_| Ok(None), "none: there is no Tarn.toml here", false);
         }
         let p = Project::open()?;
         p.ensure_formal()?;
         // Main is no module of its own. A verified project has it in the
         // export that Statements imports.
-        if self.name.starts_with("Main.") {
-            p.export(&p.plan(Form::Plain))?;
-        } else if self.name.starts_with("Statements.") && !Path::new("Statements.lean").is_file() {
+        let of_main = |name: &str| name.starts_with("Main.");
+        if self.0.iter().any(|asked| asked.name.starts_with("Statements.")) && !Path::new("Statements.lean").is_file() {
             return Err("there is no compiler claim yet. Run tarn build first".into());
+        }
+        if self.0.iter().any(|asked| of_main(&asked.name)) {
+            p.export(&p.plan(Form::Plain))?;
         }
         // The claim is of the export that the bytes are of.
         let base = Path::new("out").join(&p.name);
-        let module = ExportPlan::load(&base).ok().filter(|_| !self.name.starts_with("Main.")).map_or("Export", |plan| plan.module());
-        let main = Embedded { module, offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
+        let main = |name: &str| {
+            let module = ExportPlan::load(&base).ok().filter(|_| !of_main(name)).map_or("Export", |plan| plan.module());
+            Ok(Some(Embedded { module, offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? }))
+        };
         let price = price("Osaka", tarn::codegen::OSAKA_BYTE, "of every stateless project");
-        self.run(Path::new(".."), Some(&main), &price, false)
+        self.run(Path::new(".."), &main, &price, false)
     }
 }
+
+impl Placed<'_> {
+    /// Print what the compiled theorem says and rests on. Returns what is not
+    /// allowed of it.
+    fn report(&self, setting: &Setting) -> Result<Vec<String>> {
+        let Setting { root, active, dirs, price, cleared } = setting;
+        let (name, strict, main) = (&self.asked.name, self.asked.strict, self.main.as_ref());
+        let pairs: Vec<_> = self.modules.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{name}\".toName])")).collect();
+        write_changed(".lake/Closure.lean", &format!(
+            "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
+        let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
+        let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
+        let report: Report = serde_json::from_str(line)?;
+        let read = |i: usize, m: &Module| !m.core
+            && (i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
+        let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();
+        let mut files = origin::sources(Path::new("."), &names, dirs)?.into_iter();
+        let mut sources = vec![];
+        for (i, m) in report.modules.iter().enumerate() {
+            let path = if read(i, m) { files.next() } else { None };
+            sources.push(path.map(|p| source(m, &p, root, main)).transpose()?);
+        }
+        let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
+        println!("Claim {}  {at}\n{active}\n", report.claim.name);
+        let words = words(&report, &sources);
+        println!("{}", assumptions(&report, &sources, price, &words.iter().map(|(c, ..)| &*c.name).collect::<Vec<_>>()));
+        print!("{}", meanings(&words));
+        println!("{}", closure(&report, &sources, main));
+        let (section, edited) = imported(&report, &sources);
+        println!("{section}");
+        let (section, error) = axioms(&report, strict);
+        print!("{section}");
+        println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
+        println!("  {}", if *cleared {
+            "The project's modules were compiled again by this command, and those of the library were not."
+        } else {
+            "Modules that Lake found up to date were not compiled again. Remove .lake or .tarn first where others built them."
+        });
+        let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| strict);
+        Ok(pins.chain(error).collect())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -666,21 +761,27 @@ mod tests {
 
     #[test]
     fn compiler_claims_are_strict() {
-        for (args, strict) in [
-            ("--claim Spec.f", false),
-            ("--claim Spec.f --strict-axioms", true),
-            ("--strict-axioms --claim Spec.f", true),
-            ("--claim Statements.Verified.bytecode", true),
-            ("--claim Statements.Created.bytecode", true),
+        for (args, claims) in [
+            ("--claim Spec.f", &[("Spec.f", false)][..]),
+            ("--claim Spec.f --strict-axioms", &[("Spec.f", true)]),
+            ("--strict-axioms --claim Spec.f", &[("Spec.f", true)]),
+            ("--claim Statements.Verified.bytecode", &[("Statements.Verified.bytecode", true)]),
+            ("--claim Statements.Created.bytecode", &[("Statements.Created.bytecode", true)]),
+            // The flag is for each of several, and a compiler claim makes no other strict.
+            ("--claim Spec.g --strict-axioms --claim Spec.f", &[("Spec.g", true), ("Spec.f", true)]),
+            ("--claim Spec.f --claim Statements.Verified.bytecode --claim Spec.g",
+                &[("Spec.f", false), ("Statements.Verified.bytecode", true), ("Spec.g", false)]),
         ] {
-            assert_eq!(parse(args).unwrap().unwrap().strict, strict, "{args}");
+            let Request(asked) = parse(args).unwrap().unwrap();
+            assert_eq!(asked.iter().map(|a| (&*a.name, a.strict)).collect::<Vec<_>>(), claims, "{args}");
         }
     }
 
     #[test]
     fn malformed_claims_are_refused() {
         for args in ["--claim", "--strict-axioms", "--claim f", "--claim Spec.", "--claim Spec.f\".g",
-            "--claim Spec.f extra", "--claim Spec.f --claim Spec.g", "--tx --claim Spec.f"]
+            "--claim Spec.f extra", "--claim Spec.f --claim", "--claim Spec.f --claim g", "--claim Spec.f --claim Spec.f",
+            "--claim Spec.f Spec.g", "--strict-axioms --claim Spec.f --strict-axioms", "--tx --claim Spec.f"]
         {
             assert!(parse(args).is_err(), "{args}");
         }
@@ -812,6 +913,46 @@ mod tests {
         assert_eq!(meanings(&[]), "");
         assert!(assumptions(&report, &pinned, "P", &[claim]).contains(&format!("  concludes   {claim}, a definition (def) that is shown below\n")));
         assert!(assumptions(&report, &pinned, "P", &[]).contains("that is not opened here. Read it"));
+    }
+
+    #[test]
+    fn the_machine_is_a_run_of_a_pinned_module_or_none() {
+        // Arrange: what a statement reaches, each constant in a module of its own.
+        let say = |reached: &[(&str, &str, Owner)]| {
+            let at = |name: &str, module: usize| serde_json::json!({ "name": name, "kind": "def", "via": "f", "lines": null, "module": module });
+            let report: Report = serde_json::from_value(serde_json::json!({
+                "claim": at("f", 0), "statement": "", "axioms": [], "forks": [], "undecoded": [], "said": { "head": null, "names": false, "binders": [] },
+                "modules": reached.iter().map(|(_, module, _)| serde_json::json!({ "name": module, "olean": "", "core": false })).collect::<Vec<_>>(),
+                "closure": reached.iter().enumerate().map(|(i, (name, ..))| at(name, i)).collect::<Vec<_>>(),
+            })).unwrap();
+            let sources: Vec<_> = reached.iter().map(|&(.., owner)| Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None })).collect();
+            machine(&report, &sources)
+        };
+        let (runs, bundle) = ("Tarn.EVM.Runs", "Tarn.EVM.RunsBundle");
+        let (from, enters) = (("Tarn.EVM.From", MACHINE, Owner::Pinned), ("Tarn.EVM.Enters", BUNDLE, Owner::Pinned));
+        let none = "does not reach Tarn.EVM.Runs or Tarn.EVM.RunsBundle: the statement is about no run of bytecode in the model";
+
+        // Act and assert: one row for each run of a whole call.
+        let one = say(&[from, (runs, MACHINE, Owner::Pinned)]);
+        assert!(one.len() == 1 && one[0].starts_with("reaches Tarn.EVM.Runs, a run of the model"), "{one:?}");
+        let split = say(&[from, enters, (bundle, BUNDLE, Owner::Pinned)]);
+        assert!(split.len() == 1 && split[0].starts_with("reaches Tarn.EVM.RunsBundle, a run of a router and the facets"), "{split:?}");
+        assert_eq!(say(&[(bundle, BUNDLE, Owner::Pinned), (runs, MACHINE, Owner::Pinned)]), [&*one[0], &*split[0]]);
+        for (state, name) in [(from, "Tarn.EVM.From"), (enters, "Tarn.EVM.Enters")] {
+            let said = say(&[state]);
+            assert!(said.len() == 1 && said[0].starts_with(&format!("reaches {name}, ")) && said[0].ends_with("need not be the start of a call"), "{said:?}");
+        }
+
+        // A claim about the source alone, and one about nothing of Tarn.
+        assert_eq!(say(&[("Tarn.Tx.Run.wp", "Tarn.Tx.Answers", Owner::Pinned), ("Tarn.Tx.Tx.OnSuccess", CLAIMS, Owner::Pinned)]), [none]);
+        assert_eq!(say(&[("Tarn.Tx.RunsBundle", BUNDLE, Owner::Pinned), ("RunsBundle", "Main", Owner::Project)]), [none]);
+        assert_eq!(say(&[]), [none]);
+
+        // The name elsewhere, or in an edited file, is no run of the model.
+        for (module, owner) in [(BUNDLE, Owner::Edited), ("Spec", Owner::Project), (MACHINE, Owner::Pinned)] {
+            assert_eq!(say(&[(bundle, module, owner)]), [format!("reaches a {bundle} of {module}, which is not the pinned {BUNDLE}. Read that definition")]);
+        }
+        assert!(pin(MACHINE).is_some() && pin(BUNDLE).is_some());
     }
 
     #[test]

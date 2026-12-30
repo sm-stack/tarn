@@ -100,5 +100,4 @@ entry: reference check
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
-	$(TARN) audit --claim FullMathProof.FullMath.mulDiv_exact --strict-axioms
-	$(TARN) audit --claim Spec.MathSpec.runtime_mulDiv --strict-axioms
+	$(TARN) audit --claim FullMathProof.FullMath.mulDiv_exact --claim Spec.MathSpec.runtime_mulDiv --strict-axioms

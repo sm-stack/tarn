@@ -87,7 +87,7 @@ tarn test -- --match-test testIncrement
 const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
        tarn audit --summary [module]
        tarn audit --expanded [name]
-       tarn audit --claim <Module.theorem> [--strict-axioms]
+       tarn audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]
 
 Checks the library's pins, replays the proof afresh and compares the runtime, or the
 deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
@@ -107,7 +107,7 @@ These read, and replay no proof:
                      of a stateful project, its selectors and event topics
   --expanded         The entry as the macros left it, or the definition named
   --claim            Every definition that a theorem's statement reaches. Fails on any axiom
-                     outside the allowed set
+                     outside the allowed set. Repeated, it compiles once for all of them
 
 In a bare Lake package, with no Tarn.toml:
   tarn audit --tx <entry> <runtime.hex> [--raw-entry]

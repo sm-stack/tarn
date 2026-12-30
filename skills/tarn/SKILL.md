@@ -54,6 +54,7 @@ tarn test --profile # gas per call, opcode class, loop and frame of every contra
 tarn audit --summary                 # ABI table, entry, safety notes, axioms (--expanded: the entry as macros left it)
 tarn audit --claim Spec.my_theorem   # what a theorem assumes, the pinned text of the claims it uses, each definition
                     # it reaches and its axioms, fails on others (--strict-axioms refuses Classical.choice too;
+                    # repeat --claim for several theorems: one build for all of them;
                     # these forms replay no proof)
 tarn audit          # checks the library's pins, scans the sources, compares bytes, replays with leanchecker --fresh
                     # (--checker leap|both adds leap-kernel; pass deployed.hex to check on-chain code)

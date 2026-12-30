@@ -150,14 +150,16 @@ inside the project. Omit selectors, argument lists and function names.
 Read the proposition in `Statements.lean` and follow the definitions it
 uses. `docs/tcb-guide.md` is the short form of this section for an outside
 auditor. `tarn audit --claim <Module.theorem>` prints that list for one theorem,
-stateless or stateful, from the project's directory or from a Lake package:
+stateless or stateful, from the project's directory or from a Lake package.
+Repeat `--claim` for several theorems. Each is judged by itself, and the modules
+of the project are compiled again once for all of them:
 
 - `assumptions` sums up the premises, the code that they give an account with
   its SHA-256, the fork of EthLib and the axioms, read from the compiled
   theorem. `price fork` is from the project and in no theorem.
-- `definitions` has the text of the claims of `Tx/Claims`, of `Runs`, `Run.wp`
-  and of the answers (`WORDS` in `closure.rs`), where the statement reaches them
-  and their file has the pinned hash.
+- `definitions` has the text of the claims of `Tx/Claims`, of `Runs`,
+  `RunsBundle`, `Run.wp` and of the answers (`WORDS` in `closure.rs`), where
+  the statement reaches them and their file has the pinned hash.
 - `closure` starts from the theorem's type and enters every definition,
   instance and inductive type. It takes the types of theorems, never their
   proofs. It gives the lines of each module and warns of each constant that is

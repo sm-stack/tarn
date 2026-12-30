@@ -985,6 +985,13 @@ toolchain other than the library's. `lean-toolchain` has to name the pinned
 Lean for every claim. It replays no proof, which a plain
 `tarn audit` does for the theorems listed in `Tarn.toml`.
 
+Name several theorems in one command, as in
+`tarn audit --claim Spec.f --claim Spec.g --strict-axioms`. Each has a report of
+its own and is judged by itself, and one that fails makes the command fail. In a
+stateful project that saves time: a Spec that imports Statements has the proofs
+of the bytecode compiled again by every command, since the objects of an earlier
+one could be from anybody. The claims of one command do it once.
+
 The report starts with what you grant when you use the theorem:
 
 | Row | What it says |
@@ -992,7 +999,7 @@ The report starts with what you grant when you use the theorem:
 | `for every`, `premise` | What stands before the last arrow of the statement. One inside a definition is not opened |
 | `concludes` | The constant at the head of what is left. A definition such as `Tarn.Spec.OnSuccess` is marked as one and not opened: it may have premises of its own |
 | `code` | The code that a premise gives an account, such as a ROM, a satellite or the runtime with its immutables. Bytes written in the statement come with their SHA-256, to compare with the deployed ones |
-| `machine` | Whether the statement reaches `Tarn.EVM.Runs`, a run of bytecode in the model. It says no more than that: read how the statement uses it |
+| `machine` | Whether the statement reaches `Tarn.EVM.Runs`, a run of bytecode in the model, or `Tarn.EVM.RunsBundle`, that of a router and its facets. It says no more than that: read how the statement uses it |
 | `fork` | The fork of EthLib that a theorem of the bridge is at. One that only a definition under it names, such as the fork from which a rule holds, says so |
 | `price fork` | The price of a deployed byte that ranked the layouts. No theorem depends on it, and it is not the fork of the bridge |
 | `axioms` | All that the proof rests on, judged at the end of the report |
@@ -2814,8 +2821,8 @@ tarn audit --claim Spec.deployed_setFee
 
 It prints what the theorem assumes, what its words mean, every definition that it
 reaches and the axioms of its proof. The section `definitions` has the text of
-each claim of `Tx/Claims`, and of `Runs`, `Run.wp` and the answers, where
-the theorem uses them:
+each claim of `Tx/Claims`, and of `Runs`, `RunsBundle`, `Run.wp` and the
+answers, where the theorem uses them:
 
 ```text
 definitions (what the words of the claim mean, from files with the pinned hash)
