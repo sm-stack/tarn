@@ -236,3 +236,24 @@ fn a_write_under_two_lists_preserves_their_bytes() {
         assert_eq!(output(&result), words(&expected), "{count}");
     }
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/memtable check"]
+fn a_temporary_suffix_preserves_both_children_and_the_original_extent() {
+    for count in COUNTS {
+        let xs = items(count, 4);
+        let mut world = world();
+        let result = call(&mut world, "overlap(uint256[])", &[Arg::Array(&xs)]);
+
+        let mut extended = xs.clone();
+        extended.extend([n(7), n(8)]);
+        assert_eq!(stored(&world, 0), U256::from_be_bytes(keccak(&words(&extended))));
+        assert_eq!(stored(&world, 1), U256::from_be_bytes(keccak(&words(&xs))));
+        let mut expected = xs;
+        if let Some(first) = expected.first_mut() {
+            *first = U256::ZERO;
+        }
+        expected.extend((0..count).map(n));
+        assert_eq!(output(&result), keccak(&words(&expected)), "{count}");
+    }
+}
