@@ -703,7 +703,7 @@ impl Kernel {
         // another way only where no way that returns gets dearer.
         let asked = opt;
         let ordered = self.copies.iter().any(|copy| copy.shared.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Effect(..))));
-        let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, max_regress: 0, ..*opt };
+        let opt = &codegen::Options { deployment_byte_gas: Some(opt.byte_gas), byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, max_regress: 0, ..*opt };
         let price = |built: &codegen::Structured| layout_price(built, opt);
         let mut probes = Vec::new();
         let mut probe = |built: &codegen::Structured| {

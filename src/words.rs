@@ -360,6 +360,8 @@ pub struct Places {
     pub regions: bool,
     /// The whole state consists of word columns, with no descriptors.
     pub scalar_state: bool,
+    /// For each test, its head, incremented index and witness of the second LT.
+    pub feet: HashMap<u32, (usize, u32, u32)>,
     /// Witness positions of inverse tests retained only in the checked graph.
     pub inverse: HashMap<u32, u32>,
     /// Lowered shifts carrying an Off (true) or Size (false) certificate.
@@ -967,6 +969,37 @@ impl Side<'_> {
     }
 }
 
+/// A turn ends before the carried words are renamed. A second LT
+/// therefore needs a node on the incremented index, even where the
+/// source only mentions the test at the head.
+fn foot_tests(low: &Lowered, node: &[u32], text: &str, graph: &mut String) -> HashMap<u32, (usize, u32, u32)> {
+    use crate::graph::Effect::{Head, Select};
+
+    let mut feet = HashMap::new();
+    if !low.ops.iter().any(|op| matches!(op, LOp::Effect(Head, ..))) { return feet; }
+    let one = |v: u32| matches!(low.ops[v as usize], LOp::Num(n) if n == U256::from(1));
+    let mut increments = HashMap::new();
+    for (id, op) in low.ops.iter().enumerate() {
+        if let LOp::WAdd(x, y) = *op {
+            if one(y) { increments.insert(x, id as u32); }
+            if one(x) { increments.insert(y, id as u32); }
+        }
+    }
+    let mut next = text.lines().count() as u32;
+    for op in &low.ops {
+        let LOp::Effect(Select, args, Some(head)) = *op else { continue };
+        let LOp::Effect(Head, first, _) = low.ops[head as usize] else { continue };
+        let test = args.words()[0];
+        let LOp::Lt(i, count) = low.ops[test as usize] else { continue };
+        if first.words().first() != Some(&i) || feet.contains_key(&test) { continue; }
+        let Some(&up) = increments.get(&i) else { continue };
+        *graph += &format!("S {} {}\n", node[up as usize], node[count as usize]);
+        feet.insert(test, (head as usize, up, next));
+        next += 1;
+    }
+    feet
+}
+
 /// The kernel of words and its certificate. `source` is the kernel as read,
 /// with its outputs, bodies and requirements; `shared` the copy `low` was
 /// lowered from. None where a body lowered from a hint has no certificate,
@@ -982,6 +1015,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     let (text, node, shifts) = nodes(low, 0, &numbers, shared.low.is_some(), !shared.same.is_empty())?;
     let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some())?;
     graph += &text;
+    let feet = foot_tests(low, &node, &text, &mut graph);
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
     if !cert.absent {
         facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o)).collect::<Result<Vec<_>, _>>()?.into_iter()));
@@ -1032,7 +1066,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
     let inverse = inverse_tests(shared, 0, low, &node, &mut facts);
-    Ok(Words { graph, facts, node: node.clone(), places: Places { shifts, regions: !kept.is_empty(), scalar_state: false, inverse, entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { feet, shifts, regions: !kept.is_empty(), scalar_state: false, inverse, entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -1130,7 +1164,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             b.anext.is_empty() && b.next.len() == lp.init.len()
         });
         let inverse = inverse_tests(shared, number+1, &lp.body, &node, facts);
-        out.push(Places { shifts, regions: shared.low.is_some(), scalar_state, inverse, entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { feet: HashMap::new(), shifts, regions: shared.low.is_some(), scalar_state, inverse, entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

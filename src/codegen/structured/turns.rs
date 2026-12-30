@@ -16,8 +16,17 @@ use crate::codegen::builder::Turns;
 pub(super) struct Turn {
     label: usize,
     stack: Vec<u32>,
+    foot: Option<Foot>,
     /// What the way to it costs.
     cost: u32,
+}
+
+#[derive(Clone)]
+struct Foot {
+    test: Vec<u8>,
+    word: u32,
+    body: usize,
+    exit: usize,
 }
 
 /// Where the code after a loop starts, for the turns that leave it.
@@ -459,8 +468,56 @@ impl Emitter<'_> {
         self.cut("SEG");
         self.place(label);
         at.cost += 1;
-        self.heads.insert(id, Turn { label, stack: at.stack.clone(), cost: at.cost });
+        self.heads.insert(id, Turn { label, foot: None, stack: at.stack.clone(), cost: at.cost });
         Ok(at)
+    }
+
+    /// A break already needs a landing pad. Add one only where the
+    /// first test always succeeds, so zero turns never cost more.
+    pub(super) fn repeat_test(&mut self, test: u32, body: usize, exit: Option<(usize, usize)>, at: &LiveState) -> Option<usize> {
+        let &(head, up, word) = self.feet.get(&test)?;
+        if exit.is_some_and(|(h, _)| h != head) { return None; }
+        let LOp::Lt(index, count) = self.low.ops[test as usize] else { return None };
+        let LOp::Effect(Head, first, _) = self.low.ops[head] else { return None };
+        let turn = self.heads.get(&head)?;
+        if self.opt.small || first.words().first() != Some(&index) || turn.stack != at.stack { return None; }
+        let start = self.labels[turn.label] - self.base + 1;
+        let test = self.code.get(start..self.code.len().checked_sub(4)?)?;
+        // Two non-destructive reads followed by LT. A literal may span
+        // several bytes. A permutation or a reload needs a different proof.
+        let [op, .., 0x80..=0x8f, 0x10] = *test else { return None };
+        let width = match op {
+            0x60..=0x7f => usize::from(op - 0x5f),
+            0x80..=0x8f => 0,
+            _ => return None,
+        };
+        if test.len() != width + 3 { return None; }
+        // Each turn skips PUSH, JUMP and the head JUMPDEST. Exhaustion
+        // takes one jump. Charge for all copies and full-width labels.
+        let turns = match self.low.ops[count as usize] {
+            LOp::Num(n) => u64::try_from(n).unwrap_or(u64::MAX),
+            _ if exit.is_some() => TURNS,
+            _ => return None,
+        };
+        // With a break the count is only a ceiling. Use the same
+        // estimate as other passes and never exceed that ceiling.
+        let turns = if exit.is_some() { turns.min(TURNS) } else { turns };
+        let mut ends = 0;
+        for op in &self.low.ops {
+            let LOp::Effect(Next(h), next, _) = *op else { continue };
+            if h as usize != head { continue; }
+            let LOp::Effect(Carry, arg, _) = self.low.ops[*next.words().first()? as usize] else { return None };
+            if arg.words().first() != Some(&up) { return None; }
+            ends += 1;
+        }
+        let bytes = ends * (test.len() + 4) + usize::from(exit.is_none());
+        let saved = (12 * u128::from(turns)).saturating_sub(11 + u128::from(exit.is_none()));
+        let by = Objective::gas(self.opt).at(self.opt.deployment_byte_gas.unwrap_or(self.opt.byte_gas).into());
+        if ends == 0 || by.total(bytes, 1, 0) >= by.total(0, 1, saved) { return None; }
+        let test = test.to_vec();
+        let label = exit.map_or_else(|| self.label(), |(_, label)| label);
+        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, body, exit: label });
+        Some(label)
     }
 
     /// The end of a turn: back to its head with the next words in place.
@@ -476,6 +533,25 @@ impl Emitter<'_> {
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
         let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
+        if let Some(foot) = turn.foot {
+            self.code.extend(foot.test);
+            self.steps += 3;
+            self.wit.push(self.position.len() as u32);
+            self.position.push(foot.word);
+            self.push_label(foot.body);
+            self.cut("SEG");
+            self.position.pop();
+            self.code.push(0x57);
+            self.push_label(foot.exit);
+            self.code.push(0x56);
+            self.steps += 1;
+            self.cut("SEG");
+            // The test now belongs to the preceding turn. A continued
+            // turn skips the head and its jump. On exhaustion the exit
+            // jump still costs 11, less the skipped head JUMPDEST.
+            self.whole.turns.push(at.cost - turn.cost);
+            return Ok(at.cost + 10);
+        }
         self.push_label(turn.label);
         self.code.push(0x56);
         self.steps += 1;

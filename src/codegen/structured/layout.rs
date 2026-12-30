@@ -860,6 +860,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         stubs: Vec::new(),
         reverts: Vec::new(),
         position,
+        feet: &places.feet,
         inverse: &places.inverse,
         p: b.p,
         ops,

@@ -865,6 +865,69 @@ fn a_search_spends_the_allowance_of_a_revert_once() {
 }
 
 #[test]
+fn a_break_and_an_exhausted_turn_share_one_exit() {
+    // Arrange: a sum with an early exit after the supplied number of
+    // terms. Only the build with enough calls pays for the second test.
+    let (low, words) = lowered_with_stops("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\nO 17\n", true);
+    let build = |runs, small| emit_structured(&low, &words.places, &Options {
+        runs, small, byte_gas: crate::codegen::GLAMSTERDAM_BYTE, ..Options::default()
+    }, 0).unwrap();
+
+    // Act
+    let cold = build(1, false);
+    let hot = build(1000, false);
+    let before = cold.linked();
+    let after = hot.linked();
+
+    // Assert: a break skips the final jump. At exhaustion only the last
+    // turn takes it. The two conditional tests keep their polarity.
+    assert_eq!(build(1000, true).linked(), build(1, true).linked());
+    assert!(after.len() > before.len());
+    for count in [0u64, 1, 7, 16, 17] {
+        let input = U256::from(count).to_be_bytes::<32>();
+        let (old, a) = evmrun::World::new(&before).profile(&input);
+        let (new, b) = evmrun::World::new(&after).profile(&input);
+        assert_eq!(new.error, None);
+        assert_eq!(new.output, old.output);
+        let turns = count.min(16);
+        assert_eq!(old.gas - new.gas, 12 * turns - 11 * u64::from(count >= 16));
+        assert_eq!(a.ops["JUMP"].1, turns + u64::from(count < 16));
+        assert_eq!(b.ops["JUMP"].1, 1);
+        assert_eq!(a.ops["JUMPI"].1, b.ops["JUMPI"].1);
+        assert!(!b.ops.contains_key("ISZERO"));
+    }
+}
+
+#[test]
+fn testing_a_dynamic_bound_at_the_foot_preserves_zero_turns() {
+    // Arrange: stop at the lower of two inputs. The first test may
+    // fail before the body is reached, even when deployment is cheap.
+    let (low, words) = lowered_with_stops("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        W 32\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\nO 17\n", true);
+    let build = |price| emit_structured(&low, &words.places, &Options {
+        runs: 200, deployment_byte_gas: Some(price), ..Options::default()
+    }, 0).unwrap().linked();
+
+    // Act
+    let before = build(crate::codegen::GLAMSTERDAM_BYTE);
+    let after = build(crate::codegen::OSAKA_BYTE);
+
+    // Assert
+    for (stop, bound) in [(9u64, 0u64), (9, 1), (9, 4), (2, 9)] {
+        let input = [stop, bound].map(|v| U256::from(v).to_be_bytes::<32>()).concat();
+        let (old, _) = evmrun::World::new(&before).profile(&input);
+        let (new, _) = evmrun::World::new(&after).profile(&input);
+        let n = stop.min(bound);
+        assert_eq!(new.error, None);
+        assert_eq!(new.output, U256::from(stop * n).to_be_bytes::<32>());
+        assert_eq!(old.gas - new.gas, 12 * n - 11 * u64::from(n > 0 && n == bound));
+    }
+}
+
+#[test]
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.
@@ -2310,7 +2373,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
-        failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
+        failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), feet: &HashMap::new(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: &[0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: &HashMap::from([(3, (1, 2))]),
         pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::options::arm_options(&opt), spine: (vec![0], 0),

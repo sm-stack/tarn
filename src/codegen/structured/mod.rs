@@ -1123,6 +1123,7 @@ struct Emitter<'a> {
     delayed: HashMap<usize, Vec<Op>>,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
+    feet: &'a HashMap<u32, (usize, u32, u32)>,
     inverse: &'a HashMap<u32, u32>,
     shifts: HashMap<(u32, u8), u32>,
     p: u32,
