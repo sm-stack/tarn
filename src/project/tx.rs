@@ -78,6 +78,9 @@ pub(super) struct TxProject {
     /// `--strict-trials`. The scripts read TARN_STRICT_TRIALS themselves.
     #[serde(skip)]
     strict: bool,
+    /// First layout for development. Forge still requires a checked export.
+    #[serde(skip)]
+    fast: bool,
 }
 
 impl TxProject {
@@ -461,6 +464,7 @@ impl TxProject {
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         self.allow_oversize = o.allow_oversize;
         self.strict = o.strict_trials;
+        self.fast = o.fast;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
         if cmd == "audit" {
@@ -532,9 +536,14 @@ impl TxProject {
 
     /// The options of the optimizer that say how gas and bytes are compared,
     /// with the selector of each weight.
-    fn objective(&self, asked: Asked, weights: &[(u32, u32)]) -> Vec<String> {
+    fn objective(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Vec<String> {
         let mut args = vec!["--runs".into(), asked.runs.to_string(), "--byte-gas".into(), self.fork.byte_gas().to_string()];
+        // The first layout shares only if needed to fit.
         match asked.goal {
+            _ if fast => {
+                let limit = facets::limit().saturating_sub(self.deposit(0)).max(1);
+                args.extend(["--fast".into(), "1".into(), "--fit".into(), limit.to_string()]);
+            }
             Goal::Size => args.extend(["--small".into(), "1".into()]),
             Goal::Gas => {
                 let limit = facets::limit().saturating_sub(self.deposit(0)).max(1);
@@ -643,7 +652,10 @@ impl TxProject {
     /// Build unless the export is of this source, then run Forge's tests.
     fn test(&self, o: &cli::Options, own: &[String]) -> Result<()> {
         forge::ready()?;
-        if !self.current()? {
+        if self.fast {
+            println!("Testing {} with --fast. Checking the proof before the Forge export.", self.name);
+            self.make(&Default::default())?;
+        } else if !self.current()? {
             println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
             self.make(&Default::default())?;
         }
@@ -830,7 +842,7 @@ impl TxProject {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)]) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         let trace = optimized(
             lake_command()
@@ -839,7 +851,7 @@ impl TxProject {
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
-                .args(self.objective(asked, weights)),
+                .args(self.objective(asked, weights, fast)),
             self.strict,
         )?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
@@ -893,7 +905,17 @@ impl TxProject {
         write_changed(".lake/TxExport.lean", &script)?;
         facets::remove(&self.module("Bundled"))?;
         parts::remove(&self.module("Witness"))?;
-        let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
+        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false));
+        let (trace, size) = if self.fast {
+            match self.lay_out(asked, &weights, true) {
+                Ok(done) if self.fits_monolith(done.1).is_ok() => done,
+                Err(why) if !no_layout(&*why) => return Err(why),
+                _ => {
+                    println!("  [fast] no fitting first layout. Searching all layouts before splitting.");
+                    full()?
+                }
+            }
+        } else { full()? };
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
             if methods.is_empty() { methods = Self::methods().unwrap_or_default(); }
@@ -962,7 +984,7 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
                 .arg(own_exe()?)
                 .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
-                .args(self.objective(asked, weights)),
+                .args(self.objective(asked, weights, false)),
             self.strict,
         ).map_err(|why| {
             // What it tried last is no build either.
@@ -1020,7 +1042,8 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
-                .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()]),
+                .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()])
+                .args(if self.fast { &["--fast", "1"][..] } else { &[] }),
             self.strict,
         )?;
         write_new("../out/Prologue.trace", &trace)?;
@@ -1084,12 +1107,14 @@ mod tests {
         let args = |lines: &str, flags: &[&str], weights: &[(u32, u32)]| {
             let p = project(lines);
             let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
-            p.objective(p.asked(&cli::Options::parse("build", &flags).unwrap()), weights).join(" ")
+            let o = cli::Options::parse("build", &flags).unwrap();
+            p.objective(p.asked(&o), weights, o.fast).join(" ")
         };
 
         assert_eq!(args("", &[], &[]), "--runs 200 --byte-gas 1530 --fit 24576");
         assert_eq!(args("immutables = 2\nfork = \"osaka\"\nmax_regress = 100", &["--runs", "7"], &[(0xa9059cbb, 90), (1, 0)]),
             "--runs 7 --byte-gas 200 --fit 24512 --max-regress 100 --weight 0xa9059cbb=90 --weight 0x00000001=0");
+        assert_eq!(args("immutables = 2\nopt = \"size\"", &["--fast"], &[]), "--runs 200 --byte-gas 1530 --fast 1 --fit 24512");
         // A build for size shares all it can, and has its own regress.
         assert_eq!(args("opt = \"size\"", &[], &[]), "--runs 200 --byte-gas 1530 --small 1");
         assert_eq!(args("max_regress = 100", &["--opt", "size"], &[]), "--runs 200 --byte-gas 1530 --small 1");

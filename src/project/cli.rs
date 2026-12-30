@@ -38,7 +38,8 @@ Compiles the entry, checks the theorem about the bytes in Lean's kernel and writ
 ABI and the Solidity files. Takes the cheapest layout that has a proof, and leaves no
 output if none has.
 
-  --fast             A small layout search for development, and no proof
+  --fast             A small layout search for development, and no proof. For stateful projects
+                     try one layout and fit it, then search fully before any split
   --no-verify        The whole search, and no proof
   --proof-only       Check and export the bytes of the last build. Compiles only if there are none
   --runs N           Expected calls over the contract's life, for this build
@@ -62,7 +63,7 @@ Stateless projects only:
 
 const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
        tarn test --profile [--disasm [frame]] [--allow-oversize]
-       tarn test [--fuzz N] [--trace] [--allow-oversize] [-- <options of forge test>]
+       tarn test [--fast] [--fuzz N] [--trace] [--allow-oversize] [-- <options of forge test>]
 
 Builds with --fast and runs the [[test]] cases in revm, or checks [[profile]] inputs against
 Lean. A case that fails is run once more: where it reverted in the Lean source, through
@@ -73,6 +74,8 @@ last one, and says where the contract reverted in the tests that failed. There -
 -vvvv of Forge, --fuzz N its --fuzz-runs N, and what follows -- goes to Forge as it is:
 tarn test -- --match-test testIncrement
 
+  --fast             For a stateful project, use the first layout and check its proof before
+                     running Forge. An oversized layout gets the full search before splitting
   --trace            Say so of every case that reverts, and give the frames of each case with
                      their gas
   --fuzz N           Then compare N generated calls with the Lean definition
@@ -263,7 +266,7 @@ impl Options {
                     .ok_or_else(|| misuse(cmd, format!("{arg} expects a positive integer")))
             };
             let again = match (cmd, arg) {
-                ("build", "--fast") => std::mem::replace(&mut o.fast, true),
+                ("build" | "test", "--fast") => std::mem::replace(&mut o.fast, true),
                 ("build", "--no-verify") => std::mem::replace(&mut o.no_verify, true),
                 ("build", "--proof-only") => std::mem::replace(&mut o.proof_only, true),
                 ("build" | "test", "--allow-oversize") => std::mem::replace(&mut o.allow_oversize, true),
@@ -322,6 +325,7 @@ impl Options {
         both(o.proof_only, o.no_verify, "--proof-only and --no-verify")?;
         both(o.proof_only, o.runs.is_some(), "--proof-only and --runs")?;
         both(o.proof_only, o.opt.is_some(), "--proof-only and --opt")?;
+        both(o.profile, o.fast, "--profile and --fast")?;
         both(o.profile, o.fuzz.is_some(), "--profile and --fuzz")?;
         both(o.profile, o.trace, "--profile and --trace")?;
         if o.disasm.is_some() && !o.profile {
@@ -431,6 +435,7 @@ mod tests {
         assert!(o.unproved() && o.allow_oversize && !o.fast);
         assert_eq!((o.runs, o.jobs, o.opt_jobs), (Some(7), Some(2), Some(3)));
         assert_eq!(parse("build --trial-memory 8000 --proof-only").unwrap().trial_memory, Some(8000));
+        assert!(parse("test --fast").unwrap().fast);
         let o = parse("test --profile --disasm Main").unwrap();
         assert_eq!((o.profile, o.disasm), (true, Some(Some("Main".into()))));
         assert_eq!(parse("test --disasm --profile").unwrap().disasm, Some(None));
@@ -448,7 +453,7 @@ mod tests {
             ("build --trial-memory 8GB", "--trial-memory expects a positive"), ("build --trial-memory -1", "--trial-memory expects a positive"),
             ("build --trial-memory 1 --trial-memory 2", "duplicate --trial-memory"), ("audit --trial-memory 1", "no option --trial-memory"),
             ("audit --opt size", "no option --opt"),
-            ("test --fast", "no option --fast"), ("test --fuzz 0", "--fuzz expects a positive"),
+            ("test --fast --fast", "duplicate --fast"), ("test --fast --profile", "exclude"), ("test --fuzz 0", "--fuzz expects a positive"),
             ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),
             ("test --trace --profile", "exclude"), ("build --trace", "no option --trace"),
             ("audit --fast", "no option --fast"), ("audit --checker", "--checker expects"),

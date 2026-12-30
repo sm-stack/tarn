@@ -171,6 +171,7 @@ def main (args : List String) : IO Unit := do
   let source : Start := {entry, graph}
   -- Code is shared whatever a call pays for size, or over the limit of a
   -- deployed code. A region runs in no code that has an image after it.
+  let fast := args.contains "--fast"
   let small := (args.dropWhile (· != "--small"))[1]? == some "1"
   let build (start : Start) : IO (Option Nat) := do
     drop beside
@@ -185,8 +186,8 @@ def main (args : List String) : IO Unit := do
     drop ["../out/Witness.under"]
     let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region (args : List String) := if image.isEmpty && (small || over) then region strict args optimize start over else pure none
-    if !image.isEmpty && (small || over) then
+    let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over else pure none
+    if !fast && !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args
     -- Compare the region first. Only the selected deployable code needs
