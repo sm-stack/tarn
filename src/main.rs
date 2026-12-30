@@ -925,7 +925,8 @@ impl Kernel {
         if opt.objects && opt.hot_frames[0].is_some() { return Some((built, words)); }
         // A split can change the constants in a frame. Reuse only the
         // choice of schedules and calculate every cost on the new graph.
-        let key = format!("{label}:{first_use}:{}:{}:{}:{at}:{}", opt.small, opt.by_need, low.ops.len(), built.methods.len());
+        let key = format!("{label}:{first_use}:{}:{}:{}:{at}:{}:{}:{}", opt.small, opt.by_need, low.ops.len(),
+            built.methods.len(), asked.byte_gas, asked.max_regress);
         let replay = schedules::get(&key).filter(|_| ordered);
         let replaying = replay.is_some();
         // Compare complete layouts after choosing the original copy.
@@ -969,7 +970,7 @@ impl Kernel {
         if let Some((schedule, gas)) = replay {
             let emit = |schedule: &Schedule| match schedule {
                 Schedule::Original => Some(built.clone()),
-                _ => schedule.options(opt).and_then(|trial| codegen::worked(|| analysis.emit(&words.places, &trial, base)).0.ok()),
+                _ => schedule.options(opt, asked).and_then(|trial| codegen::worked(|| analysis.emit(&words.places, &trial, base)).0.ok()),
             }.filter(|new| new.under.is_empty());
             let mut new = emit(&schedule)?;
             // A call's allowance is relative to the winner for gas. A
@@ -1049,7 +1050,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
         for (form, new) in forms.zip(analysis.uniform(&words.places, &trials, base)) {
             let Some(new) = new else { continue };
             if new.improves_ways(built, &laid.whole, &objective) || built.whole.returns.is_empty() && new.improves(built) {
-                laid.winner = Schedule::One { form, trim: either };
+                laid.winner = Schedule::one(opt, form, either);
                 *built = new;
             }
         }
@@ -1117,7 +1118,7 @@ fn smallest(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mu
     let alone = if laid.all.is_empty() {
         let trials: Vec<_> = forms.clone().map(|form| codegen::Options { shapes: false, trim: form >= codegen::EITHER, ..codegen::form(opt, form) }).collect();
         forms.zip(analysis.uniform(&words.places, &trials, base)).filter_map(|(form, new)|
-            Some((form, new?, Schedule::One { form, trim: form >= codegen::EITHER }))).collect()
+            Some((form, new?, Schedule::one(opt, form, form >= codegen::EITHER)))).collect()
     } else { Vec::new() };
     let before = built.linked().len();
     for (_, new, schedule) in laid.all.drain(..).flat_map(|(_, all)| all).chain(alone) {

@@ -5830,6 +5830,16 @@ O 14
     assert_ne!(replay.1[0], one.1[0]);
     assert_eq!(replay.1, run("1", &["--small", "1"]).1);
 
+    // Replaying a gas winner without a separate baseline must preserve
+    // the bytes, witness plan and price, including the regression allowance.
+    for regress in ["0", "17"] {
+        let flags = ["--byte-gas", "1530", "--max-regress", regress];
+        let recorded = run("1", &[&flags[..], &["--record", "1"]].concat());
+        let replayed = run("1", &[&flags[..], &["--replay", "1"]].concat());
+        assert!(replayed.0.contains("replayed method schedules"));
+        assert_eq!(recorded.1, replayed.1);
+    }
+
     // A discarded trial removes an earlier declaration at the same path.
     let (trace, _) = run("1", &["--fast", "1", "--witness-limit", "1"]);
     assert!(trace.contains("first layout") && !trace.contains("each method"));
