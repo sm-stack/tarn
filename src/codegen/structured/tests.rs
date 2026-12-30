@@ -2297,7 +2297,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
-        turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
+        turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: HashMap::from([(3, (1, 2))]),
         pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::options::arm_options(&opt), spine: (vec![0], 0),
         required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
         led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
@@ -3127,6 +3127,46 @@ fn hash_exchange_does_not_eagerly_evaluate_a_dynamic_arm() {
         (bytes[31], bytes[63]) = if flag == 0 { (27, 3) } else { (3, 0) };
         assert_eq!(out.output, evmrun::keccak(&bytes));
     }
+}
+
+#[test]
+fn removed_edges_match_full_reachability() {
+    // Arrange: 200 kernels of choices and products of what comes before, by a
+    // generator of 48 bits.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    let mut seed = 7u64;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(0x5_deec_e66d).wrapping_add(11) & ((1 << 48) - 1);
+        (seed >> 20) as usize % below
+    };
+    let mut lost = 0;
+    for round in 0..200 {
+        let n = 8 + next(40);
+        low.ops = (0..3).map(LOp::Var).collect();
+        while low.ops.len() < n {
+            let [a, b, c] = [0; 3].map(|_| (low.ops.len() - 1 - next(low.ops.len().min(9))) as u32);
+            low.ops.push(if next(3) == 0 { LOp::WMul(a, b) } else { LOp::Ite(a, b, c) });
+        }
+        low.outputs = vec![n as u32 - 1, next(n) as u32];
+        let all = reach(&low, &[]);
+        let choices: Vec<usize> = (0..n).filter(|&id| matches!(low.ops[id], LOp::Ite(..))).collect();
+        let mut reads = regions::Reads::of(&low, &all);
+        for _ in 0..20 {
+            let taken = next(2) == 0;
+            let mut skip: Vec<(usize, bool)> = (0..1 + next(3)).filter(|_| !choices.is_empty()).map(|_| (choices[next(choices.len())], taken)).collect();
+            skip.sort_unstable();
+            skip.dedup();
+
+            // Act
+            let found = reads.lost(&all, &skip);
+
+            // Assert
+            let without = reach(&low, &skip);
+            assert_eq!(found, (0..n).filter(|&id| all[id] && !without[id]).collect::<Vec<_>>(), "round {round}, without {skip:?}");
+            lost += found.len();
+        }
+    }
+    assert!(lost > 1000, "{lost}");
 }
 
 #[test]

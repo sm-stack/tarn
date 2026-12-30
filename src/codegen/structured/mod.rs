@@ -1134,6 +1134,10 @@ struct Emitter<'a> {
     refs: Vec<(usize, usize)>,
     /// Region of each operation: 0 is the kernel itself, the others are arms.
     region: Vec<usize>,
+    /// Operations grouped by region, in increasing ID order.
+    within: Vec<Vec<usize>>,
+    /// Scheduled operations by region, with their positions in `order`.
+    laid: Vec<Vec<(usize, usize)>>,
     /// Regions of the two arms of each `Ite`: (taken where nonzero, the other).
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
@@ -1396,7 +1400,8 @@ struct Came {
     apart: (usize, usize),
 }
 
-fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
+/// Roots of the reverse reachability walk.
+fn reach_from(low: &Lowered) -> Vec<bool> {
     let mut live = vec![false; low.ops.len()];
     if let Some(stop) = low.stop_at.filter(|_| low.stop_branch) {
         live[stop as usize] = true;
@@ -1409,6 +1414,11 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
             live[first] = true;
         }
     }
+    live
+}
+
+fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
+    let mut live = reach_from(low);
     for id in (0..low.ops.len()).rev() {
         if !live[id] {
             continue;

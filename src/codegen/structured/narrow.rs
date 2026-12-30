@@ -94,23 +94,93 @@ impl Blocks {
     /// most by standing further ahead. The first stays the first.
     fn order(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.len()).collect();
-        let mut best = self.place(&order);
+        let mut front = Front::of(self);
+        let (mut best, mut near) = front.narrow(&order, 0, 0);
         loop {
-            let near = order.iter().filter(|&&b| best.starts[b] < 256).count();
             let mut found = None;
             for from in 2..order.len() {
                 for to in 1..from.min(near + 1) {
-                    let mut trial = order.clone();
-                    let block = trial.remove(from);
-                    trial.insert(to, block);
-                    let placed = self.place(&trial);
-                    if placed.size < best.size { (best, found) = (placed, Some(trial)); }
+                    let (narrow, _) = front.narrow(&order, from, to);
+                    if narrow > best { (best, found) = (narrow, Some((from, to))); }
                 }
             }
-            match found {
-                Some(trial) => order = trial,
-                None => return order,
+            let Some((from, to)) = found else { return order };
+            order[to..=from].rotate_right(1);
+            (best, near) = front.narrow(&order, 0, 0);
+        }
+    }
+}
+
+/// Score candidate orders by counting the jumps that save one byte.
+/// Only blocks starting below 256 can contain a narrow target. The final
+/// order still goes through `Blocks::place` for exact offsets.
+struct Front {
+    blocks: Vec<Block>,
+    /// How many jumps lead to each target.
+    reads: Vec<usize>,
+    /// The last round that found each target narrow.
+    narrow: Vec<u64>,
+    round: u64,
+}
+
+#[derive(Default)]
+struct Block {
+    len: usize,
+    /// The target of each jump in it, in the order of the code.
+    jumps: Vec<usize>,
+    /// Target index, offset in this block, and number of preceding jumps.
+    targets: Vec<(usize, usize, usize)>,
+}
+
+impl Front {
+    fn of(blocks: &Blocks) -> Self {
+        let mut all: Vec<Block> = blocks.at.windows(2).map(|at| Block { len: at[1] - at[0], ..Block::default() }).collect();
+        let mut reads = Vec::new();
+        for &(_, from, to, within) in &blocks.jumps {
+            let known = all[to].targets.iter().find(|target| target.1 == within).map(|target| target.0);
+            let target = known.unwrap_or_else(|| {
+                let pc = blocks.at[to] + within;
+                let ahead = blocks.jumps.partition_point(|jump| jump.0 < pc)
+                    - blocks.jumps.partition_point(|jump| jump.0 < blocks.at[to]);
+                all[to].targets.push((reads.len(), within, ahead));
+                reads.push(0);
+                reads.len() - 1
+            });
+            reads[target] += 1;
+            all[from].jumps.push(target);
+        }
+        Front { blocks: all, narrow: vec![0; reads.len()], reads, round: 0 }
+    }
+
+    /// Score a move from `from` to `to` without copying the order. Return
+    /// the number of narrow jumps and of blocks starting below 256.
+    /// Widening can only move targets later, so an unchanged count means
+    /// that the set of narrow targets is stable.
+    fn narrow(&mut self, order: &[usize], from: usize, to: usize) -> (usize, usize) {
+        let Self { blocks, reads, narrow, round } = self;
+        let mut last = None;
+        loop {
+            *round += 1;
+            // Start optimistically. A stamp from this round also implies
+            // membership in the previous round, even for a backward jump.
+            let was = |narrow: &[u64], target: usize| last.is_none() || narrow[target] + 1 >= *round;
+            let (mut start, mut count, mut near) = (0, 0, 0);
+            for at in 0..order.len() {
+                if start > 255 { break; }
+                near += 1;
+                let index = if at == to { from } else if at > to && at <= from { at - 1 } else { at };
+                let block = &blocks[order[index]];
+                let saved = |narrow: &[u64], jumps: &[usize]| jumps.iter().filter(|&&target| was(narrow, target)).count();
+                for &(target, within, ahead) in &block.targets {
+                    if was(narrow, target) && start + within - saved(narrow, &block.jumps[..ahead]) <= 255 {
+                        narrow[target] = *round;
+                        count += reads[target];
+                    }
+                }
+                start += block.len - saved(narrow, &block.jumps);
             }
+            if last == Some(count) { return (count, near); }
+            last = Some(count);
         }
     }
 }
@@ -157,4 +227,54 @@ pub(super) fn narrow(built: &mut Structured, sites: &mut [(usize, usize)]) {
     built.marks.iter_mut().for_each(|m| m.0 = moved(m.0));
     built.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = moved(*at));
     (built.code, built.jumps, built.thin) = (code, jumps, thin);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Generate sorted, distinct jump sites with targets inside blocks.
+    fn blocks(lens: &[usize], jumps: usize, mut next: impl FnMut(usize) -> usize) -> Blocks {
+        let at: Vec<usize> = std::iter::once(0).chain(lens.iter().scan(0, |at, len| { *at += len; Some(*at) })).collect();
+        let mut made = std::collections::BTreeMap::new();
+        for _ in 0..jumps {
+            let (from, to) = (next(lens.len()), next(lens.len()));
+            // Three bytes for a jump, and half of the targets start a block.
+            let (site, within) = (at[from] + 3 * next(lens[from] / 3) + 1, next(2) * 3 * next(lens[to] / 3));
+            made.insert(site, (site, from, to, within));
+        }
+        Blocks { at, jumps: made.into_values().collect() }
+    }
+
+    #[test]
+    fn prefix_scores_match_full_placement() {
+        // Arrange: a generator of 48 bits, the same in every run.
+        let mut seed = 7u64;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(0x5_deec_e66d).wrapping_add(11) & ((1 << 48) - 1);
+            (seed >> 20) as usize % below
+        };
+
+        for round in 0..200 {
+            let lens: Vec<usize> = (0..3 + next(30)).map(|_| 6 + next(60)).collect();
+            let blocks = blocks(&lens, 1 + next(80), &mut next);
+            let mut front = Front::of(&blocks);
+            let order: Vec<usize> = (0..blocks.len()).collect();
+            for _ in 0..20 {
+                let from = 2 + next(blocks.len() - 2);
+                let to = 1 + next(from - 1);
+                let mut moved = order.clone();
+                moved[to..=from].rotate_right(1);
+
+                // Act
+                let (narrow, near) = front.narrow(&order, from, to);
+
+                // Assert
+                let placed = blocks.place(&moved);
+                assert_eq!(narrow, placed.wide.iter().filter(|&&wide| !wide).count(), "round {round}, {from} to {to}");
+                assert_eq!(placed.size, blocks.at[blocks.len()] - narrow);
+                assert_eq!(near, placed.starts.iter().filter(|&&start| start < 256).count());
+            }
+        }
+    }
 }

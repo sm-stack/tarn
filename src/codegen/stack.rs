@@ -1,8 +1,8 @@
 use super::repeats::{Arranged, Repeat};
 use super::{push_bytes, push_const, search, structured, MemoryMap, Op, Options, IMM, WORK};
 use ruint::aliases::U256;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 pub(super) fn matches(stack: &[u32], op: &Op) -> bool {
     let k = op.req.len();
@@ -67,7 +67,7 @@ thread_local! {
     /// the loops before it is then asked again, the same: the search for
     /// the state a loop starts from is most of such a build. A deep
     /// search is not counted as work, so an answer kept changes no build.
-    static DEEP: RefCell<HashMap<Asked, Vec<(Vec<u32>, u32, Vec<u8>)>>> = RefCell::new(HashMap::new());
+    static DEEP: RefCell<FxHashMap<Asked, Vec<(Vec<u32>, u32, Vec<u8>)>>> = RefCell::default();
 }
 
 /// Every way found to arrange the operands of `op` within the move budget:
@@ -198,17 +198,19 @@ pub(super) fn arrangements_new(
     let asked = (!deep && opt.max_moves > 2).then(|| Repeat::new(start, op, need, dup_ok, opt, mem)).flatten();
     if let Some((found, work)) = asked.as_ref().and_then(Repeat::known) {
         WORK.with(|done| done.set(done.get() + work));
-        return found;
+        return found.unwrap_or_else(|| swapped_up(start, op, need, opt, mem).into_iter().collect());
     }
     let before = WORK.with(|work| work.get());
-    let (found, whole) = SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem));
-    if let Some(asked) = asked.filter(|_| whole) {
-        asked.keep(&found, WORK.with(|work| work.get()) - before);
+    let layouts = crate::effort::done().layouts;
+    let found = SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem));
+    if let Some(asked) = asked {
+        asked.keep(found.as_deref(), WORK.with(|work| work.get()) - before, crate::effort::done().layouts - layouts);
     }
-    found
+    found.unwrap_or_else(|| swapped_up(start, op, need, opt, mem).into_iter().collect())
 }
 
-/// What the search found, and whether by moves alone.
+/// What the search found, or none where the operands are to be placed directly
+/// instead (`swapped_up`).
 #[allow(clippy::too_many_arguments)]
 fn search_moves(
     nodes: &mut search::Search,
@@ -219,7 +221,7 @@ fn search_moves(
     opt: &Options,
     deep: bool,
     mem: &[(u32, u16)],
-) -> (Vec<Arranged>, bool) {
+) -> Option<Vec<Arranged>> {
     nodes.reset(start);
     let mut stack = Vec::new();
     let mut frontier = 0..1;
@@ -315,6 +317,7 @@ fn search_moves(
             if droppable(&stack, need) {
                 nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true);
             }
+            nodes.count();
         }
         frontier = next..nodes.len();
         if frontier.is_empty() {
@@ -329,9 +332,9 @@ fn search_moves(
     if (deep || nodes.len() >= MOVE_LAYOUTS || opt.array_base > 0 && opt.max_moves < 4)
         && goals.is_empty()
     {
-        return (swapped_up(start, op, need, opt, mem).into_iter().collect(), false);
+        return None;
     }
-    (goals.into_iter().map(|at| nodes.result(at, &loads)).collect(), true)
+    Some(goals.into_iter().map(|at| nodes.result(at, &loads)).collect())
 }
 
 /// Arrange last uses before pushing the trailing constants and copies.
@@ -575,7 +578,20 @@ pub(super) fn settle_search(
     done: &impl Fn(&[u32]) -> bool,
     budget: usize,
 ) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-    let mut nodes = search::Search::default();
+    // Release the thread-local borrow in case `done` starts another search.
+    let mut nodes = SEARCH.take();
+    let found = settle_search_in(&mut nodes, start, need, done, budget);
+    SEARCH.set(nodes);
+    found
+}
+
+fn settle_search_in(
+    nodes: &mut search::Search,
+    start: &[u32],
+    need: &[u32],
+    done: &impl Fn(&[u32]) -> bool,
+    budget: usize,
+) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     nodes.reset(start);
     let mut stack = Vec::new();
     let mut at = 0;
@@ -597,6 +613,7 @@ pub(super) fn settle_search(
                 stack.swap(len - 1, len - 1 - j);
             }
         }
+        nodes.count();
         at += 1;
     }
     None

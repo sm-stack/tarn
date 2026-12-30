@@ -342,9 +342,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             ops[stop as usize].clear();
         }
     }
-    let regions: BTreeSet<usize> = region.iter().copied().collect();
-    for which in regions {
-        let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
+    let laid = super::stack::by_region(&region, order.iter().enumerate().map(|(place, &id)| (id, (place, id))));
+    for entries in laid.iter().filter(|entries| !entries.is_empty()) {
+        let mine: Vec<usize> = entries.iter().map(|&(_, id)| id).collect();
         let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
     }
@@ -829,6 +829,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         inverse: &places.inverse,
         p: b.p,
         ops,
+        within: super::stack::by_region(&region, (0..n).map(|id| (id, id))),
+        laid,
         region,
         tables,
         data: Vec::new(),

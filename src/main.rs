@@ -121,6 +121,22 @@ use std::fmt::Display;
 use std::path::Path;
 use std::time::Instant;
 
+/// Measure a build phase only when requested. Keep the timing out of the
+/// optimizer's trial protocol and the files consumed by the checker.
+struct Phase(&'static str, Instant);
+
+impl Phase {
+    fn start(name: &'static str) -> Option<Self> {
+        (std::env::var("TARN_TIME").as_deref() == Ok("1")).then(|| Self(name, Instant::now()))
+    }
+}
+
+impl Drop for Phase {
+    fn drop(&mut self) {
+        println!("  [time] {}: {:.3} s", self.0, self.1.elapsed().as_secs_f64());
+    }
+}
+
 // Keep standalone CLI messages readable. Only the optimizer's child
 // process speaks the trial diagnostic protocol.
 fn refuse_layout(rule: &str, detail: String) -> ! {
@@ -2139,11 +2155,17 @@ fn main() {
             let frames = read(&args[3]);
             println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
-        Some("lean") if flag(&args[5..], "--region").is_some() => {
-            let beside = flag(&args[5..], "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
-            lean_region(&args[2], flag(&args[5..], "--region").expect("the region"), &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), beside)
+        Some("lean") => {
+            let _phase = Phase::start("Rust layout");
+            let flags = &args[5..];
+            if let Some(region) = flag(flags, "--region") {
+                let beside = flag(flags, "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
+                lean_region(&args[2], region, &args[3], &args[4], &options(flags), sharing(flags), beside);
+            } else {
+                lean(&args[2], &args[3], &args[4], &options(flags), sharing(flags), placed(flags),
+                    first_form(flags), &or_refuse(forms(flags)), hint_graph(flags), None);
+            }
         }
-        Some("lean") => _ = lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..]), None),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

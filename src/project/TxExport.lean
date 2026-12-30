@@ -13,6 +13,16 @@ def beside : List String :=
 def drop (files : List String) : IO Unit := do
   for file in files do if ← System.FilePath.pathExists file then IO.FS.removeFile file
 
+/-- With `TARN_TIME=1` a line of the trace says how long `run` took. -/
+def timed (what : String) (run : Unit → IO α) : IO α := do
+  unless (← IO.getEnv "TARN_TIME") == some "1" do return ← run ()
+  let start ← IO.monoMsNow
+  let made ← run ()
+  let ms := (← IO.monoMsNow) - start
+  IO.println s!"  [time] {what}: {ms/1000}.{ms/100%10}{ms/10%10}{ms%10} s"
+  (← IO.getStdout).flush
+  return made
+
 /-- That the optimizer has no layout, which is its exit code 1. -/
 def noLayout := "the optimizer exited with 1"
 
@@ -103,8 +113,8 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
     if !over && !loops.isEmpty then
       IO.println s!"  [region] none: a loop in {", ".intercalate loops}"
       return none
-    let find (under : List Nat) := Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under
-    let first ← match find [] with
+    let find (under : List Nat) := timed "Sharing.find" fun _ => pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)
+    let first ← match ← find [] with
       | .ok (some made) => pure made
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
       | .error why => IO.println s!"  [region] none: {why}"; return none
@@ -113,11 +123,12 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
       unless under.isEmpty do
         -- The region has no buffer: else its callers have fewer than the entry.
         unless under.length == first.tidied.entry.body.buffers do throw (.userError "a buffer in the region has no room below it")
-        match find under with
+        match ← find under with
         | .ok (some more) => made.set more
         | .ok none => throw (.userError "no region once the buffers start higher")
         | .error why => throw (.userError why)
-      Tarn.Tx.DAG.writeRegion "Shared" start.graph (← made.get)
+      let made ← made.get
+      timed "Lean export (Shared.graph)" fun _ => Tarn.Tx.DAG.writeRegion "Shared" start.graph made
       (← IO.getStdout).flush
       match args with
       | cmd :: _ :: out :: _ :: options =>
@@ -125,7 +136,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
       | _ => throw (.otherError 1 "expected a graph, a directory and a name")
     let made ← made.get
     unless ← System.FilePath.pathExists "../out/Shared.hex" do drop beside; return none
-    Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
+    timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
     drop ["../out/Witness.unified"]
     for x in ["hex","lean","gas","plan","sites","unified"] do
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
@@ -152,7 +163,8 @@ def main (args : List String) : IO Unit := do
   -- The child prints the trace on this process's output.
   let optimize (args : List String) := do ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
   let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
-  let (entry,graph) ← IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
+  let (entry,graph) ← timed "Lean export (lowerMany)" fun _ =>
+    IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
   let source : Start := {entry, graph}
   -- Code is shared whatever a call pays for size, or over the limit of a
   -- deployed code. A region runs in no code that has an image after it.
@@ -160,14 +172,15 @@ def main (args : List String) : IO Unit := do
   let build (start : Start) : IO Nat := do
     drop beside
     let under ← roomy "Witness" fun under => do
-      let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
-      IO.FS.withFile "../out/Witness.graph" .write fun h => do
-        let out ← IO.setStdout (.ofHandle h)
-        try graph.print finally discard <| IO.setStdout out
+      timed "Lean export (Witness.graph)" fun _ => do
+        let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
+        IO.FS.withFile "../out/Witness.graph" .write fun h => do
+          let out ← IO.setStdout (.ofHandle h)
+          try graph.print finally discard <| IO.setStdout out
       (← IO.getStdout).flush
       optimize args
     drop ["../out/Witness.under"]
-    let emit := Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
+    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region (args : List String) := if image.isEmpty && (small || over) then region strict args optimize start over else pure none
     if !image.isEmpty && (small || over) then

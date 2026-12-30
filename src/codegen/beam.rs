@@ -4,8 +4,8 @@ use super::{
     WORK,
 };
 use ruint::aliases::U256;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -193,15 +193,21 @@ fn evict(
 
 /// Estimated future cost of what is on the stack: copies nothing will read.
 pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
-    let mut left: HashMap<u32, u32> = HashMap::new();
     let mut debt = 0;
+    // Scan short stacks in place. Keep deep stacks linear in their length.
+    let mut left = FxHashMap::default();
     for (depth, &slot) in stack.iter().rev().enumerate() {
-        let seen = left.entry(slot).or_insert(need[slot as usize]);
-        if *seen == 0 {
-            debt += if depth == 0 { 2 } else { 5 };
+        let reads = need[slot as usize];
+        let dead = if stack.len() <= 32 {
+            let above = &stack[stack.len() - depth..];
+            above.iter().filter(|&&s| s == slot).count() >= reads as usize
         } else {
-            *seen -= 1;
-        }
+            let remaining = left.entry(slot).or_insert(reads);
+            let dead = *remaining == 0;
+            *remaining = remaining.saturating_sub(1);
+            dead
+        };
+        if dead { debt += if depth == 0 { 2 } else { 5 }; }
     }
     for &v in soon {
         if stack.contains(&v) && !stack.iter().rev().take(16).any(|&s| s == v) {
@@ -242,11 +248,11 @@ pub(super) fn run(
 thread_local! {
     /// Where the frame reads each word on the stack next, past the stretch that
     /// is scheduled, of a frame that says so: the number of the operation.
-    static AHEAD: RefCell<HashMap<u32, u32>> = RefCell::default();
+    static AHEAD: RefCell<FxHashMap<u32, u32>> = RefCell::default();
 }
 
 /// Sets `AHEAD` for the stretches that follow.
-pub(super) fn look_ahead(words: HashMap<u32, u32>) {
+pub(super) fn look_ahead(words: FxHashMap<u32, u32>) {
     AHEAD.with(|ahead| *ahead.borrow_mut() = words);
 }
 
@@ -256,7 +262,7 @@ thread_local! {
     /// layouts of one frame differ in a few arms, and every other arm asks for
     /// the same again. What is found here counts as the work it took, so it
     /// changes no build.
-    static FOUND: RefCell<(HashMap<(u64, u64), Found>, usize)> = RefCell::default();
+    static FOUND: RefCell<(FxHashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
 type Found = (Result<Vec<State>, LayoutError>, u64);
@@ -393,7 +399,7 @@ fn run_past(
         });
     }
     // Where each value is read, for what is sent to memory.
-    let mut reads: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut reads: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     if opt.places > 0 {
         for (i, op) in ops.iter().enumerate() {
             op.values()
@@ -474,8 +480,9 @@ fn run_past(
                 .map(|state| evict(state, op, need, &next, &kept, opt))
                 .collect::<Result<_, _>>()?;
         }
-        let mut best: HashMap<(Vec<u32>, Vec<(u32, u16)>), State> = HashMap::new();
-        let offer = |best: &mut HashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
+        // Ranking breaks every tie by the complete key (stack, memory).
+        let mut best: FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State> = FxHashMap::default();
+        let offer = |best: &mut FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
                      from: &State,
                      stack: Vec<u32>,
                      cost: u32,

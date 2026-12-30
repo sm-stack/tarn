@@ -96,13 +96,15 @@ impl<'a> Emitter<'a> {
     /// then stands, and the operations not yet scheduled.
     pub(super) fn steps_of(&mut self, region: usize, mut at: LiveState, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(LiveState, Vec<Op>), LayoutError> {
         at = self.due(region, None, &mut pending, at, need)?;
-        for (place, id) in self.order.clone().into_iter().enumerate() {
+        let count = self.laid.get(region).map_or(0, Vec::len);
+        for k in 0..count {
+            let (place, id) = self.laid[region][k];
             self.settles = self.settling.contains(&region);
             // A choice another leads is made where that one is; and one
             // nothing reads is the body's stop alone, a word the branches
             // that leave stand for (`leaving`): it is never made.
             let unread = matches!(self.low.ops[id], LOp::Ite(..)) && !self.arms.contains_key(&id);
-            if self.region[id] != region || self.led.contains(&id) || unread {
+            if self.led.contains(&id) || unread {
                 continue;
             }
             if last == Some(id) {
@@ -200,6 +202,11 @@ impl<'a> Emitter<'a> {
             *need = join.after;
             at = self.due(region, Some(place), &mut pending, at, need)?;
         }
+        // A nested branch can change settles. The original scan reset it
+        // on every later operation, including those outside this region.
+        if self.order.last().is_some_and(|&id| self.region[id] != region) {
+            self.settles = self.settling.contains(&region);
+        }
         Ok((at, pending))
     }
 
@@ -216,7 +223,7 @@ impl<'a> Emitter<'a> {
         let (yes, no) = self.arms[&id];
         let pair = |side, h: u32| {
             if self.asks.contains_key(&side) || self.region[h as usize] != side
-                || self.order.iter().any(|&i| self.region[i] == side && i != h as usize) {
+                || self.laid.get(side).is_some_and(|ops| ops.iter().any(|&(_, i)| i != h as usize)) {
                 return None;
             }
             let LOp::Hash(2, [a,b,..]) = self.low.ops[h as usize] else { return None };
@@ -282,8 +289,8 @@ impl<'a> Emitter<'a> {
     /// Whether region `at` of the dispatch goes on with it: it branches
     /// before it does anything.
     fn dispatches(&self, at: usize) -> bool {
-        (0..self.low.ops.len()).filter(|&id| self.region[id] == at)
-            .find_map(|id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id) || self.table(id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
+        self.within(at).iter()
+            .find_map(|&id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id) || self.table(id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
             .unwrap_or(false)
     }
 
@@ -334,7 +341,7 @@ impl<'a> Emitter<'a> {
         let Some(last) = last else { return first.map(|own| own.1) };
         // The test before it is of the same word, or splits the table by it.
         let word = first.map(|own| own.0).or(match self.low.ops[c as usize] { LOp::Lt(word, _) => Some(word), _ => None })?;
-        (0..self.low.ops.len()).filter(|&at| self.region[at] == last).find_map(|at| asked(at).filter(|own| own.0 == word)).map(|own| own.1)
+        self.within(last).iter().find_map(|&at| asked(at).filter(|own| own.0 == word)).map(|own| own.1)
     }
 
     /// What arm `k` of the dispatch came to: its selector, its code from
@@ -471,7 +478,7 @@ impl<'a> Emitter<'a> {
         // layout. The false path executes one SWAP before the join.
         if at.mem.is_empty() && self.opt.cascade && falls && !flip && second.is_none() && join.into.is_none() && join.meet.is_none()
             && inside.is_empty() && tail.is_empty() && chosen.len() == 2 && self.members[&id].len() == 2
-            && [taken, other].iter().all(|side| !self.asks.contains_key(side) && !self.order.iter().any(|&i| self.region[i] == *side))
+            && [taken, other].iter().all(|side| !self.asks.contains_key(side) && self.laid.get(*side).is_none_or(Vec::is_empty))
         {
             if let Some((i, j)) = self.exchange(&chosen, &at.stack, need) {
                 let (p, a, b) = chosen[0];
@@ -884,7 +891,7 @@ impl<'a> Emitter<'a> {
             }
             // What lay between the tests this side is past it computes first, and not the rest.
             let mut first: Vec<Op> = Vec::new();
-            for id in self.order.clone() {
+            for &id in &self.order {
                 let Some(&(_, test)) = switch.before.iter().find(|(op, _)| *op == id) else { continue };
                 match test < j {
                     true => first.extend(self.ops[id].iter().cloned()),
@@ -1006,7 +1013,7 @@ impl<'a> Emitter<'a> {
     /// side that ends in a branch whose value is its own does not come back
     /// from it: that branch's sides go where this one would.
     pub(super) fn side(&mut self, region: usize, at: LiveState, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), LayoutError> {
-        let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
+        let last = self.laid.get(region).and_then(|laid| laid.last()).map(|&(_, id)| id);
         let inner = if self.direct_returns {
             last.filter(|id| self.arms.contains_key(id))
         } else { match self.together {
