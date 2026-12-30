@@ -1,20 +1,18 @@
 name: CI
 
+# Not for a push to main: the pull request ran this before the merge, and
+# nightly.yml audits main every night.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Each push to main has a group of its own: a group keeps one run waiting, and
-# a third push would cancel the second. After a change of the library only
-# nightly.yml proves Morpho Blue and Solady. To prove them before the merge,
-# run this workflow by hand on the branch.
+# After a change of the library only nightly.yml proves the large benchmarks. To
+# prove them before the merge, run this workflow by hand on the branch.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # One set for every job: the key of the Rust cache has the CARGO_* ones in it.
@@ -24,11 +22,10 @@ env:
   CARGO_BUILD_JOBS: 4
   RAYON_NUM_THREADS: 4
 
-# What `make check` runs, in seven jobs after one that builds what they share.
+# What `make check` runs, in eleven jobs after one that builds what they share.
 # The Makefile says which directory is in which (`make list-shards`). A pull
-# request runs the jobs that its files can change. A push to main leaves out
-# Morpho Blue and Solady alone, a run by hand nothing, and `ci-ok` fails if
-# they skipped more.
+# request runs the jobs that its files can change. A run by hand skips nothing,
+# and `ci-ok` fails if it did.
 jobs:
   changes:
     name: Detect changed areas
@@ -38,14 +35,15 @@ jobs:
       shared: ${{ steps.filter.outputs.shared }}
       rust_a: ${{ steps.filter.outputs.rust_a }}
       rust_b: ${{ steps.filter.outputs.rust_b }}
-      tx_a: ${{ steps.filter.outputs.tx_a }}
-      tx_b: ${{ steps.filter.outputs.tx_b }}
+      tx_a1: ${{ steps.filter.outputs.tx_a1 }}
+      tx_a2: ${{ steps.filter.outputs.tx_a2 }}
+      tx_b1: ${{ steps.filter.outputs.tx_b1 }}
+      tx_b2: ${{ steps.filter.outputs.tx_b2 }}
       stateless: ${{ steps.filter.outputs.stateless }}
+      frontends: ${{ steps.filter.outputs.frontends }}
       fixtures: ${{ steps.filter.outputs.fixtures }}
       morpho: ${{ steps.filter.outputs.morpho }}
-      morpho_proof: ${{ steps.filter.outputs.morpho_proof }}
       univ3: ${{ steps.filter.outputs.univ3 }}
-      univ3_proof: ${{ steps.filter.outputs.univ3_proof }}
       solady: ${{ steps.filter.outputs.solady }}
       website: ${{ steps.filter.outputs.website }}
     steps:
@@ -60,12 +58,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          shards="rust_a rust_b tx_a tx_b stateless fixtures"
-          large="morpho morpho_proof univ3 univ3_proof solady"
+          tx="tx_a1 tx_a2 tx_b1 tx_b2"
+          shards="rust_a rust_b $tx stateless fixtures"
+          large="frontends morpho univ3 solady"
           want=" "
-          if [ "$EVENT_NAME" = "push" ]; then
-            want=" $shards univ3 univ3_proof website "
-          elif [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             want=" $shards $large website "
           else
             lists=$(make -s list-shards)
@@ -80,7 +77,7 @@ jobs:
                 website/*|skills/*|.claude-plugin/*|README.md|AGENTS.md|.github/workflows/docs.yml) jobs= ;;
                 # check-tutorial follows the guide, check-tx-gas reads the table.
                 docs/user-guide.md) jobs="fixtures" ;;
-                docs/design/tx-gas.md) jobs="tx_a tx_b" ;;
+                docs/design/tx-gas.md) jobs=$tx ;;
                 docs/*) jobs= ;;
                 # A unit test reads the caps of the macro files in it.
                 CLAUDE.md) jobs="rust_a rust_b" ;;
@@ -94,25 +91,20 @@ jobs:
                 # Each has a job of its own.
                 benchmarks/morpho-blue/*|benchmarks/uniswap-v3/*|benchmarks/solady/*) jobs= ;;
                 # `tarn check` of each, and the Rust tests that read some.
-                benchmarks/*) jobs="stateless rust_a rust_b" ;;
+                benchmarks/*) jobs="stateless frontends rust_a rust_b" ;;
               esac
               want="$want$jobs "
             done <<< "$changed"
             if grep -qE '^(website/|skills/|\.claude-plugin/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               want="${want}website "
             fi
-            # What lays out a large table compiles the math of Uniswap v3, and a
-            # push to main proves it. The proofs of Morpho Blue alone can pass 90
-            # minutes and Solady is fourteen contracts: here only a change of
-            # the benchmark itself runs them, and nightly.yml audits both.
-            if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/[Tt]x|Makefile$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
-              want="${want}univ3 "
-            fi
+            # The large ones take up to an hour and a half. Only a change of one
+            # runs it here, and nightly.yml audits them all.
             if grep -q '^benchmarks/morpho-blue/' <<< "$changed"; then
-              want="${want}morpho morpho_proof "
+              want="${want}morpho "
             fi
             if grep -q '^benchmarks/uniswap-v3/' <<< "$changed"; then
-              want="${want}univ3 univ3_proof "
+              want="${want}univ3 "
             fi
             if grep -q '^benchmarks/solady/' <<< "$changed"; then
               want="${want}solady "
@@ -160,7 +152,10 @@ jobs:
             ~/.elan
             formal/.lake/build
           key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'formal/Test/**/*.lean', 'formal/Test.lean') }}
+          # A pull request sees its own caches and those of main, where only
+          # nightly.yml saves one, with the same paths.
           restore-keys: |
+            nightly-lean-${{ runner.os }}-
             lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
             lean-${{ runner.os }}-
       - &elan
@@ -208,9 +203,9 @@ jobs:
           make lean
           /usr/bin/time -v make test-units
 
-  # The project suite in two jobs, both on the output `rust_b`.
+  # The project suite in four jobs, all on the output `rust_b`.
   rust-b1:
-    name: "Rust: project tests (part A)"
+    name: "Rust: project tests (part 1 of 4)"
     needs: [changes, build-lean]
     if: needs.changes.outputs.rust_b == 'true'
     runs-on: ubuntu-latest
@@ -222,13 +217,13 @@ jobs:
       - *foundry
       - *lean-cache
       - *elan
-      - name: Run part A of the project suite
+      - name: Run part 1 of the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-project-a
+          /usr/bin/time -v make test-project-a1
 
   rust-b2:
-    name: "Rust: project tests (part B)"
+    name: "Rust: project tests (part 2 of 4)"
     needs: [changes, build-lean]
     if: needs.changes.outputs.rust_b == 'true'
     runs-on: ubuntu-latest
@@ -240,15 +235,51 @@ jobs:
       - *foundry
       - *lean-cache
       - *elan
-      - name: Run part B of the project suite
+      - name: Run part 2 of the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-project-b
+          /usr/bin/time -v make test-project-a2
 
-  tx-a:
+  rust-b3:
+    name: "Rust: project tests (part 3 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run part 3 of the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project-b1
+
+  rust-b4:
+    name: "Rust: project tests (part 4 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run part 4 of the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project-b2
+
+  tx-a1:
     name: "Check: stateful projects & their Solidity export"
     needs: [changes, build-lean]
-    if: needs.changes.outputs.tx_a == 'true'
+    if: needs.changes.outputs.tx_a1 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -259,25 +290,27 @@ jobs:
       - *lean-cache
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check-shard-tx-a
-      # For `tx-gas`, which reads projects of both shards.
-      - name: Pack the bytes that this shard proved
+        run: /usr/bin/time -v make check-shard-tx-a1
+      # For `tx-gas`, which reads projects of all four and the Gas.hex of tests/region.
+      - &tx-pack
+        name: Pack the bytes that this shard proved
         run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex \) -print0 \
-            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-a.tar"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
+            | tar --null --files-from=- -cf "$RUNNER_TEMP/$GITHUB_JOB.tar"
+      - &tx-upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: tx-a-bytes
-          path: ${{ runner.temp }}/tx-a.tar
+          name: ${{ github.job }}-bytes
+          path: ${{ runner.temp }}/${{ github.job }}.tar
           retention-days: 1
           if-no-files-found: error
 
-  tx-b:
-    name: "Check: the other stateful projects"
+  tx-a2:
+    name: "Check: stateful projects (part 2 of 4)"
     needs: [changes, build-lean]
-    if: needs.changes.outputs.tx_b == 'true'
+    if: needs.changes.outputs.tx_a2 == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - *checkout
       - *rust
@@ -286,23 +319,52 @@ jobs:
       - *lean-cache
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check-shard-tx-b
-      # For `tx-gas`, which reads projects of both shards.
-      - name: Pack the bytes that this shard proved
-        run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
-            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-b.tar"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: tx-b-bytes
-          path: ${{ runner.temp }}/tx-b.tar
-          retention-days: 1
-          if-no-files-found: error
+        run: /usr/bin/time -v make check-shard-tx-a2
+      - *tx-pack
+      - *tx-upload
+
+  tx-b1:
+    name: "Check: stateful projects (part 3 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_b1 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-b1
+      - *tx-pack
+      - *tx-upload
+
+  tx-b2:
+    name: "Check: stateful projects (part 4 of 4)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_b2 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-b2
+      - *tx-pack
+      - *tx-upload
 
   tx-gas:
     name: Gas of the stateful projects
-    needs: [changes, tx-a, tx-b]
-    if: needs.changes.outputs.tx_a == 'true' && needs.changes.outputs.tx_b == 'true'
+    needs: [changes, tx-a1, tx-a2, tx-b1, tx-b2]
+    if: >-
+      needs.changes.outputs.tx_a1 == 'true' && needs.changes.outputs.tx_a2 == 'true' &&
+      needs.changes.outputs.tx_b1 == 'true' && needs.changes.outputs.tx_b2 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -316,7 +378,7 @@ jobs:
           merge-multiple: true
       - name: Compare with docs/design/tx-gas.md
         run: |
-          for part in tx-a tx-b; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
+          for part in tx-a1 tx-a2 tx-b1 tx-b2; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
           make check-tx-gas
 
   stateless:
@@ -334,7 +396,9 @@ jobs:
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
         run: /usr/bin/time -v make check-shard-stateless
+      # For a change under benchmarks/ and by hand. nightly.yml builds six of these.
       - name: Check all benchmark frontends (tarn check, with peak RSS)
+        if: needs.changes.outputs.frontends == 'true'
         run: |
           make -C benchmarks/lean-xmss-160 fetch
           for dir in \
@@ -385,7 +449,6 @@ jobs:
     env:
       BENCH: morpho
       PROJECT: benchmarks/morpho-blue
-      PROVE: ${{ needs.changes.outputs.morpho_proof }}
     steps:
       - *checkout
       - *rust
@@ -402,7 +465,6 @@ jobs:
       - &bench-inputs
         name: Hash what the proofs read
         id: inputs
-        if: env.PROVE == 'true'
         shell: bash
         run: |
           hash=$({
@@ -417,13 +479,12 @@ jobs:
           } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
           echo "key=$BENCH-proved-$hash" | tee -a "$GITHUB_OUTPUT"
 
-      # Only a pull request may skip. It sees what main saved, of Uniswap v3
-      # alone unless run by hand, and what its own earlier runs did, never
-      # another pull request's.
+      # Only a pull request may skip. It sees what its own earlier runs saved and
+      # a run by hand on main, never another pull request's.
       - &bench-proved
         name: Look for a run that proved the same
         id: proved
-        if: env.PROVE == 'true' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: target/${{ env.BENCH }}-proved
@@ -435,21 +496,20 @@ jobs:
 
       - &bench-proof
         name: Check the proofs and export
-        if: env.PROVE == 'true' && steps.proved.outputs.cache-hit != 'true'
+        if: steps.proved.outputs.cache-hit != 'true'
         run: |
           /usr/bin/time -v make "check-$BENCH-proof"
           echo "$GITHUB_REF_NAME" > "target/$BENCH-proved"
       - &bench-remember
         name: Remember what was proved
-        if: env.PROVE == 'true' && steps.proved.outputs.cache-hit != 'true'
+        if: steps.proved.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: target/${{ env.BENCH }}-proved
           key: ${{ steps.inputs.outputs.key }}
 
-  # The steps of morpho-check. A pull request that changes the library or the
-  # optimizer compiles it and proves nothing, a push to main does both. Needs no
-  # network: the comparison with the original is `make compare` there.
+  # The steps of morpho-check, and run when that is. Needs no network: the
+  # comparison with the original is `make compare` there.
   univ3-check:
     name: Uniswap v3 math build & proofs
     needs: [changes, build-lean]
@@ -459,7 +519,6 @@ jobs:
     env:
       BENCH: univ3
       PROJECT: benchmarks/uniswap-v3
-      PROVE: ${{ needs.changes.outputs.univ3_proof }}
     steps:
       - *checkout
       - *rust
@@ -531,21 +590,15 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
+    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, rust-b3, rust-b4, tx-a1, tx-a2, tx-b1, tx-b2, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require that no job failed, and that none was skipped that may not be
+      - name: Require that no job failed, and in a run by hand that none was skipped
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT_NAME: ${{ github.event_name }}
+          PASSES: ${{ github.event_name == 'pull_request' && '["success","skipped"]' || '["success"]' }}
         run: |
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
-          # A pull request may skip any job, a push to main these two.
-          jq -e --arg event "$EVENT_NAME" '
-            all(to_entries[];
-              .value.result == "success" or
-              (.value.result == "skipped" and
-                ($event == "pull_request" or
-                  ($event == "push" and (.key == "morpho-check" or .key == "solady-check")))))' <<< "$NEEDS" > /dev/null
+          jq -e --argjson passes "$PASSES" 'all(.[]; .result as $r | $passes | index($r) != null)' <<< "$NEEDS" > /dev/null
