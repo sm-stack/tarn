@@ -86,6 +86,9 @@ theorem set (a : Array U256) (xs : Array Nat) (i : Nat) (v : U256) (h : values a
   subst xs
   simp only [values,Array.set!_eq_setIfInBounds,Array.map_setIfInBounds]
 
+theorem laneFits (a : Array Nat) (i j x : Nat) (h : i < a.size) :
+    i < (a.set! j x).size := by rwa [Array.size_set!]
+
 theorem readSet (a : Array Nat) (i x : Nat) (h : i < a.size) :
     StdDo.uncheckedRead (a.set! i x) i = x := by
   rw [StdDo.uncheckedRead,Array.set!_eq_setIfInBounds,getElem!_def,

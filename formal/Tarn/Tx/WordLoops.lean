@@ -172,6 +172,18 @@ private structure Edge where
   target : Expr
   via : Expr
 
+/-- Replaying set! to compute the size of a buffer unfolds every earlier
+    bounds check. Strip the writes once and lift the size proof back. -/
+private partial def laneFits? (xs i : Expr) : MetaM (Option Expr) := do
+  if xs.isAppOfArity ``Array.set! 4 then
+    let a := xs.getArg! 1
+    let some h ← laneFits? a i | return none
+    return some (mkApp5 (mkConst ``laneFits) a i (xs.getArg! 2) xs.appArg! h)
+  unless xs.isAppOf ``Array.replicate || !xs.hasFVar do return none
+  let h ← mkLt i (← mkAppM ``Array.size #[xs])
+  unless (← whnfD (← mkDecide h)).isConstOf ``true do return none
+  return some (← mkDecideProof h)
+
 /-- Forward a constant lane from a freshly populated buffer before
     encoding loop edges. A write at the read index needs a size proof
     since an out-of-range set! leaves the array unchanged. -/
@@ -185,9 +197,8 @@ private def forwardLane (e : Expr) : MetaM (Option Simp.Result) := do
   let some m ← getNatValue? (← whnfD i) | return none
   let some n ← getNatValue? (← whnfD j) | return none
   if m == n then
-    let h ← mkLt i (← mkAppM ``Array.size #[xs])
-    unless (← whnfD (← mkDecide h)).isConstOf ``true do return none
-    return some {expr := x, proof? := some (mkApp4 (mkConst ``readSet) xs i x (← mkDecideProof h))}
+    let some h ← laneFits? xs i | return none
+    return some {expr := x, proof? := some (mkApp4 (mkConst ``readSet) xs i x h)}
   let h := mkApp5 (mkConst ``readOther) xs i x j (← mkDecideProof (mkNot (← mkEq i j)))
   let some (_,_,rhs) := (← inferType h).eq? | return none
   return some {expr := rhs,proof? := some h}
