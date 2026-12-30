@@ -186,6 +186,8 @@ def pair (i t : Nat) : Bool :=
   | some (.num v),some (.num w) | some (.word v),some (.word w) => Nat.beq v w
   | some .size,some .size | some .value,some .value => true
   | some (.read x),some (.read y) => Nat.blt x i && Nat.blt y t && m.like st x y
+  | some (.read x),some (.word off) =>
+    Nat.blt x i && bit st.done x && (number m.b (m.at_ x)).any (Nat.beq off)
   | some (.keccak xs),some (.keccak ys) => allBelowB i xs && allBelowB t ys && Kernel.all2 (m.like st) xs ys
   | some (.hash xs c),some (.hash ys d) => decide (c = d) && allBelowB i xs && allBelowB t ys &&
       Kernel.all2 (m.like st) xs ys

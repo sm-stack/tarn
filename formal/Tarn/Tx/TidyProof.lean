@@ -586,6 +586,9 @@ theorem Fits.pair (hg : Graphs cd m A B) (h : Fits m st A B) {i t} (e : m.pair s
     rw [hg.read n (Nat.blt_eq.mp e.1.1),hg.read' n' (Nat.blt_eq.mp e.1.2),h.like e.2]
   · rename_i n n'
     simp only [Bool.and_eq_true] at e
+    rw [hg.read n (Nat.blt_eq.mp e.1.1),hg.word' n',(h.done _ e.1.2).2.2,hg.num' (number_ok (any_beq e.2))]
+  · rename_i n n'
+    simp only [Bool.and_eq_true] at e
     rw [hg.keccak n e.1.1,hg.keccak' n' e.1.2,h.likes e.2]
   · rename_i n n'
     simp only [Bool.and_eq_true,decide_eq_true_eq] at e

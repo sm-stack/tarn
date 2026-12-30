@@ -280,8 +280,9 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       match cstep P c s js with
       | .next t [] => some (js.toArray,t,rest)
       | _ => guess s rest
-  -- The choices so far: the state before each, and the nodes not tried there.
-  let mut choices : List (CState × Array Nat × Nat × List Nat) := []
+  -- The state before each choice and the nodes left to try, or a literal
+  -- offset whose read node is looked up only if we come back to it.
+  let mut choices : List (CState × Array Nat × Nat × (List Nat ⊕ Nat)) := []
   let mut left := retries
   let mut why : Option Fault := none
   let mut first := none
@@ -298,6 +299,11 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
     if found.isNone then
       if !ended then
         if let .next t _ := cstep P c s [] then
+          -- A computed offset can simplify to a literal. Prefer the direct
+          -- calldata word until a later use needs the read node instead.
+          if let .lit off :: _ := s.tags then
+            if let some (.cdload,_) := c.instr s.pc then
+              choices := (s,ids,count,.inr off)::choices
           (s,count) := (t,count+1)
           continue
         let fault := stopped code {s with pc := start.pc+s.pc}
@@ -305,13 +311,20 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
           | none => fault s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
           | some why => why.or (fault "")
       while found.isNone && left > 0 do
-        let (s',ids',count',rest)::more := choices | break
-        (s,ids,count,choices,left) := (s',ids',count',more,left-1)
-        found := guess s rest
+        let (s',ids',count',next)::more := choices | break
+        choices := more
+        let remaining := match next with
+          | .inl rest => some rest
+          -- Equal reads have one ID after merge. A plain word with no
+          -- corresponding read costs no retry.
+          | .inr off => (w.low.findIdx? fun | .read x => isNum c x off | _ => false).map fun j => [j]
+        if let some rest := remaining then
+          (s,ids,count,left) := (s',ids',count',left-1)
+          found := guess s rest
     let some (js,t,rest) := found |
       if first.isSome then break
       .error (why.getD "no witness")
-    choices := (s,ids,count,rest)::choices
+    choices := (s,ids,count,.inl rest)::choices
     (s,ids,count) := (t,ids ++ js,count+1)
   if let some end_ := first then (s,ids,count) := end_
   let b := Span.mk count ids.toList
