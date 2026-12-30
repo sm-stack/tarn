@@ -230,5 +230,20 @@ plain_kernel parentLane
 open Tarn.Tx.DAG in
 #guard Id.run do
   let c := bare [.num 8, .num (2^64), .op .lt [0,1], .op .lt [1,0], .op .lt [0,5], .num 9]
-  return foldedTest c [.lit 1] 2 && foldedTest c [.lit 0] 3 &&
-    !foldedTest c [.lit 0] 2 && !foldedTest c [.lit 2] 2 && !foldedTest c [.lit 1] 4
+  return foldedWord c [.lit 1] 2 && foldedWord c [.lit 0] 3 &&
+    !foldedWord c [.lit 0] 2 && !foldedWord c [.lit 2] 2 && !foldedWord c [.lit 1] 4
+
+-- A 32-byte prefix and an 8-byte slice give a literal length in the
+-- checked stack. A different length or prefix location must fail.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let g : Nodes := [.num 8,.num 32,.op .add [1,0],.wvar 3,.wvar 4]
+  let w : Witness := ⟨g,[0,1,2,3,4],g,[],[],[]⟩
+  let lead : Lead := ⟨none,[3]⟩
+  let accepts (n off : Nat) :=
+    let s : Tarn.Kernel.CState := ⟨0,[.lit 0,.lit n],[⟨.lit off,32,.is 3,0⟩]⟩
+    Out.check g w [0x20] (atLit (lead.lies g w 32 2 2 s)) (fun _ => false) s (fun _ => true) (.hash 4)
+  return accepts 40 0 && !accepts 39 0 && !accepts 40 1
+
+/-- info: 'Tarn.Tx.DAG.Lead.lies_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.Lead.lies_ok

@@ -34,37 +34,38 @@ def zeroOf (c : Ctx) (ts : List Tag) (i : Nat) : Option Nat :=
       | _,_ => none
     | _ => none
 
-/-- An ordered bounds check may still name LT after the instruction
-    scheduler folded its two literal operands into a single PUSH. -/
-def foldedTest (c : Ctx) (ts : List Tag) (i : Nat) : Bool :=
+/-- An ordered guard or buffer length may name the original operation
+    after the span checker evaluated its two literal operands. -/
+def foldedWord (c : Ctx) (ts : List Tag) (i : Nat) : Bool :=
   match ts,c.node i with
-  | .lit v :: _,some (.op .lt [x,y]) =>
+  | .lit v :: _,some (.op op [x,y]) =>
     match c.node x,c.node y with
-    | some (.num a),some (.num b) => decide (x < i ∧ y < i ∧ v = (if a < b then 1 else 0))
+    | some (.num a),some (.num b) =>
+      (op == .lt || op == .add) && decide (x < i ∧ y < i ∧ v = op.eval [a,b])
     | _,_ => false
   | _,_ => false
 
-def testOperand (g : Nodes) (w : Witness) (ts : List Tag) (i : Nat) : Bool :=
-  operands g w ts [i] || (decide (i < g.length) && foldedTest (bare w.low) ts (w.atN i))
+def wordOperand (g : Nodes) (w : Witness) (ts : List Tag) (i : Nat) : Bool :=
+  operands g w ts [i] || (decide (i < g.length) && foldedWord (bare w.low) ts (w.atN i))
 
-theorem testOperand_ok {g w ts i cd e st} (v : Valid g w) (h : testOperand g w ts i = true)
+theorem wordOperand_ok {g w ts i cd e st} (v : Valid g w) (h : wordOperand g w ts i = true)
     (he : Bounded e) (hs : Stack w.low cd e ts st) :
     ∃ rest, st = value g cd e i :: rest ∧ Stack w.low cd e (drop 1 ts) rest := by
   rcases Bool.or_eq_true_iff.mp h with h | h
   · exact pop v h he hs
   obtain ⟨lt,h⟩ := Bool.and_eq_true_iff.mp h
   rw [← v.refines cd e i he (of_decide_eq_true lt)]
-  unfold foldedTest at h
+  unfold foldedWord at h
   split at h <;> try contradiction
-  rename_i n tags x y nd _ _
+  rename_i n tags op x y nd _ _
   split at h <;> try contradiction
   rename_i a b hx hy
-  obtain ⟨lx,ly,eq⟩ := of_decide_eq_true h
+  obtain ⟨lx,ly,eq⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp h).2
   obtain ⟨r,rest,rfl,hr,tail⟩ := rel_cons hs
   change r = n at hr
   have val := Kernel.den_op P cd.toCall Kernel.noLoops e w.low (ctx_node v.low nd)
     (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
-  simp only [List.map_cons,List.map_nil,Op.eval,Kernel.den_num _ _ _ _ _ (ctx_node v.low hx),
+  simp only [List.map_cons,List.map_nil,Kernel.den_num _ _ _ _ _ (ctx_node v.low hx),
     Kernel.den_num _ _ _ _ _ (ctx_node v.low hy)] at val
   exact ⟨rest,congrArg (· :: rest) (hr.trans (eq.trans val.symm)),tail⟩
 
@@ -72,7 +73,7 @@ theorem testOperand_ok {g w ts i cd e st} (v : Valid g w) (h : testOperand g w t
     what is zero where `i` is not. The two ways change places then. -/
 def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
     Option (CState × CState) :=
-  match jumps code s fun ts => testOperand g w ts i with
+  match jumps code s fun ts => wordOperand g w ts i with
   | some ways => some ways
   | none =>
     match zeroOf (bare w.low) s.tags (w.atN i) with
@@ -157,7 +158,7 @@ theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop}
   split at h
   · rename_i ways hj
     cases h
-    exact jumps_to hj (fun ts st e ok he hs => testOperand_ok v ok he hs) ha hb
+    exact jumps_to hj (fun ts st e ok he hs => wordOperand_ok v ok he hs) ha hb
   split at h <;> try contradiction
   rename_i r hr
   obtain ⟨⟨u,t⟩,hj,eq⟩ := Option.map_eq_some_iff.mp h

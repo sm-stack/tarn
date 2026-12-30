@@ -708,7 +708,7 @@ theorem fork_open {g w gr stop code cd ex s i a b k} {z : Kernel.Env → Prop} (
   split at h
   · rename_i ways hj
     cases h
-    exact jumps_open hj (fun _ _ _ ok he hs => testOperand_ok v ok he hs) ha hb
+    exact jumps_open hj (fun _ _ _ ok he hs => wordOperand_ok v ok he hs) ha hb
   split at h <;> try contradiction
   rename_i r hr
   obtain ⟨⟨u,t⟩,hj,eq⟩ := Option.map_eq_some_iff.mp h
@@ -1517,7 +1517,7 @@ def Lead.lies (g : Nodes) (w : Witness) (base stop size : Nat) (s : CState) (l :
         checkOuts P (bare w.low) s.mem off (l.xs.map w.atN)
     | some sel => decide (28 ≤ off ∧ off - 28 + 32 * (l.xs.length+1) = base) && allBelowB g.length (sel::l.xs) &&
         checkOuts P (bare w.low) s.mem (off-28) ((sel::l.xs).map w.atN)) &&
-    less (bare g) size stop off && operands g w [len] [size]
+    less (bare g) size stop off && wordOperand g w [len] size
 
 theorem Lead.lies_ok {g w base stop} {bs : List Nat} {size s l off len cd e m n} (v : Valid g w) (gw : g.all wordy = true)
     (h : Lead.lies g w base stop size s l off len = true) (he : Bounded e) (hm : At w.low cd e s m)
@@ -1526,8 +1526,8 @@ theorem Lead.lies_ok {g w base stop} {bs : List Nat} {size s l off len cd e m n}
   obtain ⟨sel,xs⟩ := l
   simp only [Lead.lies,Bool.and_eq_true] at h
   obtain ⟨⟨h,hsize⟩,args⟩ := h
-  obtain ⟨_,vals,_⟩ := pop v args he (st := [n]) ⟨hn,trivial⟩
-  simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
+  obtain ⟨_,vals,_⟩ := wordOperand_ok v args he (st := [n]) ⟨hn,trivial⟩
+  simp only [List.cons.injEq] at vals
   have top := value_lt gw he cd stop
   cases sel with
   | none =>
