@@ -1362,12 +1362,6 @@ deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 deriving instance ToExpr for Trie
 
-elab "ordered_entry% " f:ident : term => do
-  let ap ← unsafe Term.evalTerm DAG.Arms (mkConst ``DAG.Arms) f
-  match DAG.lowerMany ap with
-  | .ok (entry,_) => return ShareCommon.shareCommon (toExpr entry)
-  | .error msg => throwError msg
-
 /-- The words after the steps `p` of a buffer that is opened, if they have no
     test and no loop, and for each copy of a reply `ex` its length, the steps
     after it and the words there. -/
@@ -3567,6 +3561,30 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
   let value := mkApp3 (mkConst ``DAG.graph_of) nodes graph all
   if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
 
+/-- Define `name` as the entry of the arms `ap`. More than `lookups` nodes are
+    definitions of their own, each with the next behind it: Lean's compiler goes
+    about six calls deeper for every element of a list that is written out. For
+    the body it goes deeper with every part, and less than one call for each. -/
+def addRead (name ap : Name) : MetaM Unit := do
+  let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
+    | .ok (entry,_) => pure entry
+    | .error msg => throwError msg
+  let add (name : Name) (type value : Expr) : MetaM Unit := do
+    let value := ShareCommon.shareCommon' value
+    let hints := .regular (getMaxHeight (← getEnv) value + 1)
+    withAtLeastMaxRecDepth (← value.numObjs) <|
+      addAndCompile (.defnDecl {name, levelParams := [], type, value, hints, safety := .safe})
+  let node := toTypeExpr Kernel.Node
+  let nodes := entry.nodes.toArray
+  let mut rest := toExpr ([] : List Kernel.Node)
+  for i in (List.range ((nodes.size + lookups - 1) / lookups)).reverse do
+    rest := (nodes.extract (i*lookups) ((i+1)*lookups)).foldr (fun n xs => mkApp3 (mkConst ``List.cons [0]) node (toExpr n) xs) rest
+    if nodes.size > lookups then
+      let part := name ++ Name.mkSimple s!"nodes{i}"
+      add part (toTypeExpr (List Kernel.Node)) rest
+      rest := mkConst part
+  add name (mkConst ``DAG.Entry) (mkApp2 (mkConst ``DAG.Entry.mk) rest (toExpr entry.body))
+
 /-- The nodes of `read` as a trie, that it holds them, and its lists. -/
 private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
   let entry ← unsafe evalExpr DAG.Entry (mkConst ``DAG.Entry) (mkConst read)
@@ -3677,7 +3695,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
   let methods := doors.map fun d => (⟨d.at_⟩ : Ident)
   elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized [$[$numbers $methods],*]))
   if (← get).messages.hasErrors then return
-  elabCommand (← `(def $body : DAG.Entry := ordered_entry% $ap))
+  liftTermElabM <| addRead (name ++ `read) (name ++ `ap)
   unless (← get).messages.hasErrors do
     if create then
       -- Wrappers are normalized before, by tx_constructor.

@@ -311,6 +311,12 @@ Lean stops at its recursion limit. A helper that returns its word in `Tx`,
   `maxHeartbeats` 4,000,000 or what the file has, if that is more. The last
   three also turn `Elab.async` off. The options of the file are as before when
   the command ends, so a theorem of its own that needs room sets its own.
+- **Nodes.** The nodes of an entry with more than 1,024 are definitions of their
+  own, `read.nodes0` and on, each with the next at its end. Lean's compiler goes about
+  six calls deeper for every element of a list that is written out, so a list in
+  one definition would reach the 16,000 at about 2,600 nodes. The body stays one term.
+  `addRead` gives the compiler as many calls as the term has parts. The largest
+  here, that of Morpho Blue, has 17,025 and needs 10,880.
 - **Steps.** One run of simp has 1,000,000 (`maxSteps`), and no option of a file
   changes that. Each method has a run of its own, and the table one in which a
   method that was opened is an opaque `?arm xs`: its rules take one argument
@@ -1841,8 +1847,6 @@ more than the original, or says it in another way, for want of a form:
   calldata alone, so `isValidSignature` is a `Tx.static` over `encoded` by hand.
 - **A `View` with a loop or an answer of any length.** `getOwners` and five more are
   `Tx`, and so `nonpayable` in the ABI, although they write nothing.
-- **A table of 30 methods.** It needs `set_option maxRecDepth 64000`: 16,000, what
-  `Read.withRoom` gives, is too little.
 - **`return decide p` in a `View`** where `p` compares an address that was read. The
   reader stops at the `Bool.rec` that is left of it, and reads
   `if p then return true else return false`.

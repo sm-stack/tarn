@@ -166,4 +166,30 @@ run_cmd
 #guard stepsWithin 3 400 5000 == 3
 #guard stepsWithin 80 1 5000 == 1
 
+/-! ### An entry in stretches -/
+
+/-- `2^(n+1)-1` words that differ, and lowering adds one. -/
+private def tree (i : Nat) : Nat → Tarn.E
+  | 0 => .num (2^200+i)
+  | n+1 => .op2 .add (tree (2*i) n) (tree (2*i+1) n)
+def Long.ap : Arms := .leaf (.ret [.w (tree 1 11)])
+def Short.ap : Arms := .leaf (.ret [.w (tree 1 9)])
+/-- `ap` as `Read.addRead` has to define it. -/
+private def lowered (ap : Arms) : Option DAG.Entry := (lowerMany ap).toOption.map (·.1)
+
+-- 4,096 nodes and 1,024, in the room that the reader gives itself.
+open Lean Elab Command in
+run_cmd
+  for name in [``Long.ap,``Short.ap] do
+    let name := name.getPrefix
+    Tarn.Read.withRoom <| liftTermElabM <| Tarn.Read.addRead (name ++ `read) (name ++ `ap)
+
+#guard Long.read.nodes.length == 4096 && some Long.read.nodes == (lowered Long.ap).map (·.nodes)
+#guard Short.read.nodes.length == 1024 && some Short.read.nodes == (lowered Short.ap).map (·.nodes)
+-- Each stretch has 1,024 nodes and then all that follow.
+#guard Long.read.nodes0 == Long.read.nodes && Long.read.nodes3 == Long.read.nodes.drop 3072
+run_cmd
+  for name in [`Long.read.nodes4,`Short.read.nodes0] do
+    if (← Lean.getEnv).contains (`Test.Tx.Parts ++ name) then throwError "{name} is not needed"
+
 end Test.Tx.Parts
