@@ -463,7 +463,7 @@ since that path has only a check in Rust and no theorem.
 | ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
 | EfficientHashLib | **2,422** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.6% |
 | LibSort | 4,362 | 2,788 | **2,749** | 2,947 | 2,947 | +58.7% |
-| Base64 | 2,455 | 1,407 | **1,348** | 1,741 | 1,741 | +82.1% |
+| Base64 | 2,418 | 1,407 | **1,348** | 1,741 | 1,741 | +79.4% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
 the sizes and not measured, and is without the rest of a creation:
@@ -477,7 +477,7 @@ the sizes and not measured, and is without the rest of a creation:
 | ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
 | EfficientHashLib | **3,705,660** | 3,968,820 | -263,160 |
 | LibSort | 6,673,860 | **4,205,970** | +2,467,890 |
-| Base64 | 3,756,150 | **2,062,440** | +1,693,710 |
+| Base64 | 3,699,540 | **2,062,440** | +1,637,100 |
 
 FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
 Base64 are larger than all of them. All of Tarn's are builds for gas.
@@ -494,7 +494,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
 | sort | `f344762804d302c7b2a7d66fde78fcc046db000d3d2e016de2a65e3b55394581` |
-| base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
+| base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
