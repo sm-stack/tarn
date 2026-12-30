@@ -484,7 +484,7 @@ Base64 are larger than all of them. All of Tarn's are builds for gas.
 A build with `opt = "size"` was not measured.
 
 `make check` compares what it built with these codes. Six of them are newer than the
-figures above: all but `merkle` and `sha2` changed with the
+figures above: all but `merkle`, `base64` and `sha2` changed with the
 [schedules of an ordered frame](../../docs/design/layout.md#schedules-of-an-ordered-frame).
 The page is to be measured again. No row of the tables above got dearer:
 
@@ -496,7 +496,7 @@ The page is to be measured again. No row of the tables above got dearer:
 | date-time | 783 | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
 | ecdsa | 3,078 | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | 2,422 | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
-| sort | 2,346 | `95d4256b4d18068a30faf90b2e5f77035495d411826e0be25b41f026ae98cac0` |
+| sort | 4,262 | `7deec2b3a508eb3afea247a2e039246fa1c542e6c6b7fb92c24716042c54152a` |
 | base64 | 2,455 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
 | sha2, of `.tarn/out/sha2.hex` | 644 | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
