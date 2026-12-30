@@ -70,19 +70,24 @@ pub(super) struct Parts {
     space: String,
     entry: String,
     names: String,
+    bundle: Vec<RunProof>,
 }
 
 impl Parts {
     /// Those of the module `witness` with the namespace `space`, if the last
     /// build divided it. Called in `formal/`, as all of this is.
     pub(super) fn of(witness: &str, space: &str, entry: &str) -> Result<Option<Self>> {
+        if let Some(facets) = facets::read()? {
+            let bundle = runs(witness, facets.len()).map(RunProof::read).collect::<Result<_>>()?;
+            return Ok(Some(Self { witness: witness.into(), space: space.into(), entry: entry.into(), names: String::new(), bundle }));
+        }
         if data(witness) == witness {
             return Ok(None);
         }
         let statements = fs::read_to_string("Statements.lean")?;
         let names = names(&statements, space, entry)
             .map_err(|why| format!("the last build divided the proof for the line 'tx_segments {entry} code witness cuts states' in formal/Statements.lean, which {why} now. Run tarn build again"))?;
-        Ok(Some(Self { witness: witness.into(), space: space.into(), entry: entry.into(), names }))
+        Ok(Some(Self { witness: witness.into(), space: space.into(), entry: entry.into(), names, bundle: vec![] }))
     }
 
     /// Write the witness `text` of a code with `size` bytes, divided if it is
@@ -106,7 +111,7 @@ impl Parts {
     }
 
     fn text(&self, i: usize) -> String {
-        let Self { witness, space, entry, names } = self;
+        let Self { witness, space, entry, names, .. } = self;
         let before = if i == 0 {
             format!("import Main\nimport {}\nimport Tarn.Tx.Segments", code(witness))
         } else {
@@ -120,6 +125,13 @@ impl Parts {
     }
 
     pub(super) fn restore(&self) -> Result<()> {
+        if !self.bundle.is_empty() {
+            for proof in &self.bundle {
+                proof.write(0)?;
+                for i in 1..=proof.count() { proof.write(i)?; }
+            }
+            return Ok(());
+        }
         for i in 0..=last(&self.witness) {
             self.write(i)?;
         }
@@ -127,24 +139,10 @@ impl Parts {
     }
 
     pub(super) fn make(&self) -> Result<()> {
-        self.write(0)?;
-        let log = progress::lake_build(&[&format!("+{}", self.part(0))])?;
-        let count = shard_count(&log)?;
-        for i in 1..=count {
-            self.write(i)?;
+        if !self.bundle.is_empty() {
+            return self.bundle.iter().try_for_each(RunProof::make);
         }
-        for i in count + 1..=MOST {
-            let old = audit::module_path(&self.part(i));
-            if !old.exists() { break; }
-            if fs::read_to_string(&old)?.starts_with(MADE) { fs::remove_file(old)?; }
-        }
-        // Lake can run more than one Lean process even on one thread.
-        // Bound both the number of ready targets and the pool in each.
-        let targets: Vec<_> = (1..=count).map(|i| format!("+{}", self.part(i))).collect();
-        let jobs = env::var("LEAN_NUM_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 4);
-        for batch in targets.chunks(jobs) {
-            progress::lake_build(&batch.iter().map(String::as_str).collect::<Vec<_>>())?;
-        }
+        let count = fanout(|i| self.part(i), |i| self.write(i))?;
         write_changed(&audit::module_path(&self.witness).to_string_lossy(), &hub(&self.witness, count))?;
         println!("The proof has {count} sibling checks below formal/{} and joins in Statements", self.witness.replace('.', "/"));
         Ok(())
@@ -154,6 +152,21 @@ impl Parts {
     /// build writes. `tx::nothing_else` refuses any other.
     pub(super) fn checked(&self) -> Result<Vec<String>> {
         let again = |file: PathBuf, what: &str| Err(format!("formal/{} {what}. Run tarn build --proof-only", file.display()).into());
+        if !self.bundle.is_empty() {
+            for proof in &self.bundle {
+                let count = proof.count();
+                if count == 0 {
+                    return again(audit::module_path(&proof.name), "has no checked siblings");
+                }
+                for i in 0..=count {
+                    let file = audit::module_path(&proof.part(i));
+                    if fs::read_to_string(&file)? != proof.text(i) {
+                        return again(file, "differs from the generated check");
+                    }
+                }
+            }
+            return Ok(modules(&self.witness));
+        }
         let last = last(&self.witness);
         if last == 0 {
             return again(audit::module_path(&self.witness), "imports no part of the proof");
@@ -171,12 +184,102 @@ impl Parts {
     }
 }
 
+/// Generate all siblings from the same data and bound concurrent Lean jobs.
+fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -> Result<usize> {
+    write(0)?;
+    let count = shard_count(&progress::lake_build(&[&format!("+{}", part(0))])?)?;
+    for i in 1..=count { write(i)?; }
+    for i in count+1..=MOST {
+        let old = audit::module_path(&part(i));
+        if !old.exists() { break; }
+        if fs::read_to_string(&old)?.starts_with(MADE) { fs::remove_file(old)?; }
+    }
+    let targets: Vec<_> = (1..=count).map(|i| format!("+{}", part(i))).collect();
+    // Lake can start more than one process even with a single thread.
+    let jobs = env::var("LEAN_NUM_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 4);
+    for batch in targets.chunks(jobs) {
+        progress::lake_build(&batch.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+    Ok(count)
+}
+
+fn runs(witness: &str, count: usize) -> impl Iterator<Item = String> {
+    let prefix = format!("{}Bundled.", witness.strip_suffix("Witness").unwrap_or_default());
+    (0..count).map(|i| format!("Facet{i}Runs")).chain(["RouterRuns".into()]).map(move |name| format!("{prefix}{name}"))
+}
+
+// Keep the files beside Runs so the bundle owns and removes them together.
+fn run_part(name: &str, i: usize) -> String {
+    if i == 0 { format!("{name}Data") } else { format!("{name}Part{i}") }
+}
+
+fn run_count(name: &str) -> usize {
+    let joined = fs::read_to_string(audit::module_path(name)).unwrap_or_default();
+    let prefix = format!("import {name}Part");
+    joined.lines().filter(|line| line.starts_with(&prefix)).take(MOST).count()
+}
+
+/// Split the command emitted by Split.runsText. The original in out is
+/// preserved, so a repeated build never uses a join as its own template.
+struct RunProof {
+    name: String,
+    imports: String,
+    body: String,
+}
+
+impl RunProof {
+    fn read(name: String) -> Result<Self> {
+        let file = name.rsplit('.').next().unwrap();
+        let source = fs::read_to_string(format!("../out/{file}.lean"))?;
+        let (imports, body) = source.split_once("open Tarn hiding dispatch")
+            .filter(|(imports, rest)| imports.starts_with(MADE) && imports.ends_with("import Tarn.Tx.Segments\n") && rest.matches("\ntx_segments ").count() == 1)
+            .ok_or_else(|| format!("expected a generated tx_segments command for {name}"))?;
+        Ok(Self { name, imports: imports.into(), body: format!("open Tarn hiding dispatch{body}") })
+    }
+
+    fn part(&self, i: usize) -> String { run_part(&self.name, i) }
+
+    fn text(&self, i: usize) -> String {
+        let options = format!("set_option tarn.shardWeight {} in\nset_option tarn.shard {i} in\ntx_segments ", bounds().1);
+        let imports = if i == 0 { self.imports.clone() } else { format!("{MADE} Do not edit. -/\nimport {}\n", self.part(0)) };
+        imports + &self.body.replacen("tx_segments ", &options, 1)
+    }
+
+    fn join(&self, n: usize) -> String {
+        let mut text = format!("{MADE} Do not edit. -/\n");
+        for i in 1..=n { text.push_str(&format!("import {}\n", self.part(i))); }
+        text + &self.body
+    }
+
+    fn count(&self) -> usize {
+        let n = run_count(&self.name);
+        if fs::read_to_string(audit::module_path(&self.name)).is_ok_and(|s| s == self.join(n)) { n } else { 0 }
+    }
+
+    fn write(&self, i: usize) -> Result<()> {
+        write_changed(&audit::module_path(&self.part(i)).to_string_lossy(), &self.text(i)).map(drop)
+    }
+
+    fn make(&self) -> Result<()> {
+        let count = fanout(|i| self.part(i), |i| self.write(i))?;
+        write_changed(&audit::module_path(&self.name).to_string_lossy(), &self.join(count))?;
+        println!("The proof of {} has {count} sibling checks", self.name);
+        Ok(())
+    }
+}
+
 /// The module `witness` after those that it says it is divided into.
 pub(super) fn modules(witness: &str) -> Vec<String> {
     let mut modules = vec![];
     if data(witness) != witness {
         modules.push(code(witness));
         modules.extend((0..=last(witness)).map(|i| part(witness, i)));
+    }
+    if let Ok(Some(facets)) = facets::read() {
+        for name in runs(witness, facets.len()) {
+            let count = run_count(&name);
+            if count > 0 { modules.extend((0..=count).map(|i| run_part(&name, i))); }
+        }
     }
     modules.push(witness.into());
     modules
@@ -227,7 +330,7 @@ mod tests {
 
     #[test]
     fn siblings_import_only_the_common_data() {
-        let p = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(), names: "".into() };
+        let p = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(), names: "".into(), bundle: vec![] };
         assert_eq!(shard_count("info: Witness/Data.lean:8:0: Tx check shards 3\n").unwrap(), 3);
         assert!(shard_count("Tx check shards 0").is_err());
         assert!(shard_count("Tx check shards 3x").is_err());
@@ -235,6 +338,26 @@ mod tests {
             let text = p.text(i);
             assert_eq!(text.lines().filter(|s| s.starts_with("import ")).collect::<Vec<_>>(), ["import Witness.Data"]);
             assert!(hub("Witness", 3).contains(&format!("import Witness.Part{i}\n")));
+        }
+    }
+
+    #[test]
+    fn bundled_checks_keep_the_original_namespace_and_share_no_theorems() {
+        let names = runs("My.Witness", 1).collect::<Vec<_>>();
+        assert_eq!(names, ["My.Bundled.Facet0Runs", "My.Bundled.RouterRuns"]);
+        for name in names {
+            let proof = RunProof {
+                name: name.clone(), imports: "import Main\nimport Tarn.Tx.Segments\n".into(),
+                body: "namespace My.Bundled\ntx_segments source code witness cuts states [part0]\nend My.Bundled\n".into(),
+            };
+            assert!(proof.text(0).contains("import Main"));
+            for i in 1..=3 {
+                let text = proof.text(i);
+                assert_eq!(text.lines().filter(|s| s.starts_with("import ")).collect::<Vec<_>>(), [format!("import {name}Data")]);
+                assert!(text.contains(&format!("set_option tarn.shard {i} in\ntx_segments")));
+                assert!(proof.join(3).contains(&format!("import {name}Part{i}\n")));
+            }
+            assert!(proof.join(3).ends_with(&proof.body));
         }
     }
 
