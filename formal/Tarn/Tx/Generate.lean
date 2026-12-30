@@ -175,6 +175,8 @@ structure Fault where
   /-- The stack where a turn ends, and the words of the loop with the node that
       each has to be there. -/
   ends : Option (List Tag × List (Nat × Nat)) := none
+  /-- It is of the source, so no other state or place gets further. -/
+  final : Bool := false
   deriving Inhabited
 
 instance : Coe String Fault := ⟨fun said => {said}⟩
@@ -224,7 +226,7 @@ private def stopped (code : List Nat) (s : CState) (said : String) : Fault :=
     memory, and any open slot there can be it. -/
 private def halted (code : List Nat) (s : CState) (said : String) : Fault :=
   match stopped code s said with
-  | ⟨said,some [],ends⟩ => ⟨said,some ((s.tags ++ s.mem.map (·.tag)).filterMap gap?).eraseDups,ends⟩
+  | why@{waits := some [], ..} => {why with waits := some ((s.tags ++ s.mem.map (·.tag)).filterMap gap?).eraseDups}
   | why => why
 
 /-- The open slots where the words `xs` should lie in memory from `off` on. With
@@ -532,6 +534,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
           break
         match turn j with
         | .error e =>
+          if e.final then .error e
           failed := e
           let own := (e.waits.getD []).filterMap slotOf
           if let some k := own.head? then left := now.pick k ++ left
@@ -835,7 +838,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     if let some names := landing p then
       return ← land a.nodes w code l s goal names
     if let .built base start b xs o p := p then
-      if let some why := uncounted a.nodes false b fs then throw why
+      if let some why := uncounted a.nodes false b fs then .error {said := why, final := true}
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
       return ← grown a.nodes w code l base (fun fs stop size s => do
         let (f,u) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o s
@@ -934,7 +937,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let mut later : Option Fault := none
         -- A word that is open has to get a name wherever the paths meet. With one
         -- each join is tried again, so nothing is left out.
-        let named (e : Fault) : Except Fault Unit := if e.waits.any (!·.isEmpty) then .error e else .ok ()
+        let named (e : Fault) : Except Fault Unit := if e.final || e.waits.any (!·.isEmpty) then .error e else .ok ()
         for (j,again) in (j,false)::left.others.map (·,true) do
           let arms : Except Fault (Discovery × Discovery) := do
             -- A way inside the arm may have to leave the words as `j` has them.
@@ -1015,7 +1018,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
               match discover a w code l role p u goal turn (kept a.nodes [j] fs) with
               | .ok next => return if pc == s.pc then next else {next with spans := (l.key s,b)::next.spans}
               | .error e =>
-                if e.waits.any (!·.isEmpty) then .error e
+                if e.final || e.waits.any (!·.isEmpty) then .error e
                 failed := (failed.map (·.or e)).getD e
           let some (_,q) := opcode code pc | break
           pc := q
