@@ -9,8 +9,8 @@ on:
 permissions:
   contents: read
 
-# After a change of the library only nightly.yml proves Morpho Blue and Solady.
-# To prove them before the merge, run this workflow by hand on the branch.
+# After a change of the library only nightly.yml proves the large benchmarks. To
+# prove them before the merge, run this workflow by hand on the branch.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,11 +40,10 @@ jobs:
       tx_b1: ${{ steps.filter.outputs.tx_b1 }}
       tx_b2: ${{ steps.filter.outputs.tx_b2 }}
       stateless: ${{ steps.filter.outputs.stateless }}
+      frontends: ${{ steps.filter.outputs.frontends }}
       fixtures: ${{ steps.filter.outputs.fixtures }}
       morpho: ${{ steps.filter.outputs.morpho }}
-      morpho_proof: ${{ steps.filter.outputs.morpho_proof }}
       univ3: ${{ steps.filter.outputs.univ3 }}
-      univ3_proof: ${{ steps.filter.outputs.univ3_proof }}
       solady: ${{ steps.filter.outputs.solady }}
       website: ${{ steps.filter.outputs.website }}
     steps:
@@ -61,7 +60,7 @@ jobs:
         run: |
           tx="tx_a1 tx_a2 tx_b1 tx_b2"
           shards="rust_a rust_b $tx stateless fixtures"
-          large="morpho morpho_proof univ3 univ3_proof solady"
+          large="frontends morpho univ3 solady"
           want=" "
           if [ "$EVENT_NAME" != "pull_request" ]; then
             want=" $shards $large website "
@@ -92,25 +91,20 @@ jobs:
                 # Each has a job of its own.
                 benchmarks/morpho-blue/*|benchmarks/uniswap-v3/*|benchmarks/solady/*) jobs= ;;
                 # `tarn check` of each, and the Rust tests that read some.
-                benchmarks/*) jobs="stateless rust_a rust_b" ;;
+                benchmarks/*) jobs="stateless frontends rust_a rust_b" ;;
               esac
               want="$want$jobs "
             done <<< "$changed"
             if grep -qE '^(website/|skills/|\.claude-plugin/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               want="${want}website "
             fi
-            # What lays out a large table compiles the math of Uniswap v3, and
-            # nightly.yml proves it. The proofs of Morpho Blue alone can pass 90
-            # minutes and Solady is fourteen contracts: here only a change of
-            # the benchmark itself runs them, and nightly.yml audits both.
-            if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/[Tt]x|Makefile$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
-              want="${want}univ3 "
-            fi
+            # The large ones take up to an hour and a half. Only a change of one
+            # runs it here, and nightly.yml audits them all.
             if grep -q '^benchmarks/morpho-blue/' <<< "$changed"; then
-              want="${want}morpho morpho_proof "
+              want="${want}morpho "
             fi
             if grep -q '^benchmarks/uniswap-v3/' <<< "$changed"; then
-              want="${want}univ3 univ3_proof "
+              want="${want}univ3 "
             fi
             if grep -q '^benchmarks/solady/' <<< "$changed"; then
               want="${want}solady "
@@ -402,7 +396,9 @@ jobs:
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
         run: /usr/bin/time -v make check-shard-stateless
+      # For a change under benchmarks/ and by hand. nightly.yml builds six of these.
       - name: Check all benchmark frontends (tarn check, with peak RSS)
+        if: needs.changes.outputs.frontends == 'true'
         run: |
           make -C benchmarks/lean-xmss-160 fetch
           for dir in \
@@ -453,7 +449,6 @@ jobs:
     env:
       BENCH: morpho
       PROJECT: benchmarks/morpho-blue
-      PROVE: ${{ needs.changes.outputs.morpho_proof }}
     steps:
       - *checkout
       - *rust
@@ -470,7 +465,6 @@ jobs:
       - &bench-inputs
         name: Hash what the proofs read
         id: inputs
-        if: env.PROVE == 'true'
         shell: bash
         run: |
           hash=$({
@@ -490,7 +484,7 @@ jobs:
       - &bench-proved
         name: Look for a run that proved the same
         id: proved
-        if: env.PROVE == 'true' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: target/${{ env.BENCH }}-proved
@@ -502,21 +496,20 @@ jobs:
 
       - &bench-proof
         name: Check the proofs and export
-        if: env.PROVE == 'true' && steps.proved.outputs.cache-hit != 'true'
+        if: steps.proved.outputs.cache-hit != 'true'
         run: |
           /usr/bin/time -v make "check-$BENCH-proof"
           echo "$GITHUB_REF_NAME" > "target/$BENCH-proved"
       - &bench-remember
         name: Remember what was proved
-        if: env.PROVE == 'true' && steps.proved.outputs.cache-hit != 'true'
+        if: steps.proved.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: target/${{ env.BENCH }}-proved
           key: ${{ steps.inputs.outputs.key }}
 
-  # The steps of morpho-check. A pull request that changes the library or the
-  # optimizer compiles it and proves nothing. Needs no
-  # network: the comparison with the original is `make compare` there.
+  # The steps of morpho-check, and run when that is. Needs no network: the
+  # comparison with the original is `make compare` there.
   univ3-check:
     name: Uniswap v3 math build & proofs
     needs: [changes, build-lean]
@@ -526,7 +519,6 @@ jobs:
     env:
       BENCH: univ3
       PROJECT: benchmarks/uniswap-v3
-      PROVE: ${{ needs.changes.outputs.univ3_proof }}
     steps:
       - *checkout
       - *rust
