@@ -2992,7 +2992,7 @@ For a stateful project it checks those under `formal/` and also the library's
 `Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec
 reads, `Tx/Claims` and `Tx/Ghost`.
 `Tx/Immutable` and `Tx/Constructor` define
-elaborators and have only their pins.
+elaborators and have only their pins. No statement names a definition of theirs.
 This lexical check is separate from the transitive axiom check. The audit
 queries `#print axioms _root_.Verified.bytecode` in `AuditReplay.lean` and
 requires exactly `[propext, Quot.sound]`.

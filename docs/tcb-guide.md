@@ -39,10 +39,13 @@ ends as the function says and leaves the state as it was.
 | | Files | When |
 | --- | --- | --- |
 | 7 | `Run`, `Actions`, `Field`, `External` | Always: storage, events, `msg.sender`, the table of methods |
-| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | External calls and bytes, read-only methods with tests, nested ABI values, signed words, `ecrecover` |
-| 9 | `ImageDef`, `Constructor`, `Immutable`, `Bundle` | A constructor, immutables, a contract split into facets |
+| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | External calls and bytes, read-only methods that ask other accounts, nested ABI values, signed words, `ecrecover` |
+| 9 | `ImageDef`, `Bundle` | A constructor or immutables, a contract split into facets |
 | 10 | `Std` | The parts of the standard library that the source calls |
 | 11 | `Answers`, `Claims`, `Ghost` | Only for the claims of a `Spec.lean` |
+
+These files are definitions alone, but for four bounds of words in `Calls` and `Signed`
+that a definition needs. Their proofs are in other files, most of them with a name that ends in `Proof`.
 
 Then read `Main.lean` of the project. It is the specification: a mistake in it is
 proved as faithfully as the rest. A `Spec.lean` says properties of it.
@@ -63,14 +66,14 @@ proved as faithfully as the rest. A `Spec.lean` says properties of it.
 
 **Why there is one `Machine.lean`.** Stateless and stateful theorems both say
 `Runs` of that file, so there is one EVM to review. It has no gas, no limit of
-memory and no limit of 1,024 words of stack. What a call that runs out of
-these does is outside the theorem. Hashes, precompiles and the answers of other
+1,024 words of stack and no limit of 1,024 calls inside each other. What a call that
+meets one of these does is outside the theorem. Hashes, precompiles and the answers of other
 contracts are parameters: the theorem holds for every value they take.
 
 ## What `tarn audit` checks
 
 - **Pins.** Each file of the library that is listed has the SHA-256 that this
-  `tarn` was built with: 29 for a stateless project, 92 for a stateful one. The
+  `tarn` was built with: 29 for a stateless project, 97 for a stateful one. The
   report has them in three groups. *Semantic definitions* are for you to
   read. *Checker and lemmas* are proved. *Syntax, macros, proof production and
   the definitions beside them* have their hash alone. Some of these define words of
