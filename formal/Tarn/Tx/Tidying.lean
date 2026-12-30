@@ -140,6 +140,14 @@ private def pure_ (i : Nat) (plain : Bool) (p : Path) : Walk Path := do
   let m := (← get).m
   let same ← own i (rename (if plain then m.at_ else image m p.st) n) p
   let mut found := same
+  -- Two loads of the same literal offset need one name: a witness for
+  -- the second read would already be consumed by the first CALLDATALOAD.
+  if let .read x := n then unless plain do
+    if let some off := Match.number m.b (m.at_ x) then
+      -- The optimizer encodes a direct word offset as a u32.
+      if off < 2^32 then
+        found ← node (.word off) p
+        modify fun w => {w with held := m.at_ x :: w.held}
   if let .op o xs := n then unless plain do
     let zero := m.own p.st i == some 0
     if let some v := if zero then some 0 else m.told p.st o xs then

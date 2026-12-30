@@ -43,6 +43,23 @@ private def needed (g : Nodes) (p : Flow) : Bool :=
 
 private def checks (g : Nodes) (p : Flow) : Option Nat := (tidied ⟨g,p⟩).map (requires ·.1.body)
 
+-- A read at the same offset as a direct word shares its name. The same
+-- proposal must fail for a different offset or one taken from the call.
+private def atFour (offset : Node) : Nodes := [.word 4,offset,.read 1,.wvar 3]
+#guard becomes (atFour (.num 4)) (.finish [0,2]) (.finish [0,0])
+#guard only ⟨atFour (.num 4),.finish [0,2]⟩
+  [⟨atFour (.num 36),.finish [0,2]⟩,⟨atFour (.word 36),.finish [0,2]⟩]
+
+-- The graph format stores direct offsets in a u32. A wider offset must
+-- stay a read of a full word, including at the first value that overflows.
+private def folded (off : Nat) : Option Node := do
+  let (a,_) ← tidied ⟨atFour (.num off),.finish [0,2]⟩
+  let .finish [_,j] := a.body | none
+  a.nodes[j]?
+
+#guard folded (2^32-1) == some (.word (2^32-1))
+#guard folded (2^32) == some (.read 1)
+
 /-! ### Bits -/
 
 -- A counter of 64 bits and one more: no sum of the two wraps.
