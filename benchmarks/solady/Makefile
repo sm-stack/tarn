@@ -17,7 +17,7 @@ OUT  := $(UP)/out
 SVM  ?= $(HOME)/Library/Application Support/svm
 SOLC ?= $(SVM)/0.8.34/solc-0.8.34
 SOLC36 ?= $(SVM)/0.8.36/solc-0.8.36
-LIBS := fixed-point bit merkle date-time ecdsa hash sort ownable ownable-roles erc20 weth \
+LIBS := fixed-point bit merkle date-time ecdsa hash sort base64 ownable ownable-roles erc20 weth \
   erc721 erc4626
 # Built as a contract without storage, whose proofs are a package of its own.
 PURE := sha2
@@ -43,7 +43,7 @@ $(PURE:%=check-%): check-%: copies
 copies:
 	@for file in Words Encoded; do for lib in bit date-time; do \
 	  cmp fixed-point/formal/$$file.lean $$lib/formal/$$file.lean || exit 1; done; done
-	@for lib in ecdsa sort; do cmp hash/formal/Given.lean $$lib/formal/Given.lean || exit 1; done
+	@for lib in ecdsa sort base64; do cmp hash/formal/Given.lean $$lib/formal/Given.lean || exit 1; done
 	@cmp hash/formal/Given.lean sha2/spec/Given.lean
 	@for file in Words WideProof; do cmp fixed-point/formal/$$file.lean erc4626/formal/$$file.lean || exit 1; done
 	@cmp erc721/formal/Nested.lean erc4626/formal/Nested.lean
@@ -78,7 +78,7 @@ FLAGS := --optimize --optimize-runs 1000 --metadata-hash none --no-cbor-metadata
 # One for each directory, since a file of the original that imports its neighbour is
 # itself below `solady/`.
 MAPS  := $(foreach d,utils auth tokens,solady/$(d)/=solady/src/$(d)/)
-WRAP  := FixedPoint Bit Merkle DateTime Signature Hash Sort Owned Roles Token Wrapped Nft Vaulted Sha
+WRAP  := FixedPoint Bit Merkle DateTime Signature Hash Sort Codec Owned Roles Token Wrapped Nft Vaulted Sha
 
 reference: fetch
 	@rm -rf $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz && mkdir -p $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz $(OUT)
@@ -109,6 +109,7 @@ CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
 CLAIMS_ecdsa := Spec.Ecdsa.recover_bytes Spec.Ecdsa.message Spec.Ecdsa.canonical_bytes
 CLAIMS_hash := Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff
 CLAIMS_sort := Spec.Sorted.searchSorted_finds Spec.Sorted.union_runs
+CLAIMS_base64 := Spec.Base64.runtime_encode Spec.Base64.runtime_decode Spec.Base64.runtime_round_trip
 CLAIMS_ownable := OwnedSpec.OwnedSpec.complete_result Spec.OwnableSpec.runtime_stranger Spec.OwnableSpec.runtime_create
 CLAIMS_ownable-roles := Spec.RolesSpec.grant_result Spec.RolesSpec.owner_check Spec.RolesSpec.runtime_stranger
 CLAIMS_erc20 := TokenSpec.TokenSpec.permit_result Spec.ERC20Spec.runtime_every_call Spec.ERC20Spec.runtime_transferFrom \
@@ -167,6 +168,7 @@ METHODS_hash := hash($(W)) hash($(W),$(W)) hash($(W),$(W),$(W)) hash($(W),$(W),$
 METHODS_sort := isSorted(uint256[]) isSortedAndUniquified(uint256[]) searchSorted(uint256[],uint256) \
   inSorted(uint256[],uint256) reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
   intersection(uint256[],uint256[]) union(uint256[],uint256[])
+METHODS_base64 := encode(bytes) encode(bytes,bool) encode(bytes,bool,bool) decode(string)
 METHODS_ownable := transferOwnership(address) renounceOwnership() requestOwnershipHandover() \
   cancelOwnershipHandover() completeOwnershipHandover(address) owner() ownershipHandoverExpiresAt(address)
 METHODS_ownable-roles := $(METHODS_ownable) grantRoles(address,uint256) revokeRoles(address,uint256) \
@@ -193,6 +195,7 @@ WRAP_date-time := DateTime
 WRAP_ecdsa := Signature
 WRAP_hash := Hash
 WRAP_sort := Sort
+WRAP_base64 := Codec
 WRAP_ownable := Owned
 WRAP_ownable-roles := Roles
 WRAP_erc20 := Token
