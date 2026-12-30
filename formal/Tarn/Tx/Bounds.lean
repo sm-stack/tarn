@@ -6,9 +6,11 @@
    Every operand has bounds of its own, so what two words have to do with each
    other is lost: nothing here says that `n - n / 4` is no more than `n`. A sum,
    a product or a shift that may wrap can be any word, and so can a difference
-   that may go below zero. A test counts for the two words that it compares,
-   and what it says of one follows from what is known of the other without a
-   look at how that is made. -/
+   that may go below zero.
+
+   The tests on the way order the words that they compare. A word is no more than
+   any word that a chain of tests leads up to, and no less than any that one
+   leads down to, and each of those has what follows from how it is made. -/
 import Tarn.Tx.Narrow
 
 namespace Tarn.Tx.DAG
@@ -157,40 +159,159 @@ theorem two_ok {o a b x y} (hx : a.Has x) (hy : b.Has y) (vx : x < W) (lt : o.ev
     split <;> decide
   · exact .any lt
 
-/-- Word `n` with `a + d ≤ b` known, where `of` says what is known of the
-    other of the two. -/
-def ordered (of : Nat → Bounds) (n a b d : Nat) (s : Bounds) : Bounds :=
-  let s := cond (Nat.beq a n) ⟨s.lo,least s.hi ((of b).hi-d)⟩ s
-  cond (Nat.beq b n) ⟨most s.lo ((of a).lo+d),s.hi⟩ s
+/-! ### Chains of tests -/
 
-theorem ordered_ok {of : Nat → Bounds} {v : Nat → Nat} (all : ∀ i, (of i).Has (v i)) {n a b d s} (h : v a + d ≤ v b)
-    (is : s.Has (v n)) : (ordered of n a b d s).Has (v n) := by
-  have ha := (all a).1
-  have hb := (all b).2
-  unfold ordered
-  have first : (cond (Nat.beq a n) ⟨s.lo,least s.hi ((of b).hi-d)⟩ s : Bounds).Has (v n) := by
-    cases eq : Nat.beq a n
-    · exact is
-    cases Nat.eq_of_beq_eq_true eq
-    exact ⟨is.1,le_least is.2 (by omega)⟩
-  revert first
-  generalize (cond (Nat.beq a n) _ s : Bounds) = s
-  intro is
-  cases eq : Nat.beq b n
-  · exact is
-  cases Nat.eq_of_beq_eq_true eq
-  exact ⟨most_le is.1 (by omega),is.2⟩
+/-- Words `a` and `b` and a number `d`, where a test says that `a + d ≤ b`. -/
+abbrev Tie := Nat × Nat × Nat
 
-end Bounds
-
-/-- What test `t`, which came out true, says of word `n`. -/
-def Bounds.under (of : Nat → Bounds) (c : Ctx) (n : Nat) (s : Bounds) (t : Nat) : Bounds :=
+/-- What test `t`, which came out true, says of two words. -/
+def tie (c : Ctx) (t : Nat) : Option Tie :=
   match c.node t with
-  | some (.op .lt [p,q]) => cond (Nat.blt p t && Nat.blt q t) (s.ordered of n p q 1) s
+  | some (.op .lt [p,q]) => cond (Nat.blt p t && Nat.blt q t) (some (p,q,1)) none
   | some (.op .iszero [y]) => match c.node y with
-    | some (.op .lt [p,q]) => cond (Nat.blt y t && Nat.blt p y && Nat.blt q y) (s.ordered of n q p 0) s
-    | _ => s
-  | _ => s
+    | some (.op .lt [p,q]) => cond (Nat.blt y t && Nat.blt p y && Nat.blt q y) (some (q,p,0)) none
+    | _ => none
+  | _ => none
+
+def ties (c : Ctx) : List Nat → List Tie
+  | [] => []
+  | t::ts => match tie c t with
+    | some x => x :: ties c ts
+    | none => ties c ts
+
+/-- How far word `w` is away, in a list of words that are reached. -/
+def gap (w : Nat) : List (Nat × Nat) → Option Nat
+  | [] => none
+  | (v,d)::r => cond (Nat.beq v w) (some d) (gap w r)
+
+/-- Word `w` is reached, `d` away or more. No word is in the list twice. -/
+def widen (w d : Nat) : List (Nat × Nat) → List (Nat × Nat)
+  | [] => [(w,d)]
+  | (v,b)::r => cond (Nat.beq v w) ((v,most b d)::r) ((v,b) :: widen w d r)
+
+/-- One tie further, up or down. -/
+def climb (up : Bool) (ws : List (Nat × Nat)) (x : Tie) : List (Nat × Nat) :=
+  match gap (cond up x.1 x.2.1) ws with
+  | some d => widen (cond up x.2.1 x.1) (d+x.2.2) ws
+  | none => ws
+
+def reached (ws : List (Nat × Nat)) : Nat := ws.foldl (fun n x => n+x.2+1) 0
+
+/-- All ties again and again until no word is new or further away. A chain that
+    takes no tie twice is done after as many rounds as there are ties, so there
+    are no more: tests that go around in a circle cannot all hold. -/
+def reach (up : Bool) (ts : List Tie) : List Tie → List (Nat × Nat) → List (Nat × Nat)
+  | [],ws => ws
+  | _::left,ws =>
+    let next := ts.foldl (climb up) ws
+    cond (Nat.beq (reached next) (reached ws)) ws (reach up ts left next)
+
+/-- What `of` says of word `n` and of all words that the ties lead to. -/
+def through (ts : List Tie) (of : Nat → Bounds) (n : Nat) : Bounds :=
+  let s := of n
+  ⟨(reach false ts ts [(n,0)]).foldl (fun l x => cond (Nat.beq x.1 n) l (most l ((of x.1).lo+x.2))) s.lo,
+   (reach true ts ts [(n,0)]).foldl (fun h x => cond (Nat.beq x.1 n) h (least h ((of x.1).hi-x.2))) s.hi⟩
+
+section
+variable {v : Nat → Nat}
+
+private def Tied (v : Nat → Nat) (x : Tie) : Prop := v x.1 + x.2.2 ≤ v x.2.1
+
+/-- Each word of the list is that far from word `n`, up or down. -/
+private def Far (v : Nat → Nat) (n : Nat) (up : Bool) (ws : List (Nat × Nat)) : Prop :=
+  ∀ x ∈ ws, cond up (v n + x.2 ≤ v x.1) (v x.1 + x.2 ≤ v n)
+
+private theorem gap_mem {w d} : ∀ {ws : List (Nat × Nat)}, gap w ws = some d → (w,d) ∈ ws
+  | [],h => by cases h
+  | (u,b)::r,h => by
+    unfold gap at h
+    cases eq : Nat.beq u w <;> rw [eq] at h
+    · exact List.mem_cons_of_mem _ (gap_mem h)
+    · cases h; cases Nat.eq_of_beq_eq_true eq; exact List.mem_cons_self ..
+
+private theorem widen_ok {n up w d} (h : cond up (v n + d ≤ v w) (v w + d ≤ v n)) :
+    ∀ {ws : List (Nat × Nat)}, Far v n up ws → Far v n up (widen w d ws)
+  | [],_ => fun x m => by cases List.mem_singleton.mp m; exact h
+  | (u,b)::r,far => by
+    have first := far _ (List.mem_cons_self ..)
+    have rest : Far v n up r := fun x m => far x (List.mem_cons_of_mem _ m)
+    unfold widen
+    cases eq : Nat.beq u w
+    · intro x m
+      rcases List.mem_cons.mp m with rfl | m
+      · exact first
+      · exact widen_ok h rest x m
+    · cases Nat.eq_of_beq_eq_true eq
+      intro x m
+      rcases List.mem_cons.mp m with rfl | m
+      · unfold most
+        cases Nat.ble b d
+        · exact first
+        · exact h
+      · exact rest x m
+
+private theorem climb_ok {n up ws x} (far : Far v n up ws) (h : Tied v x) : Far v n up (climb up ws x) := by
+  obtain ⟨a,b,e⟩ := x
+  have h : v a + e ≤ v b := h
+  unfold climb
+  split
+  · rename_i d eq
+    have at_ := far _ (gap_mem eq)
+    refine widen_ok ?_ far
+    cases up
+    · have at_ : v b + d ≤ v n := at_
+      show v a + (d+e) ≤ v n
+      omega
+    · have at_ : v n + d ≤ v a := at_
+      show v n + (d+e) ≤ v b
+      omega
+  · exact far
+
+private theorem climbs_ok {n up} : ∀ {ts : List Tie} {ws}, (∀ x ∈ ts, Tied v x) → Far v n up ws → Far v n up (ts.foldl (climb up) ws)
+  | [],_,_,far => far
+  | _::ts,_,all,far => climbs_ok (ts := ts) (fun x m => all x (List.mem_cons_of_mem _ m)) (climb_ok far (all _ (List.mem_cons_self ..)))
+
+private theorem reach_ok {n up ts} (all : ∀ x ∈ ts, Tied v x) : ∀ {left : List Tie} {ws}, Far v n up ws → Far v n up (reach up ts left ws)
+  | [],_,far => far
+  | _::_,ws,far => by
+    unfold reach
+    dsimp only
+    cases Nat.beq (reached (ts.foldl (climb up) ws)) (reached ws)
+    · exact reach_ok all (climbs_ok all far)
+    · exact far
+
+theorem through_ok {of : Nat → Bounds} (is : ∀ i, (of i).Has (v i)) {ts n} (all : ∀ x ∈ ts, v x.1 + x.2.2 ≤ v x.2.1) :
+    (through ts of n).Has (v n) := by
+  have start (up) : Far v n up [(n,0)] := fun x m => by cases List.mem_singleton.mp m; cases up <;> exact Nat.le_refl _
+  have low : ∀ (ws : List (Nat × Nat)) l, Far v n false ws → l ≤ v n →
+      ws.foldl (fun l x => cond (Nat.beq x.1 n) l (most l ((of x.1).lo+x.2))) l ≤ v n := by
+    intro ws
+    induction ws with
+    | nil => exact fun _ _ h => h
+    | cons x r ih =>
+      refine fun l far h => ih _ (fun y m => far y (List.mem_cons_of_mem _ m)) ?_
+      have at_ : v x.1 + x.2 ≤ v n := far x (List.mem_cons_self ..)
+      show cond (Nat.beq x.1 n) l _ ≤ v n
+      cases Nat.beq x.1 n
+      · exact most_le h (Nat.le_trans (Nat.add_le_add_right (is x.1).1 _) at_)
+      · exact h
+  have high : ∀ (ws : List (Nat × Nat)) h, Far v n true ws → v n ≤ h →
+      v n ≤ ws.foldl (fun h x => cond (Nat.beq x.1 n) h (least h ((of x.1).hi-x.2))) h := by
+    intro ws
+    induction ws with
+    | nil => exact fun _ _ h => h
+    | cons x r ih =>
+      refine fun m far h => ih _ (fun y m => far y (List.mem_cons_of_mem _ m)) ?_
+      have at_ : v n + x.2 ≤ v x.1 := far x (List.mem_cons_self ..)
+      have most := (is x.1).2
+      show v n ≤ cond (Nat.beq x.1 n) m _
+      cases Nat.beq x.1 n
+      · exact le_least h (by omega)
+      · exact h
+  exact ⟨low _ _ (reach_ok all (start _)) (is n).1,high _ _ (reach_ok all (start _)) (is n).2⟩
+
+end
+end Bounds
 
 /-- The node alone, and that a word of the facts is below 2^160. -/
 def plain (c : Ctx) (fs : List Nat) (n : Nat) : Bounds :=
@@ -198,45 +319,46 @@ def plain (c : Ctx) (fs : List Nat) (n : Nat) : Bounds :=
   | some (.num m) => ⟨m,m⟩
   | _ => cond (elem n fs) ⟨0,2^160-1⟩ .any
 
-/-- The same with the tests of the word against another. -/
-def near (c : Ctx) (fs : List Nat) (n : Nat) : Bounds := fs.foldl (Bounds.under (plain c fs) c n) (plain c fs n)
+/-- The same with how the node is made, where `of` is of its operands. -/
+def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bounds :=
+  let s := plain c fs n
+  let made := match c.node n with
+    | some (.op o [x]) => cond (Nat.blt x n) (Bounds.one o (of x)) .any
+    | some (.op o [x,y]) => cond (Nat.blt x n && Nat.blt y n) (Bounds.two o (of x) (of y)) .any
+    | _ => .any
+  ⟨Bounds.most s.lo made.lo,Bounds.least s.hi made.hi⟩
 
-/-- What is known of word `n`: from its tests and from the words that it is made
-    of, no deeper than the first argument says. -/
+/-- What is known of word `n`: from the words that it is made of, no deeper than
+    the first argument says, and from those that tests lead to. -/
 def bounds (c : Ctx) (fs : List Nat) : Nat → Nat → Bounds
-  | 0,n => near c fs n
-  | k+1,n =>
-    let s := near c fs n
-    let made := match c.node n with
-      | some (.op o [x]) => cond (Nat.blt x n) (Bounds.one o (bounds c fs k x)) .any
-      | some (.op o [x,y]) => cond (Nat.blt x n && Nat.blt y n) (Bounds.two o (bounds c fs k x) (bounds c fs k y)) .any
-      | _ => .any
-    -- A test against a word whose own tests bound it.
-    fs.foldl (Bounds.under (near c fs) c n) ⟨Bounds.most s.lo made.lo,Bounds.least s.hi made.hi⟩
+  | 0,n => Bounds.through (Bounds.ties c fs) (plain c fs) n
+  | k+1,n => Bounds.through (Bounds.ties c fs) (Bounds.own c fs (bounds c fs k)) n
 
 section
 variable {g : Nodes} {cd : TxCall} {e : Kernel.Env} {fs : List Nat}
 
-private theorem under_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g cd e i)) (l : Low g cd e fs) {n s t} (mem : t ∈ fs)
-    (is : s.Has (value g cd e n)) : (Bounds.under of (bare g) n s t).Has (value g cd e n) := by
+private theorem tie_ok (l : Low g cd e fs) {t x} (mem : t ∈ fs) (h : Bounds.tie (bare g) t = some x) :
+    value g cd e x.1 + x.2.2 ≤ value g cd e x.2.1 := by
   have hc := bare_ok g
   have true_ := l.tests t mem
-  unfold Bounds.under
-  split
+  unfold Bounds.tie at h
+  split at h
   · rename_i p q nd
-    cases ok : Nat.blt p t && Nat.blt q t
-    · exact is
+    cases ok : Nat.blt p t && Nat.blt q t <;> rw [ok] at h
+    · cases h
+    cases h
     simp only [Bool.and_eq_true,Nat.blt_eq] at ok
     have den : value g cd e t = if value g cd e p < value g cd e q then 1 else 0 :=
       Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨ok.1,ok.2,trivial⟩ : allBelow _ [_,_])
     have ne := true_ (by unfold isTest; rw [nd])
     rw [den] at ne
-    exact Bounds.ordered_ok all (Decidable.byContradiction fun no => ne (ite_eq_right no)) is
+    exact Decidable.byContradiction fun no => ne (ite_eq_right no)
   · rename_i y nd
-    split
+    split at h
     · rename_i p q ny
-      cases ok : Nat.blt y t && Nat.blt p y && Nat.blt q y
-      · exact is
+      cases ok : Nat.blt y t && Nat.blt p y && Nat.blt q y <;> rw [ok] at h
+      · cases h
+      cases h
       simp only [Bool.and_eq_true,Nat.blt_eq] at ok
       have den : value g cd e t = if value g cd e y = 0 then 1 else 0 :=
         Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨ok.1.1,trivial⟩ : allBelow _ [_])
@@ -244,17 +366,24 @@ private theorem under_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g
         Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc ny) (⟨ok.1.2,ok.2,trivial⟩ : allBelow _ [_,_])
       have ne := true_ (by unfold isTest; rw [nd])
       rw [den,den'] at ne
-      refine Bounds.ordered_ok all (Nat.le_of_not_lt fun lt => ne ?_) is
+      refine Nat.le_of_not_lt fun lt => ne ?_
       rw [Nat.add_zero] at lt
       rw [ite_eq_left lt]; rfl
-    · exact is
-  · exact is
+    · cases h
+  · cases h
 
-private theorem unders_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g cd e i)) (l : Low g cd e fs) {n} :
-    ∀ (ts : List Nat) (s : Bounds), (∀ t ∈ ts, t ∈ fs) → s.Has (value g cd e n) →
-      (ts.foldl (Bounds.under of (bare g) n) s).Has (value g cd e n)
-  | [],_,_,h => h
-  | t::ts,_,sub,h => unders_ok all l ts _ (fun t h => sub t (List.mem_cons_of_mem _ h)) (under_ok all l (sub t (List.mem_cons_self ..)) h)
+private theorem ties_ok (l : Low g cd e fs) : ∀ {ts : List Nat}, (∀ t ∈ ts, t ∈ fs) →
+    ∀ x ∈ Bounds.ties (bare g) ts, value g cd e x.1 + x.2.2 ≤ value g cd e x.2.1
+  | [],_,_,m => by cases m
+  | t::ts,sub,x,m => by
+    have rest := ties_ok l (ts := ts) fun t h => sub t (List.mem_cons_of_mem _ h)
+    unfold Bounds.ties at m
+    split at m
+    · rename_i eq
+      rcases List.mem_cons.mp m with rfl | m
+      · exact tie_ok l (sub t (List.mem_cons_self ..)) eq
+      · exact rest x m
+    · exact rest x m
 
 private theorem mem_facts {x : Nat} : ∀ {xs : List Nat}, elem x xs = true → x ∈ xs
   | [],h => by cases h
@@ -277,38 +406,36 @@ private theorem plain_ok (n) : (plain (bare g) fs n).Has (value g cd e n) := by
     · exact .any (lt n)
     · exact ⟨Nat.zero_le _,Nat.le_sub_one_of_lt (l.small _ (mem_facts is))⟩
 
-private theorem near_ok (n) : (near (bare g) fs n).Has (value g cd e n) :=
-  unders_ok (plain_ok l lt) l fs _ (fun _ h => h) (plain_ok l lt n)
+private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g cd e i)) (n) : (Bounds.own (bare g) fs of n).Has (value g cd e n) := by
+  have hc := bare_ok g
+  have made : ∀ {s : Bounds}, s.Has (value g cd e n) →
+      (⟨Bounds.most (plain (bare g) fs n).lo s.lo,Bounds.least (plain (bare g) fs n).hi s.hi⟩ : Bounds).Has (value g cd e n) := fun h =>
+    ⟨Bounds.most_le (plain_ok l lt n).1 h.1,Bounds.le_least (plain_ok l lt n).2 h.2⟩
+  unfold Bounds.own
+  refine made ?_
+  split
+  · rename_i o x nd
+    cases ok : Nat.blt x n
+    · exact .any (lt n)
+    have den : value g cd e n = o.eval [value g cd e x] :=
+      Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨Nat.blt_eq.mp ok,trivial⟩ : allBelow _ [_])
+    have small := lt n
+    rw [den] at small ⊢
+    exact Bounds.one_ok (all x) (lt x) small
+  · rename_i o x y nd
+    cases ok : Nat.blt x n && Nat.blt y n
+    · exact .any (lt n)
+    simp only [Bool.and_eq_true,Nat.blt_eq] at ok
+    have den : value g cd e n = o.eval [value g cd e x,value g cd e y] :=
+      Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨ok.1,ok.2,trivial⟩ : allBelow _ [_,_])
+    have small := lt n
+    rw [den] at small ⊢
+    exact Bounds.two_ok (all x) (all y) (lt x) small
+  · exact .any (lt n)
 
 theorem bounds_ok : ∀ k n, (bounds (bare g) fs k n).Has (value g cd e n)
-  | 0,n => near_ok l lt n
-  | k+1,n => by
-    have hc := bare_ok g
-    unfold bounds
-    refine unders_ok (near_ok l lt) l fs _ (fun _ h => h) ?_
-    have made : ∀ {s : Bounds}, s.Has (value g cd e n) →
-        (⟨Bounds.most (near (bare g) fs n).lo s.lo,Bounds.least (near (bare g) fs n).hi s.hi⟩ : Bounds).Has (value g cd e n) := fun h =>
-      ⟨Bounds.most_le (near_ok l lt n).1 h.1,Bounds.le_least (near_ok l lt n).2 h.2⟩
-    refine made ?_
-    split
-    · rename_i o x nd
-      cases ok : Nat.blt x n
-      · exact .any (lt n)
-      have den : value g cd e n = o.eval [value g cd e x] :=
-        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨Nat.blt_eq.mp ok,trivial⟩ : allBelow _ [_])
-      have small := lt n
-      rw [den] at small ⊢
-      exact Bounds.one_ok (bounds_ok k x) (lt x) small
-    · rename_i o x y nd
-      cases ok : Nat.blt x n && Nat.blt y n
-      · exact .any (lt n)
-      simp only [Bool.and_eq_true,Nat.blt_eq] at ok
-      have den : value g cd e n = o.eval [value g cd e x,value g cd e y] :=
-        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨ok.1,ok.2,trivial⟩ : allBelow _ [_,_])
-      have small := lt n
-      rw [den] at small ⊢
-      exact Bounds.two_ok (bounds_ok k x) (bounds_ok k y) (lt x) small
-    · exact .any (lt n)
+  | 0,_ => Bounds.through_ok (plain_ok l lt) (ties_ok l fun _ h => h)
+  | k+1,_ => Bounds.through_ok (own_ok l lt (bounds_ok k)) (ties_ok l fun _ h => h)
 
 end
 end Tarn.Tx.DAG

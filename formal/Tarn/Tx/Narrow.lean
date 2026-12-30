@@ -4,7 +4,9 @@
    the way to the call, CALLER or ADDRESS, and the address of a creation. A
    fact ends where a loop or a method starts, and where a word is bound that
    the node may read. A test that bounds a word by a small number is a fact as
-   well, so that a loop in the turns of another one has a closer bound. -/
+   well, so that a loop in the turns of another one has a closer bound. So is one
+   that came out true and orders two words: what is known of one of them, then or
+   later, bounds the other (`Bounds`). -/
 import Tarn.Tx.Loop
 
 namespace Tarn.Tx.DAG
@@ -20,12 +22,13 @@ def isTest (c : Ctx) (i : Nat) : Bool :=
 def note (c : Ctx) (p : Nat) (fs : List Nat) : List Nat := cond (isTest c p) fs (p::fs)
 
 /-- `x` came out true and is the zero of `y`, which compares a small number
-    with a word. -/
+    with a word, or two words. -/
 def caps (c : Ctx) (x y : Nat) (fs : List Nat) : List Nat :=
   match c.node y with
-  | some (.op .lt [p,_]) => match c.node p with
-    | some (.num m) => cond (Nat.blt m (2^128)) (x::fs) fs
-    | _ => fs
+  | some (.op .lt [p,q]) => match c.node p,c.node q with
+    | some (.num m),_ => cond (Nat.blt m (2^128)) (x::fs) fs
+    | _,some (.num _) => fs
+    | _,_ => x::fs
   | _ => fs
 
 /-- What a test says that came out not zero, or zero. -/
@@ -41,6 +44,8 @@ def learn (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
         (match yes,c.node p,c.node q with
           | true,_,some (.num m) => cond (Nat.ble m (2^160)) (note c p (cond (Nat.ble m (2^128)) (x::fs) fs)) fs
           | false,some (.num m),_ => cond (Nat.blt m (2^160)) (note c q fs) fs
+          | true,some (.num _),_ => fs
+          | true,_,_ => x::fs
           | _,_,_ => fs) fs
     | some (.op .eq [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x)
         (match c.node p,c.node q with
@@ -95,6 +100,7 @@ theorem Low.caps {x y fs} (one : value g cd e x ≤ 1) (h : value g cd e x ≠ 0
       · exact l
       · exact l.test one h
     · exact l
+    · exact l.test one h
   · exact l
 
 theorem learn_ok (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low g cd e fs →
@@ -170,6 +176,8 @@ theorem learn_ok (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low g cd e fs →
         have small := Nat.blt_eq.mp small
         rw [eq] at h
         split at h <;> first | (simp at h; done) | omega
+      · exact l
+      · exact l.test one (h0.mp rfl)
       · exact l
     · rename_i p q nd
       cases ok : yes && Nat.blt p x && Nat.blt q x
