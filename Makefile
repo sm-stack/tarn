@@ -152,7 +152,7 @@ test:
 test-units:
 	cargo test --release --workspace --lib --bins --examples $(addprefix --test ,$(filter-out project,$(ROOT_TESTS)) $(MEMBER_TESTS))
 	cargo test --release --workspace --doc
-	cargo test --release --test smith -- --ignored slice
+	cargo test --release --test smith -- --ignored --test-threads=1 slice
 
 test-project:
 	cargo test --release --workspace --test project

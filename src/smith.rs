@@ -211,7 +211,12 @@ fn cases() -> Vec<Case> {
     made.into_iter().map(Case::Made).chain((0..NAMED.len()).map(Case::Named)).collect()
 }
 
-/// The gaps by what a refusal says, from the design of the next phases.
+/// What `Smith.lay` and TxExport.lean say of exit code 1 of the optimizer.
+const NO_LAYOUT: &str = "the optimizer exited with 1";
+
+/// The gaps by what a refusal says, from the design of the next phases. What
+/// none of these says is no known refusal, and `hold` fails on it: Lean says of
+/// a timeout or of a wrong source what it says of a gap.
 const CAUSES: [(&str, &str); 16] = [
     ("a loop writes a list while a table is there", "K1"),
     ("a list was handed over with other bytes behind it before", "K2"),
@@ -231,6 +236,8 @@ const CAUSES: [(&str, &str); 16] = [
     (" PC ", "witness"),
 ];
 
+const UNKNOWN: &str = "unknown";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Status {
     /// With the peak of memory in MB where the kernel proved it and it ran.
@@ -246,7 +253,9 @@ impl Status {
         match self {
             Status::Proves(_) => "",
             Status::Inherent(limit, _) => limit,
-            Status::Refused(why) => CAUSES.iter().find(|(said, _)| why.contains(said)).map_or("other", |c| c.1),
+            // The whole of it: a crash says 101.
+            Status::Refused(why) if why == NO_LAYOUT => "layout",
+            Status::Refused(why) => CAUSES.iter().find(|(said, _)| why.contains(said)).map_or(UNKNOWN, |c| c.1),
         }
     }
 
@@ -272,7 +281,7 @@ impl std::fmt::Display for Status {
 fn root() -> PathBuf { env!("CARGO_MANIFEST_DIR").into() }
 
 fn ledger() -> BTreeMap<String, Status> {
-    let text = fs::read_to_string(root().join(LEDGER)).unwrap_or_default();
+    let text = fs::read_to_string(root().join(LEDGER)).expect(LEDGER);
     text.lines().filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| l.split_once(" | ").map(|(id, status)| (id.trim().into(), Status::read(status))).expect("a line of the ledger")).collect()
 }
@@ -286,9 +295,20 @@ fn work(name: &str) -> PathBuf {
     dir
 }
 
-/// Read each case and lay it out, one Lean after another. A refusal of one is
-/// its status and says nothing of the others.
-fn attempt(name: &str, cases: &[Case]) -> Vec<Status> {
+/// What Lean says of a file, a message in JSON a line. Exit code 1 is an error
+/// in the source, which can be a refusal. A panic or a signal gives another one.
+fn lean(dir: &Path, file: &str) -> String {
+    let out = Command::new("lean").current_dir(dir).env("LEAN_PATH", root().join("formal/.lake/build/lib/lean"))
+        .env("LEAN_ABORT_ON_PANIC", "1").args(["--json", file]).output().expect("lean of the pinned toolchain");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(matches!(out.status.code(), Some(0 | 1)), "Lean ended with {} on {file}: {said}{}", out.status, String::from_utf8_lossy(&out.stderr));
+    said
+}
+
+/// Read each case and lay it out with the optimizer `cmd`, one Lean after
+/// another. A refusal of one is its status and says nothing of the others. What
+/// is no refusal ends the test.
+fn attempt_with(cmd: &str, name: &str, cases: &[Case]) -> Vec<Status> {
     let dir = work(name);
     let head = include_str!("../tests/smith/Head.lean");
     let mut all = Vec::new();
@@ -296,15 +316,15 @@ fn attempt(name: &str, cases: &[Case]) -> Vec<Status> {
         let (mut text, mut starts) = (head.to_string(), Vec::new());
         for (i, case) in some.iter().enumerate() {
             starts.push(text.lines().count() + 1);
-            write!(text, "{}#eval Smith.lay \"c{i}\" {:?} c{i}_entry.ap (embedded_image% c{i}_entry).length\n\n", case.source(&format!("c{i}")), env!("CARGO_BIN_EXE_tarn")).unwrap();
+            // Each has files of its own: none may read those of another.
+            write!(text, "{}#eval Smith.lay \"c{at}_{i}\" {cmd:?} c{i}_entry.ap (embedded_image% c{i}_entry).length\n\n", case.source(&format!("c{i}"))).unwrap();
         }
         fs::write(dir.join(format!("formal/Cases{at}.lean")), text).unwrap();
-        let out = Command::new("lean").current_dir(dir.join("formal")).env("LEAN_PATH", root().join("formal/.lake/build/lib/lean"))
-            .args(["--json", &format!("Cases{at}.lean")]).output().expect("lean of the pinned toolchain");
         let mut found: Vec<Option<Status>> = vec![None; some.len()];
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
+        for line in lean(&dir.join("formal"), &format!("Cases{at}.lean")).lines() {
             let Ok(said) = serde_json::from_str::<serde_json::Value>(line) else { panic!("{line}") };
             let text = said["data"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(!text.starts_with("smith broken:"), "no refusal: {text}");
             // Without the state of the stack, which says nothing of the cause.
             let text = text.split(", ⟨").next().unwrap().to_string();
             let from = said["pos"]["line"].as_u64().unwrap() as usize;
@@ -315,7 +335,7 @@ fn attempt(name: &str, cases: &[Case]) -> Vec<Status> {
             else if let Some(status) = text.strip_prefix("smith ") { found[slot] = Some(Status::read(status)); }
         }
         all.extend(found.into_iter().zip(some).map(|(status, case)| {
-            let status = status.unwrap_or_else(|| panic!("{} has no status: {}", case.id(), String::from_utf8_lossy(&out.stderr)));
+            let status = status.unwrap_or_else(|| panic!("{} has no status", case.id()));
             match (case, status) {
                 (Case::Named(i), Status::Refused(why)) if !NAMED[*i].1.is_empty() => Status::Inherent(NAMED[*i].1.into(), why),
                 (_, status) => status,
@@ -324,6 +344,8 @@ fn attempt(name: &str, cases: &[Case]) -> Vec<Status> {
     }
     all
 }
+
+fn attempt(name: &str, cases: &[Case]) -> Vec<Status> { attempt_with(env!("CARGO_BIN_EXE_tarn"), name, cases) }
 
 /// The fewest atoms that are still refused, with the first of each other axis
 /// in place of the rest.
@@ -335,11 +357,13 @@ fn shrink(atoms: Atoms) -> Option<String> {
     Some(format!("{} ({})", (0..4).filter(|i| least >> i & 1 == 1).map(|i| names[i]).collect::<Vec<_>>().join(" + "), status[least]))
 }
 
-/// What the ledger said against what is so now: every case that proved does.
+/// What the ledger said against what is so now: every case that proved does,
+/// and every refusal is one that is known.
 fn hold(cases: &[Case], now: &[Status]) {
     let before = ledger();
     let mut worse = Vec::new();
     for (case, now) in cases.iter().zip(now) {
+        if now.cause() == UNKNOWN { worse.push(format!("{}: CAUSES has no such refusal: {now}", case.id())); }
         // Of a new case the ledger says nothing: a unit test asks for it.
         let Some(was) = before.get(&case.id()) else { continue };
         if was.proves() && !now.proves() {
@@ -376,14 +400,22 @@ fn held(i: usize) -> U256 { n(1000 + i) }
 type Log = (bool, Vec<U256>, Vec<u8>);
 
 /// What a run leaves: the bytes that it returned, or reverted with, the logs
-/// and what `S.map` has at 0 to 63.
-#[derive(Debug, PartialEq, Default)]
+/// and all of the storage, without the slots that are 0.
+#[derive(Debug, PartialEq)]
 struct End {
     output: Vec<u8>,
     reverts: bool,
     logs: Vec<Log>,
-    map: BTreeMap<usize, U256>,
+    storage: BTreeMap<U256, U256>,
 }
+
+/// Where `S.map` has key `i`.
+fn slot(i: usize) -> U256 { hash(&words(&[n(i), n(1)])) }
+
+/// The storage before each run: `S.cell`, which no case writes, and `S.map`.
+fn before() -> BTreeMap<U256, U256> { (0..64).map(|i| (slot(i), held(i))).chain([(U256::ZERO, n(77))]).collect() }
+
+fn reverted(output: Vec<u8>) -> End { End { output, reverts: true, logs: vec![], storage: before() } }
 
 impl Case {
     /// What a call with `count` for `n` has to do, from the atoms.
@@ -396,7 +428,7 @@ impl Case {
             "third" => count.div_ceil(3),
             _ => 1 << (usize::BITS - count.leading_zeros()),
         };
-        let mut end = End::default();
+        let mut end = End { reverts: false, ..reverted(vec![]) };
         let taken = &xs[..m];
         let sum: U256 = taken.iter().sum();
         let flat = |f: &dyn Fn(usize) -> [U256; 2]| words(&(0..m).flat_map(f).collect::<Vec<_>>());
@@ -418,7 +450,7 @@ impl Case {
         let turns: Vec<usize> = match CONTROL[c].0 {
             "join" if count <= 3 => vec![],
             "exit" if count == 2 => return End { output: words(&[n(7)]), ..end },
-            "require" if count == 3 => return End { output: [&keccak(b"Bad(uint256)")[..4], &words(&[n(3)])].concat(), reverts: true, ..End::default() },
+            "require" if count == 3 => return reverted([&keccak(b"Bad(uint256)")[..4], &words(&[n(3)])].concat()),
             "seq" | "join" | "exit" | "require" => vec![0],
             "break" => (0..m.min(2)).collect(),
             "for-if" => (0..m.min(count)).collect(),
@@ -428,11 +460,13 @@ impl Case {
         let mut z = U256::ZERO;
         for i in turns {
             // An index past the table: Panic(0x32).
-            let Some(x) = item(i) else { return End { output: [&[0x4e, 0x48, 0x7b, 0x71][..], &words(&[n(0x32)])].concat(), reverts: true, ..End::default() } };
+            let Some(x) = item(i) else { return reverted([&[0x4e, 0x48, 0x7b, 0x71][..], &words(&[n(0x32)])].concat()) };
             let call = |bytes: &[u8]| (false, vec![], bytes.to_vec());
             match EFFECT[e].0 {
                 "sload" => z = z.wrapping_add(if x < n(64) { held(x.to()) } else { U256::ZERO }),
-                "sstore" => drop(end.map.insert(i, x)),
+                // A slot that is 0 is no slot.
+                "sstore" if x.is_zero() => { end.storage.remove(&slot(i)); }
+                "sstore" => { end.storage.insert(slot(i), x); }
                 "log" => end.logs.push((true, vec![n(1)], words(&[x]))),
                 "log-bytes" => end.logs.push((true, vec![n(2)], [words(&[x]), last[0].clone()].concat())),
                 "call" => end.logs.push(call(&words(&[x]))),
@@ -460,8 +494,7 @@ impl Case {
         let mut world = World::new(code);
         let other = evmrun::Address::repeat_byte(0x77);
         world.deploy(other, &answers());
-        let slot = |i: usize| hash(&words(&[n(i), n(1)]));
-        (0..64).for_each(|i| world.set_storage(TARGET, slot(i), held(i)));
+        before().into_iter().for_each(|(slot, x)| world.set_storage(TARGET, slot, x));
         let xs = items();
         let mut data = keccak(format!("{name}(address,uint256,uint256[],bytes,(uint256,uint256))").as_bytes())[..4].to_vec();
         let to = U256::from_be_slice(other.as_slice());
@@ -472,12 +505,11 @@ impl Case {
         data.resize(data.len().next_multiple_of(32) + 4, 0);
         let result = world.transact(evmrun::Address::repeat_byte(0x11), U256::ZERO, &data).0;
         let logs = result.logs().iter().map(|log| (log.address == TARGET, log.data.topics().iter().map(|t| U256::from_be_bytes(t.0)).collect(), log.data.data.to_vec()));
-        let now = world.storage(TARGET);
         End {
             output: result.output().unwrap_or_else(|| panic!("{}: {result:?}", self.id())).to_vec(),
             reverts: !result.is_success(),
             logs: logs.collect(),
-            map: (0..64).filter_map(|i| now.get(&slot(i)).filter(|v| **v != held(i)).map(|v| (i, *v))).collect(),
+            storage: world.storage(TARGET),
         }
     }
 }
@@ -493,6 +525,35 @@ fn every_pair_of_atoms_is_in_a_case_and_every_case_in_the_ledger() {
     let ids: BTreeSet<_> = cases.iter().map(|c| c.id()).collect();
     assert_eq!(ids.len(), cases.len());
     assert_eq!(ids, ledger().into_keys().collect(), "run make smith-ledger");
+}
+
+/// Codes that write one slot each: `S.cell`, a slot of no field, and the first
+/// of `S.map`, which becomes 0.
+#[test]
+fn a_run_sees_every_slot() {
+    // Arrange
+    let run = |code: &[u8]| Case::Made([0; 4]).run("c0", code, 1).storage;
+    let clear = [&[0x5f, 0x7f][..], &slot(0).to_be_bytes::<32>(), &[0x55, 0]].concat();
+    // Act and assert
+    assert_eq!(run(&[0]), before());
+    for code in [&[0x60, 1, 0x5f, 0x55, 0][..], &[0x60, 1, 0x61, 3, 0xe8, 0x55, 0], &clear] { assert_ne!(run(code), before(), "{code:?}"); }
+}
+
+/// The code of one table can be refused where that of each method is not. That
+/// has to be a refusal of the checker or no layout, and no crash.
+fn refused(said: &str) -> bool {
+    let line = said.lines().find_map(|l| l.split_once("uncaught exception: ").map(|l| l.1.trim()));
+    line.is_some_and(|l| matches!(Status::Refused(l.into()).cause(), "witness" | "layout"))
+}
+
+#[test]
+fn a_crash_is_no_refusal() {
+    assert!(refused("uncaught exception: no write of node 3 to the buffer from PC 7 on, ⟨7⟩") && refused("x\nuncaught exception: the optimizer exited with 1\n"));
+    for said in ["", "uncaught exception: the optimizer exited with 101", "PANIC at f: PC 3", "uncaught exception: no such file or directory (error code: 2)"] {
+        assert!(!refused(said), "{said}");
+    }
+    assert_eq!(Status::Refused("the optimizer exited with 101".into()).cause(), UNKNOWN);
+    assert_eq!(Status::Refused("(deterministic) timeout at `whnf`".into()).cause(), UNKNOWN);
 }
 
 /// Prove `some` as the methods of one project and run each. The peak of memory
@@ -532,8 +593,9 @@ fn prove(some: &[Case]) -> Result<u64, String> {
     Ok(peak)
 }
 
-/// Of the cases that prove, some that have every atom of them.
-fn chosen(cases: &[Case], now: &[Status]) -> Vec<Case> {
+/// Of the cases that prove, some that have every atom of them, and all that the
+/// ledger `had` as proved by the kernel, whatever else proves by now.
+fn chosen(cases: &[Case], now: &[Status], had: &BTreeMap<String, Status>) -> Vec<Case> {
     let atoms = |c: &Case| if let Case::Made(atoms) = c { atoms.iter().copied().enumerate().collect() } else { BTreeSet::new() };
     let proved: Vec<_> = cases.iter().zip(now).filter(|(_, s)| s.proves()).map(|(c, _)| *c).collect();
     let (mut open, mut out): (BTreeSet<_>, _) = (proved.iter().flat_map(atoms).collect(), vec![]);
@@ -542,7 +604,33 @@ fn chosen(cases: &[Case], now: &[Status]) -> Vec<Case> {
         atoms(&best).iter().for_each(|a| { open.remove(a); });
         out.push(best);
     }
+    for case in cases { if matches!(had.get(&case.id()), Some(Status::Proves(Some(_)))) && !out.contains(case) { out.push(*case); } }
     out
+}
+
+/// The cases of `had` that the kernel proved and that `now` does not say so of.
+fn dropped(cases: &[Case], now: &[Status], had: &BTreeMap<String, Status>) -> Vec<String> {
+    let proved = |s: &Status| matches!(s, Status::Proves(Some(_)));
+    let still: BTreeSet<_> = cases.iter().zip(now).filter(|(_, s)| proved(s)).map(|(c, _)| c.id()).collect();
+    had.iter().filter(|(id, s)| proved(s) && !still.contains(*id)).map(|(id, _)| id.clone()).collect()
+}
+
+#[test]
+fn a_case_that_starts_to_prove_takes_no_other_out_of_the_proofs() {
+    // Arrange
+    let (cases, had) = (cases(), ledger());
+    let now: Vec<_> = cases.iter().map(|c| match &had[&c.id()] { Status::Proves(_) => Status::Proves(None), other => other.clone() }).collect();
+    let kernel = |some: Vec<Case>, now: &[Status]| cases.iter().zip(now).map(|(c, s)| if some.contains(c) { Status::Proves(Some(1)) } else { s.clone() }).collect::<Vec<_>>();
+    for (i, gap) in now.iter().enumerate().filter(|(_, s)| !s.proves()) {
+        let mut now = now.clone();
+        now[i] = Status::Proves(None);
+        // Act
+        let some = chosen(&cases, &now, &had);
+        // Assert
+        assert_eq!(dropped(&cases, &kernel(some, &now), &had), Vec::<String>::new(), "{} ({gap})", cases[i].id());
+    }
+    // The ledger has some, and without them the check says so.
+    assert!(!dropped(&cases, &now, &had).is_empty());
 }
 
 /// All four stages. The status of each case, with the peak of those proved.
@@ -551,15 +639,18 @@ fn full(cases: &[Case]) -> Vec<Status> {
     let mut now = attempt("all", cases);
     println!("O1 and O2: {} cases in {:.0?}", cases.len(), start.elapsed());
     hold(cases, &now);
-    let (start, some) = (std::time::Instant::now(), chosen(cases, &now));
+    let had = ledger();
+    let (start, some) = (std::time::Instant::now(), chosen(cases, &now, &had));
     for group in some.chunks(4) {
         let peaks = prove(group).map(|peak| vec![peak; group.len()]).unwrap_or_else(|why| {
-            // The code of one table can be refused where that of each method is not.
+            assert!(group.len() > 1 && refused(&why), "{why}");
             println!("One at a time: {}", why.lines().filter(|l| l.contains("no proof of") || l.contains("exception")).collect::<Vec<_>>().join("\n  "));
             group.iter().map(|case| prove(&[*case]).unwrap_or_else(|why| panic!("{why}"))).collect()
         });
         for (case, peak) in group.iter().zip(peaks) { now[cases.iter().position(|c| c == case).unwrap()] = Status::Proves(Some(peak)); }
     }
+    let lost = dropped(cases, &now, &had);
+    assert!(lost.is_empty(), "the ledger has these as proved, and nothing proved them now: {lost:?}");
     println!("O3 and O4: {} cases in {:.0?}", some.len(), start.elapsed());
     now
 }
@@ -606,6 +697,36 @@ fn slice() {
     hold(&cases, &now);
     // A table and a write to storage, whatever the control and the bound.
     if let Some(least) = shrink([3, 4, 1, 1]) { assert!(least.starts_with("table + sstore (refused:"), "{least}"); }
+}
+
+/// Exit code 1 of the optimizer is a refusal. Any other one, an optimizer that
+/// is not there and a panic of Lean end the test.
+#[test]
+#[ignore = "requires the pinned Lean toolchain"]
+fn slice_tells_a_crash_from_a_refusal() {
+    // Arrange
+    use std::os::unix::fs::PermissionsExt;
+    let dir = work("crash");
+    let fake = |name: &str, code: u32| {
+        let file = dir.join(name);
+        fs::write(&file, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file.to_str().unwrap().to_string()
+    };
+    let case = [Case::Made([0; 4])];
+    let ends = |run: &dyn Fn()| {
+        let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("no failure");
+        why.downcast_ref::<String>().expect("a message").clone()
+    };
+    fs::write(dir.join("formal/Panic.lean"), "#eval (panic! \"a bug\" : Nat)\n").unwrap();
+    // Act and assert
+    assert_eq!(attempt_with(&fake("none", 1), "crash-1", &case), [Status::Refused(NO_LAYOUT.into())]);
+    for (cmd, said) in [(fake("bug", 101), "exited with 101"), ("/no/optimizer".into(), "smith broken:")] {
+        let why = ends(&|| drop(attempt_with(&cmd, "crash-2", &case)));
+        assert!(why.contains("no refusal") && why.contains(said), "{why}");
+    }
+    let why = ends(&|| drop(lean(&dir.join("formal"), "Panic.lean")));
+    assert!(why.contains("Lean ended with"), "{why}");
 }
 
 /// Write the ledger anew, unless a case that proved is refused now.

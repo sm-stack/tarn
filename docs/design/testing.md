@@ -93,7 +93,8 @@ the same ones, and eleven are patterns of real contracts that the axes do not ma
 | O4 | Does the code do what the atoms say, for seven counts? | those with `rss:` |
 
 The expected answer of O4 comes from the atoms in Rust and not from the Lean
-source. It covers the result, the logs, the calls and the written slots.
+source. It covers the result, the logs, the calls and all of the storage, with
+the slots that no case writes.
 [ledger.txt](../../tests/smith/ledger.txt) has a line for each case:
 
 - `proves` alone means O1 and O2. No kernel has checked that case.
@@ -102,6 +103,12 @@ source. It covers the result, the logs, the calls and the written slots.
 - `refused:<message>` is what the reader, the export or the search for a witness
   said, without the state of the stack. The head of the file counts the causes.
 - `inherent:R2:<message>` is a limit that the design keeps.
+
+Only what the reader, the export, the checker or the optimizer's exit code 1
+refuses is a status, as in a build. A panic, a crash, a file that is not there
+or a message that no cause in `CAUSES` knows fails the test. A change that words
+a refusal anew gives it a cause there. The cases with `rss:` stay with O3 and O4
+when others start to prove, and a run fails that leaves one out.
 
 A case that proved may not be refused later. Where one is, the test puts the
 first atom of each axis in place of the others and names the fewest atoms that
