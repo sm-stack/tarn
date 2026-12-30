@@ -1800,8 +1800,14 @@ same storage and see the same caller. No key asks for this:
   [facets] the router, 436 B: 3 of 10 methods
 ```
 
-Large methods leave small ones room. Once the runtime fits, methods that left
-come back into the bytes it has left, those with the most calls for a byte first.
+Without `[weights]`, the build estimates each method's cost from its graph.
+A forwarding call adds a larger fraction to a cheap method's gas, so cheap
+methods get higher weights. Storage writes, external calls, logs and large
+bodies tend to move out first. If you supply any weights, unlisted methods
+keep weight 1. Selectors that share a body add their weights together.
+
+Once the runtime fits, methods that left come back into the bytes it has left,
+those with the most weight per byte first.
 A view of one word takes about 40 bytes and saves its caller the 2,900 gas of a
 facet. None comes back where the runtime shares code, as a build for size mostly
 does, and none with the weight 0.

@@ -18,6 +18,8 @@ open _root_.Tarn.Tx.DAG.Asking
 structure Known where
   selector : Nat
   steps : Nat
+  /-- The nodes and costly effects of this arm, before dispatch and sharing. -/
+  cost : Nat
   /-- The selector of the first method with this body. -/
   like : Nat
   stays : Option String
@@ -136,11 +138,29 @@ private def twins (nodes : Array Kernel.Node) (lines : Array String) (a b : Row)
       | some x,some y => Tidying.rename f.at_ x == y
       | _,_ => false
 
+/-- A static estimate for ordering a split. Count both arms of a choice and
+    one copy of each loop body. A read is warm, a write changes a nonzero
+    slot, and a call touches a cold account. No callee gas is assumed. -/
+private def cost (lines : Array String) (r : Row) : Nat := Id.run do
+  let mut gas := 0
+  for i in [r.body:r.stop+1] do
+    let line := lines.getD i ""
+    gas := gas + (if line.startsWith "effect SLoad " then 100
+      else if line.startsWith "effect SStore " then 2900
+      else if line.startsWith "effect Log" then 375
+      else if line.startsWith "effect Create" then 32000
+      else if line.startsWith "effect Recover " then 3000
+      else if (line.startsWith "effect Call" && !line.startsWith "effect Caller ") ||
+              line.startsWith "effect Delegate" || line.startsWith "effect Static" then 2600
+      else 3)
+  return gas
+
 /-- The methods of a table, in the order of the source. -/
 def methods (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) : Except String (List Known) := do
   let t ← opened a g first n
-  let like (r : Row) := ((t.rows.find? (twins a.nodes.toArray g.nodes.toArray · r)).map (·.selector)).getD r.selector
-  return t.rows.toList.map fun r => ⟨r.selector,r.arm.steps,like r,staysFor r.arm⟩
+  let (nodes,lines) := (a.nodes.toArray,g.nodes.toArray)
+  let like (r : Row) := ((t.rows.find? (twins nodes lines · r)).map (·.selector)).getD r.selector
+  return t.rows.toList.map fun r => ⟨r.selector,r.arm.steps,cost lines r,like r,staysFor r.arm⟩
 
 /-- Rows that can share an arm by `alike`, each group where its first stands. -/
 private def grouped (alike : Nat → Nat → Bool) (order : List Nat) : List (List Nat) :=
