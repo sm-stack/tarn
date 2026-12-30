@@ -376,6 +376,12 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       let (u,v) := (← stage y,← stage z)
       let first ← claim (← `(($p).ways $g $w $l $code $base $x = some ($u,$v)))
       `(Grow.ways_ok $first $(← fill base fin up turn (← `(($p).onto true)) u yes) $(← fill base fin up turn (← `(($p).onto false)) v no))
+    | .nest y z inner body rest => do
+      let (u,v,on) := (← stage y,← stage z,← literal ``Stand (toExpr inner))
+      let first ← claim (← `(($p).enter $g $up $x = some ($u,$on)))
+      let close ← `(($p).resumeAt $g $w $l $code $base $x $v)
+      `(Grow.enter_ok $first $(← fill base close on (← `(none)) (← `(($p).child)) u body)
+        $(← fill base fin up turn (← `(($p).afterChild)) v rest))
     | .turn y z on back body rest => do
       let (u,v,on,back) := (← stage y,← stage z,← literal ``Stand (toExpr on),← literal ``Turn (toExpr back))
       let first ← claim (← `(($p).round $g $w $l $code $base $up $x = some (($u,$v),$on,$back)))
