@@ -43,6 +43,11 @@
 #         its own for a change of them, and the nightly audits them.
 # check-desk  the build and the proofs of tests/desk, a contract too large for one
 #         code, some two hours and a half. No CI job runs it.
+# check-smith  every case of tests/smith/ledger.txt read and laid out again, and
+#         those that it gives a peak of memory proved and run: some four minutes.
+#         Not part of check: test-units has a slice of it and the nightly all.
+# smith-ledger  the same, which writes the ledger. It refuses to where a case
+#         that proved no longer does. smith-show SMITH=table/for prints cases.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
@@ -147,6 +152,7 @@ test:
 test-units:
 	cargo test --release --workspace --lib --bins --examples $(addprefix --test ,$(filter-out project,$(ROOT_TESTS)) $(MEMBER_TESTS))
 	cargo test --release --workspace --doc
+	cargo test --release --test smith -- --ignored --test-threads=1 slice
 
 test-project:
 	cargo test --release --workspace --test project
@@ -360,6 +366,17 @@ check-univ3-proof:
 
 check-solady: build lean
 	$(MAKE) -C benchmarks/solady check
+
+.PHONY: check-smith smith-ledger smith-show
+SMITH_TEST = cargo test --release --test smith -- --ignored --nocapture
+check-smith: build lean
+	$(SMITH_TEST) every_case_ends_as_the_ledger_says
+
+smith-ledger: build lean
+	$(SMITH_TEST) record
+
+smith-show: build lean
+	SMITH="$(SMITH)" $(SMITH_TEST) show
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.

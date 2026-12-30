@@ -24,6 +24,7 @@ Run these from the repository root with Lean v4.36.0.
 | `make check-ethlib-morpho`, `make check-ethlib-morpho-glamsterdam` | The same on `benchmarks/morpho-blue`. No job runs them |
 | `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
+| `make check-smith` | The generated methods of [the ledger](../../tests/smith/ledger.txt), at night. `make test-units` runs a slice of it |
 | `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |
 | `make rerun` | Re-run layouts against previously exported graphs |
 
@@ -75,6 +76,49 @@ The following test names are also interfaces used by example Makefiles.
 Smoke excludes those four by name. `osaka_features` checks fast CLZ
 and EXTCODECOPY execution, ROM length and rejection of mismatched bytes.
 The typed, mixed-return and region fixtures still exercise CLI behavior.
+
+## Generated methods and the ledger of gaps
+
+[smith.rs](../../src/smith.rs) makes small stateful methods from four axes: what
+a method holds in memory (9 atoms), how it goes on (8), what it does while that
+is still needed (9) and where the count of its loops comes from (4). Every pair
+of atoms of two axes is in some case. Six more cases are picked at random, always
+the same ones, and eleven are patterns of real contracts that the axes do not make.
+
+| Stage | Question | Cases |
+| --- | --- | --- |
+| O1 | Does `tx_dispatch` read it? | all |
+| O2 | Is there a layout that the checker follows? | those read |
+| O3 | Does the kernel prove `tarn build` of it in less than 4,000 MB? | those with `rss:` |
+| O4 | Does the code do what the atoms say, for seven counts? | those with `rss:` |
+
+The expected answer of O4 comes from the atoms in Rust and not from the Lean
+source. It covers the result, the logs, the calls and all of the storage, with
+the slots that no case writes.
+[ledger.txt](../../tests/smith/ledger.txt) has a line for each case:
+
+- `proves` alone means O1 and O2. No kernel has checked that case.
+- `proves rss:<MB>` means all four. The peak is that of the build of up to four
+  cases together, so it is no figure of one method.
+- `refused:<message>` is what the reader, the export or the search for a witness
+  said, without the state of the stack. The head of the file counts the causes.
+- `inherent:R2:<message>` is a limit that the design keeps.
+
+Only what the reader, the export, the checker or the optimizer's exit code 1
+refuses is a status, as in a build. A panic, a crash, a file that is not there
+or a message that no cause in `CAUSES` knows fails the test. A change that words
+a refusal anew gives it a cause there. The cases with `rss:` stay with O3 and O4
+when others start to prove, and a run fails that leaves one out.
+
+A case that proved may not be refused later. Where one is, the test puts the
+first atom of each axis in place of the others and names the fewest atoms that
+are still refused. Those first atoms are `word`, `seq`, `sload` and `literal`, and
+one that causes the refusal itself is not named. A change that lets more cases
+prove runs `make smith-ledger` and commits the file. `make smith-show
+SMITH=table/for` prints the source of the cases with that in their names.
+
+A `refused` says that one source has no code. It does not say that no other
+source for the same behavior has one.
 
 ## Isolation
 
