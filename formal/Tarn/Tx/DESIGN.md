@@ -1414,6 +1414,22 @@ that of the decoder, a length below 2^64. The exporter gives an inner loop room 
 that many turns, and `uncounted` in [Generate](Generate.lean) says so where the
 source has no such test. A turn starts with what was known before its loop.
 
+Where a test leaves more than 2^64, `atMost` also asks [Bounds](Bounds.lean) what
+follows from how the count is made. `bounds` gives the least and the most of a
+word from those of its operands, eight operations deep. It knows `add`, `mul`,
+`sub`, `div`, `mod`, `and`, `shl`, `shr`, `clz` and the comparisons, and of any
+other operation nothing. What may wrap or go below zero can be any word. `clz`
+turns the two around, so `2^(256 - clz (2*n))` with `n` below 2^64 is at most
+2^65, by the rules of `shl`, `sub` and `clz` alone.
+[tests/counts](../../../tests/counts/README.md) has a loop for each. It does not
+know these:
+
+- How two words are tied to each other: `n - n / 4` is any word.
+- A test of one word against another that comes before the list is open, or of a
+  word from below there. [Narrow](Narrow.lean) keeps only tests that bound a word
+  by a number. In a turn both count.
+- The length of bytes that are copied, which still needs a test of its own.
+
 `Link.continued`, `Link.beside` and `Link.heaped` in [Written](Written.lean) are the
 three forms on the side of the source.
 [tests/lists](../../../tests/lists/README.md) has them, with up to three loops in one
@@ -1470,7 +1486,8 @@ method can say all of
 [tests/pieces](../../../tests/pieces/README.md),
 [tests/stacked](../../../tests/stacked/README.md),
 [tests/pair](../../../tests/pair/README.md),
-[tests/lists](../../../tests/lists/README.md) and
+[tests/lists](../../../tests/lists/README.md),
+[tests/counts](../../../tests/counts/README.md) and
 [tests/memtable](../../../tests/memtable/README.md). It cannot do this, and
 [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
 
@@ -2374,10 +2391,9 @@ differs from the one before the loop in those words alone. The same holds in a
 loop that writes a list, and there a test that came out true and compares a word
 with a number up to 2^128 is a fact as well (`isTest`, `caps`).
 
-Of the length of bytes, or the count of a loop that writes a list, the checker
-takes what a test said and not what a mask says. `x & 0xffffffff < 2^64` always
-holds, so nothing but the checker needs that test. `lengths` in Tidying says of
-each length whether the checker has seen a test of it, in the entry as it was
+Of the length of bytes the checker takes what a test said and not what a mask
+says. `x & 0xffffffff < 2^64` always holds, so nothing but the checker needs that
+test. `lengths` in Tidying says of each length whether the checker has seen a test of it, in the entry as it was
 and in the simpler one. Where only the first has it, `find` runs again and keeps
 the first test on the way ([tests/witness](../../../tests/witness/README.md)).
 
