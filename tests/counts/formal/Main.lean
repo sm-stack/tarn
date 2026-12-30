@@ -89,8 +89,39 @@ def halves (xs : CallArray U256) : Tx (List Nat) := do
       out := out ++ [wadd i (← xs.item j).val]
   return [← hashBytes (wordsBytes out)]
 
+/-- A test before the list is open, against a word that a mask bounds. The mask of
+    the count says nothing more, and no code has it. -/
+@[external "masked(uint256,uint256)(bytes32)"]
+def masked (a b : U256) : Tx (List Nat) := do
+  let supplied := wand a.val 0xffffffff
+  let total := b.val
+  Core.req (decide (supplied ≥ total)) []
+  let mut out : List Nat := []
+  for i in [0:wand total 0xffffffff] do
+    out := out ++ [wmul 32 i]
+  return [← hashBytes (wordsBytes out)]
+
+/-- The same with no mask of the count. -/
+@[external "supplied(uint256,uint256)(bytes32)"]
+def supplied (a b : U256) : Tx (List Nat) := do
+  Core.req (decide (wand a.val 0xffffffff ≥ b.val)) []
+  let mut out : List Nat := []
+  for i in [0:b.val] do
+    out := out ++ [wadd 3 i]
+  return [← hashBytes (wordsBytes out)]
+
+/-- Two tests with a word between them, the one that is bounded last. -/
+@[external "between(uint256,uint256,uint256)(bytes32)"]
+def between (a b c : U256) : Tx (List Nat) := do
+  Core.req (decide (a.val ≤ b.val)) []
+  Core.req (decide (b.val < wshr 224 c.val)) []
+  let mut out : List Nat := []
+  for i in [0:a.val] do
+    out := out ++ [wadd 2 i]
+  return [← hashBytes (wordsBytes out)]
+
 end Counts
 
 open Counts
 set_option Elab.async false in
-tx_dispatch Counts.dispatch [twice, groups, joined, bits, part, halves]
+tx_dispatch Counts.dispatch [twice, groups, joined, bits, part, halves, masked, supplied, between]
