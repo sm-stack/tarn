@@ -1,45 +1,46 @@
 ---
 title: Contracts & Libraries
-description: ERC-20, Morpho Blue, Safe v1.4.1, the basic orders of Seaport 1.6, Uniswap v3 math and Solady beside their originals, with gas, sizes, proofs and the calls that lose.
+description: ERC-20, Morpho Blue, Safe v1.4.1, Seaport 1.6 basic orders, Uniswap v3 pool math, and Solady benchmarked against their upstream originals, with gas, sizes, proof scope, and losing calls.
 showAskAi: false
 ---
 
 import { BenchmarkChart } from '../../components/BenchmarkChart'
 
-# Contracts & Libraries [Whole contracts beside their originals]
+# Contracts & Libraries [Production contracts benchmarked against their originals]
 
-Each of these is written in Lean from a contract or library that is in use, and
-measured beside the Solidity of its authors. The proof is that the bytecode
-computes the Lean source. What is proved of the source itself is in
-[a table below](#what-is-proved).
+Each benchmark below reimplements a widely used Ethereum contract or library in
+Lean 4 and compares it against the upstream Solidity implementation. Every build
+proves bytecode equivalence to its Lean source; higher-level functional proofs
+for each benchmark are summarized in [What is proved](#what-is-proved).
 
 <BenchmarkChart initial="contracts" />
 
-Gas is that of the transaction less that of the same one to a code that is only
-`STOP`, under Osaka. The gas of the tokens, oracles and other callees is in it,
-and they are the same for every build. The baseline of a row is the lowest build
-of the original.
+Execution gas is transaction gas minus the gas of an identical transaction to a
+bare `STOP` contract under Osaka EVM rules. Gas consumed by external callees
+(tokens, oracles, rate models) is included and identical across builds. Each
+row's baseline is the lowest-gas build of the upstream original.
 
 ## Results
 
-| | Calls | Tarn is the lowest in | Runtime | Smallest build of the original |
+| Contract | Measured calls | Tarn lowest in | Tarn runtime | Smallest upstream build |
 | --- | ---: | ---: | ---: | ---: |
 | ERC-20 | 20 | 18 | **1,292 B** | 1,791 B |
 | Morpho Blue | 55 | 55 | **11,568 B** | 12,746 B |
 | Safe v1.4.1 | 98 | 96 | 16,466 B | **10,429 B** |
-| Seaport 1.6, basic orders | 39 | 38 | 17,655 B | **7,333 B** |
-| Uniswap v3, pool math | 30 | 30 | 8,256 B | **5,506 B** |
+| Seaport 1.6 (basic orders) | 39 | 38 | 17,655 B | **7,333 B** |
+| Uniswap v3 (pool math) | 30 | 30 | 8,256 B | **5,506 B** |
 
 ### ERC-20
 
-It answers every call as the ERC20 v5 of OpenZeppelin does. All four tokens have the
-same constructor, owner and `mint`, and 200 optimizer runs.
+Matches OpenZeppelin ERC-20 v5 behavior on every call (return values, events,
+ERC-6093 custom errors, and check order). All four implementations share the
+same constructor, owner, and `mint` function, compiled at 200 optimizer runs.
 
 | Osaka | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
-| `transfer`, old holder | **12,111** | 12,552 | 12,479 | 12,409 |
-| `transferFrom`, old holder | **17,375** | 17,923 | 17,784 | 17,489 |
-| `approve`, again | **7,095** | 7,225 | 7,205 | 7,106 |
+| `transfer` (existing holder) | **12,111** | 12,552 | 12,479 | 12,409 |
+| `transferFrom` (existing holder) | **17,375** | 17,923 | 17,784 | 17,489 |
+| `approve` (existing allowance) | **7,095** | 7,225 | 7,205 | 7,106 |
 | `totalSupply` | 2,314 | 2,300 | **2,292** | **2,292** |
 | `decimals` | 280 | 241 | 239 | **233** |
 
@@ -47,8 +48,8 @@ Source: [benchmarks/erc20](https://github.com/sm-stack/tarn/tree/main/benchmarks
 
 ### Morpho Blue
 
-All 28 methods, built with `opt = "size"`. No row loses, and under Glamsterdam
-none does either.
+All 28 methods, compiled with `opt = "size"`. Tarn uses the lowest gas on every
+measured row under both Osaka and Glamsterdam.
 
 | Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
@@ -61,97 +62,106 @@ Source: [benchmarks/morpho-blue](https://github.com/sm-stack/tarn/tree/main/benc
 
 ### Safe v1.4.1
 
-All 30 methods, `receive` and `fallback`, called through the original proxy. The
-deployed code is from solc 0.7.6 without the optimizer.
+All 30 methods plus `receive` and `fallback`, called through the original Safe
+proxy. The deployed upstream bytecode is compiled with `solc 0.7.6` without the
+optimizer.
 
-| Osaka | Tarn | deployed | solc 0.8.34 via IR, 999,999 runs |
+| Osaka | Tarn | Deployed (`solc 0.7.6`) | `solc 0.8.34 --via-ir`, 999,999 runs |
 | --- | ---: | ---: | ---: |
-| `execTransaction`, 2 signatures | **32,440** | 34,802 | 34,464 |
-| `execTransaction`, a contract signs | **30,162** | 33,619 | 32,745 |
+| `execTransaction` (2 signatures) | **32,440** | 34,802 | 34,464 |
+| `execTransaction` (contract signature) | **30,162** | 33,619 | 32,745 |
 | `getTransactionHash` | **1,002** | 2,056 | 2,417 |
-| `setup`, 3 owners, threshold 2 | **160,262** | 162,438 | 162,989 |
-| `fallback`, to a handler | 5,458 | **5,427** | 5,950 |
+| `setup` (3 owners, threshold 2) | **160,262** | 162,438 | 162,989 |
+| `fallback` (to handler) | 5,458 | **5,427** | 5,950 |
 
-solc 0.8.34 without the IR takes 5,410 for the last row. Tarn wraps where solc 0.7.6
-does, and the builds of 0.8.34 check their arithmetic, so a part of the gain on those is
-checks that Tarn does not make.
+`solc 0.8.34` without `--via-ir` uses 5,410 gas on the final row. Tarn uses
+wrapping arithmetic where `solc 0.7.6` does, whereas `solc 0.8.34` emits checked
+arithmetic; part of the gas savings against `solc 0.8.34` reflects checks
+omitted to match `0.7.6` semantics.
 
 Source: [benchmarks/safe](https://github.com/sm-stack/tarn/tree/main/benchmarks/safe), LGPL-3.0-only
 
-### Seaport 1.6, basic orders
+### Seaport 1.6 (basic orders)
 
-Both names of `fulfillBasicOrder` with all six routes, `incrementCounter` and the views.
-The other ways to fill an order, `cancel` and `validate` are not there. The original
-with the same methods alone is built with the settings of its authors and with 200 runs.
+Covers both `fulfillBasicOrder` entrypoints across all six routes,
+`incrementCounter`, and the view methods. Other fulfillment modes, `cancel`, and
+`validate` are not included in this benchmark. The upstream baseline compiles
+the same subset with Seaport's own `solc 0.8.24` settings and with `solc 0.8.34`
+at 200 runs.
 
-| Osaka | Tarn | solc 0.8.24, authors | solc 0.8.34, 200 runs |
+| Osaka | Tarn | `solc 0.8.24` (upstream settings) | `solc 0.8.34`, 200 runs |
 | --- | ---: | ---: | ---: |
 | ETH to ERC721, 1 recipient | **61,418** | 62,388 | 62,485 |
 | ERC20 to ERC721, 3 recipients | **87,134** | 87,947 | 88,228 |
-| ERC20 to ERC721, one conduit for both | **85,346** | 86,844 | 87,149 |
+| ERC20 to ERC721, shared conduit | **85,346** | 86,844 | 87,149 |
 | `incrementCounter` | **23,839** | 23,965 | 23,970 |
 | `name` | 190 | **80** | 83 |
 
 Source: [benchmarks/seaport](https://github.com/sm-stack/tarn/tree/main/benchmarks/seaport)
 
-### Uniswap v3, pool math
+### Uniswap v3 (pool math)
 
-15 functions that a pool computes with, as methods of one contract. The pool, its ticks,
-positions and oracle are not there. A method alone is without what the entry spends to
-find it.
+Covers the 15 core pool math functions as methods of a single contract. The pool
+contract itself (ticks, positions, and oracle) is not included in this
+benchmark. "Method body only" excludes selector dispatch overhead.
 
-| Osaka | Tarn | solc 0.8.34 | Tarn, method alone | solc, method alone |
+| Osaka | Tarn | `solc 0.8.34` | Tarn (method body only) | `solc` (method body only) |
 | --- | ---: | ---: | ---: | ---: |
-| `mulDiv`, of 512 bits | **509** | 818 | **409** | 522 |
-| `getSqrtRatioAtTick`, 0 | **973** | 1,049 | 872 | **797** |
-| `getSqrtRatioAtTick`, -200040 | **1,013** | 1,314 | **912** | 1,062 |
-| `computeSwapStep`, input ends, token0 | **2,126** | 3,006 | **1,985** | 2,886 |
+| `mulDiv` (512-bit) | **509** | 818 | **409** | 522 |
+| `getSqrtRatioAtTick(0)` | **973** | 1,049 | 872 | **797** |
+| `getSqrtRatioAtTick(-200040)` | **1,013** | 1,314 | **912** | 1,062 |
+| `computeSwapStep` (input ends, token0) | **2,126** | 3,006 | **1,985** | 2,886 |
 
 Source: [benchmarks/uniswap-v3](https://github.com/sm-stack/tarn/tree/main/benchmarks/uniswap-v3), GPL-2.0-or-later
 
 ### Solady
 
-The libraries are contracts with one method for each function, compared with the lowest of
-four builds of the original. Of 77 methods of seven libraries Tarn is lower in every row of
-71 as called, and of 75 with the method alone.
+Solady libraries are compiled as one-method-per-function contracts and compared
+against the lowest-gas build among four upstream `solc` configurations. Across
+77 methods from seven libraries, Tarn is cheaper in every measured row for 71
+methods end-to-end, and for 75 methods when comparing method bodies only.
 
-| Osaka | Tarn | solc | Tarn, method alone | solc, method alone |
+| Osaka | Tarn | `solc` | Tarn (method body only) | `solc` (method body only) |
 | --- | ---: | ---: | ---: | ---: |
 | `mulWad` | **133** | 438 | **100** | 167 |
-| `fullMulDiv`, of 512 bits | **602** | 759 | **437** | 551 |
+| `fullMulDiv` (512-bit) | **602** | 759 | **437** | 551 |
 | `sqrt` | 445 | **363** | **217** | 243 |
-| `rpow`, exponent 512 | 1,909 | **1,670** | 1,700 | **1,528** |
-| `verify`, 10 levels | **1,822** | 2,473 | **1,789** | 2,391 |
-| `verifyCalldata`, 32 levels | 5,178 | **4,352** | 5,126 | **4,249** |
-| `recover`, 65 bytes | **3,602** | 3,830 | **3,511** | 3,732 |
+| `rpow` (exponent 512) | 1,909 | **1,670** | 1,700 | **1,528** |
+| `verify` (10 levels) | **1,822** | 2,473 | **1,789** | 2,391 |
+| `verifyCalldata` (32 levels) | 5,178 | **4,352** | 5,126 | **4,249** |
+| `recover` (65 bytes) | **3,602** | 3,830 | **3,511** | 3,732 |
 
-Outside these 77, `sort` costs up to 10.5 times as much as the original for an array in reverse
-order, `hasDuplicate` up to 2.4 times, and Base64 and `sha2` cost more in most rows.
+Excluded from the 77-method tally: `sort` uses up to 10.5× upstream gas on
+reverse-sorted arrays, `hasDuplicate` uses up to 2.4×, and Base64 and `sha2`
+regress in gas on most rows.
 
-Six contracts with storage are there as well, `Ownable`, `OwnableRoles`, `ERC20` with
-EIP-2612, `WETH`, `ERC721` and `ERC4626`. Tarn is lower in 131 of 144 rows as called.
-The code of `ERC721` is 63% larger than the smallest build of the original in the measured
-build and that of `ERC4626` 131%.
+Six stateful Solady contracts are also benchmarked: `Ownable`, `OwnableRoles`,
+`ERC20` (with EIP-2612), `WETH`, `ERC721`, and `ERC4626`. Tarn uses less gas in
+131 of 144 measured rows end-to-end. In the measured builds, Tarn's runtime is
+63% larger than the smallest upstream build for `ERC721` and 131% larger for
+`ERC4626`.
 
-Source: [benchmarks/solady](https://github.com/sm-stack/tarn/tree/main/benchmarks/solady) and its
-[page of contracts with storage](https://github.com/sm-stack/tarn/blob/main/benchmarks/solady/STATEFUL.md)
+Source: [benchmarks/solady](https://github.com/sm-stack/tarn/tree/main/benchmarks/solady) and
+[benchmarks/solady/STATEFUL.md](https://github.com/sm-stack/tarn/blob/main/benchmarks/solady/STATEFUL.md)
 
 ## What is proved
 
-All theorems have the axioms `[propext, Quot.sound]` alone. For each contract
-`Verified.bytecode` says that the runtime computes the Lean source, for every call,
-every state and every answer of its callees.
+All theorems depend strictly on `[propext, Quot.sound]`. For every benchmark,
+`Verified.bytecode` proves that the runtime matches its Lean source across every
+call, initial state, and external callee response.
 
-| | Beyond that | Not proved |
+| Benchmark | Additional proved properties | Not proved |
 | --- | --- | --- |
-| ERC-20 | The balances, allowances, supply, events and errors of each method that writes | One theorem over all methods or over a sequence of calls |
-| Morpho Blue | A market never owes more than it was supplied with, its shares are those of its accounts, and others, whom an account has not authorized, take no supply shares from it, make it owe no more borrow shares and take no collateral unless they liquidate it, which they cannot while it owes nothing | That Morpho holds the tokens |
-| Safe v1.4.1 | Nothing | Any property of a Safe, such as that a transaction needs its signatures |
-| Seaport 1.6, basic orders | A call that commits fills one open order, raises the sender's counter or changes no storage. While an order is being filled none changes anything | That the filler was allowed to, and that each side gets what the order says |
-| Uniswap v3, pool math | `mulDiv` is exact, in the bytes too | How close a price is to its tick, and anything about the swap step |
-| Solady | What 67 of the 77 methods return. `sort`, `hasDuplicate`, Base64 and the contracts with storage have their theorems too | The ten other methods, which are only tested |
+| ERC-20 | Exact balance, allowance, supply, event, and error behavior of every state-changing method | A single cross-method or multi-transaction system invariant |
+| Morpho Blue | A market never owes more than its total supply; market shares match account shares; callers without authorization cannot take supply shares, increase an account's borrow shares, or seize collateral except via liquidation (and cannot liquidate a zero-debt position) | Actual ERC-20 token custody by Morpho |
+| Safe v1.4.1 | None (bytecode equivalence only) | Any functional Safe property, such as signature threshold enforcement |
+| Seaport 1.6 (basic orders) | A committed call either fills one open order, increments the caller's counter, or leaves storage unchanged; no reentrant call modifies storage while an order is being filled | Filler authorization and exact token transfer delivery |
+| Uniswap v3 (pool math) | Exactness of `mulDiv`, lifted to compiled bytecode | Price-to-tick accuracy bounds and `computeSwapStep` behavior |
+| Solady | Exact return values for 67 of the 77 methods, plus separate proofs for `sort`, `hasDuplicate`, Base64, and the six stateful contracts | The remaining 10 methods (differentially tested only) |
 
-That a contract equals its original is tested on the same calls and is no theorem. The
-invariants assume that the storage slots at hand differ and that a callee changes the
-storage of the contract only by calling it. Keccak-256 and ecrecover are parameters of
-the model, and gas is outside it. The README of each benchmark lists its premises.
+Equivalence to each upstream Solidity contract is validated by differential
+testing rather than proved. Contract invariants assume distinct storage slots
+(collision-free Keccak) and that external callees can modify the contract's
+storage only by calling back into its methods. Keccak-256 and `ecrecover` are
+abstract model parameters, and gas sits outside the model. Each benchmark README
+lists its exact premises.

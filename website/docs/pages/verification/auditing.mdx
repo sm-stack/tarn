@@ -42,33 +42,35 @@ it prints every definition that the entry is made of with all implicit arguments
 tarn audit --claim Spec.deployed_setFee
 ```
 
-| Section | Says |
+| Section | What it reports |
 | --- | --- |
-| `assumptions` | The premises, the code they pin, whether the theorem is about a run of bytecode at all, and the axioms |
-| `definitions` | The text of the claims of `Tarn.Tx.Claims` that the theorem uses, and of `Runs`, `RunsBundle`, `Run.wp` and what other contracts may answer |
-| `closure` | Every definition that the statement reaches, and under `WARNING` each one that no pin covers: the ones to read in the project |
-| `axioms` | What the proof rests on. Any other than `propext`, `Quot.sound` and `Classical.choice` fails |
+| `assumptions` | Quantifiers, premises, pinned bytecode, whether the statement reaches `Runs`/`RunsBundle` at all, and axioms |
+| `definitions` | Verbatim pinned source text of any `Tarn.Tx.Claims` predicates, `Runs`, `RunsBundle`, `Run.wp`, and callee assumptions used by the theorem |
+| `closure` | Every transitive definition reached by the statement, flagging every unpinned project or library definition under `WARNING` |
+| `axioms` | All transitive axioms; anything outside `propext`, `Quot.sound`, and `Classical.choice` fails (`--strict-axioms` also rejects `Classical.choice`) |
 
-`definitions` shows a text only where its file has the hash that `tarn` holds for
-it. A definition from an edited file, or one of the project with the same name,
-stays under `WARNING`. The command replays no proof. `tarn audit` does.
+`definitions` prints source text only for files matching the SHA-256 pin built
+into `tarn`. Definitions from modified files or project definitions sharing the
+same name appear under `WARNING`. `--claim` inspects compiled environments
+without replaying proofs; run `tarn audit` for full fresh kernel replay.
 
 ## Library pins
 
-`tarn audit` verifies SHA-256 pins under `formal/Tarn/`: **29 for a stateless project**, and
-**97 for a stateful one**, which are the same 29 and 68 more. The 29 are:
+`tarn audit` verifies SHA-256 integrity pins under `formal/Tarn/`: **29 for a
+stateless project**, and **97 (`29 + 68`) for a stateful project**. The 29
+shared pins are:
 
 - **9 Core, IR, and checker files** (`Lang`, `Plain`, `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`, `Check`): exact SHA-256 plus prohibited-token scanning.
 - **20 Surface and ABI library files** (`Prelude`, `Precompiles`, `SolidityABI`, and `Surface/{Pure, Types, Checked, Do, For, PreludeSpec, PreludeABI, SurfaceAbi, Cursor, StdDo, Dispatch, Forward, Packed, Buffer, Table, Helpers, ByteSwap}`): exact SHA-256 (these modules legitimately define library macros and elaborators).
 
-The 68 more of a stateful project are:
+The 68 additional pins for stateful projects are:
 
-- **12 files of definitions** that a statement or a Spec can name (`Tx/{Run, Actions, External, Calls, Query, Signed, Recover, ImageDef, Bundle, Answers, Claims, Ghost}`): exact SHA-256 and the same token scan.
-- **6 files of definitions alone** (`Tx/{Field, Place, Std}` and `Tx/Std/{Ownable, ReentrancyGuard, SafeERC20}`): scanned for syntax, instances and attributes too.
-- **50 files of frontend, checker and proof production**, such as `Tx/{Schema, Interface, Dispatch, Immutable, Constructor}`: exact SHA-256 alone, since many of them define elaborators.
+- **12 semantic definition files** that statements or specs can name (`Tx/{Run, Actions, External, Calls, Query, Signed, Recover, ImageDef, Bundle, Answers, Claims, Ghost}`): exact SHA-256 plus prohibited-token scanning.
+- **6 plain definition files** (`Tx/{Field, Place, Std}` and `Tx/Std/{Ownable, ReentrancyGuard, SafeERC20}`): scanned as strictly as project sources (no instances, attributes, or syntax).
+- **50 frontend, checker, and proof-production files** (such as `Tx/{Schema, Interface, Dispatch, Immutable, Constructor}`): exact SHA-256 only, since many define elaborators.
 
-[What a proof rests on](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md) says which
-of these files to read, and in what order.
+See the [TCB reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md)
+for which of these files sit in the Semantic TCB and the order to read them.
 
 The security test suite walks the transitive import closure of `Tarn.Prelude` and
 requires a pin on every file declaring `syntax`, `macro`, `elab`, `term_elab`,
@@ -168,29 +170,28 @@ Audit passed · CurveStableSwap · 2272 B identical to Verified.code
 
 ## Carry a stateful project to EthLib
 
-For a stateful project `tarn audit --ethlib` also proves the result about
+For a stateful project, `tarn audit --ethlib` lifts the bytecode theorem to
 frames of [EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
-specification in Lean, at the Osaka fork or, with `--fork glamsterdam`, at
-Glamsterdam:
+specification in Lean, at Osaka (default) or Glamsterdam (`--fork glamsterdam`):
 
 ```sh
-tarn ethlib fetch     # once, the only step that uses the network
+tarn ethlib fetch     # run once; the only step that uses the network
 tarn audit --ethlib deployed.hex
 tarn audit --ethlib --fork glamsterdam deployed.hex
 ```
 
-The run ends with what the theorems assume and do not cover, such as the
-transaction around the frame. At Glamsterdam that includes two more premises:
-the account is not the system address, which is true of every ordinary
-deployment, and no initcode that the frame creates from is longer than 49,152
-bytes. The audit proves the second itself for a contract that creates none. The
-theorems also depend on `Classical.choice`, which EthLib brings. See the
+The audit reports every premise and model boundary (such as transaction setup
+outside the frame). Under Glamsterdam, this adds two premises: the contract
+address is not the EIP-7708 `SYSTEM_ADDRESS` (true of every ordinary
+deployment), and no created initcode exceeds 49,152 bytes (automatically
+discharged for contracts that execute no `CREATE`/`CREATE2`). EthLib theorems
+depend on `Classical.choice` from EthLib itself. See the
 [user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib).
 
-With `--invariant <Module.theorem>` the audit also carries an invariant of the
-storage that your Spec proves. A message in EthLib leaves it true, whoever sends
-it, if each message that reaches your contract meanwhile, at any depth, runs the
-audited code and is a call that the theorem is about. See
+With `--invariant <Module.theorem>`, the audit also lifts a storage invariant
+proved in your spec (`Tarn.Tx.Upholds`) to every EthLib message, provided every
+nested call targeting your contract runs the audited bytecode and satisfies the
+invariant's call predicate. See
 [Carry an invariant](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-an-invariant).
 
 ## Outside an audit

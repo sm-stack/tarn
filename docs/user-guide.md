@@ -920,12 +920,13 @@ run `tarn build --fast`, which tries none, and then `tarn build --proof-only`,
 which proves those bytes. An explicit list replaces discovery.
 Use `frames = []` to rely on source annotations alone.
 
-With `frames = "auto"`, or with no `frames` at all, `tarn build` also tries the
-discovered helpers without those whose calls cost more than their bytes save. It
-takes them only with a proof and where none of your cases gets dearer. It does
-not try where a method has no case at all. A list, an empty one too
-(`frames = []`), turns that off. `--no-verify` and `--fast` never try, so where
-the other frames win their bytes are not those of `tarn build`.
+With `frames = "auto"`, or when `frames` is omitted, `tarn build` also tries the
+discovered helpers without those whose call overhead exceeds the code-size
+savings. It accepts them only with a valid proof and only when no case regresses
+in gas, and skips methods with no test or profile case. Any explicit list
+(including `frames = []`) disables automatic frame discovery. `--no-verify` and
+`--fast` skip these trials, so when discovered frames win, their output can
+differ from `tarn build`.
 
 ## Profile gas and code size
 
@@ -1037,10 +1038,9 @@ lose on price. A limit on counted work, of the layout search or of Lean,
 is an expected skip: every machine reaches it at the same place. So is a
 trial that takes more memory than `--trial-memory` allows, but that is no
 answer to keep: the next build tries it again. A trial
-that something outside it stopped, such as a kill by the system for want of
-memory or a full disk, is `not finished`. After a trial of these last two
-kinds the build takes the best of the others and says that its search is not
-complete.
+that was stopped externally, such as an out-of-memory kill by the OS or a full
+disk, is reported as `not finished`. After a trial of either kind, the build
+keeps the best remaining candidate and reports that the search was incomplete.
 
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
 on a trial that is `not finished` and on internal errors such as a rejected
@@ -1688,13 +1688,13 @@ its place.
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
   to such a block, give the names yourself with `states [first, second, ..]`,
   one for each block. The compiler tells you if their number is wrong.
-- The build decides in what order the code asks for your methods. From 14
-  methods on it finds them by halves of their selectors, from 6 to 13 where the
-  gas over `optimizer_runs` calls is worth the bytes. Otherwise it takes the
-  order of the list, where a call pays 22 gas for each method before its own.
-  The line `[dispatch]` of the build says what it did if it took another. To
-  have a method asked for first, give it a weight under `[weights]` in
-  `Tarn.toml`, whatever the number of methods. The theorem is the same.
+- The build selects the selector dispatch order automatically. With 14 or more
+  methods it uses binary search on selectors; with 6 to 13 methods it chooses
+  binary search when gas savings over `optimizer_runs` calls outweigh the extra
+  bytes. Otherwise it uses source order, where each earlier method check adds
+  22 gas. A `[dispatch]` line notes when the build reorders dispatch. To move
+  hot methods to the front regardless of method count, assign them weights under
+  `[weights]` in `Tarn.toml`. The theorem is unaffected.
 - `E019` marks source that the stateful reader does not take, and says what to
   write in its place. An error in a method that stands at `tx_dispatch` is at
   the method's name in the list.
@@ -1746,11 +1746,11 @@ setFee = 0
 
 A method that is not listed has 1, so `swap` counts here as a hundred calls for
 each call of such a method. Within a method each way that returns counts alike.
-Weights choose between layouts and between places to share. By themselves they
-let no call cost more: that takes `max_regress` or a contract over the limit.
-The order in which the table asks for its methods is apart from that rule. It
-follows the weights, and a method that is asked for later than in the list of the
-source pays 22 gas for each test before it.
+Weights choose between layouts and between code-sharing candidates. On their
+own, weights never cause a successful call to regress in gas: that requires
+`max_regress` or a contract exceeding the EIP-170 limit. Selector dispatch order
+follows weights independently, so a method placed later than in source order
+pays 22 gas for each earlier selector check.
 [tests/weights](../tests/weights/README.md) shows what each of the two keys does.
 `[weights]` is a table, so it goes after the other keys.
 
@@ -2329,8 +2329,10 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   types do. A struct of words is no tail: write its members as `.word`s. An array
   of elements without tails that the calldata has is `.ofItems n bs`, with the
   bytes of all `n` elements.
-- `data.bytes` reverts for a length of 2^64 or more. `data.slice i n` is a part,
-  and `data.wordAt i` a word. Both revert where they reach past the end.
+- `data.bytes` reverts for a length of 2^64 or more (computed lengths, such as
+  masked values, are also supported while another buffer or list is open).
+  `data.slice i n` reads a slice, and `data.wordAt i` reads one word; both
+  revert if they reach past the end.
 - `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
   `returnBytes bs` the answer. The first topic is the hash of the event's
   signature. [`event!`](#bytes-and-arrays-of-an-event-or-a-call) writes a log
@@ -2351,9 +2353,9 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 - While the list grows a turn may hash, log, call and loop, and a list can go to
   several logs and calls. Nothing is stored until it is handed over for the last
   time.
-- A loop in the turn may add to the list, leave it alone or write one of its
-  own that the turn then hashes, logs or sends. A later loop may go on with the
-  list too:
+- An inner loop may append to the outer list, leave it unchanged, or build a
+  temporary list that the turn then hashes, logs, or sends. A subsequent loop
+  may also continue appending to the list:
 
   ```lean
   for i in [0:orders.len] do
@@ -2425,25 +2427,36 @@ def sort (xs : CallArray U256) : Tx (List Nat) := do
   returnBytes (encoded [.ofWords (t.toList.map (·.val))])
 ```
 
-- It starts as `#[]`, and each turn of one loop ends with `t := t.push x`. For
-  `n` zeros push `0` in a loop of `n` turns, with `n` bounded as for a list. A turn
-  may leave by `break` and adds nothing then.
-- `Checked.get t i` and `Checked.set t i x` revert with `Panic(0x32)` where `i`
-  is not below `t.size`. Go on with what `set` gives: the array from before a
-  write is refused. Write an index with `wadd`, `wsub`, `wmul` and `wshr`.
-- In the loop that makes it, a turn can read what is there before its `push`.
-- `t.toList.map (·.val)` is a list like one that a loop wrote: hash, log, send
-  or return it.
-- A method has one such array at a time, and writes no list of words while it is
-  needed. Storage is written, and paths meet, after its last use. Up to there a
-  turn may read storage, calldata and a word of a reply, hash, log and call.
-- After an `if` where one side alone uses the array, the other side may read and
-  end, and it returns words with `returnBytes`. Else read before the `if`.
-- An array that the source writes out, as `#[1, 2]`, is refused, and so is one
-  of another type than `U256`.
+- Initialize an array either from `#[]` with one loop whose iterations end in
+  `t := t.push x`, or directly with `Array.replicate n 0` for `n` zero words
+  (with `n` bounded as for a list). A building loop iteration may exit early
+  with `break`, in which case it does not push an element.
+- `Checked.get t i` and `Checked.set t i x` revert with `Panic(0x32)` when `i`
+  is not below `t.size`. Always continue with the updated array returned by
+  `set` (`t ← Checked.set t i x`); reading or writing an older array binding
+  from before a write is rejected. Compute indices with `wadd`, `wsub`, `wmul`,
+  and `wshr`.
+- During the building loop, an iteration can read elements already pushed before
+  its `push`.
+- `t.toList.map (·.val)` converts the array to a list of words that can be
+  hashed, logged, sent, or returned.
+- Multiple live arrays and `List Nat` regions can coexist in memory (for
+  example, a zero-filled `Array.replicate n 0` array alongside another table and
+  live lists above both). Contiguous slices across open regions can be hashed or
+  returned together (`wordsBytes (t.toList.map (·.val)) ++ wordsBytes a`), and
+  temporary suffixes appended to a lower table while child regions are live are
+  restored on handoff. Between array operations, code may read or write storage,
+  read calldata and call replies, hash, log, and make external calls; nested
+  tables close automatically once no longer referenced.
+- Control-flow joins (`if` branches that merge) must happen after an open array
+  is no longer needed; if only one branch uses the array, the other branch may
+  read it and exit via `returnBytes` (otherwise read before the `if`).
+- Literal arrays such as `#[1, 2]`, arrays with element types other than `U256`,
+  and appending (`push`) outside the building loop are rejected.
 
-[tests/memtable](../tests/memtable/README.md) has two sorts, sums by an index and
-a payment to each account.
+[tests/memtable](../tests/memtable/README.md) demonstrates two in-place sorts,
+indexed sums, per-account payouts, multiple live snapshots, and overlapping
+regions with `Array.replicate`.
 
 #### Bytes and arrays of an event or a call
 
@@ -2659,7 +2672,8 @@ call sends no value and all the gas, and is checked as Solidity checks it:
 
 An argument may be a struct of `abi_struct!` whose members are words, and
 [bytes or an array](#bytes-and-arrays-of-an-event-or-a-call) of the calldata.
-To go on after a call that failed, give two functions:
+To continue after a failed call, pass success and failure continuations to
+`tryCall`:
 
 ```lean
   IERC20.transfer.tryCall token receiver amount
@@ -3153,10 +3167,11 @@ others `tarn audit --ethlib=assume` writes
 copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
-Code with shared parts, from `opt = "size"`, `max_regress` or a contract over the
-limit, jumps back to an address from the stack. That is no matter where nothing
-follows the code. With immutable words or an embedded contract behind it the
-audit follows those addresses, as it does for a code with `Tx.recover`. The
+Code with shared blocks (from `opt = "size"`, `max_regress`, or EIP-170
+code sharing) returns via dynamic jumps from the stack. That does not affect
+analysis when nothing trails the runtime bytecode. With immutable words or an
+embedded child contract after the runtime, the audit tracks those return
+addresses just as it does for `Tx.recover`. The
 premises above are only for a code that calls ecrecover. Where the audit cannot
 follow an address it says so before any proof.
 

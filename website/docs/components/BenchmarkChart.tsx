@@ -118,8 +118,8 @@ function Row({
 }) {
   const id = useId()
   const [head, ...rest] = b.measurements
-  const visible = [head, ...rest.filter((m) => m.dearer)]
-  const variants = rest.filter((m) => !m.dearer)
+  const visible = [head, ...rest.filter((m) => m.higherGas)]
+  const variants = rest.filter((m) => !m.higherGas)
 
   return (
     <tbody data-open={open}>
@@ -279,7 +279,7 @@ function GasBar({ measurement: m }: { measurement: Measurement }) {
         <span className={styles.baseMark} style={{ left: `${basePos}%` }} />
         <span
           className={styles.barFill}
-          data-cost={m.dearer}
+          data-cost={m.higherGas}
           style={{ width: `${tarnWidth}%` }}
         />
       </div>
@@ -294,7 +294,7 @@ function Gas({ measurement: m }: { measurement: Measurement }) {
         {m.baseline?.gas !== undefined ? formatGas(m.baseline.gas) : '-'}
       </td>
       <td className={styles.number}>{formatGas(m.tarn)}</td>
-      <td className={styles.number} data-cost={m.dearer}>
+      <td className={styles.number} data-cost={m.higherGas}>
         {m.delta ?? '-'}
       </td>
     </>

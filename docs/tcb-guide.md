@@ -1,110 +1,145 @@
 # Reading what a Tarn proof rests on
 
-For an auditor who has never seen Tarn. It says which files give the theorem its
-meaning, in the order to read them, and which files you can leave closed.
+This guide is for an auditor reviewing a Tarn contract for the first time. It
+distinguishes the **Semantic TCB** (files you must read to understand what the
+theorem states), **Integrity Pins** (files hashed by `tarn audit` for
+supply-chain integrity), and components **Outside the TCB** (which you do not
+need to read to trust a verified build).
 
-A build proves one theorem about the bytes to deploy. For a stateful project:
+Every build proves one core theorem about the runtime bytecode. For a stateful
+project:
 
 ```lean
 ∀ (cd : TxCall) (pre : Own), Runs cd pre Verified.code (dispatch cd pre)
 ```
 
-"Called as `cd`, with its account in state `pre`, the code does what `dispatch`
-says." So you read three things: what `Runs` means, what `dispatch` means, and
-the contract. How the bytes were found and how the proof goes do not matter,
-since Lean's kernel checks the proof.
+Read in plain English: "Called with `cd` when the account starts in state `pre`,
+executing `Verified.code` produces the behavior specified by `dispatch cd pre`."
+Because Lean's kernel checks the proof, how the optimizer found the bytes and
+how the proof was constructed do not affect soundness. Auditing a Level 1 proof
+means reading three things in order:
 
-## What to read
+1. **What `Runs` means** (the EVM semantics in `Machine.lean` and its supporting definitions).
+2. **What `dispatch` means** (the surface DSL, ABI decoding, and stateful action definitions).
+3. **The contract specification** (`Main.lean`, plus `Spec.lean` if higher-level invariants are proved).
 
-Paths are under [formal/Tarn](../formal/Tarn). Stop where a project uses nothing
-of a file: `tarn audit --claim` lists what the theorem reaches.
+## 1. Semantic TCB: what to read, in order
 
-| | Files | What they say |
+Paths are under [formal/Tarn](../formal/Tarn). You only need to read files that
+the theorem actually uses: `tarn audit --claim` prints the exact transitive
+closure of constants reached by a statement.
+
+| Order | Files | What they define |
 | --- | --- | --- |
-| 1 | [Lang](../formal/Tarn/Lang.lean), [Plain](../formal/Tarn/Plain.lean) | A call, the chain around it, words and their arithmetic, bytes |
-| 2 | [Tx/Tree](../formal/Tarn/Tx/Tree.lean) | `TxCall`, the state `Own` of the account, and `Run`: how a call ends and what it asks of other contracts |
-| 3 | [Machine](../formal/Tarn/Machine.lean) | The EVM, one opcode at a time, and `Runs` |
-| 4 | [Core](../formal/Tarn/Core.lean) | What the statements of a source mean: tests, reverts, loops |
-| 5 | `Types`, `Checked`, `PreludeSpec`, `Pure` in [Surface](../formal/Tarn/Surface) | `U256`, `Address`, arithmetic that reverts, how a parameter is read |
-| 6 | [Surface/Dispatch](../formal/Tarn/Surface/Dispatch.lean), [SolidityABI](../formal/Tarn/SolidityABI.lean) | Selectors, parameters and their encoding |
+| 1 | [Lang](../formal/Tarn/Lang.lean), [Plain](../formal/Tarn/Plain.lean) | Calls, chain oracles, 256-bit words and arithmetic, byte operations |
+| 2 | [Tx/Tree](../formal/Tarn/Tx/Tree.lean) | `TxCall`, account state `Own`, and `Run` (frame outcomes and external call questions) |
+| 3 | [Machine](../formal/Tarn/Machine.lean) | EVM opcode semantics and `Runs` |
+| 4 | [Core](../formal/Tarn/Core.lean) | Core imperative combinators: guards, reverts, and loops |
+| 5 | `Types`, `Checked`, `PreludeSpec`, `Pure` in [Surface](../formal/Tarn/Surface) | `U256`, `Address`, checked arithmetic, and parameter decoders |
+| 6 | [Surface/Dispatch](../formal/Tarn/Surface/Dispatch.lean), [SolidityABI](../formal/Tarn/SolidityABI.lean) | Method selectors, parameter decoding, and canonical ABI encoding |
 
-**A stateless project** (`Pure`) needs these. It also needs
-[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if it returns `bytes`, an
-array or a `RawReturn`, and [IR](../formal/Tarn/IR.lean) only if it is a low-level `Build` kernel. Its
-theorem has `ended own (Outcome.of ..)` in place of `dispatch cd pre`: the call
-ends as the function says and leaves the state as it was.
+**Stateless projects (`Pure`)** stop here, plus
+[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if a method returns
+`bytes`, an array, or `RawReturn`, and [IR](../formal/Tarn/IR.lean) only for
+low-level `Build` kernels. Their theorem replaces `dispatch cd pre` with
+`ended own (Outcome.of ..)`: the call terminates with the function's output and
+leaves account state unchanged.
 
-**A stateful project** (`Tx`) goes on in [Tx](../formal/Tarn/Tx):
+**Stateful projects (`Tx`)** continue in [Tx](../formal/Tarn/Tx):
 
-| | Files | When |
+| Order | Files | When to read |
 | --- | --- | --- |
-| 7 | `Run`, `Actions`, `Field`, `External` | Always: storage, events, `msg.sender`, the table of methods |
-| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | External calls and bytes, read-only methods that ask other accounts, nested ABI values, signed words, `ecrecover` |
-| 9 | `ImageDef`, `Bundle` | A constructor or immutables, a contract split into facets |
-| 10 | `Std` | The parts of the standard library that the source calls |
-| 11 | `Answers`, `Claims`, `Ghost` | Only for the claims of a `Spec.lean` |
+| 7 | `Run`, `Actions`, `Field`, `External` | Always: storage, events, `msg.sender`, and the method dispatch table |
+| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | When used: external calls and bytes, read-only `Query` methods, nested ABI values, signed integers, and `ecrecover` |
+| 9 | `ImageDef`, `Bundle` | When used: constructors or immutables, or a contract split into facets |
+| 10 | `Std` | The `Tarn.Tx.Std` helpers (`Ownable`, `ReentrancyGuard`, `SafeERC20`) that the contract calls |
+| 11 | `Answers`, `Claims`, `Ghost` | Only when reviewing specifications in `Spec.lean` |
 
-These files are definitions alone, but for four bounds of words in `Calls` and `Signed`
-that a definition needs. Their proofs are in other files, most of them with a name that ends in `Proof`.
+These modules contain definitions only, aside from four word-bound helper lemmas
+in `Calls` and `Signed` needed inside definitions. Their proofs live in separate
+modules (mostly suffixed with `Proof`).
 
-Then read `Main.lean` of the project. It is the specification: a mistake in it is
-proved as faithfully as the rest. A `Spec.lean` says properties of it.
+Finally, read the project's `Main.lean`. At Level 1, `Main.lean` is the
+specification: any bug in `Main.lean` is proved into the bytecode faithfully. If
+the project includes `Spec.lean`, its theorems prove higher-level properties of
+`Main.lean` and lift them to `Verified.code`.
 
-## What you need not read
+## 2. Outside the TCB: what you do not need to read
 
-- **The optimizer** (`src/`, Rust). It proposes bytes and a witness, and Lean
-  refuses wrong ones.
-- **[Check.lean](../formal/Tarn/Check.lean)**, the checker. It follows the code on
-  [Evm.lean](../formal/Tarn/Evm.lean), a smaller machine for code without state, and
-  [Proof/Sound](../formal/Tarn/Proof/Sound.lean) proves that what it accepts is
-  right there. [Proof/Machine](../formal/Tarn/Proof/Machine.lean) carries that to
-  `Machine.lean`. So neither `Check` nor `Evm` is in the statement, and a checker
-  that takes wrong code would have no such proof. For stateful code the
-  modules in `Tx/` add the steps with effects, each proved over `Machine.lean`.
-- **Proofs**: `Proof/`, `Gen/`, `Surface/Read/`, and in `Tx/` what the audit lists
-  as proof production.
+A bug in any of the following components can cause a build to fail, but it
+cannot certify incorrect bytecode:
 
-**Why there is one `Machine.lean`.** Stateless and stateful theorems both say
-`Runs` of that file, so there is one EVM to review. It has no gas, no limit of
-1,024 words of stack and no limit of 1,024 calls inside each other. What a call that
-meets one of these does is outside the theorem. Hashes, precompiles and the answers of other
-contracts are parameters: the theorem holds for every value they take.
+- **The optimizer (`src/`, Rust)**: proposes candidate bytecode and a witness.
+  Lean's kernel rejects invalid candidates.
+- **The bytecode checker ([Check.lean](../formal/Tarn/Check.lean))**: validates
+  bytecode against [Evm.lean](../formal/Tarn/Evm.lean) (a simpler stateless
+  machine). [Proof/Sound](../formal/Tarn/Proof/Sound.lean) proves `Check` sound
+  against `Evm`, and [Proof/Machine](../formal/Tarn/Proof/Machine.lean) lifts
+  that soundness to `Machine.lean`. Neither `Check` nor `Evm` appears in the
+  final theorem statement. For stateful bytecode, the proof modules under `Tx/`
+  similarly prove each stateful step directly against `Machine.lean`.
+- **Proof-producing modules**: `Proof/`, `Gen/`, `Surface/Read/`, and the proof
+  production modules under `Tx/`.
 
-## What `tarn audit` checks
+**Why there is a single `Machine.lean`.** Both stateless and stateful theorems
+target `Runs` in `Machine.lean`, giving auditors one EVM model to inspect. That
+model is gasless and omits the 1,024-word stack cap and the 1,024-call depth
+limit; behavior when execution exhausts gas or hits those limits sits outside
+the theorem. Hashes, precompiles, and external-call responses are abstract
+parameters, so the theorem holds for every value they can take.
 
-- **Pins.** Each file of the library that is listed has the SHA-256 that this
-  `tarn` was built with: 29 for a stateless project, 97 for a stateful one. The
-  report has them in three groups. *Semantic definitions* are for you to
-  read. *Checker and lemmas* are proved. *Syntax, macros, proof production and
-  the definitions beside them* have their hash alone. Some of these define words of
-  the theorem, such as `Surface/Types` and `SolidityABI`: read those that `--claim`
-  lists.
-- **Token scan.** The project and the first two groups have no `sorry`, no
-  `axiom`, and no macro or other command on the list of prohibited ones.
-- **Axioms.** `Verified.bytecode` rests on `[propext, Quot.sound]` and no other.
-- **Replay.** `leanchecker --fresh` checks the proofs again in a new kernel.
-- **Bytes.** The runtime you give is the code in the theorem, byte for byte.
+## 3. Integrity pins vs. Semantic TCB: what `tarn audit` checks
 
-You still trust Lean's kernel and toolchain, the checkout of Tarn that built
-`tarn`, and that the EVM of the chain does what `Machine.lean` says. The audit
-does not say whether the contract is the one that you want.
+Pinning a file by SHA-256 detects tampering in the library supply chain; it does
+not automatically place that file in the Semantic TCB (for example, `Check.lean`
+is pinned for integrity even though it is proved sound and sits outside the
+Semantic TCB).
+
+- **Integrity pins.** `tarn audit` verifies the exact SHA-256 of **29** library
+  files for a stateless project and **97** (`29 + 68`) for a stateful project.
+  The audit groups them into three categories:
+  1. *Semantic definitions* (part of the Semantic TCB; read the ones reached by `--claim`).
+  2. *Checker and proved lemmas* (outside the Semantic TCB; scanned and pinned for integrity).
+  3. *Syntax, macros, proof production, and adjacent definitions* (pinned by SHA-256 alone because they define elaborators; read any definition modules such as `Surface/Types` and `SolidityABI` that `--claim` reports in the statement closure).
+- **Token scan.** Project sources and the first two pinned groups are scanned to
+  reject `sorry`, `axiom`, and prohibited meta/parser commands.
+- **Strict axioms.** `Verified.bytecode` must depend strictly on
+  `[propext, Quot.sound]`.
+- **Fresh kernel replay.** `leanchecker --fresh` (and optionally `leap-kernel`
+  with `--checker both`) re-verifies every proof in a clean kernel.
+- **Exact bytecode match.** The runtime bytes supplied to `tarn audit` must
+  match `Verified.code` byte for byte.
+
+You still trust Lean's kernel and toolchain, the Tarn source revision used to
+build the `tarn` binary, and that the target chain's EVM matches `Machine.lean`
+(or EthLib when using `tarn audit --ethlib`). An audit confirms equivalence to
+the specification, not that the specification matches your business intent.
 
 ## Reading one contract
 
-1. `tarn audit --summary`: the methods, selectors and events.
-2. `Statements.lean`: in `formal/` of a stateful project, in `.tarn/` of a stateless
-   one. The `example` below `tx_segments` states the theorem in full and compiles
-   only if `Verified.bytecode` proves it. With *n* immutables it reads:
+1. **Inspect the ABI surface:** run `tarn audit --summary` to review methods,
+   4-byte selectors, and event topics.
+2. **Inspect the theorem statement:** read `Statements.lean` (under `formal/`
+   for stateful projects, `.tarn/` for stateless ones). The `example` below
+   `tx_segments` spells out the exact theorem type and compiles only if
+   `Verified.bytecode` satisfies it. With *n* immutables it reads:
 
    ```lean
    example : ∀ (data : List Nat), data.length = 32*n → ∀ (cd : TxCall) (pre : Own),
        cd.chain.codeAt (cd.self % 2^160) = code ++ data →
        Runs cd pre (code ++ data) (dispatch cd pre) := bytecode
    ```
-   In one that embeds a contract to create, `code ++ <its bytes>` stands for `code`.
-3. `tarn audit --claim Statements.Verified.bytecode`: the premises, and every
-   definition under the statement with its module and whether it is pinned.
-4. `tarn audit --expanded`: what the macros of the source stand for.
-5. `tarn audit deployed.hex`: all checks above for the bytes from the chain.
 
-The full list of files and rules is in [CLAUDE.md](../CLAUDE.md#trust-boundary).
+   When a contract embeds child creation code, `code ++ <child bytes>` appears
+   in place of `code`.
+3. **Inspect the statement closure:** run
+   `tarn audit --claim Statements.Verified.bytecode` to list all premises,
+   every transitive definition reached by the statement, and whether each module
+   is pinned.
+4. **Inspect macro expansion:** run `tarn audit --expanded` to review the
+   contract after macro expansion.
+5. **Verify deployed bytes:** run `tarn audit deployed.hex` to execute all
+   integrity, axiom, replay, and byte-equality checks against on-chain code.
+
+The full list of pinned files and security rules is documented in
+[CLAUDE.md](../CLAUDE.md#trust-boundary).

@@ -1,55 +1,56 @@
 # Idiomatic Tarn
 
-How to write a contract that is easy to read, to prove and to audit. The
-[user guide](user-guide.md) is the reference for each feature. This page says
-which one to reach for, and what to leave to the compiler.
+How to write Tarn contracts that are easy to read, prove, and audit. The
+[user guide](user-guide.md) documents every feature; this guide explains which
+constructs to reach for and what to leave to the compiler.
 
-A test builds and proves [the contract](#a-whole-contract) at the end of this
-page, and holds [the table of refused Lean](#lean-that-tarn-refuses) to what
-`tarn check` prints.
+An automated test builds and proves [the contract](#a-whole-contract) at the end
+of this page, and verifies [the table of refused Lean](#lean-that-tarn-refuses)
+against actual `tarn check` output.
 
 | | Stateless | Stateful |
 | --- | --- | --- |
-| Create it with | `tarn init` | `tarn init --tx` |
-| A method is | `Pure α` | `View α`, `Query α` or `Tx α` |
-| It has | Calldata, hashes, precompiles | Also storage, events, the caller and calls |
-| Its source | `src/Main.lean` | `formal/Main.lean` |
-| Its claims | [`Tarn.Spec`](user-guide.md#prove-a-property-of-a-contract) | [`Tarn.Tx.Claims`](user-guide.md#say-what-a-method-does) |
+| Create | `tarn init` | `tarn init --tx` |
+| Method type | `Pure α` | `View α`, `Query α`, or `Tx α` |
+| Capabilities | Calldata, hashes, precompiles | Also storage, events, `msg.sender`, and external calls |
+| Source file | `src/Main.lean` | `formal/Main.lean` |
+| Specifications | [`Tarn.Spec`](user-guide.md#prove-a-property-of-a-contract) | [`Tarn.Tx.Claims`](user-guide.md#say-what-a-method-does) |
 
-Stateful projects came after `v0.1.0-beta.1` and need a `tarn` built from source.
+Stateful projects were added after `v0.1.0-beta.1` and require a `tarn` binary
+built from source.
 
 ## Do and don't
 
 | Do | Don't |
 | --- | --- |
-| Put math and validation in small helpers that touch no storage | Compute in the middle of reads, writes and calls |
-| Give each helper the least type: a plain function, `View`, `Query`, then `Tx` | Make every helper a `Tx` |
-| Use `Ownable`, `ReentrancyGuard` and `SafeERC20` of `Tarn.Tx.Std` | Write owner checks, locks and token calls by hand |
-| Check, write, then call | Call first and write afterwards |
-| Declare calls with `interface!` and errors with `error!` | Write selectors as numbers and revert with no data |
-| Declare storage with `storage!` and `struct!` | Pack and mask words yourself |
-| Bind every step with `←`, and drop a result only with `let _ ←` | Name an action with `:=` and expect it to run |
-| Use `+`, `-`, `*`, `/` and `%` on `U256` | Wrap with `wadd` or `unchecked do` where no bound is proved |
-| Write `for i in [0:n]` and leave it with `break` | Recurse, or use `while` |
-| Write the plain source and measure it | Order or repeat statements for gas |
-| State `Tx.Succeeds` beside each `Tx.OnSuccess` | Prove only what a call that returns has done |
-| Prove one claim about `Verified.code` for each method that matters | Stop at lemmas about the source |
+| Put math and validation in small helpers that do not touch storage | Interleave complex arithmetic with storage reads, writes, and calls |
+| Give each helper the narrowest type: plain function, `View`, `Query`, then `Tx` | Make every helper a `Tx` |
+| Use `Ownable`, `ReentrancyGuard`, and `SafeERC20` from `Tarn.Tx.Std` | Hand-write owner checks, locks, and token calls |
+| Follow checks-effects-interactions | Make external calls before updating storage |
+| Declare external calls with `interface!` and errors with `error!` | Hardcode raw selectors and revert with empty data |
+| Declare storage with `storage!` and `struct!` | Pack and mask storage words manually |
+| Bind every monadic step with `←` (drop unused results with `let _ ←`) | Bind an action with `:=` and expect it to execute |
+| Use checked `+`, `-`, `*`, `/`, and `%` on `U256` | Use wrapping `wadd` or `unchecked do` without proving bounds |
+| Write bounded `for i in [0:n]` loops with `break` | Use recursion or `while` |
+| Write clean source and measure gas first | Reorder or duplicate statements by hand for gas |
+| Pair `Tx.Succeeds` with every `Tx.OnSuccess` | Prove only partial correctness that holds for reverting functions |
+| Lift specs to `Verified.code` for every critical method | Stop at source-level lemmas |
 
 ## Pure core, stateful shell
 
-Keep what a contract computes apart from what it touches. A helper that only
-computes has a claim of one line, and the method around it reads as a list of
-effects.
+Separate computation from state effects. Pure helpers have concise one-line
+specifications, leaving each external method to read cleanly as a sequence of
+checks, storage updates, events, and calls.
 
-What such a helper is depends on the project:
+Choose the pure helper type for your project kind:
 
-- In a stateless one it is another `Pure` function in `tarn_do`, or a plain
-  function where nothing can revert.
-- In a stateful one it is a `View` that reads no storage, or a plain function
-  over words such as `U256 → U256`. A `Pure` function of a stateless project is
-  about calldata alone and does not typecheck in a `Tx`.
+- In a stateless project, use a `Pure` helper in `tarn_do`, or a plain function
+  when nothing can revert.
+- In a stateful project, use a `View` helper that reads no storage, or a plain
+  function over words such as `U256 → U256`. A stateless `Pure` function reads
+  calldata only and does not typecheck inside `Tx`.
 
-**Before.** This compiles, and says little of what it means:
+**Before.** This compiles, but obscures intent:
 
 ```lean
 @[external "withdraw(uint256)"]
@@ -70,12 +71,12 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
   tstore 0 0
 ```
 
-The rounding of the fee is hidden in the method. The books change after the
-call. The answer of the token is dropped, so a transfer that failed looks like
-one that worked. No revert says why.
+The fee rounding is hidden inside the method, storage is updated after the
+external call, the token return value is ignored (silently swallowing a failed
+transfer), and reverts carry no error data.
 
-**After.** The fee is a helper with a name, the books change before the call,
-and the lock and the transfer are the ones of the library:
+**After.** The fee calculation is a named helper, storage is updated before the
+external call, and the reentrancy lock and token transfer use `Tarn.Tx.Std`:
 
 ```lean
 /-- The fee on `amount`, rounded down. -/
@@ -104,8 +105,8 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
     SafeERC20.transfer (← Till.token.get) who sent
 ```
 
-A stateless contract has no shell but its reverts. The same split is a method
-that validates and a helper that computes:
+A stateless contract has no state effects beyond reverts. Apply the same split
+between a validating entry method and a focused computation helper:
 
 ```lean
 import Tarn.Prelude
@@ -125,61 +126,63 @@ def quote (amount fee supply assets : U256) : Pure U256 := tarn_do
   return shares
 ```
 
-Say in the comment which way a division rounds, and prove it. A helper needs no
-mark: Tarn reads the definitions of the same file through. In a stateful
-project a helper of another module needs `tx_inline <helper>` before
-`tx_dispatch`.
+Document rounding direction in a doc comment and prove it in your spec. Helpers
+in the same file need no annotation: Tarn automatically inlines helper
+definitions in the same file. In a stateful project, a helper imported from
+another module needs `tx_inline <helper>` before `tx_dispatch`.
 
-## Take the standard modules
+## Use the standard modules
 
-`import Tarn.Tx.Std` and `open Tarn.Tx.Std` give
-[three modules](user-guide.md#fields-and-the-standard-modules) of plain functions.
-You pass them your own field, slot or address, and each method shows what it
-takes:
+`import Tarn.Tx.Std` and `open Tarn.Tx.Std` provide
+[three standard modules](user-guide.md#fields-and-the-standard-modules) of plain
+functions. Pass your own storage field, transient lock slot, or token address so
+every method explicitly shows what it touches:
 
 | Write | Instead of |
 | --- | --- |
-| `Ownable.only Till.owner.field` | A read of the owner, a comparison and an error |
-| `ReentrancyGuard.guarded lock do ..` | `tload`, `tstore` and a test at both ends |
-| `SafeERC20.transfer token to amount` | `Tx.call`, a selector and the cases of the answer |
+| `Ownable.only Till.owner.field` | Manual owner read, comparison, and custom error revert |
+| `ReentrancyGuard.guarded lock do ..` | Manual `tload`, `tstore`, and guard checks at entry and exit |
+| `SafeERC20.transfer token to amount` | Raw `Tx.call`, hardcoded selector, and manual return decoding |
 
-They bring their lemmas for a Spec (`import Tarn.Tx.StdProof`), so what you save
-in the source you save in the proof again. Three things stay yours:
+`import Tarn.Tx.StdProof` supplies matching specification lemmas, keeping both
+contract code and proofs concise. Three responsibilities remain yours:
 
-- The constructor sets the first owner.
-- Every method that writes what the lock protects has to take it, and
-  `ReentrancyGuard.unlocked` belongs in a method that reads it for others. No
-  lemma checks that you did.
-- A token that takes a fee on transfers, or changes balances by itself, sends
-  less than the amount. `SafeERC20` does not see that.
+- Initialize the owner in the constructor.
+- Guard every state-changing method that shares protected state, and use
+  `ReentrancyGuard.unlocked` in read methods that must reject reentrant reads.
+  No lemma checks whether you forgot a guard on another method.
+- `SafeERC20` does not account for fee-on-transfer or rebasing tokens whose
+  balance delta differs from the transferred amount.
 
 ## Checks, effects, interactions
 
-Write a method in this order: read and test, write and log, then call. Between
-the writes and the end of the call your storage is what the other contract
-sees if it calls back.
+Structure every stateful method in order: read and validate inputs, update
+storage and emit events, then make external calls. Any contract you call sees
+your committed storage if it calls back in.
 
-A lock does not replace the order. It stops the methods that take it. A getter
-without `unlocked` still answers in the middle.
+A reentrancy lock complements this order rather than replacing it: it blocks
+other guarded methods, while an unguarded view getter without `unlocked` can
+still observe intermediate state.
 
-Nor does the proof of the bytecode know what the other contract does. A claim
-names what it assumes of the answers in its first argument:
+Because the bytecode theorem makes no assumptions about external contracts,
+specifications state their callee assumptions explicitly in the `allowed`
+argument:
 
-| Answers | Assumes |
+| `allowed` | Assumption |
 | --- | --- |
-| `.any` | Nothing. The other contract may call back and change your storage |
-| `Reentered dispatch` | Your storage changes only by calls of your own methods. So it is for a call from an account with this code, and not for a DELEGATECALL to code of others |
-| `Locked lock` | While the lock is taken, your storage comes back as it was and nothing is logged in your name. Your methods have to earn that |
-| `Preserves I` | A state with `I` comes back with `I` |
+| `.any` | None. External callees may reenter and modify storage arbitrarily |
+| `Reentered dispatch` | Storage changes only through calls to your contract's own methods (appropriate for normal calls, not `DELEGATECALL` to external code) |
+| `Locked lock` | While transient slot `lock` equals `1`, callees leave storage and logs untouched (your methods must enforce this invariant) |
+| `Preserves I` | Any callee invoked when invariant `I` holds returns with `I` still holding |
 
-Start from `.any`, and go down the table only where the proof needs it.
+Start with `.any`, and strengthen the assumption only where a proof requires it.
 [examples/vault](../examples/vault/README.md) proves its methods under
-`Reentered dispatch`, and that its lock earns it.
+`Reentered dispatch` and proves that its lock enforces that property.
 
-## Storage has a layout, and `struct!` writes it
+## Storage layout and `struct!`
 
-Declare fields in the order in which you want them packed. Slots, offsets and
-widths are Solidity's:
+Declare storage fields in the order you want them packed. Slot numbering, bit
+offsets, and widths match Solidity:
 
 ```lean
 struct! Account { credit : U128, paid : U128 }
@@ -187,45 +190,45 @@ struct! Account { credit : U128, paid : U128 }
 storage! Till { owner : Address, feeBps : U16, token : Address, accounts : Mapping Address Account }
 ```
 
-- Put fields that a method uses together into one slot. `owner` and `feeBps`
-  share slot 0 here, and an `Account` is one slot.
-- Take the handle of a struct once, `let account ← Till.accounts.at who`, and use
-  `Account.credit.getAt account`. `Till.accounts.credit.get who` hashes the key
-  each time that it is written.
-- Compute the new values first and set the fields of one slot one after the
-  other. They then take one SSTORE.
-- A field that is too narrow for its value reverts with no data. Test the
-  bound yourself where a caller should learn why.
-- Commit `storage.lock.json` with the theorem
-  [`layoutLocked`](user-guide.md#structs-in-storage) before you deploy, if a
-  later version has to read the same storage. A field that moves then fails the
-  build.
-- Take `Vector T n` for an array of fixed length. It tests the index.
+- Group fields used together into the same slot. Here `owner` and `feeBps` share
+  slot 0, and `Account` packs into a single slot.
+- Compute a struct handle once (`let account ← Till.accounts.at who`) and use
+  `Account.credit.getAt account`; repeated `Till.accounts.credit.get who` calls
+  re-hash the mapping key each time.
+- Compute new values before writing adjacent fields in the same slot so the
+  compiler can coalesce them into one `SSTORE`.
+- Writing an out-of-range value to a narrow field reverts with empty data. Check
+  the bound explicitly if callers need a descriptive custom error.
+- Commit `storage.lock.json` alongside the
+  [`layoutLocked`](user-guide.md#structs-in-storage) theorem before deployment
+  if future versions must preserve storage compatibility; moving a field will
+  then fail the build.
+- Use `Vector T n` for fixed-length storage arrays; it bounds-checks every index.
 
-## The Lean that Tarn compiles
+## The Lean subset Tarn compiles
 
-Lean elaborates all of Lean. Tarn compiles the part of it that has a meaning in
-the EVM, and refuses the rest. These are the parts to write contracts in:
+Lean elaborates full Lean 4, while Tarn compiles the subset with EVM semantics
+and rejects the rest. Use these constructs in contract methods:
 
 | Use | For |
 | --- | --- |
-| `U256`, `U8` to `U256`, `I8` to `I256`, `Address`, `Bool`, `Bytes32` | Arguments, results and fields. A narrow unsigned type is the type of a field: in the method it is a `U256` |
-| `CallBytes`, `CallArray` | Bytes and arrays of the calldata, of any length |
-| `storage!`, `struct!`, `Mapping K V`, `Vector T n` | Storage |
-| `View` | Reads of storage, and arithmetic |
-| `Query` | The same with `Core.req`, `if` and static calls. It has no loops |
-| `Tx` | Writes, events, calls and loops |
-| `for i in [0:n]` with `break` | Loops. `n` may be a word of the calldata or of storage |
+| `U256`, `U8` to `U256`, `I8` to `I256`, `Address`, `Bool`, `Bytes32` | Arguments, return values, and storage fields (narrow unsigned field types become `U256` inside methods) |
+| `CallBytes`, `CallArray` | Dynamic calldata `bytes` and arrays of any length |
+| `storage!`, `struct!`, `Mapping K V`, `Vector T n` | Contract storage |
+| `View` | Storage reads and arithmetic |
+| `Query` | Storage reads, guards, branches, and static calls (no loops) |
+| `Tx` | Storage writes, events, external calls, and loops |
+| `for i in [0:n]` with `break` | Bounded loops (`n` may come from calldata or storage) |
 | `if`, `Core.req`, `require!`, `throw` | Branches and reverts |
-| A `structure` around a word | Two amounts that must not be mixed up |
-| `Nat` | Loop indices, constants, and everything in a Spec |
+| Wrapper `structure` around a word | Preventing accidental mix-ups between distinct unit types |
+| `Nat` | Loop indices, compile-time constants, and specifications |
 
-A `for` up to a word that a caller or a list decides can cost more gas than a
-block has. The theorem says nothing of gas, so bound `n` yourself.
+A `for` loop bounded by a caller-supplied or storage value can exceed the block
+gas limit. Because the EVM model is gasless, always bound `n` explicitly.
 
-A helper that is polymorphic in its monad works in a `Tx` and not in a
-`Pure`, and one that takes a class of yours works in a `Pure` and not in a
-`Tx`. Write the type out and the question does not come up.
+A monad-polymorphic helper works in `Tx` but not `Pure`, whereas a helper over a
+custom type class works in `Pure` but not `Tx`. Writing concrete types avoids
+both issues.
 
 ### Lean that Tarn refuses
 
@@ -241,69 +244,73 @@ A helper that is polymorphic in its monad works in a `Tx` and not in a
 | `IO` or `StateM` | `Type mismatch` | `Tx` and storage |
 | A helper over a type class of yours | `the reader cannot read` | A function for each type |
 
-These are the messages of a stateful project. A stateless one refuses the same,
-in other words for some, except for the last row.
+These diagnostics are from a stateful project; stateless projects reject the
+same constructs (with slightly different wording for some), except for the final
+row.
 
-`sorry`, `native_decide` and `axiom` have no place in a contract or a Spec.
-`tarn audit` refuses a project that has one of them. An instance over the
-library's types alone, such as another `+` of `U256`, is refused too: it would
-change what the source says without a trace in it.
+`sorry`, `native_decide`, and `axiom` are forbidden in contracts and specs, and
+`tarn audit` rejects any project containing them. Local typeclass instances over
+Tarn library types alone (such as redefining `+` on `U256`) are also rejected
+because they could silently alter source semantics.
 
-## Write no knobs
+## Leave optimization to the compiler
 
-Write the plain source. Tarn chooses the layout, proves the one it chose, and
-the theorem is the same for each. So none of these has a place in a source:
+Write straightforward source code. Tarn selects the layout, proves the layout it
+chose, and emits the same theorem regardless of optimization choices. Avoid
+manual micro-optimizations in source:
 
-- a helper split or repeated to change where its code lies,
-- methods ordered in `tx_dispatch` by how often they are called,
-- a condition turned around to save a jump,
-- a contract cut in two by hand because it is too large.
+- splitting or duplicating helpers to influence code placement,
+- reordering methods in `tx_dispatch` by call frequency,
+- inverting conditions to save a jump,
+- manually splitting a contract because it exceeds the size cap.
 
-If the order of two statements that mean the same changes the gas, that is a
-defect of the compiler. Report it rather than write around it.
+If two semantically equivalent statement orderings produce materially different
+gas, report it as a compiler bug rather than working around it in source.
 
-What a stateful build does with no key in `Tarn.toml`:
+Without any tuning keys in `Tarn.toml`, a stateful build automatically:
 
-- It inlines helpers, and shares repeated code
-  [where the contract would not fit](user-guide.md#a-contract-over-the-limit).
-- It finds a method by halves of the selector where there are enough of them.
-- It moves methods into facets behind a router if the code is still over 24,576
-  bytes. Such a contract also imports `Bundled` in `Statements.lean`, and
-  a call of a method that moved costs about 2,900 gas more.
-  Small methods come back into the bytes that the router has left.
-- It decides how to cut its own proof. Import `Witness` and state
-  `Verified.bytecode`. Name no generated part.
+- inlines helpers and shares duplicated code
+  [when the contract exceeds the EIP-170 limit](user-guide.md#a-contract-over-the-limit),
+- uses binary search on selectors once a contract has enough methods,
+- moves methods into facets behind a `DELEGATECALL` router if code still exceeds
+  24,576 bytes (`Statements.lean` then imports `Bundled`, adding about 2,900 gas
+  per moved method call; small methods that still fit stay in the router),
+- chooses how to partition its own proof (import `Witness` and state
+  `Verified.bytecode` without naming internal generated parts).
 
-A stateless project asks for the split with `split = "auto"` under `[build]`.
+In a stateless project, enable automatic satellite splitting with
+`split = "auto"` under `[build]`.
 
-What is yours to say is what the compiler cannot know: how often a method is
-called (`[weights]`, `[[profile]]`), how many calls one deployment serves
-(`optimizer_runs`), whether it is to be small (`opt = "size"`) and what a call may
-pay for that (`max_regress`). Set one when you have measured, not before.
+Only supply workload information the compiler cannot infer: relative method call
+frequencies (`[weights]`, `[[profile]]`), expected calls per deployment
+(`optimizer_runs`), size preference (`opt = "size"`), and allowed gas regression
+for size savings (`max_regress`). Tune these only after measuring.
 
-## Say what you mean, and prove it
+## Specify and prove what you mean
 
-`tarn build` proves that the bytecode does what `Main.lean` says. A Spec proves
-that `Main.lean` says what you meant.
-[Say what a method does](user-guide.md#say-what-a-method-does) has the claims
-and the tactic. As habits:
+`tarn build` proves that the bytecode matches `Main.lean`. A `Spec.lean` proves
+that `Main.lean` matches your intended protocol properties. See
+[Say what a method does](user-guide.md#say-what-a-method-does) for the claim
+predicates and `tx_spec` tactic. Follow five habits:
 
-1. **Pair the claims.** `Tx.OnSuccess` holds of a method that always reverts.
-   Beside each one state a `Tx.Succeeds` with the conditions under which the
-   call has to return, and a `Tx.RevertsWith` for each refusal that matters.
-2. **Show every assumption.** That the frame is not static, who the caller is
-   and which slots are apart belongs in the condition of the claim. Never add
-   one only to close a goal: ask first whether the claim is true without it.
-3. **End at the bytecode.** A claim about `withdraw` is a lemma about a Lean
-   function. `.runs` makes it one about `Verified.code`, which is what you deploy.
-4. **Read it as an auditor does.** `tarn audit --claim Spec.deployed_setFee`
-   prints what the theorem assumes, what each word of it means and the axioms.
-5. **Pin the axioms** of each final theorem with `#guard_msgs in #print axioms`.
+1. **Pair partial and total claims.** `Tx.OnSuccess` holds vacuously for a
+   method that always reverts. Pair it with `Tx.Succeeds` (stating when calls
+   must return) and `Tx.RevertsWith` for important failure cases.
+2. **Make every assumption explicit.** Non-static execution (`cd.static = false`),
+   caller identity, and distinct storage slots belong in the claim's
+   precondition. Never add a hypothesis just to close a proof without checking
+   whether the property holds without it.
+3. **Lift claims to bytecode.** A claim about `withdraw` is only a source-level
+   lemma. Apply `.runs` to lift it to `Verified.code`, the actual deployed bytes.
+4. **Inspect claims as an auditor.** Run `tarn audit --claim Spec.deployed_setFee`
+   to verify premises, pinned definitions, statement closure, and axioms.
+5. **Pin axioms explicitly** on every final theorem with
+   `#guard_msgs in #print axioms`.
 
 ## A whole contract
 
-A till that holds a token for many accounts and keeps a fee. This is
-`formal/Main.lean`:
+A till contract holding an ERC-20 token for multiple accounts and charging a
+withdrawal fee. Here is `formal/Main.lean`:
 
 ```lean
 import Tarn.Tx.Dispatch
@@ -449,8 +456,8 @@ theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value 
 #guard_msgs in #print axioms deployed_setFee
 ```
 
-The contract has no method to pay the fees out, to stay short. What the Spec
-leaves out is `deposit` and `withdraw`, whose claims name the answers of the
-token. [tests/std](../tests/std/formal/Spec.lean) proves two such
-methods under `Locked lock`, and [examples/vault](../examples/vault/formal/Spec.lean)
-under `Reentered dispatch`.
+To keep the example concise, fee withdrawal is omitted, and `Spec.lean` omits
+`deposit` and `withdraw` (whose specs state assumptions on external token
+responses). See [tests/std](../tests/std/formal/Spec.lean) for proofs under
+`Locked lock` and [examples/vault](../examples/vault/formal/Spec.lean) for
+proofs under `Reentered dispatch`.

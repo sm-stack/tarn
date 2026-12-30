@@ -8,10 +8,11 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 
 # Overview & Methodology [Gas, runtime size and proof scope]
 
-Eleven of the benchmarks below are stateless: real cryptographic verifiers and DeFi
-math kernels compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and
-measured against the upstream implementation they replace. The others are
-[contracts and libraries](/benchmarks/contracts) beside their originals.
+Eleven of the benchmarks below are stateless cryptographic verifiers and DeFi
+math kernels compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`,
+and measured against the upstream implementation they replace. The remaining six
+are [full stateful contracts and core libraries](/benchmarks/contracts)
+benchmarked against their upstream originals.
 
 <BenchmarkChart />
 
@@ -32,9 +33,11 @@ measured against the upstream implementation they replace. The others are
   [Curve StableSwap-NG](/benchmarks/curve-stableswap) cuts `solc 0.8.30 --via-ir`
   gas by -52.0%, and [Nitro P-384](/benchmarks/storage-and-ecdsa) hinted saves
   -48.04% vs Base Solidity.
-- **[Contracts & libraries](/benchmarks/contracts)**: Morpho Blue costs less than its original in
-  every measured call, Safe v1.4.1 in 96 of 98 and the basic orders of Seaport in 38 of 39.
-  The runtimes of Safe, Seaport and Uniswap v3 math are larger than the smallest build of solc.
+- **[Contracts & libraries](/benchmarks/contracts)**: Morpho Blue uses less gas
+  than its upstream original in every measured call, Safe v1.4.1 in 96 of 98,
+  and Seaport 1.6 basic orders in 38 of 39. The runtimes of Safe, Seaport, and
+  Uniswap v3 pool math are larger than the smallest `solc` builds because they
+  are optimized for gas.
 - **Upstream links included**: click any baseline name to inspect its source
   repo and see whether it is Solidity, generated Yul, or hand-written assembly.
 
@@ -52,8 +55,9 @@ measured against the upstream implementation they replace. The others are
 ## Measurement rules
 
 - **Execution gas only**: measured in revm and Forge under Osaka EVM rules,
-  excluding transaction base and calldata charges. That of the contracts is the gas of the
-  transaction less that of the same one to a code that is only `STOP`.
+  excluding transaction base and calldata charges. For stateful contracts,
+  execution gas is transaction gas minus the gas of an identical transaction to
+  a bare `STOP` contract.
 - **Profile-guided layouts**: `tarn build` optimizes against each project's
   `[[profile]]` fixtures.
 - **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the
