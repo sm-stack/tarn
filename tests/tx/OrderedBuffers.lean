@@ -206,3 +206,21 @@ open Tarn.Tx.DAG in
   let swapped : Entry := ⟨[.word 0, .word 32, .word 64, .ite 0 2 1, .wvar 4], .finish [3]⟩
   return r.entry.nodes == [.word 0, .word 32, .word 64, .ite 0 1 2, .wvar 4] &&
     !tidyOk a.fuse swapped r.tidy
+
+-- A write before opening the child changes the suspended parent's bytes.
+def parentLaneBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 8 (0 : Nat)
+    for j in [0:8] do
+      a[j] := loadWord (32*j)
+    a[1] := loadWord 256
+    let mut b := Array.replicate 4 (0 : Nat)
+    b[0] := a[1]
+    for i in [0:3] do
+      b[i+1] := a[2*i] + a[2*i+1]
+    return [b[1],a[1]]
+
+def parentLane : Tx (List Nat) := Tarn.Tx.View.toTx (liftM parentLaneBody)
+plain_kernel parentLane
+/-- info: 'parentLane.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms parentLane.stdCore

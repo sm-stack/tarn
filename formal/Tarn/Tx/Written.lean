@@ -925,9 +925,9 @@ theorem changed [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs :
     (turn : Nat → τ × Array U256 → (τ × Array U256 → Own → Run) → (τ × Array U256 → Own → Run) → Entry) (rest : τ × Array U256 → Entry)
     {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
     (is : bs = wordsBytes (cells xs)) (len : xs.size = m)
-    (hb : ∀ i ys xs bs (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = m →
-      Kept m us next k → Kept m us out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs us k o s)
-    (hr : ∀ i ys xs bs, bs = wordsBytes (cells xs) → xs.size = m → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs us s) :
+    (hb : ∀ i ys xs bs a, a = us → ∀ (next out : τ × Array U256 → Own → Run) (k o : Grows), bs = wordsBytes (cells xs) → xs.size = m →
+      Kept m a next k → Kept m a out o → ∀ s, turn i (Carried.make ys,xs) next out cd s = B i ys bs a k o s)
+    (hr : ∀ i ys xs bs a, a = us → bs = wordsBytes (cells xs) → xs.size = m → ∀ s, rest (Carried.make ys,xs) cd s = R i ys bs a s) :
     filled n (init,xs) turn rest cd s =
       DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) bs us s := by
   unfold filled loop
@@ -936,11 +936,11 @@ theorem changed [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) {xs :
         DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init xs bs s is len
   intro r
   induction r with
-  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs is len,Carried.law]
+  | zero => intro a xs bs s is len; rw [loopFrom,DAG.grow,← hr n _ xs bs us rfl is len,Carried.law]
   | succ r ih =>
     intro a xs bs s is len
-    rw [loopFrom,DAG.grow,← hb _ _ xs bs (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is len
-      (fun a xs bs s is len => ih a xs bs s is len) (fun a xs bs s is len => by rw [← hr _ _ xs bs is len,Carried.law]),Carried.law]
+    rw [loopFrom,DAG.grow,← hb _ _ xs bs us rfl (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ is len
+      (fun a xs bs s is len => ih a xs bs s is len) (fun a xs bs s is len => by rw [← hr _ _ xs bs us rfl is len,Carried.law]),Carried.law]
 
 /-- A carried table can lie under read-only tables. Its loop changes only
     the selected slot of the region stack, including on an early exit. -/

@@ -442,14 +442,20 @@ def shortSlice (e : Expr) : MetaM (Option Simp.Result) := do
 
 /-- Lift one call-dependent word. Neither loop-local arguments nor
     expressions still using the call may escape their binder. -/
-def contextualRead (e : Expr) : MetaM (Option Simp.Result) := do
+def contextualRead (e : Expr) (shared := false) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``contextual 2 do return none
   withLocalDeclD `c (mkConst ``CallCtx) fun c => do
     let body := e.appArg!.beta #[c]
     let kinds := [(``Surface.loadWord,``callRead),(``Surface.keccakNat,``callWords),
       (``Surface.keccakPacked,``callPacked)]
-    let some read := body.find? fun t => !t.hasLooseBVars && kinds.any (t.isAppOfArity ·.1 2) &&
-        t.appFn!.appArg!.containsFVar c.fvarId! && !t.appArg!.containsFVar c.fvarId!
+    -- Splitting a bind can turn a single array update that includes
+    -- a calldata read into two writes with distinct argument binders.
+    -- Lift reads shared by the two sides before splitting the action.
+    if shared && !body.isAppOfArity ``Bind.bind 6 then return none
+    let scope := if shared then body.getArg! 4 else body
+    let some read := scope.find? fun t => !t.hasLooseBVars && kinds.any (t.isAppOfArity ·.1 2) &&
+        t.appFn!.appArg!.containsFVar c.fvarId! && !t.appArg!.containsFVar c.fvarId! &&
+        (!shared || (body.appArg!.find? (· == t)).isSome)
       | return none
     let some (_,name) := kinds.find? (read.isAppOf ·.1) | return none
     let k ← withLocalDeclD `v (mkConst ``Nat) fun v => do

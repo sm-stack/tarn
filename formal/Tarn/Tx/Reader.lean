@@ -2545,19 +2545,25 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         return #[B,R,old.is,old.len,hb,hr]
       return ← splitTable <| mkAppN (mkConst ``Link.changedBelow) (#[type,inst,cd,s,n,partOf init 0,old.xs,old.size,d,top.bs,top.us,turn,rest] ++ given)
     let given ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `bs list fun bs => array bs old.size fun t => do
-      let ends (next k : Expr) := mkAppN (mkConst ``Link.Kept) #[type,inst,old.size,l.us,next,k]
+      -- The loop abstracts every suspended table. A read of a parent
+      -- must use the corresponding projection of this turn's tail, even
+      -- when its bytes came from a write before the loop.
+      withLocalDeclD `us (← inferType l.us) fun us => do
+      withLocalDeclD `same (← mkEq us l.us) fun same => do
+      let parents ← suspendedLists below us same
+      let ends (next k : Expr) := mkAppN (mkConst ``Link.Kept) #[type,inst,old.size,us,next,k]
       let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
         withLocalDeclD `o goes fun o => withLocalDeclD `hn (ends next k) fun hn => withLocalDeclD `ho (ends out o) fun ho =>
         withLocalDeclD `s own fun s => do
-          let h ← tabled t bs l.us s (turn.beta #[i,whole ys t.xs,next,out]) true origin [] lists.now.tail
+          let h ← tabled t bs us s (turn.beta #[i,whole ys t.xs,next,out]) true origin [] parents
           let to ← withoutTable t.xs (unpaired (← inferType h).appArg!.headBeta)
-          return (← withLocalDeclD `us (← inferType l.us) fun us => mkLambdaFVars #[i,ys,bs,us,k,o,s] (to.replace fun e => if e == l.us then some us else none),
-            ← mkLambdaFVars #[i,ys,t.xs,bs,next,out,k,o,t.is,t.len,hn,ho,s] h)
+          return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,
+            ← mkLambdaFVars #[i,ys,t.xs,bs,us,same,next,out,k,o,t.is,t.len,hn,ho,s] h)
       let (R,hr) ← withLocalDeclD `s own fun s => do
-        let h ← tabled t bs l.us s (rest.beta #[whole ys t.xs]) l.apart origin [] lists.now.tail
+        let h ← tabled t bs us s (rest.beta #[whole ys t.xs]) l.apart origin [] parents
         let to ← withoutTable t.xs (unpaired (← inferType h).appArg!.headBeta)
-        return (← withLocalDeclD `us (← inferType l.us) fun us => mkLambdaFVars #[i,ys,bs,us,s] (to.replace fun e => if e == l.us then some us else none),
-          ← mkLambdaFVars #[i,ys,t.xs,bs,t.is,t.len,s] h)
+        return (← mkLambdaFVars #[i,ys,bs,us,s] to,
+          ← mkLambdaFVars #[i,ys,t.xs,bs,us,same,t.is,t.len,s] h)
       return #[B,R,old.is,old.len,hb,hr]
     return ← splitTable <| mkAppN (mkConst ``Link.changed) (#[type,inst,cd,s,n,partOf init 0,old.xs,l.bs,old.size,l.us,turn,rest] ++ given)
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq lists s (body.instantiate1 v) run
@@ -3818,6 +3824,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let h := mkAppN (mkConst ``FromPure.branch) (e.appArg!.getAppArgs.set! 0 e.appFn!.appArg!)
         if let some (_,_,rhs) := (← inferType h).eq? then return .visit {expr := rhs,proof? := some h}
       if e.isAppOfArity ``FromPure.contextual 2 then
+        if let some r ← FromPure.contextualRead e true then return .visit r
         let step ← base.post e
         if let .visit _ := step then return step
         if let some r ← FromPure.contextualRead e then return .visit r
