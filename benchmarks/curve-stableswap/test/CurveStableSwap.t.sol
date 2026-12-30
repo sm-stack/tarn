@@ -19,8 +19,6 @@ interface Vm {
     function parseBytes(string calldata) external pure returns (bytes memory);
     function lastCallGas() external view returns (Gas memory);
     function deal(address, uint256) external;
-    function envOr(string calldata, bool) external view returns (bool);
-    function etch(address, bytes calldata) external;
 }
 
 contract CurveStableSwapTest {
@@ -32,8 +30,13 @@ contract CurveStableSwapTest {
     address tarn;
     address baseline;
 
-    function artifact(string memory path) private view returns (bytes memory) {
-        return vm.parseBytes(string.concat("0x", vm.readFile(string.concat(".tarn/", path, ".hex"))));
+    function runtime() private view returns (bytes memory) {
+        return vm.parseBytes(string.concat("0x", vm.readFile("out/Witness.hex")));
+    }
+
+    function creation(bytes memory code) private pure returns (bytes memory) {
+        require(code.length <= 24576);
+        return abi.encodePacked(hex"61", uint16(code.length), hex"80600a5f395ff3", code);
     }
 
     function deploy(bytes memory init) private returns (address target, uint256 gasUsed) {
@@ -51,22 +54,13 @@ contract CurveStableSwapTest {
         vm.setEvmVersion("osaka");
         vm.deal(address(this), 1 ether);
         (baseline,) = deploy(type(Reference).creationCode);
-        if (vm.envOr("TARN_FAST", false)) {
-            tarn = address(0xADD3);
-            vm.etch(tarn, artifact("test/CurveStableSwap"));
-        } else {
-            (tarn,) = deploy(artifact("out/CurveStableSwap.creation"));
-            require(tarn.codehash == keccak256(artifact("out/CurveStableSwap")), "runtime mismatch");
-        }
-        require(tarn.code.length > 0);
+        bytes memory code = runtime();
+        (tarn,) = deploy(creation(code));
+        require(tarn.codehash == keccak256(code), "runtime mismatch");
     }
 
     function testDeployment() public {
-        if (vm.envOr("TARN_FAST", false)) {
-            require(tarn.codehash == keccak256(artifact("test/CurveStableSwap")));
-            return;
-        }
-        (, uint256 leanCost) = deploy(artifact("out/CurveStableSwap.creation"));
+        (, uint256 leanCost) = deploy(creation(runtime()));
         (, uint256 solCost) = deploy(type(Reference).creationCode);
         emit log_named_uint("Tarn bytes", tarn.code.length);
         emit log_named_uint("Solidity bytes", baseline.code.length);
