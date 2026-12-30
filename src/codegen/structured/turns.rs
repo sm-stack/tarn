@@ -16,8 +16,22 @@ use crate::codegen::builder::Turns;
 pub(super) struct Turn {
     label: usize,
     stack: Vec<u32>,
+    foot: Option<Foot>,
     /// What the way to it costs.
     cost: u32,
+}
+
+impl Turn {
+    pub(super) fn tests_at_foot(&self) -> bool { self.foot.is_some() }
+}
+
+#[derive(Clone)]
+struct Foot {
+    test: Vec<u8>,
+    word: u32,
+    positive: bool,
+    body: usize,
+    exit: usize,
 }
 
 /// Where the code after a loop starts, for the turns that leave it.
@@ -459,8 +473,100 @@ impl Emitter<'_> {
         self.cut("SEG");
         self.place(label);
         at.cost += 1;
-        self.heads.insert(id, Turn { label, stack: at.stack.clone(), cost: at.cost });
+        self.heads.insert(id, Turn { label, foot: None, stack: at.stack.clone(), cost: at.cost });
         Ok(at)
+    }
+
+    /// A break already needs a landing pad. Add one only where the
+    /// first test always succeeds, so zero turns never cost more.
+    pub(super) fn repeat_test(&mut self, test: u32, body: usize, exit: Option<(usize, usize)>, at: &LiveState) -> Option<usize> {
+        let &(head, up, word) = self.feet.get(&test)?;
+        if exit.is_some_and(|(h, _)| h != head) { return None; }
+        let LOp::Lt(index, count) = self.low.ops[test as usize] else { return None };
+        let LOp::Effect(Head, first, _) = self.low.ops[head] else { return None };
+        let turn = self.heads.get(&head)?;
+        if self.opt.small || first.words().first() != Some(&index) || turn.stack != at.stack { return None; }
+        let start = self.labels[turn.label] - self.base + 1;
+        let test = self.code.get(start..self.code.len().checked_sub(4)?)?;
+        // Two non-destructive reads followed by LT. A literal may span
+        // several bytes. A permutation or a reload needs a different proof.
+        let [op, .., 0x80..=0x8f, 0x10] = *test else { return None };
+        let width = match op {
+            0x60..=0x7f => usize::from(op - 0x5f),
+            0x80..=0x8f => 0,
+            _ => return None,
+        };
+        if test.len() != width + 3 { return None; }
+        // Each turn skips PUSH, JUMP and the head JUMPDEST. Exhaustion
+        // takes one jump. Charge for all copies and full-width labels.
+        let positive = matches!(self.low.ops[count as usize], LOp::Num(n) if !n.is_zero());
+        let turns = match self.low.ops[count as usize] {
+            LOp::Num(n) => u64::try_from(n).unwrap_or(u64::MAX),
+            _ if exit.is_some() => TURNS,
+            _ => return None,
+        };
+        // With a break the count is only a ceiling. Use the same
+        // estimate as other passes and never exceed that ceiling.
+        let turns = if exit.is_some() { turns.min(TURNS) } else { turns };
+        let mut ends = 0;
+        for op in &self.low.ops {
+            let LOp::Effect(Next(h), next, _) = *op else { continue };
+            if h as usize != head { continue; }
+            let LOp::Effect(Carry, arg, _) = self.low.ops[*next.words().first()? as usize] else { return None };
+            if arg.words().first() != Some(&up) { return None; }
+            ends += 1;
+        }
+        let bytes = ends * (test.len() + 4) + usize::from(exit.is_none());
+        let saved = (12 * u128::from(turns)).saturating_sub(11 + u128::from(exit.is_none()));
+        let by = Objective::gas(self.opt).at(self.opt.deployment_byte_gas.unwrap_or(self.opt.byte_gas).into());
+        if ends == 0 || by.total(bytes, 1, 0) >= by.total(0, 1, saved) { return None; }
+        let test = test.to_vec();
+        let label = exit.map_or_else(|| self.label(), |(_, label)| label);
+        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, positive, body, exit: label });
+        Some(label)
+    }
+
+    /// With a positive literal bound the guard always enters the body.
+    /// Move the exit jump to the guard's unused side and put the exit
+    /// after the first back edge. Other ends can still jump there.
+    /// A dynamic bound keeps the zero-turn path free of an extra jump.
+    pub(super) fn fall_into_exits(&mut self) {
+        let mut exits: Vec<_> = self.heads.values().filter_map(|turn| {
+            let foot = turn.foot.as_ref()?;
+            foot.positive.then_some((foot.exit, foot.body))
+        }).collect();
+        exits.sort_unstable();
+        for (exit, body) in exits {
+            let (start, entry) = (self.labels[exit] - self.base, self.labels[body] - self.base);
+            if start >= entry || entry >= self.code.len() || self.code[start] != 0x5b || self.code[entry] != 0x5b { continue; }
+            // The fixups point just past PUSH2. Move whole instructions
+            // before linking or shortening any of the destinations.
+            let Some(jump) = self.fixups.windows(2).find_map(|pair| {
+                let [(a, to), (b, out)] = *pair else { unreachable!() };
+                (to == body && out == exit && a > entry && b == a + 4 &&
+                    self.code[a+2] == 0x57 && self.code[b+2] == 0x56).then_some(b - 1)
+            }) else { continue };
+            // [exit, body, jump] becomes [jump, body, exit].
+            self.code[start..jump+4].rotate_right(4);
+            self.code[start+4..jump+4].rotate_left(entry - start);
+            let moved = |pc: usize| {
+                if pc < start || pc >= jump + 4 { pc }
+                else if pc < entry { pc + (jump - entry) + 4 }
+                else if pc < jump { start + 4 + (pc - entry) }
+                else { start + (pc - jump) }
+            };
+            for pc in &mut self.labels {
+                if *pc != usize::MAX { *pc = self.base + moved(*pc - self.base); }
+            }
+            for (at, _) in self.fixups.iter_mut().chain(&mut self.calls).chain(&mut self.refs) { *at = moved(*at); }
+            for (at, ..) in &mut self.ways { *at = moved(*at); }
+            for (at, _) in &mut self.marks { *at = moved(*at); }
+            for (at, _) in &mut self.loops_at { *at = moved(*at); }
+            for at in &mut self.rets { *at = moved(*at); }
+            for site in &mut self.relocs { site.at = moved(site.at); }
+            self.relocs.sort_by_key(|r| r.at);
+            self.fixups.sort_unstable();
+        }
     }
 
     /// The end of a turn: back to its head with the next words in place.
@@ -476,6 +582,25 @@ impl Emitter<'_> {
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
         let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
+        if let Some(foot) = turn.foot {
+            self.code.extend(foot.test);
+            self.steps += 3;
+            self.wit.push(self.position.len() as u32);
+            self.position.push(foot.word);
+            self.push_label(foot.body);
+            self.cut("SEG");
+            self.position.pop();
+            self.code.push(0x57);
+            self.push_label(foot.exit);
+            self.code.push(0x56);
+            self.steps += 1;
+            self.cut("SEG");
+            // The test now belongs to the preceding turn. A continued
+            // turn skips the head and its jump. On exhaustion the exit
+            // jump still costs 11, less the skipped head JUMPDEST.
+            self.whole.turns.push(at.cost - turn.cost);
+            return Ok(at.cost + 10);
+        }
         self.push_label(turn.label);
         self.code.push(0x56);
         self.steps += 1;

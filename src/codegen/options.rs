@@ -71,6 +71,8 @@ pub struct Options {
     /// Gas to deploy one byte of code, by which layouts are compared. How a
     /// constant is pushed is not up to it (`push_const`).
     pub byte_gas: u64,
+    /// Deployment price before comparing ordered schedules at the lower fork price.
+    pub deployment_byte_gas: Option<u64>,
     /// `opt = "size"`: fewer bytes come before less gas (`Objective::size`),
     /// and an exit leaves dead words on the stack.
     pub small: bool,
@@ -228,6 +230,7 @@ impl Default for Options {
             slack: 1,
             runs: 500,
             byte_gas: OSAKA_BYTE,
+            deployment_byte_gas: None,
             small: false,
             weights: &[],
             max_regress: 0,

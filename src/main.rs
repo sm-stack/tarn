@@ -703,7 +703,7 @@ impl Kernel {
         // another way only where no way that returns gets dearer.
         let asked = opt;
         let ordered = self.copies.iter().any(|copy| copy.shared.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Effect(..))));
-        let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, max_regress: 0, ..*opt };
+        let opt = &codegen::Options { deployment_byte_gas: Some(opt.byte_gas), byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, max_regress: 0, ..*opt };
         let price = |built: &codegen::Structured| layout_price(built, opt);
         let mut probes = Vec::new();
         let mut probe = |built: &codegen::Structured| {
@@ -908,7 +908,7 @@ impl Kernel {
             }
         }
         let (mut built, at) = best?;
-        let (analysis, words, _) = lowered[at].take()?;
+        let (analysis, mut words, _) = lowered[at].take()?;
         let low = analysis.low();
         let mut laid = Laid { whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
@@ -961,6 +961,7 @@ impl Kernel {
         for (m, first) in built.methods.iter_mut().zip(first) {
             m.paid = m.succeeding().zip(first.succeeding()).map(|(new, old)| new.saturating_sub(old)).max().unwrap_or(0);
         }
+        if !built.foot_tests { words.omit_foot_tests(); }
         Some((built, words))
     }
 }

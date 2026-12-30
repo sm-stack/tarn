@@ -445,7 +445,7 @@ def checkIn (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (c
   | .relay ok, _, s, _, _ => (l.next w code s).any fun t => relays code t ok
   | .loop h body rest, fs, s, goal, past => (l.next w code s).any fun t => (l.join t).any fun j =>
       headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)) && (l.next w code j).any fun u =>
-        (fork g w code u h.test).any fun (a,b) =>
+        (loopFork g w code u h.test).any fun (a,b) =>
           (h.flag.isNone || unbound w h.js body.binds b) &&
           checkIn arms g w l code body (kept g h.ids fs) a (some (turned w h j)) (h.flag.map (·,b)) && checkIn arms g w l code rest (kept g h.ids fs) b goal past
   | .next js ys, _, s, goal, past => (l.next w code s).any fun t => match past with
@@ -670,7 +670,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     obtain ⟨t,hs,j,_,⟨ok,quiet⟩,u,hu,⟨a,b⟩,hf,⟨free,hb⟩,hr⟩ := c
     have quiet := (Bool.or_eq_true_iff.mp quiet).imp_right Bool.and_eq_true_iff.mp
     refine next_ok v hs (loop_ok v (R := fun d => body.still = true → d = ex.ret) ok rfl
-      (fun d z k ha hb => next_ok v hu (fork_to v hf ha hb)) (fun d hd z' from_ k back off => ?_) (fun d hd => ?_) fun _ => rfl)
+      (fun d z k ha hb => next_ok v hu (loopFork_to v hf ha hb)) (fun d hd z' from_ k back off => ?_) (fun d hd => ?_) fun _ => rfl)
     · have run := checkIn_ok v cd {ex with ret := d} size known body _ a _ _ z' k hb (fun e he => lows lo e (from_ e he)) (by
         intro d' t st e own m ⟨r,leads⟩
         have on := back d' fun h => (st h).trans (hd h)

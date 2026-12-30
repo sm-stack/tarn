@@ -447,6 +447,18 @@ theorem fork_open {g w gr stop code cd ex s i a b k} {z : Kernel.Env → Prop} (
   · exact fun e own m hz he hm => hb e own m ⟨hz.1,(flips e he).mpr hz.2⟩ he hm
   · exact fun e own m hz he hm => ha e own m ⟨hz.1,fun h => (flips e he).mp h hz.2⟩ he hm
 
+/-- A loop uses the same exit with the buffer open. -/
+theorem loopFork_open {g w gr stop code cd ex s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : loopFork g w code s i = some (a,b))
+    (ha : Going g w gr stop code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Going g w gr stop code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Going g w gr stop code cd ex s z k := by
+  obtain ⟨⟨a',b'⟩,hf,eq⟩ := Option.map_eq_some_iff.mp h
+  cases eq
+  refine fork_open v hf ha ?_
+  rintro e own ⟨pc,st,mem⟩ hz he ⟨rfl,hs,hm⟩ held
+  exact loopExit_ok.mpr (hb e own ⟨_,st,mem⟩ hz he ⟨rfl,hs,hm⟩ held)
+
 /-- No node of `stop` changes with words `ids`: where the regions end, and how
     many turns the lower one has room for. -/
 def Stop.calm (stop : Stop) (g : Nodes) (ids : List Nat) : Bool :=
@@ -2125,18 +2137,9 @@ theorem ends_open {g w gr code cd} {stop goal : Stop} {ex : Extra} {s t js ys z 
     Going g w gr stop code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
   intro e own m hz he hm hh
   obtain ⟨fs,h⟩ := Bool.and_eq_true_iff.mp h
-  simp only [ends,opcode_eq] at h
-  split at h <;> try contradiction
-  rename_i d ts tags
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨dec,dest,tt,nd,len⟩,words⟩,known⟩,ok⟩ := h
-  replace dec := ex.fetch dec
-  replace dest := ex.dest dest
-  have stack := hm.2.1
-  rw [tags] at stack
-  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
-  change x = d at hx
-  subst x
+  simp only [ends,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+  obtain ⟨⟨nd,len⟩,ts,back,⟨words,known⟩,ok⟩ := h
+  refine backStack_ok v back hm (fun r hs => ?_)
   have same := same_assign e js (ys.map (value g cd e))
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
@@ -2160,9 +2163,9 @@ theorem ends_open {g w gr code cd} {stop goal : Stop} {ex : Extra} {s t js ys z 
     refine ⟨⟨(comes top).trans hh.1.1,fun l is => ?_⟩,hh.2.1,hh.2.2.1,fun is => hh.2.2.2 (both.trans is)⟩
     obtain ⟨x,a1,low⟩ := low l is
     exact (comes low).trans (hh.1.2 _ a1)
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩ ending)
-  · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
-  · exact slots_ok v he lt (taken _ _) same at_ ok hs
+  refine next _ own ⟨t.pc,r,m.mem⟩ ⟨e,hz,same⟩ lt
+    ⟨rfl,?_,keeps_ok known (taken _ _) same hm.2.2⟩ ending
+  exact slots_ok v he lt (taken _ _) same at_ ok hs
 
 /-- The jump of `hop`. -/
 theorem hop_open {g w gr stop code cd ex s t z k} (h : hop code s = some t)
@@ -2844,7 +2847,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (stop.room.split h.count).any fun (each,left) =>
       (o.go s).any fun t => (o.join t).any fun j => headOk g w h body.binds t j && stop.leads (head left) g h body.binds pace &&
         j.tags.all flat && decide (remember flat j.mem = j.mem) && (o.go j).any fun u =>
-          (DAG.fork g w code u h.test).any fun (a,b) =>
+          (DAG.loopFork g w code u h.test).any fun (a,b) =>
             check g w code base o body (fun _ _ _ _ => false) ⟨up.over,far⟩ (h.test :: tallied g h (kept g h.ids fs)) (head each) far a
               (some ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩) &&
             check g w code base o rest fin up (tallied g h (kept g h.ids fs)) (head left) (far+pace.room) b turn
@@ -3264,7 +3267,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     have some_ : (stop.low.map h.heir).isSome = true → stop.low.isSome = true := by cases stop.low <;> exact id
     refine way.go hb ht (loop_open (R := fun d => body.still = true → d = ex.ret) (I := I) (J := J) v ok paces ⟨ts,mem,lw⟩ rfl
       (fun e hz he => (Bool.or_eq_true_iff.mp few).imp_right fun h => few_ok h (fit e hz).1 (value_lt gw he cd _)) (fun e hz he => ?_) (fun n a i => ?_)
-      (fun d z k ha hb' => way.go hb hu (fork_open v hf ha hb')) (fun d hd n m lt z' o' k' bnd off on => ?_)
+      (fun d z k ha hb' => way.go hb hu (loopFork_open v hf ha hb')) (fun d hd n m lt z' o' k' bnd off on => ?_)
       (fun d hd => ?_) fun _ => rfl)
     · obtain ⟨facts,len,_,_,low⟩ := fit e hz
       refine ⟨atMost_ok _ facts (value_lt gw he cd _),?_,fun is => ?_⟩

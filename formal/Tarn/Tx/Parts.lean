@@ -381,7 +381,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
-  | .loop h at_ _ _ rest,fin,up,fs,stop,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.fork g w code · h.test)).bind fun x =>
+  | .loop h at_ _ _ rest,fin,up,fs,stop,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
       leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
       (leads g w code base o p fin up fs {stop with top := stop'})
@@ -427,7 +427,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
   | .reply off j _,fs,s => (((l.next w code s).bind fun t => copy g w code t off j).map fun t => (kept g [j] fs,t)).toList
   | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.join t).bind fun j =>
       cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
-        ((l.next w code j).bind fun u => (fork g w code u h.test).bind fun x =>
+        ((l.next w code j).bind fun u => (loopFork g w code u h.test).bind fun x =>
           cond ((h.flag.isNone || unbound w h.js body.binds x.2) &&
               checkIn arms g w l code body (kept g h.ids fs) x.1 (some (turned w h j)) (h.flag.map (·,x.2)))
             (some (kept g h.ids fs,x.2)) none) none).toList
@@ -629,7 +629,7 @@ def turns (p : Flow) (fs : List Nat) (s : CState) (x y : Spot) (back : CState) :
   match p with
   | .loop h body rest => (body.still || (body.deaf && rest.deaf)) && (h.flag.isNone || unbound w h.js body.binds y.2) &&
       decide (kept g h.ids fs = x.1 ∧ kept g h.ids fs = y.1) && (l.next w code s).any fun t => (l.join t).any fun j =>
-        headOk g w h body.binds t j && decide (turned w h j = back ∧ (l.next w code j).bind (fork g w code · h.test) = some (x.2,y.2))
+        headOk g w h body.binds t j && decide (turned w h j = back ∧ (l.next w code j).bind (loopFork g w code · h.test) = some (x.2,y.2))
   | _ => false
 
 variable {arms g w l code}
@@ -742,7 +742,7 @@ def Grow.round (up : Stand) : Grow → Stage → Option ((Stage × Stage) × Sta
       cond (Nat.ble x.most (2^241) && (pace.free || few (bare g) x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
         ((x.stop.room.split h.count).bind fun (each,left) => (o.go x.s).bind fun t => (o.join t).bind fun j =>
           cond (headOk g w h body.binds t j && x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
-            ((o.go j).bind fun u => (DAG.fork g w code u h.test).map fun (a,b) =>
+            ((o.go j).bind fun u => (DAG.loopFork g w code u h.test).map fun (a,b) =>
               ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),⟨up.over,far⟩,
                 ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩)) none) none
   | _,_ => none
@@ -1054,7 +1054,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     let t ← l.next w code s
     let j ← l.join t
     let u ← l.next w code j
-    let (a,b) ← DAG.fork g w code u h.test
+    let (a,b) ← DAG.loopFork g w code u h.test
     let (fs,back) := (kept g h.ids fs,turned w h j)
     let c ← Found.of most arms g w l code (some back) body fs a (p.leaves b)
     if own + span j + c.total ≤ most then return ← on (span j + c.total)

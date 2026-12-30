@@ -540,48 +540,194 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
       refine (carried _ h.js _ njs (by simpa using len) _ mem).trans (Nat.mod_eq_of_lt (value_lt sm he cd _))
   · exact keeps_ok known low ((envSame 0 _).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)) hm.2.2
 
-/-- The jump back. Each carried slot of the head takes its next value. -/
-def ends (g : Nodes) (w : Witness) (code : List Nat) (s t : CState) (js ys : List Nat) : Bool :=
-  match s.tags with
-  | .lit d :: ts =>
-    decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ t.pc = d ∧
-      js.Nodup ∧ js.length = ys.length) && g.all wordy && keeps (w.low.takeWhile (avoids js)).length t.mem s.mem &&
-    slots g w (w.low.takeWhile (avoids js)).length js ys ts t.tags
+/-! ### A copy of the head test at the foot of a turn
+
+The original test branches to the body and falls through to the exit. At
+the foot, the same test branches to the same body. The exit follows one test and is
+reached by a jump from the other. Compare the two tests on the actual stack before
+renaming the carried words, so this also works inside an open buffer. -/
+
+private theorem after_step {cd code m m' r} (h : EVM.step cd code m = .next m')
+    (run : From cd code m r) : From cd code m' r := by
+  cases r <;> rw [From] at run ⊢ <;> obtain ⟨fuel,hf⟩ := run <;> cases fuel
+  all_goals simp [EVM.segment,h] at hf
+  all_goals exact ⟨_,hf⟩
+
+/-- The zero side of a loop test can fall into the exit or jump there.
+    The two tests need not put that jump on the same side of the body. -/
+def loopExit (code : List Nat) (pc : Nat) : Nat :=
+  match opcode code pc with
+  | some (.push d,j) =>
+    if opcode code j = some (.jump,j+1) ∧ isDest code d = true then d else pc
+  | _ => pc
+
+theorem loopExit_ok {code pc st mem cd own out} {ex : Extra} :
+    From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) out ↔
+    From cd (ex.full code) (frame ⟨loopExit code pc,st,mem⟩ own ex.ret) out := by
+  unfold loopExit
+  split <;> try rfl
+  rename_i d j hd
+  split <;> try rfl
+  rename_i ok
+  obtain ⟨hj,dest⟩ := ok
+  simp only [opcode_eq] at hd hj
+  have push : EVM.step cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) =
+      .next (frame ⟨j,d :: st,mem⟩ own ex.ret) := step_next (i := .push d) (ex.fetch hd) rfl
+  have jump : EVM.step cd (ex.full code) (frame ⟨j,d :: st,mem⟩ own ex.ret) =
+      .next (frame ⟨d,st,mem⟩ own ex.ret) :=
+    step_next (i := .jump) (ex.fetch hj) (by simp [execI,ex.dest dest])
+  exact ⟨fun run => after_step jump (after_step push run), fun run => onward push (onward jump run)⟩
+
+/-- Keep the body at its destination and follow the exit jump, if any. -/
+def loopFork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) : Option (CState × CState) :=
+  (fork g w code s i).map fun (a,b) => (a,{b with pc := loopExit code b.pc})
+
+theorem loopFork_to {g w code cd ex s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : loopFork g w code s i = some (a,b))
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Resume w.low code cd ex s z k := by
+  obtain ⟨⟨a',b'⟩,hf,eq⟩ := Option.map_eq_some_iff.mp h
+  cases eq
+  refine fork_to v hf ha ?_
+  rintro e own ⟨pc,st,mem⟩ hz he ⟨rfl,hs,hm⟩
+  exact loopExit_ok.mpr (hb e own ⟨_,st,mem⟩ hz he ⟨rfl,hs,hm⟩)
+
+/-- A test reads a literal or a stack word, keeping the frame intact. -/
+private def testArg (c : Ctx) (ts : List Tag) (x : Nat) : EVM.Instr → Bool
+  | .push n => exactIs P c (.lit n) x
+  | .dup j => (nth? ts (j-1)).any fun t => exactIs P c t x
   | _ => false
 
-theorem ends_names {g w code s t js ys} (h : ends g w code s t js ys = true) : js.Nodup ∧ js.length = ys.length := by
-  simp only [ends] at h
-  split at h <;> try contradiction
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  exact ⟨h.1.1.1.2.2.2.1,h.1.1.1.2.2.2.2⟩
+private theorem testArg_ok {g code cd e own mem ret pc q op ts st x out} (hc : CtxOk g (bare g))
+    (dec : EVM.fetch code pc = some (op,q)) (ok : testArg (bare g) ts x op = true)
+    (stack : Stack g cd e ts st) (run : From cd code (frame ⟨pc,st,mem⟩ own ret) out) :
+    value g cd e x < W ∧ From cd code (frame ⟨q,value g cd e x :: st,mem⟩ own ret) out := by
+  unfold testArg at ok
+  split at ok
+  · rename_i n
+    have hn := exactIs_sound hc (cd := cd.toCall) (L := Kernel.noLoops) (env := e) (μ := P) (t := .lit n) (v := n) rfl ok
+    rw [show value g cd e x = n from hn.1.symm]
+    exact ⟨hn.2,after_step (step_next (i := .push n) dec rfl) run⟩
+  · rename_i j
+    simp only [Option.any_eq_true] at ok
+    obtain ⟨t,ht,ha⟩ := ok
+    obtain ⟨a,at_,tag⟩ := rel_nth? _ _ _ _ stack ht
+    rw [show value g cd e x = a from (exactIs_sound hc tag ha).1.symm]
+    exact ⟨(exactIs_sound hc tag ha).2,after_step (step_next (i := .dup j) dec (by simp [execI,dupN,at_])) run⟩
+  · contradiction
+
+private def foot (c : Ctx) (code : List Nat) (pc head body r : Nat) (ts : List Tag) : Bool :=
+  match c.node r, opcode code (head+1) with
+  | some (.op .lt [x,y]), some (a,p) =>
+    match opcode code p, opcode code (p+2) with
+    | some (b,q),some (.push target,k) =>
+      decide (x < r ∧ y < r ∧ opcode code head = some (.jumpdest,head+1) ∧
+        q = p+1 ∧ opcode code (p+1) = some (.lt,p+2) ∧
+        target = body ∧ opcode code k = some (.jumpi,k+1) ∧ isDest code body = true ∧
+        opcode code pc = some (.jumpi,pc+1) ∧ loopExit code (pc+1) = loopExit code (k+1)) &&
+      testArg c ts y a && testArg c (.is y :: ts) x b
+    | _,_ => false
+  | _,_ => false
+
+private theorem foot_ok {g code cd e own mem pc head body r ts st out} {ex : Extra} (hc : CtxOk g (bare g))
+    (ok : foot (bare g) code pc head body r ts = true) (stack : Stack g cd e ts st)
+    (run : From cd (ex.full code) (frame ⟨head,st,mem⟩ own ex.ret) out) :
+    From cd (ex.full code) (frame ⟨pc,body :: value g cd e r :: st,mem⟩ own ex.ret) out := by
+  unfold foot at ok
+  split at ok <;> try contradiction
+  rename_i x y a p node ha
+  split at ok <;> try contradiction
+  rename_i b q target k hb ht
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨lx,ly,h0,step,lt,same,hk,dest,hp,land⟩,ay⟩,bx⟩ := ok
+  subst q target
+  simp only [opcode_eq] at ha ht h0 hb lt hk hp
+  have start : From cd (ex.full code) (frame ⟨head+1,st,mem⟩ own ex.ret) out :=
+    after_step (step_next (i := .jumpdest) (ex.fetch h0) rfl) run
+  obtain ⟨small,one⟩ := testArg_ok hc (ex.fetch ha) ay stack start
+  obtain ⟨_,two⟩ := testArg_ok (st := value g cd e y :: st) (cd := cd) (e := e) hc (ex.fetch hb) bx ⟨⟨rfl,small⟩,stack⟩ one
+  have den := Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc node) (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
+  have test : From cd (ex.full code) (frame ⟨p+2,value g cd e r :: st,mem⟩ own ex.ret) out :=
+    after_step (step_next (i := .lt) (ex.fetch lt) (by rw [show value g cd e r = _ from den]; rfl)) two
+  have jump : From cd (ex.full code) (frame ⟨k,body :: value g cd e r :: st,mem⟩ own ex.ret) out :=
+    after_step (step_next (i := .push body) (ex.fetch ht) rfl) test
+  by_cases zero : value g cd e r = 0
+  · have end_ : From cd (ex.full code) (frame ⟨k+1,st,mem⟩ own ex.ret) out :=
+      after_step (step_next (i := .jumpi) (ex.fetch hk) (by simp [execI,zero])) jump
+    refine onward (m' := frame ⟨pc+1,st,mem⟩ own ex.ret) (step_next (i := .jumpi) (ex.fetch hp) (by simp [execI,zero])) ?_
+    apply loopExit_ok.mpr
+    rw [land]
+    exact loopExit_ok.mp end_
+  · have next : From cd (ex.full code) (frame ⟨body,st,mem⟩ own ex.ret) out :=
+      after_step (step_next (i := .jumpi) (ex.fetch hk) (by simp [execI,zero,ex.dest dest])) jump
+    exact onward (step_next (i := .jumpi) (ex.fetch hp) (by simp [execI,zero,ex.dest dest])) next
+
+/-- The stack on reaching the head, by a jump or by testing at the foot. -/
+def backStack (w : Witness) (code : List Nat) (s t : CState) : Option (List Tag) :=
+  match s.tags with
+  | .lit d :: ts =>
+    if opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ t.pc = d then some ts
+    else match ts with
+      | .is r :: rest => if foot (bare w.low) code s.pc t.pc d r rest then some rest else none
+      | _ => none
+  | _ => none
+
+theorem backStack_ok {g w code cd e own m s t ts out} {ex : Extra} (v : Valid g w)
+    (ok : backStack w code s t = some ts) (hm : At w.low cd e s m)
+    (next : ∀ st, Stack w.low cd e ts st → From cd (ex.full code) (frame ⟨t.pc,st,m.mem⟩ own ex.ret) out) :
+    From cd (ex.full code) (frame m own ex.ret) out := by
+  unfold backStack at ok
+  split at ok <;> try contradiction
+  rename_i d tags eq
+  have stack := hm.2.1
+  rw [eq] at stack
+  obtain ⟨x,r,hx,tag,hs⟩ := rel_cons stack
+  change x = d at tag
+  subst x
+  split at ok
+  · rename_i test
+    obtain ⟨dec,dest,tt⟩ := test
+    cases ok
+    rw [opcode_eq] at dec
+    refine onward ?_ (next r hs)
+    exact step_next (hm.1.symm ▸ ex.fetch dec) (by simp [execI,hx,ex.dest dest,tt])
+  split at ok <;> try contradiction
+  rename_i i rest
+  split at ok <;> try contradiction
+  rename_i check
+  cases ok
+  obtain ⟨x',st,hr,tag',hs'⟩ := rel_cons hs
+  have val : x' = value w.low cd e i := tag'.1
+  have run := foot_ok v.low check hs' (next st hs')
+  rwa [← val,← hr,← hx,← hm.1] at run
+
+/-- Each carried slot of the head takes its next value. -/
+def ends (g : Nodes) (w : Witness) (code : List Nat) (s t : CState) (js ys : List Nat) : Bool :=
+  decide (js.Nodup ∧ js.length = ys.length) && (backStack w code s t).any fun ts =>
+    g.all wordy && keeps (w.low.takeWhile (avoids js)).length t.mem s.mem &&
+    slots g w (w.low.takeWhile (avoids js)).length js ys ts t.tags
+
+theorem ends_names {g w code s t js ys} (h : ends g w code s t js ys = true) : js.Nodup ∧ js.length = ys.length :=
+  of_decide_eq_true (Bool.and_eq_true_iff.mp h).1
 
 /-- What follows starts from the words that the turn ends with. -/
 theorem ends_at {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
     (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e js (ys.map (value g cd e))) k) :
     Resume w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
   intro e own m hz he hm
-  simp only [ends,opcode_eq] at h
-  split at h <;> try contradiction
-  rename_i d ts tags
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨dec,dest,tt,nd,len⟩,words⟩,known⟩,ok⟩ := h
-  replace dec := ex.fetch dec
-  replace dest := ex.dest dest
-  have stack := hm.2.1
-  rw [tags] at stack
-  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
-  change x = d at hx
-  subst x
+  simp only [ends,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+  obtain ⟨⟨nd,len⟩,ts,back,⟨words,known⟩,ok⟩ := h
+  refine backStack_ok v back hm (fun r hs => ?_)
   have same := same_assign e js (ys.map (value g cd e))
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt words he cd y
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩)
-  · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
-  · refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
-    refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
-    rw [List.zip_map_right]
-    exact List.mem_map.mpr ⟨p,hp,rfl⟩
+  refine next _ own ⟨t.pc,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨rfl,?_,keeps_ok known (taken _ _) same hm.2.2⟩
+  refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
+  refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
+  rw [List.zip_map_right]
+  exact List.mem_map.mpr ⟨p,hp,rfl⟩
 
 theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
     (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (Reach js z) k) :

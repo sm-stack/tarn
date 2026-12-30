@@ -739,7 +739,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
-        let some (x,y) := fork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
+        let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
         let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
@@ -963,7 +963,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .loop h body rest => do
         return ← headed a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
-          let some (x,y) := fork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
+          let some (x,y) := loopFork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
           let inner ← discover a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discover a w code l role rest y goal turn (kept a.nodes h.ids fs)

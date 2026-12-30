@@ -518,8 +518,16 @@ impl<'a> Emitter<'a> {
         if let Some((head, follows_taken)) = left_by {
             let label = if follows_taken { to_taken } else { self.label() };
             self.exit(head, label, &at)?;
+            if !follows_taken && !flip && !xor {
+                self.repeat_test(c, to_taken, Some((head, label)), &at);
+            }
             if !follows_taken {
                 self.place(label);
+                start.cost += 1;
+            }
+        } else if self.ordered && !flip && !xor {
+            if let Some(exit) = self.repeat_test(c, to_taken, None, &at) {
+                self.place(exit);
                 start.cost += 1;
             }
         }
