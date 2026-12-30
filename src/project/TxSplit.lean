@@ -111,7 +111,7 @@ def ask (cmd : String) (args : List String) : IO String := do
   return out.stdout.trimAscii.toString
 
 def codeOf (name : String) : IO (List Nat) :=
-  return Tarn.Kernel.Gen.fromHex (← IO.FS.readFile s!"../out/{name}.hex").trimAscii.toString
+  return Tarn.Kernel.OrderedText.fromHex (← IO.FS.readFile s!"../out/{name}.hex").trimAscii.toString
 
 def hex (xs : List Nat) : String :=
   String.join (xs.map fun n => String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)])
@@ -362,7 +362,7 @@ def run (args : List String) : IO Unit := do
           if limit < runtime.length then return .error s!"marked {name} exceeds the runtime limit"
           IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
           let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
-          let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
+          let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.OrderedText.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
             | throw (.userError s!"an address and a hash: {said}")
           facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
           todo := rest

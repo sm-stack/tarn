@@ -4,7 +4,7 @@ import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
-import Tarn.Gen.Gen
+import Tarn.Tx.OrderedText
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -88,13 +88,13 @@ private def parse (src : Nodes) (gone : List Nat) (ir : String) : Except String 
   let mut ids := src.filterMap fun | .wvar j => if gone.contains j then none else some j | _ => none
   let mut low := #[]
   for line in ir.splitOn "\n" do
-    match Gen.words line with
+    match OrderedText.words line with
     | [] | "O" :: _ | ["DYNAMIC_RETURN"] => continue
     | "effect" :: _ =>
       low := low.push (Kernel.Node.wvar (ids.headD (src.length + low.size)))
       ids := ids.drop 1
     | _ =>
-      let some n := Gen.parseNode line | throw s!"invalid ordered IR {line}"
+      let some n := OrderedText.parseNode line | throw s!"invalid ordered IR {line}"
       low := low.push n
   return low.toList
 
@@ -165,7 +165,7 @@ private def certified (src : Nodes) (w : Witness) : Bool :=
 -- their own, since the text has none.
 def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) : Except String Witness := do
   let (rewrite,midText) ← match graph.splitOn "\n" with
-    | line::lines => match Gen.words line with
+    | line::lines => match OrderedText.words line with
       | "MAP" :: "0" :: ns => do
         let some ids := ns.mapM String.toNat? | throw "invalid rewrite map"
         pure (ids.take src.length, String.intercalate "\n" lines)
@@ -176,7 +176,7 @@ def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) 
   let rewrite := rewrite.mapIdx fun i r => ((gone.idxOf? i).map (first.length + ·)).getD r
   let mut low := (← parse src gone ir).toArray
   let mut entries : Array Kernel.Entry := #[]
-  for row in (← Gen.parseFacts factsText).entries do
+  for row in ← OrderedText.parseFacts factsText do
     match row with
     | .node f =>
       if let some (.wvar _) := low[f.w]? then
@@ -199,7 +199,7 @@ def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) 
     ids := ids.push id
     links := links.push fact
   (low,entries,ids) := merge low entries ids
-  let facts ← Gen.fillSums P c (bare low.toList) entries.toList
+  let facts ← OrderedText.fillSums P c (bare low.toList) entries.toList
   let w := Witness.mk low.toList ids.toList mid rewrite facts links.toList
   unless certified src w do throw "invalid Tx rewrite or lowering facts"
   return w
@@ -314,7 +314,7 @@ private def unpaid (w : Witness) (mem : List Seg) (off : Nat) (xs : List Nat) : 
 
 /-- What a turn did not leave as the head has it. The JUMP takes the word on top. -/
 private def unlike (t j : CState) (js ys : List Nat) (what : String) : Fault :=
-  {said := s!"{what} at PC {t.pc}, {Gen.state t}, goes on at {Gen.state j}", ends := some (t.tags.drop 1,js.zip ys)}
+  {said := s!"{what} at PC {t.pc}, {OrderedText.state t}, goes on at {OrderedText.state j}", ends := some (t.tags.drop 1,js.zip ys)}
 
 /-- How often `span` goes back to an earlier choice. -/
 private def retries := 64
@@ -377,7 +377,7 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
           continue
         let fault := stopped code {s with pc := start.pc+s.pc}
         why := some <| match why with
-          | none => fault s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
+          | none => fault s!"no witness at PC {start.pc+s.pc}, {OrderedText.state s}, focus {focus}"
           | some why => why.or (fault "")
       while found.isNone && left > 0 do
         let (s',ids',count',rest)::more := choices | break
@@ -563,7 +563,7 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : C
     let some j := jump u | throw s!"jump at PC {u.pc}"
     return j
   let j::others := all.filter fun j => goal.all (· == j)
-    | .error {said := s!"no words for the join at PC {t.pc}, {Gen.state t}", waits := if all.isEmpty then some (hidden t) else do (← all.mapM (parting w names t.tags ·.tags (← goal).tags)).flatten}
+    | .error {said := s!"no words for the join at PC {t.pc}, {OrderedText.state t}", waits := if all.isEmpty then some (hidden t) else do (← all.mapM (parting w names t.tags ·.tags (← goal).tags)).flatten}
   return {spans := [(l.key s,b),(l.key t,⟨0,[]⟩)], exit := some j, others}
 
 /-- A loop from `s` on, where `turn` goes through a turn from a head state and
@@ -593,7 +593,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
     let slotOf (r : Nat) : Option Nat := if base ≤ r && r < base+1024 then some (r-base) else none
     -- The word that says whether a turn leaves is read by nothing in the code.
     let some start := heads g w n t.tags ((h.ids.zip (h.start::h.xs)).filter fun x => h.flag != some x.1)
-      | failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+      | failed := s!"no head state at PC {t.pc}, {OrderedText.state t}"
         waits := none
         continue
     let mut left := [start]
@@ -609,7 +609,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
       for _ in [:known.length+1] do
         let j : CState := ⟨t.pc,now.tags base,mem⟩
         if now.open?.isNone && !headOk g w h binds t j || built && !j.tags.all flat then
-          failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+          failed := s!"no head state at PC {t.pc}, {OrderedText.state t}"
           break
         match turn j with
         | .error e =>
@@ -662,7 +662,7 @@ partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (fo
       if let some x := rule t then return ([(l.key s,b)],x)
     let some (_,r) := opcode code q | break
     pc := r
-  let some (xs,u) := cross w code l s none | throw s!"{what} from PC {s.pc} on, {Gen.state s}"
+  let some (xs,u) := cross w code l s none | throw s!"{what} from PC {s.pc} on, {OrderedText.state s}"
   let (ys,x) ← placeAt w code l focus what is rule u
   return (xs ++ ys,x)
 
@@ -691,10 +691,10 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
     let (xs,t) ← place w code l (ids.map w.atN).max? s!"no {repr o} of node {size} bytes" (· == o.op)
       (fun t => if o.check g w code (lies t) (elem · fs) t fun _ => true then some t else none) s
     let some u := o.leads g w code (lies t) (elem · fs) t | return (xs,none)
-    let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {Gen.state u}"
+    let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {OrderedText.state u}"
     return (xs,some u)
   if o == .close then
-    let some u := shut s | throw s!"a word on the stack at PC {s.pc} is of the open buffer, {Gen.state s}"
+    let some u := shut s | throw s!"a word on the stack at PC {s.pc} is of the open buffer, {OrderedText.state s}"
     return ([],some u)
   if over.isNone then return ← takes (size::f.lead.words) (fun t => atLit (f.lead.lies g w base stop size t)) s
   let mut s := s
@@ -777,13 +777,13 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       on xs p (kept g [j] fs) stop u
     | .require i data p => do
       let (xs,t) ← to i
-      let some (u,v) := fork g w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {Gen.state t}")
+      let some (u,v) := fork g w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {OrderedText.state t}")
       let (ys,r) ← reach w code l v
       unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
       on (xs ++ ys) p (learnt g true i fs) stop u
     | .fork i a b => do
       let (xs,t) ← to i
-      let some (u,v) := fork g w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {Gen.state t}")
+      let some (u,v) := fork g w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {OrderedText.state t}")
       let yes ← on xs a (learnt g true i fs) stop u
       let no ← on [] b (learnt g false i fs) stop v
       -- What follows the last hand-over is in one of the two.
@@ -836,7 +836,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
-        let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
+        let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
         let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
@@ -844,7 +844,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       back "end of a turn" q.head q.last js ys
     | .leave js ys => do
       let some q := turn | throw "a turn leaves outside a loop"
-      unless q.free do throw s!"the state after the loop goes by a word of a turn, {Gen.state q.past}"
+      unless q.free do throw s!"the state after the loop goes by a word of a turn, {OrderedText.state q.past}"
       back "way out of a loop" q.past q.at_ js ys
     | .built start room wide b f out p => do
       if wide.isNone && f.across then
@@ -858,7 +858,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
         if stop.low.isSome then throw "a list grows under another that lies on one"
         unless reserved c roof stop.top each count do throw s!"node {roof} does not leave room for a list that grows under another"
       unless beyond c start end_ (32*room) do throw s!"bytes at node {start} do not start behind those that are open"
-      unless s.tags.all flat do throw s!"a word on the stack at PC {s.pc} is of the open buffer, {Gen.state s}"
+      unless s.tags.all flat do throw s!"a word on the stack at PC {s.pc} is of the open buffer, {OrderedText.state s}"
       grown g w code l base (fun fs' stop' size s => do
         let (ys,u) ← passed g w code l base (some (end_,room)) f stop'.top size fs' out s
         let some u := u | return {spans := ys}
@@ -901,7 +901,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           | n+1,p => past n (p.onto true)
         let args := (List.range params).filterMap fun k => match past k p with | .alias y _ _ => some y | _ => none
         let (f,t) ← reach w code l s (args.map w.atN).max?
-        let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}, {Gen.state t}"
+        let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}, {OrderedText.state t}"
         let u : CState := ⟨back,tags.drop params,[]⟩
         let after := past (params+steps) p
         let bound := p.binds.take (p.binds.length - after.binds.length)
@@ -923,7 +923,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       return ← land a.nodes w code l s goal names
     if let .built base start b xs o p := p then
       if let some why := uncounted a.nodes false b fs then .error {said := why, final := true}
-      let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
+      let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {OrderedText.state s}"
       return ← grown a.nodes w code l base (fun fs stop size s => do
         let (f,u) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o s
         let some u := u | return {spans := f}
@@ -987,23 +987,23 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let inner ← discover a w code l role p s goal turn fs
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
-        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {Gen.state t}")
+        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {OrderedText.state t}")
         let (f,r) ← reach w code l v
         unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
         let next ← discover a w code l role p u goal turn (learn c 16 true i fs)
         pure {next with spans := f ++ next.spans}
       | .revert x => do
-        unless raises a.nodes w code t x do .error (halted code t s!"revert at PC {t.pc}, {Gen.state t}")
+        unless raises a.nodes w code t x do .error (halted code t s!"revert at PC {t.pc}, {OrderedText.state t}")
         pure {}
       | .choose i y n => do
-        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {Gen.state t}")
+        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {OrderedText.state t}")
         let yes ← discover a w code l role y u goal turn (learn c 16 true i fs)
         let no ← discover a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               exit := yes.exit <|> no.exit, others := yes.others ++ no.others,
               methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
-        let some u := reads a.nodes w code t fs q j | .error (stopped code t s!"read {repr q} at PC {t.pc}, {Gen.state t}")
+        let some u := reads a.nodes w code t fs q j | .error (stopped code t s!"read {repr q} at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | .error (stopped code t s!"write at PC {t.pc}")
@@ -1057,28 +1057,28 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           let some j := jump t | throw s!"jump at PC {t.pc}"
           pure j
         unless goal.all fun g => g.tags.isEmpty || g == j do
-          .error {said := s!"another stack at the join at PC {t.pc}, {Gen.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
+          .error {said := s!"another stack at the join at PC {t.pc}, {OrderedText.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
         pure {exit := some j}
       | .closed pc xs j p => do
-        let some u := checkCall a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {Gen.state t}")
+        let some u := checkCall a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
-        let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {Gen.state t}")
+        let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
-        let some u := make a.nodes w code l.image t v salt x j | .error (halted code t s!"creation at PC {t.pc}, {Gen.state t}")
+        let some u := make a.nodes w code l.image t v salt x j | .error (halted code t s!"creation at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
-        let some u := look a.nodes w code t q j | .error (stopped code t s!"question {repr q} at PC {t.pc}, {Gen.state t}")
+        let some u := look a.nodes w code t q j | .error (stopped code t s!"question {repr q} at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
-        let some u := codeCopy a.nodes w code t i off js | .error (halted code t s!"copy of code at PC {t.pc}, {Gen.state t}")
+        let some u := codeCopy a.nodes w code t i off js | .error (halted code t s!"copy of code at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes js fs)
       | .destroys i => do
-        unless destroys a.nodes w code t i do .error (stopped code t s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}")
+        unless destroys a.nodes w code t i do .error (stopped code t s!"SELFDESTRUCT at PC {t.pc}, {OrderedText.state t}")
         pure {}
       | .reply i j p => do
-        let some u := copy a.nodes w code t i j | .error (halted code t s!"copy of a reply at PC {t.pc}, {Gen.state t}")
+        let some u := copy a.nodes w code t i j | .error (halted code t s!"copy of a reply at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
         unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
@@ -1086,7 +1086,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .loop h body rest => do
         return ← headed a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
-          let some (x,y) := loopFork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
+          let some (x,y) := loopFork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
           let inner ← discover a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
@@ -1112,7 +1112,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
                 failed := (failed.map (·.or e)).getD e
           let some (_,q) := opcode code pc | break
           pc := q
-        .error (failed.getD {said := s!"node {y} has no slot after PC {s.pc}, {Gen.state s}", waits := some (s.tags.filterMap gap?)})
+        .error (failed.getD {said := s!"node {y} has no slot after PC {s.pc}, {OrderedText.state s}", waits := some (s.tags.filterMap gap?)})
       | .next js ys => do
         let some (j,past) := turn | throw "a turn ends outside a loop"
         let j := match past with
@@ -1125,22 +1125,22 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         unless counted a.nodes w code t dyn xs do .error (halted code t s!"buffer at PC {t.pc}")
         pure {}
       | .arg i j p => do
-        let some u := arg w code t l.image i j | .error (halted code t s!"argument {i} at PC {t.pc}, {Gen.state t}")
+        let some u := arg w code t l.image i j | .error (halted code t s!"argument {i} at PC {t.pc}, {OrderedText.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
-        unless installs a.nodes w code t l.image xs do .error (halted code t s!"deploy at PC {t.pc}, {Gen.state t}")
+        unless installs a.nodes w code t l.image xs do .error (halted code t s!"deploy at PC {t.pc}, {OrderedText.state t}")
         pure {}
       | .finish xs => do
         if finish a.nodes w code t xs then pure {}
         else
           if let (some (.ret,_),.lit off :: .lit _ :: _) := (opcode code t.pc,t.tags) then
-            .error {said := s!"return at PC {t.pc}, {Gen.state t}", waits := some (unpaid w t.mem off xs)}
-          let some j := jump t | .error (stopped code t s!"return at PC {t.pc}, {Gen.state t}")
+            .error {said := s!"return at PC {t.pc}, {OrderedText.state t}", waits := some (unpaid w t.mem off xs)}
+          let some j := jump t | .error (stopped code t s!"return at PC {t.pc}, {OrderedText.state t}")
           unless pass code t j do .error (stopped code t s!"return jump at PC {t.pc}")
           let (f,r) ← reach w code l j
           unless finish a.nodes w code r xs do
             let waits := match r.tags with | .lit off :: _ => some (unpaid w r.mem off xs) | _ => none
-            .error {said := s!"joined return at PC {r.pc}, {Gen.state r}", waits}
+            .error {said := s!"joined return at PC {r.pc}, {OrderedText.state r}", waits}
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
 
@@ -1211,12 +1211,12 @@ def renderBlock : Exit × Info → String
       | .back => ".back"
     let given (name : String) (there : Bool) (value : String) := if there then s!", {name} := {value}" else ""
     let some_ {α : Type} (name : String) (v : Option α) (f : α → String) := given name v.isSome s!"some {(v.map f).getD ""}"
-    s!"({exit},\{entry := {Gen.state entry}" ++ some_ "out" out Gen.state ++
-      some_ "goal" goal (fun (ts,m) => s!"({Gen.list (ts.map Gen.tag)},{Gen.list (m.map Gen.segText)})") ++
+    s!"({exit},\{entry := {OrderedText.state entry}" ++ some_ "out" out OrderedText.state ++
+      some_ "goal" goal (fun (ts,m) => s!"({OrderedText.list (ts.map OrderedText.tag)},{OrderedText.list (m.map OrderedText.segText)})") ++
       given "link" (link != 0) s!"{link}" ++ given "params" (!params.isEmpty) s!"{params}" ++
       given "binds" (!binds.isEmpty) s!"{binds}" ++ given "still" still "true" ++ given "low" (!low.isEmpty) s!"{low}" ++
       given "deaf" deaf "true" ++
-      some_ "joins" joins (fun t => s!"(layout [] {Gen.list ((entries id t).map fun (k,s) => s!"({k},{Gen.state s})")}).joins") ++ "})"
+      some_ "joins" joins (fun t => s!"(layout [] {OrderedText.list ((entries id t).map fun (k,s) => s!"({k},{OrderedText.state s})")}).joins") ++ "})"
 
 /-- What Lean may use for a witness file. A list of nodes is one term, and its
     depth grows with it: 4,589 nodes, for 20 KB of code, take under 70,000 and
@@ -1227,23 +1227,23 @@ private def limits := "set_option maxRecDepth 131072\nset_option maxHeartbeats 1
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := [])
     (more := "") (data : Option Nat := none) : String :=
-  let joins := Gen.list (d.joins.map fun (pc,j) =>
-    if j.mem.isEmpty then s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})" else s!"({pc},{Gen.state j})")
+  let joins := OrderedText.list (d.joins.map fun (pc,j) =>
+    if j.mem.isEmpty then s!"({pc},cut {j.pc} {OrderedText.list (j.tags.map OrderedText.tag)})" else s!"({pc},{OrderedText.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
-  let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
+  let spans := OrderedText.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let suffix := data.elim "" fun n => s!" (data := some {n})"
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
-  s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
-    s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
+  s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {OrderedText.list (d.methods.map OrderedText.state)}\n" ++
+    s!"def witness : Witness := ⟨{OrderedText.list (w.low.map OrderedText.node)},{w.ids},\n  {OrderedText.list (w.mid.map OrderedText.node)},{w.rewrite},\n  {OrderedText.list (w.facts.map OrderedText.entry)},{w.links}⟩\n" ++
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}{suffix}\n" ++
-    (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {Gen.list (blocks.map renderBlock)}\n") ++ more ++ s!"end {name}\n"
+    (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {OrderedText.list (blocks.map renderBlock)}\n") ++ more ++ s!"end {name}\n"
 
 /-- The lines `<pc> <words above the return address>` that the optimizer wrote
     for the code it shares, if it did. -/
 private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := do
   unless ← System.FilePath.pathExists file do return .ok []
   return ((← IO.FS.readFile file).splitOn "\n").filter (!·.isEmpty) |>.mapM fun line =>
-    match (Gen.words line).mapM String.toNat? with
+    match (OrderedText.words line).mapM String.toNat? with
     | some [pc,n] => .ok (pc,n)
     | _ => .error s!"invalid site {line}"
 
@@ -1268,7 +1268,7 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let path := "../out/" ++ file
   let (a,skipped) := a.tidied under
   if let some why := skipped then IO.println s!"  {why}"
-  let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
+  let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← proposal a.nodes ("../out/" ++ graphName) path
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
   let found (w : Witness) := return (w,← discover a w code (layout [] [] image sites data) none a.body (cut 0 []) none)
@@ -1308,7 +1308,7 @@ private def Witness.beside (a b : Witness) (base : Nat) : Except String Witness 
         | .is r => pure (Tag.is (r+mid))
         | .val r b => pure (Tag.val (r+mid) b)
         | .lit _ | .word _ => pure t
-        | _ => throw s!"a fact of a region is {Gen.tag t}"
+        | _ => throw s!"a fact of a region is {OrderedText.tag t}"
       return Kernel.Entry.node ⟨w+low,t,pre.map (· + facts)⟩
     | .lin _ => throw "a sum in a region"
   return ⟨a.low ++ b.low.map (node low),a.ids ++ b.ids.map (· + low),a.mid ++ b.mid.map (node mid),
@@ -1478,14 +1478,14 @@ def emitRegion (file : String) (made : Sharing.Made) (image := 0) (ns := "Verifi
     | n => Tidying.rename (· - base) n
   let main ← proposal (split.entry.nodes.take base) path path
   let region ← proposal ((split.entry.nodes.drop base).map local_) (path ++ ".region") (path ++ ".region")
-  let code := Gen.fromHex (← read ".hex").trimAscii.toString
+  let code := OrderedText.fromHex (← read ".hex").trimAscii.toString
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
   let (rets,extra,w,d,blocks) ← IO.ofExcept (regional split main region code image sites data)
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let r := made.regions
   let runtime := (← read ".lean").replace "Verified" ns |>.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Sharing\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
-  let regions := s!"def regions : Sharing.Regions := \{joins := {r.joins}, forms := {r.forms}{if r.under.isEmpty then "" else s!", under := {r.under}"}, sites := ⟨{r.sites.starts},{r.sites.steps}⟩, rets := {rets}, more := {Gen.list (extra.map Gen.node)}}\n"
+  let regions := s!"def regions : Sharing.Regions := \{joins := {r.joins}, forms := {r.forms}{if r.under.isEmpty then "" else s!", under := {r.under}"}, sites := ⟨{r.sites.starts},{r.sites.steps}⟩, rets := {rets}, more := {OrderedText.list (extra.map OrderedText.node)}}\n"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++
     render ns code "" w d (data := data) (image := image) (sites := sites) (blocks := blocks) (more := more ++ regions))
 
