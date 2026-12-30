@@ -415,10 +415,8 @@ def twoTables (xs : CallArray U256) : Tx Unit := do
     u := u.push (← xs.item i)
   sstore 0 (← Checked.get t 0).val
   sstore 1 (← Checked.get u 0).val
-/--
-error: a loop makes a table while a list or another table is there
--/
-#guard_msgs in tx_dispatch twos [twoTables]
+
+tx_dispatch twos [twoTables]
 
 -- A list while the table is there.
 @[external "listed(uint256[])()"]
@@ -431,6 +429,69 @@ def listed (xs : CallArray U256) : Tx Unit := do
     out := out ++ [(← Checked.get t i).val]
   logBytes [] (wordsBytes out)
 tx_dispatch listeds [listed]
+
+-- Reuse a table across sibling loops, handoffs and checked writes.
+@[external "siblings(uint256)()"]
+def siblings (count : U256) : Tx Unit := tarn_do
+  let n := wand count.val 0xffffffff
+  let mut t : Array U256 := #[]
+  for i in [0:n] do
+    t := t.push (← argument (wadd 36 (wmul 32 i)))
+  let mut a : List Nat := []
+  for i in [0:n] do
+    a := a ++ [(← Checked.get t i).val]
+  logBytes [1] (wordsBytes a)
+  let mut b : List Nat := []
+  for i in [0:n] do
+    b := b ++ [(← Checked.get t i).val]
+  logBytes [2] (wordsBytes b)
+tx_dispatch siblingsEntry [siblings]
+
+@[external "suffix(uint256)()"]
+def suffix (count : U256) : Tx Unit := tarn_do
+  let n := wand count.val 0xffffffff
+  let mut t : Array U256 := #[]
+  for i in [0:n] do
+    t := t.push (← argument (wadd 36 (wmul 32 i)))
+  let e : CallBytes := ⟨36, n⟩
+  let ext ← e.bytes
+  logBytes [1] (wordsBytes (t.toList.map (·.val)) ++ ext)
+  logBytes [2] (wordsBytes (t.toList.map (·.val)))
+tx_dispatch suffixEntry [suffix]
+
+@[external "prefixWords(uint256)()"]
+def prefixWords (count : U256) : Tx Unit := tarn_do
+  let n := wand count.val 0xffffffff
+  let mut t : Array U256 := #[]
+  for i in [0:n] do
+    t := t.push (← argument (wadd 36 (wmul 32 i)))
+  let mut a : List Nat := []
+  for i in [0:n] do
+    a := a ++ [(← Checked.get t i).val]
+  logBytes [1] (wordsBytes [0x20, n] ++ wordsBytes a)
+tx_dispatch prefixWordsEntry [prefixWords]
+
+@[external "replicateLog(uint256)()"]
+def replicateLog (count : U256) : Tx Unit := tarn_do
+  let n := wand count.val 0xffffffff
+  let mut t : Array U256 := Array.replicate n 0
+  for i in [0:n] do
+    t ← Checked.set t i (← argument (wadd 36 (wmul 32 i)))
+  logBytes [1] (wordsBytes (t.toList.map (·.val)))
+tx_dispatch replicateLogEntry [replicateLog]
+
+-- Equal initializers with independent updates must not share a cell.
+@[external "separate(uint256)()"]
+def separate (count : U256) : Tx Unit := tarn_do
+  let n := wand count.val 0xffffffff
+  let mut t : Array U256 := Array.replicate n 0
+  t ← Checked.set t 0 count
+  let mut u : Array U256 := Array.replicate n 0
+  u ← Checked.set u 1 (← Checked.get t 0)
+  t ← Checked.set t 0 99
+  sstore 0 (← Checked.get t 0).val
+  sstore 1 (← Checked.get u 0).val
+tx_dispatch separateEntry [separate]
 
 -- A write to storage before the last use.
 @[external "storedEarly(uint256[])()"]

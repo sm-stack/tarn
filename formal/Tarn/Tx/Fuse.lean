@@ -327,10 +327,10 @@ theorem value_bind (hn : named 0 g = true) {x j} (lt : x < j) (e : Kernel.Env) (
   steady (named_avoids g 0 j j hn (by omega)) lt (same_bind e j a)
 
 /-- The word at a key of one of the two stores. -/
-def held (t : Bool) (s : Own) (k : Nat) : Nat := if t then s.temp k else s.slot k
+def storedCell (t : Bool) (s : Own) (k : Nat) : Nat := if t then s.temp k else s.slot k
 
 def Holds (g : Nodes) (cd : TxCall) (e : Kernel.Env) (s : Own) (ks : Known) : Prop :=
-  ∀ k ∈ ks, held k.1 s (value g cd e k.2.1) % W = value g cd e k.2.2 % W
+  ∀ k ∈ ks, storedCell k.1 s (value g cd e k.2.1) % W = value g cd e k.2.2 % W
 
 theorem Holds.keep (hn : named 0 g = true) {e s ks} (h : Holds g cd e s ks) (j a : Nat) :
     Holds g cd (bindWord e j a) s (ks.keep j) := by
@@ -367,8 +367,8 @@ private theorem ask_same (hn : named 0 g = true) {e s} {ks : Known} (h : Holds g
     rw [eq]
 
 theorem held_update (t t' : Bool) (s : Own) (x y k : Nat) :
-    held t (update t' s x y) k = if t = t' ∧ k = x then y else held t s k := by
-  cases t <;> cases t' <;> simp [held,update,Own.sstore,Own.tstore,Own.slot,Own.temp,put]
+    storedCell t (update t' s x y) k = if t = t' ∧ k = x then y else storedCell t s k := by
+  cases t <;> cases t' <;> simp [storedCell,update,Own.sstore,Own.tstore,Own.slot,Own.temp,put]
 
 theorem Holds.set (hc : CtxOk g c) {e s ks} (h : Holds g cd e s ks) (t : Bool) (x y : Nat) :
     Holds g cd e (update t s (value g cd e x) (value g cd e y)) (ks.set c t x y) := by
@@ -384,7 +384,7 @@ theorem Holds.set (hc : CtxOk g c) {e s ks} (h : Holds g cd e s ks) (t : Bool) (
   · exact apart_ok hc e ne same
 
 theorem Holds.find (hc : CtxOk g c) {e s t x y n} : ∀ {ks : Known}, Holds g cd e s ks → ks.find c n t x = some y →
-    held t s (value g cd e x) % W = value g cd e y % W
+    storedCell t s (value g cd e x) % W = value g cd e y % W
   | [],_,h => by cases h
   | k::ks,hs,h => by
     rw [Known.find] at h
@@ -397,7 +397,7 @@ theorem Holds.find (hc : CtxOk g c) {e s t x y n} : ∀ {ks : Known}, Holds g cd
     · exact Holds.find hc (fun k m => hs k (List.mem_cons_of_mem _ m)) h
 
 theorem store_get {q : Read} {t x} (h : q.store = some (t,x)) (s : Own) (v : Nat → Nat) :
-    q.get cd s ex v = held t s (v x) % W := by
+    q.get cd s ex v = storedCell t s (v x) % W := by
   cases q <;> cases h <;> rfl
 
 private theorem holds_nil {e s} : Holds g cd e s [] := by intro _ h; cases h

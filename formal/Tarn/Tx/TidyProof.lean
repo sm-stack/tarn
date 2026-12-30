@@ -1056,10 +1056,10 @@ theorem Read.get_lt {cd s ex} {v : Nat → Nat} (q : Read) : q.get cd s ex v < W
     | exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
 
 theorem Pairing.hands_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat → Nat} {rel : σ → Kernel.Env → Kernel.Env → Prop} {P : Nat → Prop}
-    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) {x x' o o' st} {k k' : List Nat → Tail} {e1 e1'} (s : Own) (bs : (Nat → List Nat) → List Nat)
+    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) {x x' o o' st} {k k' : List Nat → Tail} {e1 e1'} (s : Own) (bs bs' : Kernel.Env → List Nat) (bytes : bs e1 = bs' e1')
     (h : c.hands fin x x' o o' st = true) (r : rel st e1 e1') (eq : e1.arr = e1'.arr)
     (same : ∀ d st e e' s, fin st = true → rel st e e' → e.arr = e'.arr → k d e s = k' d e' s) :
-    o.eval A cd ex (fun e => x.bytes (A e) ++ bs e.arr) k e1 s = o'.eval B cd ex (fun e => x'.bytes (B e) ++ bs e.arr) k' e1' s := by
+    o.eval A cd ex (fun e => x.bytes (A e) ++ bs e) k e1 s = o'.eval B cd ex (fun e => x'.bytes (B e) ++ bs' e) k' e1' s := by
   unfold Pairing.hands at h
   dsimp only at h
   have known := fun zs => l.wants (x.args ++ o.args) zs r
@@ -1077,7 +1077,6 @@ theorem Pairing.hands_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
       simp only [Lead.map,Lead.bytes,Option.map_some]
       rw [map_same (xs := xs) fun y m => h y (List.mem_cons_of_mem _ m),← h s List.mem_cons_self]
   have lead := lead fun y m => all y (List.mem_append_left _ m)
-  have bytes := congrArg bs eq
   have outs : ∀ y ∈ o.args, _ := fun y m => all y (List.mem_append_right _ m)
   split at h
   · simp only [Out.eval]; rw [lead,bytes]
@@ -1101,6 +1100,18 @@ theorem Pairing.hands_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
     exact ask_map outs fun d a s le => same _ _ _ _ _ h (l.both r o (l.words (Nat.lt_of_le_of_lt le (by decide)))) eq
   · exact same _ _ _ _ _ h r eq
   · cases h
+
+private theorem trailing_same (a b : Nat → Nat) (xs ys : List (Nat × Nat)) (bs : List Nat)
+    (h : (xs.map Prod.fst).map a = (ys.map Prod.fst).map b) :
+    trailing a bs xs = trailing b bs ys := by
+  induction xs generalizing ys bs with
+  | nil => cases ys <;> first | rfl | cases h
+  | cons x xs ih =>
+    cases ys with
+    | nil => cases h
+    | cons y ys =>
+      simp only [List.map_cons,List.cons.injEq] at h
+      rw [trailing,trailing,h.1]; exact ih _ _ h.2
 
 theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat → Nat} {rel : σ → Kernel.Env → Kernel.Env → Prop} {P : Nat → Prop}
     (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) : ∀ (p b : Grow) turn st (o o' k k' : Tail) e e' s,
@@ -1357,16 +1368,28 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have open_ : wide'.isNone = wide.isNone := by cases wide <;> cases wide' <;> first | rfl | cases both
       simp only [Grow.run,eq,across,open_]
       refine ihp _ ex _ none _ _ _ _ _ _ _ s h (l.fill _ _ r) rfl fun _ _ _ s h r same =>
-        Pairing.hands_ok l _ cd ex s (· 0) h r same fun d _ _ _ s h r same => ihq _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h (l.fill _ _ r) ?_ go
+        Pairing.hands_ok l _ cd ex s contents contents (congrFun same 0) h r same fun d _ _ _ s h r same => ihq _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h (l.fill _ _ r) ?_ go
       simp only [unders_same same]; rfl
     · cases h
   | take f _ out p ih =>
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
-    · simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      simp only [Grow.run,h.1]
-      exact Pairing.hands_ok l _ cd ex s (fun a => gathered a f.span.1 f.span.2) h.2 r eq fun d _ _ _ s h r same => ih _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h r same go
+    · rename_i f' _ _ _
+      dsimp only at h
+      have r := l.wants (f.extra.map Prod.fst) (f'.extra.map Prod.fst) r
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨span,words⟩,has⟩,h⟩ := h
+      simp only [Grow.run,span]
+      let part (a : Kernel.Env) := gathered a.arr f.span.1 f.span.2
+      refine Pairing.hands_ok l _ cd ex s (fun a => trailing (A a) (part a) f.extra)
+        (fun a => trailing (B a) (part a) f'.extra) ?_ h r eq fun d _ _ _ s h r same =>
+          ih _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h r same go
+      unfold part
+      rw [eq]
+      apply trailing_same
+      rw [words]
+      exact (map_same (l.all r has)).symm
     · cases h
   | clear _ p ih =>
     intro b turn st o o' k k' e e' s h r eq go
@@ -1412,7 +1435,7 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
     b.eval A cd ex (o.eval A cd ex (fun e => x.bytes (A e) ++ contents e) fun d e2 => k d (refill e2 e.arr)) (fill e []) s =
       b'.eval B cd ex (o'.eval B cd ex (fun e => x'.bytes (B e) ++ contents e) fun d e2 => k' d (refill e2 e'.arr)) (fill e' []) s :=
   b.copies_ok l _ cd ex _ _ _ _ _ _ _ _ _ s ok (l.fill _ _ r) rfl fun _ _ _ s h r eq =>
-    Pairing.hands_ok l fin cd ex s (· 0) h r eq fun d _ _ _ s h r _ => same d _ _ _ s h (l.fill _ _ r)
+    Pairing.hands_ok l fin cd ex s contents contents (congrFun eq 0) h r eq fun d _ _ _ s h r _ => same d _ _ _ s h (l.fill _ _ r)
 
 /-- What `follow` knows is enough for it. -/
 theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) (hb : CtxOk gb m.b)

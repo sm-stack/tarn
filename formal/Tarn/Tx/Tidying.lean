@@ -203,7 +203,10 @@ def _root_.Tarn.Tx.DAG.Out.map (f : Nat → Nat) : Out → Out
   | .ask q j => .ask (q.map f) (f j)
   | .close => .close
 
-def _root_.Tarn.Tx.DAG.Front.map (f : Nat → Nat) (l : Front) : Front := {l with lead := l.lead.map f, places := l.places.map f, off := f l.off}
+def _root_.Tarn.Tx.DAG.Front.map (f : Nat → Nat) (l : Front) : Front :=
+  {l with
+    lead := l.lead.map f, places := l.places.map f, off := f l.off
+    extra := l.extra.map fun (x,p) => (f x,f p)}
 
 def _root_.Tarn.Tx.DAG.Pace.map (f : Nat → Nat) : Pace → Pace
   | .words l => .words (f l)
@@ -279,7 +282,7 @@ def _root_.Tarn.Tx.DAG.Out.names : Out → List Nat
   | .hash j => [j]
   | .ask q j => j :: q.args
 
-def _root_.Tarn.Tx.DAG.Front.names (l : Front) : List Nat := l.lead.words ++ cond (l.places.isEmpty && l.span == (0,0)) [] (l.off::l.places)
+def _root_.Tarn.Tx.DAG.Front.names (l : Front) : List Nat := l.lead.words ++ l.extra.flatMap (fun (x,p) => [x,p]) ++ cond (l.places.isEmpty && l.span == (0,0)) [] (l.off::l.places)
 
 /-- The nodes that the steps of an open buffer name. -/
 def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
@@ -315,7 +318,7 @@ def _root_.Tarn.Tx.DAG.Grow.ends : Grow → List Nat
   | .loop _ a l b p => a :: l.last a :: (b.ends ++ p.ends)
   | .built i _ w b l _ p => i :: (w.map (·.roof)).toList ++ (b.ends ++ over l ++ p.ends)
   | .take l _ _ p => over l ++ p.ends
-where over (l : Front) : List Nat := cond (l.places.isEmpty && l.span == (0,0)) [] (l.off::l.places)
+where over (l : Front) : List Nat := l.extra.map (·.2) ++ cond (l.places.isEmpty && l.span == (0,0)) [] (l.off::l.places)
 
 /-- How many bytes are handed over, by `f`. -/
 def _root_.Tarn.Tx.DAG.Grow.sizes (f : Nat → Nat) : Grow → Grow
@@ -379,7 +382,7 @@ def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .next _ ys => ys.length + 2
   | .leave _ ys => ys.length + 1
   | .built _ _ _ b l _ p => b.lines + cond b.goes (l.places.length + 1 + p.lines) 0
-  | .take l _ _ p => l.places.length + 1 + p.lines
+  | .take l _ _ p => l.places.length + l.extra.length + 1 + p.lines
   | .clear _ p => p.lines
 
 /-- What `hands` knows after the instruction that takes the bytes. -/
@@ -409,7 +412,9 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
     ((c.both st h.i h'.i).bind (c.turns (c.freed h.xs h'.xs st) h.js h'.js)).bind (past c p p')
   | .built _ _ _ b l o p,.built _ _ _ b' l' o' p',st =>
     cond o.ends none (((past c b b' st).bind (c.after l.lead l'.lead o o')).bind (past c p p'))
-  | .take l _ o p,.take l' _ o' p',st => cond o.ends none ((c.after l.lead l'.lead o o' st).bind (past c p p'))
+  | .take l _ o p,.take l' _ o' p',st =>
+    let st := c.wants (l.extra.map Prod.fst) (l'.extra.map Prod.fst) st
+    cond o.ends none ((c.after l.lead l'.lead o o' st).bind (past c p p'))
   | .clear _ p,.clear _ p',st => past c p p' st
   | _,_,_ => none
 
