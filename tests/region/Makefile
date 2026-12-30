@@ -16,9 +16,16 @@ check: regen pay many bytes loop
 	cd formal && lake env lean ../Mutants.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test region -- --ignored
 
+# Under this limit only the region saves the code: the scout has 767 B without
+# it, over 700 B, and the build with it 544 B. So it may not be split.
+SAVED := 560
+
 # The build for gas comes first: the other leaves its witness. A region that
 # fails or is not kept leaves no Shared.
 regen:
+	TARN_SPLIT_LIMIT=$(SAVED) $(TARN) build --runs $(RUNS) --no-verify
+	test -f out/Shared.region.graph
+	test ! -f out/facets.json
 	$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp out/Witness.hex out/Gas.hex
 	$(TARN) build --runs $(RUNS)

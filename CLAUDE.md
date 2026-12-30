@@ -48,6 +48,7 @@ make check-ethlib-mutants              # Changes to the code of tests/permit tha
 make check-ethlib-morpho               # The audit of benchmarks/morpho-blue, 35 minutes, after check-bridge and check-morpho; -glamsterdam for the other fork
 make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
 make check-smith                       # Every generated method of tests/smith/ledger.txt, four minutes, not part of check; smith-ledger writes it
+make check-scout                       # The scout of a split beside the full search on what is built, two minutes, at the end of check-tx
 make check-safe                        # Build and proofs of benchmarks/safe alone, not part of check
 make check-desk                        # tests/desk, a contract that is split at the real limit: two hours and a half, in no CI job
 make check-seaport                     # Build and proofs of benchmarks/seaport alone, not part of check; audit-seaport also audits it
