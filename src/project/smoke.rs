@@ -5654,7 +5654,12 @@ def twice (x : U256) : Tx (List Nat) := do
   let b ← argument (wadd 4 (wand 0 x.val))
   return [wadd (wadd b.val a.val) x.val]
 
-tx_dispatch dispatch [twice]
+@[external "distant(uint256)(uint256)"]
+def distant (x : U256) : Tx (List Nat) := do
+  let a ← argument (wadd 4294967300 (wand 0 x.val))
+  return [a.val]
+
+tx_dispatch dispatch [twice, distant]
 
 def construct (_ : U256) : Tx Unit := pure ()
 tx_constructor create := construct
@@ -5670,6 +5675,12 @@ tx_constructor create := construct
         let out = world.call(&data);
         assert!(out.error.is_none() && !out.reverted);
         assert_eq!(out.output, (x + x + x).to_be_bytes::<32>());
+
+        // Truncating 2^32 + 4 to a direct offset would read x instead.
+        data[..4].copy_from_slice(&evmrun::keccak(b"distant(uint256)")[..4]);
+        let far = world.call(&data);
+        assert!(far.error.is_none() && !far.reverted);
+        assert_eq!(far.output, [0; 32]);
     }
 }
 

@@ -144,8 +144,10 @@ private def pure_ (i : Nat) (plain : Bool) (p : Path) : Walk Path := do
   -- the second read would already be consumed by the first CALLDATALOAD.
   if let .read x := n then unless plain do
     if let some off := Match.number m.b (m.at_ x) then
-      found ← node (.word off) p
-      modify fun w => {w with held := m.at_ x :: w.held}
+      -- The optimizer encodes a direct word offset as a u32.
+      if off < 2^32 then
+        found ← node (.word off) p
+        modify fun w => {w with held := m.at_ x :: w.held}
   if let .op o xs := n then unless plain do
     let zero := m.own p.st i == some 0
     if let some v := if zero then some 0 else m.told p.st o xs then
