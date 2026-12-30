@@ -1577,6 +1577,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
                 let rewrite = std::path::Path::new(&sidecar).exists().then(|| read(&sidecar));
+                codegen::forget();
                 if again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods)) { return true; }
                 // No search knows the limit, so one without it would only
                 // give this layout again.
@@ -2005,6 +2006,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let mut found = build(opt);
     if let (false, Fitted::TooLarge(least)) = (opt.small, &found.1) {
         println!("  [region] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
+        codegen::forget();
         found = build(&codegen::Options { small: true, ..*opt });
     }
     let (built, done, parts) = found;

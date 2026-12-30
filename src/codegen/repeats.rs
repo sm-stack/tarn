@@ -122,6 +122,12 @@ pub fn start_counting() {
     COUNTS.set(Some(Counts::default()));
 }
 
+/// Drop every answer. A search for size asks nothing that one for gas has
+/// asked, and what that one kept would leave it no room.
+pub fn forget() {
+    KEPT.take();
+}
+
 pub fn counting() -> bool {
     COUNTS.with_borrow(Option::is_some)
 }

@@ -31,7 +31,7 @@ pub(crate) use options::work_done;
 pub use objective::{Objective, SIZE_GAS};
 pub use ops::{GLAMSTERDAM_BYTE, OSAKA_BYTE};
 pub use options::{DROPS, EITHER, IDLE, FORMS, form, LOOPING, WIDEST, ARMS, deeper, order_untried, others, stricter, wider, worked, Options};
-pub use repeats::{counted, counting, search_counts, slowest_arms, start_counting};
+pub use repeats::{counted, counting, forget, search_counts, slowest_arms, start_counting};
 pub use structured::{Analysis, emit_structured, link, try_link, Callee, Entered, Fitted, Least, Method, Outlined, Paid, Structured, Unify, Unshared};
 
 use beam::{run_with, Chunk, State};
