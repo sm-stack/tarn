@@ -1,6 +1,7 @@
 /- What the checker works out of the least and the most that a word can be, on
    small graphs. tests/counts has loops that need it. -/
 import Tarn.Tx.Buffer
+import Tarn.Tx.Stride
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -169,5 +170,20 @@ example : isBelow (bare holes) [6,8] 5 0 = true ∧ isBelow (bare holes) [6] 5 0
     isBelow (bare holes) [8] 5 0 = false := by decide +kernel
 example : isBelow (bare holes) [] 10 9 = true ∧ isBelow (bare holes) [6,11] 4 0 = true ∧
     isBelow (bare holes) [8,13,15] 5 0 = true ∧ isBelow (bare holes) [8,13] 5 0 = false := by decide +kernel
+
+private def strideGraph : Nodes := [.num 64,.num 2,.num 3,.num (W-64),.word 4,.op .lt [4,2]]
+
+-- From 64 backwards, two words end at zero. Three would wrap.
+-- From W-64 forwards, even an unused endpoint at W would wrap.
+example : (Stride.mk true 32).fits (bare strideGraph) [] 0 1 = true ∧
+    (Stride.mk true 32).fits (bare strideGraph) [] 0 2 = false ∧
+    (Stride.mk false 32).fits (bare strideGraph) [] 3 1 = false := by decide +kernel
+
+example : (Stride.mk false 32).fits (bare strideGraph) [5] 0 4 = true ∧
+    (Stride.mk false 32).fits (bare strideGraph) [] 0 4 = false ∧
+    (Stride.mk false 0).fits (bare strideGraph) [5] 0 4 = false := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.Stride.step_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Stride.step_ok
 
 end Tarn.Tx.DAG
