@@ -296,7 +296,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "bd64b35a27a40c049bf9edd9151402aae399c0a1bdc15fd27c34d981607b8c2c",
+        "59965550a64592c3996d23db23907da7ead590f47d9a35a7c748d42556d817c7",
         HashOnly,
     ),
     (
@@ -371,7 +371,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "1970a10ee7cb13e8f32ba9bc672436a7c111f3f84750f6be4b2ae3c5b9706e82",
+        "78dd4ab0bc16651aef07996fe9cb761d591cfb1dc11416fd5fdafaf950f899a0",
         HashOnly,
     ),
     (

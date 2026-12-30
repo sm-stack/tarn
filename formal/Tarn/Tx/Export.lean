@@ -1171,6 +1171,9 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let js ← inits.mapM fun x => effect "Carry" [x]
       let head ← effect "Head" (i::js)
       let test ← node (.op .lt [i,n])
+      -- A fixed table keeps the exit test for later index bounds. It is
+      -- evidence in the graph and has no consumer in the emitted code.
+      if table then discard <| node (.op .iszero [test])
       let (at_,own) := if carries then (js.headD 0,js.drop lists) else (at_,js)
       let ctx := ((i::own).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
       let there : Emission → Emission := if two then

@@ -45,6 +45,7 @@ def two : Op → Bounds → Bounds → Bounds
   | .sub,a,b => cond (Nat.ble b.hi a.lo) ⟨a.lo-b.hi,a.hi-b.lo⟩ any
   | .div,a,b => cond (Nat.beq b.lo 0) ⟨0,a.hi⟩ ⟨a.lo/b.hi,a.hi/b.lo⟩
   | .mod,a,b => cond (Nat.blt a.hi b.lo) a ⟨0,least a.hi (b.hi-1)⟩
+  | .xor,a,b => ⟨0,2^(Nat.log2 (max a.hi b.hi)+1)-1⟩
   | .and,a,b => ⟨0,least a.hi b.hi⟩
   | .shr,s,a => ⟨cond (Nat.blt s.hi 256) (a.lo/2^s.hi) 0,a.hi/2^least s.lo 256⟩
   | .shl,s,a => cond (Nat.blt s.hi 256 && Nat.blt (a.hi*2^s.hi) W) ⟨a.lo*2^least s.lo 256,a.hi*2^s.hi⟩ any
@@ -134,6 +135,10 @@ theorem two_ok {o a b x y} (hx : a.Has x) (hy : b.Has y) (vx : x < W) (lt : o.ev
     · have ok := Nat.blt_eq.mp ok
       rw [ite_eq_right (by omega),Nat.mod_eq_of_lt (by omega)]
       exact ⟨xl,xh⟩
+  · have lt := Nat.lt_log2_self (n := max a.hi b.hi)
+    exact ⟨Nat.zero_le _,Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow
+      (Nat.lt_of_le_of_lt (Nat.le_trans xh (Nat.le_max_left ..)) lt)
+      (Nat.lt_of_le_of_lt (Nat.le_trans yh (Nat.le_max_right ..)) lt))⟩
   · exact ⟨Nat.zero_le _,le_least (Nat.le_trans Nat.and_le_left xh) (Nat.le_trans Nat.and_le_right yh)⟩
   · show _ ≤ (if x < 256 then y/2^x else 0) ∧ (if x < 256 then y/2^x else 0) ≤ _
     constructor
@@ -347,12 +352,31 @@ def plain (c : Ctx) (fs : List Nat) (n : Nat) : Bounds :=
   | some (.num m) => ⟨m,m⟩
   | _ => cond (elem n fs) ⟨0,2^160-1⟩ .any
 
+/-- A masked choice of strides: subtract the large stride only when the
+    index has reached it. Otherwise the smaller stride must fit even at
+    the low end of the interval. -/
+def Bounds.stride (c : Ctx) (x y lo : Nat) : Bool :=
+  match c.node y with
+  | some (.op .xor [b,m]) =>
+    match c.node b,c.node m with
+    | some (.num base),some (.op .mul [t,d]) =>
+      match c.node t,c.node d with
+      | some (.op .lt [i,j]),some (.num delta) =>
+        decide (b < y ∧ m < y ∧ t < m ∧ d < m ∧ i < t ∧ j < t ∧ i = x ∧
+          c.node j = some (.num base) ∧ delta < W ∧ base ^^^ delta ≤ lo)
+      | _,_ => false
+    | _,_ => false
+  | _ => false
+
+def Bounds.binaryAt (c : Ctx) (o : Op) (x y : Nat) (a b : Bounds) : Bounds :=
+  cond (o == .sub && stride c x y a.lo) ⟨0,a.hi⟩ (two o a b)
+
 /-- The same with how the node is made, where `of` is of its operands. -/
 def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bounds :=
   let s := plain c fs n
   let made := match c.node n with
     | some (.op o [x]) => cond (Nat.blt x n) (Bounds.one o (of x)) .any
-    | some (.op o [x,y]) => cond (Nat.blt x n && Nat.blt y n) (Bounds.two o (of x) (of y)) .any
+    | some (.op o [x,y]) => cond (Nat.blt x n && Nat.blt y n) (Bounds.binaryAt c o x y (of x) (of y)) .any
     | _ => .any
   ⟨Bounds.most s.lo made.lo,Bounds.least s.hi made.hi⟩
 
@@ -449,6 +473,33 @@ private theorem plain_ok (n) : (plain (bare g) fs n).Has (value g cd e n) := by
     · exact .any (lt n)
     · exact ⟨Nat.zero_le _,Nat.le_sub_one_of_lt (l.small _ (mem_facts is))⟩
 
+omit l lt in
+private theorem stride_ok {x y lo} (low : lo ≤ value g cd e x)
+    (h : Bounds.stride (bare g) x y lo = true) : value g cd e y ≤ value g cd e x := by
+  have hc := bare_ok g
+  unfold Bounds.stride at h
+  split at h <;> try contradiction
+  rename_i b m hy
+  split at h <;> try contradiction
+  rename_i base t d hb hm
+  split at h <;> try contradiction
+  rename_i i j delta ht hd
+  obtain ⟨by',my,tm,dm,it,jt,rfl,hj,small,ok⟩ := of_decide_eq_true h
+  have eq : value g cd e y = value g cd e b ^^^ value g cd e m :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc hy) (⟨by',my,trivial⟩ : allBelow _ [_,_])
+  have mul : value g cd e m = (value g cd e t * value g cd e d) % W :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc hm) (⟨tm,dm,trivial⟩ : allBelow _ [_,_])
+  have cmp : value g cd e t = if value g cd e i < value g cd e j then 1 else 0 :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc ht) (⟨it,jt,trivial⟩ : allBelow _ [_,_])
+  have num : ∀ {k n}, (bare g).node k = some (.num n) → value g cd e k = n :=
+    fun h => Kernel.den_num _ _ _ _ _ (ctx_node hc h)
+  rw [eq,mul,cmp,num hb,num hd,num hj]
+  split
+  · rw [Nat.one_mul,Nat.mod_eq_of_lt small]
+    exact Nat.le_trans ok low
+  · simp only [Nat.zero_mul,Nat.zero_mod,Nat.xor_zero]
+    omega
+
 private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g cd e i)) (n) : (Bounds.own (bare g) fs of n).Has (value g cd e n) := by
   have hc := bare_ok g
   have made : ∀ {s : Bounds}, s.Has (value g cd e n) →
@@ -473,7 +524,19 @@ private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g c
       Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨ok.1,ok.2,trivial⟩ : allBelow _ [_,_])
     have small := lt n
     rw [den] at small ⊢
-    exact Bounds.two_ok (all x) (all y) (lt x) small
+    unfold Bounds.binaryAt
+    cases h : o == .sub && Bounds.stride (bare g) x y (of x).lo
+    · exact Bounds.two_ok (all x) (all y) (lt x) small
+    obtain ⟨op,safe⟩ := Bool.and_eq_true_iff.mp h
+    have := stride_ok (all x).1 safe
+    cases eq_of_beq op
+    let a := value g cd e x
+    let b := value g cd e y
+    have hx : a < W := lt x
+    have le : b ≤ a := this
+    show 0 ≤ (a+W-b) % W ∧ (a+W-b) % W ≤ (of x).hi
+    rw [show a+W-b = a-b+W by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+    exact ⟨Nat.zero_le _,Nat.le_trans (Nat.sub_le ..) (all x).2⟩
   · exact .any (lt n)
 
 private theorem table_ok : ∀ k ws, ∀ x ∈ Bounds.table (bare g) fs (Bounds.ties (bare g) fs) k ws, x.2.Has (value g cd e x.1)
@@ -496,7 +559,7 @@ theorem bounds_ok (k n) : (bounds (bare g) fs k n).Has (value g cd e n) :=
 def ordered (c : Ctx) (fs : List Nat) (x y d : Nat) : Bool :=
   let ts := Bounds.ties c fs
   (Bounds.gap y (Bounds.reach true ts ts [(x,0)])).any (Nat.ble d) ||
-    Nat.ble ((bounds c fs 8 x).hi + d) (bounds c fs 8 y).lo
+    Nat.ble ((bounds c fs 10 x).hi + d) (bounds c fs 8 y).lo
 
 theorem ordered_ok {x y d} (h : ordered (bare g) fs x y d = true) :
     value g cd e x + d ≤ value g cd e y := by
@@ -511,7 +574,7 @@ theorem ordered_ok {x y d} (h : ordered (bare g) fs x y d = true) :
       exact Nat.le_refl _
     have reached := Bounds.reach_ok (ties_ok l fun _ h => h) (left := Bounds.ties (bare g) fs) start
     exact Nat.le_trans (Nat.add_le_add_left (Nat.le_of_ble_eq_true le) _) (reached _ (Bounds.gap_mem hm))
-  · exact Nat.le_trans (Nat.add_le_add_right (bounds_ok l lt 8 x).2 _)
+  · exact Nat.le_trans (Nat.add_le_add_right (bounds_ok l lt 10 x).2 _)
       (Nat.le_trans (Nat.le_of_ble_eq_true ranges) (bounds_ok l lt 8 y).1)
 
 /-- An index such as place - gap*k. Both the subtraction and the comparison

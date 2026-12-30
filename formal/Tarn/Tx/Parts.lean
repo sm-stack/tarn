@@ -390,7 +390,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o p fin up fs {stop with top := stop'})
   | .loop h at_ pace body rest,fin,up,fs,stop,s =>
       match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
-      | some t => leads g w code base o rest fin up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
+      | some t => leads g w code base o rest fin up (filledFacts g h fs) {stop with top := at_} t
       | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
         leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
@@ -867,7 +867,7 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       (some ⟨x.fs,{x.stop with top := stop'},up.most,{x.s with mem := remember flat x.s.mem}⟩) none
   | .loop h at_ pace body _ =>
       match zeroLoop g w code base o h at_ pace body up x.fs x.stop x.most x.s with
-      | some t => some ⟨note (bare g) h.i (kept g [h.i] x.fs),{x.stop with top := at_},x.most+32*atMost (bare g) x.fs h.count,t⟩
+      | some t => some ⟨filledFacts g h x.fs,{x.stop with top := at_},x.most+32*atMost (bare g) x.fs h.count,t⟩
       | none => (p.round g w l code base up x).bind fun r =>
         cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
   | _ => none

@@ -319,6 +319,27 @@ private def unlike (t j : CState) (js ys : List Nat) (what : String) : Fault :=
 /-- How often `span` goes back to an earlier choice. -/
 private def retries := 64
 
+/-- Only cword consumes a witness for arithmetic. If an operand is
+    already named, try just the operations using it, in discovery order.
+    Memory instructions and ways keep the full list. -/
+private def candidates (low : Array Kernel.Node) (order : List Nat) : CState → Ctx → List Nat :=
+  let uses := order.foldr (init := Array.replicate low.size []) fun j uses =>
+    match low[j]? with
+    | some (.op _ args) => args.eraseDups.foldl (fun a i => a.modify i (j :: ·)) uses
+    | _ => uses
+  fun s c =>
+    match c.instr s.pc with
+    | some (i,_) =>
+      match i with
+      | .add | .mul | .sub | .div | .sdiv | .mod | .smod | .exp | .addmod | .mulmod
+      | .lt | .gt | .slt | .sgt | .eq | .iszero | .or | .xor | .not | .shl | .shr | .sar | .clz =>
+        match s.tags with
+        | .is r :: _ => uses[r]?.getD []
+        | _ :: .is r :: _ => if i == .iszero || i == .not || i == .clz then order else uses[r]?.getD []
+        | _ => order
+      | _ => order
+    | _ => order
+
 -- Try a witness only on an operation that consumes one. crun independently
 -- replays the entire span with the resulting list. Two nodes can say the same
 -- of a word, as `a ^ b` and `b ^ a` do, and only one of them leads on. So where
@@ -344,6 +365,8 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       match w.low[i]? with
       | some (.op .iszero [x]) => i :: x :: near.filter fun j => j != i && j != x
       | _ => near
+  let low := w.low.toArray
+  let atStep := candidates low order
   let mut s := {start with pc := 0}
   let mut ids := #[]
   let mut count := 0
@@ -351,7 +374,7 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
     | [] => none
     | j::rest =>
       -- A hash of parts of words takes a second witness, unused here.
-      let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
+      let js := match low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
       match cstep P c s js with
       | .next t [] => some (js.toArray,t,rest)
       | _ => guess s rest
@@ -369,7 +392,7 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       first := first <|> some (s,ids,count)
     -- Most instructions leave a witness where it is, whichever it is.
     let idle := ended || cstep P c s [0] matches .next _ [_]
-    let mut found := if idle then none else guess s order
+    let mut found := if idle then none else guess s (atStep s c)
     if found.isNone then
       if !ended then
         if let .next t _ := cstep P c s [] then
@@ -750,7 +773,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
     let within (d i n a : Nat) : Except Fault Unit := do
       let up : Stand := ⟨over,0,parents⟩
       unless up.cell g base fs stop d a i n do
-        throw s!"nothing on the way says that word {i} is one of the {n} of the table"
+        .error {said := s!"nothing on the way says that word {i} is one of the {n} of the table", final := true}
     let back (what : String) (head : CState) (goal : Stop) (js ys : List Nat) : Except Fault Discovery := do
       unless comes g stop.top goal.top js ys && heirs (comes g · · js ys) stop.low goal.low do
         throw s!"{what} with other bytes than node {goal.top} says"
@@ -831,7 +854,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       if suffix.isSome && zeroTurn g h stop.top at_ pace body && few c fs h.count then
         if let .ok (xs,t) := placeAt w code l (some (w.atN h.count)) "zero fill"
             (fun pc => opcode code pc == some (.dup 2,pc+1)) (zeroCopy g w code suffix base stop h) s then
-          return ← on xs rest (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_} t
+          return ← on xs rest (filledFacts g h fs) {stop with top := at_} t
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do

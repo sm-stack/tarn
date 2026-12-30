@@ -3324,6 +3324,36 @@ def zeroLoop (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way)
         few (bare g) fs h.count && up.calm g [h.i] && stop.calm g [h.i])
     ((o.go s).bind (zeroCopy g w code o.suffix base stop h)) none
 
+/-- After a zero fill, the final index equals the count. Keep the exit
+    comparison as a lower bound on the size of the table. -/
+def filledFacts (g : Nodes) (h : Head) (fs : List Nat) : List Nat :=
+  let facts := note (bare g) h.i (kept g [h.i] fs)
+  let c := bare g
+  match c.node h.count with
+  | some (.num _) =>
+    if h.i < h.test ∧ h.count < h.test ∧
+      c.node h.test = some (.op .lt [h.i,h.count]) ∧
+      c.node (h.test+1) = some (.op .iszero [h.test]) then (h.test+1)::facts else facts
+  | _ => facts
+
+private theorem filledFacts_ok {g cd e u fs} {h : Head}
+    (l : Low g cd u (note (bare g) h.i (kept g [h.i] fs)))
+    (eq : value g cd u h.i = value g cd e h.count) : Low g cd u (filledFacts g h fs) := by
+  unfold filledFacts
+  dsimp only
+  split <;> try exact l
+  rename_i count hc
+  split <;> try exact l
+  rename_i ok
+  obtain ⟨hi,hn,test,exit⟩ := ok
+  have num (a) : value g cd a h.count = count := Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) hc)
+  have cmp : value g cd u h.test = if value g cd u h.i < value g cd u h.count then 1 else 0 :=
+    Kernel.den_op P cd.toCall Kernel.noLoops u g (ctx_node (bare_ok g) test) (⟨hi,hn,trivial⟩ : allBelow _ [_,_])
+  have done : value g cd u (h.test+1) = if value g cd u h.test = 0 then 1 else 0 :=
+    Kernel.den_op P cd.toCall Kernel.noLoops u g (ctx_node (bare_ok g) exit) (⟨Nat.lt_succ_self _,trivial⟩ : allBelow _ [_])
+  simp only [cmp,eq,num,Nat.lt_irrefl,ite_false,ite_true] at done
+  exact l.test (Nat.le_of_eq done) (by rw [done]; decide)
+
 /-- A raw copy starting at zero can take a full word length. Charge the
     whole address space so a later append still needs a non-wrapping end. -/
 def rawRoom (B len : Nat) (fs : List Nat) : Bool :=
@@ -3394,7 +3424,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
         (check g w code base o p fin up fs {stop with top := stop'} (B+(2^160+32)) · turn)
   | .loop h at_ pace body rest,fin,up,fs,stop,B,s,turn =>
       ((zeroLoop g w code base o h at_ pace body up fs stop B s).any fun t =>
-        check g w code base o rest fin up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_}
+        check g w code base o rest fin up (filledFacts g h fs) {stop with top := at_}
           (B+32*atMost (bare g) fs h.count) t turn) ||
       let far := B + atMost (bare g) fs h.count*pace.room
       let head := fun n => ({top := at_, low := stop.low.map h.heir, room := .bytes n} : Stop)
@@ -4005,7 +4035,7 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
     (copy : zeroCopy g w code suffix gr.lit stop h s = some t)
     (fit : ∀ e, z e → Inside g cd gr up fs stop B t0 u0 e)
     (next : Going g w gr {stop with top := at_} code cd ex t
-      (fun e => ReachB h.ids z e ∧ Inside g cd gr up (note (bare g) h.i (kept g [h.i] fs)) {stop with top := at_}
+      (fun e => ReachB h.ids z e ∧ Inside g cd gr up (filledFacts g h fs) {stop with top := at_}
         (B+32*atMost (bare g) fs h.count) t0 u0 e) k) :
     Going g w gr stop code cd ex s z (h.evalB (value g cd) (body.run (value g cd) cd ex) k) := by
   intro e own m hz he hm hh
@@ -4061,7 +4091,7 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
       (z := (· = u)) gw (fun a ha => ?_) ?_ _ ⟨u,rfl,rfl⟩
     · subst a
       have prior := inside_same calm free (fit e hz) same
-      exact ⟨prior.1.note (by rw [val]; exact bound),prior.2⟩
+      exact ⟨filledFacts_ok (prior.1.note (by rw [val]; exact bound)) val,prior.2⟩
     intro a _
     rw [List.length_append,List.length_replicate]
     exact Nat.add_le_add_left (Nat.mul_le_mul_left 32 (atMost_ok _ (fit e hz).1 (value_lt gw he cd))) _

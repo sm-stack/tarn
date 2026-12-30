@@ -41,9 +41,29 @@ example : (of (two .shr 200) [] 3,of (two .shr 200) [] 2,of (two .shr 256) [] 3,
 example : (of (two .shl 5) [0] 3,of (two .shl 96) [0] 3,of (two .shl 97) [0] 3,of (two .shl 256) [0] 3,of (two .shl 1) [0] 2) =
   ((0,32*(2^160-1)),(0,2^96*(2^160-1)),all,all,all) := by decide +kernel
 
--- A test is zero or one, and of any other operation nothing is known.
+-- A test is zero or one. XOR keeps the larger bit width.
 example : (of (two .lt 5) [] 2,of (two .eq 5) [] 2,of [.wvar 0,.op .iszero [0]] [] 1) = ((0,1),(0,1),(0,1)) := by decide +kernel
-example : (of (two .xor 5) [0] 2,of (two .exp 1) [0] 2,of [.wvar 0,.op .not [0]] [0] 1) = (all,all,all) := by decide +kernel
+example : (of (two .xor 5) [0] 2,of (two .exp 1) [0] 2,of [.wvar 0,.op .not [0]] [0] 1) = ((0,2^160-1),all,all) := by decide +kernel
+
+-- Four words per record. The previous record is one or eight records
+-- back. Selecting three instead of one could wrap at the second record.
+private def indexBy (delta : Nat) : Nodes :=
+  [.wvar 0,.num 62,.op .lt [0,1],.num 2,.op .add [0,3],.num 8,.op .lt [4,5],.num delta,
+   .op .mul [6,7],.num 8,.op .xor [9,8],.op .sub [4,10],.num 4,.op .mul [12,11],.num 3,.op .add [13,14]]
+example : (bounds (bare (indexBy 9)) [2] 8 15).hi = 255 := by decide +kernel
+example : (bounds (bare (indexBy 11)) [2] 8 15).hi = W-1 := by decide +kernel
+
+-- The loop filled 256 cells. A pair of three-bit digits selects the
+-- record and only the first four offsets fit, even with a masked digit.
+private def windowAt (offset : Nat) : Nodes :=
+  [.wvar 0,.num 256,.op .lt [0,1],.op .iszero [2],.wvar 4,.wvar 5,.num 1,.num 6,
+   .op .eq [4,5],.op .mul [8,7],.op .xor [6,9],.op .and [4,10],.op .and [5,10],
+   .num 8,.op .mul [13,11],.op .add [14,12],.op .mul [8,15],.num 4,.op .mul [17,16],
+   .num offset,.op .add [18,19]]
+
+example : isBelow (bare (windowAt 3)) [3] 20 0 = true ∧
+    isBelow (bare (windowAt 4)) [3] 20 0 = false ∧
+    isBelow (bare (windowAt 3)) [] 20 0 = false := by decide +kernel
 
 /-! ### A power of two that holds a length
 
