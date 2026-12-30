@@ -195,12 +195,29 @@ fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -
         if fs::read_to_string(&old)?.starts_with(MADE) { fs::remove_file(old)?; }
     }
     let targets: Vec<_> = (1..=count).map(|i| format!("+{}", part(i))).collect();
-    // Lake can start more than one process even with a single thread.
+    build_siblings(&targets)?;
+    Ok(count)
+}
+
+/// Lake can start more than one process even with a single thread.
+/// Bound both the initial proof and a clean rebuild of its checked siblings.
+fn build_siblings(targets: &[String]) -> Result<()> {
     let jobs = env::var("LEAN_NUM_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 4);
     for batch in targets.chunks(jobs) {
         progress::lake_build(&batch.iter().map(String::as_str).collect::<Vec<_>>())?;
     }
-    Ok(count)
+    Ok(())
+}
+
+/// Only the generated imports of a divided witness that the requested
+/// statements reach. An audit must leave every source as it found it.
+pub(super) fn rebuild(witness: &str, roots: &[&str]) -> Result<()> {
+    let count = last(witness);
+    if count > 0 && imports::Own::read()?.reaches(roots, &[witness.to_owned()]) {
+        let targets: Vec<_> = (1..=count).map(|i| format!("+{}", part(witness, i))).collect();
+        build_siblings(&targets)?;
+    }
+    Ok(())
 }
 
 fn runs(witness: &str, count: usize) -> impl Iterator<Item = String> {

@@ -1,7 +1,7 @@
 //! `audit --claim`: what a theorem says and what its proof rests on.
 //!
 //! Several theorems in one command share what comes before their reports: the
-//! objects of the project are removed once and Lake compiles once. Nothing of
+//! objects of the project are removed once and rebuilt in dependency order. Nothing of
 //! that lasts until the next command, which cannot know who wrote the objects
 //! that it finds. Each theorem is judged by itself, and one that fails fails
 //! the command.
@@ -627,9 +627,10 @@ fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
 impl Request {
     /// In a Lake package. `root` is where shown paths start and `main` gives
     /// the embedded Main of a stateless project for the name of a claim.
-    /// `price` is the line on the price of a byte. `cleared` is whether Lake
-    /// had to compile the modules of the project again.
-    fn run(&self, root: &Path, main: &dyn Fn(&str) -> Result<Option<Embedded>>, price: &str, cleared: bool) -> Result<()> {
+    /// A project whose objects were cleared supplies its witness module so
+    /// Lake can compile the independent proof parts in bounded batches.
+    fn run(&self, root: &Path, main: &dyn Fn(&str) -> Result<Option<Embedded>>, price: &str, witness: Option<&str>) -> Result<()> {
+        let cleared = witness.is_some();
         // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
         let named = here.ancestors().find(|d| d.join("lean-toolchain").symlink_metadata().is_ok())
@@ -656,7 +657,12 @@ impl Request {
             }
             placed.push(Placed { asked, modules, main });
         }
-        // One build for all of them. No report below compiles anything.
+        // Rebuild independent proof siblings in bounded batches before the
+        // final target. No report below compiles anything.
+        if let Some(witness) = witness {
+            let roots: Vec<_> = placed.iter().flat_map(|p| &p.modules).map(|(m, _)| m.as_str()).collect();
+            parts::rebuild(witness, &roots)?;
+        }
         let targets: BTreeSet<_> = placed.iter().flat_map(|p| &p.modules).map(|(m, _)| format!("+{m}")).collect();
         run_command(lake_command().arg("build").args(&targets))?;
         // Object files without a source count too.
@@ -680,7 +686,7 @@ impl Request {
     /// In the directory of a manifest, or in a Lake package without one.
     pub(super) fn execute(&self) -> Result<()> {
         let Some(project) = tx::manifest()? else {
-            return self.run(Path::new("."), &|_| Ok(None), "none: there is no Tarn.toml here", false);
+            return self.run(Path::new("."), &|_| Ok(None), "none: there is no Tarn.toml here", None);
         };
         env::set_current_dir("src")?;
         lakefile::check(Path::new("."))?;
@@ -703,7 +709,7 @@ impl Request {
             Ok(Some(Embedded { module, offset: export_offset(), lines: read_lines(Path::new("Main.lean"))? }))
         };
         let price = if generated { price("Osaka", tarn::codegen::OSAKA_BYTE, "of the kernel layout") } else { project.price() };
-        self.run(Path::new(".."), &main, &price, true)
+        self.run(Path::new(".."), &main, &price, Some(&project.module("Witness")))
     }
 }
 

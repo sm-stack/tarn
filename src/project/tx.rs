@@ -860,7 +860,7 @@ impl Ordered {
     }
 
     /// The generated module `name` as a Lean name.
-    fn module(&self, name: &str) -> String {
+    pub(super) fn module(&self, name: &str) -> String {
         self.namespace.as_ref().map_or(name.into(), |ns| format!("{ns}.{name}"))
     }
 
