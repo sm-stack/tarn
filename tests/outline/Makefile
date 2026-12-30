@@ -1,14 +1,18 @@
 # check   the build for gas, then the one for size and its theorem, Negative,
 #         the witness checked in parts, and both runtimes side by side in revm.
 #         The same for meet, whose shared code has joins, and for depths,
-#         whose copies lie at other depths of the stack.
+#         whose copies lie at other depths of the stack, and for turns, whose
+#         loops start with a JUMP into shared code.
 # audit   check, then `tarn audit` of both runtimes.
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check regen meet depths audit
+# The code of turns has 583 B, and 493 B with all shared. No chain has this limit.
+TURNS := 493
 
-check: regen meet depths
+.PHONY: check regen meet depths turns audit
+
+check: regen meet depths turns
 	cd formal && lake build +Negative
 	cd formal && lake env lean ../Parts.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test outline -- --ignored
@@ -54,7 +58,16 @@ depths:
 	cp depths/out/Witness.hex depths/formal/Witness.hex
 	cd depths/formal && lake build +Statements
 
+# Where the checker does not follow the shared code there are no sites.
+turns:
+	cd turns && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
+	cp turns/out/Witness.hex turns/out/Gas.hex
+	cd turns && TARN_SPLIT_LIMIT=$(TURNS) ../$(TARN) build --runs $(RUNS) > out/fit.log
+	grep -q "over the limit of $(TURNS) B. What a call that returns pays at most" turns/out/fit.log
+	test -f turns/out/Witness.sites
+
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
 	cd meet && ../$(TARN) audit
+	cd turns && TARN_SPLIT_LIMIT=$(TURNS) ../$(TARN) audit

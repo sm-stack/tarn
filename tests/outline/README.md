@@ -17,7 +17,8 @@ more each time, which the test counts with the rest.
 a JUMPDEST, what the layout says of a body and the words that it leaves.
 [meet](meet/README.md) has shared code in which two ways meet, and
 [depths](depths/README.md) one body for copies that differ in their DUPs and
-SWAPs.
+SWAPs. In [turns](turns/README.md) the head of a loop stands right before a jump
+into shared code.
 
 ## What it costs
 

@@ -2597,6 +2597,10 @@ with its own words. Three definitions in [Flow](Flow.lean) allow this:
   other JUMP it stops: where two ways of a body meet, that is the end of an arm
   ([tests/outline/meet](../../../tests/outline/meet/README.md)).
 
+No loop goes into a body, but the head of one can stand right before a JUMP
+into it ([tests/outline/turns](../../../tests/outline/turns/README.md)). The
+turn ends at that head, so the search takes it before it follows the JUMP.
+
 `next_ok` holds for any `sites` and any key: a wrong one finds no span, or one
 that `advance` refuses. Without `sites` the layout, its keys and the text of a
 witness are what they were. The proof is as long as without sharing, since
