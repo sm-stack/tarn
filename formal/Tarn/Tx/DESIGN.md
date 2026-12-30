@@ -2054,7 +2054,10 @@ theorems it had.
   before it stopped as a definition, `valid0.rest` and so on, and none goes
   through the nodes before.
 - **`tidied`.** `follow` goes in parts of about 80 steps (`Match.split`), each a
-  theorem `tidyCheck<i>`. A part up to a cut is the check of those steps with
+  theorem `tidyCheck<i>`. What fills a buffer is one step, however many nodes its
+  turns have, so a part has fewer steps where there are more than about 13 nodes
+  to a step (`stepsWithin`). In Base64 of Solady 25 steps have 2,377 nodes: one
+  check of them all took 3.4 GB. A part up to a cut is the check of those steps with
   `pass` after them, whose goal is what is known there (`Goal.join`,
   `tidyAt<i>`), and the next one starts from that. `Match.Follows` is what a part
   shows, and `follows_cut`, `follows_fork`, `follows_meet` and `follows_turns` put

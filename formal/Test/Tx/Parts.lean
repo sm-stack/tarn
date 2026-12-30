@@ -3,6 +3,7 @@
    refuse. Those in an open region are in tests/lists/Parts.lean.
    Artifacts in parts are those of the larger projects, tests/pool among them. -/
 import Tarn.Tx.Generate
+import Tarn.Tx.Following
 import Tarn.Tx.Parts
 import Tarn.Tx.Reader
 
@@ -156,5 +157,13 @@ example : Parts.three.graph.Valid Parts.three.nodes := Parts.three.valid
 run_cmd
   for name in [`first,`middle,`last,`short,`size,`less] do
     if (← Lean.getEnv).contains (`Parts ++ name ++ `valid) then throwError "{name} is refused"
+
+/-! A part has fewer steps where each has many nodes. The first is Base64 of
+    Solady, four methods with a loop each that were one part of 25 steps. -/
+
+#guard stepsWithin 80 25 2377 == 10
+#guard stepsWithin 80 400 5000 == 80
+#guard stepsWithin 3 400 5000 == 3
+#guard stepsWithin 80 1 5000 == 1
 
 end Test.Tx.Parts
