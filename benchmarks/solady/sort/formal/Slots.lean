@@ -104,11 +104,6 @@ theorem hasDuplicate_exact (a : CallArray U256) (xs : List Nat) (cd : TxCall) (s
     rw [lies.1, show wmul 2 xs.length = 2 * xs.length from Nat.mod_eq_of_lt (by omega), add_eq (by omega)]
   dsimp only
   rw [count, lies.1]
-  have fits : (Core.req (decide (2 * xs.length + 1 < 2^64)) [] : Tx Unit) cd s = .pure () s := by
-    unfold Core.req
-    rw [decide_eq_true (by omega)]
-    rfl
-  refine at_ok fits ?_
   refine at_loop (fun i t => numbers t = List.replicate i 0) (fun t => numbers t = List.replicate (2 * xs.length + 1) 0) rfl
     (fun i _ t same => .inl ⟨t.push 0,rfl,by show numbers (t.push 0) = _; rw [numbers_push, same, List.replicate_succ']; rfl⟩) (fun _ h => h) ?_
   intro t blank

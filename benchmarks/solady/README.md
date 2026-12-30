@@ -259,9 +259,9 @@ array of the same length, whose elements are in part those of the first.
 | inSorted, 0 | **387** | 1011 | 998 | 689 | 689 | -43.8% | **287** | 547 | -47.5% |
 | reverse, 0 | **360** | 870 | 866 | 853 | 853 | -57.8% | **261** | 535 | -51.2% |
 | uniquifySorted, 0 | **367** | 892 | 888 | 878 | 878 | -58.2% | **249** | 541 | -54.0% |
-| difference, 0 and as many | **542** | 1425 | 1418 | 1115 | 1115 | -51.4% | **463** | 1039 | -55.4% |
-| intersection, 0 and as many | **564** | 1423 | 1416 | 1103 | 1103 | -48.9% | **463** | 1005 | -53.9% |
-| union, 0 and as many | **595** | 1493 | 1486 | 1182 | 1182 | -49.7% | **475** | 1062 | -55.3% |
+| difference, 0 and as many | **519** | 1425 | 1418 | 1115 | 1115 | -53.5% | **440** | 1039 | -57.7% |
+| intersection, 0 and as many | **541** | 1423 | 1416 | 1103 | 1103 | -51.0% | **440** | 1005 | -56.2% |
+| union, 0 and as many | **572** | 1493 | 1486 | 1182 | 1182 | -51.6% | **452** | 1062 | -57.4% |
 | isSorted, 10 | **1528** | 2250 | 2246 | 2074 | 2074 | -26.3% | **1450** | 1844 | -21.4% |
 | isSortedAndUniquified, 10 | **1537** | 2108 | 2104 | 1981 | 1981 | -22.4% | **1459** | 1817 | -19.7% |
 | searchSorted, 10 | **887** | 1964 | 1951 | 1742 | 1742 | -49.1% | **787** | 1534 | -48.7% |
@@ -269,9 +269,9 @@ array of the same length, whose elements are in part those of the first.
 | inSorted, 10 | **859** | 1973 | 1960 | 1641 | 1641 | -47.7% | **759** | 1499 | -49.4% |
 | reverse, 10 | **1770** | 2852 | 2848 | 2825 | 2825 | -37.3% | **1671** | 2507 | -33.3% |
 | uniquifySorted, 10 | **2227** | 3335 | 3331 | 3359 | 3359 | -33.1% | **2109** | 3022 | -30.2% |
-| difference, 10 and as many | **4801** | 5409 | 5402 | 5303 | 5303 | -9.5% | **4722** | 5227 | -9.7% |
-| intersection, 10 and as many | **3720** | 4774 | 4767 | 4516 | 4516 | -17.6% | **3619** | 4418 | -18.1% |
-| union, 10 and as many | **5502** | 6521 | 6514 | 6246 | 6246 | -11.9% | **5382** | 6126 | -12.1% |
+| difference, 10 and as many | **4778** | 5409 | 5402 | 5303 | 5303 | -9.9% | **4699** | 5227 | -10.1% |
+| intersection, 10 and as many | **3697** | 4774 | 4767 | 4516 | 4516 | -18.1% | **3596** | 4418 | -18.6% |
+| union, 10 and as many | **5479** | 6521 | 6514 | 6246 | 6246 | -12.3% | **5359** | 6126 | -12.5% |
 | isSorted, 32 | **4300** | 5684 | 5680 | 5266 | 5266 | -18.3% | **4222** | 5036 | -16.2% |
 | isSortedAndUniquified, 32 | **4331** | 5168 | 5164 | 5107 | 5107 | -15.2% | **4253** | 4943 | -14.0% |
 | searchSorted, 32 | **1271** | 3768 | 3755 | 3512 | 3512 | -63.8% | **1171** | 3304 | -64.6% |
@@ -279,9 +279,9 @@ array of the same length, whose elements are in part those of the first.
 | inSorted, 32 | **1243** | 3777 | 3764 | 3411 | 3411 | -63.6% | **1143** | 3269 | -65.0% |
 | reverse, 32 | **4874** | 7139 | 7135 | 7090 | 7090 | -31.3% | **4775** | 6772 | -29.5% |
 | uniquifySorted, 32 | **6321** | 8777 | 8773 | 8867 | 8867 | -27.9% | **6203** | 8530 | -27.3% |
-| difference, 32 and as many | **14146** | 14227 | 14220 | 14560 | 14560 | -0.5% | **14067** | 14078 | -0.1% |
-| intersection, 32 and as many | **10890** | 12373 | 12366 | 12244 | 12244 | -11.1% | **10789** | 12146 | -11.2% |
-| union, 32 and as many | **16214** | 17660 | 17653 | 17446 | 17446 | -7.1% | **16094** | 17326 | -7.1% |
+| difference, 32 and as many | **14123** | 14227 | 14220 | 14560 | 14560 | -0.7% | **14044** | 14078 | -0.2% |
+| intersection, 32 and as many | **10867** | 12373 | 12366 | 12244 | 12244 | -11.2% | **10766** | 12146 | -11.4% |
+| union, 32 and as many | **16191** | 17660 | 17653 | 17446 | 17446 | -7.2% | **16071** | 17326 | -7.2% |
 
 The methods that sort, look for equal elements and copy. "In no order" are hashes
 of 0, 1, 2 and so on, and no element is there twice:
@@ -320,12 +320,12 @@ of 0, 1, 2 and so on, and no element is there twice:
 | insertionSort, 1,000, in order | **154339** | 252708 | 252703 | 282522 | 282522 | -38.9% | **154220** | 252518 | -38.9% |
 | insertionSort, 1,000, reversed | 84510887 | 23735202 | **23735197** | 25256523 | 25256523 | +256.1% | 84510768 | **23735012** | +256.1% |
 | insertionSort, 1,000, in no order | 43086973 | 12195021 | **12195016** | 12979779 | 12979779 | +253.3% | 43086854 | **12194831** | +253.3% |
-| hasDuplicate, 0 | **497** | 777 | 772 | 680 | 680 | -26.9% | **378** | 428 | -11.7% |
-| hasDuplicate, 2 | 1442 | 1414 | 1409 | **1374** | **1374** | +4.9% | 1323 | **1122** | +17.9% |
-| hasDuplicate, 10 | 6203 | 3188 | **3183** | 3332 | 3332 | +94.9% | 6084 | **2998** | +102.9% |
-| hasDuplicate, 32 | 17100 | 7889 | **7884** | 8513 | 8513 | +116.9% | 16981 | **7699** | +120.6% |
-| hasDuplicate, 100 | 56921 | 23604 | **23599** | 25780 | 25780 | +141.2% | 56802 | **23414** | +142.6% |
-| hasDuplicate, 1,000 | 571063 | 245539 | **245534** | 268587 | 268587 | +132.6% | 570944 | **245349** | +132.7% |
+| hasDuplicate, 0 | **474** | 777 | 772 | 680 | 680 | -30.3% | **355** | 428 | -17.1% |
+| hasDuplicate, 2 | 1419 | 1414 | 1409 | **1374** | **1374** | +3.3% | 1300 | **1122** | +15.9% |
+| hasDuplicate, 10 | 6180 | 3188 | **3183** | 3332 | 3332 | +94.2% | 6061 | **2998** | +102.2% |
+| hasDuplicate, 32 | 17077 | 7889 | **7884** | 8513 | 8513 | +116.6% | 16958 | **7699** | +120.3% |
+| hasDuplicate, 100 | 56898 | 23604 | **23599** | 25780 | 25780 | +141.1% | 56779 | **23414** | +142.5% |
+| hasDuplicate, 1,000 | 571040 | 245539 | **245534** | 268587 | 268587 | +132.6% | 570921 | **245349** | +132.7% |
 | copy, 0 | **399** | 921 | 917 | 878 | 878 | -54.6% | **280** | 604 | -53.6% |
 | copy, 2 | **411** | 1347 | 1343 | 1314 | 1314 | -68.7% | **292** | 1040 | -71.9% |
 | copy, 10 | **459** | 3053 | 3049 | 3060 | 3060 | -84.9% | **340** | 2786 | -87.8% |
@@ -395,7 +395,7 @@ ir-clz is the same as ir here.
   that finds an array in reverse order first, and Tarn's is a Shell sort, which moves
   elements more often in a long array. A quicksort needs a stack of the parts that
   are left and a merge sort a second array, and a method has one array.
-- From two elements on, `hasDuplicate` costs 4.9% to 141.2% more. Each extra
+- From two elements on, `hasDuplicate` costs 3.3% to 141.1% more. Each extra
   element costs 571 gas in Tarn and 247 in the original (100 to 1,000).
   Tarn writes the zeros of the table one by one, more than two for each
   element, and tests each slot against the size. The original clears the
@@ -462,7 +462,7 @@ since that path has only a check in Rust and no theorem.
 | DateTimeLib | **783** | 1,204 | 1,177 | 865 | 865 | -9.5% |
 | ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
 | EfficientHashLib | **2,422** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.6% |
-| LibSort | 4,362 | 2,788 | **2,749** | 2,947 | 2,947 | +58.7% |
+| LibSort | 4,282 | 2,788 | **2,749** | 2,947 | 2,947 | +55.8% |
 | Base64 | 2,418 | 1,407 | **1,348** | 1,741 | 1,741 | +79.4% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -476,7 +476,7 @@ the sizes and not measured, and is without the rest of a creation:
 | DateTimeLib | **1,197,990** | 1,323,450 | -125,460 |
 | ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
 | EfficientHashLib | **3,705,660** | 3,968,820 | -263,160 |
-| LibSort | 6,673,860 | **4,205,970** | +2,467,890 |
+| LibSort | 6,551,460 | **4,205,970** | +2,345,490 |
 | Base64 | 3,699,540 | **2,062,440** | +1,637,100 |
 
 FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
@@ -493,7 +493,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | date-time | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
 | ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
-| sort | `f344762804d302c7b2a7d66fde78fcc046db000d3d2e016de2a65e3b55394581` |
+| sort | `6ed2c28b9b119b0d743aa17441083a9e5a4fb6081daf388ed2ad64d08642cd2c` |
 | base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
@@ -789,9 +789,8 @@ The steps, the constants and the rounding are the original's. These differ:
 | What | Where | Why |
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
-| `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
-| `hasDuplicate` tests the size of its table against 2^64 | [sort](sort/formal/Main.lean) | The same: a loop writes the zeros of the table |
-| Both loops of Base64 test the number of groups against 2^64 first | [base64](base64/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes. It takes one from a test of the count itself and not from one of the length that the count comes from. Neither test can fail, since the length is below 2^64 |
+| `decode` tests the number of groups against 2^64 before its loop | [base64](base64/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes. It finds none here, since the count comes from a difference, the size less the padding, which it does not know to stay above 0. The test cannot fail, since the length is below 2^64 |
+| `encode` does the same | [base64](base64/formal/Main.lean) | The build finds the bound of this count by itself. Without the test the first two forms take 23 gas less, but the third has its stack in another order and takes 13 gas more for each 24 bytes, 500 more for 960 bytes |
 | `decode(string)` reads the offset and length itself | [base64](base64/formal/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
