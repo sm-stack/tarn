@@ -19,7 +19,7 @@ the reader in [ApPass](../../formal/Tarn/Surface/ApPass.lean).
 | `Read.Transform` | 698 | Source preparation, ABI adapters and frame discovery |
 | `Read.Reify` | 1,593 | Symbolic evaluation and binding assembly |
 | `Read.Program` | 194 | Frame ordering, slot erasure and term reifiers |
-| `Read.Link` | 1,052 | Equations for the source and retained helpers |
+| `Read.Link` | 1,084 | Equations for the source and retained helpers |
 | `Read.Driver` | 618 | Literal checks, commands and outcome theorems |
 | `ApPass` | 2,050 | Pure scheduling, capture thinning and proofs |
 

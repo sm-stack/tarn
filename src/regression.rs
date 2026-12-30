@@ -415,6 +415,40 @@ fn an_entry_returns_the_bytes_that_its_type_says() {
     }
 }
 
+/// A body with 32 calls in a row, a bound value before them. The link of such
+/// a chain once took twice the work for each call and passed 4 GB at 25 of them.
+#[test]
+fn a_long_chain_of_calls_is_linked() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/call-chain");
+    let words: [u64; 9] = std::array::from_fn(|i| 977 * i as u64 + 7);
+    let (a, y) = (&words[..8], words[8]);
+    let expected = (1..=32).fold(y, |x, n| {
+        let k = 2 * n + 1;
+        if n % 2 == 1 {
+            a.iter().fold(x, |acc, w| (w + acc) * k % 2130706433)
+        } else {
+            a.iter().fold(k, |acc, w| (w ^ acc) * x % 2130706433) + 1
+        }
+    });
+
+    // Act
+    run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
+    let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/CallChain.hex")).unwrap());
+    let data: Vec<u8> = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect();
+    let (out, _) = evmrun::World::new(&code).profile(&data);
+    run(dir, &["build", "--proof-only", "-j", "1"]);
+    let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
+
+    // Assert
+    assert_eq!(out.error, None);
+    assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+    assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+}
+
 /// `aliased` and `chosen` once read an array from memory that a write to
 /// another had reached, and `unread` once reduced a word no function reads.
 #[test]
