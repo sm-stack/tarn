@@ -198,15 +198,18 @@ structure Layout where
       JUMP out of it, which has 0, as one into it does. A JUMP to a place in
       the same body has more. -/
   sites : Trie Nat := .nil
+  /-- Immutable bytes after the image. Only a runtime has a fixed end. -/
+  data : Option Nat := none
 
 abbrev Spans := List (Nat × Span)
 
 abbrev Joins := List (Nat × CState)
 
-def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) (sites : List (Nat × Nat) := []) : Layout :=
+def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) (sites : List (Nat × Nat) := [])
+    (data : Option Nat := none) : Layout :=
   ⟨xs.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,
    js.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,image,
-   sites.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil⟩
+   sites.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,data⟩
 
 /-- What the layout says of a state goes by its PC. In shared code it goes by
     the literal at the return address too: each use has words of its own. -/
@@ -304,6 +307,7 @@ theorem reverts_ok {g w code s data} (v : Valid g w)
 
 /-- What a layout gives while a buffer is open. -/
 def Layout.way (l : Layout) (w : Witness) (code : List Nat) (base : Nat) : Way where
+  suffix := l.data.map (l.image + ·)
   go := l.below w code base hops
   join := l.join
   bad s data := (l.next w code s).any fun r => reverts w code r data
@@ -503,7 +507,13 @@ theorem way_ok {g w} {l : Layout} {code base cd} (v : Valid g w) : Way.Ok (l.way
     obtain ⟨r,hr,h⟩ := Option.any_eq_true _ _ |>.mp h
     exact next_ok v hr (reverts_ok v h cd ex z)
 
-abbrev check := checkWith none
+/-- The whole-entry check also serves creation code. Arbitrary arguments
+    can follow its image, even if a witness proposes a fixed length. -/
+abbrev check (g : Nodes) (w : Witness) (l : Layout) :=
+  checkWith none g w {l with data := none}
+
+/-- Without a fixed suffix any number of arguments may follow the image. -/
+abbrev FitsData (bound : Option Nat) (n : Nat) : Prop := bound.getD n = n
 
 private theorem elem_mem {x : Nat} {xs : List Nat} (h : elem x xs = true) : x ∈ xs := elem_in h
 
@@ -528,7 +538,7 @@ def Leads (goal : Option CState) (past : Option (Nat × CState)) (t : CState) (e
   | some (f,b) => (goal = some t ∧ e.word f = 0) ∨ (t = b ∧ e.word f = 1)
 
 theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
-    (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
+    (dataSize : FitsData l.data ex.args.length) (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
       Resume w.low code cd {ex with ret := d} a.2 z (a.1.run g cd {ex with ret := d} k)) :
     ∀ p fs s goal past z k, checkIn arms g w l code p fs s goal past = true → (∀ e, z e → Low g cd e fs) →
       (∀ d t, (p.still = true → d = ex.ret) →
@@ -537,7 +547,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .require i data p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,⟨f,hv,hf'⟩,hp⟩ := h
-    exact next_ok v hs (fork_ok v hf (checkIn_ok v cd ex size known p _ u goal past _ k hp (learned v lo)
+    exact next_ok v hs (fork_ok v hf (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (learned v lo)
         fun d t st => (hk d t st).mono fun e r => ⟨reach_le (fun _ h => h.1) e r.1,r.2⟩)
       (next_ok v hv (reverts_ok v hf' cd ex _)))
   | .revert x,_,s,_,_,z,_,h,_,_ => by
@@ -547,23 +557,23 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .choose i a b,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,ha,hb⟩ := h
-    exact next_ok v hs (fork_ok v hf (checkIn_ok v cd ex size known a _ u goal past _ k ha (learned v lo)
+    exact next_ok v hs (fork_ok v hf (checkIn_ok v cd ex size dataSize known a _ u goal past _ k ha (learned v lo)
         fun d t st => (hk d t fun h => st (Bool.and_eq_true_iff.mp h).1).mono fun e r =>
           ⟨reach_more (fun _ h => List.mem_append_left _ h) e (reach_le (fun _ h => h.1) e r.1),r.2⟩)
-      (checkIn_ok v cd ex size known b _ r goal past _ k hb (unlearned v lo)
+      (checkIn_ok v cd ex size dataSize known b _ r goal past _ k hb (unlearned v lo)
         fun d t st => (hk d t fun h => st (Bool.and_eq_true_iff.mp h).2).mono fun e r =>
           ⟨reach_more (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r.1),r.2⟩))
   | .method p,fs,s,goal,past,z,k,h,lo,hk => by
     rw [checkIn] at h
     unfold methodOk at h
     split at h
-    · exact checkIn_ok v cd ex size known p [] s goal past z k h (fun _ _ => .nil) hk
+    · exact checkIn_ok v cd ex size dataSize known p [] s goal past z k h (fun _ _ => .nil) hk
     · rename_i as
       exact known as rfl (p,s) (of_decide_eq_true (Bool.and_eq_true_iff.mp h).2) ex.ret z k
   | .read q j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (reads_ok v ht lo (checkIn_ok v cd ex size known p _ u goal past _ k hp (fun e h => by
+    exact next_ok v hs (reads_ok v ht lo (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (fun e h => by
       have l := lows lo e h.1
       cases n : q.narrow
       · exact l
@@ -572,17 +582,17 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .write temp x y p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (store_ok v ht (checkIn_ok v cd ex size known p _ u goal past z k hp lo hk))
+    exact next_ok v hs (store_ok v ht (checkIn_ok v cd ex size dataSize known p _ u goal past z k hp lo hk))
   | .log d ts p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (record_ok v ht (checkIn_ok v cd ex size known p _ u goal past z k hp lo hk))
+    exact next_ok v hs (record_ok v ht (checkIn_ok v cd ex size dataSize known p _ u goal past z k hp lo hk))
   | .branch i a b p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,quiet,j,_,⟨ha,hb⟩,hp⟩ := h
     have join (d) (hd : (a.still && b.still) = true → d = ex.ret) :
         Resume w.low code cd {ex with ret := d} j (Reach (a.binds ++ b.binds) z) (p.run g cd ex k) := by
-      have run := checkIn_ok v cd {ex with ret := d} size known p _ j goal past (Reach (a.binds ++ b.binds) z) k hp (lows lo)
+      have run := checkIn_ok v cd {ex with ret := d} size dataSize known p _ j goal past (Reach (a.binds ++ b.binds) z) k hp (lows lo)
         fun d' t st => (hk d' t fun h =>
           (st (Bool.and_eq_true_iff.mp h).2).trans (hd (Bool.and_eq_true_iff.mp h).1)).mono fun e r =>
             ⟨reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e r.1,r.2⟩
@@ -590,11 +600,11 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
         (Bool.or_eq_true_iff.mp quiet).elim (fun h => by rw [hd h]) (deaf_eval _ _ _ _ p k)
       rwa [same] at run
     exact next_ok v hs (fork_ok v hf
-      (checkIn_ok v cd ex size known a _ u (some j) none _ _ ha (learned v lo) (by
+      (checkIn_ok v cd ex size dataSize known a _ u (some j) none _ _ ha (learned v lo) (by
         rintro d t st e own m ⟨r,⟨⟩⟩
         exact join d (fun h => st (Bool.and_eq_true_iff.mp h).1) e own m
           (reach_more (fun _ h => List.mem_append_left _ h) e (reach_le (fun _ h => h.1) e r))))
-      (checkIn_ok v cd ex size known b _ r (some j) none _ _ hb (unlearned v lo) (by
+      (checkIn_ok v cd ex size dataSize known b _ r (some j) none _ _ hb (unlearned v lo) (by
         rintro d t st e own m ⟨r,⟨⟩⟩
         exact join d (fun h => st (Bool.and_eq_true_iff.mp h).2) e own m
           (reach_more (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r)))))
@@ -619,7 +629,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .arg i j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (arg_ok v size ht (checkIn_ok v cd ex size known p _ u goal past _ k hp (lows lo)
+    exact next_ok v hs (arg_ok v size ht (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (lows lo)
       fun d t st => (hk d t st).mono fun e r => ⟨reach_step e r.1,r.2⟩))
   | .deploy xs,_,s,_,_,z,_,h,_,_ => by
     simp only [checkIn,Option.any_eq_true] at h
@@ -629,28 +639,28 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (recover_ok v ht fun d =>
-      checkIn_ok v cd {ex with ret := d} size known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
+      checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
   | .ask q x j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (ask_ok v ht (fun e hz _ m => lo e hz _ (elem_mem m)) fun d =>
-      checkIn_ok v cd {ex with ret := d} size known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
+      checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp (lows lo) fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e r.1,r.2⟩)
   | .create a salt x j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (make_ok v size ht fun d =>
-      checkIn_ok v cd {ex with ret := d} size known p _ u goal past _ k hp
+      checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp
         (fun e h => address_ok v.given (lows lo e h.1) h.2)
         fun d t _ => (hk d t nofun).mono fun e r => ⟨reach_step e (reach_le (fun _ h => h.1) e r.1),r.2⟩)
   | .look q j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (look_ok v ht (checkIn_ok v cd ex size known p _ u goal past _ k hp (lows lo)
+    exact next_ok v hs (look_ok v ht (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (lows lo)
       fun d t st => (hk d t st).mono fun e r => ⟨reach_step e r.1,r.2⟩))
   | .code a off js p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (codeCopy_ok v ht (checkIn_ok v cd ex size known p _ u goal past _ k hp (lows lo)
+    exact next_ok v hs (codeCopy_ok v ht (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (lows lo)
       fun d t st => (hk d t st).mono fun e r => ⟨reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e r.1,r.2⟩))
   | .destroys to,_,s,_,_,z,_,h,_,_ => by
     simp only [checkIn,Option.any_eq_true] at h
@@ -659,7 +669,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .reply off j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (copy_ok v ht (checkIn_ok v cd ex size known p _ u goal past _ k hp (lows lo)
+    exact next_ok v hs (copy_ok v ht (checkIn_ok v cd ex size dataSize known p _ u goal past _ k hp (lows lo)
       fun d t st => (hk d t st).mono fun e r => ⟨reach_step e r.1,r.2⟩))
   | .relay ok,_,s,_,_,z,_,h,_,_ => by
     simp only [checkIn,Option.any_eq_true] at h
@@ -671,7 +681,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     have quiet := (Bool.or_eq_true_iff.mp quiet).imp_right Bool.and_eq_true_iff.mp
     refine next_ok v hs (loop_ok v (R := fun d => body.still = true → d = ex.ret) ok rfl
       (fun d z k ha hb => next_ok v hu (loopFork_to v hf ha hb)) (fun d hd z' from_ k back off => ?_) (fun d hd => ?_) fun _ => rfl)
-    · have run := checkIn_ok v cd {ex with ret := d} size known body _ a _ _ z' k hb (fun e he => lows lo e (from_ e he)) (by
+    · have run := checkIn_ok v cd {ex with ret := d} size dataSize known body _ a _ _ z' k hb (fun e he => lows lo e (from_ e he)) (by
         intro d' t st e own m ⟨r,leads⟩
         have on := back d' fun h => (st h).trans (hd h)
         have out (u) := off u d' fun h => (st h).trans (hd h)
@@ -685,7 +695,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
       have same : body.run g cd {ex with ret := d} k = body.run g cd ex k :=
         quiet.elim (fun h => by rw [hd h]) fun h => deaf_eval _ _ _ _ body k h.1
       rwa [same] at run
-    · have run := checkIn_ok v cd {ex with ret := d} size known rest _ b goal past (Reach h.ids z) k hr (lows lo)
+    · have run := checkIn_ok v cd {ex with ret := d} size dataSize known rest _ b goal past (Reach h.ids z) k hr (lows lo)
         fun d' t st => (hk d' t fun h =>
           (st (Bool.and_eq_true_iff.mp h).2).trans (hd (Bool.and_eq_true_iff.mp h).1)).mono fun e r =>
             ⟨reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e r.1,r.2⟩
@@ -715,7 +725,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     · exact on ht num fun _ is => .inl ⟨hj,is⟩
   | .alias y j p,fs,s,goal,past,z,k,h,lo,hk => by
     have after {t} (hp : checkIn arms g w l code p (kept g [j] fs) t goal past = true) :=
-      checkIn_ok v cd ex size known p _ t goal past (Reach [j] z) k hp (lows lo) fun d t st => (hk d t st).mono fun e r => ⟨reach_step e r.1,r.2⟩
+      checkIn_ok v cd ex size dataSize known p _ t goal past (Reach [j] z) k hp (lows lo) fun d t st => (hk d t st).mono fun e r => ⟨reach_step e r.1,r.2⟩
     simp only [checkIn,Bool.or_eq_true,Option.any_eq_true,List.any_eq_true] at h
     rcases h with ⟨u,hu,hp⟩ | ⟨t,hs,u,hu,hp⟩
     · exact rename_ok v hu (after hp)
@@ -726,7 +736,12 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     obtain ⟨quiet,⟨gw,lw⟩,t,ht,h⟩ := h
     intro e own m hz he hm
     refine begin_ok v gw lw ht (z := (e = ·)) (k := b.eval (value g cd) cd ex _) ?_ e own m rfl he hm
-    refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t _ _ h ?_ fun d0 hd fs' stop n t z' hf le => ?_
+    have tail : ∀ n, (l.way w code base).suffix = some n → ex.image.length + ex.args.length = n := by
+      intro n h
+      obtain ⟨d,hd,rfl⟩ := Option.map_eq_some_iff.mp h
+      simp only [FitsData,hd,Option.getD_some] at dataSize
+      rw [size,dataSize]
+    refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t _ _ h ?_ (fun d0 hd fs' stop n t z' hf le => ?_) tail
     · rintro _ ⟨_,rfl,rfl⟩
       exact ⟨low_fill gw (lo e hz),Nat.lt_succ_self _,rfl⟩
     rw [← Out.eval_ret _ cd ex d0 _ o (fun d e2 => p.eval (value g cd) cd {ex with ret := d} k (refill e2 e.arr)) _ (fun st => ?_) fun _ => rfl]
@@ -739,7 +754,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
         exact Lead.lies_ok v gw lies he1 hm1 hh.1.1 hh.2.1 hn
       obtain ⟨u,hu,hp⟩ := Option.any_eq_true _ _ |>.mp hr
       refine shut_ok (z := (e2 = ·)) (a := e.arr) lw hu (z' := fun e => Reach (b.binds ++ o.binds) z e ∧ Low g cd e (kept g o.binds fs')) ?_
-        (checkIn_ok v cd {ex with ret := d} size known p _ u goal past _ k hp (fun _ h => h.2) fun d' t st' =>
+        (checkIn_ok v cd {ex with ret := d} size dataSize known p _ u goal past _ k hp (fun _ h => h.2) fun d' t st' =>
           (hk d' t fun h => by
             obtain ⟨h,h3⟩ := Bool.and_eq_true_iff.mp h
             obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
@@ -756,29 +771,29 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
       · rw [deaf_eval _ _ _ _ p k q,deaf_eval _ _ _ _ p k q]
 
 theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
-    (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
+    (dataSize : FitsData l.data ex.args.length) (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
       Resume w.low code cd {ex with ret := d} a.2 z (a.1.run g cd {ex with ret := d} k)) (p fs s goal z k)
     (h : checkFrom arms g w l code p fs s goal = true) (lo : ∀ e, z e → Low g cd e fs)
     (hk : ∀ d t, goal = some t → (p.still = true → d = ex.ret) →
       Resume w.low code cd {ex with ret := d} t (Reach p.binds z) k) :
     Resume w.low code cd ex s z (p.run g cd ex k) :=
-  checkIn_ok v cd ex size known p fs s goal none z k h lo fun d t st e own m r => hk d t r.2 st e own m r.1
+  checkIn_ok v cd ex size dataSize known p fs s goal none z k h lo fun d t st e own m r => hk d t r.2 st e own m r.1
 
 theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
-    (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
+    (dataSize : FitsData l.data ex.args.length) (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
       Resume w.low code cd {ex with ret := d} a.2 z (a.1.run g cd {ex with ret := d} k)) (p s goal z k)
     (h : checkWith arms g w l code p s goal = true)
     (hk : ∀ d t, goal = some t → (p.still = true → d = ex.ret) →
       Resume w.low code cd {ex with ret := d} t (Reach p.binds z) k) :
     Resume w.low code cd ex s z (p.run g cd ex k) :=
-  checkFrom_ok v cd ex size known p [] s goal z k h (fun _ _ => .nil) hk
+  checkFrom_ok v cd ex size dataSize known p [] s goal z k h (fun _ _ => .nil) hk
 
 theorem check_ok {g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) :
     ∀ p s goal z k, check g w l code p s goal = true →
       (∀ d t, goal = some t → (p.still = true → d = ex.ret) →
         Resume w.low code cd {ex with ret := d} t (Reach p.binds z) k) →
       Resume w.low code cd ex s z (p.run g cd ex k) :=
-  checkWith_ok v cd ex size (by simp)
+  checkWith_ok (l := {l with data := none}) v cd ex size rfl (by simp)
 
 def accepts (a : Entry) (w : Witness) (l : Layout) (code : List Nat) :=
   upper a.nodes w && decide (l.image = 0) && check a.nodes w l code a.body ⟨0,[],[]⟩ none

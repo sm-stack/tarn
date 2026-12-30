@@ -2,4 +2,3 @@ kind = "tx"
 name = "sort"
 entry = "dispatch"
 optimizer_runs = 1000
-zero_fill = true

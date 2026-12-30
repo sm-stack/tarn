@@ -1,5 +1,5 @@
 /- A zero loop with its start, count and suffix independently changed. -/
-import Tarn.Tx.Flow
+import Tarn.Tx.Cfg
 import Tarn.Tx.Marking
 
 namespace Test.Tx.ZeroWords
@@ -22,6 +22,18 @@ example : accepts code (runtime (65535 - code.length)) = true := by decide +kern
 example : accepts code (runtime (65536 - code.length)) = false := by decide +kernel
 example : accepts (code.set 6 0 |>.set 7 9) (runtime 0) = false := by decide +kernel
 example : accepts [0x81,0x60,5,0x1b,0x90,0x62,0xff,0xff,0xff,0x90,0x39] (runtime 65536) = true := by decide +kernel
+
+-- Replacing the joins in a region preserves both lengths. At the boundary
+-- one extra image byte or one extra immutable word invalidates the copy.
+private def account (image data : Nat) : Layout :=
+  ({entry := start,joins := some .nil} : Info).layout (layout [] [] image [] (some data))
+private def fits (image data : Nat) :=
+  accepts code {runtime 0 with suffix := ((account image data).way w code 64).suffix}
+
+example : fits 65493 32 = true := by decide +kernel
+example : fits 65494 32 = false := by decide +kernel
+example : fits 65493 64 = false := by decide +kernel
+example : ¬ FitsData (account 26 32).data (32*2) := by decide +kernel
 
 -- A word from calldata needs a bound before it can be scaled by 32.
 example : (zeroLoop (g.set 1 (.word 0)) w code 64 (runtime 0) h 6 (.words 8) body

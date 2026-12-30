@@ -430,62 +430,6 @@ def entryText (name : String) (a : Entry) : String := Id.run do
 
 private def limits := "set_option Elab.async false\nset_option maxRecDepth 131072\nset_option maxHeartbeats 4000000\n"
 
-/-- Check the rewrite, the facts and the pairing in separate stretches.
-    A fact can refer to every one before it. -/
-private def runtimeUpper (body : String) (nodes facts : Nat) : String := Id.run do
-  if max nodes facts ≤ 512 then
-    return s!"theorem upperCheck : Valid {body}.nodes witness := upper_ok (by decide +kernel)\n"
-  let mut out := s!"def tries := witness.tries {body}.nodes\n"
-  let mut proofs := ""
-  for (name,what,size,step) in [("rewrite","Stretch.rewrite",nodes,512),
-      ("facts","Stretch.facts",facts,48),("pairs",s!"Stretch.pairs {facts}",nodes,512)] do
-    let mut proof := "rfl"
-    for i in [:(size+step-1)/step] do
-      let lo := i*step
-      let n := min step (size-lo)
-      let id := s!"{name}Check{lo}"
-      out := out ++ s!"theorem {id} : ({what}).ok tries witness {lo} {n} = true := by decide +kernel\n"
-      proof := if lo == 0 then id else s!"(Stretch.join (lo := 0) (m := {lo}) (n := {n}) _ {proof} {id})"
-    proofs := proofs ++ " " ++ proof
-  return out ++ s!"theorem upperCheck : Valid {body}.nodes witness := valid_of tries (n := {nodes}) (m := {facts}) (by decide +kernel) (index_ok _) (index_ok _) (index_ok _) rfl{proofs}\n"
-
-/-- A runtime with a known suffix. The source and its order are checked as
-    for a router. Only the outer methods are separate proof obligations. -/
-def runtimeText (space read : String) (a : Entry) (order : Option Arranged) (data facts : Nat) (bytes : List Nat) : String := Id.run do
-  let (b,why) := a.tidied
-  let (body,same) := if why.isSome then ("fused","fuses") else ("tidied","tidies")
-  let mut out := s!"\nnamespace {space}\nopen Tarn Tarn.Tx Tarn.Tx.DAG\n{limits}"
-  if let some r := order then
-    let o := r.tables
-    out := out ++ entryText "ordered" a ++ graphText "ordered" a ++
-      s!"def tables : Asking.Tables := ⟨{o.first},{o.methods},{o.key},{o.key'},{o.front}⟩\n" ++
-      s!"def beside : Match := ⟨bare {read}.nodes,bare ordered.nodes,.nil,.nil⟩\n" ++
-      s!"def moves : List Asking.Moves := {r.moves}\n" ++
-      s!"theorem orderedSame : ordered.Same {read} := Asking.asked_same (m := beside) (o := tables) (n := {r.moves.length}) (bare_ok _) (bare_ok _) (by decide +kernel) (by decide +kernel) (Asking.alikes_more (fs := moves) Asking.alikes_none (by decide +kernel) rfl)\n"
-  else
-    out := out ++ s!"def ordered := {read}\ntheorem orderedSame : ordered.Same {read} := fun _ _ => rfl\n"
-  let chunks := (bytes.length+159)/160
-  for i in (List.range chunks).reverse do
-    let tail := if i+1 == chunks then "[]" else s!"codeList{i+1}"
-    let bs := (bytes.drop (i*160)).take 160
-    out := out ++ s!"def codeList{i} : List Nat := {" :: ".intercalate (bs.map toString)} :: {tail}\n"
-  out := out ++ "kernel_rfl codeListed : codeList0 = code\n"
-  out := out ++ s!"tx_tidied ordered\n" ++
-    runtimeUpper body b.nodes.length facts ++
-    s!"def methods := Runtime.arms ({body}.body.methods.zip states) 0\n" ++
-    s!"theorem dispatchCheck : checkWith (some methods) {body}.nodes witness cuts codeList0 {body}.body (cut 0 []) none = true := by decide +kernel\n"
-  let count := (Runtime.arms (b.body.methods.map (·,DAG.cut 0 [])) 0).length
-  let check := s!"Runtime.method {body}.nodes witness cuts codeList0 {data}"
-  out := out ++ s!"theorem noMore : (methods.drop {count}).all ({check}) = true := by decide +kernel\n"
-  let mut proof := "noMore"
-  for i in (List.range count).reverse do
-    for yes in [true,false] do
-      out := out ++ s!"theorem method{i}_{yes} : ((methods.drop {i}).take 1).all (Runtime.side {body}.nodes witness cuts codeList0 {data} {yes}) = true := by decide +kernel\n"
-    proof := s!"(Runtime.next (Runtime.both method{i}_true method{i}_false) {proof})"
-  return out ++ s!"theorem allMethods : (methods.drop 0).all ({check}) = true := {proof}\n" ++
-    s!"theorem runtimeChecked : Runtime.Checked {read} code cuts.image {data} :=\n" ++
-    s!"  @Runtime.checked {read} ordered {body} witness cuts codeList0 {data} methods code codeListed orderedSame {same} upperCheck dispatchCheck (by simpa only [List.drop_zero] using allMethods)\nend {space}\n"
-
 /-- How a source runs: with the initcode `image` after its code and `words`
     immutable words after that. -/
 structure Form where

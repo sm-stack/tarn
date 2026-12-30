@@ -1059,7 +1059,9 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     if beside c then return d.under false (own+c.cost) y most
     return ⟨own,own+c.total+d.total,.fork x y c.parts d.parts⟩
   | .loop _ _ _ body rest =>
-    let ((x,y),up',back) ← p.round g w l code base up x
+    -- A bulk copy has no back edge. Count its seven instructions as one
+    -- stride, including the two already charged in `own`.
+    let some ((x,y),up',back) := p.round g w l code base up x | on 5
     let own := own + span back.head
     let c ← Found.fill most g w l code base nowhere up' (some back) body x
     if own + c.total ≤ most then return ← on (span back.head + c.total)

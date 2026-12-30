@@ -20,6 +20,11 @@ fn zero_fill_keeps_the_lower_list_and_writes_exactly_the_count() {
             expected.resize(expected.len() + 32 * count as usize, 0);
             assert_eq!(out.error, None);
             assert_eq!(out.output, expected);
+            // Gas for the same fill with the write loop and an empty prefix.
+            if kept.is_empty() && count <= 2 {
+                let loop_gas = [400, 476, 552][count as usize];
+                assert!(out.gas <= loop_gas, "count {count} used {} gas", out.gas);
+            }
             assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
         }
 

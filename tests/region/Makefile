@@ -44,6 +44,7 @@ many:
 bytes:
 	cd bytes && ../$(TARN) build --runs $(RUNS)
 	test -f bytes/out/Shared.region.graph
+	grep -q '^effect ZeroWords ' bytes/out/Shared.graph
 	grep -q '^def asks' bytes/formal/Witness.lean
 	cd bytes/formal && lake env lean ../Mutants.lean
 

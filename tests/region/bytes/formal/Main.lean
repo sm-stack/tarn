@@ -1,6 +1,6 @@
 /- A region beside methods that write bytes of any length. Three methods enter
-   `touch`. `digest` and `extSloads` have a buffer, which no region goes into,
-   and leave the one of the others as it is. `extSloads` has a weight in
+   `touch`. The buffers of `digest`, `extSloads` and `zeros` stay in the caller.
+   The last uses one CODECOPY. `extSloads` has a weight in
    Tarn.toml, so the build asks for it first. -/
 import Tarn.Tx.Dispatch
 
@@ -61,8 +61,15 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     out := out ++ [x.val]
   returnBytes (encoded [.ofWords out])
 
+open Tarn.Surface in
+@[external "zeros(uint256)(uint256[])"]
+def zeros (n : U256) : Tx (List Nat) := tarn_do
+  Core.req (decide (n.val < 2^16)) []
+  let t : Array U256 := Array.replicate n.val 0
+  returnBytes (encoded [.ofWords (t.toList.map (·.val))])
+
 end Bytes
 
 open Bytes
 
-tx_dispatch dispatch [sync, save, take, digest, extSloads]
+tx_dispatch dispatch [sync, save, take, digest, extSloads, zeros]

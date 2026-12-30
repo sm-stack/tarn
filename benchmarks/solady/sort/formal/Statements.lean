@@ -9,9 +9,7 @@ import Tarn.Tx.Segments
 open Tarn.Tx
 
 namespace Verified
-set_option maxRecDepth 16000 in
-theorem bytecode (cd : TxCall) (pre : Own) : Tarn.EVM.Runs cd pre code (dispatch cd pre) :=
-  DAG.Runtime.verified dispatch.stdCore runtimeChecked (by decide +kernel) cd pre
+tx_segments dispatch code witness cuts states
 
 tx_encoded_call dispatch code
 

@@ -247,12 +247,12 @@ def Program.starts (p : Program) (info : Trie Info) : Bool :=
   sound p.nodes p.blocks && !p.blocks.isEmpty && (info.get (p.blocks.length-1)).any fun i =>
     decide (i.entry = ⟨0,[],[]⟩) && i.goal.isNone && i.low.isEmpty
 
-/-- For a code with `l.image` bytes of image after it and any words after those. -/
+/-- For a code with `l.image` bytes of image after it and the data length it specifies. -/
 def Program.acceptsWith (p : Program) (w : Witness) (l : Layout) (info : Trie Info) (code : List Nat) : Bool :=
   upper p.nodes w && p.starts info && stretchOk p.nodes w l code info p.blocks p.blocks.length
 
 def Program.accepts (p : Program) (w : Witness) (l : Layout) (info : Trie Info) (code : List Nat) : Bool :=
-  decide (l.image = 0) && p.acceptsWith w l info code
+  decide (l.image = 0 ∧ FitsData l.data 0) && p.acceptsWith w l info code
 
 /-! ### Soundness -/
 
@@ -468,7 +468,7 @@ theorem backs_ok {cd} {ex : Extra} {link r s t} {z : Kernel.Env → Prop} {k} (v
     `k` says from there, whatever is in the return buffer unless `still`. -/
 def Follows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (cd : TxCall) (bs : List Block) (n : Nat)
     (i : Info) : Prop :=
-  ∀ (ex : Extra) k r (z : Kernel.Env → Prop), ex.image.length = l.image → (∀ e, z e → Low g cd e i.low) →
+  ∀ (ex : Extra) k r (z : Kernel.Env → Prop), ex.image.length = l.image → FitsData l.data ex.args.length → (∀ e, z e → Low g cd e i.low) →
     (i.goal.isSome = true → isDest code r = true ∧ ∀ e, z e → e.word i.link = r) →
     (∀ d t, i.goal = some t → (i.still = true → d = ex.ret) →
       Resume w.low code cd {ex with ret := d} ⟨r,t.1,t.2⟩ (Reach i.binds z) k) →
@@ -478,7 +478,7 @@ def Follows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (cd : TxCal
     `d` is in the return buffer. -/
 private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = true)
     (ih : ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i)
-    {ex : Extra} (size : ex.image.length = l.image) {i : Info} {still s fs t d k r ids} {z z' : Kernel.Env → Prop}
+    {ex : Extra} (size : ex.image.length = l.image) (dataSize : FitsData l.data ex.args.length) {i : Info} {still s fs t d k r ids} {z z' : Kernel.Env → Prop}
     (h : leads info bs.length i still s fs t = true) (hd : still = true → d = ex.ret)
     (hs : i.goal.isSome = true → i.still = true → still = true)
     (hi : i.goal.isSome = true → ∀ j ∈ ids, j ∈ i.binds) (out : i.goal.isSome = true → i.link ∉ i.binds)
@@ -493,7 +493,7 @@ private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = 
       j.link = i.link ∧ (∀ x ∈ j.binds, x ∈ i.binds) ∧ (i.still = true → j.still = true) := by
     rw [Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at same
     exact ⟨Nat.eq_of_beq_eq_true same.1.1,all_mem same.1.2,fun q => by simpa [q] using same.2⟩
-  have run := ih t j (Nat.blt_eq.mp lt) hj {ex with ret := d} k r z' size (fun e hz => all_low all (lo e hz))
+  have run := ih t j (Nat.blt_eq.mp lt) hj {ex with ret := d} k r z' size dataSize (fun e hz => all_low all (lo e hz))
     (fun h => by
       rw [goal] at h
       refine ⟨(hr h).1,fun e hz => ?_⟩
@@ -510,7 +510,7 @@ private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = 
   rwa [same] at run
 
 /-- `checkFrom_ok` with what `learnt` says of the state after the body. -/
-private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) :
+private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) (dataSize : FitsData l.data ex.args.length) :
     ∀ (p : Flow) fs s goal (z : Kernel.Env → Prop) k, checkFrom none g w l code p fs s goal = true →
       (∀ e, z e → Low g cd e fs) →
       (∀ d t, goal = some t → (p.still = true → d = ex.ret) →
@@ -522,7 +522,7 @@ private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.len
       (hk : ∀ d t, goal = some t → (q.still = true → d = ex.ret) →
         Resume w.low code cd {ex with ret := d} t (fun e => Reach q.binds z e ∧ Low g cd e (kept g q.binds fs)) k) :
       Resume w.low code cd ex s z (q.run g cd ex k) :=
-    checkFrom_ok v cd ex size (by simp) q fs s goal z k h lo fun d t ht st => (hk d t ht st).mono fun e r =>
+    checkFrom_ok v cd ex size dataSize (by simp) q fs s goal z k h lo fun d t ht st => (hk d t ht st).mono fun e r =>
       ⟨r,let ⟨a,ha,s⟩ := r; kept_ok (lo a ha) s⟩
   induction p with
   | require i data p ih =>
@@ -543,7 +543,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
     simp only [List.length_cons,stretchOk,Bool.and_eq_true] at h
     simp only [sound,List.all_cons,Bool.or_eq_true,Bool.and_eq_true] at sd
     have ih := blocks_ok v cd bs (Bool.or_eq_true_iff.mpr (sd.imp_left And.right)) h.2
-    intro ex k ρ z size low hr hk
+    intro ex k ρ z size dataSize low hr hk
     unfold evalFrom
     split
     · rename_i eq
@@ -554,7 +554,8 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
           i.link ∉ i.binds ∧ (∀ x ∈ b.body.binds, x ∈ i.binds) ∧ (i.still = true → b.body.still = true) := by
         rw [Info.holds,Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at holds
         exact ⟨fun m => by simp [elem_iff.mpr m] at holds,all_mem holds.1.2,fun q => by simpa [q] using holds.2⟩
-      refine learnt_ok v cd ex (size.trans (by unfold Info.layout; split <;> rfl)) b.body i.low i.entry i.out z _
+      have data : (i.layout l).data = l.data := by unfold Info.layout; split <;> rfl
+      refine learnt_ok v cd ex (size.trans (by unfold Info.layout; split <;> rfl)) (data ▸ dataSize) b.body i.low i.entry i.out z _
         body low fun d s hs st => ?_
       let Z' : Kernel.Env → Prop := fun e => Reach b.body.binds z e ∧ Low g cd e (b.body.learnt g i.low)
       have lo (e) (r : Z' e) : Low g cd e (b.body.learnt g i.low) := r.2
@@ -562,15 +563,15 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
       | stop => rw [hx,Exit.ok,hs] at exit; cases exit
       | goto t =>
         simp only [hx,Exit.ok,hs,Option.any_some] at exit
-        exact leads_ok rest ih size exit st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+        exact leads_ok rest ih size dataSize exit st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
           (fun _ h => h.1) lo hr hk
       | branch c a b =>
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
         obtain ⟨⟨x,y⟩,hf,ha,hb⟩ := exit
         exact fork_ok v hf
-          (leads_ok rest ih size ha st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+          (leads_ok rest ih size dataSize ha st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
             (fun _ h => h.1.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
-          (leads_ok rest ih size hb st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+          (leads_ok rest ih size dataSize hb st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
             (fun _ h => h.1.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
       | call f r ps xs =>
         have sm : g.all wordy = true := sd.elim (fun h => by have := h.1; rw [hx] at this; cases this) id
@@ -591,7 +592,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
         have both {a u : Kernel.Env} (s : Same j.binds (assign a ps (handed (value g cd a) xs)) u) : Same (ps ++ j.binds) a u :=
           (same_assign a ps _).trans s (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h)
         refine enters_ok v sm enter ?_
-        have run := ih f j (Nat.blt_eq.mp lt) hj {ex with ret := d} (evalFrom (value g cd) cd ex bs r k) t.entry.pc Z size
+        have run := ih f j (Nat.blt_eq.mp lt) hj {ex with ret := d} (evalFrom (value g cd) cd ex bs r k) t.entry.pc Z size dataSize
           (by
             rintro _ ⟨e,he,bd,rfl⟩
             exact facts.low v bd (lo e he))
@@ -602,7 +603,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
           (fun d' u' hu' st' => by
             cases hu.symm.trans hu'
             have next := leads_ok (d := d') (k := k) (r := ρ) (ids := b.body.binds ++ (ps ++ j.binds)) (z := z)
-              (z' := Reach j.binds Z) rest ih size on
+              (z' := Reach j.binds Z) rest ih size dataSize on
               (fun q => (st' (Bool.and_eq_true_iff.mp q).2).trans (st (Bool.and_eq_true_iff.mp q).1))
               (fun h q => Bool.and_eq_true_iff.mpr ⟨(holds h).2.2 q,(inner h).2 q⟩)
               (fun h x m => (List.mem_append.mp m).elim ((holds h).2.1 x) ((inner h).1 x)) (fun h => (holds h).1)
@@ -631,32 +632,32 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
         obtain ⟨a,ha,s⟩ := h.1
         exact (s.word fun m => out (all _ m)).trans ((hr some_).2 a ha)
     · rename_i ne
-      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k ρ z size low hr hk
+      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k ρ z size dataSize low hr hk
 
-/-- The code with any image of the given length and any words after it. -/
+/-- The code with the image and data lengths of its layout. -/
 theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
     (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true)
-    (image args : List Nat) (size : image.length = l.image) (cd pre) :
+    (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
   simp only [starts,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,Option.isNone_iff_eq_none,
     List.isEmpty_iff,Bool.not_eq_true',List.isEmpty_eq_false_iff] at start
   obtain ⟨⟨sd,some⟩,i,hi,⟨entry,goal⟩,low⟩ := start
   exact blocks_ok v cd p.blocks sd ok _ i (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi ⟨[],image,args⟩
-    (fun _ _ => .halts) 0 (fun _ => True) size (fun _ _ => low ▸ .nil) (by simp [goal]) (by simp [goal])
+    (fun _ _ => .halts) 0 (fun _ => True) size dataSize (fun _ _ => low ▸ .nil) (by simp [goal]) (by simp [goal])
     Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ trivial
     (fun _ => Nat.zero_lt_succ _) (entry ▸ ⟨rfl,trivial,memOk_nil' _⟩)
 
 theorem Program.verifiedWith {p : Program} (h : p.acceptsWith w l info code = true)
-    (image args : List Nat) (size : image.length = l.image) (cd pre) :
+    (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
   simp only [acceptsWith,Bool.and_eq_true] at h
-  exact p.runs_of (upper_ok h.1.1) h.1.2 h.2 image args size cd pre
+  exact p.runs_of (upper_ok h.1.1) h.1.2 h.2 image args size dataSize cd pre
 
 /-- Whatever the caller, the block and its state, `code` does what `p` says. -/
 theorem Program.verified {p : Program} (h : p.accepts w l info code = true) (cd pre) :
     Runs cd pre code (p.run cd pre) := by
   simp only [accepts,Bool.and_eq_true,decide_eq_true_eq] at h
-  have run := p.verifiedWith h.2 [] [] h.1.symm cd pre
+  have run := p.verifiedWith h.2 [] [] h.1.1.symm h.1.2 cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- `DAG.verified` once more: the check of a whole entry is that of a program
@@ -664,8 +665,9 @@ theorem Program.verified {p : Program} (h : p.accepts w l info code = true) (cd 
 theorem Program.verified_entry {a : Entry} (h : DAG.accepts a w l code = true) (cd pre) :
     Runs cd pre code (a.run cd pre) := by
   simp only [DAG.accepts,Bool.and_eq_true,decide_eq_true_eq] at h
-  refine Program.verified (p := a.program) (w := w) (l := l) (info := .node (some {entry := ⟨0,[],[]⟩}) .nil .nil) ?_ cd pre
-  have body : checkFrom none a.nodes w l code a.body [] ⟨0,[],[]⟩ none = true := h.2
-  simp [accepts,acceptsWith,starts,sound,Exit.calls,stretchOk,blockOk,Info.layout,Info.holds,Exit.ok,Entry.program,Trie.get,h.1.1,h.1.2,body]
+  refine Program.verified (p := a.program) (w := w) (l := {l with data := none}) (info := .node (some {entry := ⟨0,[],[]⟩}) .nil .nil) ?_ cd pre
+  have body : checkFrom none a.nodes w {l with data := none} code a.body [] ⟨0,[],[]⟩ none = true := h.2
+  simp only [h.1.2] at body
+  simp [accepts,FitsData,acceptsWith,starts,sound,Exit.calls,stretchOk,blockOk,Info.layout,Info.holds,Exit.ok,Entry.program,Trie.get,h.1.1,h.1.2,body]
 
 end Tarn.Tx.DAG

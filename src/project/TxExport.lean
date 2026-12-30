@@ -1,7 +1,7 @@
 /- Export the entry's graph, lay it out with the command in the arguments
    and emit the certificate, all from one import of Main. -/
 import Main
-import Tarn.Tx.Splitting
+import Tarn.Tx.Generate
 import Tarn.Tx.Segments
 open scoped Tarn.Tx.DAG
 
@@ -72,7 +72,6 @@ structure Start where
   entry : Tarn.Tx.DAG.Entry
   graph : Tarn.Graph
   asks : String := ""
-  order : Option Tarn.Tx.DAG.Asking.Arranged := none
 
 /-- The entry with its methods in the order that `tarn` gives, or none where it
     keeps that of the source. -/
@@ -90,7 +89,7 @@ def ordered (cmd : String) (options : List String) (source : Start) : IO (Option
     let r ← IO.ofExcept (Tarn.Tx.DAG.Asking.arrange source.entry source.graph first n t)
     IO.ofExcept (r.holds source.entry)
     IO.println s!"  [dispatch] {t.describe}"
-    return some {entry := r.entry, graph := r.graph, order := some r, asks := s!"def asks : Asking.Asks := {t.render}\n"}
+    return some {entry := r.entry, graph := r.graph, asks := s!"def asks : Asking.Asks := {t.render}\n"}
   catch why =>
     -- What the reader has no other order for has no code yet.
     IO.println s!"  [dispatch] in the order of the source: {← refusal false "" why}"
@@ -194,7 +193,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
     -- The optimizer omits the code declaration only past the witness limit.
     -- An oversized regional candidate cannot replace a deployable entry.
     unless ← System.FilePath.pathExists "../out/Shared.lean" do drop beside; return none
-    timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
+    timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks) (data := some @IMMUTABLE_BYTES@)
     drop ["../out/Witness.unified"]
     for x in ["hex","lean","gas","plan","sites","unified"] do
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
@@ -223,15 +222,17 @@ def main (args : List String) : IO Unit := do
   let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
-  let runtime := @RUNTIME@
   let optimize (args : List String) := do
-    let run (args : List String) := do ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
-    if !runtime || args[1]? != some "../out/Witness.graph" then return ← run args
-    let bytes := image.length + @IMMUTABLE_BYTES@
-    run (args ++ ["--zero-offset","65535"])
-    let hex := "../out/Witness.hex"
-    if (← System.FilePath.pathExists hex) && (← IO.FS.readFile hex).trimAscii.toString.length / 2 + bytes > 65535 then
-      run (args ++ ["--zero-offset","16777215"])
+    let run (off : Nat) := do
+      let args := args ++ ["--zero-offset",toString off]
+      ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+    run 65535
+    -- Oversize measurements can exceed PUSH2 even after a region is shared.
+    let hex := "../out/" ++ args[3]?.getD "Witness" ++ ".hex"
+    -- A scout can stop after writing just the size estimate.
+    unless ← System.FilePath.pathExists hex do return
+    let bytes := (← IO.FS.readFile hex).trimAscii.toString.length / 2
+    if bytes + image.length + @IMMUTABLE_BYTES@ > 65535 then run 16777215
   let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
   let (entry,graph) ← timed "Lean export (lowerMany)" fun _ =>
     IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
@@ -247,7 +248,7 @@ def main (args : List String) : IO Unit := do
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
         let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
-        let graph := if runtime then Tarn.Tx.DAG.runtimeGraph (start.entry.tidied under).1 graph else graph
+        let graph := Tarn.Tx.DAG.runtimeGraph (start.entry.tidied under).1 graph
         IO.FS.withFile "../out/Witness.graph" .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
           try graph.print finally discard <| IO.setStdout out
@@ -256,12 +257,9 @@ def main (args : List String) : IO Unit := do
       else far.set (← oversized args scout optimize start find image.isEmpty)
     if ← far.get then return none
     drop ["../out/Witness.under"]
-    let emit := timed "Lean witness (emitEntry)" fun _ => do
-      let fixed := if runtime then some (@IMMUTABLE_BYTES@,
-        Tarn.Tx.DAG.Split.runtimeText "@NAMESPACE@" "_root_.@ENTRY@.read" start.entry start.order @IMMUTABLE_BYTES@) else none
-      Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under fixed
+    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region (args : List String) := if !runtime && !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
+    let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
     if !fast && !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args

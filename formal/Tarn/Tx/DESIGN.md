@@ -1364,22 +1364,18 @@ index. With `bytes n` the loop carries the end, a turn adds at most `n` bytes, a
 each way through a turn has to leave the end that it made. A turn may start the
 list anew: `Grow.clear` empties the region, and its end is then the start.
 
-**A list of zero words.** With `zero_fill = true` in a Tx project, the first
-buffer after the argument checks of a method can use one CODECOPY for a
-loop that only pushes zero. The count must have a bound in the facts of
-the method. The destination is the current end, the length is exactly
-`32 * count`, and the count stays on the stack as the final index.
-The copy writes nothing when the count is zero.
+**A list of zero words.** A bounded loop that only appends a zero word
+can use one CODECOPY. It writes exactly `32 * count` bytes from the end
+of the open region, leaves all lower memory alone and keeps the count
+as the final index. For a count of zero it writes nothing.
 
-[Runtime](Runtime.lean) proves the methods with a fixed number of bytes
-after the instructions. The checker compares the literal with the length
-of the instructions, the embedded image and all immutable words together.
-The literal is `0xffff`, or `0xffffff` when two bytes are too few.
-The ordinary proof with `tx_segments` allows any arguments after the image,
-so it cannot use this bound. For a plain runtime use
-`DAG.Runtime.verified dispatch.stdCore runtimeChecked (by decide +kernel) cd pre`
-as in [zero-fill](../../../tests/zero-fill/formal/Statements.lean).
-The fixed-length proof does not use shared regions.
+The literal offset is `0xffff`, or `0xffffff` when two bytes are too few.
+The checker compares it with the length of the instructions, the embedded
+image and the immutable words together. `Layout.data` gives the length of
+those words in bytes. `Info.layout` keeps it across a call to a region.
+`tx_segments` checks that length against the source. With no bound the
+proof permits any trailing arguments and the copy rule is unavailable.
+The whole-entry checker used for creation always clears the bound.
 
 **Two lists that grow in one turn.** The one that is handed over last lies below,
 at the base, and the other above it. A turn adds at most a fixed number of bytes to

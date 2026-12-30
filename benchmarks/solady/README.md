@@ -82,11 +82,11 @@ Of 46 of the 50 methods of ECDSA, EfficientHashLib and LibSort it is lower in
 each of the 103 rows, as called and with the method alone. The tables leave out 11
 of these, LibSort with 2 elements and one more with none.
 
-For the four other methods of LibSort, Tarn costs less in 23 of 44 rows,
+For the four other methods of LibSort, Tarn costs less in 24 of 44 rows,
 both ways. **From 10 elements on, `sort` costs up to 4.3 times as much as
 the original for arrays in no order and up to 10.5 times as much for arrays
-in reverse order. `hasDuplicate` costs more from two elements on, up to
-2.4 times as much.**
+in reverse order. `hasDuplicate` costs less at zero and two elements and up to
+1.9 times as much from ten elements on.**
 
 Of the 16 rows of Base64 it is lower in five, as called and with the method
 alone. These are both empty inputs and the three encodings of one group.
@@ -320,12 +320,12 @@ of 0, 1, 2 and so on, and no element is there twice:
 | insertionSort, 1,000, in order | **154339** | 252708 | 252703 | 282522 | 282522 | -38.9% | **154220** | 252518 | -38.9% |
 | insertionSort, 1,000, reversed | 84510887 | 23735202 | **23735197** | 25256523 | 25256523 | +256.1% | 84510768 | **23735012** | +256.1% |
 | insertionSort, 1,000, in no order | 43086973 | 12195021 | **12195016** | 12979779 | 12979779 | +253.3% | 43086854 | **12194831** | +253.3% |
-| hasDuplicate, 0 | **474** | 777 | 772 | 680 | 680 | -30.3% | **355** | 428 | -17.1% |
-| hasDuplicate, 2 | 1419 | 1414 | 1409 | **1374** | **1374** | +3.3% | 1300 | **1122** | +15.9% |
-| hasDuplicate, 10 | 6180 | 3188 | **3183** | 3332 | 3332 | +94.2% | 6061 | **2998** | +102.2% |
-| hasDuplicate, 32 | 17077 | 7889 | **7884** | 8513 | 8513 | +116.6% | 16958 | **7699** | +120.3% |
-| hasDuplicate, 100 | 56898 | 23604 | **23599** | 25780 | 25780 | +141.1% | 56779 | **23414** | +142.5% |
-| hasDuplicate, 1,000 | 571040 | 245539 | **245534** | 268587 | 268587 | +132.6% | 570921 | **245349** | +132.7% |
+| hasDuplicate, 0 | **404** | 777 | 772 | 680 | 680 | -40.6% | **285** | 428 | -33.4% |
+| hasDuplicate, 2 | **1097** | 1414 | 1409 | 1374 | 1374 | -20.2% | **978** | 1122 | -12.8% |
+| hasDuplicate, 10 | 4850 | 3188 | **3183** | 3332 | 3332 | +52.4% | 4731 | **2998** | +57.8% |
+| hasDuplicate, 32 | 12975 | 7889 | **7884** | 8513 | 8513 | +64.6% | 12856 | **7699** | +67.0% |
+| hasDuplicate, 100 | 44228 | 23604 | **23599** | 25780 | 25780 | +87.4% | 44109 | **23414** | +88.4% |
+| hasDuplicate, 1,000 | 444970 | 245539 | **245534** | 268587 | 268587 | +81.2% | 444851 | **245349** | +81.3% |
 | copy, 0 | **399** | 921 | 917 | 878 | 878 | -54.6% | **280** | 604 | -53.6% |
 | copy, 2 | **411** | 1347 | 1343 | 1314 | 1314 | -68.7% | **292** | 1040 | -71.9% |
 | copy, 10 | **459** | 3053 | 3049 | 3060 | 3060 | -84.9% | **340** | 2786 | -87.8% |
@@ -395,11 +395,11 @@ ir-clz is the same as ir here.
   that finds an array in reverse order first, and Tarn's is a Shell sort, which moves
   elements more often in a long array. A quicksort needs a stack of the parts that
   are left and a merge sort a second array, and a method has one array.
-- From two elements on, `hasDuplicate` costs 3.3% to 141.1% more. Each extra
-  element costs 571 gas in Tarn and 247 in the original (100 to 1,000).
-  Tarn writes the zeros of the table one by one, more than two for each
-  element, and tests each slot against the size. The original clears the
-  table with one CALLDATACOPY.
+- At two elements `hasDuplicate` costs 1,097 gas against 1,374. From 10
+  elements on it costs 52.4% to 87.4% more. From 100 to 1,000 each extra
+  element costs 445.27 gas in Tarn and 246.59 in the original. Tarn clears
+  the table with one CODECOPY and tests each slot against the size. The
+  original clears the table with one CALLDATACOPY.
 - Base64 takes 151,003 gas to encode 1,024 bytes and 171,937 to decode
   the result. Osaka takes 56,154 and 55,695. Each character costs two
   lookups by BYTE to encode and three to decode. The original has one
@@ -462,7 +462,7 @@ since that path has only a check in Rust and no theorem.
 | DateTimeLib | **783** | 1,204 | 1,177 | 865 | 865 | -9.5% |
 | ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
 | EfficientHashLib | **2,422** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.6% |
-| LibSort | 4,282 | 2,788 | **2,749** | 2,947 | 2,947 | +55.8% |
+| LibSort | 4,264 | 2,788 | **2,749** | 2,947 | 2,947 | +55.1% |
 | Base64 | 2,418 | 1,407 | **1,348** | 1,741 | 1,741 | +79.4% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -476,7 +476,7 @@ the sizes and not measured, and is without the rest of a creation:
 | DateTimeLib | **1,197,990** | 1,323,450 | -125,460 |
 | ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
 | EfficientHashLib | **3,705,660** | 3,968,820 | -263,160 |
-| LibSort | 6,551,460 | **4,205,970** | +2,345,490 |
+| LibSort | 6,523,920 | **4,205,970** | +2,317,950 |
 | Base64 | 3,699,540 | **2,062,440** | +1,637,100 |
 
 FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and

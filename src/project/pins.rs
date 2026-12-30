@@ -301,7 +301,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Flow",
-        "8b801ead0b19a770358f5e2ef38effc6d6eaf17dc072989a271d40ff18e7c79c",
+        "c3c3606500d04d0f40f333a083895a58351dc0fe370395285c21ebc1670bac6a",
         HashOnly,
     ),
     (
@@ -436,7 +436,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Segments",
-        "72f7ca845e5cfa561f076a95b6d5f8884ab4d04d6d29aaab745b875ee0e282e8",
+        "dc9160a59ed6f8834dfa27fb5f15b2cad4452bf803f6ecba35407c662e77f666",
         HashOnly,
     ),
     (

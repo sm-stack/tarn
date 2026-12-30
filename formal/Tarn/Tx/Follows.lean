@@ -207,22 +207,22 @@ theorem Program.same_entry {bs : List Block} {a : Entry} (h : follows bs a = tru
   rw [flow_eval _ _ bs h.1.2,h.1.1,splice_eval _ _ .pass _ _ _ h.2]
   rfl
 
-/-- The code, with an image of `n` bytes and any words after it, does what the
+/-- The code, with an image of `n` bytes and the specified suffix, does what the
     entry says. No definition: the elaborator would unfold it and run the entry. -/
-structure Does (code : List Nat) (n : Nat) (a : Entry) : Prop where
-  runs (image args : List Nat) : image.length = n → ∀ cd pre,
+structure Does (code : List Nat) (n : Nat) (bound : Option Nat) (a : Entry) : Prop where
+  runs (image args : List Nat) : image.length = n → FitsData bound args.length → ∀ cd pre,
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre)
 
 /-- The code of a program that is known to run as the entry. -/
 theorem Program.does_of {p : Program} {a : Entry} {w l code info} (runs : p.runWith = a.runWith) (v : Valid p.nodes w)
     (start : p.starts info = true) (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true) :
-    Does code l.image a :=
-  ⟨fun image args size cd pre => runs ▸ p.runs_of v start ok image args size cd pre⟩
+    Does code l.image l.data a :=
+  ⟨fun image args size dataSize cd pre => runs ▸ p.runs_of v start ok image args size dataSize cd pre⟩
 
 /-- The check is of `b`, a simpler entry that runs as `a` does. -/
 theorem Program.does {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (is : follows bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true) (count : bs.length = n)
-    (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
+    (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image l.data a := by
   subst count
   exact Program.does_of (funext fun image => funext fun args => (Program.same_entry is image args).trans (same image args))
     v start ok

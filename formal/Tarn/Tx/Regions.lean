@@ -451,7 +451,7 @@ theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes =
 /-- `Program.does` for a program with regions. -/
 theorem Program.does_calls {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (names : named 0 b.nodes = true) (is : recalls bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true)
-    (count : bs.length = n) (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
+    (count : bs.length = n) (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image l.data a := by
   subst count
   exact Program.does_of
     (funext fun image => funext fun args => (Program.same_calls names is image args).trans (same image args)) v start ok
