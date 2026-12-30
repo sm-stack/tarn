@@ -26,11 +26,21 @@ contract ZkLighterTest {
 
     address immutable pinned = deploy(".tarn/reference/ZkLighterVerifier.bin");
     address immutable deployedKey = deploy(".tarn/reference/mainnet/ZkLighterVerifier.bin");
-    address immutable tarn = deploy("out/zklighter.creation.hex");
-    address immutable tarnMainnet = deploy(".tarn/mainnet/out/zklighter.creation.hex");
+    address immutable tarn = deployRuntime("out/Witness.hex");
+    address immutable tarnMainnet = deployRuntime(".tarn/mainnet/out/Witness.hex");
 
-    function deploy(string memory path) private returns (address target) {
-        bytes memory init = vm.parseBytes(string.concat("0x", vm.readFile(path)));
+    function deployRuntime(string memory path) private returns (address target) {
+        bytes memory code = vm.parseBytes(string.concat("0x", vm.readFile(path)));
+        require(code.length < 24576, path);
+        target = createContract(abi.encodePacked(hex"61", uint16(code.length), hex"80600a5f395ff3", code), path);
+        require(target.codehash == keccak256(code), path);
+    }
+
+    function deploy(string memory path) private returns (address) {
+        return createContract(vm.parseBytes(string.concat("0x", vm.readFile(path))), path);
+    }
+
+    function createContract(bytes memory init, string memory path) private returns (address target) {
         assembly {
             target := create(0, add(init, 32), mload(init))
         }

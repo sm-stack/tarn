@@ -22,8 +22,8 @@ pub fn mainnet() -> Result {
         sha(git.as_bytes()),
         "fb39792a0deb4087c405b90ce831c3b798f12957b90cd22c30ee1a6f04873c8a"
     );
-    let deployed = load(dir.join("mainnet.json"))?;
-    let eth = string(&deployed["source_code"]);
+    let deployed = load(dir.join("sourcify.json"))?;
+    let eth = string(&deployed["sources"]["contracts/ZkLighterVerifier.sol"]["content"]);
     assert_eq!(
         sha(eth.as_bytes()),
         "cf25de48f02b1849ed3b7bbfa677d2264d6f1fe16986ccdc1b77b8c92d92e749"
@@ -46,13 +46,14 @@ pub fn mainnet() -> Result {
     fs::write(dir.join("contracts/Mainnet.sol"), eth)?;
     let project = Path::new(".tarn/mainnet");
     fs::create_dir_all(project.join("src"))?;
-    for file in ["src/Main.lean", "src/Calls.lean"] {
+    for file in ["src/Main.lean", "src/Calls.lean", "src/Statements.lean", "src/lean-toolchain"] {
         fs::copy(file, project.join(file))?;
     }
     fs::write(project.join("src/Constants.lean"), lean)?;
     copy_tree(Path::new("fixtures"), &project.join("fixtures"))?;
-    let config =
-        read("Tarn.toml")?.replace("tarn_path = \"../..\"", "tarn_path = \"../../../..\"");
+    let package = read("src/lakefile.toml")?.replace("../../../formal", "../../../../../formal");
+    fs::write(project.join("src/lakefile.toml"), package)?;
+    let config = read("Tarn.toml")?.replace("returns = [0] # GitHub key", "returns = [1] # Ethereum key");
     Ok(fs::write(project.join("Tarn.toml"), config)?)
 }
 

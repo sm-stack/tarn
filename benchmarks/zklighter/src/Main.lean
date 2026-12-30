@@ -290,3 +290,5 @@ def Verify : Pure (List Nat) := tarn_do
   let d ← batchDigest proof c.zeta rho value folded
   let q ← batchQuotient proof rho
   return [← pairCheck d q]
+
+contract dispatch [raw Verify "Verify(bytes,uint256[])(bool)"]
