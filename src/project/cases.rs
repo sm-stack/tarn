@@ -281,6 +281,25 @@ impl Case {
         Ok(key.digest())
     }
 
+    /// Resolve a workload against the selected entry, including raw calldata
+    /// that does not end at a word boundary. Short inputs have no selector.
+    pub(super) fn method(&self, methods: &[(String, u32)]) -> Result<Option<u32>> {
+        if let Some(name) = &self.function {
+            let mut ids = methods.iter().filter(|(sig, _)| sig.split('(').next() == Some(name));
+            let (_, id) = ids.next().ok_or_else(|| format!("{}: unknown ABI function {name}", self.name))?;
+            if ids.next().is_some() {
+                return Err(format!("{}: ambiguous ABI function {name}, use selector", self.name).into());
+            }
+            return Ok(Some(*id));
+        }
+        let prefix = if let Some(data) = &self.calldata {
+            data.get(..4).unwrap_or_default().to_vec()
+        } else {
+            self.route()?.0
+        };
+        Ok(prefix.try_into().ok().map(u32::from_be_bytes))
+    }
+
     pub(super) fn route(&self) -> Result<(Vec<u8>, usize)> {
         if let Some(data) = &self.calldata {
             let prefix = if data.len() % 32 == 4 { 4 } else { 0 };

@@ -115,7 +115,11 @@ pub fn order(selectors: &[u32], opt: &Options) -> Option<Ask> {
         return None;
     }
     let split = |k: usize| one_by_one(&heavy[..k], halves(&heavy[k..]));
-    let halved: Vec<Ask> = (0..if equal { 1 } else { n.saturating_sub(LEAF) }).map(split).collect();
+    // A tie on measured gas must not buy fewer forks by making a long
+    // linear scan of the unobserved selectors. Keep that suffix balanced.
+    let observed = heavy.iter().take_while(|m| m.weight > 0).count();
+    let choices = if equal { 1 } else { n.saturating_sub(LEAF).min(observed + 1) };
+    let halved: Vec<Ask> = (0..choices).map(split).collect();
     let source = one_by_one(&methods, Ask::Miss);
     let calls: u64 = methods.iter().map(|m| m.weight).sum();
     // No byte is lost where only the order of the tests changes.
@@ -390,6 +394,16 @@ mod tests {
             // The source has it first already, and no byte is worth a fork.
             assert_eq!(order(&selectors, &Options { weights: heavy(0), ..by(200, 1530) }), None);
         }
+    }
+
+    #[test]
+    fn an_unobserved_suffix_is_still_searched_by_halves() {
+        let selectors = selectors(27);
+        let weights = selectors.iter().enumerate()
+            .map(|(i, &s)| (s, u32::from(i == 0))).collect::<Vec<_>>().leak();
+        let ask = order(&selectors, &Options { weights, ..by(1000, 1530) }).unwrap();
+        let Ask::First(0, rest) = ask else { panic!("expected the only observed method first") };
+        assert!(matches!(*rest, Ask::Fork(..)));
     }
 
     #[test]

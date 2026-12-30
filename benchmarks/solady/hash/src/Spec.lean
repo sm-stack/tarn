@@ -106,7 +106,7 @@ theorem same_exact (a : Bytes32) (b : CallBytes) (cd : TxCall) (s : Own) :
 theorem selectors : dispatch.methods.map (·.selector) =
     [0xd8389dc5,0x412f9cac,0xd28d221c,0x603c4a06,0x0a83ffe7,0xbb8c5c90,0x7ae42198,0x72174b65,0x3d06dcc2,0xa9444e09,
      0x54ea8619,0xde037a66,0x13c64595,0x2b4fb566,0x1d5acd82,0xb470ef9c,0xb757024d,0x00d07523,0xb263a636,0xaa1e84de,
-     0xd831f853,0xfae6362d,0x9a3a7746] := rfl
+     0xd831f853,0xfae6362d,0x9a3a7746,0x07283091,0xa9ebe2d3,0xcfe72f32,0xaba0456d] := rfl
 
 /-- What a method does whose arguments are the words `xs` and which hashes them. -/
 private theorem invoked_words {m : External.Method} {xs : List Bytes32} (cd : TxCall) (s : Own)
@@ -320,5 +320,140 @@ theorem words_differ {a b : Bytes32} (h : bytesOf 32 a.val = bytesOf 32 b.val) :
 
 /-- info: 'Hash.eq_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms eq_iff
+
+
+/-! ### The SHA2-256 overloads
+
+The model uses the chain's reply at address 2. The entry forwards exactly the
+requested bytes and reverts without data if that call fails. -/
+
+def hashed (cd : TxCall) (s : Own) (bs : List Nat) : Run :=
+  match precompileWord cd.toCall .sha256 bs with
+  | some w => .returns [w % W] s
+  | none => .reverts []
+
+private def ends (cd : TxCall) (s : Own) (x : Tx Bytes32) : Run :=
+  (x >>= fun a => pure [a.val] : Tx (List Nat)) cd s
+
+private theorem word_ends (cd : TxCall) (s : Own) (b : Bytes32) :
+    ends cd s (sha2Word b) = hashed cd s (bytesOf 32 b.val) := by
+  unfold ends sha2Word hashed
+  change Run.bind (Run.bind (Tx.precompile .sha256 [b.val] cd s) _) _ = _
+  rw [Tx.precompile, wordsBytes, wordsBytes, List.append_nil]
+  cases precompileWord cd.toCall .sha256 (bytesOf 32 b.val) <;> rfl
+
+private theorem slice_ends (cd : TxCall) (s : Own) (b : CallBytes) :
+    ends cd s (sha2All b) = hashed cd s (bytesAt cd.data b.off b.len) := by
+  unfold ends sha2All hashed
+  change Run.bind (Run.bind (Tx.precompileSlice .sha256 b.off b.len cd s) _) _ = _
+  rw [Tx.precompileSlice]
+  cases precompileWord cd.toCall .sha256 (bytesAt cd.data b.off b.len) <;> rfl
+
+/-- `last` is not past the end. -/
+private theorem between_ends (cd : TxCall) (own : Own) (b : CallBytes) (first last : Nat)
+    (room : b.off + b.len < W) (hi : last ≤ b.len) :
+    ends cd own (sha2Between b first last) = hashed cd own (cut (bytesAt cd.data b.off b.len) first last) := by
+  unfold sha2Between
+  rw [slice_ends]
+  by_cases h : first < last
+  · have a : wadd b.off first = b.off + first := Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (by omega) room)
+    have c : wsub last first = last - first := by unfold wsub W at *; omega
+    simp only [h, ite_true, a, c]
+    rw [cut_at _ _ b.len _ _ (Nat.le_of_lt h) hi]
+  · simp only [h, ite_false]
+    rw [show cut _ first last = [] by simp [cut, Nat.sub_eq_zero_of_le (Nat.le_of_not_lt h)]]
+    rfl
+
+private theorem part_ends (cd : TxCall) (own : Own) (b : CallBytes) (first last : U256) (room : b.off + b.len < W) :
+    ends cd own (sha2Part b first last) =
+      hashed cd own (cut (bytesAt cd.data b.off b.len) first.val last.val) := by
+  unfold sha2Part
+  by_cases h : b.len < last.val
+  · rw [Nat.min_eq_left (Nat.le_of_lt h)]
+    rw [between_ends cd own b _ _ room (Nat.le_refl _)]
+    congr 1
+    unfold cut
+    rw [List.take_of_length_le (i := b.len - _) (by simp [Kernel.bytesAt_length]),
+      List.take_of_length_le (i := last.val - _) (by simp [Kernel.bytesAt_length]; omega)]
+  · rw [Nat.min_eq_right (Nat.le_of_not_lt h)]
+    exact between_ends cd own b _ _ room (Nat.le_of_not_lt h)
+
+private theorem rest_ends (cd : TxCall) (own : Own) (b : CallBytes) (first : U256) (room : b.off + b.len < W) :
+    ends cd own (sha2From b first) = hashed cd own ((bytesAt cd.data b.off b.len).drop first.val) := by
+  unfold sha2From
+  rw [between_ends cd own b _ _ room (Nat.le_refl _)]
+  congr 1
+  unfold cut
+  rw [List.take_of_length_le (by simp [Kernel.bytesAt_length])]
+
+theorem sha2_word (b : Bytes32) (canonical : ABI.Canonical dispatch.methods[23] [Given.digest b.val])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[23] [Given.digest b.val] cd) s Verified.code
+      (hashed cd s (bytesOf 32 b.val)) := by
+  have run := Verified.encodedCall (List.getElem_mem _) canonical cd s (.inr free)
+  refine Eq.mp (congrArg (EVM.Runs _ s Verified.code) ?_) run
+  let call := External.input dispatch.methods[23] [Given.digest b.val] cd
+  exact (congrArg (fun x => ends call s (sha2Word x)) (Given.digest_value 0 32 b)).trans
+    (word_ends call s b)
+
+theorem sha2_all (b : ByteArray) (small : b.size < 2^64)
+    (canonical : ABI.Canonical dispatch.methods[26] [.bytes b])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[26] [.bytes b] cd) s Verified.code
+      (hashed cd s (Given.bytes b)) := by
+  have run := Verified.encodedCall (List.getElem_mem _) canonical cd s (.inr free)
+  refine Eq.mp (congrArg (EVM.Runs _ s Verified.code) ?_) run
+  let call := External.input dispatch.methods[26] [.bytes b] cd
+  have lies : bytesAt call.data (36 + 32) b.size = Given.bytes b :=
+    first_bytes (m := dispatch.methods[26]) rfl canonical cd
+  refine (Given.taken (36+32,b.size) (fun b => sha2All b >>= fun a => pure [a.val]) small call s).trans ?_
+  exact (slice_ends call s ⟨36+32,b.size⟩).trans (congrArg (hashed cd s) lies)
+
+theorem sha2_part (b : ByteArray) (first last : U256) (small : b.size < 2^64)
+    (canonical : ABI.Canonical dispatch.methods[24] [.bytes b,.num first.val,.num last.val])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[24] [.bytes b,.num first.val,.num last.val] cd) s Verified.code
+      (hashed cd s (cut (Given.bytes b) first.val last.val)) := by
+  have run := Verified.encodedCall (List.getElem_mem _) canonical cd s (.inr free)
+  refine Eq.mp (congrArg (EVM.Runs _ s Verified.code) ?_) run
+  let call := External.input dispatch.methods[24] [.bytes b,.num first.val,.num last.val] cd
+  have lies : bytesAt call.data (36 + 96) b.size = Given.bytes b :=
+    first_bytes (m := dispatch.methods[24]) rfl canonical cd
+  have room : 36 + 96 + b.size < W := by unfold W; omega
+  have a := Given.word_value 1 (96 + ABI.AbiParam.tailSize (.tail none false) (.bytes b)) first
+  have c := Given.word_value 2 (96 + ABI.AbiParam.tailSize (.tail none false) (.bytes b) + 0) last
+  refine (Given.taken (36+96,b.size) (fun b => sha2Part b _ _ >>= fun a => pure [a.val]) small call s).trans ?_
+  refine (congr (congrArg (fun x y => ends call s (sha2Part ⟨36+96,b.size⟩ x y)) a) c).trans ?_
+  exact (part_ends call s ⟨36+96,b.size⟩ first last room).trans
+    (congrArg (fun bs => hashed cd s (cut bs first.val last.val)) lies)
+
+theorem sha2_from (b : ByteArray) (first : U256) (small : b.size < 2^64)
+    (canonical : ABI.Canonical dispatch.methods[25] [.bytes b,.num first.val])
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    EVM.Runs (External.input dispatch.methods[25] [.bytes b,.num first.val] cd) s Verified.code
+      (hashed cd s ((Given.bytes b).drop first.val)) := by
+  have run := Verified.encodedCall (List.getElem_mem _) canonical cd s (.inr free)
+  refine Eq.mp (congrArg (EVM.Runs _ s Verified.code) ?_) run
+  let call := External.input dispatch.methods[25] [.bytes b,.num first.val] cd
+  have lies : bytesAt call.data (36 + 64) b.size = Given.bytes b :=
+    first_bytes (m := dispatch.methods[25]) rfl canonical cd
+  have room : 36 + 64 + b.size < W := by unfold W; omega
+  have a := Given.word_value 1 (64 + ABI.AbiParam.tailSize (.tail none false) (.bytes b)) first
+  refine (Given.taken (36+64,b.size) (fun b => sha2From b _ >>= fun a => pure [a.val]) small call s).trans ?_
+  refine (congrArg (fun x => ends call s (sha2From ⟨36+64,b.size⟩ x)) a).trans ?_
+  exact (rest_ends call s ⟨36+64,b.size⟩ first room).trans
+    (congrArg (fun bs : List Nat => hashed cd s (bs.drop first.val)) lies)
+
+/-- info: 'Hash.sha2_word' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sha2_word
+
+/-- info: 'Hash.sha2_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sha2_all
+
+/-- info: 'Hash.sha2_part' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sha2_part
+
+/-- info: 'Hash.sha2_from' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sha2_from
 
 end Hash

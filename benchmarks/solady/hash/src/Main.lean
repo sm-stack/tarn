@@ -1,10 +1,9 @@
 -- SPDX-License-Identifier: MIT
-/- EfficientHashLib.sol of Solady: KECCAK256 of words, of an array and of a
+/- EfficientHashLib.sol of Solady: KECCAK256 and SHA2-256 of words and of a
    part of some bytes. The original reads bytes from memory or from the
    calldata. Here both read the calldata. `malloc`, `set` and `free` are not
-   here, since they are about the memory of a caller in Solidity, and neither is
-   `sha2`. The overloads that take `uint256` are the same functions as those of
-   `bytes32`. -/
+   here, since they are about the memory of a caller in Solidity. The overloads
+   that take `uint256` are the same functions as those of `bytes32`. -/
 import Tarn
 
 open Tarn hiding dispatch
@@ -107,9 +106,30 @@ def hashCalldataFrom (b : CallBytes) (first : U256) : Tx Bytes32 := rest b first
 
 def hashCalldata (b : CallBytes) : Tx Bytes32 := whole b
 
+/-! ### SHA2-256 at precompile address 2 -/
+
+def sha2Word (b : Bytes32) : Tx Bytes32 := do
+  return Word256.ofNat (← Tx.precompile .sha256 [b.val])
+
+def sha2All (b : CallBytes) : Tx Bytes32 := do
+  return Word256.ofNat (← Tx.precompileSlice .sha256 b.off b.len)
+
+def sha2Between (b : CallBytes) (first last : Nat) : Tx Bytes32 :=
+  sha2All ⟨wadd b.off first, if first < last then wsub last first else 0⟩
+
+def sha2Part (b : CallBytes) (first last : U256) : Tx Bytes32 :=
+  sha2Between b first.val (min b.len last.val)
+
+def sha2From (b : CallBytes) (first : U256) : Tx Bytes32 :=
+  sha2Between b first.val b.len
+
 end Hash
 
 open Hash
 
 contract dispatch [hash1 "hash(bytes32)(bytes32)", hash2 "hash(bytes32,bytes32)(bytes32)", hash3 "hash(bytes32,bytes32,bytes32)(bytes32)", hash4 "hash(bytes32,bytes32,bytes32,bytes32)(bytes32)", hash5 "hash(bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash6 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash7 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash8 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash9 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash10 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash11 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash12 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hash13 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)",
-  hash14 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hashArray "hash(bytes32[])(bytes32)", eqWord "eq(bytes32,bytes)(bool)", eqBytes "eq(bytes,bytes32)(bool)", hashPart "hash(bytes,uint256,uint256)(bytes32)", hashFrom "hash(bytes,uint256)(bytes32)", hashAll "hash(bytes)(bytes32)", hashCalldataPart "hashCalldata(bytes,uint256,uint256)(bytes32)", hashCalldataFrom "hashCalldata(bytes,uint256)(bytes32)", hashCalldata "hashCalldata(bytes)(bytes32)"]
+  hash14 "hash(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)(bytes32)", hashArray "hash(bytes32[])(bytes32)", eqWord "eq(bytes32,bytes)(bool)", eqBytes "eq(bytes,bytes32)(bool)", hashPart "hash(bytes,uint256,uint256)(bytes32)", hashFrom "hash(bytes,uint256)(bytes32)", hashAll "hash(bytes)(bytes32)", hashCalldataPart "hashCalldata(bytes,uint256,uint256)(bytes32)", hashCalldataFrom "hashCalldata(bytes,uint256)(bytes32)", hashCalldata "hashCalldata(bytes)(bytes32)",
+  sha2Word "sha2(bytes32)(bytes32)",
+  sha2Part "sha2(bytes,uint256,uint256)(bytes32)",
+  sha2From "sha2(bytes,uint256)(bytes32)",
+  sha2All "sha2(bytes)(bytes32)"]

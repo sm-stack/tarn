@@ -428,4 +428,14 @@ contract combined [tickOf, setTick "setTick((int24,int128,uint128,bool))()", tel
 /-- info: 'Frontend.combined.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms combined.stdCore
 
+-- A calldata length is a Nat. Either argument of min may supply its word bound.
+def hashPrefix (b : CallBytes) (limit : U256) : Tx Bytes32 := do
+  let n := min b.len limit.val
+  return Word256.ofNat (← Tx.precompileSlice .sha256 b.off (min limit.val n))
+
+contract clipped [hashPrefix]
+
+/-- info: 'Frontend.clipped.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms clipped.stdCore
+
 end Frontend

@@ -1,4 +1,0 @@
-kind = "tx"
-name = "sha2"
-entry = "dispatch"
-optimizer_runs = 1000

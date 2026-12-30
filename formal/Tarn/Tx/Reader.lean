@@ -2822,9 +2822,35 @@ private def bounded? (v : Expr) : MetaM (Option Expr) := do
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
+/-- Only the smaller operand has to fit when the comparison selects it.
+    Calldata lengths are plain naturals until the ABI checks run. -/
+private theorem min_right (x y : Nat) (hy : y < W) :
+    min x y = wxor y (wmul (wlt x y) (wxor x y)) := by
+  by_cases h : x < y
+  · have small : x ^^^ y < W := Nat.xor_lt_two_pow (Nat.lt_trans h hy) hy
+    rw [Nat.min_eq_left (Nat.le_of_lt h)]
+    show x = y ^^^ ((if x < y then 1 else 0) * (x ^^^ y)) % W
+    rw [ite_eq_left h,Nat.one_mul,Nat.mod_eq_of_lt small,Nat.xor_comm x,← Nat.xor_assoc,
+      Nat.xor_self,Nat.zero_xor]
+  · simp [Nat.min_eq_right (Nat.le_of_not_lt h),wxor,wmul,wlt,h]
+
+private theorem min_left (x y : Nat) (hx : x < W) :
+    min x y = wxor x (wmul (wlt y x) (wxor y x)) :=
+  (Nat.min_comm x y).trans (min_right y x hx)
+
 /-- An `if` between two numbers, where each is below 2^256. It stays as it is
     otherwise, and the graph has no node for it. -/
 private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
+  if e.isAppOfArity ``Min.min 4 && (e.getArg! 0).isConstOf ``Nat then
+    let x := e.getArg! 2
+    let y := e.appArg!
+    let some (rule,h) ← (do
+      if let some h ← bounded? y then return some (``min_right,h)
+      if let some h ← bounded? x then return some (``min_left,h)
+      return none) | return none
+    let proof := mkApp3 (mkConst rule) x y h
+    let some (_,_,to) := (← inferType proof).eq? | return none
+    return some {expr := to,proof? := some proof}
   unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat do return none
   let some hm ← bounded? (e.getArg! 3) | return none
   let some hn ← bounded? (e.getArg! 4) | return none

@@ -7,8 +7,8 @@ function of the original's library is one external method, and a Solidity
 contract with the same methods over the original's libraries stands beside it.
 The licence is MIT, that of the original: see [LICENSE](LICENSE).
 
-The SHA2-256 helpers of `EfficientHashLib` are a ninth contract, [sha2](sha2/src/Main.lean),
-built as one without storage. [What it does](#sha2) is in a section of its own.
+The [SHA2-256 helpers](#sha2) and the Keccak methods of `EfficientHashLib` share
+one [hash contract](hash/src/Main.lean).
 
 Six contracts with storage, `Ownable`, `OwnableRoles`, `ERC20`, `WETH`, `ERC721` and
 `ERC4626`, are here as well. [STATEFUL.md](STATEFUL.md) is about them, and this page about
@@ -23,7 +23,7 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 | [merkle](merkle/src/Main.lean) | `verify`, `verifyCalldata` | [Spec.lean](merkle/src/Spec.lean): both |
 | [date-time](date-time/src/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/src/Spec.lean): both round trips and the last four |
 | [ecdsa](ecdsa/src/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/src/Spec.lean): all 14 |
-| [hash](hash/src/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/src/Spec.lean): all 23 |
+| [hash](hash/src/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them, four `sha2` overloads | [Spec.lean](hash/src/Spec.lean): all 27 |
 | [sort](sort/src/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `insertionSort`, `sort`, `hasDuplicate`, `copy`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/src/Spec.lean): all 13 |
 | [base64](base64/src/Main.lean) | `encode` in three forms and `decode` | [Spec.lean](base64/src/Spec.lean) proves all four |
 
@@ -78,8 +78,8 @@ of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
 
-Of 46 of the 50 methods of ECDSA, EfficientHashLib and LibSort it is lower in
-each of the 103 rows, as called and with the method alone. The tables leave out 11
+Across 46 methods of ECDSA, EfficientHashLib and LibSort it is lower in
+102 of 103 rows as called, and all 103 with the method alone. The tables leave out 11
 of these, LibSort with 2 elements and one more with none.
 
 For the four other methods of LibSort, Tarn costs less in 24 of 44 rows,
@@ -212,39 +212,45 @@ Most of `recover` is the call of the precompile, 3,000 gas for its work.
 
 ### EfficientHashLib
 
+The merged table checks the four SHA-256 selectors in the measured workload
+first, then searches the Keccak selectors by halves. This adds 88 gas per
+Keccak call compared with the previous 23-method contract. The cost after
+dispatch is unchanged. The five-word call now costs 36 gas more than the
+cheapest solc build.
+
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| hash, 1 word | **194** | 393 | 390 | 638 | 638 | -50.3% | **92** | 122 | -24.5% |
-| hash, 2 words | **217** | 471 | 467 | 348 | 348 | -37.6% | **113** | 140 | -19.2% |
-| hash, 3 words | **237** | 538 | 533 | 653 | 653 | -55.5% | **134** | 181 | -25.9% |
-| hash, 4 words | **258** | 571 | 565 | 460 | 460 | -43.9% | **155** | 208 | -25.4% |
-| hash, 5 words | **281** | 600 | 594 | 333 | 333 | -15.6% | **176** | 235 | -25.1% |
-| hash, 6 words | **322** | 646 | 638 | 712 | 712 | -49.5% | **197** | 262 | -24.8% |
-| hash, 7 words | **343** | 696 | 688 | 585 | 585 | -41.4% | **218** | 289 | -24.5% |
-| hash, 8 words | **382** | 723 | 714 | 590 | 590 | -35.3% | **238** | 316 | -24.6% |
-| hash, 9 words | **386** | 795 | 785 | 529 | 529 | -27.0% | **260** | 343 | -24.1% |
-| hash, 10 words | **385** | 822 | 811 | 710 | 710 | -45.8% | **281** | 370 | -24.0% |
-| hash, 11 words | **446** | 871 | 859 | 627 | 627 | -28.9% | **301** | 397 | -24.1% |
-| hash, 12 words | **447** | 940 | 927 | 962 | 962 | -51.8% | **323** | 424 | -23.8% |
-| hash, 13 words | **448** | none | none | 571 | 571 | -21.5% | **344** | 451 | -23.7% |
-| hash, 14 words | **491** | none | none | 642 | 642 | -23.5% | **365** | 478 | -23.6% |
-| hash of bytes32[], 0 | **422** | 723 | 720 | 565 | 565 | -25.3% | **277** | 423 | -34.5% |
-| hash of bytes32[], 1 | **431** | 819 | 816 | 639 | 639 | -32.6% | **286** | 497 | -42.5% |
-| hash of bytes32[], 8 | **515** | 1491 | 1488 | 1157 | 1157 | -55.5% | **370** | 1015 | -63.5% |
-| hash of bytes32[], 32 | **805** | 3797 | 3794 | 2935 | 2935 | -72.6% | **660** | 2793 | -76.4% |
-| eq of a word and bytes | **361** | 831 | 825 | 866 | 866 | -56.2% | **258** | 460 | -43.9% |
-| eq of a word and bytes, another length | **361** | 837 | 831 | 872 | 872 | -56.6% | **258** | 466 | -44.6% |
-| eq of bytes and a word | **383** | 848 | 842 | 888 | 888 | -54.5% | **258** | 460 | -43.9% |
-| hash, 256 bytes | **473** | 883 | 878 | 915 | 915 | -46.1% | **347** | 553 | -37.2% |
-| hash, 256 bytes from 100 | **525** | 941 | 935 | 983 | 983 | -43.9% | **372** | 599 | -37.9% |
-| hash, 256 bytes from 300 | **417** | 911 | 905 | 953 | 953 | -53.9% | **264** | 569 | -53.6% |
-| hash, 256 bytes from 100 to 200 | **520** | 988 | 981 | 707 | 707 | -26.4% | **387** | 631 | -38.6% |
-| hash, 256 bytes from 100 to 300 | **534** | 994 | 987 | 713 | 713 | -25.1% | **401** | 637 | -37.0% |
-| hashCalldata, 256 bytes | **489** | 775 | 768 | 700 | 700 | -30.1% | **344** | 382 | -9.9% |
-| hashCalldata, 256 bytes from 100 | **524** | 834 | 826 | 970 | 970 | -36.6% | **372** | 413 | -9.9% |
-| hashCalldata, 256 bytes from 300 | **416** | 777 | 769 | 913 | 913 | -45.9% | **264** | 356 | -25.8% |
-| hashCalldata, 256 bytes from 100 to 200 | **540** | 875 | 866 | 930 | 930 | -37.6% | **387** | 436 | -11.2% |
-| hashCalldata, 256 bytes from 100 to 300 | **554** | 887 | 878 | 942 | 942 | -36.9% | **401** | 448 | -10.5% |
+| hash, 1 word | **282** | 393 | 390 | 638 | 638 | -27.6% | **92** | 122 | -24.5% |
+| hash, 2 words | **305** | 471 | 467 | 348 | 348 | -12.3% | **113** | 140 | -19.2% |
+| hash, 3 words | **325** | 538 | 533 | 653 | 653 | -39.0% | **134** | 181 | -25.9% |
+| hash, 4 words | **346** | 571 | 565 | 460 | 460 | -24.7% | **155** | 208 | -25.4% |
+| hash, 5 words | 369 | 600 | 594 | 333 | 333 | +10.8% | **176** | 235 | -25.1% |
+| hash, 6 words | **410** | 646 | 638 | 712 | 712 | -35.7% | **197** | 262 | -24.8% |
+| hash, 7 words | **431** | 696 | 688 | 585 | 585 | -26.3% | **218** | 289 | -24.5% |
+| hash, 8 words | **470** | 723 | 714 | 590 | 590 | -20.3% | **238** | 316 | -24.6% |
+| hash, 9 words | **474** | 795 | 785 | 529 | 529 | -10.3% | **260** | 343 | -24.1% |
+| hash, 10 words | **473** | 822 | 811 | 710 | 710 | -33.3% | **281** | 370 | -24.0% |
+| hash, 11 words | **534** | 871 | 859 | 627 | 627 | -14.8% | **301** | 397 | -24.1% |
+| hash, 12 words | **535** | 940 | 927 | 962 | 962 | -42.2% | **323** | 424 | -23.8% |
+| hash, 13 words | **536** | none | none | 571 | 571 | -6.1% | **344** | 451 | -23.7% |
+| hash, 14 words | **579** | none | none | 642 | 642 | -9.8% | **365** | 478 | -23.6% |
+| hash of bytes32[], 0 | **510** | 723 | 720 | 565 | 565 | -9.7% | **277** | 423 | -34.5% |
+| hash of bytes32[], 1 | **519** | 819 | 816 | 639 | 639 | -18.7% | **286** | 497 | -42.5% |
+| hash of bytes32[], 8 | **603** | 1491 | 1488 | 1157 | 1157 | -47.8% | **370** | 1015 | -63.5% |
+| hash of bytes32[], 32 | **893** | 3797 | 3794 | 2935 | 2935 | -69.5% | **660** | 2793 | -76.4% |
+| eq of a word and bytes | **449** | 831 | 825 | 866 | 866 | -45.5% | **258** | 460 | -43.9% |
+| eq of a word and bytes, another length | **449** | 837 | 831 | 872 | 872 | -45.9% | **258** | 466 | -44.6% |
+| eq of bytes and a word | **471** | 848 | 842 | 888 | 888 | -44.0% | **258** | 460 | -43.9% |
+| hash, 256 bytes | **561** | 883 | 878 | 915 | 915 | -36.1% | **347** | 553 | -37.2% |
+| hash, 256 bytes from 100 | **613** | 941 | 935 | 983 | 983 | -34.4% | **372** | 599 | -37.9% |
+| hash, 256 bytes from 300 | **505** | 911 | 905 | 953 | 953 | -44.1% | **264** | 569 | -53.6% |
+| hash, 256 bytes from 100 to 200 | **608** | 988 | 981 | 707 | 707 | -14.0% | **387** | 631 | -38.6% |
+| hash, 256 bytes from 100 to 300 | **622** | 994 | 987 | 713 | 713 | -12.7% | **401** | 637 | -37.0% |
+| hashCalldata, 256 bytes | **577** | 775 | 768 | 700 | 700 | -17.5% | **344** | 382 | -9.9% |
+| hashCalldata, 256 bytes from 100 | **612** | 834 | 826 | 970 | 970 | -25.9% | **372** | 413 | -9.9% |
+| hashCalldata, 256 bytes from 300 | **504** | 777 | 769 | 913 | 913 | -34.4% | **264** | 356 | -25.8% |
+| hashCalldata, 256 bytes from 100 to 200 | **628** | 875 | 866 | 930 | 930 | -27.4% | **387** | 436 | -11.2% |
+| hashCalldata, 256 bytes from 100 to 300 | **642** | 887 | 878 | 942 | 942 | -26.8% | **401** | 448 | -10.5% |
 
 ### LibSort
 
@@ -461,9 +467,13 @@ since that path has only a check in Rust and no theorem.
 | MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
 | DateTimeLib | **783** | 1,204 | 1,177 | 865 | 865 | -9.5% |
 | ECDSA | 3,078 | 2,966 | 2,854 | **2,383** | **2,383** | +29.2% |
-| EfficientHashLib | **2,422** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.6% |
+| EfficientHashLib (Hash + Sha) | **2,902** | 4,528, less two | 4,378, less two | 3,073 | 3,073 | -5.6% |
 | LibSort | 4,264 | 2,788 | **2,749** | 2,947 | 2,947 | +55.1% |
 | Base64 | 2,418 | 1,407 | **1,348** | 1,741 | 1,741 | +79.4% |
+
+For EfficientHashLib the Solidity figures sum the two wrappers compiled separately.
+Tarn previously used 2,422 bytes for Keccak and 644 for SHA-256. The shared
+entry saves 164 bytes.
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
 the sizes and not measured, and is without the rest of a creation:
@@ -475,7 +485,7 @@ the sizes and not measured, and is without the rest of a creation:
 | MerkleProofLib | **530,910** | 758,880 | -227,970 |
 | DateTimeLib | **1,197,990** | 1,323,450 | -125,460 |
 | ECDSA | 4,709,340 | **3,645,990** | +1,063,350 |
-| EfficientHashLib | **3,705,660** | 3,968,820 | -263,160 |
+| EfficientHashLib (Hash + Sha) | **4,440,060** | 4,701,690 | -261,630 |
 | LibSort | 6,523,920 | **4,205,970** | +2,317,950 |
 | Base64 | 3,699,540 | **2,062,440** | +1,637,100 |
 
@@ -492,10 +502,9 @@ The figures are of these codes, which `make check` compares with what it built:
 | merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
 | date-time | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
 | ecdsa | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
-| hash | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
+| hash | `b54659716be311254a8ddf9f8e8ef1777991f5bfd7a17cf3c58f080d121f1c42` |
 | sort | `0de8523f9f9bbc788eb3f512d5410db4d59022eabcae27af792aa96bcfb3d5c9` |
 | base64 | `2d1d7351623dc84474b5d6358a5052bc0cad57d72a3024ccf7b133f29407579a` |
-| sha2, of `out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
 
@@ -659,46 +668,23 @@ What this does not cover:
 
 ## sha2
 
-`sha2(bytes32)`, `sha2(bytes)`, `sha2(bytes,uint256)` and `sha2(bytes,uint256,uint256)`: the
-SHA2-256 of a word, of all bytes, of those from `start` on and of those from `start` up to
-`end`, by the precompile at address 2. It is a project without storage, so its audit has the
-29 pins of such a one and none of the stateful library.
+The four overloads in [hash](hash/src/Main.lean) send a word, all bytes, a suffix
+or a clipped slice to SHA-256 at address 2. The seven vectors in
+[Tarn.toml](hash/Tarn.toml) use the same calldata for every runtime.
+`make check` checks each answer and compares gas with the previous standalone
+contract and the cheapest build of the calldata wrapper.
 
-The original has the last three twice, for bytes in memory and in the calldata. The
-calldata of a call is all that a contract has, so here is one of each. **Beside the
-original that reads the calldata Tarn is higher in all seven rows**, by 3 to 126 gas:
+| Input | Standalone Tarn | Merged Tarn | Lowest solc |
+| --- | ---: | ---: | ---: |
+| Zero word | 372 | 353 | 369 |
+| `abc` | 687 | 482 | 592 |
+| Empty bytes | 669 | 464 | 577 |
+| 56 bytes | 705 | 500 | 610 |
+| `abc` from 1 | 771 | 587 | 678 |
+| `abc` from 1 to 2 | 794 | 575 | 672 |
+| Reversed bounds | 783 | 557 | 657 |
 
-| Osaka | Tarn | upstream | osaka | ir | Against the lowest |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| sha2(bytes32) | 372 | 517 | 511 | 369 | +0.8% |
-| sha2(bytes), none | 669 | 782 | 775 | 577 | +15.9% |
-| sha2(bytes), 3 bytes | 687 | 797 | 790 | 592 | +16.0% |
-| sha2(bytes), 256 bytes | 813 | 923 | 916 | 718 | +13.2% |
-| sha2(bytes,uint256), 100 of 256 bytes | 825 | 969 | 961 | 732 | +12.7% |
-| sha2(bytes,uint256,uint256), 100 of 256 bytes | 848 | 981 | 972 | 726 | +16.8% |
-| sha2(bytes,uint256,uint256), an empty part | 783 | 912 | 903 | 657 | +19.2% |
-
-Beside the one that reads the memory, where solc copies the bytes first, it is lower in
-six of the seven:
-
-| Osaka | Tarn | upstream | osaka | ir | Against the lowest |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| sha2(bytes32) | 372 | 517 | 511 | 369 | +0.8% |
-| sha2(bytes), none | **669** | 887 | 881 | 706 | -5.2% |
-| sha2(bytes), 3 bytes | **687** | 905 | 899 | 724 | -5.1% |
-| sha2(bytes), 256 bytes | **813** | 1031 | 1025 | 850 | -4.4% |
-| sha2(bytes,uint256), 100 of 256 bytes | **825** | 1098 | 1091 | 885 | -6.8% |
-| sha2(bytes,uint256,uint256), 100 of 256 bytes | **848** | 1110 | 1102 | 882 | -3.9% |
-| sha2(bytes,uint256,uint256), an empty part | **783** | 1062 | 1054 | 834 | -6.1% |
-
-ir-clz is the same as ir. There is no column for the method alone, since the entry here
-does a part of the methods' work before it finds one. The runtime has 644 bytes, and the
-builds of the original that reads the calldata have 746, 716 and 479, so it is 34.4%
-larger than the smallest.
-Tarn asks for the padding of `bytes` too, which solc does not, and each method has its own
-call of the precompile. How much of the difference each of these is was not measured.
-
-`Spec.lean` in [sha2/spec](sha2/spec/Spec.lean) has four theorems, all about the deployed
+[Spec.lean](hash/src/Spec.lean) has four SHA-256 theorems, all about the deployed
 bytes (`Tarn.EVM.Runs`) with the axioms `[propext, Quot.sound]`:
 
 | Theorem | Says |
@@ -706,9 +692,9 @@ bytes (`Tarn.EVM.Runs`) with the axioms `[propext, Quot.sound]`:
 | `sha2_word`, `sha2_all` | The word that the precompile answers for exactly the 32 bytes of the word, or for all the bytes |
 | `sha2_from`, `sha2_part` | The same for the bytes from `start` on, or up to `end`, both cut to the length, and for none where `end` is no higher than `start` |
 
-They are about calldata as Solidity encodes it, with less than 2^64 bytes in the last two.
+They are about calldata as Solidity encodes it, with less than 2^64 bytes for dynamic arguments.
 What the precompile answers is a parameter of the model. So nothing is proved of SHA2-256
-itself: seven answers of FIPS 180-4 and of `shasum` are in [Tarn.toml](sha2/Tarn.toml), and
+itself: seven answers of FIPS 180-4 and of `shasum` are in [Tarn.toml](hash/Tarn.toml), and
 the tests compare with `sha256` of Solidity. Where the precompile fails, which on a real
 chain is only for want of gas, this reverts with no data and the original ends with
 INVALID.
@@ -717,13 +703,6 @@ INVALID.
 every length around a block of 64 bytes, calldata cut off anywhere, and offsets and
 lengths that no encoder writes. In the last Tarn may refuse what solc takes and never
 gives another answer.
-
-Two things that Tarn does not do yet showed here:
-
-- One call of the precompile that all methods share is placed where their ways
-  part. With all seven methods of the original in one table a call of one ran
-  the calls of others too, so the ones for memory and calldata are not both here.
-- `bytes` without their padding are refused, as [above](#what-is-checked-by-running).
 
 ## Time and memory
 
@@ -738,9 +717,8 @@ together.
 | merkle | 28 s | 1,826 / 1,879 MB | 308 s | 2,052 / 2,112 MB |
 | date-time | 53 s | 2,501 / 2,554 MB | 256 s | 2,583 / 2,659 MB |
 | ecdsa | 63 s | 1,963 / 2,050 MB | 502 s | 2,211 / 2,272 MB |
-| hash | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
+| hash (Keccak only, before merge) | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
 | sort | 450 s | 2,273 / 2,369 MB | 1,399 s | 2,315 / 2,387 MB |
-| sha2 | 95 s | 1,834 / 1,938 MB | 191 s | 2,512 / 2,730 MB |
 
 The audits of bit and date-time were taken on an earlier version of the library.
 Their code is the same to the byte. Most of the time of sort is the search of the
@@ -828,7 +806,7 @@ Met on the way and left as it is, with no change of the compiler:
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Builds, theorems and Spec.lean of all fifteen. No network
+make check      # Builds, theorems and Spec.lean of all fourteen. No network
 make fetch      # The libraries of Solady, compared with the hashes here
 make reference  # The four builds of the original, and their sizes
 make compare    # Tarn beside them: edges, fuzzed inputs and the gas tables

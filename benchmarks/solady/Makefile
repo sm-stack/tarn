@@ -19,24 +19,18 @@ SOLC ?= $(SVM)/0.8.34/solc-0.8.34
 SOLC36 ?= $(SVM)/0.8.36/solc-0.8.36
 LIBS := fixed-point bit merkle date-time ecdsa hash sort base64 ownable ownable-roles erc20 weth \
   erc721 erc4626
-# Built as a contract without storage, whose proofs are a package of its own.
-PURE := sha2
-ALL  := $(LIBS) $(PURE)
-# Where the proved runtime of one is.
-code = $(if $(filter $(PURE),$1),$1/out/$1.hex,$1/out/Witness.hex)
 
-.PHONY: check $(ALL:%=check-%) copies digest record fetch reference compare audit $(ALL:%=audit-%)
+.PHONY: check $(LIBS:%=check-%) copies digest record fetch reference compare audit $(LIBS:%=audit-%)
 # Lean runs one at a time: a build takes 2.3 GB.
 .NOTPARALLEL:
 
-check: $(ALL:%=check-%)
+check: $(LIBS:%=check-%)
+	python3 ../../tests/tx/sha2/check.py
 	@$(MAKE) --no-print-directory digest
 
 # One library: the build, the proof of its bytes and then its Spec.lean.
 $(LIBS:%=check-%): check-%: copies
 	cd $* && ../$(TARN) build && cd src && lake build +Spec
-$(PURE:%=check-%): check-%: copies
-	cd $* && ../$(TARN) build && cd spec && lake build
 
 # Files that more than one library uses are copies, since a Tarn project reads
 # only its own directory.
@@ -44,7 +38,6 @@ copies:
 	@for file in Words Encoded; do for lib in bit date-time; do \
 	  cmp fixed-point/src/$$file.lean $$lib/src/$$file.lean || exit 1; done; done
 	@for lib in ecdsa sort base64; do cmp hash/src/Given.lean $$lib/src/Given.lean || exit 1; done
-	@cmp hash/src/Given.lean sha2/spec/Given.lean
 	@for file in Words WideProof; do cmp fixed-point/src/$$file.lean erc4626/src/$$file.lean || exit 1; done
 	@cmp erc721/src/Nested.lean erc4626/src/Nested.lean
 	@for file in Owned OwnedSpec; do cmp ownable/src/$$file.lean ownable-roles/src/$$file.lean || exit 1; done
@@ -56,8 +49,8 @@ digest:
 	@while read -r sum file; do grep -q "$$sum" README.md STATEFUL.md || \
 	  { echo "The figures in README.md or STATEFUL.md are of another $$file than proved.sha256"; exit 1; }; done < proved.sha256
 
-record: $(ALL:%=check-%)
-	shasum -a 256 $(foreach p,$(ALL),$(call code,$p)) > proved.sha256
+record: $(LIBS:%=check-%)
+	shasum -a 256 $(foreach p,$(LIBS),$p/out/Witness.hex) > proved.sha256
 
 fetch:
 	@mkdir -p $(UP)/solady
@@ -107,7 +100,8 @@ CLAIMS_bit := Spec.Spec.popCount Spec.Spec.fls
 CLAIMS_merkle := Spec.Merkle.runtime
 CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
 CLAIMS_ecdsa := Spec.Ecdsa.recover_bytes Spec.Ecdsa.message Spec.Ecdsa.canonical_bytes
-CLAIMS_hash := Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff
+CLAIMS_hash := Statements.Verified.bytecode Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff \
+  Spec.Hash.sha2_word Spec.Hash.sha2_all Spec.Hash.sha2_part Spec.Hash.sha2_from
 CLAIMS_sort := $(addprefix Spec.Sorted.,searchSorted_finds sort_sorts hasDuplicate_iff copy_runs union_runs)
 CLAIMS_base64 := Spec.Base64.runtime_encode Spec.Base64.runtime_decode Spec.Base64.runtime_round_trip
 CLAIMS_ownable := OwnedSpec.OwnedSpec.complete_result Spec.OwnableSpec.runtime_stranger Spec.OwnableSpec.runtime_create
@@ -121,19 +115,14 @@ CLAIMS_erc721 := Spec.NftSpec.runtime_every_call Spec.NftSpec.runtime_stranger S
 # runtime_mint and runtime_redeem, which are of the form of deposit and withdraw,
 # runtime_worth and runtime_create. All nine passed --strict-axioms by hand.
 CLAIMS_erc4626 := $(addprefix Spec.VaultSpec.runtime_,every_call stranger deposit withdraw round_trip)
-CLAIMS_sha2 := Spec.Sha.sha2_word Spec.Sha.sha2_all Spec.Sha.sha2_part Spec.Sha.sha2_from
 
-audit: $(ALL:%=audit-%)
+audit: $(LIBS:%=audit-%)
 	@$(MAKE) --no-print-directory digest
 
 $(LIBS:%=audit-%): audit-%: check-%
 	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
 	cd $* && ../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms
 	cd $*/src && lake env leanchecker --fresh Spec
-$(PURE:%=audit-%): audit-%: check-%
-	cd $* && ../$(TARN) audit --summary && ../$(TARN) audit
-	cd $*/spec && ../../$(TARN) audit $(CLAIMS_$*:%=--claim %) --strict-axioms
-	cd $*/spec && lake env leanchecker --fresh Spec
 
 # Gas that each code spends up to the jump to a method, from the first word of
 # calldata alone: the jump is the first JUMPI after a PUSH of the selector.
@@ -164,7 +153,7 @@ METHODS_hash := hash($(W)) hash($(W),$(W)) hash($(W),$(W),$(W)) hash($(W),$(W),$
   hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
   hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
   hash(bytes32[]) eq(bytes32,bytes) eq(bytes,bytes32) hash(bytes,uint256,uint256) hash(bytes,uint256) hash(bytes) \
-  hashCalldata(bytes,uint256,uint256) hashCalldata(bytes,uint256) hashCalldata(bytes)
+  hashCalldata(bytes,uint256,uint256) hashCalldata(bytes,uint256) hashCalldata(bytes) sha2(bytes32) sha2(bytes,uint256,uint256) sha2(bytes,uint256) sha2(bytes)
 METHODS_sort := isSorted(uint256[]) isSortedAndUniquified(uint256[]) searchSorted(uint256[],uint256) \
   inSorted(uint256[],uint256) insertionSort(uint256[]) sort(uint256[]) hasDuplicate(uint256[]) copy(uint256[]) \
   reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
@@ -188,7 +177,6 @@ METHODS_erc4626 := $(METHODS_token) asset() totalAssets() convertToShares(uint25
   previewDeposit(uint256) previewMint(uint256) previewWithdraw(uint256) previewRedeem(uint256) maxDeposit(address) \
   maxMint(address) maxWithdraw(address) maxRedeem(address) deposit(uint256,address) mint(uint256,address) \
   withdraw(uint256,address,address) redeem(uint256,address,address)
-METHODS_sha2 := sha2(bytes32) sha2(bytes,uint256,uint256) sha2(bytes,uint256) sha2(bytes)
 WRAP_fixed-point := FixedPoint
 WRAP_bit := Bit
 WRAP_merkle := Merkle
@@ -203,17 +191,17 @@ WRAP_erc20 := Token
 WRAP_weth := Wrapped
 WRAP_erc721 := Nft
 WRAP_erc4626 := Vaulted
-WRAP_sha2 := Sha
 
-.PHONY: entry $(ALL:%=entry-%)
+.PHONY: entry $(LIBS:%=entry-%)
 entry:
 	@echo "| Method | Tarn | upstream | osaka | ir | ir-clz |"; echo "| --- | ---: | ---: | ---: | ---: | ---: |"
-	@for lib in $(ALL); do $(MAKE) --no-print-directory entry-$$lib || exit 1; done
+	@for lib in $(LIBS); do $(MAKE) --no-print-directory entry-$$lib || exit 1; done
 
-$(ALL:%=entry-%): entry-%:
+$(LIBS:%=entry-%): entry-%:
 	@zeros=$$(printf '%0320d' 0); for method in $(foreach m,$(METHODS_$*),'$(m)'); do \
 	  sel=$$(cast sig "$$method" | cut -c3-); row="| $$method |"; \
-	  for code in $(call code,$*) $(foreach b,upstream osaka ir ir-clz,$(OUT)/$(b)/$(WRAP_$*).bin-runtime); do \
+	  case "$$method" in sha2*) wrap=Sha ;; *) wrap=$(WRAP_$*) ;; esac; \
+	  for code in $*/out/Witness.hex $(foreach b,upstream osaka ir ir-clz,$(OUT)/$(b)/$$wrap.bin-runtime); do \
 	    gas=$$($(EVMRUN) trace $$code $$sel$$zeros | awk -v code="$$(tr -d '\n' < $$code | sed 's/^0x//')" -v sel=$$sel ' \
 	      { gas += $$3 } \
 	      $$2 ~ /^PUSH[1-4]$$/ { n = 2 * substr($$2, 5); found = found || substr("00000000", n + 1) substr(code, 2 * $$1 + 3, n) == sel } \

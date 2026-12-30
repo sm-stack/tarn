@@ -950,10 +950,29 @@ impl Ordered {
         Ok(())
     }
 
+    /// Use the same workload as the runtime scorer. Explicit method weights
+    /// take precedence. A fallback call supplies no evidence about the table.
+    fn method_weights(&self, methods: &[(String, u32)]) -> Result<Vec<(u32, u32)>> {
+        if !self.weights.is_empty() { return weighted(&self.weights, methods); }
+        if methods.is_empty() { return Ok(Vec::new()); }
+        let mut counts: BTreeMap<_, u64> = methods.iter().map(|(_, id)| (*id, 0)).collect();
+        for case in self.selected() {
+            if let Some(count) = case.method(methods)?.and_then(|id| counts.get_mut(&id)) {
+                *count += case.weight();
+            }
+        }
+        let peak = counts.values().copied().max().unwrap_or(0);
+        if peak == 0 { return Ok(Vec::new()); }
+        // Case weights are u64. Preserve nonzero weights on the u32 wire.
+        let scale = peak.div_ceil(u64::from(u32::MAX));
+        Ok(counts.into_iter().map(|(id, n)| (id, n.div_ceil(scale) as u32)).collect())
+    }
+
     fn compile(&self, asked: Asked) -> Result<()> {
         progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
-        let mut methods = if self.weights.is_empty() { Vec::new() } else { self.methods()? };
-        let weights = weighted(&self.weights, &methods)?;
+        let workload = !self.raw && (!self.test.is_empty() || !self.profiled.is_empty());
+        let mut methods = if workload || !self.weights.is_empty() { self.methods()? } else { Vec::new() };
+        let weights = self.method_weights(&methods)?;
         let script = include_str!("TxExport.lean")
             .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
@@ -1276,6 +1295,30 @@ mod tests {
         let told = |strict| String::from_utf8(run("echo $LEAN_ABORT_ON_PANIC $TARN_STRICT_TRIALS", strict).unwrap()).unwrap();
         assert_eq!(told(true), "1 1\n");
         assert!(told(false).starts_with('1'));
+    }
+
+    #[test]
+    fn dispatch_counts_the_selected_workload() {
+        let methods = [("a()".to_owned(), 1), ("b()".to_owned(), 2)];
+        let cases = r#"
+[[test]]
+name = "one"
+fn = "a"
+returns = []
+[[test]]
+name = "two"
+selector = "00000001"
+returns = []
+[[test]]
+name = "bad"
+fn = "b"
+revert = ""
+"#;
+        assert_eq!(project(cases).method_weights(&methods).unwrap(), [(1, 2), (2, 0)]);
+        let profile = format!("{cases}\n[[profile]]\nname='hot'\nfn='b'\nweight=7");
+        assert_eq!(project(&profile).method_weights(&methods).unwrap(), [(1, 0), (2, 7)]);
+        let explicit = format!("{profile}\n[weights]\na=9");
+        assert_eq!(project(&explicit).method_weights(&methods).unwrap(), [(1, 9)]);
     }
 
     #[test]

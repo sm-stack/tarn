@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 import {Beside} from "./Beside.sol";
 
-/// sha2/ beside the SHA2-256 helpers of EfficientHashLib of Solady. `sha256` of
+/// The hash contract beside the SHA2-256 helpers of EfficientHashLib of Solady. `sha256` of
 /// Solidity says what each answer has to be.
 contract Sha2Test is Beside {
     string constant WORD = "sha2(bytes32)";
@@ -16,7 +16,7 @@ contract Sha2Test is Beside {
     }
 
     function with(string memory wrapper) private {
-        installFile("sha2/out/sha2.hex", wrapper);
+        install("hash", wrapper);
     }
 
     function text(uint256 seed, uint256 n) private pure returns (bytes memory out) {
