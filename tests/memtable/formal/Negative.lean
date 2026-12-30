@@ -32,14 +32,15 @@ theorem rejectWrite :
 
 /-! ### The test of an index -/
 
--- Before the last write of a turn: whether the index is below the size.
-private def test := [0x84,0x81,0x10,0x61,0x0e,0x6b]
+-- Match the exit of the inner loop and the bound check before the last
+-- write. The jump destination moves when the dispatch table changes.
+private def test := [0x5b,0x50,0x84,0x81,0x10,0x61]
 
 theorem originalTest : stood sortBlock sortInfo test = true := by decide +kernel
 
 /-- Whether it is above the size, and whether the size is not zero. -/
 theorem rejectTest :
-    (refused sortBlock sortInfo test [0x84,0x81,0x11,0x61,0x0e,0x6b] &&
-     refused sortBlock sortInfo test [0x84,0x15,0x15,0x61,0x0e,0x6b]) = true := by decide +kernel
+    (refused sortBlock sortInfo test [0x5b,0x50,0x84,0x81,0x11,0x61] &&
+     refused sortBlock sortInfo test [0x5b,0x50,0x84,0x15,0x15,0x61]) = true := by decide +kernel
 
 end Verified

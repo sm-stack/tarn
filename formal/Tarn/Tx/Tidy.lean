@@ -462,15 +462,20 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       let st := c.wants [x] [x'] st
       decide (x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
     | _ => false
-  | .peek i n _ j p,b,turn,st => match b with
-    | .peek i' n' _ j' p' =>
-      let st := c.wants [i,n] [i',n'] st
-      decide (i' = c.at_ st i ∧ n' = c.at_ st n) && c.has st i && (c.both st j j').any (copies c fin p p' turn)
+  | .write t x y p,b,turn,st => match b with
+    | .write t' x' y' p' =>
+      let st := c.wants [x,y] [x',y'] st
+      decide (t' = t ∧ x' = c.at_ st x ∧ y' = c.at_ st y) && c.has st x && c.has st y && copies c fin p p' turn st
     | _ => false
-  | .poke i n _ x p,b,turn,st => match b with
-    | .poke i' n' _ x' p' =>
+  | .peek d i n _ j p,b,turn,st => match b with
+    | .peek d' i' n' _ j' p' =>
+      let st := c.wants [i,n] [i',n'] st
+      decide (d' = d ∧ i' = c.at_ st i ∧ n' = c.at_ st n) && c.has st i && (c.both st j j').any (copies c fin p p' turn)
+    | _ => false
+  | .poke d i n _ x p,b,turn,st => match b with
+    | .poke d' i' n' _ x' p' =>
       let st := c.wants [i,x,n] [i',x',n'] st
-      decide (i' = c.at_ st i ∧ x' = c.at_ st x ∧ n' = c.at_ st n) && c.has st i && c.has st x && copies c fin p p' turn st
+      decide (d' = d ∧ i' = c.at_ st i ∧ x' = c.at_ st x ∧ n' = c.at_ st n) && c.has st i && c.has st x && copies c fin p p' turn st
     | _ => false
   | .bytes off len _ _ p,b,turn,st => match b with
     | .bytes off' len' _ _ p' =>
@@ -502,10 +507,10 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
           copies c fin p p' (some (free,h.js,h'.js)) st && copies c fin q q' turn st
     | _ => false
   | .built _ _ wide p l o q,b,turn,st => match b with
-    | .built _ _ wide' p' l' o' q' => Bool.beq wide'.isSome wide.isSome && copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
+    | .built _ _ wide' p' l' o' q' => l'.across == l.across && Bool.beq wide'.isSome wide.isSome && copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
     | _ => false
   | .take l _ o p,b,turn,st => match b with
-    | .take l' _ o' p' => c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
+    | .take l' _ o' p' => decide (l'.span = l.span) && c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
     | _ => false
   | .relay ok,b,_,_ => match b with
     | .relay ok' => decide (ok' = ok)

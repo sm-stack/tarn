@@ -394,7 +394,7 @@ def builtOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base start
   g.all wordy && w.low.all wordy && (begin g base start s).any fun t =>
     b.check g w code base (l.way w code base) (fun fs stop size t =>
       o.check g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t fun r => (shut r).any (go (kept g o.binds fs)))
-      ⟨none,base+1⟩ fs start (base+1) t none
+      ⟨none,base+1,[]⟩ fs start (base+1) t none
 
 /-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
     for its address and for the length of bytes it sends on. `past` is there in
@@ -736,7 +736,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
         fun d r hr st e2 own2 m2 s he2 hm2 _ => ?_
       · cases off <;> try contradiction
         cases ho
-        exact Lead.lies_ok (gr := .first base) v gw lies he1 hm1 rfl hh hn
+        exact Lead.lies_ok v gw lies he1 hm1 hh.1.1 hh.2.1 hn
       obtain ⟨u,hu,hp⟩ := Option.any_eq_true _ _ |>.mp hr
       refine shut_ok (z := (e2 = ·)) (a := e.arr) lw hu (z' := fun e => Reach (b.binds ++ o.binds) z e ∧ Low g cd e (kept g o.binds fs')) ?_
         (checkIn_ok v cd {ex with ret := d} size known p _ u goal past _ k hp (fun _ h => h.2) fun d' t st' =>

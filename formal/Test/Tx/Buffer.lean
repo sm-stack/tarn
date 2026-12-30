@@ -310,13 +310,13 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
         (true,Named.refused <| [("head",headOk c.g c.w h body.binds t j)] ++ ends ++
             [("flat",j.tags.all flat),("stays",decide (remember flat j.mem = j.mem)),("count",elem h.count fs)],
           (o.go j).any fun u => (DAG.fork c.g c.w c.code u h.test).any fun (a,b) =>
-            body.check c.g c.w c.code c.base o (fun _ _ _ _ => false) ⟨none,size⟩ [] at_ size a
+            body.check c.g c.w c.code c.base o (fun _ _ _ _ => false) ⟨none,size,[]⟩ [] at_ size a
               (some ⟨pace.last at_,size+pace.room,turned c.w h j,at_,b,settles c.w h.js body.binds b⟩) &&
-            rest.check c.g c.w c.code c.base o (c.takes l) ⟨none,c.base+1⟩ (kept c.g h.ids fs) at_ (size+pace.room) b none)
+            rest.check c.g c.w c.code c.base o (c.takes l) ⟨none,c.base+1,[]⟩ (kept c.g h.ids fs) at_ (size+pace.room) b none)
     | .step _,p => match goes with
       | some s =>
         let (ps,stop',t) := c.asks p fs stop s
-        (true,ps.refused,t.any fun t => (next p).check c.g c.w c.code c.base (c.way l) (c.takes l) ⟨none,c.base+1⟩ fs stop' (c.base+1) t none)
+        (true,ps.refused,t.any fun t => (next p).check c.g c.w c.code c.base (c.way l) (c.takes l) ⟨none,c.base+1,[]⟩ fs stop' (c.base+1) t none)
       | none => (false,[],false)
     | _,_ => (false,[],false)
 
@@ -864,7 +864,7 @@ private def log_ : DAG.Out := .log []
 
 /-- 32 is returned, and a log has 170 and 31, the first put before the second. -/
 private def above : Case := regions (put 32 64 ++ put 31 128 ++ put 170 96 ++ logs 96 160 ++ from_ 64 96 ++ [0xf3])
-  (first (.built 14 1 none (.put 6 19 (.done 20)) ⟨{xs := [15]},[13],13⟩ log_ (.done 16)))
+  (first (.built 14 1 none (.put 6 19 (.done 20)) {lead := {xs := [15]},places := [13],off := 13} log_ (.done 16)))
 /-- 32 is logged, and 32 and 31 are returned. -/
 private def taken (size stop : Nat) : Case := regions (put 32 64 ++ logs 64 96 ++ put 31 96 ++ from_ 64 stop ++ [0xf3])
   (first (.take {} 16 log_ (.put 6 14 (.done size))))
@@ -890,7 +890,7 @@ found replies true on (data 3)
 bars {again 31 6 with steps := first (.built 4 0 none (.put 6 13 (.done 16)) {off := 4} log_ (.done 16))}
   by beyond (bare (again 31 6).g) 4 13 0 under again 31 6 on (data 3)
 -- It starts at the end, and the word before it has no room of its own.
-bars {again 170 15 with steps := first (.built 13 0 none (.done 16) ⟨{xs := [15]},[4],4⟩ log_ (.done 16))}
+bars {again 170 15 with steps := first (.built 13 0 none (.done 16) {lead := {xs := [15]},places := [4],off := 4} log_ (.done 16))}
   by beyond (bare (again 170 15).g) 4 13 0 under again 170 15 on (data 3)
 -- The lower region is written while the upper one is open.
 bars edit beside 27 64 by beneath 64 [.word 64 (.lit 0)] under beside on (data 3)
@@ -898,7 +898,7 @@ bars edit beside 27 64 by beneath 64 [.word 64 (.lit 0)] under beside on (data 3
 refuses taken 16 96 by "less" on (data 3)
 -- What starts anew is the upper region and not the lower one.
 bars {anew with steps := first (.built 13 0 none (.put 6 14 (.clear 4 (.put 15 13 (.done 16)))) {off := 4} log_ (.done 16))}
-  by Stand.starts ⟨some (13,0),0⟩ anew.g 64 4 under anew on (data 3)
+  by Stand.starts ⟨some (13,0),0,[]⟩ anew.g 64 4 under anew on (data 3)
 -- A reply is returned, and the flow reverts with it.
 bars replies false by relays (replies true).code ⟨25,[],[]⟩ false under replies true on (data 3)
 
@@ -916,13 +916,13 @@ private def table (body : List Nat) (steps : Grow) : Case where
 
 /-- The first word over the second one, and both are returned. -/
 private def over (i a : Nat) : Case := table (P 64 ++ [0x51] ++ P 96 ++ [0x52] ++ from_ 64 128 ++ [0xf3])
-  (.peek i 16 a 18 (.poke 17 16 13 18 (.done 15)))
+  (.peek 0 i 16 a 18 (.poke 0 17 16 13 18 (.done 15)))
 /-- The word at index `x` over the first one, after the test of `x`. -/
 private def pick (steps : Grow → Grow) : Case := table (P 2 ++ len ++ [0x10] ++ P 41 ++ [0x57,0x5f,0x5f,0xfd,0x5b] ++
     len ++ P 5 ++ [0x1b] ++ P 64 ++ [0x01,0x51] ++ P 64 ++ [0x52] ++ from_ 64 128 ++ [0xf3])
-  (steps (.peek 1 16 21 18 (.poke 12 16 4 18 (.done 15))))
+  (steps (.peek 0 1 16 21 18 (.poke 0 12 16 4 18 (.done 15))))
 /-- The first word is returned from below the region, which nothing takes. -/
-private def closed : Case := {table (P 64 ++ [0x51,0x5f,0x52] ++ P 32 ++ [0x5f,0xf3]) (.peek 12 16 4 18 (.done 0)) with
+private def closed : Case := {table (P 64 ++ [0x51,0x5f,0x52] ++ P 32 ++ [0x5f,0xf3]) (.peek 0 12 16 4 18 (.done 0)) with
   out := .close, goes := .finish [18]}
 
 found over 12 4 on (data 3)
@@ -931,7 +931,7 @@ found pick (.require 22 []) on (data 1)
 found pick (.require 22 []) on (data 3)
 found closed on (data 3)
 -- The read is of the second word, and the write goes to the first one.
-bars over 17 13 by spot (bare (over 17 13).g) (Stand.starts ⟨none,0⟩ (over 17 13).g 64) (some 64) 4 17 under over 12 4 on (data 3)
+bars over 17 13 by spot (bare (over 17 13).g) (Stand.starts ⟨none,0,[]⟩ (over 17 13).g 64) (some 64) 4 17 under over 12 4 on (data 3)
 bars edit (over 12 4) 31 96 by (over 12 4).code == (edit (over 12 4) 31 96).code under over 12 4 on (data 3)
 bars edit (over 12 4) 34 64 by (over 12 4).code == (edit (over 12 4) 34 64).code under over 12 4 on (data 3)
 -- Index 2 is that of no word, and neither is one that no test is about. Memory
@@ -941,7 +941,7 @@ example : (isBelow (bare (over 12 4).g) [22] 1 16,isBelow (bare (over 12 4).g) [
 example : Case.holds (over 16 14) (found% Case.search (over 12 4)) = false := by decide +kernel
 -- The flow has the test after the read.
 example : Case.holds (pick fun p => match p with
-    | .peek i n a j p => .peek i n a j (.require 22 [] p)
+    | .peek 0 i n a j p => .peek 0 i n a j (.require 22 [] p)
     | p => p) (found% Case.search (pick (.require 22 []))) = false := by decide +kernel
 -- A turn knows its index small only where the count is.
 example : (tallied (over 12 4).g ⟨18,12,22,22,1,[],[],false⟩ [],tallied (over 12 4).g ⟨18,12,22,22,1,[],[],false⟩ [1]) = ([],[18,1]) := by
@@ -1118,4 +1118,56 @@ example : (grows.passes (found% grows.find [17]) [17] || grows.passes (found% gr
 
 /-- info: 'Test.Tx.Buffer.out_parts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms out_parts
+
+/-! ### Indexed frames -/
+
+namespace Frames
+
+private def first := Regions.first 64
+private def second := first.push 96 0 (by decide) (fun _ => none)
+private def third := second.push 128 0 (by decide) (fun _ => none)
+private def fourth := third.push 160 0 (by decide) (fun _ => none)
+private def changed (i : Nat) : Nat := if i = 96 then 17 else 0
+
+private theorem depthTwo : Lies fourth none (refill Kernel.noEnv (setRegion Kernel.noEnv.arr 2 [17])) changed := by
+  have start : Lies fourth none Kernel.noEnv (fun _ => 0) := by
+    refine ⟨rfl,?_,nofun⟩
+    intro k hk
+    change k < 3 at hk
+    match k with
+    | 0 => exact ⟨rfl,by decide,nofun⟩
+    | 1 => exact ⟨rfl,by decide,nofun⟩
+    | 2 => exact ⟨rfl,by decide,nofun⟩
+    | k+3 => omega
+  refine start.write (k := 1) (bs := [17]) ⟨by decide,rfl⟩ (by decide) rfl ?_ rfl
+  intro i hi
+  change i < 96 ∨ 128 ≤ i at hi
+  exact ite_eq_right (by omega)
+
+example : ¬ (fourth.push 160 0 (by decide) (fun _ => some [])).Writable 3 := by
+  intro h
+  cases h.2
+
+-- The same depth can be shortened without changing any other frame.
+example : Lies fourth none (refill Kernel.noEnv
+    (setRegion (setRegion Kernel.noEnv.arr 2 [17]) 2 [])) changed :=
+  depthTwo.trim (e := refill Kernel.noEnv (setRegion Kernel.noEnv.arr 2 [17])) (k := 2) (.inr ⟨by decide,rfl⟩) (xs := [17]) rfl
+
+-- The requested slice can start below the top. Every boundary matters.
+private def adjacent := ((first.push 65 0 (by decide) (fun _ => none)).push 66 0 (by decide)
+  (fun _ => none)).push 67 0 (by decide) (fun _ => none)
+private def lists (k : Nat) := [k]
+example : adjacent.slice lists 1 2 = some [3,2,1] := by decide +kernel
+example : fourth.slice lists 1 2 = none := by decide +kernel
+
+private def openFour : Stand := ((({most := 65} : Stand).above 1 0 66).above 2 0 67).above 3 0 68
+example : openFour.range (4 : Nat) 1 2 = some (3,none) := by decide +kernel
+example : openFour.range (4 : Nat) 1 3 = none := by decide +kernel
+example : (openFour.above 4 1 101).range (5 : Nat) 0 4 = none := by decide +kernel
+example : Regions.Keeps true [1,2] [3,4] := rfl
+example : ¬ Regions.Keeps true [1,2] [3] := by intro h; cases h.length
+example : ¬ Regions.Keeps false [1,2] [3,4] := by intro h; cases h
+
+end Frames
+
 end Test.Tx.Buffer

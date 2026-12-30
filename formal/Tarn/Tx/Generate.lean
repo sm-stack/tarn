@@ -622,10 +622,10 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
 /-- What `Grow.check` asks of the counts of loops, before any code is looked at:
     the search for a head state would lose which count it is. -/
 def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option String
-  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs | .peek _ _ _ j p,fs => uncounted g inner p (kept g [j] fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs | .peek _ _ _ _ j p,fs => uncounted g inner p (kept g [j] fs)
   | .require i _ p,fs => uncounted g inner p (learnt g true i fs)
   | .fork i a b,fs => uncounted g inner a (learnt g true i fs) <|> uncounted g inner b (learnt g false i fs)
-  | .put _ _ p,fs | .poke _ _ _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
+  | .write _ _ _ p,fs | .put _ _ p,fs | .poke _ _ _ _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
   | .clear _ p,fs => uncounted g inner p fs
   | .loop h _ pace a p,fs =>
     let c := bare g
@@ -649,19 +649,19 @@ def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option
     the bytes are complete. -/
 partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
     (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) (over : Option (Nat × Nat)) :
-    Grow → List Nat → Stop → CState → Option Turn → Except Fault Discovery
-  | p,fs,stop,s,turn => do
+    Grow → List Nat → Stop → CState → Option Turn → (parents : List (Nat × Option (Nat × Nat)) := []) → Except Fault Discovery
+  | p,fs,stop,s,turn,parents => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Stop) (s : CState) := do
-      let next ← grown g w code l base fin over p fs stop s turn
+      let next ← grown g w code l base fin over p fs stop s turn parents
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
     let known (len : Nat) : Except Fault Unit := do
       unless elem len fs do throw s!"node {len} says how many bytes to copy, and no test before the copy leaves it below 2^64"
-    let within (i n a : Nat) : Except Fault Unit := do
-      let up : Stand := ⟨over,0⟩
-      unless inTable c (up.starts g base) (up.literal base) fs stop.top a i n do
+    let within (d i n a : Nat) : Except Fault Unit := do
+      let up : Stand := ⟨over,0,parents⟩
+      unless up.cell g base fs stop d a i n do
         throw s!"nothing on the way says that word {i} is one of the {n} of the table"
     let back (what : String) (head : CState) (goal : Stop) (js ys : List Nat) : Except Fault Discovery := do
       unless comes g stop.top goal.top js ys && heirs (comes g · · js ys) stop.low goal.low do
@@ -701,15 +701,19 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       -- What follows the last hand-over is in one of the two.
       return {no with spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
                       methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
+    | .write temp x y p => do
+      let (xs,t) ← reach w code l s (some (max (w.atN x) (w.atN y)))
+      let some u := store g w code t temp x y | .error (stopped code t s!"write at PC {t.pc}")
+      on xs p fs stop u
     | .put x stop' p => do
       let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop.top] (putWord g w code base stop.top stop' x) s
       on xs p fs {stop with top := stop'} t
-    | .peek i n a j p => do
-      within i n a
+    | .peek d i n a j p => do
+      within d i n a
       let (xs,u) ← place (α := CState) w code l (some (w.atN a)) s!"no read of word {i} of a table" (· == EVM.ofStock .mload) (peekAt g w stop code a j) s
       on xs p (kept g [j] fs) stop u
-    | .poke i n a x p => do
-      within i n a
+    | .poke d i n a x p => do
+      within d i n a
       let (xs,t) ← write s!"no write of node {x} to word {i} of a table" .mstore [x,a] (pokeAt g w code base a x) s
       on xs p fs stop t
     | .under x stop' p => do
@@ -740,7 +744,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
-        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
+        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
@@ -750,6 +754,12 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless q.free do throw s!"the state after the loop goes by a word of a turn, {Gen.state q.past}"
       back "way out of a loop" q.past q.at_ js ys
     | .built start room wide b f out p => do
+      if wide.isNone && f.across then
+        unless b.suffix do throw "a suffix may only append to its list"
+        return ← grown g w code l base (fun _ stop' size t => do
+          let (xs,u) ← passed g w code l base over f stop'.top size fs out t
+          let some u := u | return {spans := xs}
+          on xs p (kept g out.binds fs) stop u) over b fs stop s none parents
       let end_ := wide.elim stop.top (·.roof)
       if let some ⟨roof,each,count⟩ := wide then
         if stop.low.isSome then throw "a list grows under another that lies on one"
@@ -764,8 +774,10 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
           | some l => pure (l : Stop)
           | none => throw "a list is lost under another"
         on ys p (kept g out.binds fs') stop u) (some (end_,room)) b fs {top := start, low := wide.map fun _ => stop.top} {s with mem := remember flat s.mem} none
+          (if wide.isSome then [] else (stop.top,over) :: parents)
     | .take f size out p => do
-      let (xs,u) ← passed g w code l base over f stop.top size fs out s
+      let some (last,origin) := Stand.range ⟨over,0,parents⟩ stop f.span.1 f.span.2 | throw "the lists do not touch"
+      let (xs,u) ← passed g w code l base origin f last size fs out s
       let some u := u | return {spans := xs}
       on xs p (kept g out.binds fs) stop u
     | .relay ok => do
@@ -773,7 +785,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
       return {spans := xs}
     | .clear stop' p => do
-      unless Stand.starts ⟨over,0⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
+      unless Stand.starts ⟨over,0,parents⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
       on [] p fs {stop with top := stop'} {s with mem := remember flat s.mem}
 
 partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :

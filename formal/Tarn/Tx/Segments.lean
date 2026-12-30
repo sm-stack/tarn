@@ -393,7 +393,7 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       let first ← part (← `(opens $g $w $p $fs $s $at_))
       let base ← `(($p).base)
       let inside (x : Term) : CommandElabM Term := do
-        fill base (← `(($p).closing $g $w $code $x)) (← `(⟨none,$base+1⟩)) (← `(none)) (← `(($p).fills)) at_ filled
+        fill base (← `(($p).closing $g $w $code $x)) (← `(⟨none,$base+1,[]⟩)) (← `(none)) (← `(($p).fills)) at_ filled
       match rest with
       | none => `(opens_last $first $(← inside (← `(none))))
       | some (x,rest) => do

@@ -1056,10 +1056,10 @@ theorem Read.get_lt {cd s ex} {v : Nat → Nat} (q : Read) : q.get cd s ex v < W
     | exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
 
 theorem Pairing.hands_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat → Nat} {rel : σ → Kernel.Env → Kernel.Env → Prop} {P : Nat → Prop}
-    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) {x x' o o' st} {k k' : List Nat → Tail} {e1 e1'} (s : Own)
+    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) {x x' o o' st} {k k' : List Nat → Tail} {e1 e1'} (s : Own) (bs : (Nat → List Nat) → List Nat)
     (h : c.hands fin x x' o o' st = true) (r : rel st e1 e1') (eq : e1.arr = e1'.arr)
     (same : ∀ d st e e' s, fin st = true → rel st e e' → e.arr = e'.arr → k d e s = k' d e' s) :
-    o.eval A cd ex (fun e => x.bytes (A e) ++ contents e) k e1 s = o'.eval B cd ex (fun e => x'.bytes (B e) ++ contents e) k' e1' s := by
+    o.eval A cd ex (fun e => x.bytes (A e) ++ bs e.arr) k e1 s = o'.eval B cd ex (fun e => x'.bytes (B e) ++ bs e.arr) k' e1' s := by
   unfold Pairing.hands at h
   dsimp only at h
   have known := fun zs => l.wants (x.args ++ o.args) zs r
@@ -1077,7 +1077,7 @@ theorem Pairing.hands_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
       simp only [Lead.map,Lead.bytes,Option.map_some]
       rw [map_same (xs := xs) fun y m => h y (List.mem_cons_of_mem _ m),← h s List.mem_cons_self]
   have lead := lead fun y m => all y (List.mem_append_left _ m)
-  have bytes : contents e1 = contents e1' := congrFun eq 0
+  have bytes := congrArg bs eq
   have outs : ∀ y ∈ o.args, _ := fun y m => all y (List.mem_append_right _ m)
   split at h
   · simp only [Out.eval]; rw [lead,bytes]
@@ -1213,7 +1213,23 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       simp only [lay,layUnder,contents,unders_same eq,eq]
       exact ih _ _ _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
     · cases h
-  | peek i n _ j p ih =>
+  | write t x y p ih =>
+    intro b turn st o o' k k' e e' s h r eq go
+    unfold copies at h
+    split at h
+    · dsimp only at h
+      have known := fun zs => l.wants [x,y] zs r
+      generalize now : c.wants [x,y] _ _ = st at h
+      have r : rel st e e' := by rw [← now]; exact known _
+      clear known
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨rfl,rfl,rfl⟩,hx⟩,hy⟩,h⟩ := h
+      simp only [Grow.run,l.has r hx,l.has r hy]
+      split
+      · rfl
+      · exact ih _ _ _ _ _ _ _ _ _ _ _ _ h r eq go
+    · cases h
+  | peek d i n _ j p ih =>
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
@@ -1223,13 +1239,13 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
-      obtain ⟨⟨⟨rfl,rfl⟩,has⟩,st',bo,h⟩ := h
+      obtain ⟨⟨⟨rfl,rfl,rfl⟩,has⟩,st',bo,h⟩ := h
       simp only [Grow.run]
       rw [l.has r has]
-      simp only [contents,eq]
+      simp only [eq]
       exact ih _ _ _ _ _ _ _ _ _ _ _ _ h (l.both r bo (l.words (loadWord_lt _ _))) eq go
     · cases h
-  | poke i n _ x p ih =>
+  | poke d i n _ x p ih =>
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
@@ -1239,10 +1255,10 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨⟨⟨⟨rfl,rfl,rfl⟩,hi⟩,hx⟩,h⟩ := h
+      obtain ⟨⟨⟨⟨rfl,rfl,rfl,rfl⟩,hi⟩,hx⟩,h⟩ := h
       simp only [Grow.run]
       rw [l.has r hi,l.has r hx]
-      simp only [lay,contents,unders_same eq,eq]
+      simp only [eq]
       exact ih _ _ _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
     · cases h
   | bytes off len _ _ p ih | raw off len _ p ih =>
@@ -1336,17 +1352,21 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
     unfold copies at h
     split at h
     · rename_i wide' _ _ _ _
-      obtain ⟨both,h⟩ := Bool.and_eq_true_iff.mp h
-      simp only [Grow.run,eq]
+      simp only [Bool.and_eq_true,beq_iff_eq] at h
+      obtain ⟨⟨across,both⟩,h⟩ := h
+      have open_ : wide'.isNone = wide.isNone := by cases wide <;> cases wide' <;> first | rfl | cases both
+      simp only [Grow.run,eq,across,open_]
       refine ihp _ ex _ none _ _ _ _ _ _ _ s h (l.fill _ _ r) rfl fun _ _ _ s h r same =>
-        Pairing.hands_ok l _ cd ex s h r same fun d _ _ _ s h r same => ihq _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h (l.fill _ _ r) ?_ go
-      cases wide <;> cases wide' <;> first | rfl | exact unders_same same | cases both
+        Pairing.hands_ok l _ cd ex s (· 0) h r same fun d _ _ _ s h r same => ihq _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h (l.fill _ _ r) ?_ go
+      simp only [unders_same same]; rfl
     · cases h
   | take f _ out p ih =>
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
-    · exact Pairing.hands_ok l _ cd ex s h r eq fun d _ _ _ s h r same => ih _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h r same go
+    · simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      simp only [Grow.run,h.1]
+      exact Pairing.hands_ok l _ cd ex s (fun a => gathered a f.span.1 f.span.2) h.2 r eq fun d _ _ _ s h r same => ih _ {ex with ret := d} _ _ _ _ _ _ _ _ _ s h r same go
     · cases h
   | clear _ p ih =>
     intro b turn st o o' k k' e e' s h r eq go
@@ -1392,7 +1412,7 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
     b.eval A cd ex (o.eval A cd ex (fun e => x.bytes (A e) ++ contents e) fun d e2 => k d (refill e2 e.arr)) (fill e []) s =
       b'.eval B cd ex (o'.eval B cd ex (fun e => x'.bytes (B e) ++ contents e) fun d e2 => k' d (refill e2 e'.arr)) (fill e' []) s :=
   b.copies_ok l _ cd ex _ _ _ _ _ _ _ _ _ s ok (l.fill _ _ r) rfl fun _ _ _ s h r eq =>
-    Pairing.hands_ok l fin cd ex s h r eq fun d _ _ _ s h r _ => same d _ _ _ s h (l.fill _ _ r)
+    Pairing.hands_ok l fin cd ex s (· 0) h r eq fun d _ _ _ s h r _ => same d _ _ _ s h (l.fill _ _ r)
 
 /-- What `follow` knows is enough for it. -/
 theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) (hb : CtxOk gb m.b)

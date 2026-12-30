@@ -17,7 +17,7 @@ def DAG.heaped : List Nat := []
 /-- The second of two lists that a loop writes. -/
 def DAG.second (_ : List Nat) : List Nat := []
 /-- The list of a loop that runs while another list lies open. -/
-def DAG.upon (_ : List Nat) : List Nat := []
+def DAG.upon (_ : Nat) (_ : List Nat) : List Nat := []
 /-- A table of so many words. -/
 def DAG.table (_ : Nat) : Array U256 := #[]
 /-- The same in the loop that makes it, which has made so many. -/
@@ -325,6 +325,22 @@ theorem lead_held (cd : TxCall) (xs ws : List Nat) (more : List Bit) {a bs : Lis
 theorem lead_typed_held (cd : TxCall) (sel : Nat) (xs ws : List Nat) (more : List Bit) {a bs : List Nat} (held : bs = wordsBytes ws)
     (is : a = flat cd (xs.map .word ++ .held ws :: more)) : bytesOf 4 sel ++ a = callData sel xs ++ piled cd bs more := by
   rw [lead_held cd xs ws more held is,← List.append_assoc]; rfl
+
+/-- A contiguous sequence of held lists, in memory order. -/
+theorem last_held (cd : TxCall) (ws : List Nat) {bs : List Nat} (held : bs = wordsBytes ws) :
+    flat cd [.held ws] = bs := by rw [held, flat, flat, List.append_nil]; rfl
+
+theorem more_held (cd : TxCall) (ws : List Nat) (more : List Bit) {bs rest : List Nat}
+    (held : bs = wordsBytes ws) (tail : flat cd more = rest) :
+    flat cd (.held ws :: more) = bs ++ rest := by rw [held,← tail]; rfl
+
+theorem lead_span (cd : TxCall) (xs : List Nat) (parts : List Bit) {a bs : List Nat}
+    (span : flat cd parts = bs) (is : a = flat cd (xs.map .word ++ parts)) :
+    a = wordsBytes xs ++ bs := by rw [is,flat_append,← flat_words,span]
+
+theorem lead_typed_span (cd : TxCall) (sel : Nat) (xs : List Nat) (parts : List Bit) {a bs : List Nat}
+    (span : flat cd parts = bs) (is : a = flat cd (xs.map .word ++ parts)) :
+    bytesOf 4 sel ++ a = callData sel xs ++ bs := by rw [lead_span cd xs parts span is,← List.append_assoc]; rfl
 
 /-- `CallArray.bytes`, after which its length is known to be small. -/
 def copied (off len : Nat) : Tx (List Nat) :=
@@ -640,6 +656,19 @@ theorem heaped [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : N
     filled n (init,[]) turn rest cd s =
       DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) [] us s :=
   continued cd s n init z turn rest rfl (fun i ys ws bs => hb i ys ws bs _) (fun i ys ws bs => hr i ys ws bs _)
+
+/-- An inner loop may read the lists it suspends. Name them in each
+    turn so the linked body reads the same ghost arrays as the graph. -/
+theorem heapedOver [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat) (below : Nat → List Nat)
+    (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys ws bs us (next out : τ × List Nat → Own → Run) (k o : Grows), bs = wordsBytes ws → us = below →
+      Leads ws bs us next k → Leads ws bs us out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys ws bs us, bs = wordsBytes ws → us = below → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs us s) :
+    filled n (init,[]) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) [] below s :=
+  continued cd s n init z turn rest rfl (fun i ys ws bs next out k o h => hb i ys ws bs _ next out k o h rfl)
+    (fun i ys ws bs h => hr i ys ws bs _ h rfl)
 
 /-- A loop that leaves the lists alone while they lie open. -/
 theorem beside {α : Type} [Carried α] (cd : TxCall) (s : Own) (n : Nat) (init : α)

@@ -167,6 +167,21 @@ def quotes (of : Address) (keys : CallArray U256) : Tx (List Nat) := do
     t ← Checked.set t i (← replyWord r.2 0)
   returnBytes (encoded [.ofWords (t.toList.map (·.val))])
 
-tx_dispatch dispatch [sort, heap, tally, distinct, ends, pay, least, quotes]
+/-- Keep two snapshots above a table. Change its first cell, hash the two
+    lower regions and return all three in memory order. -/
+@[external "snapshots(uint256[],uint256)(bytes)"]
+def snapshots (xs : CallArray U256) (y : U256) : Tx (List Nat) := tarn_do
+  let mut t : Array U256 := #[]
+  for i in [0:xs.len] do t := t.push (← xs.item i)
+  let mut a : List Nat := []
+  for i in [0:xs.len] do a := a ++ [(← Checked.get t i).val]
+  let mut b : List Nat := []
+  for i in [0:xs.len] do b := b ++ [i, (← Checked.get t i).val]
+  t ← Checked.set t 0 y
+  let z ← hashBytes (wordsBytes (t.toList.map (·.val)) ++ wordsBytes a)
+  sstore 0 z
+  returnBytes (wordsBytes [32, wmul 128 xs.len] ++ wordsBytes (t.toList.map (·.val)) ++ wordsBytes a ++ wordsBytes b)
+
+tx_dispatch dispatch [sort, heap, tally, distinct, ends, pay, least, quotes, snapshots]
 
 end Memtable

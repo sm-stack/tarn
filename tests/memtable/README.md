@@ -12,6 +12,7 @@ The names are of no contract.
 | `pay` | a call in a turn between a read and a write, and a lock that is freed at the end |
 | `least` | a turn that leaves without adding, and two ways that meet when the table is not needed any more |
 | `quotes` | a word of a reply that goes into the table, in the turn that adds to it and in one that writes |
+| `snapshots` | a table updated below two live lists, hashed with the first and returned with both |
 
 One loop makes the table: it starts from `#[]`, and each turn ends with
 `t := t.push x`. After that, and in a turn before its `push`, `Checked.get t i`
