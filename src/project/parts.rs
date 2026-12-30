@@ -64,6 +64,13 @@ fn names(statements: &str, space: &str, entry: &str) -> std::result::Result<Stri
     Ok(format!(" [{}]", names.join(", ")))
 }
 
+/// Compact loops can carry more lowering facts than a much larger dispatcher.
+/// Each fact is a node in the generated witness. Match the checker’s 512-node
+/// threshold even when the runtime is small.
+fn needs_parts(bytes: usize, witness: &str) -> bool {
+    bytes >= bounds().0 || witness.matches(".node ").nth(512).is_some()
+}
+
 /// The parts of the proof of one build.
 pub(super) struct Parts {
     witness: String,
@@ -94,7 +101,7 @@ impl Parts {
     /// large. The parts themselves come with the proof.
     pub(super) fn install(witness: &str, space: &str, entry: &str, text: &str, size: usize) -> Result<()> {
         let write = |module: &str, text: &str| write_changed(&audit::module_path(module).to_string_lossy(), text).map(drop);
-        if size >= bounds().0 {
+        if needs_parts(size, text) {
             match names(&fs::read_to_string("Statements.lean").unwrap_or_default(), space, entry) {
                 Ok(_) => {
                     write(&code(witness), &format!("{MADE} Do not edit. -/\n{text}"))?;
@@ -327,6 +334,12 @@ pub(super) fn data(witness: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_code_with_a_large_certificate_is_sharded() {
+        assert!(needs_parts(3000, &".node ".repeat(513)));
+        assert!(needs_parts(LARGE, ""));
+    }
 
     #[test]
     fn siblings_import_only_the_common_data() {

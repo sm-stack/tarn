@@ -522,6 +522,21 @@ private partial def indexes (kind : Nat) : Ap → Bool
   | .word _ _ rest | .req _ _ _ _ rest => indexes kind rest
   | _ => false
 
+/-- Reuse the address of an adjacent element for literal strides. The
+    checker follows at most four such additions back to the table base. -/
+private def cellAddress (ground fuel x : Nat) : Emit Nat := do
+  let ns := (← get).nodes
+  if let some (.num a) := ns[x]? then
+    if let some (.num b) := ns[ground]? then return ← node (.num (wadd (wshl 5 a) b))
+    return ← node (.op .add [← node (.num (wshl 5 a)),ground])
+  if let fuel+1 := fuel then
+    if let some (.op .add [j,d]) := ns[x]? then
+      if let some (.num n) := ns[d]? then
+        let prev ← cellAddress ground fuel j
+        return ← node (.op .add [prev,← node (.num (wshl 5 n))])
+  let far ← node (.op .shl [← node (.num 5),x])
+  node (.op .add [far,ground])
+
 /-- Where word `x` of the open table lies, how many it has, and `x` as the test
     before it has it. -/
 private def cell (kind x : Nat) : Emit (Nat × Nat × Nat × Nat) := do
@@ -533,15 +548,7 @@ private def cell (kind x : Nat) : Emit (Nat × Nat × Nat × Nat) := do
   let x := (ns.findSomeRev? fun
     | .op .lt [y,n] => if n == size && alike ns 64 y x then some y else none
     | _ => none).getD x
-  let number (x : Nat) : Emit (Option Nat) := return match (← get).nodes[x]? with
-    | some (.num a) => some a
-    | _ => none
-  let far ← match ← number x with
-    | some a => do
-      if let some b ← number r.ground then return (← node (.num (wadd (wshl 5 a) b)),size,x,d)
-      node (.num (wshl 5 a))
-    | none => node (.op .shl [← node (.num 5),x])
-  return (← node (.op .add [far,r.ground]),size,x,d)
+  return (← cellAddress r.ground 4 x,size,x,d)
 
 /-- What follows has no use for the table that is open. -/
 private def unused (rest : Emit (Nat × Flow)) : Emit (Nat × Flow) := do

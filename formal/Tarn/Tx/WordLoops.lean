@@ -170,6 +170,38 @@ def memory (e : Expr) : MetaM Simp.Result := do
     return .continue
   return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {pre})).1
 
+/-- Only duplicate small turns when the pass number actually specializes
+    the inner loop. Bound the total size of the duplicated expressions. -/
+private def splitPass? (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let #[state,count,init,turn,rest] := e.getAppArgs | return none
+  let some n ← getNatValue? count | return none
+  unless 2 ≤ n && n ≤ 4 do return none
+  lambdaTelescope turn fun xs inner => do
+    let #[i,a,k] := xs | return none
+    let inner := inner.consumeMData
+    unless inner.isAppOfArity ``Link.loop 5 do return none
+    let #[t,m,b,body,last] := inner.getAppArgs | return none
+    unless state == t && (← getNatValue? m).getD 0 ≥ 16 do return none
+    if xs.any (m.containsFVar ·.fvarId!) || body.containsFVar a.fvarId! || body.containsFVar k.fvarId! then return none
+    unless body.containsFVar i.fvarId! do return none
+    if n * (← (ShareCommon.shareCommon' body).numObjs) > 4096 then return none
+    unless ← isDefEqGuarded b a do return none
+    unless ← isDefEqGuarded last (mkApp2 (mkConst ``Link.leave) state k) do return none
+    let f ← mkLambdaFVars #[i] body
+    let h := mkAppN (mkConst ``splitPasses) #[state,count,m,init,f,rest]
+    let mut next := rest
+    for j in (List.range n).reverse do
+      let more := mkAppN (mkConst ``Link.loop) #[state,m,.bvar 0,f.beta #[mkNatLit j],next]
+      next := mkLambda `x .default state more
+    return some {expr := next.beta #[init], proof? := some h}
+
+def expandPasses (e : Expr) : MetaM Simp.Result := do
+  let post (x : Expr) : Simp.SimpM Simp.Step := do
+    if let some r ← splitPass? x then return .done r
+    return .continue
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {post})).1
+
 end Tarn.Tx.FromPure
 
 namespace Tarn.Tx.FromPure

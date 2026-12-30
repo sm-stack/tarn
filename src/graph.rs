@@ -1468,7 +1468,11 @@ impl FirstUse<'_> {
         let source = self.source;
         let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
         let reads = Reads::of(source);
-        let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
+        let always = reads.always(fork, prev, Some(&reads.none()), false).unwrap_or_else(|| reads.none());
+        // A hash written before a fixed loop belongs to its enclosing turn.
+        // Sinking it to a conditional first use can repeat it on every lane.
+        let repeated = matches!(source.nodes[args.words()[0] as usize], FNode::Lt(i, n)
+            if i == carry && matches!(source.nodes[n as usize], FNode::Num(n) if n > U256::ONE));
         // The nodes that this loop reads, and not the first that is the same word:
         // that may be another method's.
         let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
@@ -1481,7 +1485,9 @@ impl FirstUse<'_> {
         for id in 0..fork {
             let node = &source.nodes[id as usize];
             varies[id as usize] = if let FNode::Effect(..) = node { id >= carry } else { node.reads().iter().any(|&x| varies[x as usize]) };
-            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) || !always.has(reads.alike[id as usize]) { continue; }
+            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) { continue; }
+            let digest = repeated && id < carry && matches!(node, FNode::Hash(..) | FNode::HashOf(..));
+            if !digest && !always.has(reads.alike[id as usize]) { continue; }
             // An operation of three gas on words that are kept saves too little
             // for one more of them.
             let at_hand = |x: &u32| source.nodes[*x as usize].leaf() || hand.contains(&reads.alike[*x as usize]);
@@ -2508,6 +2514,17 @@ mod tests {
         assert_eq!(ahead("Return 10 0", "effect Return 10 4"), [true, false, false, false]);
         assert_eq!(ahead("Return 10 3", "effect Return 10 4"), [true, true, false, false]);
         assert_eq!(ahead("Return 10 4", "effect Revert 10 0"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn a_packed_hash_before_a_fixed_loop_is_not_sunk_into_its_turns() {
+        let text = "W 4\nW 36\nhash 0:0:32 1:24:8\nU 10\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 3\n\
+            effect SStore 8 5 2\neffect Carry 10 7\neffect Next 11 11\neffect Return 8 0\neffect Select 8 9 12 13\nO\n";
+        let g = parse(text).graph;
+        // The only move in the alternative schedule is sinking this hash.
+        let (_, to, _) = g.first_use(false).unwrap();
+        assert!(to[2] > to[8]);
+        assert!(g.first_use(true).is_none());
     }
 
     #[test]

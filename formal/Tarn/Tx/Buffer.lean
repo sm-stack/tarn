@@ -3001,7 +3001,7 @@ private theorem words32_ok {g cd e x i} (hc : CtxOk g (bare g)) (h : words32 (ba
 
 /-- Node `a` is `32 * i` past a node that is `first`. Where the region starts at
     the literal `lit` the sum can be a number. -/
-def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
+private def directSpot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
   match c.node a with
   | some (.op .add [x,y]) => decide (x < a ∧ y < a) && ((words32 c x i && first y) || (first x && words32 c y i))
   | some (.num b) => match lit,c.node i with
@@ -3011,10 +3011,10 @@ def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool 
 
 private theorem wadd_comm (a b : Nat) : wadd a b = wadd b a := congrArg (· % W) (Nat.add_comm a b)
 
-private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : spot (bare g) first lit a i = true)
+private theorem directSpot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : directSpot (bare g) first lit a i = true)
     (hf : ∀ x, first x = true → value g cd e x = A) (hl : ∀ z, lit = some z → z = A) :
     value g cd e a = wadd (wshl 5 (value g cd e i)) A := by
-  unfold spot at h
+  unfold directSpot at h
   split at h
   · rename_i x y nd
     simp only [Bool.and_eq_true,decide_eq_true_eq,Bool.or_eq_true] at h
@@ -3032,6 +3032,49 @@ private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : sp
       exact Nat.eq_of_beq_eq_true h
     · cases h
   · cases h
+
+
+private theorem advance_word (x y z : Nat) :
+    wadd (wadd (wshl 5 x) z) (wshl 5 y) = wadd (wshl 5 (wadd x y)) z := by
+  simp only [wshl, ite_eq_left (show 5 < 256 by decide), wadd]
+  simp only [Nat.mod_add_mod, Nat.add_mod_mod, Nat.mod_mul_mod, Nat.add_mul]
+  rw [Nat.add_right_comm]
+
+
+/-- A fixed displacement from another cell can reuse its byte address.
+    The index is still checked against the table length independently. -/
+private def spotFrom (c : Ctx) (first : Nat → Bool) (lit : Option Nat) : Nat → Nat → Nat → Bool
+  | 0,a,i => directSpot c first lit a i
+  | fuel+1,a,i => directSpot c first lit a i ||
+    match c.node a,c.node i with
+    | some (.op .add [prev,step]),some (.op .add [j,d]) =>
+      decide (prev < a ∧ step < a ∧ j < i ∧ d < i) && words32 c step d && spotFrom c first lit fuel prev j
+    | _,_ => false
+
+def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
+  spotFrom c first lit 4 a i
+
+private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : spot (bare g) first lit a i = true)
+    (hf : ∀ x, first x = true → value g cd e x = A) (hl : ∀ z, lit = some z → z = A) :
+    value g cd e a = wadd (wshl 5 (value g cd e i)) A := by
+  unfold spot at h
+  generalize 4 = fuel at h
+  induction fuel generalizing a i with
+  | zero => exact directSpot_ok hc h hf hl
+  | succ fuel ih =>
+    rw [spotFrom] at h
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · exact directSpot_ok hc h hf hl
+    split at h
+    · rename_i prev step j d na ni
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨lp,ls,lj,ld⟩,hd⟩,hp⟩ := h
+      have addr : value g cd e a = wadd (value g cd e prev) (value g cd e step) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc na) (⟨lp,ls,trivial⟩ : allBelow _ [_,_])
+      have idx : value g cd e i = wadd (value g cd e j) (value g cd e d) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc ni) (⟨lj,ld,trivial⟩ : allBelow _ [_,_])
+      rw [addr,idx,ih hp,words32_ok hc hd,advance_word]
+    · cases h
 
 /-- Cheap literal and direct test checks before computing bounds. -/
 private def directlyBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=

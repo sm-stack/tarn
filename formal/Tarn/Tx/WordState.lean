@@ -39,6 +39,39 @@ theorem filled_eq (get : τ → σ) (n : Nat) (a : σ) (b : τ)
     (fun i x k => body i x k (fun y => rest (get y) cd))
     rest init (fun i x k => step i x k _)) cd
 
+
+/-- A fixed number of passes over the same state. Specializing the pass
+    number removes invariant arithmetic from the inner loop. -/
+def passes (n m : Nat) (f : Nat → Nat → σ → (σ → Own → Run) → Entry)
+    (rest : σ → Entry) : Nat → σ → Entry
+  | 0 => rest
+  | r+1 => fun a => Link.loop m a (f (n - min (r+1) n)) (passes n m f rest r)
+
+private theorem continueAt (m : Nat) (f : Nat → σ → (σ → Own → Run) → Entry)
+    (p q : σ → Entry) (cd : TxCall) (same : ∀ a, p a cd = q a cd) :
+    ∀ r a, loopFrom m f p cd r a = loopFrom m f q cd r a := by
+  intro r
+  induction r with
+  | zero => exact same
+  | succ r ih =>
+    intro a
+    rw [loopFrom, loopFrom, funext ih]
+
+theorem splitPasses (n m : Nat) (a : σ)
+    (f : Nat → Nat → σ → (σ → Own → Run) → Entry) (rest : σ → Entry) :
+    Link.loop n a (fun i x k => Link.loop m x (f i) (fun y => leave k y)) rest =
+      passes n m f rest n a := by
+  funext cd
+  suffices ∀ r a, loopFrom n (fun i x k => Link.loop m x (f i) (fun y => leave k y)) rest cd r a =
+      passes n m f rest r a cd from this n a
+  intro r
+  induction r with
+  | zero => intro a; rfl
+  | succ r ih =>
+    intro a
+    rw [loopFrom,passes]
+    exact continueAt m _ _ _ cd ih m a
+
 theorem leave_eq (get : τ → σ) (k : σ → Own → Run) (a : σ) (b : τ)
     (same : get b = a) : leave k a = leave (via get k) b := by subst a; rfl
 

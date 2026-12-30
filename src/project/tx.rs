@@ -821,20 +821,27 @@ impl Ordered {
     fn export(&self) -> Result<()> {
         let bundle = self.bundle()?;
         let facets: Vec<&[u8]> = bundle.iter().flat_map(|b| b.facets.iter().map(Vec::as_slice)).collect();
-        let without = if self.raw {
+        // A direct runtime needs no method table for a zero-argument
+        // deployment. Its Solidity interface has no named methods.
+        let direct = self.raw && self.constructor.is_none() && self.immutables == 0;
+        let without = if self.raw && !direct {
             Some("a direct entry has no ABI")
         } else if self.immutables > 0 && self.constructor.is_none() {
             Some("no constructor in Tarn.toml writes the immutable words")
         } else {
             None
         };
-        let (report, runtime, init) = self.prove(None, false, without.is_none())?;
+        let (report, runtime, init) = self.prove(None, false, !direct && without.is_none())?;
         println!("Verified {}", self.name);
         if let Some(why) = without {
             println!("No Solidity export: {why}");
             return Ok(());
         }
-        let (abi, arguments) = interface::abi(&report, init.is_some())?;
+        let (abi, arguments) = if direct {
+            (Vec::new(), interface::Arguments::Typed(Vec::new()))
+        } else {
+            interface::abi(&report, init.is_some())?
+        };
         let words = match &arguments { interface::Arguments::Typed(args) => args.len(), interface::Arguments::Raw => 0 };
         let long = |init: &[u8]| init.len() + 32 * words > 2 * CODE_LIMIT;
         let init = if deployable(self.deposit(runtime.len())).is_err() {

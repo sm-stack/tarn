@@ -87,6 +87,11 @@ pub const SURFACE: &[Pin] = &[
         HashOnly,
     ),
     (
+        "Surface/Library",
+        "80c61a019b26e4d3c4dc2b130b9d8f666609f7592b0239fb908acd9100574da2",
+        HashOnly,
+    ),
+    (
         "Surface/Pure",
         "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
         HashOnly,
@@ -296,7 +301,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "f1d9a0d1bd31efbc5dd8f8ae8646b13cc8ca9761c31070e93ca25916dc9613a1",
+        "979a6fc59eada7e5083ca4621f9036a49890548e92a25d79ec24414808b725a2",
         HashOnly,
     ),
     (
@@ -366,7 +371,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "bc657d3f7797bda4aba500a192922054eee1d80379b7e6b923790050344ffe71",
+        "a260601bf7599298fbbeb0ab628568e4314c9e8b4196a9ad3d230493efd8cbf6",
         HashOnly,
     ),
     (
@@ -421,7 +426,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "5184290a9e1a306b6879ac4b80492e217e79b23a3e4c235c8d537cdbb93409af",
+        "0a27d40481b2094f7dd7f80629b5303159091e9674d5a4b26389394aab070c53",
         HashOnly,
     ),
     (

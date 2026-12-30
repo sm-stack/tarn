@@ -3684,7 +3684,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       let r ← if !(r.expr.find? (·.isAppOf ``Array.replicate)).isSome then pure r else do
         let words ← FromPure.wordLoops r.expr
         let memory ← FromPure.memory words.expr
-        r.mkEqTrans (← words.mkEqTrans memory)
+        let passes ← FromPure.expandPasses memory.expr
+        r.mkEqTrans (← words.mkEqTrans (← memory.mkEqTrans passes))
       -- Allocate before the first use, including the bounds check that
       -- precedes a read or write. Subsequent uses share the same table.
       let r ← if !(r.expr.find? (·.isAppOf ``Array.replicate)).isSome then pure r else do
