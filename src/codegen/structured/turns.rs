@@ -21,6 +21,10 @@ pub(super) struct Turn {
     cost: u32,
 }
 
+impl Turn {
+    pub(super) fn tests_at_foot(&self) -> bool { self.foot.is_some() }
+}
+
 #[derive(Clone)]
 struct Foot {
     test: Vec<u8>,

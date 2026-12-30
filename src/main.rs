@@ -908,7 +908,7 @@ impl Kernel {
             }
         }
         let (mut built, at) = best?;
-        let (analysis, words, _) = lowered[at].take()?;
+        let (analysis, mut words, _) = lowered[at].take()?;
         let low = analysis.low();
         let mut laid = Laid { whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
@@ -961,6 +961,7 @@ impl Kernel {
         for (m, first) in built.methods.iter_mut().zip(first) {
             m.paid = m.succeeding().zip(first.succeeding()).map(|(new, old)| new.saturating_sub(old)).max().unwrap_or(0);
         }
+        if !built.foot_tests { words.omit_foot_tests(); }
         Some((built, words))
     }
 }

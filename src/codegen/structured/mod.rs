@@ -225,6 +225,8 @@ pub struct Structured {
     /// Modelled gas of the costlier path.
     pub gas: u64,
     pub plan: Plan,
+    /// Whether the plan reads a comparison added for a Tx back edge.
+    pub foot_tests: bool,
     /// The tables, to place after all the code of the contract.
     pub data: Vec<u8>,
     /// Whether all of `data` has to be there, zeros at its end too.

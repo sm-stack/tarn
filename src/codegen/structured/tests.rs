@@ -868,7 +868,7 @@ fn a_search_spends_the_allowance_of_a_revert_once() {
 fn a_break_and_an_exhausted_turn_share_one_exit() {
     // Arrange: a sum with an early exit after the supplied number of
     // terms. Only the build with enough calls pays for the second test.
-    let (low, words) = lowered_with_stops("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+    let (low, mut words) = lowered_with_stops("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
         U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
         effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\nO 17\n", true);
     let build = |runs, small| emit_structured(&low, &words.places, &Options {
@@ -884,6 +884,10 @@ fn a_break_and_an_exhausted_turn_share_one_exit() {
     // Assert: a break skips the final jump. At exhaustion only the last
     // turn takes it. The two conditional tests keep their polarity.
     assert_eq!(build(1000, true).linked(), build(1, true).linked());
+    assert!(!cold.foot_tests && hot.foot_tests);
+    let original = words.graph.lines().count();
+    words.omit_foot_tests();
+    assert_eq!(words.graph.lines().count() + 1, original);
     assert!(after.len() > before.len());
     for count in [0u64, 1, 7, 16, 17] {
         let input = U256::from(count).to_be_bytes::<32>();
