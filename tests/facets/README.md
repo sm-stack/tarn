@@ -28,3 +28,6 @@ router with its constructor: that reverts until both facets are there.
 [refill](refill) is a contract of its own that `make check` builds at another made
 up limit. Its two views are called least and leave first, which is not enough. Once
 `mix` has left too the router has the bytes for both views, and they come back.
+
+[recover](recover) is another, whose facet asks ecrecover. That sequence stays whole
+in a layout and has a REVERT inside, which needs room for a mark like any other.

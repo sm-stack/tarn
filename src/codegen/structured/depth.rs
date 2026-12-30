@@ -41,7 +41,7 @@ fn copy_summary() -> Result<Summary, String> {
     let start = rom::COPY_PROLOGUE.len();
     let code = [&rom::COPY_PROLOGUE[..], &COPY_WORDS, &rom::COPY_EPILOGUE].concat();
     let mut edges = Edges::default();
-    for &(site, target) in rom::jumps(RelocKind::CopyWords) {
+    for (site, target) in rom::jumps(RelocKind::CopyWords) {
         edges.jumps.insert(start + site + 2, start + target);
     }
     let peak = walk(&code, 4, 0, Some(1), edges)?;
@@ -79,7 +79,7 @@ pub(super) fn frame(
     }
     let mut copy = None;
     for r in &unit.relocs {
-        for &(site, target) in rom::jumps(r.kind) {
+        for (site, target) in rom::jumps(r.kind) {
             edges.jumps.insert(r.at + site + 2, r.at + target);
         }
         if r.kind == RelocKind::CallCopy {

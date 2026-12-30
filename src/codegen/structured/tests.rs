@@ -1398,27 +1398,34 @@ fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
     }
 }
 
-#[test]
-fn ecrecover_answers_with_a_word_and_a_failed_call_reverts() {
-    // Arrange: a signature known to be of the key at `signer`.
-    let (_, _, built) = laid("W 0\nW 32\nW 64\nW 96\neffect Caller -\neffect Recover 4 0 1 2 3\neffect Return 5 5\nO 6\n");
-    let code = built.linked();
-    let words = |v: u8| [
+const RECOVERS: &str = "W 0\nW 32\nW 64\nW 96\neffect Caller -\neffect Recover 4 0 1 2 3\neffect Return 5 5\nO 6\n";
+
+/// A digest, `v` and a signature of it, which is that of `SIGNER` for 28.
+fn signature(v: u8) -> Vec<u8> {
+    [
         evmrun::from_hex("456e9aea5e197a1f1af7a3e85a3212fa4049a3ba34c2289b4c860fc0b0c64ef3"),
         U256::from(v).to_be_bytes::<32>().to_vec(),
         evmrun::from_hex("9242685bf161793cc25603c231bc2f568eb630ea16aa137d2664ac8038825608"),
         evmrun::from_hex("4f8ae3bd7535248d0bd448298cc2e2071e56992d0774dc340c368ae950852ada"),
-    ].concat();
-    let signer = evmrun::from_hex("0000000000000000000000007156526fbd7a3c72969b54f64e42c10fbb768c8a");
+    ].concat()
+}
+
+const SIGNER: &str = "0000000000000000000000007156526fbd7a3c72969b54f64e42c10fbb768c8a";
+
+#[test]
+fn ecrecover_answers_with_a_word_and_a_failed_call_reverts() {
+    // Arrange
+    let (_, _, built) = laid(RECOVERS);
+    let code = built.linked();
     let world = evmrun::World::new(&code);
 
     // Act
-    let (good, trace) = world.profile(&words(28));
-    let bad = world.call(&words(29));
+    let (good, trace) = world.profile(&signature(28));
+    let bad = world.call(&signature(29));
 
     // Assert: the status is tested right after the call, and the side of
     // status zero is REVERT with nothing.
-    assert_eq!((good.output, good.error), (signer, None));
+    assert_eq!((good.output, good.error), (evmrun::from_hex(SIGNER), None));
     assert_eq!((bad.output, bad.error), (vec![0; 32], None));
     let call = trace.steps.iter().position(|s| s.1 == 0xfa).unwrap();
     assert_eq!((trace.steps[call + 1].1, trace.steps[call + 2].1), (0x61, 0x57));
@@ -3361,7 +3368,7 @@ fn relocations_link_copy_pack_and_table_without_scanning_literals() {
     let code = built.linked();
     for kind in [RelocKind::CallCopy, RelocKind::CopyWords, RelocKind::PackLow, RelocKind::RomTable(0)] {
         let r = built.relocs.iter().find(|r| r.kind == kind).unwrap_or_else(|| panic!("missing {kind:?}"));
-        for &(site, target) in rom::jumps(kind) {
+        for (site, target) in rom::jumps(kind) {
             let at = r.at + site;
             assert_eq!(u16::from_be_bytes([code[at], code[at+1]]) as usize, r.at + target);
             assert_eq!(code[r.at + target], 0x5b);
@@ -4235,6 +4242,43 @@ fn a_facet_has_room_after_each_revert_and_costs_what_it_did() {
         assert_eq!((old.reverted, &old.output, old.gas), (new.reverted, &new.output, new.gas), "{words:?}");
         assert_eq!((new.reverted, new.output), expected, "{words:?}");
     }
+}
+
+#[test]
+fn a_facet_has_room_after_the_revert_of_ecrecover_too() {
+    // Arrange
+    let (_, _, built) = laid(RECOVERS);
+    let mut marked = built.clone();
+
+    // Act
+    marked.leave_room("").unwrap();
+
+    // Assert: each REVERT has its zeros, that between the call and the word it
+    // answers with too, and the jump over that one goes past them.
+    let (before, after) = (built.linked(), marked.linked());
+    let reverts = |code: &[u8]| instructions(code).into_iter().filter(|&(_, op)| op == 0xfd).map(|(at, _)| at).collect::<Vec<_>>();
+    assert_eq!(after.len(), before.len() + 3 * reverts(&before).len());
+    assert!(reverts(&after).iter().all(|&at| after[at + 1..at + 4] == [0; 3]), "{after:02x?}");
+    let call = after.windows(2).position(|w| w == [0xfa, 0x61]).expect("a call of ecrecover");
+    assert_eq!(after[call + 4..call + 12], [0x57, 0x5f, 0x5f, 0xfd, 0, 0, 0, 0x5b]);
+    assert_eq!(usize::from(after[call + 2]) << 8 | usize::from(after[call + 3]), call + 11);
+    for (v, signer) in [(28, evmrun::from_hex(SIGNER)), (29, vec![0; 32])] {
+        let [old, new] = [&before, &after].map(|code| evmrun::World::new(code).call(&signature(v)));
+        assert_eq!((old.error, old.gas, &old.output), (None, new.gas, &new.output), "{v}");
+        assert_eq!((new.error, new.output), (None, signer), "{v}");
+    }
+    // With less and less gas it is ecrecover that has too little at some limit,
+    // and both codes stop at its REVERT there.
+    let mut starved = 0;
+    for gas in (25_300..27_000).step_by(7) {
+        let [old, new] = [&before, &after].map(|code| {
+            let (out, trace) = evmrun::World::new(code).limiting(gas).profile(&signature(28));
+            (out.reverted, out.gas, out.output, trace.steps.last().map(|step| step.1))
+        });
+        assert_eq!(old, new, "{gas}");
+        starved += usize::from(new.0 && new.3 == Some(0xfd));
+    }
+    assert!(starved > 0);
 }
 
 /// Where each instruction of a code is.

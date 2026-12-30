@@ -168,10 +168,24 @@ example : left (copy sent (plain sent) [0x3e] (before_ [.lit 100,.lit 0,.lit 32]
     some [some (.is 12),none,some (.word 32),none] := by decide +kernel
 -- The answer of ecrecover lies at 128.
 private def signed : CState := ⟨0,[],[.word 0 (.is 0),.word 32 (.is 0),.word 64 (.is 0),.word 96 (.is 0)] ++ (before_ []).mem⟩
-example : left (recover sent (plain sent)
-      [0x5f,0x60,0x80,0x52,0x60,0x20,0x60,0x80,0x60,0x80,0x5f,0x60,0x01,0x5f,0x19,0xfa,
-       0x61,0x00,0x17,0x57,0x5f,0x5f,0xfd,0x5b,0x60,0x80,0x51] signed [0,0,0,0] 13) =
+/-- The code of the call up to its branch, which goes on at `d`, and the rest. -/
+private def answered (d : Nat) (rest : List Nat) : Option (List (Option Tag)) :=
+  left (recover sent (plain sent)
+    ([0x5f,0x60,0x80,0x52,0x60,0x20,0x60,0x80,0x60,0x80,0x5f,0x60,0x01,0x5f,0x19,0xfa,0x61,0x00,d,0x57] ++ rest) signed [0,0,0,0] 13)
+example : answered 23 [0x5f,0x5f,0xfd,0x5b,0x60,0x80,0x51] =
     some [some (.is 0),some (.is 13),some (.word 32),none] := by decide +kernel
+-- So it does with the room for a mark after the REVERT.
+example : answered 26 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] =
+    some [some (.is 0),some (.is 13),some (.word 32),none] := by decide +kernel
+/- Room of another size. A branch into the room, or past the JUMPDEST. A call
+   that failed returns, stops or goes on, and the code with its mark, which has
+   no proof of its own. -/
+example : answered 25 [0x5f,0x5f,0xfd,0,0,0x5b,0x60,0x80,0x51] = none ∧
+    answered 27 [0x5f,0x5f,0xfd,0,0,0,0,0x5b,0x60,0x80,0x51] = none := by decide +kernel
+example : answered 23 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] = none ∧
+    answered 27 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] = none := by decide +kernel
+example : [0xf3,0x00,0x5b,0x50].all (fun op => (answered 26 [0x5f,0x5f,op,0,0,0,0x5b,0x60,0x80,0x51]).isNone) = true ∧
+    answered 26 [0x5f,0x5f,0x61,0,9,0x56,0x5b,0x60,0x80,0x51] = none := by decide +kernel
 -- A creation from words, and one from an image that is copied from 0 on.
 example : left (make sent (plain sent) [0xf0] 0 (before_ [.lit 0,.lit 0,.lit 32]) 0 none (.plain (.words [12])) 13) =
     some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel

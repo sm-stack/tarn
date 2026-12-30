@@ -1014,7 +1014,9 @@ and reverts with empty data when the call fails. The rule in
 [RecoverProof](RecoverProof.lean) accepts one
 sequence of 27 bytes: the output word at 128 is cleared, STATICCALL runs with
 gas `W - 1` on the 128 bytes at 0, a zero status falls into PUSH0, PUSH0,
-REVERT, and the word is loaded. Neither the reader nor the optimizer can
+REVERT, and the word is loaded. In a [facet](#a-router-and-its-facets) three
+zeros follow the REVERT, as they do every other, and the branch jumps over them:
+the rule takes those 30 bytes too. Neither the reader nor the optimizer can
 leave out the clearing or the branch. The digest goes through the ordinary
 hash rule before it.
 

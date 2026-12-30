@@ -1,0 +1,8 @@
+kind = "tx"
+name = "recover"
+entry = "Recover.dispatch"
+
+# The method that asks ecrecover leaves the router first.
+[weights]
+total = 100
+add = 100

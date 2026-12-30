@@ -14,16 +14,20 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
 
 /// tests/facets in a directory of its own.
 fn project() -> tempfile::TempDir {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/facets");
+    copy("tests/facets")
+}
+
+fn copy(from: &str) -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(from);
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("formal")).unwrap();
     for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain"] {
         fs::copy(from.join(file), tmp.path().join(file)).unwrap();
     }
-    let library = format!("path = {:?}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
     let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
-    let moved = lakefile.replace("path = \"../../../formal\"", &library);
-    assert_ne!(lakefile, moved);
+    let (before, path) = lakefile.split_once("path = \"").unwrap();
+    let (_, after) = path.split_once('"').unwrap();
+    let moved = format!("{before}path = {:?}{after}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
     fs::write(tmp.path().join("formal/lakefile.toml"), moved).unwrap();
     tmp
 }
@@ -172,16 +176,8 @@ exit 0
 fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     // Arrange: tests/facets/refill, whose two views come back.
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/facets/refill");
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = copy("tests/facets/refill");
     let root = tmp.path();
-    fs::create_dir(root.join("formal")).unwrap();
-    for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain"] {
-        fs::copy(from.join(file), root.join(file)).unwrap();
-    }
-    let library = format!("path = {:?}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
-    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
-    fs::write(root.join("formal/lakefile.toml"), lakefile.replace("path = \"../../../../formal\"", &library)).unwrap();
     let build = |args: &[&str], limit: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root).args(args).env("TARN_SPLIT_LIMIT", limit).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -266,5 +262,61 @@ fn code_that_is_shared_by_choice_is_said_beside_its_price() {
         fs::write(root.join("Tarn.toml"), format!("{key}{manifest}")).unwrap();
         tarn_command(root, &[&["build", "--no-verify"][..], flags].concat(), true);
         says(flags, line);
+    }
+}
+
+#[test]
+fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
+    // Arrange: tests/facets/recover as one code, and with `sign` in a facet.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copy("tests/facets/recover");
+    let root = tmp.path();
+    let code = |file: &str| evmrun::load_code(root.join("out").join(file).to_str().unwrap());
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root).args(args).env("TARN_SPLIT_LIMIT", "300").output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{args:?}\n{log}");
+        log
+    };
+    tarn_command(root, &["build", "--no-verify"], true);
+    let one = code("Witness.hex");
+
+    // Act
+    let built = run(&["build"]);
+    let audited = run(&["audit"]);
+
+    // Assert: the call of ecrecover and its REVERT are in the facet alone, with
+    // a mark in the four bytes that the layout left.
+    assert!(built.contains("Bundled.bytecode Tx kernel type checked [propext, Quot.sound]"), "{built}");
+    assert!(audited.contains("fresh Tx replay passed"), "{audited}");
+    let (router, facet) = (code("Witness.hex"), code("Facet0.hex"));
+    let asks = |code: &[u8]| code.windows(4).position(|w| w == [0x5f, 0x19, 0xfa, 0x61]);
+    assert!(asks(&router).is_none() && asks(&one).is_some());
+    let end = asks(&facet).expect("a call of ecrecover") + 9;
+    assert_eq!((facet[end], facet[end + 3], facet[end + 4]), (0x61, 0x56, 0x5b), "{}", evmrun::to_hex(&facet));
+
+    // A signature that is that of the key at `signer`, for 28 alone.
+    let word = |x: u64| format!("{x:064x}");
+    let sign = |v: u64, x: u64| evmrun::from_hex(&[
+        &evmrun::to_hex(&evmrun::keccak(b"sign(bytes32,uint8,bytes32,bytes32,uint256)")[..4]),
+        "456e9aea5e197a1f1af7a3e85a3212fa4049a3ba34c2289b4c860fc0b0c64ef3", &word(v),
+        "9242685bf161793cc25603c231bc2f568eb630ea16aa137d2664ac8038825608",
+        "4f8ae3bd7535248d0bd448298cc2e2071e56992d0774dc340c368ae950852ada", &word(x)].concat());
+    let signer = format!("{:0>64}", "7156526fbd7a3c72969b54f64e42c10fbb768c8a");
+    let refused = format!("{}{}", evmrun::to_hex(&evmrun::keccak(b"NotASigner(uint256)")[..4]), word(29));
+    let [mut whole, mut split] = [&one, &router].map(|code| evmrun::World::new(code));
+    split.create(&[0; 32], &tarn::pack::init_code(&facet).unwrap()).unwrap();
+    // The second needs an `x` of two, so it reverts with no data. 256 is no
+    // uint8, and four bytes are no call of `sign`.
+    let calls = [(sign(28, 1), true, signer.clone()), (sign(28, 1), false, String::new()), (sign(28, 7), true, signer),
+        (sign(29, 7), false, refused), (sign(256, 7), false, String::new()), (sign(28, 7)[..4].to_vec(), false, String::new())];
+    for (at, (data, succeeds, expected)) in calls.into_iter().enumerate() {
+        let [old, new] = [&mut whole, &mut split].map(|world| {
+            let result = world.transact(Default::default(), Default::default(), &data).0;
+            let output = result.output().map(|bytes| evmrun::to_hex(bytes));
+            (result.is_success(), output, result.logs().to_vec(), world.storage(evmrun::TARGET))
+        });
+        assert_eq!(old, new, "call {at}");
+        assert_eq!((new.0, new.1), (succeeds, Some(expected)), "call {at}");
     }
 }
