@@ -29,6 +29,8 @@ toolchains.
      is 4.15× cheaper than Solidity (-75.9%), [Curve StableSwap-NG](/benchmarks/curve-stableswap)
      is 2.08× cheaper than `solc --via-ir` (-52.0%), and [Nitro P-384](/benchmarks/storage-and-ecdsa)
      hinted cuts Base Solidity by 48.04%.
+   - **[Contracts & libraries](/benchmarks/contracts)**: ERC-20, Morpho Blue, Safe v1.4.1,
+     the basic orders of Seaport, Uniswap v3 math and Solady beside their originals.
 
 ## How it works
 
@@ -51,7 +53,7 @@ zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 
 ## Next steps
 
-- [Benchmarks](/benchmarks/overview): all 11 runtimes vs Solidity, generated Yul, and hand-written assembly
+- [Benchmarks](/benchmarks/overview): all 11 stateless runtimes vs Solidity, generated Yul, and hand-written assembly, and the contracts beside their originals
 - [Installation](/getting-started/installation): build `tarn` and install the Claude/Codex skill
 - [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn audit` and Foundry tests
 - [Stateful Contracts](/getting-started/stateful): `tarn init --tx`, storage, events and Foundry tests

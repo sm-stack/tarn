@@ -165,6 +165,10 @@ it is optimized. No chain deploys such code, so the build writes no creation
 code and no deployment library. `tarn audit` and `tarn deploy` have no such flag
 and refuse the bytes.
 
+A project with `kind = "tx"` that is over the limit shares repeated code and then
+moves methods into facets, by itself: see
+[Contracts over 24,576 bytes](/reference/limits#contracts-over-24576-bytes).
+
 ### `tarn test`
 
 ```sh
@@ -212,8 +216,9 @@ tarn audit deployed.hex deployed.rom.hex
 tarn audit --checker both deployed.hex
 ```
 
-Checks 29 library pins, rechecks the compiled theorem and compares runtime
-bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
+Checks the [library pins](/verification/auditing#library-pins), 29 for a stateless
+project and 97 for a stateful one, rechecks the compiled theorem and compares
+runtime bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
 or `--checker both` for dual-kernel replay with `leap-kernel`. Code over 24,576 B
 is refused. See [Auditing Deployed Bytecode](/verification/auditing).
 

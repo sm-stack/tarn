@@ -43,7 +43,9 @@ The numbers on the site are copied from the repository, not computed.
   and `benchmarks/README.md`. Change them there first.
 - `docs/components/data/tcb.ts` lists the pinned files
   (`Lang.lean`, `Plain.lean`, `Tx/Tree.lean`, `Machine.lean`, `Core.lean`,
-  `Check.lean` and the rest) and their roles. Update it if the pinned set changes.
+  `Check.lean` and the rest) and their roles. Update it if the pinned set
+  changes, and the count of a stateful project, `statefulPins`, with it.
+  `src/project/pins.rs` has both sets.
 
 - `docs/components/data/transcripts.ts` follows the CLI's own format
   strings. Lines whose values vary by run are elided, never invented.

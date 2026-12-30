@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: Eleven verified runtimes compared against Solidity, generated Yul, and hand-written assembly baselines, with upstream repo links.
+description: Eleven verified stateless runtimes, and whole contracts and libraries, compared against Solidity, generated Yul, and hand-written assembly baselines, with upstream repo links.
 showAskAi: false
 ---
 
@@ -8,9 +8,10 @@ import { BenchmarkChart } from '../../components/BenchmarkChart'
 
 # Overview & Methodology [Gas, runtime size and proof scope]
 
-Every benchmark below is a real cryptographic verifier or DeFi math kernel
-compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and measured
-against the upstream implementation it replaces.
+Eleven of the benchmarks below are stateless: real cryptographic verifiers and DeFi
+math kernels compiled from Lean 4 by Tarn, replayed with `leanchecker --fresh`, and
+measured against the upstream implementation they replace. The others are
+[contracts and libraries](/benchmarks/contracts) beside their originals.
 
 <BenchmarkChart />
 
@@ -31,6 +32,9 @@ against the upstream implementation it replaces.
   [Curve StableSwap-NG](/benchmarks/curve-stableswap) cuts `solc 0.8.30 --via-ir`
   gas by -52.0%, and [Nitro P-384](/benchmarks/storage-and-ecdsa) hinted saves
   -48.04% vs Base Solidity.
+- **[Contracts & libraries](/benchmarks/contracts)**: Morpho Blue costs less than its original in
+  every measured call, Safe v1.4.1 in 96 of 98 and the basic orders of Seaport in 38 of 39.
+  The runtimes of Safe, Seaport and Uniswap v3 math are larger than the smallest build of solc.
 - **Upstream links included**: click any baseline name to inspect its source
   repo and see whether it is Solidity, generated Yul, or hand-written assembly.
 
@@ -43,11 +47,13 @@ against the upstream implementation it replaces.
 | Falcon-512 | Encoding difference: Tarn takes packed calldata and decompresses `s2` on-chain; `ZKNOX_ethfalcon.verify` uses Solidity ABI with pre-decompressed `s2` words. |
 | Airbender v3 | The wrapped call saves 12.02%. The raw call saves 16.46% and omits the 590 B registry adapter and first mark. |
 | Lighter PLONK | -0.82% (95.2% precompile-bound) with a larger runtime (10,281 B vs 8,073 B). |
+| Safe, Seaport, Uniswap v3 math | Built for gas: 58%, 141% and 50% more bytes than the smallest build of the original. |
 
 ## Measurement rules
 
 - **Execution gas only**: measured in revm and Forge under Osaka EVM rules,
-  excluding transaction base and calldata charges.
+  excluding transaction base and calldata charges. That of the contracts is the gas of the
+  transaction less that of the same one to a code that is only `STOP`.
 - **Profile-guided layouts**: `tarn build` optimizes against each project's
   `[[profile]]` fixtures.
 - **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the

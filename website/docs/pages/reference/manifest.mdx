@@ -6,8 +6,9 @@ showAskAi: false
 
 # `Tarn.toml` Manifest [Entry, profiling fixtures, and build settings]
 
-A project consists of `Tarn.toml` and `src/`. Everything under `.tarn/` is
-generated. Unknown manifest fields are rejected.
+A stateless project consists of `Tarn.toml` and `src/`. Everything under `.tarn/` is
+generated. A [stateful project](#stateful-projects) has `kind = "tx"` and keys of its
+own. Unknown manifest fields are rejected.
 
 ```toml [Tarn.toml]
 name = "CurveStableSwap"
@@ -41,7 +42,7 @@ above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
 
-The 29 [library pins](/verification/auditing#library-pins) are built into
+The [library pins](/verification/auditing#library-pins) are built into
 Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
 statement digest and the `inline` key of `[build]` from their manifest: every
 build but a `--fast` one tries to expand frames and does so where that is
@@ -101,5 +102,59 @@ Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
 
 ## Reserved fields
 
-`state_before` and `state_after` are reserved for future stateful `Tx`
-execution. Populating them fails cleanly in stateless mode.
+A `[[test]]` or `[[profile]]` case with a value in `state_before` or `state_after`
+is refused. A stateless contract has no state to set or compare, and a stateful
+project has no such cases: `tarn test` runs its Foundry tests.
+
+## Stateful projects
+
+`tarn init --tx` writes the first five lines. The rest is optional:
+
+```toml [Tarn.toml]
+kind = "tx"
+name = "Pool"
+entry = "dispatch"
+constructor = "create"
+optimizer_runs = 200
+immutables = 1
+fork = "glamsterdam"
+opt = "gas"
+max_regress = 100
+join_after = 256
+
+[weights]
+swap = 100
+setFee = 0
+"mint(address,uint256)" = 10
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `kind` | | `"tx"` for a stateful project (required) |
+| `name` | | Name of the exported ABI, interface and deployment library (required) |
+| `entry` | | The dispatcher that `tx_dispatch` defines in `formal/Main.lean` (required) |
+| `constructor` | none | The constructor that `tx_constructor` defines |
+| `immutables` | `0` | How many words the constructor puts after the runtime |
+| `optimizer_runs` | `200` | Expected calls per deployment. A deployed byte is spread over them |
+| `fork` | `"glamsterdam"` | What a deployed byte costs when layouts are compared: 1,530 gas, or 200 with `"osaka"`. It changes neither the opcodes nor the theorem |
+| `opt` | `"gas"` | `"size"` asks for the fewest bytes: repeated code is there once and is jumped to |
+| `max_regress` | `0` | With `opt = "gas"`: what a call that returns may cost more, in gas, where that saves bytes worth it |
+| `join_after` | `256` | How many steps a method may repeat after its `if`s before what follows is compiled once, with a jump from either side. `0` compiles it once wherever the sides can share it. It is still repeated where they leave a value that a join cannot carry, such as a `Nat` with no known bound, or where it reads the answer of a call from before the `if` and a side makes another call |
+| `namespace` | none | Puts the generated modules under `<namespace>/`, so that one module can import the witnesses of several projects |
+| `raw_entry` | `false` | For an entry without a `tx_dispatch` table. The audit then checks no selectors |
+
+`--runs` and `--opt` of [`tarn build`](/reference/cli#tarn-build) replace two of these for one
+build. The library is named in `formal/lakefile.toml`, so there is no `tarn_path` or
+`tarn_git` here, and `[build]`, `[[test]]` and `[[profile]]` are for stateless projects
+alone.
+
+### `[weights]`
+
+How often a method is called against the others, by its name or, where one name has
+several methods, by its signature. A method that is not listed has `1`. The table goes
+after all other keys.
+
+Weights choose between layouts, the order in which the dispatcher asks for methods,
+and which methods give up bytes first in a [contract over the
+limit](/reference/limits#contracts-over-24576-bytes). Set them, `opt` and `max_regress` only
+after measuring: the user guide has [what each costs](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#stateful-projects).

@@ -91,6 +91,20 @@ keep the compiled shape predictable.
 The `| revert!` fallback is supported on `let some y ← …` and rejected on
 tuple and constructor patterns.
 
+### Take several turns at a time
+
+The optimizer unrolls a loop of a written count where that saves gas. For a count
+that the call gives, ask for it at the top of `src/Main.lean`:
+
+```lean
+set_option tarn.unroll 4
+```
+
+The number is a power of two, `1` by default, and holds for the loops of `Pure`
+functions in the project. The theorem is about the same source. A short run costs more, so
+measure with `tarn test --profile` at the counts that your callers send. The
+user guide says [which loops stay as they are](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#take-several-turns-of-a-loop-at-a-time).
+
 ## Opting out of checks
 
 ```lean

@@ -210,7 +210,7 @@ jobs:
         run: |
           mkdir -p dist/pkg
           cp "target/${TARGET}/release/tarn" dist/pkg/tarn
-          cp LICENSE* README.md dist/pkg/ 2>/dev/null || cp README.md dist/pkg/
+          cp LICENSE-MIT LICENSE-APACHE NOTICE README.md dist/pkg/
           tar -C dist/pkg -czf "dist/tarn-${TAG}-${TARGET}.tar.gz" .
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

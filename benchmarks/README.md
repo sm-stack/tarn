@@ -1,6 +1,12 @@
-# Eleven verified Osaka benchmarks
+# Verified benchmarks
 
-All eleven benchmarks passed fresh kernel replay (`leanchecker --fresh`),
+Eleven stateless verifiers and kernels, and [contracts and libraries beside their
+originals](#stateful-contracts): ERC-20, Morpho Blue, Safe v1.4.1, the basic orders
+of Seaport 1.6, the math of a Uniswap v3 pool and Solady. Gas is that of Osaka.
+
+## Stateless benchmarks
+
+All eleven passed fresh kernel replay (`leanchecker --fresh`),
 including both Lighter keys. The last column shows passing Forge tests.
 Execution gas excludes transaction base and calldata charges. Runtime
 sizes exclude creation code.
@@ -43,6 +49,9 @@ sizes exclude creation code.
 </details>
 
 ## Stateful contracts
+
+The math of Uniswap v3 and most of Solady have no storage. They are here because
+they are measured and proved in the same way.
 
 [ERC-20](erc20/README.md) is a token with storage, events and custom errors that
 answers as OpenZeppelin's does. Gas is before refunds, less that of the same

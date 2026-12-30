@@ -65,7 +65,6 @@ forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tes
 
 - While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built and never picks others. `tarn build` takes the cheapest layout that has a proof, so its bytes can differ from those of `--no-verify`.
 - Beside the runtime a build writes `.tarn/out/<name>.export.json` (the frames and form it took) and `<name>.costs.json` (gas of each case and bytes under each plan it compared, and why another set of frames was dropped). Read them, never edit them.
-- `verify`, `inspect`, `export`, `ship` and `profile` are no longer commands. Each prints what to run in its place.
 - `--allow-oversize` (`build` and `test` only) lets a runtime pass 24,576 B to measure it. `tarn audit` and `tarn deploy` refuse such code: never propose it for a release.
 - Bound laptop resources:
   `export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2`
@@ -93,6 +92,7 @@ Go through it before you call a contract done. [Idiomatic Tarn](https://github.c
 - **Use**: `U256`, `I8` to `I256`, `Address`, `Bool`, `Bytes32`, calldata arrays, `if`, `for i in [0:n]` with `break`, ordinary helper definitions, a `structure` around a word. Stateful also `CallBytes`, `Mapping K V`, `Vector T n`, `Core.req`.
 - **Refused in both kinds**: `Nat` arithmetic on `.val`, `Int`, recursive helpers (over a `List` too), `while`, `try`, `return` inside a loop, `match` on an `Option` that a test chose, `IO`, `StateM`.
 - **Refused in a `Tx` only**: a helper over a type class of your own. **In a `Pure` only**: a helper polymorphic in its monad.
+- `set_option tarn.unroll 4` at the top of `src/Main.lean` takes four turns of a loop at a time in a **`Pure`** project, for counts that the call gives. Short runs cost more: measure first.
 - `Nat` is for loop indices, constants and Specs. A `for` may run to a word of the calldata or of storage, but no theorem speaks of gas: bound it.
 - `tarn audit` refuses `sorry`, `native_decide`, `axiom` and an instance over the library's types alone (another `+` of `U256`).
 
@@ -162,7 +162,9 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks), each README with its measured gas, sizes and what is not proved:
 - One contract: `curve-stableswap` (checked AMM math), `falcon512` (packed calldata), `broadcaster` (RLP and trie proofs).
 - Over EIP-170: `airbender` (Main and one satellite, 43,443 B) and `ziren` (Main and two).
-- Stateful: `erc20`, `morpho-blue` (callbacks and a Spec with invariants) and `safe` (Safe v1.4.1: signatures, modules, delegatecall, no Spec). Start with [examples/vault](https://github.com/sm-stack/tarn/tree/main/examples/vault), a vault for an ERC-20 token with its Spec and Foundry tests.
+- Stateful: `erc20`, `morpho-blue` (callbacks and a Spec with invariants), `safe` (Safe v1.4.1: signatures, modules, delegatecall, no Spec) and `seaport` (the basic orders of Seaport 1.6: raw calldata, conduits, zones, a Spec about the storage).
+- Libraries: `uniswap-v3` (the math of a pool, with an exactness proof of `mulDiv`) and `solady` (fixed-point math, bits, Merkle proofs, dates, ECDSA, hashes, sorting and Base64, each with a Spec, and in `STATEFUL.md` six contracts with storage: `Ownable`, `OwnableRoles`, `ERC20`, `WETH`, `ERC721`, `ERC4626`).
+- For your own stateful contract start with [examples/vault](https://github.com/sm-stack/tarn/tree/main/examples/vault), a vault for an ERC-20 token with its Spec and Foundry tests.
 
 ## Deeper References
 
