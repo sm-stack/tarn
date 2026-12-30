@@ -813,7 +813,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let (xs,t) ← write s!"no copy of node {len} bytes to the buffer" .mstore [off,len,last] (putBytes g w code base stop.top stop' off len last) s
       on xs p fs {stop with top := stop'} t
     | .raw off len stop' p => do
-      known len
+      if base != 0 then known len
       let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop.top stop' off len) s
       on xs p fs {stop with top := stop'} t
     | .part n x y stop' p => do

@@ -811,9 +811,9 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
   | .bytes off len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
       (((o.go x.s).bind (putBytes g w code base x.stop.top stop' off len last)).map
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
-  | .raw off len stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
+  | .raw off len stop' _ => cond (rawRoom x.most len x.fs)
       (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len)).map
-        ({x with stop := {x.stop with top := stop'}, most := x.most+2^160, s := ·})) none
+        ({x with stop := {x.stop with top := stop'}, most := x.most+rawWidth len x.fs, s := ·})) none
   | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .reply full len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)

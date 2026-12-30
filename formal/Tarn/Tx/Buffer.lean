@@ -3324,6 +3324,28 @@ def zeroLoop (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way)
         few (bare g) fs h.count && up.calm g [h.i] && stop.calm g [h.i])
     ((o.go s).bind (zeroCopy g w code o.suffix base stop h)) none
 
+/-- A raw copy starting at zero can take a full word length. Charge the
+    whole address space so a later append still needs a non-wrapping end. -/
+def rawRoom (B len : Nat) (fs : List Nat) : Bool :=
+  Nat.ble B 1 || (Nat.ble B (2^241) && elem len fs)
+
+def rawWidth (len : Nat) (fs : List Nat) : Nat :=
+  cond (elem len fs) (2^160) W
+
+private theorem rawRoom_ok {g cd e fs B start len} (gw : g.all wordy = true)
+    (he : Bounded e) (low : Low g cd e fs) (lt : start < B)
+    (ok : rawRoom B len fs = true) :
+    start + value g cd e len < W ∧ value g cd e len ≤ rawWidth len fs := by
+  have bound := value_lt gw he cd len
+  have big : 2^241 + 2^160 < W := by decide
+  simp only [rawRoom,Bool.or_eq_true,Bool.and_eq_true,Nat.ble_eq] at ok
+  unfold rawWidth
+  cases near : elem len fs
+  · simp only [near,Bool.false_eq_true,and_false,or_false] at ok
+    exact ⟨by omega,Nat.le_of_lt bound⟩
+  · have := low.small _ (mem_of near)
+    exact ⟨by omega,Nat.le_of_lt this⟩
+
 /-- `fs` are what is known, as in `checkFrom`. The region on top stands on
     `up`, and ends below `B` and at node `stop`. `turn` is where a turn of the
     loop around ends. `fin` checks what takes the bytes. The steps of the region
@@ -3362,9 +3384,9 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .bytes off len last stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
       ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).any
         (check g w code base o p fin up fs {stop with top := stop'} (B+(2^160+32)) · turn)
-  | .raw off len stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
+  | .raw off len stop' p,fin,up,fs,stop,B,s,turn => rawRoom B len fs &&
       ((o.go s).bind (putRaw g w code base stop.top stop' off len)).any
-        (check g w code base o p fin up fs {stop with top := stop'} (B+2^160) · turn)
+        (check g w code base o p fin up fs {stop with top := stop'} (B+rawWidth len fs) · turn)
   | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y)).any
       (check g w code base o p fin up fs {stop with top := stop'} (B+32) · turn)
   | .reply full len last stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
@@ -3906,16 +3928,16 @@ private theorem Grow.suffix_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy
     · rintro _ ⟨_,rfl,rfl⟩; rfl
   | .raw off len stop' b,stop,B,s,e,ok,h,lt,low,onward_ => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
-    obtain ⟨⟨room,near⟩,u,⟨t,ht,hu⟩,h⟩ := h
-    have room := Nat.le_of_ble_eq_true room
-    have near := low _ (mem_of near)
+    obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
     let ws := bytesAt cd.data (value g cd e off) (value g cd e len)
-    refine way.go rfl ht (putRaw_ok v gw lw hu ?_ ?_)
+    intro a own m eq he
+    subst a
+    obtain ⟨safe,near⟩ := rawRoom_ok gw he low lt room
+    refine way.go rfl ht (putRaw_ok (z := (· = e)) v gw lw hu ?_ ?_) e own m rfl he
     · rintro _ rfl
-      have big : 2^241 + 2^160 < W := by decide
-      omega
+      exact safe
     refine (suffix_ok v gw lw way b _ _ _ (lay e (contents e ++ ws)) ok h ?_ (low_fill gw low) ?_).mono ?_
-    · show gr.at_ + (contents e ++ ws).length < B+2^160
+    · show gr.at_ + (contents e ++ ws).length < B+rawWidth len fs
       unfold ws
       rw [List.length_append,bytesAt_length]
       omega
@@ -4188,19 +4210,24 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     omega
   | .raw off len stop' p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
-    obtain ⟨⟨room,near⟩,u,⟨t,ht,hu⟩,h⟩ := h
-    have room := Nat.le_of_ble_eq_true room
-    have near := fun e hz => (fit e hz).1 _ (mem_of near)
-    refine way.go hb ht (putRaw_ok v gw lw (hb ▸ hu) (fun e hz => ?_)
-      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (inside_grown (n := 2^160) gw fit fun e hz => ?_)
-      (ends.mono reachB_grown fun _ h => h)))
-    · have := (fit e hz).2.1
-      have := near e hz
-      have big : 2^241 + 2^160 < W := by decide
+    obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
+    intro a own m ha he
+    have sub : ∀ e, e = a → z e := fun _ eq => eq.symm ▸ ha
+    have fit' := fun e h => fit e (sub e h)
+    have lt : gr.at_ + (contents a).length < B := by
+      have := (fit a ha).2.1
       omega
-    · have := near e hz
+    obtain ⟨safe,near⟩ := rawRoom_ok gw he (fit a ha).1 lt room
+    refine way.go hb ht (putRaw_ok (z := (· = a)) v gw lw (hb ▸ hu) ?_
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
+        (inside_grown (n := rawWidth len fs) gw fit' ?_)
+        (ends.mono ?_ fun _ h => h))) a own m rfl he
+    · rintro _ rfl
+      exact safe
+    · rintro _ rfl
       rw [List.length_append,bytesAt_length]
       omega
+    · exact fun e h => reachB_le (fun _ h => h) sub e (reachB_grown e h)
   | .part n x y stop' p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
     obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
