@@ -26,32 +26,32 @@ theorem setFee_succeeds (bps : U256) :
   tx_spec [fee, owner]
 ```
 
-A claim has the answers of other contracts, a condition on the call `cd` and the
-state `s` before it, the method, and what holds of the result and the state `t`
-after it. The contract is the one of
+A claim specifies the allowed external callee responses, a precondition on the
+call `cd` and pre-state `s`, the method under test, and a postcondition on the
+return value and post-state `t`. The contract below comes from
 [Idiomatic Tarn](https://github.com/sm-stack/tarn/blob/main/docs/idiomatic-tarn.md#a-whole-contract).
 
 ## Five claims
 
 [Tarn.Tx.Claims](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Tx/Claims.lean)
-is 51 lines of definitions, and pinned:
+consists of 51 pinned lines defining five claim predicates:
 
-| Claim | Each call with the condition |
+| Claim | Guarantee for every call satisfying `P cd s` |
 | --- | --- |
-| `Tx.Succeeds allowed P x Q` | Returns, with `Q` |
-| `Tx.OnSuccess allowed P x Q` | Has `Q` if it returns. It may revert instead |
-| `Tx.Reverts allowed P x` | Reverts, with any bytes |
-| `Tx.RevertsWith allowed P x e` | Reverts with exactly the bytes `e cd s` |
-| `Tx.Keeps I P x` | Leaves the invariant `I` true, if it was, and if each contract it calls does |
+| `Tx.Succeeds allowed P x Q` | Must return, and `Q cd s out t` holds |
+| `Tx.OnSuccess allowed P x Q` | If it returns, `Q cd s out t` holds (reverts are allowed) |
+| `Tx.Reverts allowed P x` | Must revert (with any revert data) |
+| `Tx.RevertsWith allowed P x e` | Must revert with exact bytes `e cd s` |
+| `Tx.Keeps I P x` | Preserves invariant `I` whenever `I` held initially and every callee preserves `I` |
 
 :::warning[Pair `Tx.OnSuccess` with `Tx.Succeeds`]
-A method that always reverts has every `Tx.OnSuccess` and every `Tx.Keeps`. State a
-`Tx.Succeeds` beside each, with the conditions under which the call has to return.
-`tarn audit` warns if `formal/Spec.lean` has only claims that allow a revert.
+A method that always reverts vacuously satisfies every `Tx.OnSuccess` and every
+`Tx.Keeps`. Pair each partial claim with a `Tx.Succeeds` stating the exact
+conditions under which the call must return. `tarn audit` warns if
+`formal/Spec.lean` contains only claims that allow reverts.
 :::
 
-So `setFee` gets two more. One says what every call that returned has done, and
-one what everybody else gets:
+Here are the matching partial-correctness and revert claims for `setFee`:
 
 ```lean
 /-- A call of `setFee` that returned was the owner's, and set the fee alone. -/
@@ -67,50 +67,52 @@ theorem setFee_refused (bps : U256) :
   tx_spec [owner]
 ```
 
-Two more traps have a theorem each in
+Two more pitfalls are demonstrated as counterexample theorems in
 [Test/Tx/Claims.lean](https://github.com/sm-stack/tarn/blob/main/formal/Test/Tx/Claims.lean):
 
-- Conditions that no call meets, and answers that no contract gives, prove
-  anything.
-- A write in a STATICCALL halts, which is no revert. `Tx.Reverts` is false of it,
-  and `Tx.Succeeds` needs `cd.static = false` for a method that writes.
+- Unsatisfiable preconditions or impossible callee-response predicates make any
+  claim vacuously true.
+- Writing storage during a `STATICCALL` halts exceptionally rather than
+  reverting. `Tx.Reverts` is false in that case, and `Tx.Succeeds` requires
+  `cd.static = false` for any state-modifying method.
 
-## What other contracts may answer
+## External callee assumptions
 
-| `allowed` | The claim holds for |
+| `allowed` | What the claim assumes about external callees |
 | --- | --- |
-| `.any` | Every answer, and any change of your storage meanwhile |
-| `Reentered dispatch` | A contract that changes your storage only by calls of your own methods |
-| `Locked lock` | A contract that leaves your storage as it is while the transient word `lock` is 1 |
-| `Preserves I` | A contract that finds your state with `I` and leaves it so |
+| `.any` | Nothing: callees may return anything and arbitrarily mutate your storage |
+| `Reentered dispatch` | Callees can modify your storage only by calling back into your own methods |
+| `Locked lock` | Callees leave your storage and logs unchanged while transient slot `lock` equals `1` |
+| `Preserves I` | Any callee invoked while invariant `I` holds returns with `I` still holding |
 
-Each but the first is an assumption that the claim shows.
-[examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/formal/Spec.lean)
-claims `deposit` under `Reentered dispatch` and proves in `token_keeps` what its
-lock makes of that.
+Every predicate except `.any` is an explicit assumption visible in the theorem
+statement. [examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/formal/Spec.lean)
+proves `deposit` under the `Reentered dispatch` assumption and proves in
+`token_keeps` that its reentrancy lock preserves storage while held.
 [tests/std](https://github.com/sm-stack/tarn/blob/main/tests/std/formal/Spec.lean)
-claims `withdraw` under `Locked lock`.
+proves `withdraw` under `Locked lock`.
 
-## Prove it with `tx_spec`
+## Proving claims with `tx_spec`
 
-| Write | For |
+| Tactic | Purpose |
 | --- | --- |
-| `tx_spec [fee, owner]` | The whole proof. In brackets go the definitions of your Spec and lemmas to rewrite with |
-| `tx_spec [-callAsset]` | The same, and `callAsset` stays closed for a lemma of yours about it |
-| `tx_spec?` | Also prints the steps, to put in its place |
-| `tx_open` and `tx_close` | Its first and its last step by themselves |
+| `tx_spec [fee, owner]` | Discharges the claim, unfolding listed spec helpers and rewriting with listed lemmas |
+| `tx_spec [-callAsset]` | Keeps `callAsset` opaque so you can apply a separate lemma about it |
+| `tx_spec?` | Prints the underlying tactic script |
+| `tx_open` and `tx_close` | Runs the opening (goal decomposition) and closing (arithmetic) phases separately |
 
-What it cannot close it leaves as a goal about numbers. The proof rests on
-`[propext, Quot.sound]`: `tx_spec` refuses a step that would bring
-`Classical.choice` in. Loops need an invariant, and calls through `SafeERC20` the
-lemmas of `Tarn.Tx.StdProof`. The
+Any remaining proof obligations are left as plain arithmetic goals. `tx_spec`
+stays strictly on `[propext, Quot.sound]` and refuses steps that would introduce
+`Classical.choice`. Loops require an explicit invariant, and `SafeERC20` calls
+use lemmas from `Tarn.Tx.StdProof`; see the
 [user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#say-what-a-method-does)
-has both.
+for both patterns.
 
-## End at the bytecode
+## Lifting to deployed bytecode
 
-The claims so far are lemmas about Lean functions. `.runs` joins one with
-`Verified.bytecode`, and the result is about the code that you deploy:
+The claims above are source-level lemmas about Lean functions. `.runs` composes
+a source-level claim with `Verified.bytecode` to produce a theorem directly
+about `Verified.code`, the actual deployed bytes:
 
 ```lean
 /-- The deployed code, called with `setFee(uint256)` as Solidity encodes it. -/
@@ -128,24 +130,24 @@ theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value 
     | .raw .. | .reverts _ | .halts | .destroys .. => False.elim⟩
 ```
 
-`External.encoded_hit`, of `Tarn.Tx.Spec.Encoded`, says that a call with this
-encoding runs this method. It takes words, addresses and flags. `Runs` is the
-EVM of `Machine.lean`, without gas.
+`External.encoded_hit` (from `Tarn.Tx.Spec.Encoded`) connects canonical calldata
+encoding to the selected method (supporting words, addresses, and booleans).
+`Runs` is the gasless EVM semantics in `Machine.lean`.
 
-| A theorem about | Says | Name it as |
+| Theorem form | Proves | Classification |
 | --- | --- | --- |
-| `Tx.Succeeds .any P (setFee bps) Q` | What a Lean function does | A lemma |
-| `Runs input s Verified.code r` | What the deployed bytes do | The result |
+| `Tx.Succeeds .any P (setFee bps) Q` | Behavior of the Lean source function | Source-level lemma |
+| `Runs input s Verified.code r` | Behavior of the deployed bytecode | Bytecode theorem |
 
-## Read it with `tarn audit --claim`
+## Inspecting claims with `tarn audit --claim`
 
 ```sh
 tarn audit --claim Spec.setFee_succeeds
 ```
 
-The report says what the theorem assumes, prints the pinned definition of each
-word that the claim is made with, lists every definition it reaches and ends with
-the axioms of the proof:
+`tarn audit --claim` prints every premise, the verbatim pinned definitions of
+the claim predicates used, the transitive definition closure, and all proof
+axioms:
 
 ```text
 assumptions (what a reader grants, from the type of the compiled theorem)

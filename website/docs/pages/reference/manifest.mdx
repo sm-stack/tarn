@@ -92,10 +92,11 @@ or `fn`/`selector` + `args` + `returns`/`revert`) for lightweight built-in
 | `max_proof_weight` | integer | Proof budget per module in decoded instructions |
 | `external_rom` | bool | Moves packed literal tables to an `EXTCODECOPY` data contract |
 
-With `frames = "auto"` or no `frames` at all, `tarn build` also tries the helpers it
-discovers, without those whose calls cost more than their bytes save. It takes them
-only with a proof and where none of your cases gets dearer, and does not try where a
-method has no case. A list, `[]` too, turns that off.
+With `frames = "auto"` or when `frames` is omitted, `tarn build` also tries
+discovered helpers (excluding those whose call overhead exceeds the code-size
+savings). It accepts them only with a valid proof and only when no case
+regresses in gas, and skips methods without any test or profile case. Any
+explicit list (including `frames = []`) disables automatic frame discovery.
 
 Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
 `external_rom` requires a single main runtime without satellites.
@@ -136,25 +137,26 @@ setFee = 0
 | `constructor` | none | The constructor that `tx_constructor` defines |
 | `immutables` | `0` | How many words the constructor puts after the runtime |
 | `optimizer_runs` | `200` | Expected calls per deployment. A deployed byte is spread over them |
-| `fork` | `"glamsterdam"` | What a deployed byte costs when layouts are compared: 1,530 gas, or 200 with `"osaka"`. It changes neither the opcodes nor the theorem |
-| `opt` | `"gas"` | `"size"` asks for the fewest bytes: repeated code is there once and is jumped to |
-| `max_regress` | `0` | With `opt = "gas"`: what a call that returns may cost more, in gas, where that saves bytes worth it |
-| `join_after` | `256` | How many steps a method may repeat after its `if`s before what follows is compiled once, with a jump from either side. `0` compiles it once wherever the sides can share it. It is still repeated where they leave a value that a join cannot carry, such as a `Nat` with no known bound, or where it reads the answer of a call from before the `if` and a side makes another call |
-| `namespace` | none | Puts the generated modules under `<namespace>/`, so that one module can import the witnesses of several projects |
-| `raw_entry` | `false` | For an entry without a `tx_dispatch` table. The audit then checks no selectors |
+| `fork` | `"glamsterdam"` | Deployed-byte price used when ranking layouts: 1,530 gas (`"glamsterdam"`), or 200 gas (`"osaka"`). Changes neither emitted opcodes nor the theorem |
+| `opt` | `"gas"` | `"size"` minimizes deployed bytes by outlining and sharing repeated code blocks |
+| `max_regress` | `0` | With `opt = "gas"`: maximum extra gas a returning call may pay when code sharing saves enough bytes to be worthwhile |
+| `join_after` | `256` | Maximum number of steps duplicated after `if` branches before compiling the continuation once as a shared jump target (`0` shares wherever possible; continuations are still duplicated if branches leave unjoinable values such as unbounded `Nat` or read a pre-branch call reply after an intervening call) |
+| `namespace` | none | Places generated modules under `<namespace>/` so one module can import witnesses from multiple contracts |
+| `raw_entry` | `false` | Allows an entry without a `tx_dispatch` table (disables selector checks in `tarn audit`) |
 
-`--runs` and `--opt` of [`tarn build`](/reference/cli#tarn-build) replace two of these for one
-build. The library is named in `formal/lakefile.toml`, so there is no `tarn_path` or
-`tarn_git` here, and `[build]`, `[[test]]` and `[[profile]]` are for stateless projects
-alone.
+`--runs` and `--opt` on [`tarn build`](/reference/cli#tarn-build) override those
+keys for a single build. Stateful projects declare the Tarn library in
+`formal/lakefile.toml`, so `tarn_path` and `tarn_git` are not used here, and
+`[build]`, `[[test]]`, and `[[profile]]` apply to stateless projects only.
 
 ### `[weights]`
 
-How often a method is called against the others, by its name or, where one name has
-several methods, by its signature. A method that is not listed has `1`. The table goes
-after all other keys.
+Relative call frequencies by method name (or full signature when a name is
+overloaded). Unlisted methods default to `1`. Place `[weights]` after all
+top-level keys.
 
-Weights choose between layouts, the order in which the dispatcher asks for methods,
-and which methods give up bytes first in a [contract over the
-limit](/reference/limits#contracts-over-24576-bytes). Set them, `opt` and `max_regress` only
-after measuring: the user guide has [what each costs](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#stateful-projects).
+Weights guide layout selection, selector dispatch order, and which methods share
+code or move into facets first in a
+[contract over the size limit](/reference/limits#contracts-over-24576-bytes).
+Tune `[weights]`, `opt`, and `max_regress` only after measuring; see the user
+guide for [exact cost tradeoffs](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#stateful-projects).

@@ -7,13 +7,13 @@ showAskAi: false
 # Stateful Contracts [Storage, events and calls, from `tarn init --tx` to `tarn test`]
 
 A stateful project compiles a contract with storage, events, custom errors,
-`msg.sender`, immutables, a constructor and calls of other contracts. The
-theorem is the same as for a stateless one: the runtime computes the Lean
-source, for every call and every state of the account.
+`msg.sender`, immutables, a constructor, and external calls. It receives the
+same compiler guarantee as a stateless project: the runtime bytecode matches the
+Lean source for every call and every initial account state.
 
 :::note
-Stateful projects came after `v0.1.0-beta.1`. Build `tarn` from a checkout, as
-in [Installation](/getting-started/installation).
+Stateful projects were added after `v0.1.0-beta.1`. Build `tarn` from a source
+checkout as described in [Installation](/getting-started/installation).
 :::
 
 ## Create, prove and test
@@ -29,10 +29,10 @@ tarn test
 tarn audit
 ```
 
-`--local` takes the Lean library from the checkout that `tarn` was built in. A
-release binary goes without it and takes the library at its own commit.
+`--local` resolves the Lean library from the checkout used to build `tarn`. A
+release binary omits `--local` and pins the library to its release commit.
 
-The contract is `formal/Main.lean`. This is a method of it:
+The contract lives in `formal/Main.lean`. Here is one of its methods:
 
 ```lean
 storage! Counter { value : U256 }
@@ -52,27 +52,32 @@ def increment : Tx U256 := tarn_do
   return new
 ```
 
-`+`, `-`, `*`, `/` and `%` are checked as in Solidity. Once the proof is
-checked, `tarn build` writes an interface with the events and errors, and a
-library that deploys the proved bytes. `tarn test` runs the Foundry tests with
-them, and names the Lean line of a revert that a test did not expect.
+`+`, `-`, `*`, `/`, and `%` are checked by default, matching Solidity overflow
+and division-by-zero panics. Once Lean's kernel checks the proof, `tarn build`
+exports a Solidity interface (with events and custom errors) and a deployment
+library for the verified bytecode. `tarn test` runs Foundry tests against those
+exports and maps revert PCs from failed tests back to Lean source lines on a
+best-effort basis when trace and span data are available.
 
-## Go on
+## Next steps
 
-- [Idiomatic Tarn](/guide/idiomatic-tarn) says how to structure such a contract, and
-  [Specs of Stateful Contracts](/verification/stateful-specs) how to state and
-  prove what its methods do.
-- The [tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract)
-  is for Solidity developers. It sets the Lean beside the Solidity, adds a
-  method with its Foundry test and proves a property of it.
+- [Idiomatic Tarn](/guide/idiomatic-tarn) explains how to structure stateful
+  contracts, and [Specs of Stateful Contracts](/verification/stateful-specs)
+  shows how to state and prove functional properties with `Tarn.Tx.Claims` and
+  `tx_spec`.
+- The [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract)
+  walks Solidity developers side-by-side from Lean to Solidity, adds a new
+  method with Foundry tests, and proves a property about it.
 - [examples/vault](https://github.com/sm-stack/tarn/tree/main/examples/vault)
-  holds an ERC-20 token for many depositors. Its proofs cover reentrancy, share
-  prices and that the owner cannot keep a holder from leaving.
+  implements a multi-depositor ERC-20 vault with proofs covering reentrancy,
+  share pricing, and guaranteed withdrawal access.
 - [benchmarks/erc20](https://github.com/sm-stack/tarn/tree/main/benchmarks/erc20)
-  compares a proved ERC-20 with OpenZeppelin, Solmate and Solady.
+  benchmarks a verified ERC-20 against OpenZeppelin, Solmate, and Solady.
 - [Morpho Blue](https://github.com/sm-stack/tarn/tree/main/benchmarks/morpho-blue)
-  and [Safe v1.4.1](https://github.com/sm-stack/tarn/tree/main/benchmarks/safe) are
-  whole contracts beside the originals, with callbacks, signatures and delegatecalls.
-- [Contracts & Libraries](/benchmarks/contracts) has the gas, the sizes and the proofs of
-  these and of Seaport, Uniswap v3 and Solady.
-- [Current limits](/reference/limits) says what the theorems leave out.
+  and [Safe v1.4.1](https://github.com/sm-stack/tarn/tree/main/benchmarks/safe)
+  benchmark complete production contracts against their originals, including
+  callbacks, signature verification, and `DELEGATECALL`.
+- [Contracts & Libraries](/benchmarks/contracts) summarizes gas, runtime sizes,
+  and proof coverage for these contracts alongside Seaport 1.6, Uniswap v3 pool
+  math, and Solady.
+- [Current limits](/reference/limits) details model boundaries and roadmap items.

@@ -44,33 +44,41 @@ runtime sizes exclude creation code.
 | [leanSPHINCS-160](benchmarks/lean-sphincs-160/README.md) | Post-Quantum | **79,204** | Upstream Solidity (90,020, 10-call mean) | **-12.0%** | 24,558 B |
 | [ML-DSA-44](benchmarks/mldsa/README.md) | Post-Quantum | **1,597,079** | Fireblocks Solidity (1,725,817, 100-KAT mean) | **-7.46%** | 19,831 B |
 | [Falcon-512](benchmarks/falcon512/README.md) | Post-Quantum | **829,083** | ZKNOX `ETHFALCON` hand-tuned Yul (1,337,449, 100-KAT mean) | **-38.01%** | 4,675 B |
-| [Airbender v3](benchmarks/airbender/README.md) | ZK (STARK) | **3,216,788** | ZKsync published generated Yul (3,656,477, wrapped) | **-12.02%** | 44,033 B (3) |
+| [Airbender v3](benchmarks/airbender/README.md) | ZK (STARK) | **3,216,788** | ZKsync published generated Yul (3,656,477, wrapped) | **-12.02%** | 43,443 B (2) · 44,033 B wrapped (3) |
 | [Ziren STARK](benchmarks/ziren/README.md) | ZK (STARK) | **9,482,853** | OPSuccinct Solidity (10,580,055 raw · 13.6× smaller deploy) | **-10.37%** | 48,690 B (3) |
 | [Lighter PLONK](benchmarks/zklighter/README.md) | ZK (PLONK) | **354,160** | Lighter Solidity (357,074 · 95.2% precompile-bound) | **-0.82%** | 10,281 B |
 | [Curve StableSwap-NG](benchmarks/curve-stableswap/README.md) | DeFi | **35,626** | `solc 0.8.30 --via-ir` (74,150 across 13 fixtures) | **-52.0%** | 2,272 B |
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,850** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,638 B |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **12,859,968** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 23,692,207 (-98.15% calldata) | **-48.04%** | 4,796 B / 7,562 B |
 
-Whole contracts and libraries stand beside their originals too, each with one
-sample call here. The baseline is the build of the original with the least gas
-in that call, and the last column has the runtime of Tarn and of the smallest
-build of the original:
+### Stateful Contracts & Libraries
+
+Whole stateful contracts and core libraries are also benchmarked against their
+upstream originals (one representative call per row below). Execution gas is
+transaction gas minus the gas of an identical transaction to a bare `STOP`
+contract. Each baseline is the lowest-gas build of the upstream original for
+that call, and the runtime column compares Tarn against the smallest upstream
+build:
 
 | Contract | Sample call | Tarn gas | Baseline | Delta | Lowest in | Runtime |
 | --- | --- | ---: | --- | ---: | --- | ---: |
-| [ERC-20](benchmarks/erc20/README.md) | `transfer` to a holder | **12,111** | Solady (12,409) | **-2.4%** | All but `totalSupply` and `decimals` | **1,292 B** / 1,791 B |
+| [ERC-20](benchmarks/erc20/README.md) | `transfer` (existing holder, 200 runs) | **12,111** | Solady (12,409) | **-2.4%** | All but `totalSupply` and `decimals` (at 200 runs) | **1,292 B** / 1,791 B |
 | [Morpho Blue](benchmarks/morpho-blue/README.md) | `supply` | **72,812** | `solc 0.8.19 --via-ir` (77,531) | **-6.1%** | Every row | **11,568 B** / 12,746 B |
 | [Safe v1.4.1](benchmarks/safe/README.md) | `execTransaction`, 2 signatures | **32,440** | `solc 0.8.34 --via-ir` (34,464) | **-5.9%** | 96 of 98 calls | 16,466 B / **10,429 B** |
-| [Seaport 1.6, basic orders](benchmarks/seaport/README.md) | ETH to ERC721, 1 recipient | **61,418** | `solc 0.8.24 --via-ir` (62,388) | **-1.6%** | 38 of 39 calls | 17,655 B / **7,333 B** |
-| [Uniswap v3, pool math](benchmarks/uniswap-v3/README.md) | `computeSwapStep`, input ends, token0 | **2,126** | `solc 0.8.34 --via-ir` (3,006) | **-29.3%** | All 30 calls | 8,256 B / **5,506 B** |
-| [Solady libraries](benchmarks/solady/README.md) | `fullMulDiv` of 512 bits | **602** | `solc 0.8.34 --via-ir` (759) | **-20.7%** | 71 of 77 methods | `FixedPointMathLib`: 2,069 B / **1,847 B** |
+| [Seaport 1.6 (basic orders)](benchmarks/seaport/README.md) | ETH to ERC721, 1 recipient | **61,418** | `solc 0.8.24 --via-ir` (62,388) | **-1.6%** | 38 of 39 calls | 17,655 B / **7,333 B** |
+| [Uniswap v3 (pool math)](benchmarks/uniswap-v3/README.md) | `computeSwapStep`, input ends, token0 | **2,126** | `solc 0.8.34 --via-ir` (3,006) | **-29.3%** | All 30 calls | 8,256 B / **5,506 B** |
+| [Solady libraries](benchmarks/solady/README.md) | `fullMulDiv` (512-bit) | **602** | `solc 0.8.34 --via-ir` (759) | **-20.7%** | 71 of 77 methods | `FixedPointMathLib`: 2,069 B / **1,847 B** |
 
-Of Seaport and Uniswap v3 only the named part is there. The 77 methods leave out
-`copy`, which gains, and `sort`, `insertionSort`, `hasDuplicate`, Base64 and
-`sha2`, which cost more than the original in many rows. Six Solady contracts with
-storage are on [a page of their own](benchmarks/solady/STATEFUL.md). Each README has every
-call, those that lose among them, and what is proved: that the bytecode computes
-the Lean source, and for all but Safe also what some or all of the methods do.
+Seaport and Uniswap v3 cover only the named subsets (basic orders and pool math,
+respectively). The ERC-20 row compares builds at 200 optimizer runs (at 2,000
+runs, Solady uses 12,397 gas on `transfer` and beats Tarn by 1 gas on
+`approve`). The 77 Solady methods exclude `copy` (which improves in gas) and
+`sort`, `insertionSort`, `hasDuplicate`, Base64, and `sha2` (which regress in
+gas across many rows). Six stateful Solady contracts are benchmarked separately
+in [benchmarks/solady/STATEFUL.md](benchmarks/solady/STATEFUL.md). Each
+benchmark README reports every measured call (including losing rows) and exact
+proof scope: bytecode equivalence to the Lean source for all benchmarks, plus
+functional specifications for all except Safe v1.4.1.
 
 Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
 Geas, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
@@ -102,12 +110,13 @@ tarn audit             # replay the proof afresh and compare the runtime with it
 forge test -vv
 ```
 
-`tarn init` of a release binary takes the library at the commit of that release,
-and with `--local` a `tarn` built from source takes it from its checkout.
+A release binary's `tarn init` pins the Tarn library to that release's commit;
+with `--local`, a `tarn` built from source uses its local checkout.
 
-For a contract with storage and events, start with `tarn init --tx mycounter` and
-the [stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).
-It came after `v0.1.0-beta.1`, so build `tarn` from source.
+For a stateful contract with storage and events, start with
+`tarn init --tx mycounter` and follow the
+[stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).
+Stateful projects were added after `v0.1.0-beta.1`, so build `tarn` from source.
 
 See the [Quickstart](https://sm-stack.github.io/tarn/getting-started/quickstart)
 and [User Guide](docs/user-guide.md) for `Tarn.Spec` proofs, `[[profile]]` PGO,
@@ -117,13 +126,14 @@ and on-chain `tarn audit deployed.hex`.
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins of a stateless
-  project and 97 of a stateful one, including the
+  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins for
+  a stateless project and 97 for a stateful project, including the
   [library and its macros](CLAUDE.md#trust-boundary) audited once per
-  version, checks `[propext, Quot.sound]`, and replays with
-  `leanchecker --fresh` (plus optional
-  `--checker both` dual-kernel replay with `leap-kernel`).
-  [What a proof rests on](docs/tcb-guide.md) says which files to read, in order.
+  version, enforces `[propext, Quot.sound]`, and replays with
+  `leanchecker --fresh` (plus optional `--checker both` dual-kernel replay with
+  `leap-kernel` on stateless projects).
+  See the [TCB reading guide](docs/tcb-guide.md) for the exact files to review,
+  in order.
 - For standard `@[external]` contracts, `tarn audit --summary` shows the routing
   table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
   `tarn build` generates `Verified.encodedCall` to relate a canonical
@@ -171,7 +181,7 @@ Or install directly inside Claude Code as a plugin:
 | [src/](src/) | Rust CLI (`tarn`), project driver, untrusted optimizer, and codegen |
 | [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Spec` |
 | [evmrun/](evmrun/) | Local revm execution and gas profiler |
-| [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks, and ERC-20, Morpho Blue, Safe, Seaport, Uniswap v3 math and Solady beside their originals |
+| [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks, plus ERC-20, Morpho Blue, Safe v1.4.1, Seaport 1.6 basic orders, Uniswap v3 pool math, and Solady libraries benchmarked against their originals |
 | [bridges/](bridges/ethlib/README.md) | Optional external EthLib EVM bridge (`bridges/ethlib`) and shared 148-line ABI codec (`bridges/abi`) |
 | [examples/](examples/README.md) | Worked contracts and low-level kernels |
 | [tests/](tests/) | Kernel suites and compiler regression fixtures |

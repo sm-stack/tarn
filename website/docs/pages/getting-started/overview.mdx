@@ -11,26 +11,37 @@ straightforward formal verification and lower execution gas than existing EVM
 toolchains.
 
 1. **Formal verification without friction.** Write imperative Lean 4 with
-   `tarn_do`. Every build emits `Verified.bytecode`, proving that the runtime
-   bytes match your source on every call. Compose `Verified.bytecode` with
-   protocol proofs (like the `leanSPHINCS-160` soundness bridge) or prove
-   invariants directly with [`Tarn.Spec`](/verification/tarn-spec).
-2. **Measured gas across real verifiers and kernels.**
-   - [leanXMSS-160](/benchmarks/pqc-and-crypto#leanxmss-160) connects bytecode to
-     Ethereum's Lean verifier and uses 24.70% less gas than Geas on
-     `key0_0`. Both leanSPHINCS variants use 12% to 13.7% less gas than
-     Solidity. ML-DSA-44 beats Fireblocks on all 100 KATs (7.46% mean
-     savings). Falcon-512 uses 38.01% less gas than ZKNOX's `ETHFALCON`
-     across 100 KATs while also decompressing signatures on-chain.
-   - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) uses 12.02% less gas than ZKsync's
-     published verifier on the wrapped call. Ziren saves 10.37% on raw execution
-     gas and 92.64% on raw deployment gas compared with OPSuccinct.
+   `tarn_do` for both stateless `Pure` contracts and
+   [stateful `Tx` contracts](/getting-started/stateful) (storage, events,
+   constructors, and external calls). Every build emits `Verified.bytecode`,
+   proving that the runtime bytes match your source on every call. Compose
+   `Verified.bytecode` with protocol proofs (such as the `leanSPHINCS-160`
+   soundness bridge), prove stateless invariants with
+   [`Tarn.Spec` and `vcgen`](/verification/tarn-spec), or prove stateful
+   invariants across reentrancy with
+   [`Tarn.Tx.Claims` and `tx_spec`](/verification/stateful-specs).
+2. **Measured gas across real contracts, verifiers, and kernels.**
+   - **[Stateful contracts & libraries](/benchmarks/contracts)**: full
+     [Morpho Blue](/benchmarks/contracts#morpho-blue) cuts `supply` gas by 6.1%
+     in a smaller runtime (11,568 B vs 12,746 B) and beats `solc` on every
+     measured call; [Safe v1.4.1](/benchmarks/contracts#safe-v141) saves 5.9% on
+     2-signature `execTransaction` and wins 96 of 98 calls;
+     [ERC-20](/benchmarks/contracts#erc-20) saves 2.4% vs Solady in 1,292 B
+     (vs 1,791 B OpenZeppelin). Also covers Seaport 1.6 basic orders, Uniswap v3
+     pool math (-29.3% on `computeSwapStep`), and Solady libraries.
+   - **Post-Quantum**: [leanXMSS-160](/benchmarks/pqc-and-crypto#leanxmss-160)
+     connects bytecode to Ethereum's Lean verifier and uses 24.70% less gas than
+     Geas on `key0_0`. Both leanSPHINCS variants save 12% to 13.7% vs Solidity.
+     ML-DSA-44 beats Fireblocks on all 100 KATs (-7.46% mean). Falcon-512 saves
+     38.01% vs ZKNOX's `ETHFALCON` across 100 KATs while decompressing
+     signatures on-chain.
+   - **ZK**: [Airbender v3](/benchmarks/zk-verifiers) uses 12.02% less gas than
+     ZKsync's published verifier on the wrapped call. Ziren saves 10.37% on raw
+     execution gas and 92.64% on raw deployment gas compared with OPSuccinct.
    - **Storage Proofs, DeFi & ECDSA**: [Broadcaster](/benchmarks/storage-and-ecdsa)
      is 4.15× cheaper than Solidity (-75.9%), [Curve StableSwap-NG](/benchmarks/curve-stableswap)
      is 2.08× cheaper than `solc --via-ir` (-52.0%), and [Nitro P-384](/benchmarks/storage-and-ecdsa)
      hinted cuts Base Solidity by 48.04%.
-   - **[Contracts & libraries](/benchmarks/contracts)**: ERC-20, Morpho Blue, Safe v1.4.1,
-     the basic orders of Seaport, Uniswap v3 math and Solady beside their originals.
 
 ## How it works
 
@@ -42,19 +53,20 @@ zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 
 ## Current scope
 
+- **[Stateful `Tx` contracts](/getting-started/stateful)**: storage, transient
+  storage, events, `msg.sender`, constructors, immutables, and external calls
+  (such as ERC-20, Morpho Blue, Safe v1.4.1, and vaults). Added after
+  `v0.1.0-beta.1`, so build `tarn` from source.
 - **Stateless `Pure` contracts**: post-quantum signature verifiers, ZK
   verifiers, DeFi math kernels, storage-proof verifiers, and ECDSA verifiers.
-- **[Stateful contracts](/getting-started/stateful)**: storage, events,
-  `msg.sender` and external calls, such as an ERC-20 or a vault. They came after
-  `v0.1.0-beta.1`, so build `tarn` from source.
 
 **Hegota Frame transactions (EIP-8141)** are on the
 [roadmap](/reference/limits#roadmap).
 
 ## Next steps
 
-- [Benchmarks](/benchmarks/overview): all 11 stateless runtimes vs Solidity, generated Yul, and hand-written assembly, and the contracts beside their originals
-- [Installation](/getting-started/installation): build `tarn` and install the Claude/Codex skill
+- [Benchmarks](/benchmarks/overview): all 11 stateless runtimes plus full stateful contracts and libraries against Solidity, generated Yul, and hand-written assembly
+- [Installation](/getting-started/installation): build `tarn` and install the agent skill
 - [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn audit` and Foundry tests
-- [Stateful Contracts](/getting-started/stateful): `tarn init --tx`, storage, events and Foundry tests
-- [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with `leanSPHINCS-160` and `Tarn.Spec`
+- [Stateful Contracts](/getting-started/stateful): `tarn init --tx`, storage, events, and Foundry tests
+- [Proving Contract Specs](/verification/tarn-spec): prove stateless specs with `Tarn.Spec` and stateful specs with [`Tarn.Tx.Claims`](/verification/stateful-specs)

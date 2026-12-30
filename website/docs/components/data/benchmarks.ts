@@ -3,9 +3,9 @@
 // `benchmarks/README.md` and the README of each benchmark.
 //
 // Execution gas excludes transaction base and calldata charges. Runtime
-// sizes exclude creation code. That of the category `contracts` is the gas of
-// the transaction less that of the same one to a code that is only STOP, and
-// each baseline there is the build of the original with the least gas.
+// sizes exclude creation code. For the `contracts` category, execution gas is
+// transaction gas minus the gas of an identical transaction to a bare STOP
+// contract, and each baseline is the lowest-gas build of the upstream original.
 
 export type Category = 'pq' | 'zk' | 'defi' | 'storage' | 'ecdsa' | 'contracts'
 
@@ -43,7 +43,7 @@ export type Measurement = {
   /** Signed percentage against the baseline, as stated in the README. */
   delta?: string
   /** True when Tarn uses more gas than an apples-to-apples baseline. */
-  dearer?: boolean
+  higherGas?: boolean
 }
 
 export type Benchmark = {
@@ -306,7 +306,7 @@ export const benchmarks: Benchmark[] = [
         delta: '-16.46%',
       },
     ],
-    runtime: '43,443 B (2 contracts) · 44,033 B wrapped',
+    runtime: '43,443 B raw (2 contracts) · 44,033 B wrapped (3 contracts)',
     proofModules: '153',
     forge: '54/54',
     tradeoffs: [
@@ -531,14 +531,14 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'erc20',
     name: 'ERC-20',
-    role: 'Token as OpenZeppelin has it',
+    role: 'OpenZeppelin ERC-20 v5 semantics',
     summary:
-      'Storage, events, custom errors and an owner who can mint, with the answers of the ERC20 v5 of OpenZeppelin to every call.',
-    fixture: '20 calls and the creation · 200 runs',
+      'Storage, events, custom errors, and owner minting matching OpenZeppelin ERC-20 v5 behavior on every call.',
+    fixture: '20 calls and deployment · 200 runs',
     category: 'contracts',
     measurements: [
       {
-        label: 'transfer, old holder',
+        label: 'transfer (existing holder)',
         tarn: 12_111,
         baseline: {
           name: 'Solady',
@@ -551,7 +551,7 @@ export const benchmarks: Benchmark[] = [
         delta: '-2.4%',
       },
       {
-        label: 'transfer, old holder vs OpenZeppelin',
+        label: 'transfer (existing holder) vs OpenZeppelin',
         tarn: 12_111,
         baseline: {
           name: 'OpenZeppelin',
@@ -568,12 +568,14 @@ export const benchmarks: Benchmark[] = [
         tarn: 280,
         baseline: { name: 'Solady', kind: 'Solidity --via-ir', gas: 233 },
         delta: '+20.2%',
-        dearer: true,
+        higherGas: true,
       },
     ],
     runtime: '1,292 B (OpenZeppelin 1,791 B, Solady 2,032 B)',
-    tradeoffs: ['totalSupply and decimals lose, by up to 22 and 47 gas: the table asks for them late.'],
-    note: 'Proved: what each method that writes does to balances, allowances and the supply.',
+    tradeoffs: [
+      'totalSupply and decimals use up to 22 and 47 more gas because they sit later in the selector dispatch order.',
+    ],
+    note: 'Proved: exact balance, allowance, and supply updates for every state-changing method.',
     href: '/benchmarks/contracts#erc-20',
     source: `${repo}/erc20`,
   },
@@ -582,12 +584,12 @@ export const benchmarks: Benchmark[] = [
     name: 'Morpho Blue',
     role: 'Lending market, all 28 methods',
     summary:
-      'The whole contract: supply, borrow, liquidation, callbacks, flash loans, interest and authorization by signature. Built for size.',
-    fixture: '55 calls and the creation · callees included',
+      'Complete contract: supply, borrow, liquidation, callbacks, flash loans, interest accrual, and signature authorization. Built with opt = "size".',
+    fixture: '55 calls and deployment · callees included',
     category: 'contracts',
     measurements: [
       {
-        label: 'supply, assets',
+        label: 'supply (assets)',
         tarn: 72_812,
         baseline: {
           name: 'Morpho Blue, solc 0.8.19',
@@ -600,21 +602,21 @@ export const benchmarks: Benchmark[] = [
         delta: '-6.1%',
       },
       {
-        label: 'borrow, assets',
+        label: 'borrow (assets)',
         tarn: 80_644,
         baseline: { name: 'Morpho Blue, solc 0.8.19', kind: 'Solidity --via-ir', gas: 87_688 },
         delta: '-8.0%',
       },
       {
-        label: 'liquidate, collateral',
+        label: 'liquidate (collateral)',
         tarn: 99_933,
         baseline: { name: 'Morpho Blue, solc 0.8.19', kind: 'Solidity --via-ir', gas: 108_329 },
         delta: '-7.8%',
       },
     ],
-    runtime: '11,568 B (smallest build of solc 12,746 B)',
+    runtime: '11,568 B (smallest solc build 12,746 B)',
     tradeoffs: [],
-    note: 'Proved: a market never owes more than it was supplied with and others, without leave, take no supply shares from an account, make it owe no more borrow shares and take no collateral but by liquidating it, through reentrancy of any depth and under the premises that its README names.',
+    note: 'Proved: a market never owes more than its total supply, and callers without authorization cannot take supply shares, increase an account\'s borrow shares, or seize collateral except via liquidation (and cannot liquidate a zero-debt position), across arbitrary reentrancy depth under the premises listed in its README.',
     href: '/benchmarks/contracts#morpho-blue',
     source: `${repo}/morpho-blue`,
   },
@@ -623,12 +625,12 @@ export const benchmarks: Benchmark[] = [
     name: 'Safe v1.4.1',
     role: 'Multisig singleton, all 30 methods',
     summary:
-      'The singleton behind each Safe: owners, thresholds, signatures of contracts, modules, guards, refunds and delegatecalls.',
+      'Complete Safe singleton: owners, thresholds, contract signatures, modules, guards, gas refunds, and delegatecalls.',
     fixture: '98 calls through the original proxy',
     category: 'contracts',
     measurements: [
       {
-        label: 'execTransaction, 2 signatures',
+        label: 'execTransaction (2 signatures)',
         tarn: 32_440,
         baseline: {
           name: 'Safe, solc 0.8.34',
@@ -640,33 +642,33 @@ export const benchmarks: Benchmark[] = [
         delta: '-5.9%',
       },
       {
-        label: 'execTransaction, 2 signatures vs the deployed code',
+        label: 'execTransaction (2 signatures) vs deployed',
         tarn: 32_440,
         baseline: { name: 'Safe, solc 0.7.6 as deployed', kind: 'Solidity', gas: 34_802 },
         delta: '-6.8%',
       },
       {
-        label: 'fallback, to a handler',
+        label: 'fallback (to handler)',
         tarn: 5_458,
         baseline: { name: 'Safe, solc 0.8.34', kind: 'Solidity', gas: 5_410 },
         delta: '+0.9%',
-        dearer: true,
+        higherGas: true,
       },
     ],
-    runtime: '16,466 B (deployed 23,579 B, smallest build of solc 10,429 B)',
+    runtime: '16,466 B (deployed 23,579 B, smallest solc build 10,429 B)',
     tradeoffs: [
-      'Tarn wraps where solc 0.7.6 does. The builds of 0.8.34 check their arithmetic, so a part of the gain on those is checks that Tarn does not make.',
+      'Tarn uses wrapping arithmetic where solc 0.7.6 does, whereas solc 0.8.34 adds overflow checks; part of the gas savings against 0.8.34 reflects checks omitted to match 0.7.6 semantics.',
     ],
-    note: 'Proved: the bytecode computes the Lean source. There is no Spec: nothing says that a transaction needs its signatures.',
+    note: 'Proved: bytecode equivalence to the Lean source. No functional Spec is attached yet (for example, signature requirements are not proved).',
     href: '/benchmarks/contracts#safe-v141',
     source: `${repo}/safe`,
   },
   {
     id: 'seaport',
-    name: 'Seaport 1.6, basic orders',
-    role: 'NFT market, six routes of a basic order',
+    name: 'Seaport 1.6 (basic orders)',
+    role: 'NFT market, six basic-order routes',
     summary:
-      'fulfillBasicOrder under both names, with conduits, zones, tips, bulk signatures and ERC-1271, beside incrementCounter and the views. The other ways to fill an order are not there.',
+      'Both fulfillBasicOrder entrypoints with conduits, zones, tips, bulk signatures, and ERC-1271, plus incrementCounter and views. Other order fulfillment modes are not included in this benchmark.',
     fixture: '39 calls · callees included',
     category: 'contracts',
     measurements: [
@@ -674,7 +676,7 @@ export const benchmarks: Benchmark[] = [
         label: 'ETH to ERC721, 1 recipient',
         tarn: 61_418,
         baseline: {
-          name: 'The same methods, solc 0.8.24',
+          name: 'Same methods, solc 0.8.24',
           kind: 'Solidity --via-ir',
           gas: 62_388,
           repoUrl:
@@ -684,31 +686,33 @@ export const benchmarks: Benchmark[] = [
         delta: '-1.6%',
       },
       {
-        label: 'ERC20 to ERC721, one conduit for both',
+        label: 'ERC20 to ERC721, shared conduit',
         tarn: 85_346,
-        baseline: { name: 'The same methods, solc 0.8.24', kind: 'Solidity --via-ir', gas: 86_844 },
+        baseline: { name: 'Same methods, solc 0.8.24', kind: 'Solidity --via-ir', gas: 86_844 },
         delta: '-1.7%',
       },
       {
         label: 'name',
         tarn: 190,
-        baseline: { name: 'The same methods, solc 0.8.24', kind: 'Solidity --via-ir', gas: 80 },
+        baseline: { name: 'Same methods, solc 0.8.24', kind: 'Solidity --via-ir', gas: 80 },
         delta: '+137.5%',
-        dearer: true,
+        higherGas: true,
       },
     ],
-    runtime: '17,655 B (smallest build of solc 7,333 B)',
-    tradeoffs: ['The runtime is more than twice that of the same methods from solc: it is built for gas.'],
-    note: 'Proved: a call that commits fills one open order, raises the counter of its sender or changes nothing in storage, and none changes anything while an order is being filled.',
+    runtime: '17,655 B (smallest solc build 7,333 B)',
+    tradeoffs: [
+      'Runtime is more than 2× the smallest solc build for the same methods because Tarn is built with opt = "gas".',
+    ],
+    note: 'Proved: any committed call either fills one open order, increments the caller\'s counter, or leaves storage unchanged, and no reentrant call can mutate storage while an order is being filled.',
     href: '/benchmarks/contracts#seaport-16-basic-orders',
     source: `${repo}/seaport`,
   },
   {
     id: 'uniswap-v3',
-    name: 'Uniswap v3, pool math',
-    role: 'The 15 functions a pool computes with',
+    name: 'Uniswap v3 (pool math)',
+    role: '15 core pool math functions',
     summary:
-      'FullMath, TickMath, SqrtPriceMath, SwapMath, BitMath and LiquidityMath as methods of one contract. The pool itself is not there.',
+      'FullMath, TickMath, SqrtPriceMath, SwapMath, BitMath, and LiquidityMath compiled as methods of one contract. The pool contract itself is not included in this benchmark.',
     fixture: '30 calls',
     category: 'contracts',
     measurements: [
@@ -726,22 +730,24 @@ export const benchmarks: Benchmark[] = [
         delta: '-29.3%',
       },
       {
-        label: 'mulDiv, of 512 bits',
+        label: 'mulDiv (512-bit)',
         tarn: 509,
         baseline: { name: 'Uniswap v3, solc 0.8.34', kind: 'Solidity --via-ir', gas: 818 },
         delta: '-37.8%',
       },
       {
-        label: 'getSqrtRatioAtTick of 0, method alone',
+        label: 'getSqrtRatioAtTick(0), method body only',
         tarn: 872,
         baseline: { name: 'Uniswap v3, solc 0.8.34', kind: 'Solidity --via-ir', gas: 797 },
         delta: '+9.4%',
-        dearer: true,
+        higherGas: true,
       },
     ],
-    runtime: '8,256 B (smallest build of solc 5,506 B)',
-    tradeoffs: ['Part of each gain is a cheaper search for the method: mulDiv alone is 21.6% lower and not 37.8%.'],
-    note: 'Proved: mulDiv is exact, in the bytes too. TickMath, SqrtPriceMath and SwapMath are tested against the original and have no theorem of their own.',
+    runtime: '8,256 B (smallest solc build 5,506 B)',
+    tradeoffs: [
+      'Part of each end-to-end gain comes from cheaper selector dispatch: mulDiv method body alone saves 21.6% rather than 37.8%.',
+    ],
+    note: 'Proved: mulDiv is exact on compiled bytecode. TickMath, SqrtPriceMath, and SwapMath are differentially tested against upstream without separate functional proofs.',
     href: '/benchmarks/contracts#uniswap-v3-pool-math',
     source: `${repo}/uniswap-v3`,
   },
@@ -750,12 +756,12 @@ export const benchmarks: Benchmark[] = [
     name: 'Solady libraries',
     role: 'Math, bits, Merkle, dates, ECDSA, hashes, sorting',
     summary:
-      'Eight libraries as contracts of one method for each function, against the lowest of four builds of the original.',
-    fixture: '77 methods of seven libraries · 1,000 runs',
+      'Eight Solady libraries compiled as one-method-per-function contracts, compared against the lowest-gas build among four upstream solc configurations.',
+    fixture: '77 methods across 7 libraries · 1,000 runs',
     category: 'contracts',
     measurements: [
       {
-        label: 'fullMulDiv, of 512 bits',
+        label: 'fullMulDiv (512-bit)',
         tarn: 602,
         baseline: {
           name: 'Solady, solc 0.8.34',
@@ -768,7 +774,7 @@ export const benchmarks: Benchmark[] = [
         delta: '-20.7%',
       },
       {
-        label: 'MerkleProofLib verify, 10 levels',
+        label: 'MerkleProofLib.verify (10 levels)',
         tarn: 1_822,
         baseline: { name: 'Solady, solc 0.8.34', kind: 'Solidity --via-ir', gas: 2_473 },
         delta: '-26.3%',
@@ -778,21 +784,21 @@ export const benchmarks: Benchmark[] = [
         tarn: 445,
         baseline: { name: 'Solady with CLZ, solc 0.8.34', kind: 'Solidity --via-ir', gas: 363 },
         delta: '+22.6%',
-        dearer: true,
+        higherGas: true,
       },
       {
-        label: 'verifyCalldata, 32 levels',
+        label: 'verifyCalldata (32 levels)',
         tarn: 5_178,
         baseline: { name: 'Solady, solc 0.8.34', kind: 'Solidity --via-ir', gas: 4_352 },
         delta: '+19.0%',
-        dearer: true,
+        higherGas: true,
       },
     ],
-    runtime: 'FixedPointMathLib 2,069 B (smallest build of solc 1,847 B)',
+    runtime: 'FixedPointMathLib 2,069 B (smallest solc build 1,847 B)',
     tradeoffs: [
-      'sort costs up to 10.5 times as much as the original, hasDuplicate up to 2.4 times and Base64 loses on all but short inputs. These are outside the 77 methods.',
+      'Excluded from the 77-method tally: sort uses up to 10.5× baseline gas on reverse-sorted input, hasDuplicate up to 2.4×, and Base64 loses on all but short inputs.',
     ],
-    note: 'Proved: what the bytes return for 67 of the 77 methods, such as that sqrt and fullMulDiv are exact.',
+    note: 'Proved: exact bytecode return values for 67 of the 77 methods, including exactness of sqrt and fullMulDiv.',
     href: '/benchmarks/contracts#solady',
     source: `${repo}/solady`,
   },

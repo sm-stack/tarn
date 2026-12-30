@@ -22,17 +22,19 @@ import { TcbCard } from '../components/TcbCard'
 
 <Chapter title="Translation validation" href="/verification/how-it-works" link="Verification guide">
 
-Write imperative Lean 4 (`tarn_do`). An untrusted Rust optimizer searches for a
-low-gas layout and submits the bytecode plus a witness to a checker proved sound
-once in Lean. Need contract-level invariants? Prove them in ~20 lines with
-[`Tarn.Spec` and `vcgen`](/verification/tarn-spec) and lift straight to
-`Verified.code`.
+Write imperative Lean 4 (`tarn_do`) for both stateless `Pure` verifiers and
+[stateful `Tx` contracts](/getting-started/stateful) with storage, events,
+`msg.sender`, constructors, and external calls (available when built from
+source). An untrusted Rust optimizer searches for a low-gas layout and submits
+the bytecode plus a witness to a checker proved sound once in Lean. Prove
+contract-level invariants in ~20 lines and lift them straight to `Verified.code`
+using [`Tarn.Spec` and `vcgen`](/verification/tarn-spec) for stateless contracts
+or [`Tarn.Tx.Claims` and `tx_spec`](/verification/stateful-specs) for stateful
+contracts.
 
 <PipelineDiagram />
 
-Tarn compiles stateless `Pure` contracts (verifiers and math kernels) and, built
-from source, [stateful ones](/getting-started/stateful) with storage, events and
-external calls. **Hegota Frame transactions (EIP-8141)** are on the
+**Hegota Frame transactions (EIP-8141)** and full Glamsterdam opcodes are on the
 [roadmap](/reference/limits#roadmap).
 
 </Chapter>

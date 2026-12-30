@@ -43,14 +43,14 @@ def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
 - Dynamic offsets must be multiples of 32 relative to their enclosing ABI base and point past the head.
 - Dynamic `bytes` tails must include the length word and full 32-byte trailing padding (e.g., 5-byte payload requires 27 trailing padding bytes).
 
-## Loops: Several Turns at a Time (`tarn.unroll`)
+## Loop Unrolling (`tarn.unroll`)
 
-`set_option tarn.unroll 4` at the top of `src/Main.lean` makes each loop of a `Pure` function run groups of four turns and then the turns that remain. The value is a power of two, `1` by default. Source and theorem stay as they are.
+`set_option tarn.unroll 4` at the top of `src/Main.lean` unrolls dynamic-count `Pure` loops in groups of four iterations followed by a remainder loop. The factor must be a power of two (`1` by default). Source semantics and theorem statements stay unchanged.
 
-- A loop of a written count needs no option: the optimizer unrolls it where that saves gas.
-- Short runs cost more and the runtime grows by the copies of the body. Compare with `tarn test --profile` at real counts.
-- Left as they are: a loop with a `break` or with another loop inside (the inner one is taken), and one that reads its index where the count is not seen to be a word.
-- If the build ends with `a loop whose turn requires`, the proof does not follow that loop: take the option out.
+- Constant-count loops need no option: the optimizer already unrolls them when cheaper.
+- Short iteration counts can regress in gas and runtime size grows with body copies; measure with `tarn test --profile` on realistic inputs.
+- Skipped automatically: loops containing `break`, outer loops with nested inner loops (only the inner loop is unrolled), and loops reading their index when the bound is not known to fit in a word.
+- If a build fails with `a loop whose turn requires`, remove the option for that contract.
 
 ## Low-Level Binary Verifier Primitives
 

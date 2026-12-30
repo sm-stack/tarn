@@ -34,8 +34,9 @@ Baseline: [matter-labs/zksync-airbender](https://github.com/matter-labs/zksync-a
 | **Tarn wrapped** (like-for-like) | **3,216,788 (-12.02%)** | 9,641,502 | 44,033 B | 3 |
 | Tarn raw (no adapter / mark) | 3,054,527 (-16.46%) | 9,452,040 | 43,443 B | 2 |
 
-- Primary comparison is wrapped (**-12.02%**), which includes the 590 B registry
-  adapter and first mark (outside the raw theorem).
+- Primary comparison is wrapped (**-12.02%**), totaling **44,033 B across 3 contracts**
+  (the 43,443 B raw Tarn bundle of Main + 1 satellite, plus the 590 B Solidity
+  registry adapter that sits outside the raw theorem).
 - Wrapped deployment costs 1,525,597 more gas than the published pair.
 - [Audit hashes and timings](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender#verification-results) cover 153 proof modules. All 54 Forge tests passed.
 

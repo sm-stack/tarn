@@ -31,6 +31,15 @@ Use pure reads inside `unchecked do` only with an independent bound.
 Outside `tarn_do`, use `Checked.get xs i` and `Checked.set xs i x` in `Pure`
 or `May`. Keep the updated array that `set` returns.
 
+In a stateful (`Tx`) contract, initialize a memory `Array U256` either from
+`#[]` in a building loop ending with `t := t.push x` or directly with
+`Array.replicate n 0` (for a bounded `n`), then read and update elements via
+`Checked.get t i` and `t ← Checked.set t i x` (`Panic(0x32)` out of bounds).
+Multiple live arrays and `List Nat` regions can coexist in memory, including
+contiguous slices across open regions and temporary suffixes restored on
+handoff; literal arrays like `#[1, 2]`, non-`U256` elements, and pushing outside
+the building loop are rejected.
+
 ## Calldata arrays
 
 ```lean

@@ -82,6 +82,32 @@ Compose your Level 2 theorem with [EthLib](https://github.com/ethereum/EthLib/tr
 | **Checker (`Check.lean`) & proof gen (`Gen/`)** | `Check.lean` is proved sound once in `Sound.lean`. A buggy checker either fails to prove `Sound.lean` or rejects valid builds; `leanchecker --fresh` checks the final theorem type directly. |
 | **Normalizer (`Read/StdDo.lean`) & linters** | Syntax-only linters only reject invalid code. Lean's standard `do` elaborator elaborates `tarn_do`, and `Read/StdDo.lean` proves a kernel-checked equality (`f.stdCore`) to `Tarn.Core` on every build. |
 
+## Auditor reading path
+
+When reviewing a Tarn contract, keep three distinct concepts separate:
+
+1. **Semantic TCB (read these):** the small definition files that give your
+   theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
+   `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
+   and the `Tx/` definition modules used by stateful contracts).
+2. **Integrity pins (verified automatically by `tarn audit`):** the **29**
+   library files hashed for stateless projects and **97 (`29 + 68`)** for
+   stateful projects. Pinning detects supply-chain tampering; it does not place
+   every pinned file (such as `Check.lean` or proof-producing modules) inside
+   the Semantic TCB.
+3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode
+   checker (`Check.lean`), proof generators (`Gen/`), and `solc` (never used).
+
+Follow this 1-2-3 order when auditing a contract:
+
+1. Run `tarn audit deployed.hex` to verify exact byte equality, integrity pins,
+   strict axioms `[propext, Quot.sound]`, and fresh kernel replay.
+2. Run `tarn audit --summary` and `tarn audit --claim Statements.Verified.bytecode`
+   (or your `Spec` theorem) to confirm selectors, premises, and the exact
+   definition closure.
+3. Read only the Semantic TCB files reached by `--claim`, in the order given by
+   the [TCB reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
+
 ## Core files & integrity pins
 
 <TcbCard />
