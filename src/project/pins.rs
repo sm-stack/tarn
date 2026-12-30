@@ -296,17 +296,17 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "e2fd92bf38f5db11bf1cb3cd1f35daa4a780bd78589f77fb3a857697cb00d045",
+        "767c040174e95fc834393b4b6935f869b410e3aa4afba59f62304a0b3e3588ce",
         HashOnly,
     ),
     (
         "Tx/Flow",
-        "fb4e1842e15a5f449c9e54535bce16541ce729b1c65b308f93d24da591864496",
+        "44f8680a7826a27a12a0f04d84e0274be421f290b4e77cb01de21f11c049e9f5",
         HashOnly,
     ),
     (
         "Tx/Loop",
-        "4f7344925c0b282daf6269923c9de9db8bd3557b979b0ac2a3661741bb65e770",
+        "f3e1852806f0961aa4e8dd0d973fd168a7b3ed1d16c187b3acc6bfe9391e9b0d",
         HashOnly,
     ),
     (

@@ -543,8 +543,8 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
 /-! ### A copy of the head test at the foot of a turn
 
 The original test branches to the body and falls through to the exit. At
-the foot, the same test branches to the same body. Only exhaustion takes
-the jump to the exit. Compare the two tests on the actual stack before
+the foot, the same test branches to the same body. The exit follows one test and is
+reached by a jump from the other. Compare the two tests on the actual stack before
 renaming the carried words, so this also works inside an open buffer. -/
 
 private theorem after_step {cd code m m' r} (h : EVM.step cd code m = .next m')
@@ -552,6 +552,46 @@ private theorem after_step {cd code m m' r} (h : EVM.step cd code m = .next m')
   cases r <;> rw [From] at run ⊢ <;> obtain ⟨fuel,hf⟩ := run <;> cases fuel
   all_goals simp [EVM.segment,h] at hf
   all_goals exact ⟨_,hf⟩
+
+/-- The zero side of a loop test can fall into the exit or jump there.
+    The two tests need not put that jump on the same side of the body. -/
+def loopExit (code : List Nat) (pc : Nat) : Nat :=
+  match opcode code pc with
+  | some (.push d,j) =>
+    if opcode code j = some (.jump,j+1) ∧ isDest code d = true then d else pc
+  | _ => pc
+
+theorem loopExit_ok {code pc st mem cd own out} {ex : Extra} :
+    From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) out ↔
+    From cd (ex.full code) (frame ⟨loopExit code pc,st,mem⟩ own ex.ret) out := by
+  unfold loopExit
+  split <;> try rfl
+  rename_i d j hd
+  split <;> try rfl
+  rename_i ok
+  obtain ⟨hj,dest⟩ := ok
+  simp only [opcode_eq] at hd hj
+  have push : EVM.step cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) =
+      .next (frame ⟨j,d :: st,mem⟩ own ex.ret) := step_next (i := .push d) (ex.fetch hd) rfl
+  have jump : EVM.step cd (ex.full code) (frame ⟨j,d :: st,mem⟩ own ex.ret) =
+      .next (frame ⟨d,st,mem⟩ own ex.ret) :=
+    step_next (i := .jump) (ex.fetch hj) (by simp [execI,ex.dest dest])
+  exact ⟨fun run => after_step jump (after_step push run), fun run => onward push (onward jump run)⟩
+
+/-- Keep the body at its destination and follow the exit jump, if any. -/
+def loopFork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) : Option (CState × CState) :=
+  (fork g w code s i).map fun (a,b) => (a,{b with pc := loopExit code b.pc})
+
+theorem loopFork_to {g w code cd ex s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : loopFork g w code s i = some (a,b))
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Resume w.low code cd ex s z k := by
+  obtain ⟨⟨a',b'⟩,hf,eq⟩ := Option.map_eq_some_iff.mp h
+  cases eq
+  refine fork_to v hf ha ?_
+  rintro e own ⟨pc,st,mem⟩ hz he ⟨rfl,hs,hm⟩
+  exact loopExit_ok.mpr (hb e own ⟨_,st,mem⟩ hz he ⟨rfl,hs,hm⟩)
 
 /-- A test reads a literal or a stack word, keeping the frame intact. -/
 private def testArg (c : Ctx) (ts : List Tag) (x : Nat) : EVM.Instr → Bool
@@ -578,17 +618,17 @@ private theorem testArg_ok {g code cd e own mem ret pc q op ts st x out} (hc : C
   · contradiction
 
 private def foot (c : Ctx) (code : List Nat) (pc head body r : Nat) (ts : List Tag) : Bool :=
-  match c.node r, opcode code (head+1), opcode code (pc+1) with
-  | some (.op .lt [x,y]), some (a,p), some (.push done,j) =>
+  match c.node r, opcode code (head+1) with
+  | some (.op .lt [x,y]), some (a,p) =>
     match opcode code p, opcode code (p+2) with
     | some (b,q),some (.push target,k) =>
       decide (x < r ∧ y < r ∧ opcode code head = some (.jumpdest,head+1) ∧
         q = p+1 ∧ opcode code (p+1) = some (.lt,p+2) ∧
         target = body ∧ opcode code k = some (.jumpi,k+1) ∧ isDest code body = true ∧
-        opcode code pc = some (.jumpi,pc+1) ∧ done = k+1 ∧ opcode code j = some (.jump,j+1) ∧ isDest code done = true) &&
+        opcode code pc = some (.jumpi,pc+1) ∧ loopExit code (pc+1) = loopExit code (k+1)) &&
       testArg c ts y a && testArg c (.is y :: ts) x b
     | _,_ => false
-  | _,_,_ => false
+  | _,_ => false
 
 private theorem foot_ok {g code cd e own mem pc head body r ts st out} {ex : Extra} (hc : CtxOk g (bare g))
     (ok : foot (bare g) code pc head body r ts = true) (stack : Stack g cd e ts st)
@@ -596,13 +636,13 @@ private theorem foot_ok {g code cd e own mem pc head body r ts st out} {ex : Ext
     From cd (ex.full code) (frame ⟨pc,body :: value g cd e r :: st,mem⟩ own ex.ret) out := by
   unfold foot at ok
   split at ok <;> try contradiction
-  rename_i x y a p done j node ha hd
+  rename_i x y a p node ha
   split at ok <;> try contradiction
   rename_i b q target k hb ht
   simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨lx,ly,h0,step,lt,same,hk,dest,hp,land,hj,exit⟩,ay⟩,bx⟩ := ok
-  subst q target done
-  simp only [opcode_eq] at ha hd ht h0 hb lt hk hp hj
+  obtain ⟨⟨⟨lx,ly,h0,step,lt,same,hk,dest,hp,land⟩,ay⟩,bx⟩ := ok
+  subst q target
+  simp only [opcode_eq] at ha ht h0 hb lt hk hp
   have start : From cd (ex.full code) (frame ⟨head+1,st,mem⟩ own ex.ret) out :=
     after_step (step_next (i := .jumpdest) (ex.fetch h0) rfl) run
   obtain ⟨small,one⟩ := testArg_ok hc (ex.fetch ha) ay stack start
@@ -616,8 +656,9 @@ private theorem foot_ok {g code cd e own mem pc head body r ts st out} {ex : Ext
   · have end_ : From cd (ex.full code) (frame ⟨k+1,st,mem⟩ own ex.ret) out :=
       after_step (step_next (i := .jumpi) (ex.fetch hk) (by simp [execI,zero])) jump
     refine onward (m' := frame ⟨pc+1,st,mem⟩ own ex.ret) (step_next (i := .jumpi) (ex.fetch hp) (by simp [execI,zero])) ?_
-    refine onward (m' := frame ⟨j,(k+1) :: st,mem⟩ own ex.ret) (step_next (i := .push _) (ex.fetch hd) rfl) ?_
-    exact onward (step_next (i := .jump) (ex.fetch hj) (by simp [execI,ex.dest exit])) end_
+    apply loopExit_ok.mpr
+    rw [land]
+    exact loopExit_ok.mp end_
   · have next : From cd (ex.full code) (frame ⟨body,st,mem⟩ own ex.ret) out :=
       after_step (step_next (i := .jumpi) (ex.fetch hk) (by simp [execI,zero,ex.dest dest])) jump
     exact onward (step_next (i := .jumpi) (ex.fetch hp) (by simp [execI,zero,ex.dest dest])) next
