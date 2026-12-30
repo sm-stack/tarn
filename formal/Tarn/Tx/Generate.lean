@@ -1304,10 +1304,9 @@ private def proposal (nodes : Nodes) (source path : String) : IO Witness := do
 -- certificate is of the entry that `tidied` gives, as the graph is. One with
 -- methods has its blocks as well, and another is a block.
 -- `more` is what else the witness defines.
-def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") (more := "")
+def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (image := 0) (ns := "Verified") (more := "")
     (under : List Nat := []) (data : Option Nat := none) : IO Unit := do
   let path := "../out/" ++ file
-  let (a,skipped) := a.tidied under
   if let some why := skipped then IO.println s!"  {why}"
   let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← proposal a.nodes ("../out/" ++ graphName) path
@@ -1332,6 +1331,12 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Cfg\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (data := data) (image := image) (sites := sites) (blocks := blocks)
     (more := more ++ if under.isEmpty then "" else s!"def under : List Nat := {under}\n"))
+
+/-- For callers that have only the original entry. -/
+def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") (more := "")
+    (under : List Nat := []) (data : Option Nat := none) : IO Unit := do
+  let (a,skipped) := a.tidied under
+  emitDrawn graphName file a skipped image ns more under data
 
 /-! ### An entry with a region
 

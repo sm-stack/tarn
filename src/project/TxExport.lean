@@ -245,10 +245,12 @@ def main (args : List String) : IO Unit := do
     drop beside
     let find ← finder start
     let far ← IO.mkRef false
+    let drawn ← IO.mkRef none
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
-        let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
-        let graph := Tarn.Tx.DAG.runtimeGraph (start.entry.tidied under).1 graph
+        let (a,graph,skipped) ← IO.ofExcept (Tarn.Tx.DAG.draw start.entry start.graph under)
+        drawn.set (some (a,skipped))
+        let graph := Tarn.Tx.DAG.runtimeGraph a graph
         IO.FS.withFile "../out/Witness.graph" .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
           try graph.print finally discard <| IO.setStdout out
@@ -257,7 +259,8 @@ def main (args : List String) : IO Unit := do
       else far.set (← oversized args scout optimize start find image.isEmpty)
     if ← far.get then return none
     drop ["../out/Witness.under"]
-    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
+    let some (a,skipped) ← drawn.get | throw (.otherError 1 "missing ordered graph")
+    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
     if !fast && !image.isEmpty && (small || over) then
@@ -290,7 +293,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
     -- leaves. tarn compares the number with the names in Statements.
-    return some (blocks.getD (start.entry.tidied under).1.body.methods.length)
+    return some (blocks.getD a.body.methods.length)
   let blocks ← match ← ordered cmd (args.drop 4) source with
     | none => build source
     | some start =>

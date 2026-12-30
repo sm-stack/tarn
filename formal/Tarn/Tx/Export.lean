@@ -250,11 +250,37 @@ rules compare them by their numbers. -/
 
 private def node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
 
+/-- Estimate spill room before fixing the addresses in an open buffer.
+    A read of a mutable lane cannot be repeated past a write. Count the
+    results still in use along with expressions captured on entry. These
+    can outnumber the words explicitly carried through a loop head. -/
+private def spillRoom (nodes : Array Kernel.Node) (lines : Array String) (since : Nat) : Nat := Id.run do
+  let mut live : Std.HashSet Nat := {}
+  let mut peak := 0
+  for k in [0:nodes.size - since] do
+    let i := nodes.size - 1 - k
+    live := live.erase i
+    let args := match nodes[i]? with
+      | some (.op _ xs) | some (.keccak xs) | some (.hash xs _) => xs
+      | some (.read x) => [x]
+      | some (.wvar _) => ((lines.getD i "").splitOn " ").drop 3 |>.filterMap String.toNat?
+      | _ => []
+    for x in args do
+      if x ≥ i then continue
+      if x < since then
+        match nodes[x]? with
+        | some (.num _) | some (.word _) => continue
+        | _ => live := live.insert x
+      else if (lines.getD x "").startsWith "effect Peek " then
+        live := live.insert x
+    peak := max peak live.size
+  return if peak > 16 then 32 * peak else 0
+
 /-- Room for hash inputs, table reads and wide loop states while a buffer
     is open, in bytes from address zero. -/
 private def scratch (nodes : Array Kernel.Node) (lines : Array String) (since : Nat) : Nat := Id.run do
   let mut todo := (List.range (nodes.size - since)).map (· + since)
-  let mut most := 0
+  let mut most := spillRoom nodes lines since
   for i in [since:nodes.size] do
     if let "effect"::op::_::xs := (lines.getD i "").splitOn " " then
       todo := xs.filterMap (·.toNat?) ++ todo
@@ -1331,10 +1357,7 @@ private partial def retell (r : Tidying.Result) (g : Tarn.Graph) : Except String
 /-- The text for the entry that `fuse` leaves. An alias is a `Carry`. A
     write that is gone leaves a number, and what followed it follows what
     was before it. The buffers start at `under` or higher. -/
-def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
-  match Tidying.find a (under := under) with
-  | .ok r => return ← retell r g
-  | .error why => unless under.isEmpty do throw s!"no room below a buffer: {why}"
+private def fusedGraph (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph := do
   unless a.plain do return g
   let c := bare a.nodes
   let n := a.nodes.length
@@ -1360,6 +1383,20 @@ def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String
     out := out.push line
   unless at_ == writes.size do throw "the graph has other writes than the flow"
   return {g with nodes := out.toList}
+
+/-- Draw the graph and retain the exact entry used to produce it. On a
+    large program finding a layout for its buffers dominates graph export.
+    A retry with different bases needs a new drawing. -/
+def draw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) :
+    Except String (Entry × Tarn.Graph × Option String) := do
+  match Tidying.find a (under := under) with
+  | .ok r => return (r.entry,← retell r g,none)
+  | .error why =>
+    unless under.isEmpty do throw s!"no room below a buffer: {why}"
+    return (a.fuse,← fusedGraph a g,some s!"tidy skipped: {why}")
+
+def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
+  return (← draw a g under).2.1
 
 scoped instance : Exports Arms where
   graph body := do
