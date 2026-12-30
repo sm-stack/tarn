@@ -350,13 +350,13 @@ two decode the encodings of 32 and 1,024 bytes.
 | encode, 32, file safe | 5665 | 3260 | 3065 | **2847** | **2847** | +99.0% | 5587 | **2727** | +104.9% |
 | encode, 32, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
 | encode, 32, file safe, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
-| decode, 0 | **623** | 879 | 863 | 657 | 657 | -5.2% | **504** | 559 | -9.8% |
-| decode, 4, two pads | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
-| decode, 4, one pad | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
-| decode, 4 | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
-| decode, 3, file safe | 1216 | 1305 | 1210 | **1040** | **1040** | +16.9% | 1097 | **942** | +16.5% |
-| decode, 44 | 6752 | 2940 | 2846 | **2761** | **2761** | +144.5% | 6633 | **2663** | +149.1% |
-| decode, 1368 | 191253 | 58145 | **55695** | 58258 | 58258 | +243.4% | 191134 | **55577** | +243.9% |
+| decode, 0 | **607** | 879 | 863 | 657 | 657 | -7.6% | **488** | 559 | -12.7% |
+| decode, 4, two pads | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
+| decode, 4, one pad | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
+| decode, 4 | 1136 | 1351 | 1257 | **1092** | **1092** | +4.0% | 1017 | **994** | +2.3% |
+| decode, 3, file safe | 1136 | 1305 | 1210 | **1040** | **1040** | +9.2% | 1017 | **942** | +8.0% |
+| decode, 44 | 6116 | 2940 | 2846 | **2761** | **2761** | +121.5% | 5997 | **2663** | +125.2% |
+| decode, 1368 | 171937 | 58145 | **55695** | 58258 | 58258 | +208.7% | 171818 | **55577** | +209.2% |
 
 ### For each level and each turn
 
@@ -400,7 +400,7 @@ ir-clz is the same as ir here.
   Tarn writes the zeros of the table one by one, more than two for each
   element, and tests each slot against the size. The original clears the
   table with one CALLDATACOPY.
-- Base64 takes 151,003 gas to encode 1,024 bytes and 191,253 to decode
+- Base64 takes 151,003 gas to encode 1,024 bytes and 171,937 to decode
   the result. Osaka takes 56,154 and 55,695. Each character costs two
   lookups by BYTE to encode and three to decode. The original has one
   MLOAD for each. Tarn also keeps a partial word and tests at each turn
