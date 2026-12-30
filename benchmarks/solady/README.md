@@ -73,7 +73,7 @@ less the gas up to and with the jump to the method (`make entry`). The lowest
 there is of the build with the least gas in that column.
 
 Of the 31 methods of the first four contracts Tarn is lower in every row of 25
-as called, and of 29 with the method alone. That is 44 and 48 of 59 rows. Four
+as called, and of 29 with the method alone. That is 44 and 49 of 59 rows. Four
 of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
@@ -82,11 +82,11 @@ Of 46 of the 50 methods of ECDSA, EfficientHashLib and LibSort it is lower in
 each of the 103 rows, as called and with the method alone. The tables leave out 11
 of these, LibSort with 2 elements and one more with none.
 
-The four methods of LibSort that sort, look for equal elements and copy are
-counted apart: there it is lower in 23 of 44 rows, both ways. **From 10 elements on
-Tarn sorts an array that is not in order for more gas: with `sort` up to 4.4 times
-that of the original in no order and up to 10.6 times in reverse order. `hasDuplicate`
-takes more from two elements on, up to 2.5 times.**
+For the four other methods of LibSort, Tarn costs less in 23 of 44 rows,
+both ways. **From 10 elements on, `sort` costs up to 4.3 times as much as
+the original for arrays in no order and up to 10.5 times as much for arrays
+in reverse order. `hasDuplicate` costs more from two elements on, up to
+2.4 times as much.**
 
 Of the 16 rows of Base64 it is lower in five, as called and with the method
 alone. These are both empty inputs and the three encodings of one group.
@@ -118,10 +118,10 @@ The rows Tarn loses are in the tables and [below](#where-tarn-loses).
 | lnWad of 0, reverts | 214 | 427 | 313 | 303 | 189 | +13.2% | **71** | 91 | -22.0% |
 | rpow, exponent 0 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
 | rpow, exponent 1 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
-| rpow, exponent 255 | 2131 | 2153 | 2148 | 1990 | 1990 | +7.1% | 1922 | **1848** | +4.0% |
-| rpow, exponent 256 | 1843 | 1796 | 1791 | 1539 | 1539 | +19.8% | 1634 | **1397** | +17.0% |
-| rpow, exponent 511 | 2382 | 2384 | 2379 | 2218 | 2218 | +7.4% | 2173 | **2076** | +4.7% |
-| rpow, exponent 512 | 2017 | 1943 | 1938 | 1670 | 1670 | +20.8% | 1808 | **1528** | +18.3% |
+| rpow, exponent 255 | 2047 | 2153 | 2148 | 1990 | 1990 | +2.9% | **1838** | 1848 | -0.5% |
+| rpow, exponent 256 | 1747 | 1796 | 1791 | 1539 | 1539 | +13.5% | 1538 | **1397** | +10.1% |
+| rpow, exponent 511 | 2286 | 2384 | 2379 | 2218 | 2218 | +3.1% | 2077 | **2076** | +0.05% |
+| rpow, exponent 512 | 1909 | 1943 | 1938 | 1670 | 1670 | +14.3% | 1700 | **1528** | +11.3% |
 
 ### LibBit
 
@@ -264,23 +264,23 @@ array of the same length, whose elements are in part those of the first.
 | union, 0 and as many | **595** | 1493 | 1486 | 1182 | 1182 | -49.7% | **475** | 1062 | -55.3% |
 | isSorted, 10 | **1528** | 2250 | 2246 | 2074 | 2074 | -26.3% | **1450** | 1844 | -21.4% |
 | isSortedAndUniquified, 10 | **1537** | 2108 | 2104 | 1981 | 1981 | -22.4% | **1459** | 1817 | -19.7% |
-| searchSorted, 10 | **918** | 1964 | 1951 | 1742 | 1742 | -47.3% | **818** | 1534 | -46.7% |
-| searchSorted, 10, not there | **1068** | 2096 | 2083 | 1869 | 1869 | -42.9% | **968** | 1661 | -41.7% |
-| inSorted, 10 | **883** | 1973 | 1960 | 1641 | 1641 | -46.2% | **783** | 1499 | -47.8% |
+| searchSorted, 10 | **894** | 1964 | 1951 | 1742 | 1742 | -48.7% | **794** | 1534 | -48.2% |
+| searchSorted, 10, not there | **1032** | 2096 | 2083 | 1869 | 1869 | -44.8% | **932** | 1661 | -43.9% |
+| inSorted, 10 | **859** | 1973 | 1960 | 1641 | 1641 | -47.7% | **759** | 1499 | -49.4% |
 | reverse, 10 | **1770** | 2852 | 2848 | 2825 | 2825 | -37.3% | **1671** | 2507 | -33.3% |
 | uniquifySorted, 10 | **2227** | 3335 | 3331 | 3359 | 3359 | -33.1% | **2109** | 3022 | -30.2% |
 | difference, 10 and as many | **4801** | 5409 | 5402 | 5303 | 5303 | -9.5% | **4722** | 5227 | -9.7% |
-| intersection, 10 and as many | **3876** | 4774 | 4767 | 4516 | 4516 | -14.2% | **3775** | 4418 | -14.6% |
+| intersection, 10 and as many | **3720** | 4774 | 4767 | 4516 | 4516 | -17.6% | **3619** | 4418 | -18.1% |
 | union, 10 and as many | **5502** | 6521 | 6514 | 6246 | 6246 | -11.9% | **5382** | 6126 | -12.1% |
 | isSorted, 32 | **4300** | 5684 | 5680 | 5266 | 5266 | -18.3% | **4222** | 5036 | -16.2% |
 | isSortedAndUniquified, 32 | **4331** | 5168 | 5164 | 5107 | 5107 | -15.2% | **4253** | 4943 | -14.0% |
-| searchSorted, 32 | **1326** | 3768 | 3755 | 3512 | 3512 | -62.2% | **1226** | 3304 | -62.9% |
-| searchSorted, 32, not there | **1476** | 3900 | 3887 | 3639 | 3639 | -59.4% | **1376** | 3431 | -59.9% |
-| inSorted, 32 | **1291** | 3777 | 3764 | 3411 | 3411 | -62.2% | **1191** | 3269 | -63.6% |
+| searchSorted, 32 | **1278** | 3768 | 3755 | 3512 | 3512 | -63.6% | **1178** | 3304 | -64.3% |
+| searchSorted, 32, not there | **1416** | 3900 | 3887 | 3639 | 3639 | -61.1% | **1316** | 3431 | -61.6% |
+| inSorted, 32 | **1243** | 3777 | 3764 | 3411 | 3411 | -63.6% | **1143** | 3269 | -65.0% |
 | reverse, 32 | **4874** | 7139 | 7135 | 7090 | 7090 | -31.3% | **4775** | 6772 | -29.5% |
 | uniquifySorted, 32 | **6321** | 8777 | 8773 | 8867 | 8867 | -27.9% | **6203** | 8530 | -27.3% |
 | difference, 32 and as many | **14146** | 14227 | 14220 | 14560 | 14560 | -0.5% | **14067** | 14078 | -0.1% |
-| intersection, 32 and as many | **11406** | 12373 | 12366 | 12244 | 12244 | -6.8% | **11305** | 12146 | -6.9% |
+| intersection, 32 and as many | **10890** | 12373 | 12366 | 12244 | 12244 | -11.1% | **10789** | 12146 | -11.2% |
 | union, 32 and as many | **16214** | 17660 | 17653 | 17446 | 17446 | -7.1% | **16094** | 17326 | -7.1% |
 
 The methods that sort, look for equal elements and copy. "In no order" are hashes
@@ -293,39 +293,39 @@ of 0, 1, 2 and so on, and no element is there twice:
 | sort, 2, reversed | **791** | 1463 | 1459 | 1539 | 1539 | -45.8% | **691** | 1243 | -44.4% |
 | sort, 2, in no order | **692** | 1429 | 1425 | 1497 | 1497 | -51.4% | **592** | 1201 | -50.7% |
 | sort, 10, in order | **1908** | 2982 | 2978 | 3096 | 3096 | -35.9% | **1808** | 2800 | -35.4% |
-| sort, 10, reversed | 9315 | 3416 | **3412** | 3568 | 3568 | +173.0% | 9215 | **3250** | +183.5% |
-| sort, 10, in no order | 5089 | 4373 | **4368** | 4884 | 4884 | +16.5% | 4989 | **4206** | +18.6% |
+| sort, 10, reversed | 8971 | 3416 | **3412** | 3568 | 3568 | +162.9% | 8871 | **3250** | +173.0% |
+| sort, 10, in no order | 4956 | 4373 | **4368** | 4884 | 4884 | +13.5% | 4856 | **4206** | +15.5% |
 | sort, 32, in order | **5506** | 7544 | 7540 | 7856 | 7856 | -27.0% | **5406** | 7378 | -26.7% |
-| sort, 32, reversed | 47145 | 8792 | **8788** | 9153 | 9153 | +436.5% | 47045 | **8626** | +445.4% |
-| sort, 32, in no order | 50234 | 15727 | **15722** | 17408 | 17408 | +219.5% | 50134 | **15560** | +222.2% |
+| sort, 32, reversed | 46565 | 8792 | **8788** | 9153 | 9153 | +429.9% | 46465 | **8626** | +438.7% |
+| sort, 32, in no order | 49380 | 15727 | **15722** | 17408 | 17408 | +214.1% | 49280 | **15560** | +216.7% |
 | sort, 100, in order | **16132** | 21694 | 21690 | 22618 | 22618 | -25.6% | **16032** | 21528 | -25.5% |
-| sort, 100, reversed | 181655 | 25458 | **25454** | 26465 | 26465 | +613.7% | 181555 | **25292** | +617.8% |
-| sort, 100, in no order | 211512 | 54482 | **54477** | 59399 | 59399 | +288.3% | 211412 | **54315** | +289.2% |
+| sort, 100, reversed | 179441 | 25458 | **25454** | 26465 | 26465 | +605.0% | 179341 | **25292** | +609.1% |
+| sort, 100, in no order | 207079 | 54482 | **54477** | 59399 | 59399 | +280.1% | 206979 | **54315** | +281.1% |
 | sort, 1,000, in order | **158472** | 215778 | 215774 | 224802 | 224802 | -26.6% | **158372** | 215612 | -26.5% |
-| sort, 1,000, reversed | 2691192 | 252842 | **252838** | 262399 | 262399 | +964.4% | 2691092 | **252676** | +965.0% |
-| sort, 1,000, in no order | 3302348 | 744589 | **744584** | 798984 | 798984 | +343.5% | 3302248 | **744422** | +343.6% |
+| sort, 1,000, reversed | 2649463 | 252842 | **252838** | 262399 | 262399 | +947.9% | 2649363 | **252676** | +948.5% |
+| sort, 1,000, in no order | 3217421 | 744589 | **744584** | 798984 | 798984 | +332.1% | 3217321 | **744422** | +332.2% |
 | insertionSort, 0 | **379** | 930 | 925 | 778 | 778 | -51.3% | **260** | 592 | -56.1% |
 | insertionSort, 2, in order | **683** | 1329 | 1324 | 1203 | 1203 | -43.2% | **564** | 1017 | -44.5% |
 | insertionSort, 2, reversed | **782** | 1382 | 1377 | 1252 | 1252 | -37.5% | **663** | 1066 | -37.8% |
 | insertionSort, 2, in no order | **683** | 1329 | 1324 | 1203 | 1203 | -43.2% | **564** | 1017 | -44.5% |
 | insertionSort, 10, in order | **1899** | 3282 | 3277 | 3396 | 3396 | -42.1% | **1780** | 3092 | -42.4% |
-| insertionSort, 10, reversed | 9306 | 5451 | **5446** | 5637 | 5637 | +70.9% | 9187 | **5261** | +74.6% |
-| insertionSort, 10, in no order | 5080 | 4164 | **4159** | 4290 | 4290 | +22.1% | 4961 | **3974** | +24.8% |
+| insertionSort, 10, reversed | 8962 | 5451 | **5446** | 5637 | 5637 | +64.6% | 8843 | **5261** | +68.1% |
+| insertionSort, 10, in no order | 4947 | 4164 | **4159** | 4290 | 4290 | +18.9% | 4828 | **3974** | +21.5% |
 | insertionSort, 32, in order | **5245** | 8658 | 8653 | 9432 | 9432 | -39.4% | **5126** | 8468 | -39.5% |
-| insertionSort, 32, reversed | 92479 | 32156 | **32151** | 34201 | 34201 | +187.6% | 92360 | **31966** | +188.9% |
-| insertionSort, 32, in no order | 54701 | 21704 | **21699** | 23104 | 23104 | +152.1% | 54582 | **21514** | +153.7% |
+| insertionSort, 32, reversed | 87229 | 32156 | **32151** | 34201 | 34201 | +171.3% | 87110 | **31966** | +172.5% |
+| insertionSort, 32, in no order | 51771 | 21704 | **21699** | 23104 | 23104 | +138.6% | 51652 | **21514** | +140.1% |
 | insertionSort, 100, in order | **15599** | 25324 | 25319 | 28138 | 28138 | -38.4% | **15480** | 25134 | -38.4% |
-| insertionSort, 100, reversed | 903431 | 258568 | **258563** | 275539 | 275539 | +249.4% | 903312 | **258378** | +249.6% |
-| insertionSort, 100, in no order | 430379 | 133612 | **133607** | 142644 | 142644 | +222.1% | 430260 | **133422** | +222.5% |
+| insertionSort, 100, reversed | 846297 | 258568 | **258563** | 275539 | 275539 | +227.3% | 846178 | **258378** | +227.5% |
+| insertionSort, 100, in no order | 404025 | 133612 | **133607** | 142644 | 142644 | +202.4% | 403906 | **133422** | +202.7% |
 | insertionSort, 1,000, in order | **154339** | 252708 | 252703 | 282522 | 282522 | -38.9% | **154220** | 252518 | -38.9% |
-| insertionSort, 1,000, reversed | 90481921 | 23735202 | **23735197** | 25256523 | 25256523 | +281.2% | 90481802 | **23735012** | +281.2% |
-| insertionSort, 1,000, in no order | 46122582 | 12195021 | **12195016** | 12979779 | 12979779 | +278.2% | 46122463 | **12194831** | +278.2% |
+| insertionSort, 1,000, reversed | 84510887 | 23735202 | **23735197** | 25256523 | 25256523 | +256.1% | 84510768 | **23735012** | +256.1% |
+| insertionSort, 1,000, in no order | 43086973 | 12195021 | **12195016** | 12979779 | 12979779 | +253.3% | 43086854 | **12194831** | +253.3% |
 | hasDuplicate, 0 | **497** | 777 | 772 | 680 | 680 | -26.9% | **378** | 428 | -11.7% |
-| hasDuplicate, 2 | 1455 | 1414 | 1409 | **1374** | **1374** | +5.9% | 1336 | **1122** | +19.1% |
-| hasDuplicate, 10 | 6372 | 3188 | **3183** | 3332 | 3332 | +100.2% | 6253 | **2998** | +108.6% |
-| hasDuplicate, 32 | 17569 | 7889 | **7884** | 8513 | 8513 | +122.8% | 17450 | **7699** | +126.7% |
-| hasDuplicate, 100 | 58674 | 23604 | **23599** | 25780 | 25780 | +148.6% | 58555 | **23414** | +150.1% |
-| hasDuplicate, 1,000 | 588656 | 245539 | **245534** | 268587 | 268587 | +139.7% | 588537 | **245349** | +139.9% |
+| hasDuplicate, 2 | 1442 | 1414 | 1409 | **1374** | **1374** | +4.9% | 1323 | **1122** | +17.9% |
+| hasDuplicate, 10 | 6203 | 3188 | **3183** | 3332 | 3332 | +94.9% | 6084 | **2998** | +102.9% |
+| hasDuplicate, 32 | 17100 | 7889 | **7884** | 8513 | 8513 | +116.9% | 16981 | **7699** | +120.6% |
+| hasDuplicate, 100 | 56921 | 23604 | **23599** | 25780 | 25780 | +141.2% | 56802 | **23414** | +142.6% |
+| hasDuplicate, 1,000 | 571063 | 245539 | **245534** | 268587 | 268587 | +132.6% | 570944 | **245349** | +132.7% |
 | copy, 0 | **400** | 921 | 917 | 878 | 878 | -54.4% | **281** | 604 | -53.5% |
 | copy, 2 | **412** | 1347 | 1343 | 1314 | 1314 | -68.6% | **293** | 1040 | -71.8% |
 | copy, 10 | **460** | 3053 | 3049 | 3060 | 3060 | -84.9% | **341** | 2786 | -87.8% |
@@ -366,16 +366,18 @@ The difference of two rows, so without the entry, the arguments and the return:
 | --- | ---: | ---: | ---: | ---: |
 | `verify`, one more level (10 to 32) | **151.8** | 215.1 | 214.1 | 195.1 |
 | `verifyCalldata`, one more level (10 to 32) | 151.8 | 122.0 | **121.0** | 124.0 |
-| `rpow`, one more squaring (exponent 256 to 512) | 174 | 147 | 147 | **131** |
-| `rpow`, one more squaring and product (255 to 511) | 251 | 231 | 231 | **228** |
+| `rpow`, one more squaring (exponent 256 to 512) | 162 | 147 | 147 | **131** |
+| `rpow`, one more squaring and product (255 to 511) | 239 | 231 | 231 | **228** |
 
 ir-clz is the same as ir here.
 
 ### Where Tarn loses
 
-- `rpow` with a long exponent, +7.1% to +20.8% as called and +4.0% to +18.3% by
-  itself. A turn of its loop takes 23 gas more with a product and 43 more
-  without.
+- For exponents 255 to 512 in the table, `rpow` costs 2.9% to 14.3% more
+  as called. Without the entry it costs 10 gas less at 255, one more at 511
+  and 10.1% to 11.3% more at 256 and 512. The loop tests at the foot of
+  each turn. Compared with ir, a squaring alone costs 31 gas more and a
+  squaring with a product costs 11 gas more.
 - `verifyCalldata` from 3 levels on as called, +1.7% at 3 and +19.0% at 32, and
   in every row with the method alone. Of a call 23 gas are the test that the
   proof has fewer than 2^64 words. A level takes 30.8 gas more than in
@@ -383,19 +385,21 @@ ir-clz is the same as ir here.
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
-- `sort` and `insertionSort` of arrays that are not in order, from 10 elements on
-  here: +16.5% to +964% and +22.1% to +281%. An element that moves up one place
-  takes 181 gas in `insertionSort` and 47 in the original (1,000 elements,
-  reversed). For each Tarn tests both indexes against the size, computes both
+- For unordered arrays of 10 or more elements in the table, `sort` costs 13.5%
+  to 947.9% more and `insertionSort` costs 18.9% to 256.1% more. Moving an
+  element up one place in `insertionSort` costs about 169 gas in Tarn and 47
+  in the original, comparing 1,000 elements in order and in reverse order.
+  For each move Tarn tests both indexes against the size, computes both
   places from their indexes, and counts the turns beside the place. The original
   moves one pointer. `sort` also has another algorithm: the original is a quicksort
   that finds an array in reverse order first, and Tarn's is a Shell sort, which moves
   elements more often in a long array. A quicksort needs a stack of the parts that
   are left and a merge sort a second array, and a method has one array.
-- `hasDuplicate` from two elements on, +5.9% to +148.6%. An element takes 589 gas
-  and 247 in the original (100 to 1,000). Tarn writes the zeros of the table one
-  by one, more than two for each element, where the original clears it with one
-  CALLDATACOPY, and each slot is tested against the size.
+- From two elements on, `hasDuplicate` costs 4.9% to 141.2% more. Each extra
+  element costs 571 gas in Tarn and 247 in the original (100 to 1,000).
+  Tarn writes the zeros of the table one by one, more than two for each
+  element, and tests each slot against the size. The original clears the
+  table with one CALLDATACOPY.
 - Base64 takes 151,003 gas to encode 1,024 bytes and 191,253 to decode
   the result. Osaka takes 56,154 and 55,695. Each character costs two
   lookups by BYTE to encode and three to decode. The original has one
@@ -452,13 +456,13 @@ since that path has only a check in Rust and no theorem.
 
 | Runtime bytes | Tarn | upstream | osaka | ir | ir-clz | Against the smallest |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FixedPointMathLib | 2,049 | 2,319 | 2,065 | 2,058 | **1,847** | +10.9% |
+| FixedPointMathLib | 2,071 | 2,319 | 2,065 | 2,058 | **1,847** | +12.1% |
 | LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
 | MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
 | ECDSA | 3,188 | 2,966 | 2,854 | **2,383** | **2,383** | +33.8% |
 | EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
-| LibSort | 4,267 | 2,788 | **2,749** | 2,947 | 2,947 | +55.2% |
+| LibSort | 4,367 | 2,788 | **2,749** | 2,947 | 2,947 | +58.9% |
 | Base64 | 2,455 | 1,407 | **1,348** | 1,741 | 1,741 | +82.1% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -466,16 +470,16 @@ the sizes and not measured, and is without the rest of a creation:
 
 | Gas for the code | Tarn | Smallest build of the original | Difference |
 | --- | ---: | ---: | ---: |
-| FixedPointMathLib | 3,134,970 | **2,825,910** | +309,060 |
+| FixedPointMathLib | 3,168,630 | **2,825,910** | +342,720 |
 | LibBit | **1,490,220** | 1,924,740 | -434,520 |
 | MerkleProofLib | **530,910** | 758,880 | -227,970 |
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
 | ECDSA | 4,877,640 | **3,645,990** | +1,231,650 |
 | EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
-| LibSort | 6,528,510 | **4,205,970** | +2,322,540 |
+| LibSort | 6,681,510 | **4,205,970** | +2,475,540 |
 | Base64 | 3,756,150 | **2,062,440** | +1,693,710 |
 
-FixedPointMathLib is larger than one of the four builds. ECDSA, LibSort and
+FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
 Base64 are larger than all of them. All of Tarn's are builds for gas.
 A build with `opt = "size"` was not measured.
 
@@ -483,13 +487,13 @@ The figures are of these codes, which `make check` compares with what it built:
 
 | Code | SHA-256 of `out/Witness.hex` |
 | --- | --- |
-| fixed-point | `34b6c5043172dad1105123f312a245af1f46ee850b1fc22f7d0ba94be6cd2837` |
+| fixed-point | `fd2e2a36a4950f64d1d5e5dc6a2ee3bd8bd8f22d2b6412dedbd356781ca52afa` |
 | bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
 | merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
 | ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
 | hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
-| sort | `dddcd2a488047d4ac468c44442c606b34d79ad433e7af66ad79aee56a99d5898` |
+| sort | `7c95c720cc5ccc823cccd78ac9692cfd14d10aa6aaef78a749006ff2a7239154` |
 | base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
