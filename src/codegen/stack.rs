@@ -202,6 +202,9 @@ pub(super) fn arrangements_new(
     }
     let before = WORK.with(|work| work.get());
     let layouts = crate::effort::done().layouts;
+    if super::repeats::counting() {
+        super::repeats::record(asked.as_ref(), start, op, need, dup_ok, opt, deep, mem);
+    }
     let found = SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem));
     if let Some(asked) = asked {
         asked.keep(found.as_deref(), WORK.with(|work| work.get()) - before, crate::effort::done().layouts - layouts);

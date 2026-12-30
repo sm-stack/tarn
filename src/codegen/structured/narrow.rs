@@ -6,9 +6,11 @@
 //! added, left out or replaced by one of another cost: every path keeps its
 //! gas.
 use super::*;
+use std::sync::{Arc, Mutex};
 
 /// The code cut after each instruction that nothing falls past, and the
 /// places in it that hold a jump's target.
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Blocks {
     /// Where each block starts, and the end of the code.
     at: Vec<usize>,
@@ -190,19 +192,45 @@ pub(super) fn narrowed(code: &[u8], jumps: &[usize], relocs: &[RelocSite]) -> us
     Blocks::of(code, jumps, relocs).map_or(code.len(), |blocks| blocks.place(&blocks.order()).size)
 }
 
+/// The same graph can emit different block lengths and jump targets.
+/// Only an exact match of both allows reusing the placement.
+#[derive(Default)]
+pub(super) struct Placements(Mutex<HashMap<Blocks, Arc<(Vec<usize>, Placed)>>>);
+
+impl Blocks {
+    fn placement(&self, cache: Option<&Placements>) -> Arc<(Vec<usize>, Placed)> {
+        if let Some(hit) = cache.and_then(|c| c.0.lock().unwrap().get(self).cloned()) {
+            return hit;
+        }
+        let order = self.order();
+        let placed = self.place(&order);
+        let result = Arc::new((order, placed));
+        if let Some(cache) = cache {
+            let mut kept = cache.0.lock().unwrap();
+            if kept.len() < 64 { kept.insert(self.clone(), result.clone()); }
+        }
+        result
+    }
+}
+
 /// Reorder the blocks of `built`, an ordered frame that starts at offset 0,
 /// and push each jump's target in as few bytes as it takes. `sites` are
 /// other places in the code, and move with it.
 pub(super) fn narrow(built: &mut Structured, sites: &mut [(usize, usize)]) {
+    apply(built, sites, None)
+}
+
+pub(super) fn apply(built: &mut Structured, sites: &mut [(usize, usize)], cache: Option<&Placements>) {
     let Some(blocks) = Blocks::of(&built.code, &built.jumps, &built.relocs) else { return };
-    let order = blocks.order();
-    let placed = blocks.place(&order);
-    let moved = |pc: usize| blocks.moved(&placed, pc);
+    let placement = blocks.placement(cache);
+    let (order, placed) = &*placement;
+    let moved = |pc: usize| blocks.moved(placed, pc);
     let mut code = Vec::with_capacity(placed.size);
     let (mut jumps, mut thin) = (Vec::new(), Vec::new());
-    for &b in &order {
+    for &b in order {
         let mut from = blocks.at[b];
-        for (&(site, _, to, within), &wide) in blocks.jumps.iter().zip(&placed.wide).filter(|(jump, _)| jump.1 == b) {
+        let first = blocks.jumps.partition_point(|jump| jump.1 < b);
+        for (&(site, _, to, within), &wide) in blocks.jumps[first..].iter().zip(&placed.wide[first..]).take_while(|(jump, _)| jump.1 == b) {
             let target = moved(blocks.at[to] + within);
             code.extend(&built.code[from..site - 1]);
             if wide {
@@ -232,6 +260,20 @@ pub(super) fn narrow(built: &mut Structured, sites: &mut [(usize, usize)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_requires_the_same_boundaries_and_jump_targets() {
+        let cache = Placements::default();
+        let mut blocks = Blocks { at: vec![0, 256, 320], jumps: vec![(1, 0, 1, 0)] };
+        let first = blocks.placement(Some(&cache));
+        assert!(Arc::ptr_eq(&first, &blocks.placement(Some(&cache))));
+        assert_eq!(first.1.wide, [false]);
+
+        blocks.jumps[0].3 = 1;
+        assert_eq!(blocks.placement(Some(&cache)).1.wide, [true]);
+        blocks.at[1] -= 1;
+        assert_eq!(blocks.placement(Some(&cache)).1.wide, [false]);
+    }
 
     /// Generate sorted, distinct jump sites with targets inside blocks.
     fn blocks(lens: &[usize], jumps: usize, mut next: impl FnMut(usize) -> usize) -> Blocks {

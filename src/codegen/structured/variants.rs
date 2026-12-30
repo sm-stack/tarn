@@ -3,12 +3,12 @@ use super::*;
 pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
     // A new base may change PUSH widths, the winning schedule and thus
     // scratch demand. Only advance, including when shapes are disabled.
-    let probe = emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?;
+    let probe = emit_whole(low.into(), places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?;
     let mut from = MemoryMap::array_base(&probe, opt);
     let mut attempts = 0;
     let mut built = loop {
         attempts += 1;
-        let built = emit_whole(low, places, &Options { array_base: from, ..*opt }, base)?;
+        let built = emit_whole(low.into(), places, &Options { array_base: from, ..*opt }, base)?;
         match MemoryMap::check_array(&built, opt, from) {
             Ok(()) => break built,
             Err(LayoutError::ScratchOverlap { needed }) if needed > from && attempts < 4 => from = needed,
@@ -52,7 +52,8 @@ pub(super) fn focus_loops(body: &Lowered, slots: &mut [usize; 3]) {
     }
 }
 
-pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
+pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
+    let low = frame.low;
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
@@ -105,7 +106,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         let local_feed = opt.places == 0 && opt.cascade && opt.array_base == 0 && opt.rom_scratch == 0
             && body.loops.is_empty() && lens.is_empty() && !apart_hashes(body, &[], true).is_empty();
         let start = if local_feed { 0 } else { memory };
-        let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
+        let layout = |search: &Options| emit_unit(body.into(), inside, search, 0, Some((args, &lens)), &functions, start);
         let mut built = layout(&helper).map_err(|why| why.inside(source as usize))?;
         if (hot_leaf || opt.hot) && body.loops.is_empty() && body.ops.len() <= 96 {
             for pressure in [true, false] {
@@ -179,7 +180,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
     }
     // The graph of a region is a frame that a caller enters.
     let own = region::arguments(low)?;
-    let mut main = emit_unit(low, places, opt, base, own.map(|args| (args, &[][..])), &functions, memory)?;
+    let mut main = emit_unit(frame, places, opt, base, own.map(|args| (args, &[][..])), &functions, memory)?;
     // Main has no FN number. Its sentinel cannot alias a source u32.
     if opt.objects && opt.hot_frames.contains(&Some(usize::MAX)) {
         let mut hot = Options {
@@ -187,7 +188,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
             limit: work_done().saturating_add(6_000_000), ..*opt
         };
         focus_loops(low, &mut hot.hot_bodies);
-        if let Ok(other) = emit_unit(low, places, &hot, base, None, &functions, memory) {
+        if let Ok(other) = emit_unit(frame, places, &hot, base, None, &functions, memory) {
             if (other.gas_at, other.gas, other.code.len()) < (main.gas_at, main.gas, main.code.len()) {
                 main = other;
             }
@@ -205,7 +206,9 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         peaks.insert(number, summary);
     }
     depth::frame(&main, base, own.map_or(0, |args| args + 1), 0, &peaks).map_err(LayoutError::StackDepth)?;
-    if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) { narrow(&mut main, &mut []); }
+    if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
+        narrow::apply(&mut main, &mut [], frame.analysis.map(|a| &a.jumps));
+    }
     main.notes.extend(notes);
     // Decide while every FN is still an independent PC-zero unit. Even
     // the last frame of a large project has only local PUSH2 operands.
@@ -281,8 +284,9 @@ fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
 /// ends by jumping there with its results in their place: on the stack,
 /// or, where the lengths of the parts they are in a hash are given, in
 /// memory at an address it finds under its arguments.
-fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
-    let mut best = emit_unit_as(low, places, opt, base, function, functions, memory)?;
+fn emit_unit(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
+    let low = frame.low;
+    let mut best = emit_unit_as(frame, places, opt, base, function, functions, memory)?;
     if function.is_some() { return Ok(best); }
 
     let forks = low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
@@ -307,7 +311,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
         if !enabled { continue; }
         let variant = if dual { Variant { orient_turns: true, ..best.variant } }
             else { Variant { compact, hoist, ..best.variant } };
-        let trial = emit_with(low, places, opt, base, &[], &best.shapes, function, functions, memory, variant, None);
+        let trial = emit_with(low.into(), places, opt, base, &[], &best.shapes, function, functions, memory, variant, None);
         super::WORK.with(|w| w.set(work));
         super::UNTRIED.with(|f| f.set(flag));
         let Ok(mut new) = trial else { continue };
@@ -328,39 +332,51 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     Ok(best)
 }
 
-fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
+fn ordered_tree(low: &Lowered) -> Result<Lowered, LayoutError> {
+    // Only Check/Panic on an explicit effect edge may guard this frame.
+    // The independent requirement scheduler has no order relative to SSTORE.
+    if !low.requires.is_empty() {
+        return Err("ordered guards must be effects".into());
+    }
+    // Use the region planner's binary fork for control only. Keep the
+    // original effect nodes in both graphs and in the fact certificates.
+    let mut tree = low.clone();
+    let mut forks = Vec::new();
+    if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, ..))) {
+        super::turns::plan(&mut tree);
+        super::meets::plan(&mut tree);
+        for (id, op) in tree.ops.iter_mut().enumerate() {
+            if let LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, args, _) = *op {
+                let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };
+                *op = LOp::Ite(c, y, n);
+                forks.push(id);
+            }
+        }
+    }
+    super::polarity::plan(&mut tree, &forks);
+    Ok(tree)
+}
+
+fn emit_unit_as(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
+    let low = frame.low;
     let price = |built: &Structured| if opt.objects { u128::from(built.gas) }
         else { Objective::gas(opt).total(built.code.len(), 1, built.gas.into()) };
     // Keep the topological order of effects. Still search stack layouts
     // and reconcile branch exits with the ordinary structured scheduler.
     if low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
-        // Only Check/Panic on an explicit effect edge may guard this frame.
-        // The independent requirement scheduler has no order relative to SSTORE.
-        if !low.requires.is_empty() {
-            return Err("ordered guards must be effects".into());
-        }
-        // Use the region planner's binary fork for control only. Keep the
-        // original effect nodes in both graphs and in the fact certificates.
-        let mut tree = low.clone();
-        let mut forks = Vec::new();
-        if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, ..))) {
-            super::turns::plan(&mut tree);
-            super::meets::plan(&mut tree);
-            for (id, op) in tree.ops.iter_mut().enumerate() {
-                if let LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, args, _) = *op {
-                    let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };
-                    *op = LOp::Ite(c, y, n);
-                    forks.push(id);
-                }
-            }
-        }
-        super::polarity::plan(&mut tree, &forks);
-        return emit_shaped(&tree, places, opt, base, function, functions, memory, Variant::default());
+        let local;
+        let tree = if let Some(analysis) = frame.analysis {
+            analysis.tree.get_or_init(|| ordered_tree(low)).as_ref().map_err(Clone::clone)?
+        } else {
+            local = ordered_tree(low)?;
+            &local
+        };
+        return emit_shaped(Frame { low: tree, ..frame }, places, opt, base, function, functions, memory, Variant::default());
     }
     if opt.pressure {
         let mut tests = HashSet::new();
         let together = low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if !tests.insert(*c)));
-        return emit_shaped(low, places, opt, base, function, functions, memory, Variant { together, ..Variant::default() });
+        return emit_shaped(frame, places, opt, base, function, functions, memory, Variant { together, ..Variant::default() });
     }
     // When dispatch guards every requirement and result, separate
     // diamonds speculate sibling work and enumerate impossible paths.
@@ -376,10 +392,10 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
                 // when that fork needs the bounded stack retry.
                 if low.outputs.iter().all(|&id| same(&id) || matches!(low.ops[id as usize], LOp::Num(_) | LOp::Const(_)))
                     && low.ops.iter().any(|op| matches!(op, LOp::Pre(..))) {
-                    return emit_shaped(low, places, opt, base, function, functions, memory, grouped);
+                    return emit_shaped(frame, places, opt, base, function, functions, memory, grouped);
                 }
                 if low.outputs.iter().all(same) {
-                    if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, grouped) {
+                    if let Ok(built) = emit_shaped(frame, places, opt, base, function, functions, memory, grouped) {
                         return Ok(built);
                     }
                 }
@@ -394,16 +410,16 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     }) {
         for late in [false, true] {
             let variant = Variant { ways: true, late, ..Variant::default() };
-            if let Ok(built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) {
+            if let Ok(built) = emit_shaped(frame, places, opt, base, function, functions, memory, variant) {
                 if built.code.len() <= 24576 { return Ok(built); }
             }
         }
     }
-    let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
+    let as_written = emit_shaped(frame, places, opt, base, function, functions, memory, Variant::default());
     // With a small explicit move budget, avoid enumerating combinations
     // of speculative layouts over a large, deeply nested region graph.
     if !opt.shapes && opt.max_moves < 4 && low.ops.len() > 512 && opt.array_base > 0 {
-        return as_written.or_else(|_| emit_shaped(low, places, opt, base, function, functions, memory,
+        return as_written.or_else(|_| emit_shaped(frame, places, opt, base, function, functions, memory,
             Variant { together: true, ..Variant::default() }));
     }
     if !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
@@ -417,7 +433,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
                 super::untried();
                 return as_written;
             }
-            let needed = needed_order(low).and_then(|_| emit_shaped(low, places, opt, base, function, functions, memory, Variant { needed: true, ..Variant::default() }).ok()).map(|mut built| {
+            let needed = needed_order(low).and_then(|_| emit_shaped(frame, places, opt, base, function, functions, memory, Variant { needed: true, ..Variant::default() }).ok()).map(|mut built| {
                 built.notes = vec!["laid out with each operation where it is first needed".into()];
                 built
             });
@@ -437,7 +453,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
     let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0, ..Variant::default() });
     for variant in all {
-        let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
+        let Ok(mut built) = emit_shaped(frame, places, opt, base, function, functions, memory, variant) else { continue };
         // In a reverse cascade the longest path previously paid only
         // one comparison. Let the measured candidate compete even if
         // that path got dearer. Keep the ordinary layout as a separate
@@ -472,7 +488,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
     // costs more than in what was kept without it.
     let mut one: Option<Structured> = None;
     for ahead in [false, true] {
-        let mut built = match emit_shaped(low, places, opt, base, function, functions, memory, Variant { ahead, together: true, ..Variant::default() }) {
+        let mut built = match emit_shaped(frame, places, opt, base, function, functions, memory, Variant { ahead, together: true, ..Variant::default() }) {
             Ok(built) => built,
             Err(why) => {
                 if best.is_err() && matches!(why, LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) { best = Err(why); }

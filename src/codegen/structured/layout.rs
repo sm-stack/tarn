@@ -11,12 +11,104 @@ pub(super) fn needs_turn_layout(body: &Lowered) -> bool {
         || !body.ran.is_empty()
 }
 
+pub(super) struct Regions {
+    all: Vec<bool>,
+    groups: Vec<Vec<usize>>,
+    blocks: Vec<(usize, usize)>,
+    arms: HashMap<usize, (usize, usize)>,
+    region: Vec<usize>,
+    members: HashMap<usize, Vec<usize>>,
+    led: HashSet<usize>,
+    early: Vec<bool>,
+    turns: HashMap<usize, crate::codegen::builder::Turns>,
+    quits: BTreeMap<usize, Vec<u32>>,
+    order: Vec<usize>,
+}
+
+fn regions_of(low: &Lowered, variant: Variant) -> Result<Regions, LayoutError> {
+    let n = low.ops.len();
+    // An arm is what the outputs reach only through one edge of an `Ite`,
+    // or of every `Ite` laid out as one branch with it (`grouped`). A node
+    // in several arms belongs to the smallest, the innermost.
+    let all = reach(low, &[]);
+    let alone: Vec<Vec<usize>> = (0..n).filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))).map(|id| vec![id]).collect();
+    if alone.iter().any(|ite| matches!(low.ops[ite[0]], LOp::Ite(c, ..) if matches!(low.ops[c as usize], LOp::Const(_)))) {
+        return Err("a branch on a constant".into());
+    }
+    let groups = match variant.together {
+        true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
+        false => alone,
+    };
+    let blocks = if variant.shared { shared_pairs(low, &all, &groups) } else { Vec::new() };
+    if variant.shared && blocks.is_empty() {
+        return Err("no two tests lead to one block".into());
+    }
+    if variant.shared && (variant.late || variant.needed || variant.ways) {
+        return Err("a block two tests lead to is laid out in the order as written, with no jump by a table".into());
+    }
+    let (origin, arms) = sides(low, &all, &groups, &blocks);
+    regions::check_shared_guards(low, &all, &groups, &origin, &arms)?;
+    let region = settled(low, &all, origin.clone(), &arms);
+    if variant.outside {
+        for (i, op) in low.ops.iter().enumerate() {
+            if let LOp::LoopOut(l, _) = *op {
+                if all[i] && region[i] != 0 && low.loops[l as usize].count.is_some() {
+                    return Err(format!("outside layout would speculate guarded loop {l}").into());
+                }
+            }
+        }
+    }
+    verify_ir::candidate(verify_ir::guarded(low, &all, &origin, &region))?;
+    regions::check_order(low, &all, &region, &arms)?;
+
+    if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
+        return Err("the choices of one branch do not lie in one region".into());
+    }
+    let members: HashMap<usize, Vec<usize>> = groups.iter().map(|group| (group[0], group.clone())).collect();
+    let led: HashSet<usize> = groups.iter().flat_map(|group| group[1..].iter().copied()).collect();
+
+    // An input is loaded where it is first read if every reader is a plain
+    // operation of one region: then the first reader comes before the others
+    // on every path. Any other input is loaded before everything.
+    let mut readers: Vec<Option<usize>> = vec![None; n];
+    let mut early = vec![false; n];
+    let mut read = |x: u32, by: Option<usize>, early: &mut Vec<bool>| match (by, readers[x as usize]) {
+        (Some(r), None) => readers[x as usize] = Some(r),
+        (Some(r), Some(seen)) if r == seen => {}
+        _ => early[x as usize] = true,
+    };
+    for id in 0..n {
+        match low.ops[id] {
+            LOp::Ite(c, x, y) => {
+                read(c, Some(region[id]), &mut early);
+                read(x, None, &mut early);
+                read(y, None, &mut early);
+            }
+            // A call reads its arguments where it is made.
+            LOp::LoopOut(l, _) if low.loops[l as usize].count.is_none() => {
+                low.loops[l as usize].init.iter().for_each(|&x| read(x, Some(region[id]), &mut early));
+            }
+            op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
+        }
+    }
+    let roots = low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2)));
+    for &x in roots.chain(low.loops.iter().filter(|l| l.count.is_some()).flat_map(|l| &l.init)) {
+        early[x as usize] = true;
+    }
+
+    let direct = low.ops.iter().any(|op| matches!(op, LOp::Effect(end, ..) if end.exits()));
+    let turns = if direct { turns::memory(low, &region, &arms) } else { HashMap::new() };
+    let quits = turns::quits(low, &region, &turns)?;
+    let order = if variant.late || variant.needed { Vec::new() } else { turns::behind_heads(low, &region, (0..n).collect()) };
+    Ok(Regions { all, groups, blocks, arms, region, members, led, early, turns, quits, order })
+}
+
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, LayoutError> {
+pub(super) fn emit_with(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, LayoutError> {
     // Arm widths and suffix compatibility are layout properties. A
     // failed stride trial leaves the original table variant available.
-    let lay = |search: &Options| emit_laid(low, places, search, base, spill, shapes, function, functions, memory, variant, None, scout);
+    let lay = |search: &Options| emit_laid(frame, places, search, base, spill, shapes, function, functions, memory, variant, None, scout);
     let mut result = lay(opt);
     if result.is_err() && variant.ways && opt.cascade && !opt.table_only {
         result = lay(&Options { table_only: true, ..*opt });
@@ -34,13 +126,13 @@ pub(super) fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usi
 /// Where two tests lead to one block it is laid out so and as before,
 /// and the dearer on its costlier path is left.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, LayoutError> {
-    let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout, None);
+pub(super) fn emit_laid(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, LayoutError> {
+    let lay = |shared: bool| emit_laid_as(frame, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout, None);
     if !opt.shapes && opt.array_base > 0 && opt.max_moves < 4 { return lay(false); }
     if variant.settled {
         return lay(variant.shared);
     }
-    if !meets::joins(low).is_empty() { return lay(false); }
+    if !meets::joins(frame.low).is_empty() { return lay(false); }
     let Ok(shared) = lay(true) else { return lay(false) };
     let price = |laid: &Laid| match laid {
         Laid::Whole(built) => (built.gas, built.code.len()),
@@ -55,7 +147,8 @@ pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usi
 /// `emit_laid`, with or without a block two tests lead to, as `variant`
 /// says.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>, parking: Option<usize>) -> Result<Laid, LayoutError> {
+pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>, parking: Option<usize>) -> Result<Laid, LayoutError> {
+    let low = frame.low;
     let original = (opt, memory);
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
@@ -162,74 +255,15 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let opt = &Options { kept_from, ..*opt };
     b.keep_from(kept_from);
 
-    // An arm is what the outputs reach only through one edge of an `Ite`,
-    // or of every `Ite` laid out as one branch with it (`grouped`). A node
-    // in several arms belongs to the smallest, the innermost.
-    let all = reach(low, &[]);
-    let alone: Vec<Vec<usize>> = (0..n).filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))).map(|id| vec![id]).collect();
-    if alone.iter().any(|ite| matches!(low.ops[ite[0]], LOp::Ite(c, ..) if matches!(low.ops[c as usize], LOp::Const(_)))) {
-        return Err("a branch on a constant".into());
-    }
-    let groups = match variant.together {
-        true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
-        false => alone,
-    };
-    let blocks = if variant.shared { shared_pairs(low, &all, &groups) } else { Vec::new() };
-    if variant.shared && blocks.is_empty() {
-        return Err("no two tests lead to one block".into());
-    }
-    if variant.shared && (variant.late || variant.needed || variant.ways) {
-        return Err("a block two tests lead to is laid out in the order as written, with no jump by a table".into());
-    }
-    let (origin, arms) = sides(low, &all, &groups, &blocks);
-    regions::check_shared_guards(low, &all, &groups, &origin, &arms)?;
-    let region = settled(low, &all, origin.clone(), &arms);
-    if variant.outside {
-        for (i, op) in low.ops.iter().enumerate() {
-            if let LOp::LoopOut(l, _) = *op {
-                if all[i] && region[i] != 0 && low.loops[l as usize].count.is_some() {
-                    return Err(format!("outside layout would speculate guarded loop {l}").into());
-                }
-            }
+    let analyze = || regions_of(low, variant);
+    let uncached;
+    let Regions { all, groups, blocks, arms, region, members, led, early, turns, quits, order } = match frame.analysis {
+        Some(a) if !variant.together && !variant.outside && !variant.late && !variant.needed
+            && !variant.ways && a.tree.get().is_some_and(|tree| tree.as_ref().is_ok_and(|tree| std::ptr::eq(tree, low))) => {
+            a.regions[usize::from(variant.shared)].get_or_init(analyze).as_ref().map_err(Clone::clone)?
         }
-    }
-    verify_ir::candidate(verify_ir::guarded(low, &all, &origin, &region))?;
-    regions::check_order(low, &all, &region, &arms)?;
-
-    if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
-        return Err("the choices of one branch do not lie in one region".into());
-    }
-    let members: HashMap<usize, Vec<usize>> = groups.iter().map(|group| (group[0], group.clone())).collect();
-    let led: HashSet<usize> = groups.iter().flat_map(|group| group[1..].iter().copied()).collect();
-
-    // An input is loaded where it is first read if every reader is a plain
-    // operation of one region: then the first reader comes before the others
-    // on every path. Any other input is loaded before everything.
-    let mut readers: Vec<Option<usize>> = vec![None; n];
-    let mut early = vec![false; n];
-    let mut read = |x: u32, by: Option<usize>, early: &mut Vec<bool>| match (by, readers[x as usize]) {
-        (Some(r), None) => readers[x as usize] = Some(r),
-        (Some(r), Some(seen)) if r == seen => {}
-        _ => early[x as usize] = true,
+        _ => { uncached = analyze()?; &uncached }
     };
-    for id in 0..n {
-        match low.ops[id] {
-            LOp::Ite(c, x, y) => {
-                read(c, Some(region[id]), &mut early);
-                read(x, None, &mut early);
-                read(y, None, &mut early);
-            }
-            // A call reads its arguments where it is made.
-            LOp::LoopOut(l, _) if low.loops[l as usize].count.is_none() => {
-                low.loops[l as usize].init.iter().for_each(|&x| read(x, Some(region[id]), &mut early));
-            }
-            op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
-        }
-    }
-    let roots = low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2)));
-    for &x in roots.chain(low.loops.iter().filter(|l| l.count.is_some()).flat_map(|l| &l.init)) {
-        early[x as usize] = true;
-    }
 
     // Everything every path needs first: p, the wide constants, those inputs.
     let mut prologue = b.pins(0..0);
@@ -252,8 +286,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
-    if direct_returns { b.turns = turns::memory(low, &region, &arms); }
-    let quits = turns::quits(low, &region, &b.turns)?;
+    b.turns.clone_from(turns);
+    let quits = quits.clone();
     if opt.mends && !turns::crowded(low) {
         return Err(LayoutError::StackDepth("no loop keeps more words than a SWAP reaches".into()));
     }
@@ -261,15 +295,15 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
     }
     let order: Vec<usize> = match (variant.late, variant.needed) {
-        (true, _) => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
+        (true, _) => late_order(low, region, arms).ok_or("the order as written is the only one")?,
         (false, true) => needed_order(low).ok_or("the order as written is the only one")?,
-        (false, false) => turns::behind_heads(low, &region, (0..n).collect()),
+        (false, false) => order.clone(),
     };
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
     // A guarded precompile must join the status and return lanes.
     let inside = variant.together;
-    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside, array_proof: opt.array_base != 0, asks: HashMap::new() };
+    let mut asking = Asking { low, region, arms, members, led, order: &order, inside, array_proof: opt.array_base != 0, asks: HashMap::new() };
     asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _, _))| (k, node)).collect())?;
     let asks = asking.asks;
     if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {
@@ -294,7 +328,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         }
     }
     if variant.ahead {
-        let ahead = parts_ahead(low, &region, &arms, &fed, opt.cascade);
+        let ahead = parts_ahead(low, region, arms, &fed, opt.cascade);
         if ahead.is_empty() {
             return Err("no part is stored ahead of the branches".into());
         }
@@ -309,14 +343,14 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
     // The tests of a chain laid out as a jump by a table are not computed.
     let (switches, chained, tests) = match variant.ways {
-        true => find_switches(low, &region, &arms, &b.uses),
+        true => find_switches(low, region, arms, &b.uses),
         false => (HashMap::new(), HashSet::new(), Vec::new()),
     };
     if variant.ways && switches.is_empty() {
         return Err("no chain of tests of one node of few values".into());
     }
     let empty = HashMap::new();
-    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.iter().all(|lp| lp.count.is_none()) { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops)?;
+    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.iter().all(|lp| lp.count.is_none()) { &switches } else { &empty }, &mut b, low, &order, region, arms, 0, &mut ops)?;
     for load in local_loads {
         let id = load.result.expect("input load") as usize;
         // A head keeps a word that its turns alone read, and comes before it.
@@ -326,7 +360,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             None => ops[id].push(load),
         }
     }
-    if opt.reduce || turn.is_some() && opt.immediate_offsets { reduce_offsets(low, places, &order, &region, &mut ops); }
+    if opt.reduce || turn.is_some() && opt.immediate_offsets { reduce_offsets(low, places, &order, region, &mut ops); }
     let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, turn.is_some(), &mut ops) } else { HashMap::new() };
     tests.iter().for_each(|&test| ops[test].clear());
     // A stop that is the ISZERO of a test and that nothing reads is, as a
@@ -342,14 +376,14 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             ops[stop as usize].clear();
         }
     }
-    let laid = super::stack::by_region(&region, order.iter().enumerate().map(|(place, &id)| (id, (place, id))));
+    let laid = super::stack::by_region(region, order.iter().enumerate().map(|(place, &id)| (id, (place, id))));
     for entries in laid.iter().filter(|entries| !entries.is_empty()) {
         let mine: Vec<usize> = entries.iter().map(|&(_, id)| id).collect();
         let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
     }
     if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
-        before_exchange(low, &order, &groups, &arms, &region, &mut ops);
+        before_exchange(low, &order, groups, arms, region, &mut ops);
     }
     // Each call by its place among the calls, with the function's number.
     // Stack vectors are bottom first. The plan describes the top first.
@@ -757,7 +791,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         }
         loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre, literals });
     }
-    let reloaded = if opt.mends { turns::reload(low, &order, &region, &arms, &mut ops, &mut prologue, &mut values) } else { HashSet::new() };
+    let reloaded = if opt.mends { turns::reload(low, &order, region, arms, &mut ops, &mut prologue, &mut values) } else { HashSet::new() };
     position.resize(values as usize, 0);
 
     // Allocate witness IDs after every real and synthetic stack value.
@@ -829,7 +863,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         inverse: &places.inverse,
         p: b.p,
         ops,
-        within: super::stack::by_region(&region, (0..n).map(|id| (id, id))),
+        within: super::stack::by_region(region, (0..n).map(|id| (id, id))),
         laid,
         region,
         tables,
@@ -889,7 +923,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
         ..Default::default()
     };
-    let replay = |slots| emit_laid_as(low, places, original.0, base, spill, shapes, function, functions,
+    let replay = |slots| emit_laid_as(low.into(), places, original.0, base, spill, shapes, function, functions,
         original.1, variant, turn, scout, Some(slots));
     let mut prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
@@ -934,7 +968,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             e.exit = Some(exit);
             e.leaves = match e.leaving(done) {
                 Err(_) if turn.guard.is_none() && !e.number(done) => {
-                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                    return emit_laid_as(low.into(), places, original.0, base, spill, shapes, function, functions, original.1,
                         Variant { late_stop: true, ..variant }, Some(turn), scout, parking);
                 }
                 result => result?,
@@ -993,7 +1027,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         for &(mark, taken, upto) in &e.left {
             let Some(less) = (2 * (at.cost + turn.head_gas) + 1).checked_sub(upto) else {
                 if turn.guard.is_none() && low.stop_at.is_some_and(|s| !e.number(s)) && !variant.late_stop {
-                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                    return emit_laid_as(low.into(), places, original.0, base, spill, shapes, function, functions, original.1,
                         Variant { late_stop: true, ..variant }, Some(turn), scout, parking);
                 }
                 return Err("a way out of a turn is dearer than two turns".into());

@@ -5,8 +5,9 @@
 //! kept is the one the search gives, and counts as the work it took, so no
 //! build changes by it.
 use super::{Op, Options, IMM};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
+use std::sync::Arc;
 
 /// A stack, what the moves to it cost and their bytes.
 pub(super) type Arranged = (Vec<u32>, u32, Vec<u8>);
@@ -33,7 +34,8 @@ struct Found {
 }
 
 #[derive(Default)]
-struct Kept {
+pub(super) struct Kept {
+    earlier: Option<Arc<Kept>>,
     found: FxHashMap<Box<[u8]>, Found>,
     size: usize,
     // Keep misses separate so they never displace a cached answer. A miss
@@ -44,6 +46,116 @@ struct Kept {
 
 thread_local! {
     static KEPT: RefCell<Kept> = RefCell::default();
+}
+
+impl Kept {
+    /// Workers read a frozen snapshot and only write to their own tables.
+    /// This keeps both the set of hits and the work independent of timing.
+    pub(super) fn snapshot() -> Arc<Self> {
+        Arc::new(KEPT.take())
+    }
+
+    pub(super) fn inherit(earlier: &Arc<Self>) {
+        KEPT.with_borrow_mut(|kept| kept.earlier = Some(earlier.clone()));
+    }
+
+    pub(super) fn additions() -> Self {
+        let mut added = KEPT.take();
+        added.earlier = None;
+        added
+    }
+
+    pub(super) fn restore(snapshot: Arc<Self>, batches: Vec<Self>) {
+        let mut kept = Arc::into_inner(snapshot).expect("all workers joined");
+        for batch in batches {
+            // Admit only complete tables. Capacity never selects a subset
+            // of keys according to hash iteration order.
+            if kept.size + batch.size <= ROOM {
+                for (key, answer) in batch.found {
+                    if !kept.found.contains_key(&key) {
+                        kept.size += answer.size(key.len());
+                        kept.found.insert(key, answer);
+                    }
+                }
+            }
+            if kept.miss_size + batch.miss_size <= ROOM {
+                for (key, miss) in batch.misses {
+                    if !kept.misses.contains_key(&key) {
+                        kept.miss_size += key.len() + size_of::<(Box<[u8]>, (bool, u64, u64))>();
+                        kept.misses.insert(key, miss);
+                    }
+                }
+            }
+        }
+        KEPT.set(kept);
+    }
+}
+
+impl Found {
+    fn size(&self, key: usize) -> usize {
+        key + self.all.len() + size_of_val(&self.each[..]) + size_of::<(Box<[u8]>, Self)>()
+    }
+}
+
+/// Count calls that reached the search, after all memo lookups. Keep the
+/// keys themselves so the union across workers is exact.
+#[derive(Default)]
+pub(super) struct Counts {
+    calls: u64,
+    distinct: FxHashSet<Box<[u8]>>,
+}
+
+thread_local! {
+    static COUNTS: RefCell<Option<Counts>> = const { RefCell::new(None) };
+}
+
+pub fn start_counting() {
+    COUNTS.set(Some(Counts::default()));
+}
+
+pub fn counting() -> bool {
+    COUNTS.with_borrow(Option::is_some)
+}
+
+pub(super) fn take_counts() -> Option<Counts> {
+    COUNTS.take()
+}
+
+pub fn search_counts() -> Option<(u64, usize)> {
+    take_counts().map(|counts| (counts.calls, counts.distinct.len()))
+}
+
+impl Counts {
+    pub(super) fn merge(self) {
+        COUNTS.with_borrow_mut(|counts| {
+            let total = counts.as_mut().unwrap();
+            total.calls += self.calls;
+            total.distinct.extend(self.distinct);
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record(asked: Option<&Repeat>, start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) {
+    COUNTS.with_borrow_mut(|counts| {
+        let Some(counts) = counts else { return };
+        counts.calls += 1;
+        let compact = asked.map(|r| r.key.clone()).or_else(|| Repeat::new(start, op, need, dup_ok, opt, mem).map(|r| r.key));
+        let mut key = match compact {
+            Some(mut key) => { key.push(0); key }
+            None => {
+                // A stack with more names than a one-byte slot can hold.
+                let reads: Vec<_> = start.iter().chain(&op.req).copied().filter(|&v| v & IMM == 0)
+                    .map(|v| (need[v as usize], dup_ok[v as usize])).collect();
+                let limits = (opt.max_moves, opt.slack, opt.max_swap, opt.reach, opt.kept_from, opt.runs, opt.places > 0, opt.array_base > 0);
+                let mut key = format!("{:?}", (start, &op.req, &op.imms, &op.places, op.commutes, op.is_call(), reads, mem, limits)).into_bytes();
+                key.push(1);
+                key
+            }
+        };
+        key.push(u8::from(deep) | u8::from(opt.small) << 1 | u8::from(opt.objects) << 2);
+        counts.distinct.insert(key.into());
+    });
 }
 
 impl Repeat {
@@ -85,9 +197,10 @@ impl Repeat {
     /// A cached miss still needs direct placement with the current inputs.
     pub(super) fn known(&self) -> Option<(Option<Vec<Arranged>>, u64)> {
         KEPT.with_borrow(|kept| {
-            let Some(found) = kept.found.get(&self.key[..]) else {
+            let key = &self.key[..];
+            let Some(found) = kept.found.get(key).or_else(|| kept.earlier.as_ref()?.found.get(key)) else {
                 // A retry for size may change the cost of a constant.
-                let &(small, work, layouts) = kept.misses.get(&self.key[..])?;
+                let &(small, work, layouts) = kept.misses.get(key).or_else(|| kept.earlier.as_ref()?.misses.get(key))?;
                 if small != self.small { return None; }
                 crate::effort::layouts(layouts);
                 return Some((None, work));
@@ -126,11 +239,12 @@ impl Repeat {
             all.extend(bytes);
             each.push((stack.len() as u16, bytes.len() as u16, *cost));
         }
-        let size = self.key.len() + all.len() + size_of_val(&each[..]) + size_of::<(Box<[u8]>, Found)>();
+        let answer = Found { work, each: each.into(), all: all.into() };
+        let size = answer.size(self.key.len());
         KEPT.with_borrow_mut(|kept| {
             if kept.size + size <= ROOM {
                 kept.size += size;
-                kept.found.insert(self.key.into(), Found { work, each: each.into(), all: all.into() });
+                kept.found.insert(self.key.into(), answer);
             }
         });
     }
