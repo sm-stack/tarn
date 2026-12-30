@@ -29,9 +29,6 @@ impl Held {
 /// How many layouts of the other set are asked for a proof at most.
 const PROOFS: usize = 4;
 
-/// How a manifest has no other set tried.
-const OFF: &str = "a list turns this off, as `frames = []` under [build]";
-
 /// What `costs.json` says of an error.
 fn reason(error: &str) -> String {
     let diag = no_proof(error).unwrap_or_else(|| classify_trial(error));
@@ -210,7 +207,7 @@ impl Project {
             if fs::read(format!("{module}.graph"))? == fs::read("Export.graph")? {
                 return Ok(Raced::None);
             }
-            println!("Trying other frames · {} · {OFF}", if names.is_empty() { "those of the source".into() } else { names.join(", ") });
+            println!("Trying other frames · {}", if names.is_empty() { "those of the source".into() } else { names.join(", ") });
             match self.compete_in(&rival.plan, &module, false, runs, stats, start) {
                 Ok(ranking) => break ranking,
                 Err(e) => {

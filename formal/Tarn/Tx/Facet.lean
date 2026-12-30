@@ -26,6 +26,20 @@ theorem From.enters {cd : TxCall} {code : List Nat} : ∀ {r : Run} {m : State},
 theorem Runs.bundle {cd : TxCall} {own : Own} {code : List Nat} {r : Run} (h : Runs cd own code r) :
     RunsBundle cd own code r := From.enters h
 
+/-- A closed word region has no authority over the caller's account.
+    Both successful and reverting executions implement the lifted source. -/
+theorem Runs.closedRegion {cd : TxCall} {own : Own} {code : List Nat}
+    (f : Surface.Pure (List Nat))
+    (h : Runs cd own code (ended own (Outcome.of (f cd.toCall)))) :
+    RunsBundle cd own code ((View.toTx (liftM f)) cd own) := by
+  have same : View.toTx (liftM f) cd own = ended own (Outcome.of (f cd.toCall)) := by
+    unfold View.toTx
+    have read : (liftM f : View (List Nat)) cd own = f cd.toCall := rfl
+    rw [read]
+    cases f cd.toCall <;> rfl
+  rw [same]
+  exact h.bundle
+
 /-- Where the code ends without a question, that is its one tree. -/
 theorem Enters.ends {cd : TxCall} {code : List Nat} {m : State} {r out : Run} {n : Nat} (h : Enters cd code m r)
     (e : segment cd code n m = some (.done out)) : r = out := by

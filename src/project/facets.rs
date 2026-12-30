@@ -8,7 +8,7 @@
 //! methods come back into the bytes that it has left. Nothing here is trusted. A
 //! wrong choice costs gas or a build, and `Split.split_ok` checks the cut.
 
-use super::Result;
+use super::{remote::{self, Region, Transfer}, Result};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::fs;
@@ -130,7 +130,7 @@ impl<'a> Bodies<'a> {
             }
         }
         let steps = order.iter().map(|of| of[0].steps).sum::<usize>().max(1);
-        order.retain(|of| of[0].stays.is_none());
+        order.retain(|of| Region::Method { movable: of.iter().all(|m| m.stays.is_none()) }.transfer() == Transfer::DelegateCall);
         // A stable sort leaves exact ties in the source table's order.
         order.sort_by_key(|of| (calls(of, weight), Reverse(of[0].steps)));
         Bodies { order, steps, whole }
@@ -149,7 +149,7 @@ impl<'a> Bodies<'a> {
     /// The selectors of each facet, where `gone` is what leaves.
     fn facets(&self, mut gone: Vec<&Vec<&Method>>, limit: usize) -> Vec<Vec<u32>> {
         // A tenth is left for what the guess does not see.
-        let room = (limit - limit / 10).saturating_sub(STUB);
+        let room = remote::room(limit - limit / 10, Transfer::DelegateCall);
         let mut facets: Vec<(usize, Vec<u32>)> = Vec::new();
         // By their selectors, so that one test of the router can tell facets apart.
         gone.sort_by_key(|of| of.iter().map(|m| m.selector).min());
@@ -307,6 +307,15 @@ mod tests {
         assert_eq!(next(0, 2501), [[0, 2]], "3 calls of the one body against 4 of the next");
         assert_eq!(next(2, 2501), [vec![0, 2, 1]]);
         assert_eq!(next(2, 2500), [[0, 2]]);
+    }
+
+    #[test]
+    fn a_local_alias_keeps_the_entire_body_in_the_router() {
+        let mut all = methods(&[10, 10, 10]);
+        all[1].like = 0;
+        all[1].stays = Some("caller data".into());
+        let tried = Tried { gone: 0, size: 1500 };
+        assert_eq!(plan(&all, |id| id.into(), 2000, tried, 1000).unwrap(), [[2]]);
     }
 
     #[test]

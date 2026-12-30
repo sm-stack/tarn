@@ -1,5 +1,5 @@
 use super::*;
-use super::{expansion::reserve, graph::indirect_reads, search::{MAX_VISITS,TOP}};
+use super::{expansion::reserve, search::{MAX_VISITS,TOP}};
 
 fn push(code: &mut Vec<u8>, v: usize) {
     code.push(0x61);
@@ -41,7 +41,8 @@ fn array_stub_round_trips_payload() {
 #[test]
 fn only_reachable_calldata_taints_a_caller() {
     let graph = tarn::graph::parse("B\nW 0\nN 0\nB\nU 1\nN 0\nB\nxcall 1 w 0 |\nN 0\nB\nxcall 0 w 0 |\nN 0\nB\nxcall 3 w 0 |\nN 0\nU 0\nO 0\n");
-    assert_eq!(indirect_reads(&graph, &[0, 1, 2, 3, 4]).unwrap(), [false, false, false, true, true]);
+    use remote::Transfer::{Local, StaticCall};
+    assert_eq!(remote::frames(&graph, &[0, 1, 2, 3, 4]).unwrap(), [StaticCall, StaticCall, StaticCall, Local, Local]);
 }
 
 #[test]
@@ -633,12 +634,12 @@ fn scalar_boundary_cost_matches_revm_for_repeated_calls() {
 }
 
 #[test]
-fn automatic_frames_require_opt_in_and_respect_explicit_lists() {
+fn automatic_frames_are_the_default_and_respect_explicit_lists() {
     let policy = |text| {
         let s = toml::from_str::<Settings>(text).unwrap();
         s.frame_set().json()
     };
-    assert_eq!(policy(""), "[]");
+    assert_eq!(policy(""), "null");
     assert_eq!(policy("split = 'never'"), "[]");
     assert_eq!(policy("frames = 'auto'"), "null");
     assert_eq!(policy("split = 'auto'"), "null");

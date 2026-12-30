@@ -59,6 +59,47 @@ pub fn outline(source: &str) -> String {
         .join(",")
 }
 
+/// Discovery over-approximates eligible helpers. Inspect the actual lowered
+/// bodies before asking the reader for a second export. A loop carrying
+/// more words than SWAP16 can reach risks spills across a nested call.
+/// Small graphs with such tuples get their inline layout first.
+///
+/// For large array programs, keep the stage boundaries (turns, updates,
+/// hashes, unconditional tables and branches between array callees).
+/// A fallible helper must still unwind its caller, and a little arithmetic
+/// leaf in a turn can be more expensive to call than to evaluate inline.
+/// The reader retains user-declared internal functions in either case.
+pub fn regions<'a>(graph: &Parsed, names: &'a [String], large: bool) -> Option<Vec<&'a str>> {
+    use FNode::*;
+    if !graph.graph.has_arrays() || names.len() != graph.bodies.len() {
+        return None;
+    }
+    let frames = names.iter().zip(&graph.bodies).filter(|(n, _)| *n != "-");
+    if !large {
+        return graph.bodies.iter().any(|b| b.next.len() > 16).then(Vec::new);
+    }
+    let mut keep = Vec::new();
+    let mut changed = false;
+    for (name, b) in frames {
+        let g = &b.graph;
+        let has = |test: fn(&FNode) -> bool| g.nodes.iter().any(test);
+        let branch = has(|n| matches!(n, Ite(..) | AIte(..)));
+        let table = !branch && has(|n| matches!(n, ALit(_)));
+        let array_call = has(|n| matches!(n, AVar(_))) &&
+            (g.loops.len() >= 3 || branch && g.loops.len() >= 2);
+        let wide = g.nodes.len() >= 64 && !has(|n| matches!(n, Input(_) | Word(_) | Read(_)));
+        let stage = !b.anext.is_empty() || g.loops.iter().any(|lp| lp.count.is_some())
+            || has(|n| matches!(n, ASet(..) | Hash(..) | HashOf(..) | HashArr(..) | HashData(..) | Pre(..)))
+            || array_call || wide || table;
+        if stage && b.requires.is_empty() && b.ran.is_empty() {
+            keep.push(name.as_str());
+        } else {
+            changed = true;
+        }
+    }
+    (changed && !keep.is_empty()).then_some(keep)
+}
+
 /// A supported word operation can save a call even if it reads a
 /// parameter only once (e.g. a shift followed by byte extraction).
 fn reuse(nodes: &[FNode]) -> usize {
@@ -290,6 +331,18 @@ pub fn guided(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_keeps_a_table_and_inlines_the_arithmetic_leaf() {
+        let mut g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nB\nalit 1 2\nWV 0\naget 0 1\nN 2\nalit 3 4\nU 0\naget 0 1\nO 2\n");
+        let names = ["square".into(), "lookup".into()];
+        assert_eq!(regions(&g, &names, true), Some(vec!["lookup"]));
+        assert_eq!(regions(&g, &names, false), None);
+        g.bodies[1].next.resize(17, 2);
+        assert_eq!(regions(&g, &names, false), Some(vec![]));
+        g.bodies[1].requires.push((1, vec![], vec![]));
+        assert_eq!(regions(&g, &names, true), None);
+    }
 
     #[test]
     fn sharing_only_tries_repeated_local_arithmetic_leaves() {

@@ -43,8 +43,7 @@ enum Auto {
     Enabled,
 }
 
-// Keep omitted frames distinct from an explicit empty list. Projects
-// that never opted into splitting keep their original reader behavior.
+// Omission asks for discovery. An explicit empty list keeps source frames only.
 #[derive(Default, Deserialize)]
 pub(super) struct FramePolicy {
     split: Option<Mode>,
@@ -56,8 +55,8 @@ impl FramePolicy {
         match &self.frames {
             Some(Frames::Names(names)) => FrameSet::of(Some(names)),
             Some(Frames::Auto(_)) => FrameSet::Discover,
-            None if self.split == Some(Mode::Auto) => FrameSet::Discover,
-            None => FrameSet::Source,
+            None if self.split == Some(Mode::Never) => FrameSet::Source,
+            None => FrameSet::Discover,
         }
     }
 }

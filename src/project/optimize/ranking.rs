@@ -472,6 +472,7 @@ impl Project {
 
     fn announce_whole(&self, c: &Candidate, report: &Report, dir: &str) {
         let name = &self.name;
+        let external_rom = c.path.with_extension("rom.hex").exists();
         if report.cascades.contains(&c.path) {
             println!("  Selected cascade (--cascade 1)");
         }
@@ -485,7 +486,7 @@ impl Project {
         }
         if tracing() {
             profile::dispatch(&fs::read_to_string(c.path.with_extension("gas")).unwrap_or_default());
-            for case in report.cases.iter().filter(|_| !self.build.external_rom) {
+            for case in report.cases.iter().filter(|_| !external_rom) {
                 if let Ok(out) = case.measure(&c.code, "", None) {
                     eprintln!("opt selected case={} gas={}", case.name, out.gas);
                 }
@@ -502,7 +503,7 @@ impl Project {
         println!("Built {name} ({})", report.how);
         println!(
             "  Runtime {} · modelled gas {} (one turn per loop{})",
-            headroom(c.code.len()), c.gas, if self.build.external_rom { ", warm ROM" } else { "" }
+            headroom(c.code.len()), c.gas, if external_rom { ", warm ROM" } else { "" }
         );
         if !report.cases.is_empty() {
             let kind = if self.profiled.is_empty() { "tests" } else { "weighted profile cases" };

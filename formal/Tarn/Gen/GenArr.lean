@@ -1478,7 +1478,7 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
       s!"noncomputable def {tab} : Rom.Table := ⟨{b}, {z.t.shift}, {z.t.len}⟩\n\nnoncomputable def entries{b} : List Nat := {list (z.xs.map hex)}\n\n" }
     if j.share && j.rom.isNone && image.length > 4096 && b ≤ image.length then
       modify fun w => { w with checks := w.checks ++
-        s!"theorem image{b} : Rom.imageOk code {tab} entries{b} = true := by\n  rw [code]\n  exact GenArr.imagePacked (len := codeLen) (c := codeNat) (t := {tab}) (xs := entries{b}) (by decide +kernel) (by decide +kernel)\n\n" }
+        s!"theorem image{b} : Rom.imageOk code {tab} entries{b} = true := by\n  unfold code\n  exact GenArr.imagePacked (len := codeLen) (c := codeNat) (t := {tab}) (xs := entries{b}) (by decide +kernel) (by decide +kernel)\n\n" }
     else
       addCheck s!"image{b}" s!"Rom.imageOk {src} {tab} entries{b}"
     let byte := (image.getD b 0 + 1) % 256

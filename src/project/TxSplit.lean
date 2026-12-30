@@ -255,7 +255,9 @@ def run (args : List String) : IO Unit := do
   -- The router has the image after its code, and a facet none.
   let mine := options ++ ["--router","1","--zero-offset","65535"] ++ (if image.isEmpty then [] else ["--image",toString image.length])
   let small := options.filter (· != "--fit") != options
-  let theirs := (if small then (options.takeWhile (· != "--fit")) ++ ["--fit",toString (limit-12)] ++ (options.dropWhile (· != "--fit")).drop 2
+  -- The region planner reserves the suffix that marks a failed delegate.
+  let facetRoom : Nat := @FACET_ROOM@
+  let theirs := (if small then (options.takeWhile (· != "--fit")) ++ ["--fit",toString facetRoom] ++ (options.dropWhile (· != "--fit")).drop 2
     else options) ++ ["--marked","1"]
   -- Stand-ins for the addresses, of twenty bytes like most of them.
   let stand (i : Nat) := 0x9f3c1b7ad25e8846f0137c9be45d2a6183cf57ae + i
@@ -342,7 +344,7 @@ def run (args : List String) : IO Unit := do
           let replay := previous[i]?.any fun f => f.takes == xs
           return (name,asks,cut,held,replay)
         let tasks ← ready.mapM fun (name,_,_,_,replay) =>
-          IO.asTask (lay cmd theirs name (limit-12) replay jobs) Task.Priority.dedicated
+          IO.asTask (lay cmd theirs name facetRoom replay jobs) Task.Priority.dedicated
         -- Join even on failure. A split may reuse a later file name.
         let results ← tasks.mapM fun task => do pure (← IO.wait task)
         for (name,asks,cut,held,_) in ready, result in results do
@@ -350,13 +352,14 @@ def run (args : List String) : IO Unit := do
           let code ← match result with
             | .ok code => pure code
             | .error why => throw why
-          if limit < code.length + 12 then
+          if facetRoom < code.length then
             if xs.length < 2 then return .error s!"a facet of one method has {code.length} B, and a code may have {limit}"
             let xs := xs.mergeSort
             todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
             break
           unless Tarn.EVM.marks code 0 0 do return .error s!"no place for the marks of {name}"
           let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
+          if limit < runtime.length then return .error s!"marked {name} exceeds the runtime limit"
           IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
           let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
           let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0

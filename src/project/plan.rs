@@ -212,7 +212,8 @@ mod tests {
         fs::write(module.with_extension("frames"), "g\nf\n").unwrap();
         fs::write(module.with_extension("graph"), "N 0\n").unwrap();
         for (build, set, json) in [
-            ("", Source, "[]"),
+            ("", Discover, "null"),
+            ("[build]\nsplit = 'never'", Source, "[]"),
             ("[build]\nframes = []", Source, "[]"),
             ("[build]\nsplit = 'auto'\nframes = []", Source, "[]"),
             ("[build]\nsplit = 'auto'", Discover, "null"),

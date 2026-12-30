@@ -1034,6 +1034,7 @@ impl Ordered {
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"))
             .replace("@WITNESS@", &self.module("Witness"))
             .replace("@SPACE@", &bundled)
+            .replace("@FACET_ROOM@", &remote::room(limit, remote::Transfer::DelegateCall).to_string())
             .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
         let said = optimized(

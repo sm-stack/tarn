@@ -1647,7 +1647,21 @@ impl Project {
     fn compete(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         // The last of the manifest that a trial would trip over.
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
-        self.compete_in(&self.plan(Form::Plain), "Export", fast, runs, stats, start)
+        let mut plan = self.plan(Form::Plain);
+        if plan.set == FrameSet::Discover && self.build.can_split() {
+            let graph = crate::read_graph("Export.graph");
+            let names = spans::frames("Export", &graph)?;
+            let large = names.iter().filter(|n| *n != "-").count() > BUNDLE_FRAMES;
+            if let Some(stages) = crate::frame_plan::regions(&graph, &names, large) {
+                let selected = stages.into_iter().map(str::to_owned).collect::<Vec<_>>();
+                plan.set = FrameSet::of(Some(&selected));
+                // The search key covers the discovery graph. Record the
+                // selected export too, so a warm build can replay the winner.
+                let module = self.export(&plan)?;
+                reuse::note(&self.plans, &plan, &Ok(module.to_owned()));
+            }
+        }
+        self.compete_in(&plan, "Export", fast, runs, stats, start)
     }
 
     /// Start as a bundle where the plain export of one set has many frames.
@@ -2327,6 +2341,39 @@ impl Project {
         let cascades = kept.iter().flat_map(|kept| &kept.cascade).map(|c| c.path.clone()).collect();
         let [full, bounded] = kept.map(|kept| merge(kept.best, kept.cascade, measured));
         let mut layouts = merge(full, bounded, measured);
+        // A table can make an otherwise local layout exceed the limit, or
+        // its literal bytes can fail copiesKnown. Try a pinned data account
+        // before splitting executable frames. Never retry a workload failure.
+        if layouts.is_empty() && rejected.is_none() && self.build.can_split()
+            && (oversized.is_some() || unknown_copy.is_some())
+            && remote::has_tables(&crate::read_graph(&format!("{main}.graph")))
+        {
+            for (i, flags) in DEV.iter().enumerate() {
+                let out = tmp.path().join(format!("rom-{i}"));
+                let spec = Spec::new(most(export_work))
+                    .and(&format!("--runs {runs} --turns {MODEL_TURNS} {flags} --external-rom 1"));
+                let job = Job::new(format!("{main}.graph"), &out, spec);
+                if stats.record("remote table", cache::layout(&job, layout_cache))?.is_none() {
+                    continue;
+                }
+                let path = out.join("code");
+                if !path.with_extension("hex").exists() || !path.with_extension("rom.hex").exists() {
+                    continue;
+                }
+                let mut candidate = Candidate::read(path, runs, set)?;
+                if self.build.exceeds(&candidate.path, &candidate.code)? || candidate.unknown_copy()?.is_some() {
+                    continue;
+                }
+                candidate.check_unpriced(&checks)?;
+                if measured {
+                    candidate.measure(&workload)?;
+                    measured_count += 1;
+                }
+                layouts.push(candidate);
+                if fast { break; }
+            }
+            layouts.sort_by_key(Candidate::rank);
+        }
         if layouts.is_empty() && rejected.is_none() {
             if let Some(size) = oversized {
                 self.build.allow_split(size)?;

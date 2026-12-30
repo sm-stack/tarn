@@ -153,7 +153,7 @@ impl Project {
         }
         // The names of the files in `out/`. A bundle's satellites are deployed
         // from the last to the first, and a ROM is a dependency on its own.
-        let names: Vec<_> = if self.build.external_rom {
+        let names: Vec<_> = if self.rom("../out")?.is_some() {
             vec!["rom".to_owned()]
         } else {
             (0..dependencies.len()).rev().map(|i| format!("sat_{i}")).collect()
@@ -175,7 +175,7 @@ impl Project {
     /// Write a contract that deploys the proved `code` of `out/`, where one
     /// contract can and has an interface.
     pub(super) fn solidity(&self, code: &[u8]) -> Result<()> {
-        if self.build.external_rom || split::Bundle::load("../out", code)?.is_some() {
+        if self.rom("../out")?.is_some() || split::Bundle::load("../out", code)?.is_some() {
             println!("  Deploy the bundle with out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
             return Ok(());
         }

@@ -19,26 +19,6 @@ pub(in crate::project) fn array_names<'a>(graph: &tarn::graph::Parsed, names: &[
     aligned
 }
 
-// Mirror Dense.safeBelow. A frame may receive its own checked window,
-// but all projections reached from it must be independent of calldata.
-pub(super) fn indirect_reads(graph: &tarn::graph::Parsed, source: &[usize]) -> Option<Vec<bool>> {
-    use tarn::graph::FNode::*;
-    let mut closed = BTreeSet::new();
-    let mut local = Vec::new();
-    for &b in source {
-        let body = &graph.bodies.get(b)?.graph;
-        let indirect = body.loops.iter().any(|lp| !closed.contains(&(lp.body as usize)));
-        local.push(indirect);
-        if !indirect && !body.nodes.iter().any(|n| matches!(n,
-            Word(..) | Input(..) | Read(..) | Size | Value | Pre(_, _, tarn::graph::CallInput::Calldata, ..)
-                | HashData(..) | ACopy(..)
-        )) {
-            closed.insert(b);
-        }
-    }
-    Some(local)
-}
-
 pub(super) fn frames(
     path: &Path,
     code: &[u8],
@@ -180,7 +160,7 @@ pub(super) fn frames(
     for (i, pc, buf) in data {
         nodes[i].data.push((pc, buf))
     }
-    let local = indirect_reads(graph, &source).ok_or_else(no_cut)?;
+    let routes = remote::frames(graph, &source).ok_or_else(no_cut)?;
     // Use the same inclusive allocation bounds as array lowering.
     // A dynamic length with no tighter static estimate gets a prior.
     let mut lengths = BTreeMap::<usize, usize>::new();
@@ -208,10 +188,8 @@ pub(super) fn frames(
     for (i, f) in nodes.iter_mut().enumerate().skip(1) {
         // A landed call receives a caller address. It cannot cross
         // a contract boundary using the ordinary word stub ABI.
-        f.local = f.landing.is_some() || *local.get(f.id).ok_or_else(no_cut)?;
+        f.local = f.landing.is_some() || *routes.get(f.id).ok_or_else(no_cut)? != remote::Transfer::StaticCall;
         let body = &graph.bodies[source[f.id]];
-        // A direct REVERT must unwind this contract with its original bytes.
-        f.local |= !body.requires.is_empty() || !body.ran.is_empty();
         use tarn::graph::FNode::*;
         let literal = |x: u32| match body.graph.nodes[x as usize] {
             Num(k) => usize::try_from(k).ok(),
@@ -309,7 +287,7 @@ pub(super) fn frames(
         nodes,
         edges,
         jumps,
-        limit: settings.max_module_bytes.unwrap_or(CODE_LIMIT),
+        limit: remote::room(settings.max_module_bytes.unwrap_or(CODE_LIMIT), remote::Transfer::StaticCall),
         contracts: settings.contracts(runs),
         cap: settings.max_proof_weight.unwrap_or(usize::MAX),
     })

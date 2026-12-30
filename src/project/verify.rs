@@ -462,18 +462,18 @@ impl Project {
                 format!("(_root_.List.forall_mem_cons.mpr ⟨{}, {rest}⟩)", f(i))
             })
         };
-        let copied = each(&|i| format!("copies{i}"));
+        let copied = each(&|i| if rom.is_some() {
+            "(.inr (by decide +kernel))".into()
+        } else {
+            format!("(.inl copies{i})")
+        });
         let given = each(&|i| names[i].clone());
         // A ROM cannot run, so there the scan of its own bytes is not needed.
         let passes = if rom.is_some() { String::new() } else { passes };
         let held = (0..accounts.len())
             .map(|i| format!(" (held _ {}(.head _){})", "(.tail _ ".repeat(i), ")".repeat(i)))
             .collect::<String>();
-        let lift = if rom.is_some() {
-            format!("_root_.Tarn.EVM.runs_of_rom (F := fun cd => {outcome}) (by decide +kernel) copies stock cd pinRom own")
-        } else {
-            format!("_root_.Tarn.EVM.runs_of_pins (F := fun cd => {outcome}) pinned copies {copied}\n    (fun cd held => stock cd{held}) cd {given} own")
-        };
+        let lift = format!("_root_.Tarn.EVM.runs_of_bundle (F := fun cd => {outcome}) pinned copies {copied}\n    (fun cd held => stock cd{held}) cd {given} own");
         let accounts = accounts.join(", ");
         let kernel = format!("(_root_.{entry}.kernel.{meaning} cd)");
         let kernel = if paired {
@@ -535,9 +535,23 @@ theorem encodedCall (m : Method) (mem : m ∈ _root_.{entry}.methods)
         } else {
             ("", String::new())
         };
+        let pin_args = names.iter().map(|n| format!(" {n}")).collect::<String>();
+        // Word-returning regions use the same View lift as contract methods.
+        // Raw byte outcomes already have their final Run via ended.
+        let (ordered, prove) = if let Some(words) = outcome
+            .strip_prefix("(_root_.Tarn.Outcome.of ").and_then(|s| s.strip_suffix(')'))
+        {
+            let source = format!("(fun cd : _root_.Tarn.Call => {words})");
+            let viewed = with_call(words, "cd.toCall");
+            (format!("(_root_.Tarn.Tx.View.toTx (fun cd _ => {viewed}) cd own)"),
+             format!("_root_.Tarn.EVM.Runs.closedRegion {source}"))
+        } else {
+            (format!("(_root_.Tarn.EVM.ended own {framed})"), "_root_.Tarn.EVM.Runs.bundle".into())
+        };
         let statements = format!(
             r#"import Artifact
 import Tarn.Proof.Machine
+import Tarn.Tx.Facet
 {import}
 -- Review src/Main.lean and its imports, Prelude/Surface, Types, Cursor, ABI routing
 -- and DynamicReturn (slice length n % 2^248), plus Lang, Plain, Tx/Tree and Machine.
@@ -570,6 +584,13 @@ theorem copies : _root_.Tarn.EVM.copiesKnown pinned.has code = true := by decide
 seal _root_.Tarn.EVM.Runs in
 theorem bytecode (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own){pins} : _root_.Tarn.EVM.Runs cd own code (_root_.Tarn.EVM.ended own {framed}) := by
   exact {lift}
+
+/- The same entry in the ordered bundle semantics. A closed call or a
+    table copy needs only its code pin. It never delegates the account. -/
+seal _root_.Tarn.EVM.RunsBundle in
+theorem bundle (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own){pins} :
+    _root_.Tarn.EVM.RunsBundle cd own code {ordered} := by
+  exact {prove} (bytecode cd own{pin_args})
 
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

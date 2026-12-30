@@ -3574,12 +3574,16 @@ fn a_table_that_reads_as_a_copy_needs_a_rom() {
     let _guard = lake_guard();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let mut inline = String::new();
-    fixture(dir, "examples/rom", |config| {
-        inline = toml::to_string(config).unwrap();
-        config.remove("build");
-        config.remove("test");
-    });
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/rom/src");
+    let src = dir.join("src");
+    fs::create_dir(&src).unwrap();
+    for file in ["lean-toolchain", "Main.lean"] {
+        fs::copy(example.join(file), src.join(file)).unwrap();
+    }
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal");
+    let package = fs::read_to_string(example.join("lakefile.toml")).unwrap();
+    fs::write(src.join("lakefile.toml"), package.replace("../../../formal", library.to_str().unwrap())).unwrap();
+    fs::write(dir.join("Tarn.toml"), "name = 'twiddle'\nentry = 'products'\n").unwrap();
     // The first entry is JUMPDEST and EXTCODECOPY.
     let main = dir.join("src/Main.lean");
     let source = fs::read_to_string(&main).unwrap();
@@ -3587,15 +3591,15 @@ fn a_table_that_reads_as_a_copy_needs_a_rom() {
     assert!(source.contains(entry));
     fs::write(&main, source.replace(entry, "if i = 0 then 0x5b3c else i")).unwrap();
 
-    let refused = tarn(dir, &["build", "--no-verify", "--strict-trials"], false);
-    let mut config = inline.parse::<toml::Table>().unwrap();
-    config.remove("test");
-    fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
     tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
     let verified = tarn(dir, &["build", "--proof-only"], true);
-
-    assert!(refused.contains("[E018] src/Main.lean:14:4 in products: ") && refused.contains("external_rom = true"), "{refused}");
     assert!(verified.contains("[propext, Quot.sound]"), "{verified}");
+    let rom = dir.join("out/twiddle.rom.hex");
+    let data = fs::read_to_string(&rom).unwrap();
+    assert!(data.starts_with("005b3c"));
+    fs::write(rom, data.replacen("005b3c", "005b3d", 1)).unwrap();
+    let refused = tarn(dir, &["build", "--proof-only"], false);
+    assert!(refused.contains("ROM account does not match"), "{refused}");
 }
 
 #[test]

@@ -18,6 +18,9 @@ impl Rom {
         if code.len() < 2 || code[0] != 0 {
             return Err("expected STOP followed by ROM data".into());
         }
+        if code.len() - 1 > remote::room(CODE_LIMIT, remote::Region::Table.transfer()) {
+            return Err("literal data exceeds the space after the ROM stop".into());
+        }
         let init = tarn::pack::init_code(&code)?;
         Ok(Some(Self { code, init }))
     }
@@ -38,8 +41,17 @@ impl Rom {
 impl Project {
     pub(super) fn rom(&self, dir: &str) -> Result<Option<Rom>> {
         let rom = Rom::load(&Path::new(dir).join(&self.name))?;
-        if rom.is_some() != self.build.external_rom {
+        if self.build.external_rom && rom.is_none() {
             return Err("external_rom setting and ROM artifact disagree. Run tarn build".into());
+        }
+        if let Some(data) = &rom {
+            // An inferred dependency must actually be read by this runtime.
+            // A stale file cannot silently add a chain hypothesis.
+            let code = bytes(fs::read_to_string(Path::new(dir).join(&self.name).with_extension("hex"))?.trim())?;
+            if tarn::copies::unknown_copy(&code, &[]).is_none() ||
+                tarn::copies::unknown_copy(&code, &[data.account()]).is_some() {
+                return Err("ROM account does not match the runtime copy sites".into());
+            }
         }
         Ok(rom)
     }
