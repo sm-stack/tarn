@@ -87,6 +87,9 @@ pub struct Options {
     pub router: bool,
     /// First successful layout only, for tentative routers and fast builds.
     pub fast: bool,
+    /// What the code may have, for a search that ends early where a few layouts
+    /// for size are far over that. 0 for one that does not.
+    pub scout: usize,
     /// Suppress the Lean code declaration for a discarded Tx runtime.
     pub witness_limit: usize,
     /// Over that limit copies that were laid out in different ways may get one
@@ -252,6 +255,7 @@ impl Default for Options {
             fit: 0,
             router: false,
             fast: false,
+            scout: 0,
             witness_limit: usize::MAX,
             unify: true,
             marked: false,

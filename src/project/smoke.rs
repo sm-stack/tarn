@@ -5784,12 +5784,8 @@ fn dx6b_effects() {
     }
 }
 
-#[test]
-fn tx_schedules_match_across_worker_counts() {
-    // Arrange: two methods write different slots and a fallback returns.
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let graph = "\
+/// Two methods write different slots and a fallback returns.
+const TWO_WRITES: &str = "\
 W 0
 W 32
 effect Return - 1
@@ -5807,7 +5803,88 @@ E 0 9
 effect Select - 13 12 8
 O 14
 ";
-    fs::write(dir.join("entry.graph"), graph).unwrap();
+
+#[test]
+fn the_scout_calls_a_code_too_large_only_past_a_quarter_over_the_limit() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("entry.graph"), TWO_WRITES).unwrap();
+    // How many layouts it made, and what it says of a code that is too large.
+    let ask = |limit: usize, image: usize| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_TIME", "1")
+            .args(["lean", "entry.graph", ".", "Witness", "--scout", &limit.to_string(), "--image", &image.to_string()]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let said = fs::read_to_string(dir.join("Witness.scout")).ok()
+            .map(|said| said.split_whitespace().map(|n| n.parse().unwrap()).collect::<Vec<usize>>());
+        (String::from_utf8(out.stdout).unwrap().matches("[scout]").count(), said)
+    };
+    let names = || {
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|file| file.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+
+    // Act
+    let (layouts, said) = ask(1, 0);
+    let [least, 1, alone] = said.unwrap()[..] else { panic!("the bytes, the cutoff and the bytes with nothing shared") };
+    let enough = (1..).find(|limit| limit * 125 / 100 >= least).unwrap();
+
+    // Assert
+    assert!(least <= alone && layouts > 1);
+    assert_eq!(ask(24_576, 0), (0, None), "the first layout of the search is enough");
+    for file in names() { if file != "entry.graph" { fs::remove_file(dir.join(file)).unwrap(); } }
+    assert_eq!(ask(enough - 1, 0), (layouts, Some(vec![least, (enough - 1) * 125 / 100, alone])));
+    // What follows the code takes its place.
+    assert_eq!(ask(enough + 99, 100).1, Some(vec![least, (enough - 1) * 125 / 100, alone]));
+    assert_eq!(names(), ["Witness.price", "Witness.scout", "entry.graph"], "the search ends with no code");
+    // What a split reads of a full search: the bytes of each method.
+    let price = fs::read_to_string(dir.join("Witness.price")).unwrap();
+    assert!(price.starts_with("shared 0\nsize 1 "), "{price}");
+    assert_eq!(price.matches("\nsize ").count(), 2, "{price}");
+    assert_eq!(ask(enough, 0).1, None, "the full search may still find one that fits");
+    assert_eq!(ask(enough + 100, 100).1, None);
+    assert!(names().contains(&"Witness.hex".into()), "and has gone on");
+}
+
+#[test]
+fn a_search_makes_the_same_code_whether_the_scout_is_asked_or_not() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    // The trace but for the scout's lines and what its phase took, and the files.
+    let build = |name: &str, more: &[&str]| {
+        let dir = tmp.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("entry.graph"), TWO_WRITES).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&dir)
+            .args(["lean", "entry.graph", ".", "Witness"]).args(more).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|file| file.unwrap().path())
+            .map(|path| (path.file_name().unwrap().to_owned(), fs::read(&path).unwrap())).collect();
+        files.sort();
+        (String::from_utf8(out.stdout).unwrap(), files)
+    };
+
+    for small in ["0", "1"] {
+        // Act: with none, with one that the first layout answers and with one
+        // that makes layouts of its own, the smallest limit that is not over.
+        let plain = build(&format!("plain{small}"), &["--small", small]);
+        let first = build(&format!("first{small}"), &["--small", small, "--scout", "24576"]);
+        let own = (1..).map(|limit| build(&format!("own{small}-{limit}"), &["--small", small, "--scout", &limit.to_string()]))
+            .find(|(_, files)| files.iter().all(|(name, _)| name != "Witness.scout")).unwrap();
+
+        // Assert
+        assert!(plain == first, "small {small}, the first layout is enough");
+        assert!(plain == own, "small {small}, after layouts of the scout");
+    }
+}
+
+#[test]
+fn tx_schedules_match_across_worker_counts() {
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("entry.graph"), TWO_WRITES).unwrap();
 
     // Act
     let run = |jobs: &str, flags: &[&str]| {
@@ -5871,7 +5948,7 @@ O 14
     for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {
         assert_eq!(&fs::read(dir.join(format!("timed/Witness.{ext}"))).unwrap(), bytes, "{ext}");
     }
-    fs::write(dir.join("entry.graph"), graph.replace("U 2\n", "U 3\n")).unwrap();
+    fs::write(dir.join("entry.graph"), TWO_WRITES.replace("U 2\n", "U 3\n")).unwrap();
     let replay = run("4", &["--small", "1", "--replay", "1"]);
     assert!(replay.0.contains("replayed method schedules"));
     assert_ne!(replay.1[0], one.1[0]);
