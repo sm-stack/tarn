@@ -56,9 +56,24 @@ input by forwarding too little gas.
 
 | Limit | Value |
 | --- | --- |
-| Contract size | 24,576 B (EIP-170); larger contracts split into pinned satellites (up to 8, or 12 at >=1,000 runs) |
+| Contract size | 24,576 B (EIP-170) for each code. [Larger contracts](#contracts-over-24576-bytes) are split: a stateless one into pinned satellites (up to 8, or 12 at >=1,000 runs), a stateful one into facets behind a router |
 | Creation code | Uses `PUSH0` (Shanghai+) |
 | Lean toolchain | Pinned to Lean 4.36.0 ([version policy](/reference/policies#versions)) |
+
+### Contracts over 24,576 bytes
+
+| | Stateless | Stateful |
+| --- | --- | --- |
+| When | No single layout fits. `split = "never"` in [`[build]`](/reference/manifest#build) turns it off | No single layout fits. No key asks for it or turns it off |
+| First | | Code that is there more than once is shared, that of the methods with the lowest [weights](/reference/manifest#weights) first |
+| Then | Stages marked `@[internal]` move into satellites that Main calls with `STATICCALL` | Methods move into facets that the router calls with `DELEGATECALL`, those with the lowest weights first. Small ones that still fit come back |
+| Cost | A `STATICCALL` for each cut that a call crosses, 2,600 gas for the first use of a satellite | About 2,900 gas for a call of a method that moved, 2,600 of it for the first use of the facet |
+| The theorem assumes | The pinned code at each satellite's address | The pinned code at each facet's address, and calldata that is zero past its end, as every real call has it |
+
+The constructor of a split stateful contract reverts unless each facet is
+deployed with its code, and the exported deployment library puts them there
+first. `tarn audit --ethlib` refuses such a contract for now. The user guide has
+[the whole procedure](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#a-contract-over-the-limit).
 
 ## Roadmap
 

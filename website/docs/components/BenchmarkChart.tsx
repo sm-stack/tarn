@@ -30,7 +30,7 @@ export function BenchmarkChart({
   const [open, setOpen] = useState<string | null>(null)
 
   // Keep category synchronized across Vocs client-side route transitions
-  // between /benchmarks/overview, /curve-stableswap, /zk-verifiers, and /pqc-and-crypto.
+  // between /benchmarks/overview, /curve-stableswap, /zk-verifiers, /pqc-and-crypto, and /contracts.
   useEffect(() => {
     setFilter(initial)
     setOpen(null)
@@ -204,10 +204,18 @@ function Row({
             <dl>
               <dt>Runtime</dt>
               <dd>{b.runtime}</dd>
-              <dt>Proof modules</dt>
-              <dd>{b.proofModules}</dd>
-              <dt>Forge</dt>
-              <dd>{b.forge}</dd>
+              {b.proofModules && (
+                <>
+                  <dt>Proof modules</dt>
+                  <dd>{b.proofModules}</dd>
+                </>
+              )}
+              {b.forge && (
+                <>
+                  <dt>Forge</dt>
+                  <dd>{b.forge}</dd>
+                </>
+              )}
             </dl>
           </div>
           {variants.length > 0 && (

@@ -1,4 +1,4 @@
-import { coreFiles, outside, pinnedFiles } from './data/tcb'
+import { coreFiles, outside, pinnedFiles, statefulPins } from './data/tcb'
 import styles from './TcbCard.module.css'
 
 export function TcbCard() {
@@ -7,7 +7,7 @@ export function TcbCard() {
       <p>
         Zero compiler, optimizer, or checker code sits in the TCB. At Level 1, five core semantic
         files (1,160 lines) define EVM execution and pure primitives, alongside 148-line{' '}
-        <code>SolidityABI.lean</code> for canonical calls and optional 49-line{' '}
+        <code>SolidityABI.lean</code> for canonical calls and optional 58-line{' '}
         <code>DynamicReturnDef.lean</code>. Attach a <code>Tarn.Spec</code> (Level 2) to drop the
         frontend library and <code>Main.lean</code>, or compose with EthLib (Level 3) to drop{' '}
         <code>Machine.lean</code> too.
@@ -31,14 +31,16 @@ export function TcbCard() {
 
       <details className={styles.outside}>
         <summary>
-          All {pinnedFiles.length} SHA-256 integrity pins checked by tarn audit (pinning is not TCB)
+          The {pinnedFiles.length} SHA-256 integrity pins of every tarn audit (pinning is not TCB)
         </summary>
         <p>
           For supply-chain tamper detection, <code>tarn audit</code> pins {pinnedFiles.length} files
           under <code>formal/Tarn/</code> and enforces exact axioms{' '}
           <code>[propext, Quot.sound]</code>. This list includes <code>Check.lean</code> and{' '}
           <code>IR.lean</code> for build integrity even though <code>Check.lean</code> sits outside
-          the semantic TCB, plus the 20 Surface and ABI library files audited once per Tarn release.
+          the semantic TCB, plus the 20 Surface and ABI library files audited once per Tarn release. The
+          audit of a stateful project checks {statefulPins} pins: these and{' '}
+          {statefulPins - pinnedFiles.length} more.
         </p>
         <table aria-label="All SHA-256 pinned files">
           <thead>

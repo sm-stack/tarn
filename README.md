@@ -33,7 +33,7 @@ Every build emits `Verified.bytecode` with axioms strictly `[propext, Quot.sound
 
 ## Benchmarks
 
-All 11 verified runtimes passed `leanchecker --fresh` replay and differential
+The 11 stateless runtimes below passed `leanchecker --fresh` replay and differential
 Forge/revm testing. Execution gas excludes transaction base and calldata charges;
 runtime sizes exclude creation code.
 
@@ -51,11 +51,26 @@ runtime sizes exclude creation code.
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,850** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,638 B |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **12,859,968** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 23,692,207 (-98.15% calldata) | **-48.04%** | 4,796 B / 7,562 B |
 
-Beside these, a stateful [ERC-20](benchmarks/erc20/README.md) with the behaviour
-of OpenZeppelin's takes 12,111 gas for a transfer to a holder, where
-OpenZeppelin takes 12,552, Solmate 12,479 and Solady 12,409, in a runtime of
-1,292 B against 1,791 B, 2,746 B and 2,032 B. Its README has every method, the
-two that lose among them.
+Whole contracts and libraries stand beside their originals too, each with one
+sample call here. The baseline is the build of the original with the least gas
+in that call, and the last column has the runtime of Tarn and of the smallest
+build of the original:
+
+| Contract | Sample call | Tarn gas | Baseline | Delta | Lowest in | Runtime |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| [ERC-20](benchmarks/erc20/README.md) | `transfer` to a holder | **12,111** | Solady (12,409) | **-2.4%** | All but `totalSupply` and `decimals` | **1,292 B** / 1,791 B |
+| [Morpho Blue](benchmarks/morpho-blue/README.md) | `supply` | **72,812** | `solc 0.8.19 --via-ir` (77,531) | **-6.1%** | Every row | **11,568 B** / 12,746 B |
+| [Safe v1.4.1](benchmarks/safe/README.md) | `execTransaction`, 2 signatures | **32,440** | `solc 0.8.34 --via-ir` (34,464) | **-5.9%** | 96 of 98 calls | 16,466 B / **10,429 B** |
+| [Seaport 1.6, basic orders](benchmarks/seaport/README.md) | ETH to ERC721, 1 recipient | **61,418** | `solc 0.8.24 --via-ir` (62,388) | **-1.6%** | 38 of 39 calls | 17,655 B / **7,333 B** |
+| [Uniswap v3, pool math](benchmarks/uniswap-v3/README.md) | `computeSwapStep`, input ends, token0 | **2,126** | `solc 0.8.34 --via-ir` (3,006) | **-29.3%** | All 30 calls | 8,256 B / **5,506 B** |
+| [Solady libraries](benchmarks/solady/README.md) | `fullMulDiv` of 512 bits | **602** | `solc 0.8.34 --via-ir` (759) | **-20.7%** | 71 of 77 methods | `FixedPointMathLib`: 2,069 B / **1,847 B** |
+
+Of Seaport and Uniswap v3 only the named part is there. The 77 methods leave out
+`copy`, which gains, and `sort`, `insertionSort`, `hasDuplicate`, Base64 and
+`sha2`, which cost more than the original in many rows. Six Solady contracts with
+storage are on [a page of their own](benchmarks/solady/STATEFUL.md). Each README has every
+call, those that lose among them, and what is proved: that the bytecode computes
+the Lean source, and for all but Safe also what some or all of the methods do.
 
 Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
 Geas, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
@@ -102,8 +117,9 @@ and on-chain `tarn audit deployed.hex`.
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins including the
-  [Surface library and macros](CLAUDE.md#trust-boundary) audited once per
+  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins of a stateless
+  project and 97 of a stateful one, including the
+  [library and its macros](CLAUDE.md#trust-boundary) audited once per
   version, checks `[propext, Quot.sound]`, and replays with
   `leanchecker --fresh` (plus optional
   `--checker both` dual-kernel replay with `leap-kernel`).
@@ -155,7 +171,7 @@ Or install directly inside Claude Code as a plugin:
 | [src/](src/) | Rust CLI (`tarn`), project driver, untrusted optimizer, and codegen |
 | [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Spec` |
 | [evmrun/](evmrun/) | Local revm execution and gas profiler |
-| [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks and a stateful ERC-20, with fixtures and reproduction scripts |
+| [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks, and ERC-20, Morpho Blue, Safe, Seaport, Uniswap v3 math and Solady beside their originals |
 | [bridges/](bridges/ethlib/README.md) | Optional external EthLib EVM bridge (`bridges/ethlib`) and shared 148-line ABI codec (`bridges/abi`) |
 | [examples/](examples/README.md) | Worked contracts and low-level kernels |
 | [tests/](tests/) | Kernel suites and compiler regression fixtures |

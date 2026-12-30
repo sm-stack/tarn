@@ -8,7 +8,7 @@
 
 import type { MarkdownComponentOverride, MarkdownRenderer } from 'vocs'
 import { type Category, benchmarks, categories, formatGas } from './components/data/benchmarks.ts'
-import { outside, pinnedFiles } from './components/data/tcb.ts'
+import { outside, pinnedFiles, statefulPins } from './components/data/tcb.ts'
 import { proposition, transcripts } from './components/example.ts'
 
 type Nodes = ReturnType<MarkdownRenderer>
@@ -162,7 +162,7 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
     table(['Benchmark', 'Baseline', 'Baseline gas', 'Tarn gas', 'Delta', 'Runtime'], rows),
     paragraph(
       text(
-        'Execution gas (excluding tx base & calldata). All eleven builds passed fresh kernel replay.',
+        'Execution gas (excluding tx base & calldata). The eleven stateless builds passed fresh kernel replay.',
       ),
     ),
     ...(tradeoffs.length ? [list(false, tradeoffs)] : []),
@@ -173,11 +173,15 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
 const tcbCard: MarkdownRenderer = () =>
   nodes(
     paragraph(
-      text('Four core semantic files (~1,500 lines total) define calls, outcomes, and EVM execution. The fifth, '),
+      text('Five core semantic files (1,160 lines) define EVM execution and pure primitives, beside the 148-line '),
+      code('SolidityABI.lean'),
+      text(' and the optional 58-line '),
+      code('DynamicReturnDef.lean'),
+      text('. The checker '),
       code('Check.lean'),
-      text(', contains the checker proved sound against those definitions. '),
+      text(' is proved sound once and is outside the TCB. '),
       code('tarn audit'),
-      text(' pins all five files and enforces exact axioms '),
+      text(` pins the ${pinnedFiles.length} files below, ${statefulPins} in a stateful project, and enforces exact axioms `),
       code('[propext, Quot.sound]'),
       text('.'),
     ),

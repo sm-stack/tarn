@@ -43,6 +43,15 @@ def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
 - Dynamic offsets must be multiples of 32 relative to their enclosing ABI base and point past the head.
 - Dynamic `bytes` tails must include the length word and full 32-byte trailing padding (e.g., 5-byte payload requires 27 trailing padding bytes).
 
+## Loops: Several Turns at a Time (`tarn.unroll`)
+
+`set_option tarn.unroll 4` at the top of `src/Main.lean` makes each loop of a `Pure` function run groups of four turns and then the turns that remain. The value is a power of two, `1` by default. Source and theorem stay as they are.
+
+- A loop of a written count needs no option: the optimizer unrolls it where that saves gas.
+- Short runs cost more and the runtime grows by the copies of the body. Compare with `tarn test --profile` at real counts.
+- Left as they are: a loop with a `break` or with another loop inside (the inner one is taken), and one that reads its index where the count is not seen to be a word.
+- If the build ends with `a loop whose turn requires`, the proof does not follow that loop: take the option out.
+
 ## Low-Level Binary Verifier Primitives
 
 - **`packedLayout!`**: zero-ABI packed packets with `exact` length check and repeating counted groups:

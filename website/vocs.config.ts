@@ -99,6 +99,7 @@ export default defineConfig({
         { text: 'ZK Verifiers (Airbender & Ziren)', link: '/benchmarks/zk-verifiers' },
         { text: 'DeFi (Curve StableSwap-NG)', link: '/benchmarks/curve-stableswap' },
         { text: 'Storage Proof & ECDSA', link: '/benchmarks/storage-and-ecdsa' },
+        { text: 'Contracts & Libraries', link: '/benchmarks/contracts' },
       ],
     },
     {

@@ -99,6 +99,9 @@ tx_constructor create := construct
 ### Over 24,576 bytes
 The build shares repeated code until it fits, code of methods with low `[weights]` first. If that is not enough it moves methods into facets behind a router that calls them with DELEGATECALL, about 2,900 gas more for each such call. The build prints `[facets]`. Then `Statements.lean` imports `Bundled` and states `tx_deploys Bundled.create ..`, and `roots` has `"Bundled"`: see [A contract over the limit](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#a-contract-over-the-limit). Never cut a contract in two by hand for this.
 
+### Larger examples
+In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks): `seaport` for `raw` methods that read their calldata themselves, conduits and a transient guard, `uniswap-v3` for signed and 512-bit math, and `solady/STATEFUL.md` for roles, EIP-2612, WETH, ERC-721 and an ERC-4626 vault with rounding proofs.
+
 ## 3. Claims
 
 ```lean

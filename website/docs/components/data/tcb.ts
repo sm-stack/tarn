@@ -1,4 +1,5 @@
-// Core semantic definitions and the full 29-file SHA-256 integrity pin list checked by `tarn audit`.
+// Core semantic definitions and the 29 files that `tarn audit` pins by SHA-256 in every project.
+// A stateful project has 68 more pins: `src/project/pins.rs` lists them all.
 
 export type PinnedFile = {
   file: string
@@ -6,7 +7,7 @@ export type PinnedFile = {
   layer: 'core' | 'abi' | 'checker' | 'surface'
 }
 
-/** Semantic TCB files for Level 1 high-level contracts (1,160 core lines + optional 49 + 148 ABI). */
+/** Semantic TCB files for Level 1 high-level contracts (1,160 core lines + optional 58 + 148 ABI). */
 export const coreFiles: PinnedFile[] = [
   {
     file: 'Machine.lean',
@@ -35,7 +36,7 @@ export const coreFiles: PinnedFile[] = [
   },
   {
     file: 'DynamicReturnDef.lean',
-    role: 'Dynamic-slice return encoding, only when used (49 lines)',
+    role: 'Returns of dynamic slices, pairs and raw bytes, only when used (58 lines)',
     layer: 'core',
   },
   {
@@ -45,7 +46,10 @@ export const coreFiles: PinnedFile[] = [
   },
 ]
 
-/** All 29 files pinned by SHA-256 in `tarn audit` for supply-chain integrity (pinning != TCB). */
+/** What `tarn audit` pins in a stateful project: `pinnedFiles` and 68 files more, most of them in `Tx/`. */
+export const statefulPins = 97
+
+/** The 29 files pinned by SHA-256 in every project for supply-chain integrity (pinning != TCB). */
 export const pinnedFiles: PinnedFile[] = [
   ...coreFiles.slice(0, 6),
   {
