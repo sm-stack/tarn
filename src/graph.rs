@@ -490,6 +490,13 @@ impl FNode {
         matches!(self, FNode::Num(_) | FNode::Word(_) | FNode::Size | FNode::Value)
     }
 
+    /// Whether it is one instruction of three gas on its operands.
+    fn cheap(&self) -> bool {
+        use FNode::*;
+        matches!(self, WAdd(..) | WSub(..) | And(..) | Or(..) | Xor(..) | Not(_) | Shr(..) | WShl(..) | ShlBy(..) | ShrBy(..) | Sar(..)
+            | Eq(..) | Lt(..) | SLt(..) | IsZero(_) | Byte(..) | Read(_))
+    }
+
     /// The nodes it reads, in the order it has them. A `Loop` node reads
     /// where its loop starts from, which only its graph knows.
     pub fn reads(&self) -> Vec<u32> {
@@ -1220,9 +1227,12 @@ impl FGraph {
     /// one: what a turn and the code after the loop both make of a carried
     /// word has to be made in each, since a way out has another value for it.
     ///
+    /// With `steady` a word that a loop reads and no turn changes is computed before
+    /// the loop (`FirstUse::steady`), for one more word on the stack in its turns.
+    ///
     /// Also where each node of this graph went, `u32::MAX` for one nothing
     /// needs, and for each node of the copy the first that is the same word.
-    pub fn first_use(&self) -> Option<(FGraph, Vec<u32>, Vec<u32>)> {
+    pub fn first_use(&self, steady: bool) -> Option<(FGraph, Vec<u32>, Vec<u32>)> {
         use FNode::*;
         let last = self.nodes.iter().rposition(|node| matches!(node, Effect(..)))? as u32;
         let known = |node: &FNode| !matches!(node, Input(_) | Const(_) | Var(_) | WVar(_) | Loop(..) | WLoop(..) | Pick(..));
@@ -1240,6 +1250,7 @@ impl FGraph {
             moved: false,
             readers: vec![(0, 0); self.nodes.len()],
             wide: self.wide_hashes(),
+            steady,
         };
         for (id, node) in self.nodes.iter().enumerate() {
             for x in if let Effect(_, args, _) = node { args.words() } else { node.reads() } {
@@ -1391,6 +1402,8 @@ struct FirstUse<'a> {
     readers: Vec<(u32, u32)>,
     /// See `FGraph::wide_hashes`.
     wide: Vec<BTreeSet<u32>>,
+    /// Whether what no turn of a loop changes goes before it.
+    steady: bool,
 }
 
 impl FirstUse<'_> {
@@ -1419,6 +1432,37 @@ impl FirstUse<'_> {
         }
     }
 
+    /// Computes here, where the loop of `fork` starts with the word `carry`, what it
+    /// reads and no turn changes, if every call that returns computes that anyway:
+    /// for the test at the head, or behind the loop as well. After the head it would
+    /// be made in each turn (`turns::plan`), and here a loop of no turn costs no more.
+    fn steady(&mut self, carry: u32, fork: u32, prev: Option<u32>) {
+        let source = self.source;
+        let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
+        let reads = Reads::of(source);
+        let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
+        // The nodes that this loop reads, and not the first that is the same word:
+        // that may be another method's.
+        let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
+        let mut turn = nodes.none();
+        nodes.add(args.words()[0], &mut turn);
+        nodes.some(args.words()[1], start, &mut turn);
+        let mut hand: BTreeSet<u32> = (0..fork).filter(|&id| self.at[id as usize] != u32::MAX).map(|id| reads.alike[id as usize]).collect();
+        let mut varies = vec![false; fork as usize];
+        let mut here = Vec::new();
+        for id in 0..fork {
+            let node = &source.nodes[id as usize];
+            varies[id as usize] = if let FNode::Effect(..) = node { id >= carry } else { node.reads().iter().any(|&x| varies[x as usize]) };
+            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) || !always.has(reads.alike[id as usize]) { continue; }
+            // An operation of three gas on words that are kept saves too little
+            // for one more of them.
+            let at_hand = |x: &u32| source.nodes[*x as usize].leaf() || hand.contains(&reads.alike[*x as usize]);
+            if !node.cheap() || !node.reads().iter().all(at_hand) { here.push(id); }
+        }
+        here.retain(|&id| hand.insert(reads.alike[id as usize]));
+        self.words(here);
+    }
+
     /// The effects from the one after `start` to `end`, and what they need.
     fn arm(&mut self, end: u32, start: Option<u32>) -> Option<()> {
         let mut effects = Vec::new();
@@ -1431,11 +1475,17 @@ impl FirstUse<'_> {
         // A hash of many words is one word in place of them, so it is made where
         // the source has it, if it is read whatever way the call goes.
         let early = Some(()).filter(|_| !self.wide.is_empty()).and_then(|_| self.hashed(end, start)).unwrap_or_default();
-        for (id, op, args, prev) in effects.into_iter().rev() {
+        effects.reverse();
+        let named = effects.iter().map(|e| e.1 == Effect::Carry).collect::<Vec<_>>();
+        for (k, &(id, op, args, prev)) in effects.iter().enumerate() {
             let next = if matches!(op, Effect::Select | Effect::Join) { self.source.first_of_sides(&args, prev) } else { id };
             let stands = |&k: &u32| k < next && (k..next).all(|k| !matches!(self.source.nodes[k as usize], FNode::Effect(..)));
             let here: Vec<u32> = early.iter().copied().filter(stands).collect();
             self.words(here);
+            if self.steady && named[k] && (k == 0 || !named[k - 1]) {
+                let head = k + named[k..].iter().take_while(|&&named| named).count();
+                if let Some(&[(_, Effect::Head, ..), (fork, Effect::Select, ..)]) = effects.get(head..head + 2) { self.steady(id, fork, prev); }
+            }
             let words = args.words();
             if matches!(op, Effect::Select | Effect::Join) {
                 let (&test, ends) = words.split_first()?;
@@ -1510,6 +1560,104 @@ impl FirstUse<'_> {
         join(&mut self.same, *first, to);
         self.at[id as usize] = to;
         self.made.push(id);
+    }
+}
+
+/// What is read on the ways through an ordered frame. A word that the source
+/// writes twice is one: `alike` has the first node of each.
+struct Reads<'a> {
+    source: &'a FGraph,
+    alike: Vec<u32>,
+}
+
+/// Some of the words, by those first nodes.
+#[derive(Clone)]
+struct Marked(Vec<u64>);
+
+impl Marked {
+    fn has(&self, id: u32) -> bool {
+        self.0[id as usize / 64] >> (id % 64) & 1 == 1
+    }
+
+    fn both(mut self, other: &Marked) -> Marked {
+        self.0.iter_mut().zip(&other.0).for_each(|(a, b)| *a &= b);
+        self
+    }
+}
+
+impl Reads<'_> {
+    fn of(source: &FGraph) -> Reads<'_> {
+        let mut first = HashMap::new();
+        let mut alike: Vec<u32> = Vec::with_capacity(source.nodes.len());
+        for (id, node) in source.nodes.iter().enumerate() {
+            let own = id as u32;
+            alike.push(if matches!(node, FNode::Effect(..)) { own } else { *first.entry(node.reading(|x| alike[x as usize])).or_insert(own) });
+        }
+        Reads { source, alike }
+    }
+
+    fn none(&self) -> Marked {
+        Marked(vec![0; self.source.nodes.len().div_ceil(64)])
+    }
+
+    /// Marks word `id` and all that it is made of, up to the answers of effects.
+    fn add(&self, id: u32, to: &mut Marked) {
+        let mut todo = vec![id];
+        while let Some(id) = todo.pop() {
+            let id = self.alike[id as usize];
+            if to.has(id) || matches!(self.source.nodes[id as usize], FNode::Effect(..)) { continue; }
+            to.0[id as usize / 64] |= 1 << (id % 64);
+            todo.extend(self.source.nodes[id as usize].reads());
+        }
+    }
+
+    /// The words that every way from after `start` to `end` reads, where one that
+    /// passes on to what follows a join reads `rest` too. None where no way is
+    /// left: one that reverts is none, and `within` the turn of a loop neither is
+    /// one that ends the turn, since the code after the loop follows it. A side of
+    /// a join before such an end may still return by itself, so the walk goes on
+    /// to `start` with no way so far.
+    fn always(&self, end: u32, start: Option<u32>, rest: Option<&Marked>, within: bool) -> Option<Marked> {
+        use Effect::*;
+        let mut all = Some(self.none());
+        let mut at = Some(end);
+        while at != start {
+            let FNode::Effect(op, args, prev) = self.source.nodes[at? as usize] else { return None };
+            let words = args.words();
+            match op {
+                Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert) => all = None,
+                Next(_) | Quit(_) if within => all = None,
+                Pass(_) => all = rest.cloned(),
+                _ => {}
+            }
+            let forks = matches!(op, Select | Join);
+            if forks {
+                let of_loop = op == Select && prev.is_some_and(|prev| matches!(self.source.nodes[prev as usize], FNode::Effect(Head, ..)));
+                let sides = words[1..].iter().enumerate().filter_map(|(k, &side)| self.always(side, prev, all.as_ref(), within || of_loop && k == 0));
+                all = sides.reduce(|a, b| a.both(&b));
+            }
+            if let Some(all) = &mut all {
+                words[..if forks { 1 } else { words.len() }].iter().for_each(|&x| self.add(x, all));
+            }
+            at = prev;
+        }
+        all
+    }
+
+    /// Marks what some way from after `start` to `end` reads.
+    fn some(&self, end: u32, start: Option<u32>, to: &mut Marked) {
+        let mut todo = vec![(end, start)];
+        while let Some((end, start)) = todo.pop() {
+            let mut at = Some(end);
+            while let Some(id) = at.filter(|_| at != start) {
+                let FNode::Effect(op, args, prev) = self.source.nodes[id as usize] else { return };
+                let words = args.words();
+                let forks = matches!(op, Effect::Select | Effect::Join);
+                words[..if forks { 1 } else { words.len() }].iter().for_each(|&x| self.add(x, to));
+                if forks { todo.extend(words[1..].iter().map(|&side| (side, prev))); }
+                at = prev;
+            }
+        }
     }
 }
 
@@ -2262,12 +2410,12 @@ mod tests {
             wmul 0 0\neffect SStore - 0 8\nU 5\nwadd 8 10\neffect Return 9 11\neffect Select - 1 7 12\nO\n";
 
         // Act
-        let (first, to, same) = parse(named).graph.first_use().unwrap();
+        let (first, to, same) = parse(named).graph.first_use(true).unwrap();
         let second = parse(written).graph;
 
         // Assert: the second graph, with the product once on each side.
         assert_eq!(first.nodes, second.nodes);
-        assert!(second.first_use().is_none());
+        assert!(second.first_use(true).is_none());
         let products: Vec<u32> = (0..first.nodes.len() as u32).filter(|&id| matches!(first.nodes[id as usize], FNode::WMul(..))).collect();
         assert_eq!(products.len(), 2);
         assert_eq!((to[1], same[products[1] as usize]), (products[0], products[0]));
@@ -2281,7 +2429,7 @@ mod tests {
         let text = |other: &str| format!("W 4\nW 36\nhash 0:0:32 1:0:32 0:0:32\nwmul 0 1\nZ 0\neffect SStore - 1 1\neffect SStore 5 0 0\n\
             effect Return 6 2 3\neffect {other}\neffect Select 6 4 7 8\nO\n");
         let place = |other: &str| {
-            let (copy, to, _) = parse(&text(other)).graph.first_use().unwrap();
+            let (copy, to, _) = parse(&text(other)).graph.first_use(true).unwrap();
             assert_eq!(copy.nodes.iter().filter(|n| matches!(n, FNode::HashOf(_))).count(), 1, "{other}");
             (to[2] < to[5], to[3] < to[5])
         };
@@ -2299,11 +2447,84 @@ mod tests {
         let text = "W 4\nwmul 0 0\neffect SStore - 0 1\nwadd 0 0\nZ 0\neffect Return 2 1\neffect Return 2 3 3\neffect Select 2 4 5 6\nO\n";
 
         // Act
-        let (copy, _, same) = parse(text).graph.first_use().unwrap();
+        let (copy, _, same) = parse(text).graph.first_use(true).unwrap();
 
         // Assert
         assert_eq!(copy.nodes.iter().filter(|node| matches!(node, FNode::WMul(..))).count(), 1);
         assert!((0..same.len() as u32).eq(same));
+    }
+
+    /// Which of the first words of a frame, a count, x * x, a sum and x * 3, stand
+    /// before the head of its loop by first use. A turn stores by the last two.
+    /// `leaves` is what it may do first, and `ends` ends the code after the loop.
+    fn ahead(sum: &str, leaves: &str, ends: &str) -> [bool; 4] {
+        let last = 16 + ends.lines().count();
+        let text = format!("W 4\nU 3\nwdiv 0 1\nwmul 0 0\nwadd {sum}\nwmul 0 1\nU 0\neffect Carry - 6\nU 1\nwadd 7 8\neffect Head 7 7\nS 7 2\n\
+            effect {leaves}\neffect SStore 10 4 5\neffect Carry 13 9\neffect Next 14 14\neffect Select 10 11 12 15\n{ends}\neffect Select 10 11 16 {last}\nO\n");
+        let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
+        let head = copy.nodes.iter().position(|node| matches!(node, FNode::Effect(Effect::Head, ..))).unwrap() as u32;
+        [2, 3, 4, 5].map(|id| to[id] < head)
+    }
+
+    #[test]
+    fn what_no_turn_changes_is_computed_before_the_loop_if_a_call_computes_it_anyway() {
+        // Arrange, Act, Assert: the sum is x * x + 3. What only a turn reads stays.
+        let ahead = |leaves, ends| ahead("3 1", leaves, ends);
+        assert_eq!(ahead("Revert 10 0", "effect Return 10 0"), [true, false, false, false]);
+        assert_eq!(ahead("Revert 10 0", "effect Return 10 3"), [true, true, false, false]);
+        assert_eq!(ahead("Revert 10 0", "effect Return 10 4"), [true, true, true, false]);
+        // The source writes the product again behind the loop.
+        assert_eq!(ahead("Revert 10 0", "wmul 0 0\neffect Return 10 17"), [true, true, false, false]);
+        // A turn that returns by itself does not come to what follows, and what
+        // follows may revert.
+        assert_eq!(ahead("Return 10 0", "effect Return 10 4"), [true, false, false, false]);
+        assert_eq!(ahead("Return 10 3", "effect Return 10 4"), [true, true, false, false]);
+        assert_eq!(ahead("Return 10 4", "effect Revert 10 0"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn one_cheap_operation_on_words_at_hand_stays_in_the_loop() {
+        // Arrange, Act, Assert: x + 3 and x * x + 3, both read by the turn and behind it.
+        assert_eq!(ahead("0 1", "Revert 10 0", "effect Return 10 4"), [true, false, false, false]);
+        assert_eq!(ahead("3 1", "Revert 10 0", "effect Return 10 4"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn a_side_of_a_join_that_returns_is_a_way_whatever_ends_the_code_behind_it() {
+        // Arrange: a turn may do `leaves` on one side of a join. The other goes on
+        // to a store by x * x and to the next turn. `ends` follows the loop.
+        let ahead = |leaves: &str, ends: &str| {
+            let last = 15 + ends.lines().count();
+            let text = format!("W 4\nU 3\nwmul 0 0\nwmul 0 1\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 0\n\
+                effect {leaves}\neffect Pass 8\neffect Join 8 0 10 11\neffect SStore 12 2 3\neffect Carry 13 7\neffect Next 14 14\n\
+                {ends}\neffect Select 8 9 15 {last}\nO\n");
+            let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
+            to[2] < copy.nodes.iter().position(|node| matches!(node, FNode::Effect(Effect::Head, ..))).unwrap() as u32
+        };
+        let joined = |word: u32| format!("effect Return 8 {word}\neffect Pass 8\neffect Join 8 0 16 17\neffect Revert 18 0");
+
+        // Assert: before the end of a turn.
+        assert!(!ahead("Return 8 0", "effect Return 8 2"));
+        assert!(ahead("Return 8 2", "effect Return 8 2"));
+        assert!(ahead("Revert 8 0", "effect Return 8 2"));
+        // Before a revert.
+        assert!(!ahead("Return 8 2", &joined(0)));
+        assert!(ahead("Return 8 2", &joined(2)));
+    }
+
+    #[test]
+    fn what_a_turn_changes_stays_in_the_loop() {
+        // Arrange: the count is the index and x, and what follows returns the
+        // product of the index and x, which the turn stores as well.
+        let text = "W 4\nwmul 0 0\nU 0\neffect Carry - 2\nU 1\nwadd 3 4\neffect Head 3 3\nwadd 3 0\nS 3 7\nwmul 3 0\n\
+            effect SStore 6 9 1\neffect Carry 10 5\neffect Next 11 11\neffect Return 6 9\neffect Select 6 8 12 13\nO\n";
+
+        // Act
+        let (copy, to, _) = parse(text).graph.first_use(true).unwrap();
+
+        // Assert
+        let head = copy.nodes.iter().position(|node| matches!(node, FNode::Effect(Effect::Head, ..))).unwrap() as u32;
+        assert!(to[7] > head && to[9] > head && to[1] > head, "{:?}", copy.nodes);
     }
 
     #[test]
@@ -2314,7 +2535,7 @@ mod tests {
         let text = "W 4\neffect Timestamp -\nwadd 1 1\nwmul 1 1\nZ 0\neffect SStore 1 0 0\neffect Return 5 2 3 3\neffect Return 1 0\neffect Select 1 4 6 7\nO\n";
 
         // Act
-        let (copy, to, _) = parse(text).graph.first_use().unwrap();
+        let (copy, to, _) = parse(text).graph.first_use(true).unwrap();
 
         // Assert
         assert!(to[2] < to[4] && to[3] > to[4], "{:?}", copy.nodes);
@@ -2332,7 +2553,7 @@ mod tests {
 
         for text in apart {
             // Act, Assert
-            assert!(parse(text).graph.first_use().is_none(), "{text}");
+            assert!(parse(text).graph.first_use(true).is_none(), "{text}");
         }
     }
 

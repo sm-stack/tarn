@@ -86,6 +86,17 @@ Two kinds of words stay beside the effect whose answer they are made of:
 - The next index of a loop. The checker wants it before the words that the loop
   starts from.
 
+A word that a loop reads and no turn changes goes before the loop (`steady`). The
+test at the head comes right behind the head, so where it is first read is in each
+turn: `turns::plan` keeps on the stack only what stands before the head. The word
+moves only if every call that returns computes it anyway, for that test or for
+what follows the loop as well, so that a loop of no turn computes no more. A word
+that the turn alone reads stays in it, and so does one operation of three gas on
+words that are on the stack: it saves too little for one more word there. Without
+this a test before the loop decided the gas of a turn, since it read the word
+first. A frame whose stack has no room for such a word in its turns is laid out once
+more with all of them in the turns, as `benchmarks/seaport` is.
+
 `Shared::gather` gives the copies of one word one node in the witness, so the
 certificate has it once. A graph where no word stands before a fork that does
 not need it has no order by first use, and builds as if there were none. Nor has
@@ -98,10 +109,13 @@ could not be laid out in the graph's order, they may be by first use, and then t
 build pays for a third search. For Morpho Blue that is the
 [longest](../../benchmarks/morpho-blue/README.md#the-three-passes-of-the-search).
 In one search the copy that leads after the first stage decides which one the
-later stages work on, and that cost `tests/deployer` 41 bytes. The frame by first
-use is the reference, as the one that its source has without names. The graph's
-own order replaces it only where no way through costs more, or for size where it
-has fewer bytes and all ways together cost no more.
+later stages work on, and that cost `tests/deployer` 41 bytes. Of two copies that are
+each dearer in the turn of some loop, the one whose turns cost less together leads
+if it is cheaper as well.
+
+The frame by first use is the reference, as the one that its source has without
+names. The graph's own order replaces it only where no way through costs more, or
+for size where it has fewer bytes and all ways together cost no more.
 
 This is a rule of the search and no proof. A way through an `if` between two
 values is priced by its dearer side, so the cheaper one can get dearer unseen.

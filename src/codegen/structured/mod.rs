@@ -714,6 +714,13 @@ impl Structured {
             || self.whole.turns.iter().zip(&old.whole.turns).any(|(new, old)| new > old)
     }
 
+    /// Whether one turn of each loop costs less than in `old`, all together.
+    /// It decides between layouts that are each dearer in some turn.
+    pub fn turns_less_together(&self, old: &Self) -> bool {
+        let sum = |built: &Self| built.whole.turns.iter().map(|&gas| u64::from(gas)).sum::<u64>();
+        self.whole.turns.len() == old.whole.turns.len() && sum(self) < sum(old)
+    }
+
     /// Whether an ordered frame is better than `old` by `objective`. Its ways
     /// are compared one by one: none that returns and no turn of a loop may
     /// cost more than the objective allows, whatever the bytes are worth.
