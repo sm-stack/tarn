@@ -1,0 +1,216 @@
+/- Check the actual instructions which move a packed frame across a
+   satellite boundary. PUSH widths come from the account's decoder. -/
+import Tarn.Tx.Transport
+import Tarn.Tx.Relay
+
+namespace Tarn.Tx.PackedCall
+open EVM (From frame)
+
+/-- Match a straight sequence starting at pc, returning the first PC after it. -/
+def path (code : List Nat) (pc : Nat) : List Instr → Option Nat
+  | [] => some pc
+  | i :: is => do
+    let (op,next) ← DAG.opcode code pc
+    if op = EVM.ofStock i then path code next is else none
+
+private theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) :
+    ∃ next, EVM.fetch code pc = some (EVM.ofStock i,next) ∧ path code next is = some stop := by
+  rw [path,DAG.opcode_eq] at h
+  obtain ⟨⟨op,next⟩,dec,h⟩ := Option.bind_eq_some_iff.mp h
+  simp only at h
+  split at h <;> try contradiction
+  subst op
+  exact ⟨next,dec,h⟩
+
+def stores (base : Nat) : Nat → List Instr
+  | 0 => []
+  | n+1 => .push base :: .mstore :: stores (base+32) n
+
+def loads (base : Nat) : Nat → List Instr
+  | 0 => []
+  | n+1 => loads (base+32) n ++ [.push base,.cdload]
+
+theorem stores_ok {cd code own ret out} (st : List Nat) (mem : Nat → Nat) {base pc stop : Nat}
+    (h : path code pc (stores base st.length) = some stop)
+    (k : From cd code (frame ⟨stop,[],save mem base st⟩ own ret) out) :
+    From cd code (frame ⟨pc,st,mem⟩ own ret) out := by
+  induction st generalizing base pc mem with
+  | nil => cases h; exact k
+  | cons x xs ih =>
+    obtain ⟨a,p,h⟩ := cons h
+    obtain ⟨b,s,h⟩ := cons h
+    refine onward (m' := frame ⟨a,base::x::xs,mem⟩ own ret) (step_next (i := .push base) p rfl) ?_
+    exact onward (step_next (i := .mstore) s rfl) (ih (storeWord mem base x) h k)
+
+private theorem append {code : List Nat} {pc last : Nat} {xs ys : List Instr}
+    (h : path code pc (xs ++ ys) = some last) :
+    ∃ mid, path code pc xs = some mid ∧ path code mid ys = some last := by
+  induction xs generalizing pc with
+  | nil => exact ⟨pc,rfl,h⟩
+  | cons i xs ih =>
+    obtain ⟨a,f,h⟩ := cons h
+    obtain ⟨mid,p,q⟩ := ih h
+    exact ⟨mid,by simp [path,DAG.opcode_eq,f,p],q⟩
+
+theorem loads_ok {cd : TxCall} {code own ret out} (st : List Nat) (mem : Nat → Nat) {base pc stop : Nat}
+    (slots : ∀ i, (lt : i < st.length) → loadWord cd.data (base+32*i) = st[i])
+    (h : path code pc (loads base st.length) = some stop)
+    (k : From cd code (frame ⟨stop,st,mem⟩ own ret) out) :
+    From cd code (frame ⟨pc,[],mem⟩ own ret) out := by
+  induction st generalizing base stop with
+  | nil => cases h; exact k
+  | cons x xs ih =>
+    obtain ⟨mid,f,h⟩ := append h
+    obtain ⟨a,p,h⟩ := cons h
+    obtain ⟨b,l,h⟩ := cons h
+    cases h
+    refine ih (base := base+32) (fun i lt => ?_) f ?_
+    · rw [show base+32+32*i = base+32*(i+1) by omega]
+      exact slots (i+1) (Nat.succ_lt_succ lt)
+    refine onward (m' := frame ⟨a,base::xs,mem⟩ own ret) (step_next (i := .push base) p rfl) ?_
+    have first : cd.word base = x := by
+      have e := slots 0 (Nat.zero_lt_succ _)
+      rw [Nat.mul_zero,Nat.add_zero] at e
+      exact e
+    exact onward (step_next (i := .cdload) l (by simp [execI,first])) k
+
+def prologue (base height : Nat) : List Instr :=
+  .push base :: .push 0 :: .push 0 :: .cdcopy :: loads base height
+
+/-- What the satellite sees just after the initial copy. -/
+def restored (mem : Nat → Nat) (base : Nat) (k : Nat) :=
+  if k < base then mem k % 256 else 0
+
+theorem prologue_ok {cd : TxCall} {code out} {addr base stop : Nat}
+    (st : List Nat) (mem : Nat → Nat) (small : ∀ x ∈ st, x < W)
+    (h : path code 0 (prologue base st.length) = some stop)
+    (k : From (child cd addr mem base st) code
+      (frame ⟨stop,st,restored mem base⟩ EVM.blank []) out) :
+    EVM.Runs (child cd addr mem base st) EVM.blank code out := by
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨c,r,h⟩ := cons h
+  obtain ⟨d,s,h⟩ := cons h
+  let m : Nat → Nat := fun _ => 0
+  have copied : copyData (child cd addr mem base st).data 0 0 base m = restored mem base := by
+    funext i
+    simp only [copyData,restored,Nat.zero_add,Nat.sub_zero,Nat.zero_le,true_and]
+    split
+    · rename_i lt
+      rw [memory _ _ _ _ _ lt,Nat.mod_mod]
+    · rfl
+  change From _ _ (frame ⟨0,[],m⟩ EVM.blank []) _
+  refine onward (m' := frame ⟨a,[base],m⟩ EVM.blank []) (step_next (i := .push base) p rfl) ?_
+  refine onward (m' := frame ⟨b,[0,base],m⟩ EVM.blank []) (step_next (i := .push 0) q rfl) ?_
+  refine onward (m' := frame ⟨c,[0,0,base],m⟩ EVM.blank []) (step_next (i := .push 0) r rfl) ?_
+  refine onward (m' := frame ⟨d,[],restored mem base⟩ EVM.blank [])
+    (step_next (i := .cdcopy) s (by simp only [execI,copied])) ?_
+  exact loads_ok st _ (stack addr base st mem small) h k
+
+def visibleSize (header : Nat) : List Instr :=
+  if header = 0 then [.cdsize] else [.push header,.cdsize,.sub]
+
+private theorem visibleSize_ok {cd : TxCall} {code own ret out} {header n pc stop : Nat}
+    {st : List Nat} {mem : Nat → Nat}
+    (len : cd.size = header+n) (room : header+n < W)
+    (h : path code pc (visibleSize header) = some stop)
+    (k : From cd code (frame ⟨stop,n::st,mem⟩ own ret) out) :
+    From cd code (frame ⟨pc,st,mem⟩ own ret) out := by
+  unfold visibleSize at h
+  split at h
+  · subst header
+    obtain ⟨a,p,h⟩ := cons h
+    cases h
+    rw [Nat.zero_add] at len room
+    exact onward (step_next (i := .cdsize) p (by simp only [execI,len,Nat.mod_eq_of_lt room])) k
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨c,r,h⟩ := cons h
+  cases h
+  refine onward (m' := frame ⟨a,header::st,mem⟩ own ret) (step_next (i := .push header) p rfl) ?_
+  refine onward (m' := frame ⟨b,cd.size%W::header::st,mem⟩ own ret) (step_next (i := .cdsize) q rfl) ?_
+  exact onward (step_next (i := .sub) r (by
+    simp only [execI,len,Nat.mod_eq_of_lt room]
+    rw [show header+n+W-header = W+n by omega,Nat.add_mod_left,Nat.mod_eq_of_lt (by omega : n < W)])) k
+
+def prepare (header base height addr : Nat) : List Instr :=
+  let next := base + 32*height
+  stores base height ++ (visibleSize header ++
+    [.push header,.push next,.cdcopy,.push 0,.push 0] ++ visibleSize header ++
+    [.push next,.add,.push 0,.push addr,.push 0,.not])
+
+/-- The parent may itself be a satellite. Copy only the original calldata
+    so successive calls replace, rather than concatenate, their headers. -/
+theorem prepare_ok {cd original : TxCall} {code own ret out} {header base addr pc stop : Nat}
+    (st : List Nat) (mem : Nat → Nat)
+    (len : cd.size = header+original.size) (room : header+original.size < W)
+    (data : ∀ i, i < original.size → cd.data (header+i) = original.data i)
+    (fits : base+32*st.length+original.size < W)
+    (h : path code pc (prepare header base st.length addr) = some stop)
+    (k : From cd code (frame ⟨stop,[W-1,addr,0,base+32*st.length+original.size,0,0],
+      pack mem base st original⟩ own ret) out) :
+    From cd code (frame ⟨pc,st,mem⟩ own ret) out := by
+  let n := base+32*st.length
+  let m := save mem base st
+  let d := pack mem base st original
+  have copied : copyData cd.data header n original.size m = d := by
+    funext i
+    simp only [copyData,d,pack,EVM.write,m,n]
+    split
+    · rw [data _ (by omega)]
+    · rfl
+  simp only [prepare,List.append_assoc] at h
+  obtain ⟨_,s,h⟩ := append h
+  obtain ⟨_,v,h⟩ := append h
+  refine stores_ok st mem s (visibleSize_ok len room v ?_)
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨c,r,h⟩ := cons h
+  obtain ⟨e,t,h⟩ := cons h
+  obtain ⟨f,u,h⟩ := cons h
+  obtain ⟨_,w,h⟩ := append (xs := visibleSize header) h
+  refine onward (m' := frame ⟨a,[header,original.size],m⟩ own ret) (step_next (i := .push header) p rfl) ?_
+  refine onward (m' := frame ⟨b,[n,header,original.size],m⟩ own ret) (step_next (i := .push n) q rfl) ?_
+  refine onward (m' := frame ⟨c,[],d⟩ own ret) (step_next (i := .cdcopy) r (by simp only [execI,copied])) ?_
+  refine onward (m' := frame ⟨e,[0],d⟩ own ret) (step_next (i := .push 0) t rfl) ?_
+  refine onward (m' := frame ⟨f,[0,0],d⟩ own ret) (step_next (i := .push 0) u rfl) (visibleSize_ok len room w ?_)
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨c,r,h⟩ := cons h
+  obtain ⟨e,t,h⟩ := cons h
+  obtain ⟨f,u,h⟩ := cons h
+  obtain ⟨_,v,h⟩ := cons h
+  cases h
+  let l := n+original.size
+  have sum : (n+original.size)%W = l := Nat.mod_eq_of_lt fits
+  refine onward (m' := frame ⟨a,[n,original.size,0,0],d⟩ own ret) (step_next (i := .push n) p rfl) ?_
+  refine onward (m' := frame ⟨b,[l,0,0],d⟩ own ret) (step_next (i := .add) q (by simp only [execI,sum])) ?_
+  refine onward (m' := frame ⟨c,[0,l,0,0],d⟩ own ret) (step_next (i := .push 0) r rfl) ?_
+  refine onward (m' := frame ⟨e,[addr,0,l,0,0],d⟩ own ret) (step_next (i := .push addr) t rfl) ?_
+  refine onward (m' := frame ⟨f,[0,addr,0,l,0,0],d⟩ own ret) (step_next (i := .push 0) u rfl) ?_
+  exact onward (step_next (i := .not) v rfl) k
+
+/-- A whole boundary from a live stack in the caller to the first
+    instruction of the satellite body and back to the caller's result. -/
+theorem transfer_ok {cd original : TxCall} {code satellite own ret out}
+    {header base addr pc site after target body : Nat}
+    (st : List Nat) (mem : Nat → Nat)
+    (len : cd.size = header+original.size) (room : header+original.size < W)
+    (data : ∀ i, i < original.size → cd.data (header+i) = original.data i)
+    (fits : base+32*st.length+original.size < W) (words : ∀ x ∈ st, x < W)
+    (small : addr < 2^160) (plain : Precompile.ofAddr addr = none)
+    (pin : cd.chain.codeAt addr = satellite) (known : satellite ≠ [])
+    (safe : EVM.Satellite.independent satellite 0 = true)
+    (send : path code pc (prepare header base st.length addr) = some site)
+    (call : EVM.fetch code site = some (.staticcall,after))
+    (reply : checked code after target = true)
+    (receive : path satellite 0 (prologue base st.length) = some body)
+    (k : From (EVM.callee cd addr (pack mem base st original) 0 (base+32*st.length+original.size))
+      satellite (frame ⟨body,st,restored mem base⟩ EVM.blank []) (EVM.ended EVM.blank out)) :
+    From cd code (frame ⟨pc,st,mem⟩ own ret) (EVM.ended own out) := by
+  let payload := {cd with data := original.data, size := original.size}
+  exact prepare_ok st mem len room data fits send
+    (tail_ok call small plain pin known safe
+      (prologue_ok (cd := payload) (addr := addr) st mem words receive k) reply)
+
+end Tarn.Tx.PackedCall

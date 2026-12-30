@@ -1,6 +1,5 @@
 import Tarn.Tx.RemoteData
-import Tarn.Tx.Relay
-import Tarn.Tx.Transport
+import Tarn.Tx.Transfer
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -66,3 +65,18 @@ example : PackedCall.tableAt [99,4,5,6] [0,4,5] 1 1 2 = false := by decide
 example : PackedCall.tableAt [99,4,5] [0,4,6] 1 1 2 = false := by decide
 /-- info: 'Tarn.Tx.PackedCall.relocated' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.relocated
+
+-- Two words saved top first and loaded bottom first, with 64 memory bytes.
+example : PackedCall.path [0x60,64,0x5f,0x5f,0x37,0x60,96,0x35,0x60,64,0x35] 0
+    (PackedCall.prologue 64 2) = some 11 := by decide
+example : PackedCall.path [0x60,64,0x5f,0x5f,0x37,0x60,64,0x35,0x60,96,0x35] 0
+    (PackedCall.prologue 64 2) = none := by decide
+-- A satellite sending a second call must subtract the incoming header.
+example : PackedCall.path [0x60,64,0x52,0x60,96,0x36,0x03,0x60,96,0x60,96,0x37,
+    0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19] 0
+    (PackedCall.prepare 96 64 1 4096) = some 27 := by decide
+example : PackedCall.path [0x60,64,0x52,0x36,0x60,96,0x60,96,0x37,
+    0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19] 0
+    (PackedCall.prepare 96 64 1 4096) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.transfer_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.transfer_ok
