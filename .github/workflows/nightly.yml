@@ -58,6 +58,9 @@ jobs:
       - name: Run strict smoke suite
         run: /usr/bin/time -v make check-smoke
 
+      - name: Read, lay out and prove the generated methods
+        run: /usr/bin/time -v make check-smith
+
       - name: Verify tarn_git + tarn_rev end-to-end project build
         # The library has to be a commit in the history of main.
         if: github.ref == 'refs/heads/main'
