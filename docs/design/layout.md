@@ -172,10 +172,14 @@ there, and a mix of them is taken only where no way that returns gets dearer
   fork stays at the entry.
 
 The last two are tried after the others (`Round::Late`), from the best mix without
-them, so their bytes buy no way that is dearer than there. A copy of the graph is
-chosen by its frame before that round (`Structured::early`). A way that gets
-cheaper in one copy alone would else refuse the other one, which is better on the
-rest.
+them, so their bytes buy no way that is dearer than there. An ordered frame is laid
+out at Osaka's price of a byte first, whatever the project pays for one. A mix of
+this round has to be worth its bytes at the price of the project too: in `tests/std` 5
+bytes save each method 3 to 9 gas, which pays at 200 gas a byte and not at 1,530.
+
+A copy of the graph is chosen by its frame before that round (`Structured::early`).
+A way that gets cheaper in one copy alone would else refuse the other one, which is
+better on the rest.
 
 Between the address rounds of a split build `schedules.rs` keeps the schedule of
 that frame beside the winner, so a replay compares the copies as the search did.

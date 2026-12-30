@@ -37,7 +37,7 @@ example : (patch code withdrawInfo.entry.pc [0x5f,0x5c] [0x5f,0x5c]).any (accept
 /-! ### Ownable -/
 
 theorem rejectOrigin : refused setPausedBlock setPausedInfo [0x33,0x5f,0x54] [0x32,0x5f,0x54] = true := by decide +kernel
-theorem rejectOtherTest : refused setPausedBlock setPausedInfo [0x82,0x14] [0x82,0x11] = true := by decide +kernel
+theorem rejectOtherTest : refused setPausedBlock setPausedInfo [0x81,0x14] [0x81,0x11] = true := by decide +kernel
 -- The current owner is tested against zero, not the next one.
 theorem rejectZeroOwner : refused transferOwnershipBlock transferOwnershipInfo [0x83,0x61] [0x82,0x61] = true := by decide +kernel
 
@@ -55,10 +55,10 @@ theorem rejectNotLeft : refused withdraw1Block withdraw1Info [0x5f,0x5f,0x5d,0x0
 
 theorem rejectOtherMethod : refused withdraw1Block withdraw1Info [0x63,0xa9,0x05,0x9c,0xbb] [0x63,0x09,0x5e,0xa7,0xb3] = true := by
   decide +kernel
-theorem rejectOtherWord : refused withdraw1Block withdraw1Info [0x60,1,0x14] [0x60,2,0x14] = true := by decide +kernel
+theorem rejectOtherWord : refused withdraw1Block withdraw1Info [0x60,1,0x90,0x14] [0x60,2,0x90,0x14] = true := by decide +kernel
 theorem rejectShortAnswer : refused withdraw1Block withdraw1Info [0x60,0x20,0x11] [0x60,0x1f,0x11] = true := by decide +kernel
 -- An account that is there without code has a hash and no size.
-theorem rejectCodeHash : refused withdraw1Block withdraw1Info [0x82,0x3b] [0x82,0x3f] = true := by decide +kernel
+theorem rejectCodeHash : refused withdraw1Block withdraw1Info [0x81,0x3b] [0x81,0x3f] = true := by decide +kernel
 theorem rejectCallSize : refused deposit1Block deposit1Info [0x3d,0x80] [0x36,0x80] = true := by decide +kernel
 
 end Verified

@@ -924,7 +924,7 @@ impl Kernel {
         let (mut built, at) = best?;
         let (analysis, mut words, _) = lowered[at].take()?;
         let low = analysis.low();
-        let mut laid = Laid { whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
+        let mut laid = Laid { byte_gas: asked.byte_gas.into(), whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
         // the whole search for each global pressure setting also rebuilds
         // all cold frames and can discard the selected hot schedules.
@@ -1051,6 +1051,9 @@ struct Laid {
     winner: Schedule,
     /// The dispatch of the mix that was kept last. Later ones have it too.
     kept: Option<(bool, bool, bool)>,
+    /// What the project pays for a byte. What the last round keeps has to be
+    /// worth its bytes at that price too.
+    byte_gas: u128,
 }
 
 /// The most bytes of an arm that has every schedule, with a loop or without.
@@ -1066,6 +1069,8 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     let low = analysis.low();
     let (either, late) = (round != Round::Own, round == Round::Late);
     let objective = Objective::gas(opt);
+    let paid = objective.at(laid.byte_gas);
+    let worth = |new: &codegen::Structured, built: &codegen::Structured| !late || new.total(&paid) < built.total(&paid);
     let calls: u64 = built.methods.iter().map(|m| m.expected(&objective).0).sum();
     let several = built.methods.iter().map(|m| m.returns.len()).sum::<usize>() > 1;
     let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
@@ -1079,7 +1084,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
         let trials: Vec<_> = forms.iter().map(|&form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
         for (form, new) in forms.into_iter().zip(analysis.uniform(&words.places, &trials, base)) {
             let Some(new) = new else { continue };
-            if new.improves_ways(built, &laid.whole, &objective) || built.whole.returns.is_empty() && new.improves(built) {
+            if new.improves_ways(built, &laid.whole, &objective) && worth(&new, built) || built.whole.returns.is_empty() && new.improves(built) {
                 laid.winner = Schedule::one(opt, form, either);
                 *built = new;
             }
@@ -1134,7 +1139,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             if tried.contains(&mixed) { continue; }
             tried.push(mixed);
             let Ok(new) = codegen::worked(|| analysis.emit(&words.places, &trial(mixed), base)).0 else { continue };
-            let take = new.improves_ways(built, &laid.whole, &objective);
+            let take = new.improves_ways(built, &laid.whole, &objective) && worth(&new, built);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
             if take {

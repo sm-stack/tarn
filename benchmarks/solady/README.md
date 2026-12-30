@@ -496,7 +496,7 @@ The page is to be measured again. No row of the tables above got dearer:
 | date-time | 783 | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
 | ecdsa | 3,078 | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
 | hash | 2,422 | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
-| sort | 2,347 | `9ff385a020498ed1ba10dbfca6cba5dc15e8f9b3a58089a299d60d4265978f8b` |
+| sort | 2,346 | `95d4256b4d18068a30faf90b2e5f77035495d411826e0be25b41f026ae98cac0` |
 | base64 | 2,522 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
 | sha2, of `.tarn/out/sha2.hex` | 644 | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
