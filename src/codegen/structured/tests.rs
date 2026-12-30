@@ -420,6 +420,18 @@ fn fixed_tables_reserve_their_words_until_a_scalar_return() {
 }
 
 #[test]
+fn ordered_scalar_choice_reuses_a_sequenced_read() {
+    let (low, _, built) = laid("W 0\nW 32\nU 20\nU 7\neffect Open(32) -\neffect Put 4 2 1\neffect Peek 5 2\nT 0 3 6\neffect Return 6 7\nO 8\n");
+    assert!(!low.ops.iter().any(|op| matches!(op, LOp::Ite(..))));
+    let world = evmrun::World::new(&built.linked());
+    for (test, expected) in [(0, 99), (1, 7), (37, 7)] {
+        let input = [test, 99].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+        let (out, _) = world.profile(&input);
+        assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+    }
+}
+
+#[test]
 fn ordered_guard_cannot_cross_a_write() {
     let (_, _, built) = laid("W 0\nU 1\neffect SStore - 1 0\neffect Check 2 0\neffect SStore 3 0 1\neffect Finish 4 0\nO 5\n");
     let world = evmrun::World::new(&built.linked());
