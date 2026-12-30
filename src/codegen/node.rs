@@ -525,7 +525,7 @@ impl<'a> Builder<'a> {
                         self.emit(ops, &[], false, false, r, 0, 3151, None);
                         let op = ops.last_mut().unwrap();
                         op.tail = RECOVER.to_vec();
-                        op.relocate(RelocKind::Recover, 0, RECOVER.len());
+                        op.relocate(RelocKind::Recover(0), 0, RECOVER.len());
                     }
                     Finish | Carry | Check | Panic(_) | Refuse(_) => {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);

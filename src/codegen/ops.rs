@@ -112,8 +112,9 @@ pub(super) enum RelocKind {
     ExternalRom(usize),
     SwitchTable,
     CallCopy,
-    /// `RECOVER`, with a jump of its own.
-    Recover,
+    /// `RECOVER`, with a jump of its own and so many bytes of room after its
+    /// REVERT (`structured/marked.rs`).
+    Recover(usize),
     /// PUSH2 of an offset past the end of the linked code.
     CodeEnd(usize),
 }
@@ -287,7 +288,8 @@ pub(super) const COPY_WORDS: [u8; 41] = [
 ];
 
 // The four words at 0 to a word at 128 through precompile 1, all of the gas
-// given. Status zero reverts: DAG.recoverCode fixes each of these bytes.
+// given. Status zero reverts: DAG.recoverCode fixes each of these bytes, and
+// the room that a facet has after the REVERT.
 pub(super) const RECOVER: [u8; 27] = [
     0x5f, 0x60, 128, 0x52, 0x60, 32, 0x60, 128, 0x60, 128, 0x5f, 0x60, 1, 0x5f, 0x19, 0xfa, 0x61, 0,
     0, 0x57, 0x5f, 0x5f, 0xfd, 0x5b, 0x60, 128, 0x51,

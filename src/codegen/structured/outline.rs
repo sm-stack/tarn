@@ -90,9 +90,10 @@ impl Item {
         }
     }
 
-    /// `RECOVER`, which leaves one word and has a jump of its own.
-    fn whole(&self) -> bool {
-        self.size() == RECOVER.len() && self.op() == RECOVER[0]
+    /// `RECOVER`, which leaves one word and has a jump of its own. With room
+    /// after its REVERT it is longer.
+    pub(super) fn whole(&self) -> bool {
+        self.size() >= RECOVER.len() && self.op() == RECOVER[0]
     }
 
     /// How many words it takes from the stack and leaves there.
@@ -308,7 +309,7 @@ impl Structured {
     fn program(&self, region: Option<Entered>) -> Result<Program, Unshared> {
         let mut program = Program::read(self)?;
         if let Some((region, callee)) = region {
-            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| r.kind != RelocKind::Recover) {
+            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| !matches!(r.kind, RelocKind::Recover(_))) {
                 return Err(Unshared::Region("a region has a call or data of its own"));
             }
             program.enter(Program::read(region)?, callee.args)?;
@@ -425,7 +426,7 @@ impl Structured {
         let mut sites = program.write(self)?;
         narrow(self, &mut sites);
         for r in &self.relocs {
-            for &(site, target) in rom::jumps(r.kind) {
+            for (site, target) in rom::jumps(r.kind) {
                 self.code[r.at + site..r.at + site + 2].copy_from_slice(&short(r.at + target)?);
             }
         }
@@ -451,13 +452,18 @@ impl Structured {
     }
 }
 
+/// The data of a PUSH.
+pub(super) fn push_len(op: u8) -> usize {
+    if (0x60..=0x7f).contains(&op) { usize::from(op - 0x5f) } else { 0 }
+}
+
 fn short(target: usize) -> Result<[u8; 2], &'static str> {
     u16::try_from(target).map(u16::to_be_bytes).map_err(|_| "a jump exceeds PUSH2")
 }
 
 impl Program {
     pub(super) fn read(built: &Structured) -> Result<Self, String> {
-        let whole = built.relocs.iter().filter(|r| r.kind == RelocKind::Recover).map(|r| r.at).collect();
+        let whole = built.relocs.iter().filter(|r| matches!(r.kind, RelocKind::Recover(_))).map(|r| (r.at, r.len)).collect();
         let data = built.refs.iter().map(|&(at, offset)| (at, Site::Ref(offset)))
             .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k)))))
             .chain(built.calls.iter().map(|&(at, _)| (at, Site::Region))).collect();
@@ -466,9 +472,9 @@ impl Program {
     }
 
     /// The instructions of `code`: where it pushes a label, in how many bytes,
-    /// where a sequence that stays whole starts, and where the offset of data
-    /// goes.
-    fn parse(code: &[u8], jumps: &BTreeMap<usize, usize>, whole: &HashSet<usize>, data: &HashMap<usize, Site>) -> Result<Self, String> {
+    /// where a sequence that stays whole starts and its length, and where the
+    /// offset of data goes.
+    fn parse(code: &[u8], jumps: &BTreeMap<usize, usize>, whole: &HashMap<usize, usize>, data: &HashMap<usize, Site>) -> Result<Self, String> {
         let word = |at: usize, len: usize| code.get(at..at + len).map(|b| b.iter().fold(0, |n, &b| n << 8 | usize::from(b))).ok_or("a jump past the end");
         let mut labels: BTreeMap<usize, usize> = BTreeMap::new();
         for (&at, &len) in jumps {
@@ -479,7 +485,7 @@ impl Program {
         let mut dest = vec![usize::MAX; labels.len()];
         let mut at = 0;
         while at < code.len() {
-            let len = if whole.contains(&at) { RECOVER.len() } else { 1 + usize::from(code[at].saturating_sub(0x5f).min(32) * u8::from(code[at] < 0x80)) };
+            let len = whole.get(&at).copied().unwrap_or_else(|| 1 + push_len(code[at]));
             let bytes = code.get(at..at + len).ok_or("a push past the end")?;
             let item = if let Some(&len) = jumps.get(&(at + 1)) {
                 Item::Push(labels[&word(at + 1, len)?])
@@ -642,7 +648,7 @@ impl Program {
                 Item::Code(bytes) => {
                     out.code.extend(bytes);
                     if step.item.whole() {
-                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind: RelocKind::Recover, frame: 0 });
+                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind: RelocKind::Recover(bytes.len() - RECOVER.len()), frame: 0 });
                     }
                 }
                 &Item::Push(label) => {
@@ -1266,7 +1272,7 @@ pub(super) mod tests {
                 code.extend(evmrun::from_hex(word));
             }
         }
-        Program::parse(&code, &jumps, &HashSet::new(), &HashMap::new()).unwrap()
+        Program::parse(&code, &jumps, &HashMap::new(), &HashMap::new()).unwrap()
     }
 
     /// Outline a program, and hold it to the same output for each input, for

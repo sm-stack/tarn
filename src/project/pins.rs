@@ -321,7 +321,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/RecoverProof",
-        "aa2dc625ac8795f009452bd3103d273927c233ceda73b7d806fa915f8f62b0e4",
+        "bd624a96160ccf9b112cc4f0cb7bf223f0a8a00dcc6ac59678168aa945604ac1",
         HashOnly,
     ),
     (

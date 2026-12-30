@@ -1,8 +1,9 @@
 # check   the build as one code, then under a limit made up here, which makes
 #         it a router with facets and proves them. Negative, with a cut that is
 #         wrong each time, both side by side in revm, and the exported library
-#         under Foundry. Then refill, whose router takes two methods back.
-# audit   check, then `tarn audit` of all three codes, and of refill.
+#         under Foundry. Then refill, whose router takes two methods back, and
+#         recover, whose facet asks ecrecover.
+# audit   check, then `tarn audit` of all three codes, of refill and of recover.
 RUNS ?= 5000
 TARN := ../../target/release/tarn
 # The code has 716 B and two immutable words. No chain has such a limit.
@@ -10,10 +11,11 @@ LIMIT := 520
 
 # The code of refill has 389 B and an immutable word.
 REFILL := 400
+RECOVER := 300
 
-.PHONY: check regen refill audit
+.PHONY: check regen refill recover audit
 
-check: regen refill
+check: regen refill recover
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test facets -- --ignored --nocapture
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) test
@@ -30,12 +32,20 @@ audit: check
 	! grep "In one process" out/audit.log
 	tail -n 9 out/audit.log
 	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) audit
+	cd recover && TARN_SPLIT_LIMIT=$(RECOVER) ../$(TARN) audit
 
 # Both views leave before `mix` does, and come back once it has. `mix` stays out.
 refill:
 	cd refill && TARN_SPLIT_LIMIT=$(REFILL) ../$(TARN) build > out.log && mv out.log out/split.log
 	grep -q "^  .facets. the router, .*: 3 of 4 methods" refill/out/split.log
 	grep -q "Facet0 at .*: 0xb4bb58fb$$" refill/out/split.log
+
+# The bytes 5f 19 fa are the call of ecrecover. On the side where it failed there
+# is a mark in place of the REVERT and its three zeros.
+recover:
+	cd recover && TARN_SPLIT_LIMIT=$(RECOVER) ../$(TARN) build > out.log && mv out.log out/split.log
+	grep -q "5f19fa61....575f5f61....565b" recover/out/Facet0.hex
+	! grep -q "5f19fa" recover/out/Witness.hex
 
 # A method that has to stay in the router is in no facet. One body with two
 # selectors is in one facet, once. With so many runs a fork is worth its bytes
