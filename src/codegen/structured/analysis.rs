@@ -2,7 +2,8 @@
 use super::*;
 use std::sync::OnceLock;
 use crate::{effort, graph::Parts};
-use crate::codegen::{order_untried, repeats, untried, worked};
+use crate::codegen::{order_untried, repeats, slots, untried, worked};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Keep the source and its projection together. Only the projection gets
 /// cached regions. Turns, subfunctions and rewritten array graphs have their
@@ -15,7 +16,8 @@ pub struct Analysis {
 }
 
 impl Analysis {
-    /// Shared concurrency budget for ordered frames and independent facets.
+    /// The most layouts at once, in all processes of a build together
+    /// (`slots`).
     pub fn workers() -> usize {
         ["TARN_JOBS", "RAYON_NUM_THREADS"].into_iter()
             .find_map(|name| std::env::var(name).ok()?.parse::<usize>().ok().filter(|&n| n > 0))
@@ -46,15 +48,21 @@ impl Analysis {
         let parts = Parts::since(0);
         let count = repeats::counting();
         let kept = repeats::Kept::snapshot();
+        // The widest forms are the last of the trials and take the longest, so
+        // they go first and no worker is left alone with one.
+        let begun = AtomicUsize::new(0);
         let mut additions = Vec::with_capacity(jobs);
         let mut results = std::thread::scope(|scope| {
+            let begun = &begun;
             let run = |lane| {
                 Parts::intern(&parts);
                 repeats::Kept::inherit(&kept);
                 if count { repeats::start_counting(); }
                 let mut next = parts.len();
                 let mut results = Vec::new();
-                for index in (lane..trials.len()).step_by(jobs) {
+                // The first worker has the slot of the process.
+                while let Some(_slot) = if lane == 0 { Some(None) } else { slots::wait(|| begun.load(Relaxed) >= trials.len()) } {
+                    let Some(index) = trials.len().checked_sub(1 + begun.fetch_add(1, Relaxed)) else { break };
                     let built = emit(&trials[index]);
                     let added = Parts::since(next);
                     next += added.len();

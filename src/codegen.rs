@@ -18,6 +18,7 @@ mod options;
 mod repeats;
 mod schedule;
 mod search;
+pub mod slots;
 mod stack;
 mod stores;
 mod structured;

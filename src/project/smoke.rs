@@ -5825,6 +5825,27 @@ O 14
     assert!(one.0.contains("each method"));
     assert_eq!(one, four);
 
+    // Several processes share their workers. One that finds every slot taken
+    // still works, on its first thread.
+    let slots = dir.join("slots");
+    fs::create_dir(&slots).unwrap();
+    for taken in [0, 4] {
+        let held: Vec<_> = (0..taken).map(|i| {
+            let file = fs::File::create(slots.join(i.to_string())).unwrap();
+            file.lock().unwrap();
+            file
+        }).collect();
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("TARN_JOBS", "4").env("TARN_SLOTS", &slots).env_remove("TARN_TIME")
+            .args(["lean", "entry.graph", "shared", "Witness", "--small", "1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), one.0, "{taken} slots taken");
+        for (ext, bytes) in ["hex", "plan", "gas", "price"].iter().zip(&one.1) {
+            assert_eq!(&fs::read(dir.join(format!("shared/Witness.{ext}"))).unwrap(), bytes, "{taken} slots taken, {ext}");
+        }
+        drop(held);
+    }
+
     // Timing adds lines to the trace and changes no file.
     let timed = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_JOBS", "2").env("TARN_TIME", "1")
         .args(["lean", "entry.graph", "timed", "Witness", "--small", "1"]).output().unwrap();

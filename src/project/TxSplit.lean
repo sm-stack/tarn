@@ -125,11 +125,13 @@ def draw (name : String) (cut : Split.Cut) : IO Unit := do
   (← IO.getStdout).flush
 
 /-- Rebuild with the new constants. A schedule that no longer works or fits
-    gives way to a fresh search before another cut is made. -/
+    gives way to a fresh search before another cut is made. `jobs` is of the
+    build: processes that run side by side share it through their slots
+    (`slots.rs`), so the last of them has all. -/
 def lay (cmd : String) (options : List String) (name : String) (room : Nat)
     (replay := false) (jobs := 1) : IO (List Nat) := do
   let args := #["lean",s!"../out/{name}.graph","../out",name] ++ options.toArray
-  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs))]}
+  let run (more : Array String) := IO.Process.output {cmd, args := args ++ more, env := #[("TARN_JOBS",some (toString jobs)),("TARN_SLOTS",some ".lake/slots")]}
   if replay then
     let out ← run #["--replay","1"]
     if out.exitCode != 1 then
@@ -316,7 +318,7 @@ def run (args : List String) : IO Unit := do
           let replay := previous[i]?.any fun f => f.takes == xs
           return (name,asks,cut,held,replay)
         let tasks ← ready.mapM fun (name,_,_,_,replay) =>
-          IO.asTask (lay cmd theirs name (limit-12) replay (jobs / batch.length)) Task.Priority.dedicated
+          IO.asTask (lay cmd theirs name (limit-12) replay jobs) Task.Priority.dedicated
         -- Join even on failure. A split may reuse a later file name.
         let results ← tasks.mapM fun task => do pure (← IO.wait task)
         for (name,asks,cut,held,_) in ready, result in results do
