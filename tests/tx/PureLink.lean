@@ -68,9 +68,16 @@ def middle : Pure (List Nat) := tarn_do
     let mut c := Array.replicate 32 0
     for i in [0:32] do
       a[i] := (← Pure.loadWord (Tarn.wmul 32 i))
+    -- Force b to be live below c before the scalar loop abstracts the
+    -- region stack. The following write must preserve every lower slot.
+    for i in [0:32] do
+      b[i] := a[i] + 3
     for i in [0:32] do
       c[i] := (← Pure.loadWord (Tarn.wadd 32 (Tarn.wmul 32 i)))
-    b[0] := a[0]
+    let mut start := 0
+    for i in [0:32] do
+      start := start + b[i]
+    b[0] := start
     for i in [1:32] do
       let mut acc := 0
       for j in [0:8] do

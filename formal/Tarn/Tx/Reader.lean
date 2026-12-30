@@ -1845,13 +1845,15 @@ private def suspendedLists (suspended : List Listed) (us below : Expr) (skip : O
       | return r
     let eq ← mkEqTrans from_ was
     let bs := mkApp us (mkRawNatLit j)
+    -- These indices live in the proof's unbounded stack. The contract may
+    -- have a scoped Add Nat instance implementing modular word addition.
     let all ← if j == 0 then pure us else withLocalDeclD `i (mkConst ``Nat) fun i => do
-      mkLambdaFVars #[i] (mkApp us (← mkAppM ``HAdd.hAdd #[i,mkNatLit j]))
+      mkLambdaFVars #[i] (mkApp us (mkApp2 (mkConst ``Nat.add) i (mkRawNatLit j)))
     let table ← r.table.mapM fun t => do pure {t with is := ← mkEqTrans from_ t.is}
     -- A later write under this suspended region rebuilds the stack from
     -- this tail. It must refer to this loop's parameters at every depth.
     let tail ← withLocalDeclD `i (mkConst ``Nat) fun i => do
-      mkLambdaFVars #[i] (mkApp us (← mkAppM ``HAdd.hAdd #[i,mkNatLit (j+1)]))
+      mkLambdaFVars #[i] (mkApp us (mkApp2 (mkConst ``Nat.add) i (mkRawNatLit (j+1))))
     return {r with bs, us := tail, all, table, indexed := some eq}
 
 /-- Whether `e` has the list, and not only how many words it has. -/
@@ -2203,7 +2205,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         | _ => mkAppN (mkConst ``Link.Leads) #[type,inst,ws[0]!,bs,us,next,k]
       -- With the upper list closed the region of the other one is on top.
       let first := mkApp us (mkRawNatLit 0)
-      let under ← withLocalDeclD `k nat fun k => do mkLambdaFVars #[k] (mkApp us (← mkAppM ``HAdd.hAdd #[k,mkNatLit 1]))
+      let under ← withLocalDeclD `k nat fun k => do mkLambdaFVars #[k] (mkApp us (mkApp2 (mkConst ``Nat.add) k (mkRawNatLit 1)))
       let (end_,end') := (← firstWord ys,← firstWord (after_ ys))
       let top (ws : Expr) (apart : Bool) : Listed := {ws, bs, us, apart, ends := some (end_,start)}
       let low (ws : Expr) (apart : Bool) : Listed := {ws, bs := first, us := under, all := us, apart, ends := some (end',base)}
@@ -3884,7 +3886,7 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
       mkConst next,mkConst (part i),more])
     xs := mkConst rest
   let last := (count-1)*lookups
-  let length ← mkAppM ``HAdd.hAdd #[mkRawNatLit last,← mkAppM ``List.length #[xs]]
+  let length := mkApp2 (mkConst ``Nat.add) (mkRawNatLit last) (← mkAppM ``List.length #[xs])
   let is ← mkAppM ``Bool.and #[← holds xs (count-1),← mkAppM ``Nat.beq #[length,hi]]
   add (part (count-1)) (← mkEq is on) is
   let all := steps.foldr mkApp (mkAppN (mkConst ``DAG.lists_last) #[trie,xs,mkRawNatLit last,hi,mkConst (part (count-1))])

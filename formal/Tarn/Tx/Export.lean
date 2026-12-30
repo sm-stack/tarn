@@ -250,14 +250,17 @@ rules compare them by their numbers. -/
 
 private def node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
 
-/-- How far from 0 on the hashes write, and the reads of tables, that the lines
-    from `since` on need. -/
+/-- Room for hash inputs, table reads and wide loop states while a buffer
+    is open, in bytes from address zero. -/
 private def scratch (nodes : Array Kernel.Node) (lines : Array String) (since : Nat) : Nat := Id.run do
   let mut todo := (List.range (nodes.size - since)).map (· + since)
   let mut most := 0
   for i in [since:nodes.size] do
     if let "effect"::op::_::xs := (lines.getD i "").splitOn " " then
       todo := xs.filterMap (·.toNat?) ++ todo
+      -- A full loop state outside DUP reach may need a spill slot per
+      -- carried word. Keep that space below the first fixed table.
+      if op == "Head" && xs.length > 16 then most := max most (32 * xs.length)
       if op.startsWith "Data(" || op == "ReplyWord" then most := max most 32
   let mut seen : Array Bool := Array.replicate nodes.size false
   for _ in [0:nodes.size + 1] do
