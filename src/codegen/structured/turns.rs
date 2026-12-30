@@ -479,15 +479,15 @@ impl Emitter<'_> {
         // A test on a buried count would spill on every turn. A break
         // reaches the same exit without executing those spill stores.
         if at.stack.len() > 16 && self.quits.keys().any(|&k| matches!(self.low.ops[k], LOp::Effect(Quit(h), ..) if h as usize == id)) {
-            let test = self.low.ops.iter().rev().find_map(|op| match op {
-                LOp::Effect(Select, args, Some(h)) if *h as usize == id => args.words().first().copied(),
+            // Select has already become an Ite. The loop test still
+            // names its head in the placement map.
+            if let Some(limit) = self.feet.iter().find_map(|(&test, &(head, _, _))| match self.low.ops[test as usize] {
+                LOp::Lt(_, limit) if head == id => Some(limit),
                 _ => None,
-            });
-            if let Some(&LOp::Lt(index, count)) = test.map(|t| &self.low.ops[t as usize]) {
-                let tested = |v| v == index || v == count;
-                if at.stack[..at.stack.len() - 15].iter().any(|&v| tested(v)) {
+            }) {
+                if at.stack[..at.stack.len() - 15].contains(&limit) {
                     let mut target = at.stack.clone();
-                    target.sort_by_key(|&v| tested(v));
+                    target.sort_by_key(|&v| v == limit);
                     at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
                 }
             }
