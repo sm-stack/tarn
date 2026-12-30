@@ -363,16 +363,10 @@ const BUILT: &str = "join_after.built";
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
-/// In place of a digest, even after a proof or a Forge export.
+/// Keep the build mode with the bytes across a Lake clean. Only a full
+/// build records their digest here. A proof cannot recover the mode.
+const MODE: &str = "../out/Witness.mode";
 const FAST: &str = "--fast";
-
-fn fast_export() -> Result<bool> {
-    match fs::read(EXPORTED) {
-        Ok(stamp) => Ok(stamp == FAST.as_bytes()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.into()),
-    }
-}
 
 /// The modules that the last build wrote, each by its name: the module
 /// `witness` with its parts, the creation code beside it and, of a router, the
@@ -606,19 +600,17 @@ impl TxProject {
         // The source may be edited while Lean reads it.
         let source = self.source()?;
         if !o.proof_only {
-            // Invalidate a previous digest before replacing even one file.
-            // A proof-only run must keep the mode of the bytes it checks.
-            if self.fast { write_new(EXPORTED, FAST)?; }
             self.build(self.asked(o))?;
-            if !self.fast && o.no_verify { write_new(EXPORTED, "")?; }
         }
         if o.unproved() {
             println!("{UNPROVED}");
             return Ok(());
         }
         self.export()?;
-        if self.fast || (o.proof_only && fast_export()?) { return Ok(()); }
-        self.exported(source)?.save(Path::new(EXPORTED))
+        if let Some(key) = self.exported(source)? {
+            key.save(Path::new(EXPORTED))?;
+        }
+        Ok(())
     }
 
     /// The manifest and the Lean files that a build reads, without those that
@@ -642,26 +634,41 @@ impl TxProject {
         Ok(key)
     }
 
-    /// `source` with the library and the files of the export.
-    fn exported(&self, mut source: cache::Key) -> Result<cache::Key> {
+    /// The outputs of the layout, before any proof or Forge export.
+    fn artifacts() -> Result<cache::Key> {
+        let mut key = cache::Key::default();
+        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json"] {
+            let path = Path::new("../out").join(file);
+            if path.try_exists()? { key.file(path)?; }
+        }
+        for (i, _) in facets::read()?.unwrap_or_default().iter().enumerate() {
+            key.file(format!("../out/Facet{i}.hex"))?;
+        }
+        Ok(key)
+    }
+
+    /// Only a confirmed full build can have a deployable export.
+    fn exported(&self, mut source: cache::Key) -> Result<Option<cache::Key>> {
+        let artifacts = Self::artifacts()?;
+        if !artifacts.matches(MODE) { return Ok(None); }
+        source.add(artifacts.digest());
         if let Some(library) = library(Path::new(".")) {
             for path in lean_sources(&library.join("Tarn"))? {
                 source.file(path)?;
             }
         }
         let out = Path::new("../out");
-        let facets: Vec<_> = facets::read()?.unwrap_or_default().iter().enumerate().map(|(i, _)| format!("Facet{i}.hex")).chain(["facets.json".into()]).collect();
-        for file in ["Witness.hex", "Creation.hex"].map(String::from).iter().chain(&foundry::tx_files(&self.name)).chain(&facets) {
+        for file in &foundry::tx_files(&self.name) {
             let path = out.join(file);
             source.add(file);
             source.add(if path.exists() { fs::read(path)? } else { vec![] });
         }
-        Ok(source)
+        Ok(Some(source))
     }
 
     /// Whether the export is of a build that passed on the present source.
     fn current(&self) -> Result<bool> {
-        Ok(self.exported(self.source()?)?.matches(EXPORTED))
+        Ok(self.exported(self.source()?)?.is_some_and(|key| key.matches(EXPORTED)))
     }
 
     /// Build unless the export is of this source, then run Forge's tests.
@@ -689,7 +696,7 @@ impl TxProject {
     /// Check the proof of the last build again, then deploy it. Bytes that
     /// nobody has seen yet are not built here.
     fn deploy(&self, deployment: &forge::Deployment, own: &[String]) -> Result<()> {
-        if fast_export()? {
+        if fs::read_to_string(MODE).as_deref().ok() == Some(FAST) {
             return Err("Cannot deploy a --fast build. Run 'tarn build' first, then deploy its output.".into());
         }
         if !self.current()? {
@@ -839,6 +846,7 @@ impl TxProject {
     }
 
     fn remove_export(&self) -> Result<()> {
+        if Path::new(EXPORTED).try_exists()? { fs::remove_file(EXPORTED)?; }
         foundry::tx_remove(&self.name, Path::new("../out"))
     }
 
@@ -911,9 +919,16 @@ impl TxProject {
     }
 
     fn build(&self, asked: Asked) -> Result<()> {
-        fs::create_dir_all("../out")?;
-        // An export of the bytes that this build replaces.
         self.remove_export()?;
+        // Invalidate the old mode before replacing any bytes, including
+        // when a proof or audit has to build missing artifacts.
+        write_new(MODE, if self.fast { FAST } else { "" })?;
+        self.compile(asked)?;
+        if !self.fast { Self::artifacts()?.save(Path::new(MODE))?; }
+        Ok(())
+    }
+
+    fn compile(&self, asked: Asked) -> Result<()> {
         progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
         let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
         let weights = weighted(&self.weights, &methods)?;
