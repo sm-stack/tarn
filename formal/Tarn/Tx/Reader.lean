@@ -3224,6 +3224,51 @@ private def compared (e : Expr) : MetaM (Option Simp.Result) := do
   unless (if e.isAppOf ``LT.lt then decide (a < b) else decide (a ≤ b)) do return none
   return some {expr := mkConst ``True,proof? := some (← mkAppM ``eq_true #[← mkDecideProof e])}
 
+/-- A square fits exactly when the high half of the operand is zero. -/
+private theorem square (x : U256) :
+    (Surface.Checked.mul x x : Tx U256) = Link.named (Link.product x x) >>= fun y =>
+      if wshr 128 x.val = 0 then pure y else Link.abort 0x4e487b71 [0x11] := by
+  show _ = if wshr 128 x.val = 0 then pure (Link.product x x) else _
+  rw [Surface.Checked.mul_eq,wshr,ite_eq_left (show 128 < 256 by decide)]
+  have width : 2^128 * 2^128 = 2^256 := by decide
+  by_cases small : x.val < 2^128
+  · have fits : x.val * x.val < 2^256 := by
+      rw [← width]
+      exact Nat.mul_lt_mul_of_lt_of_lt small small
+    rw [dite_eq_left fits,Nat.div_eq_of_lt small,ite_eq_left rfl]
+    congr 2
+    exact (Nat.mod_eq_of_lt fits).symm
+  · have le := Nat.le_of_not_gt small
+    have wrap := Nat.mul_le_mul le le
+    rw [width] at wrap
+    have nz : x.val / 2^128 ≠ 0 := fun h => small ((Nat.div_eq_zero_iff.mp h).resolve_left (by decide))
+    rw [dite_eq_right (Nat.not_lt.mpr wrap),ite_eq_right nz,Link.panic_eq]
+
+private theorem sumGuard (a b : U256) (k : U256 → Link.Entry) :
+    (Surface.Checked.add a b >>= k) =
+      if ¬wadd a.val b.val < a.val then k ⟨wadd a.val b.val,Link.add_lt _ _⟩
+      else Link.abort 0x4e487b71 [0x11] := by
+  change ((if wadd a.val b.val < a.val then throw (Surface.panicPayload 0x11) else
+    pure (Surface.Checked.Operand.pack (wadd a.val b.val))) >>= k) = _
+  rw [Link.packAdd,← Link.panic_eq]
+  by_cases h : wadd a.val b.val < a.val <;> simp only [h, if_true, if_false, not_false_eq_true, not_true_eq_false] <;> rfl
+
+private theorem diffGuard (a b : U256) (k : U256 → Link.Entry) :
+    (Surface.Checked.sub a b >>= k) =
+      if ¬a.val < b.val then k ⟨wsub a.val b.val,Link.sub_lt _ _⟩
+      else Link.abort 0x4e487b71 [0x11] := by
+  change ((if a.val < b.val then throw (Surface.panicPayload 0x11) else
+    pure (Surface.Checked.Operand.pack (wsub a.val b.val))) >>= k) = _
+  rw [Link.packSub,← Link.panic_eq]
+  by_cases h : a.val < b.val <;> simp only [h, if_true, if_false, not_false_eq_true, not_true_eq_false] <;> rfl
+
+private theorem sameFailure (p q : Prop) [Decidable p] [Decidable q] (go : Link.Entry) (sel : Nat) (xs : List Nat) :
+    (if p then (if q then go else Link.abort sel xs) else Link.abort sel xs) =
+      (if p ∧ q then go else Link.abort sel xs) := by
+  by_cases hp : p <;> simp [hp]
+
+private theorem useNamed (x : U256) (k : U256 → Link.Entry) : (Link.named x >>= k) = k x := rfl
+
 /-- A checked product, quotient or remainder as a test and a word. A literal
     other than zero is the operand to divide by, and needs no test. -/
 private def arithmetic (e : Expr) : MetaM (Option Simp.Result) := do
@@ -3231,6 +3276,7 @@ private def arithmetic (e : Expr) : MetaM (Option Simp.Result) := do
   unless (e.getArg! 0).isConstOf ``Tx && (← isDefEq (e.getArg! 3) (mkConst ``U256)) do return none
   let (a,b) := (e.getArg! 5,e.getArg! 6)
   let proof ← if e.isAppOf ``Surface.Checked.mul then
+      if a == b then pure (mkApp (mkConst ``square) a) else
       match ← nonzero? a,← nonzero? b with
       | some h,_ => pure (mkApp3 (mkConst ``Link.mul_left) a b h)
       | _,some h => pure (mkApp3 (mkConst ``Link.mul_right) a b h)
@@ -4062,6 +4108,16 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     liftTermElabM <| Meta.transform value (pre := fun e => do
       if let some flat ← fixedTurns e then return .done flat
       return .continue)
+  -- In arithmetic loops, combine adjacent checks only when both
+  -- failures have identical bytes. Never move a test across an effect.
+  let chain := value.find? fun t => t.isAppOfArity ``Link.loop 5 &&
+    ((t.getArg! 3).find? (·.isAppOf ``Surface.Checked.add)).isSome
+  let (value,proof) ← if chain.isNone then pure (value,proof) else liftTermElabM do
+    let mut rules : SimpTheorems := {}
+    for n in [``sumGuard,``diffGuard,``sameFailure,``useNamed] do rules ← rules.addConst n
+    let ctx ← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000} (simpTheorems := #[rules])
+    let (w,_) ← Simp.main value ctx
+    return (w.expr,← mkEqTrans proof (← w.getProof))
   -- Finish the case split only once the decoder has supplied the arguments.
   -- Projection redexes and old Decidable instances can hide another use of
   -- exactly the same word in a dependent term.
