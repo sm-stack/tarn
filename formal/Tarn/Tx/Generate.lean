@@ -833,7 +833,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       unless p matches .method .. do
         match p,onward xs u with
         -- A word can have its name before the JUMP as well.
-        | .alias ..,.error _ => pure ()
+        | .alias ..,.error e => if e.final then .error e
         | _,r => return ← r
     if let some names := landing p then
       return ← land a.nodes w code l s goal names
@@ -1181,8 +1181,8 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   -- The second order is for the few that need it: any other keeps its witness.
   let (w,d) ← IO.ofExcept <| match found w with
     | .ok x => .ok x
-    | .error e => match w.early a.nodes with
-      | .ok w => (found w).mapError fun _ => e
+    | .error e => if e.final then .error e else match w.early a.nodes with
+      | .ok w => (found w).mapError fun e' => if e'.final then e' else e
       | .error _ => .error e
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
