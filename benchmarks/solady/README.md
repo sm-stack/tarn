@@ -24,7 +24,7 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 | [date-time](date-time/formal/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/formal/Spec.lean): both round trips and the last four |
 | [ecdsa](ecdsa/formal/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/formal/Spec.lean): all 14 |
 | [hash](hash/formal/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/formal/Spec.lean): all 23 |
-| [sort](sort/formal/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/formal/Spec.lean): all nine |
+| [sort](sort/formal/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `insertionSort`, `sort`, `hasDuplicate`, `copy`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/formal/Spec.lean): all 13 |
 | [base64](base64/formal/Main.lean) | `encode` in three forms and `decode` | [Spec.lean](base64/formal/Spec.lean) proves all four |
 
 `rpow` is in FixedPointMathLib in the original too, not in LibBit. The other
@@ -36,11 +36,12 @@ memory, are not here. The other omissions are as follows.
 - `EfficientHashLib`: `malloc`, `set` and `free`, which are about the memory of
   a caller in Solidity. `sha2` is [below](#sha2). The overloads of `uint256` are the same
   functions as those of `bytes32`.
-- `LibSort`: `sort` and what else changes or groups an array (`insertionSort`,
-  `groupSum`, `hasDuplicate`, `copy`, `clean`), and the overloads of `int256[]`,
-  `address[]` and `bytes32[]`. A loop can change an array in place now, and
-  [tests/memtable](../../tests/memtable/README.md) has two sorts, but those of the
-  original are not ported yet.
+- `LibSort`: `groupSum`, `clean` and the overloads of `int256[]`, `address[]` and
+  `bytes32[]`. `groupSum` puts one array in order and moves and adds up a second
+  one with it, and a method of Tarn has [one array in memory at a
+  time](../../docs/user-guide.md#an-array-in-memory). `clean` clears the upper bits
+  of addresses that assembly wrote. The decoder of a call refuses such bits, so as
+  a method it would return what it was given.
 
 ## Four builds of the original
 
@@ -77,9 +78,15 @@ of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
 
-Of the 46 methods of ECDSA, EfficientHashLib and LibSort it is lower in each
-of the 103 rows, as called and with the method alone. The tables leave out 11
+Of 46 of the 50 methods of ECDSA, EfficientHashLib and LibSort it is lower in
+each of the 103 rows, as called and with the method alone. The tables leave out 11
 of these, LibSort with 2 elements and one more with none.
+
+The four methods of LibSort that sort, look for equal elements and copy are
+counted apart: there it is lower in 23 of 44 rows, both ways. **From 10 elements on
+Tarn sorts an array that is not in order for more gas: with `sort` up to 4.4 times
+that of the original in no order and up to 10.6 times in reverse order. `hasDuplicate`
+takes more from two elements on, up to 2.5 times.**
 
 Of the 16 rows of Base64 it is lower in five, as called and with the method
 alone. These are both empty inputs and the three encodings of one group.
@@ -246,35 +253,85 @@ array of the same length, whose elements are in part those of the first.
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| isSorted, 0 | **275** | 729 | 725 | 634 | 634 | -56.6% | **234** | 426 | -45.0% |
-| isSortedAndUniquified, 0 | **297** | 730 | 726 | 589 | 589 | -49.5% | **234** | 425 | -44.9% |
-| searchSorted, 0 | **429** | 1024 | 1011 | 768 | 768 | -44.1% | **344** | 582 | -40.8% |
-| inSorted, 0 | **404** | 1055 | 1042 | 689 | 689 | -41.3% | **297** | 547 | -45.7% |
-| reverse, 0 | **398** | 848 | 844 | 765 | 765 | -47.9% | **269** | 535 | -49.7% |
-| uniquifySorted, 0 | **413** | 870 | 866 | 790 | 790 | -47.7% | **262** | 541 | -51.5% |
-| difference, 0 and as many | **636** | 1402 | 1395 | 1115 | 1115 | -42.9% | **463** | 1039 | -55.4% |
-| intersection, 0 and as many | **658** | 1400 | 1393 | 1103 | 1103 | -40.3% | **463** | 1005 | -53.9% |
-| union, 0 and as many | **692** | 1470 | 1463 | 1182 | 1182 | -41.4% | **478** | 1062 | -54.9% |
-| isSorted, 10 | **1449** | 2227 | 2223 | 2052 | 2052 | -29.3% | **1408** | 1844 | -23.6% |
-| isSortedAndUniquified, 10 | **1480** | 2086 | 2082 | 1981 | 1981 | -25.2% | **1417** | 1817 | -22.0% |
-| searchSorted, 10 | **906** | 1986 | 1973 | 1720 | 1720 | -47.3% | **821** | 1534 | -46.4% |
-| searchSorted, 10, not there | **1051** | 2118 | 2105 | 1847 | 1847 | -43.0% | **966** | 1661 | -41.8% |
-| inSorted, 10 | **895** | 2017 | 2004 | 1641 | 1641 | -45.4% | **788** | 1499 | -47.4% |
-| reverse, 10 | **1608** | 2771 | 2767 | 2737 | 2737 | -41.2% | **1479** | 2507 | -41.0% |
-| uniquifySorted, 10 | **2113** | 3313 | 3309 | 3271 | 3271 | -35.4% | **1962** | 3022 | -35.0% |
-| difference, 10 and as many | **4437** | 5386 | 5379 | 5303 | 5303 | -16.3% | **4264** | 5227 | -18.4% |
-| intersection, 10 and as many | **3668** | 4751 | 4744 | 4516 | 4516 | -18.7% | **3473** | 4418 | -21.3% |
-| union, 10 and as many | **5084** | 6498 | 6491 | 6246 | 6246 | -18.6% | **4870** | 6126 | -20.5% |
-| isSorted, 32 | **4133** | 5661 | 5657 | 5244 | 5244 | -21.1% | **4092** | 5036 | -18.7% |
-| isSortedAndUniquified, 32 | **4186** | 5146 | 5142 | 5107 | 5107 | -18.0% | **4123** | 4943 | -16.5% |
-| searchSorted, 32 | **1316** | 3790 | 3777 | 3490 | 3490 | -62.2% | **1231** | 3304 | -62.7% |
-| searchSorted, 32, not there | **1461** | 3922 | 3909 | 3617 | 3617 | -59.6% | **1376** | 3431 | -59.8% |
-| inSorted, 32 | **1305** | 3821 | 3808 | 3411 | 3411 | -61.7% | **1198** | 3269 | -63.3% |
-| reverse, 32 | **4272** | 6904 | 6900 | 7002 | 7002 | -38.0% | **4143** | 6738 | -38.5% |
-| uniquifySorted, 32 | **5855** | 8755 | 8751 | 8779 | 8779 | -33.0% | **5704** | 8530 | -33.1% |
-| difference, 32 and as many | **12743** | 14204 | 14197 | 14560 | 14560 | -10.2% | **12570** | 14078 | -10.7% |
-| intersection, 32 and as many | **10471** | 12350 | 12343 | 12244 | 12244 | -14.4% | **10276** | 12146 | -15.3% |
-| union, 32 and as many | **14626** | 17637 | 17630 | 17446 | 17446 | -16.1% | **14412** | 17326 | -16.8% |
+| isSorted, 0 | **312** | 752 | 748 | 656 | 656 | -52.4% | **234** | 426 | -45.1% |
+| isSortedAndUniquified, 0 | **312** | 752 | 748 | 589 | 589 | -47.0% | **234** | 425 | -44.9% |
+| searchSorted, 0 | **446** | 1002 | 989 | 790 | 790 | -43.5% | **346** | 582 | -40.5% |
+| inSorted, 0 | **387** | 1011 | 998 | 689 | 689 | -43.8% | **287** | 547 | -47.5% |
+| reverse, 0 | **360** | 870 | 866 | 853 | 853 | -57.8% | **261** | 535 | -51.2% |
+| uniquifySorted, 0 | **367** | 892 | 888 | 878 | 878 | -58.2% | **249** | 541 | -54.0% |
+| difference, 0 and as many | **542** | 1425 | 1418 | 1115 | 1115 | -51.4% | **463** | 1039 | -55.4% |
+| intersection, 0 and as many | **564** | 1423 | 1416 | 1103 | 1103 | -48.9% | **463** | 1005 | -53.9% |
+| union, 0 and as many | **595** | 1493 | 1486 | 1182 | 1182 | -49.7% | **475** | 1062 | -55.3% |
+| isSorted, 10 | **1528** | 2250 | 2246 | 2074 | 2074 | -26.3% | **1450** | 1844 | -21.4% |
+| isSortedAndUniquified, 10 | **1537** | 2108 | 2104 | 1981 | 1981 | -22.4% | **1459** | 1817 | -19.7% |
+| searchSorted, 10 | **918** | 1964 | 1951 | 1742 | 1742 | -47.3% | **818** | 1534 | -46.7% |
+| searchSorted, 10, not there | **1068** | 2096 | 2083 | 1869 | 1869 | -42.9% | **968** | 1661 | -41.7% |
+| inSorted, 10 | **883** | 1973 | 1960 | 1641 | 1641 | -46.2% | **783** | 1499 | -47.8% |
+| reverse, 10 | **1770** | 2852 | 2848 | 2825 | 2825 | -37.3% | **1671** | 2507 | -33.3% |
+| uniquifySorted, 10 | **2227** | 3335 | 3331 | 3359 | 3359 | -33.1% | **2109** | 3022 | -30.2% |
+| difference, 10 and as many | **4801** | 5409 | 5402 | 5303 | 5303 | -9.5% | **4722** | 5227 | -9.7% |
+| intersection, 10 and as many | **3876** | 4774 | 4767 | 4516 | 4516 | -14.2% | **3775** | 4418 | -14.6% |
+| union, 10 and as many | **5502** | 6521 | 6514 | 6246 | 6246 | -11.9% | **5382** | 6126 | -12.1% |
+| isSorted, 32 | **4300** | 5684 | 5680 | 5266 | 5266 | -18.3% | **4222** | 5036 | -16.2% |
+| isSortedAndUniquified, 32 | **4331** | 5168 | 5164 | 5107 | 5107 | -15.2% | **4253** | 4943 | -14.0% |
+| searchSorted, 32 | **1326** | 3768 | 3755 | 3512 | 3512 | -62.2% | **1226** | 3304 | -62.9% |
+| searchSorted, 32, not there | **1476** | 3900 | 3887 | 3639 | 3639 | -59.4% | **1376** | 3431 | -59.9% |
+| inSorted, 32 | **1291** | 3777 | 3764 | 3411 | 3411 | -62.2% | **1191** | 3269 | -63.6% |
+| reverse, 32 | **4874** | 7139 | 7135 | 7090 | 7090 | -31.3% | **4775** | 6772 | -29.5% |
+| uniquifySorted, 32 | **6321** | 8777 | 8773 | 8867 | 8867 | -27.9% | **6203** | 8530 | -27.3% |
+| difference, 32 and as many | **14146** | 14227 | 14220 | 14560 | 14560 | -0.5% | **14067** | 14078 | -0.1% |
+| intersection, 32 and as many | **11406** | 12373 | 12366 | 12244 | 12244 | -6.8% | **11305** | 12146 | -6.9% |
+| union, 32 and as many | **16214** | 17660 | 17653 | 17446 | 17446 | -7.1% | **16094** | 17326 | -7.1% |
+
+The methods that sort, look for equal elements and copy. "In no order" are hashes
+of 0, 1, 2 and so on, and no element is there twice:
+
+| Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sort, 0 | **388** | 865 | 861 | 860 | 860 | -54.9% | **288** | 564 | -48.9% |
+| sort, 2, in order | **692** | 1429 | 1425 | 1497 | 1497 | -51.4% | **592** | 1201 | -50.7% |
+| sort, 2, reversed | **791** | 1463 | 1459 | 1539 | 1539 | -45.8% | **691** | 1243 | -44.4% |
+| sort, 2, in no order | **692** | 1429 | 1425 | 1497 | 1497 | -51.4% | **592** | 1201 | -50.7% |
+| sort, 10, in order | **1908** | 2982 | 2978 | 3096 | 3096 | -35.9% | **1808** | 2800 | -35.4% |
+| sort, 10, reversed | 9315 | 3416 | **3412** | 3568 | 3568 | +173.0% | 9215 | **3250** | +183.5% |
+| sort, 10, in no order | 5089 | 4373 | **4368** | 4884 | 4884 | +16.5% | 4989 | **4206** | +18.6% |
+| sort, 32, in order | **5506** | 7544 | 7540 | 7856 | 7856 | -27.0% | **5406** | 7378 | -26.7% |
+| sort, 32, reversed | 47145 | 8792 | **8788** | 9153 | 9153 | +436.5% | 47045 | **8626** | +445.4% |
+| sort, 32, in no order | 50234 | 15727 | **15722** | 17408 | 17408 | +219.5% | 50134 | **15560** | +222.2% |
+| sort, 100, in order | **16132** | 21694 | 21690 | 22618 | 22618 | -25.6% | **16032** | 21528 | -25.5% |
+| sort, 100, reversed | 181655 | 25458 | **25454** | 26465 | 26465 | +613.7% | 181555 | **25292** | +617.8% |
+| sort, 100, in no order | 211512 | 54482 | **54477** | 59399 | 59399 | +288.3% | 211412 | **54315** | +289.2% |
+| sort, 1,000, in order | **158472** | 215778 | 215774 | 224802 | 224802 | -26.6% | **158372** | 215612 | -26.5% |
+| sort, 1,000, reversed | 2691192 | 252842 | **252838** | 262399 | 262399 | +964.4% | 2691092 | **252676** | +965.0% |
+| sort, 1,000, in no order | 3302348 | 744589 | **744584** | 798984 | 798984 | +343.5% | 3302248 | **744422** | +343.6% |
+| insertionSort, 0 | **379** | 930 | 925 | 778 | 778 | -51.3% | **260** | 592 | -56.1% |
+| insertionSort, 2, in order | **683** | 1329 | 1324 | 1203 | 1203 | -43.2% | **564** | 1017 | -44.5% |
+| insertionSort, 2, reversed | **782** | 1382 | 1377 | 1252 | 1252 | -37.5% | **663** | 1066 | -37.8% |
+| insertionSort, 2, in no order | **683** | 1329 | 1324 | 1203 | 1203 | -43.2% | **564** | 1017 | -44.5% |
+| insertionSort, 10, in order | **1899** | 3282 | 3277 | 3396 | 3396 | -42.1% | **1780** | 3092 | -42.4% |
+| insertionSort, 10, reversed | 9306 | 5451 | **5446** | 5637 | 5637 | +70.9% | 9187 | **5261** | +74.6% |
+| insertionSort, 10, in no order | 5080 | 4164 | **4159** | 4290 | 4290 | +22.1% | 4961 | **3974** | +24.8% |
+| insertionSort, 32, in order | **5245** | 8658 | 8653 | 9432 | 9432 | -39.4% | **5126** | 8468 | -39.5% |
+| insertionSort, 32, reversed | 92479 | 32156 | **32151** | 34201 | 34201 | +187.6% | 92360 | **31966** | +188.9% |
+| insertionSort, 32, in no order | 54701 | 21704 | **21699** | 23104 | 23104 | +152.1% | 54582 | **21514** | +153.7% |
+| insertionSort, 100, in order | **15599** | 25324 | 25319 | 28138 | 28138 | -38.4% | **15480** | 25134 | -38.4% |
+| insertionSort, 100, reversed | 903431 | 258568 | **258563** | 275539 | 275539 | +249.4% | 903312 | **258378** | +249.6% |
+| insertionSort, 100, in no order | 430379 | 133612 | **133607** | 142644 | 142644 | +222.1% | 430260 | **133422** | +222.5% |
+| insertionSort, 1,000, in order | **154339** | 252708 | 252703 | 282522 | 282522 | -38.9% | **154220** | 252518 | -38.9% |
+| insertionSort, 1,000, reversed | 90481921 | 23735202 | **23735197** | 25256523 | 25256523 | +281.2% | 90481802 | **23735012** | +281.2% |
+| insertionSort, 1,000, in no order | 46122582 | 12195021 | **12195016** | 12979779 | 12979779 | +278.2% | 46122463 | **12194831** | +278.2% |
+| hasDuplicate, 0 | **497** | 777 | 772 | 680 | 680 | -26.9% | **378** | 428 | -11.7% |
+| hasDuplicate, 2 | 1455 | 1414 | 1409 | **1374** | **1374** | +5.9% | 1336 | **1122** | +19.1% |
+| hasDuplicate, 10 | 6372 | 3188 | **3183** | 3332 | 3332 | +100.2% | 6253 | **2998** | +108.6% |
+| hasDuplicate, 32 | 17569 | 7889 | **7884** | 8513 | 8513 | +122.8% | 17450 | **7699** | +126.7% |
+| hasDuplicate, 100 | 58674 | 23604 | **23599** | 25780 | 25780 | +148.6% | 58555 | **23414** | +150.1% |
+| hasDuplicate, 1,000 | 588656 | 245539 | **245534** | 268587 | 268587 | +139.7% | 588537 | **245349** | +139.9% |
+| copy, 0 | **400** | 921 | 917 | 878 | 878 | -54.4% | **281** | 604 | -53.5% |
+| copy, 2 | **412** | 1347 | 1343 | 1314 | 1314 | -68.6% | **293** | 1040 | -71.8% |
+| copy, 10 | **460** | 3053 | 3049 | 3060 | 3060 | -84.9% | **341** | 2786 | -87.8% |
+| copy, 32 | **594** | 7758 | 7754 | 7875 | 7875 | -92.3% | **475** | 7601 | -93.8% |
+| copy, 100 | **1020** | 22406 | 22402 | 22863 | 22863 | -95.4% | **901** | 22284 | -96.0% |
+| copy, 1,000 | **8360** | 231593 | 231589 | 236550 | 236550 | -96.4% | **8241** | 231471 | -96.4% |
 
 ### Base64
 
@@ -326,6 +383,19 @@ ir-clz is the same as ir here.
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
+- `sort` and `insertionSort` of arrays that are not in order, from 10 elements on
+  here: +16.5% to +964% and +22.1% to +281%. An element that moves up one place
+  takes 181 gas in `insertionSort` and 47 in the original (1,000 elements,
+  reversed). For each Tarn tests both indexes against the size, computes both
+  places from their indexes, and counts the turns beside the place. The original
+  moves one pointer. `sort` also has another algorithm: the original is a quicksort
+  that finds an array in reverse order first, and Tarn's is a Shell sort, which moves
+  elements more often in a long array. A quicksort needs a stack of the parts that
+  are left and a merge sort a second array, and a method has one array.
+- `hasDuplicate` from two elements on, +5.9% to +148.6%. An element takes 589 gas
+  and 247 in the original (100 to 1,000). Tarn writes the zeros of the table one
+  by one, more than two for each element, where the original clears it with one
+  CALLDATACOPY, and each slot is tested against the size.
 - Base64 takes 151,003 gas to encode 1,024 bytes and 191,253 to decode
   the result. Osaka takes 56,154 and 55,695. Each character costs two
   lookups by BYTE to encode and three to decode. The original has one
@@ -363,11 +433,15 @@ rows.
   74 to 96 gas for each element more in the original, and hashing it is 6 of
   these. So the loops by themselves, over arrays that already are in memory, are
   likely lower in the original. One more element in both arrays of `difference`
-  (10 to 32) takes 378 gas in Tarn and 401 in osaka, which with two copies of up
+  (10 to 32) takes 425 gas in Tarn and 401 in osaka, which with two copies of up
   to 90 would leave about 220. That is an estimate: no build without the copy
   was measured. The rows that end in `Calldata` compare without one.
-- `reverse` and `uniquifySorted` change the array in place in the original. Here
-  both return a new one, and so does the Solidity beside it.
+- `copy` is one CALLDATACOPY and a RETURN. The original gets its array in memory
+  from solc and copies it there once more, so the row compares two contracts and not
+  two ways to copy. `sort` of an array in order reads it once and returns it, and
+  there too the copy of solc is a part of the gain.
+- `reverse`, `uniquifySorted`, `sort` and `insertionSort` change the array in place
+  in the original. Here they return a new one, and so does the Solidity beside it.
 - The two compilers choose the order of their tables apart. The columns with the
   method alone leave that out.
 
@@ -384,7 +458,7 @@ since that path has only a check in Rust and no theorem.
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
 | ECDSA | 3,188 | 2,966 | 2,854 | **2,383** | **2,383** | +33.8% |
 | EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
-| LibSort | 2,354 | 1,910 | 1,876 | **1,782** | **1,782** | +32.1% |
+| LibSort | 4,267 | 2,788 | **2,749** | 2,947 | 2,947 | +55.2% |
 | Base64 | 2,455 | 1,407 | **1,348** | 1,741 | 1,741 | +82.1% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -398,7 +472,7 @@ the sizes and not measured, and is without the rest of a creation:
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
 | ECDSA | 4,877,640 | **3,645,990** | +1,231,650 |
 | EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
-| LibSort | 3,601,620 | **2,726,460** | +875,160 |
+| LibSort | 6,528,510 | **4,205,970** | +2,322,540 |
 | Base64 | 3,756,150 | **2,062,440** | +1,693,710 |
 
 FixedPointMathLib is larger than one of the four builds. ECDSA, LibSort and
@@ -415,7 +489,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
 | ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
 | hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
-| sort | `228a43aec855462b4d8e7faf2364b0b0be88e58be684e5840a9d854b408a2c51` |
+| sort | `dddcd2a488047d4ac468c44442c606b34d79ad433e7af66ad79aee56a99d5898` |
 | base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
@@ -425,7 +499,7 @@ The figures are of these codes, which `make check` compares with what it built:
 builds of the original, and asks for the same end and the same bytes, revert
 data included:
 
-- 26 fuzz tests of 5,000 runs each with a fixed seed, over all 81 methods.
+- 27 fuzz tests of 5,000 runs each with a fixed seed, over all 85 methods.
   They also cut words to random sizes, since random words alone are nearly all
   of 250 bits, and take products next to 2^256, quotients that fit by one,
   squares with their neighbours, real dates, and proofs with one bit
@@ -439,12 +513,15 @@ data included:
   a signature up to 100, and messages on both sides of each length with one more
   digit.
 - For LibSort all arrays of up to four of the words 0, 1, 2 and the last one,
-  also in no order, and fuzzed arrays of up to 255 words, in order and not.
+  also in no order, and fuzzed arrays of up to 23 words, in order and not. For
+  the sorts, `hasDuplicate` and `copy` these have up to 59 words, and each length up
+  to 69 is run in order, reversed, in no order and with equal elements, since
+  `sort` takes another way from 25 on.
 - For Base64 the vectors of RFC 4648, every length from 0 to 100 and one of
   4,097 bytes, both alphabets with and without padding, and the comma of RFC
   3501. Each encoding is decoded again. The decoder also gets mixed alphabets,
   short tails and misplaced equals signs.
-- For 28 of the methods, calldata of every length from none to all of it, with
+- For 32 of the methods, calldata of every length from none to all of it, with
   bytes after the arguments, and a call with value.
 - Each custom error by its selector: `MulWadFailed`, `DivWadFailed`,
   `FullMulDivFailed`, `ExpOverflow`, `LnWadUndefined` and `RPowOverflow`.
@@ -519,6 +596,9 @@ axioms, and the storage stays as it was:
 | `eq_iff` | 1 if the bytes are the 32 of the word, and else 0 |
 | `isSorted_iff`, `isSortedAndUniquified_iff` | 1 if no element is below one before it, or if each is above all before it, for any array |
 | `searchSorted_finds`, `inSorted_iff` | For an array in order: whether the element is there, and an index of it, or that of the last element below it, or 0 |
+| `insertionSort_sorts`, `sort_sorts` | For any array: the same elements, each as often, in ascending order |
+| `hasDuplicate_iff` | 1 if an element is there twice, and else 0, for any array |
+| `copy_runs` | The array itself |
 | `reverse_runs` | The elements from the last to the first |
 | `uniquifySorted_runs` | For an array in order: a strictly ascending array of the same elements |
 | `difference_runs`, `intersection_runs`, `union_runs` | For two strictly ascending arrays: a strictly ascending array of what is in the first alone, in both, or in one of them |
@@ -535,9 +615,10 @@ For ECDSA, EfficientHashLib, LibSort and the three forms of `encode` the
 theorems use [Given.lean](hash/formal/Given.lean) to recover the bytes and
 words that the caller gives. They take `Canonical`, that
 the arguments have an encoding of less than 2^256 bytes, and an array or bytes
-of a length below 2^64, of both arrays together in a merge, and of `bytes32[]`
-to hash below 2^59. For arrays in no order the source theorems `*_exact` say which
-function of [Sets.lean](sort/formal/Sets.lean) runs.
+of a length below 2^64, of both arrays together in a merge, of `bytes32[]`
+to hash and an array to `copy` below 2^59, and of one for `hasDuplicate` below
+2^63. For arrays in no order the source theorems `*_exact` say which function
+of [Sets.lean](sort/formal/Sets.lean) runs.
 
 For `decode(string)` the offset and length are below 2^64 and the string
 fits in the calldata. [Alphabet.lean](base64/formal/Alphabet.lean) checks
@@ -567,7 +648,10 @@ What this does not cover:
 - Except for `decode`, the theorems of Spec.lean are about calldata as
   Solidity encodes it. Of any other `Verified.bytecode` says that the bytes
   do what the source does.
-- Gas is outside the model.
+- Gas is outside the model. So nothing is proved of how many steps a sort or the
+  search in the table of `hasDuplicate` takes, and no bound for the worst array.
+  Elements whose hashes end in one slot make `hasDuplicate` quadratic, as they do in
+  the original.
 
 ## sha2
 
@@ -651,12 +735,12 @@ together.
 | date-time | 53 s | 2,501 / 2,554 MB | 256 s | 2,583 / 2,659 MB |
 | ecdsa | 63 s | 1,963 / 2,050 MB | 502 s | 2,211 / 2,272 MB |
 | hash | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
-| sort | 202 s | 2,366 / 2,737 MB | 723 s | 2,482 / 2,735 MB |
+| sort | 450 s | 2,273 / 2,369 MB | 1,399 s | 2,315 / 2,387 MB |
 | sha2 | 95 s | 1,834 / 1,938 MB | 191 s | 2,512 / 2,730 MB |
 
 The audits of bit and date-time were taken on an earlier version of the library.
 Their code is the same to the byte. Most of the time of sort is the search of the
-optimizer.
+optimizer, and its audit is without the build.
 
 For Base64 the times were taken after the search at 1,000 runs.
 `tarn build --proof-only` took 89 s and `lake build +Spec` another 8 s,
@@ -673,7 +757,13 @@ The steps, the constants and the rounding are the original's. These differ:
 - `fullMulDiv` tests the quotient first, and the first mask of `reverseBytes` is
   a constant, as [above](#what-a-gain-is-not).
 - `recover`, `hash`, `eq` and the methods of LibSort read the calldata, and
-  `reverse` and `uniquifySorted` return a new array.
+  `reverse`, `uniquifySorted`, `sort` and `insertionSort` return a new array.
+- `sort` is an insertion sort up to 24 elements and a Shell sort above, where each
+  gap is a third of the one before, down to 1. The original is a quicksort.
+  `insertionSort` puts each element in its place as it reads it, where the original
+  has the array in memory.
+- The table of `hasDuplicate` has `2 * n + 1` slots with an index and 1 in each, and
+  the original one of a power of 2 with pointers. The hash is the same.
 - Base64 reads the calldata, looks up characters with BYTE and collects the
   answer a word at a time. The original has its tables in memory and writes
   four or three bytes at a time.
@@ -683,9 +773,8 @@ The steps, the constants and the rounding are the original's. These differ:
 - The decimal digits of a length are a branch for each number of digits. The
   original has a loop.
 - The table of `sort` lists its methods in another order than LibSort.sol has
-  them, and so does the Solidity beside it. The nine are asked for one after
-  another, 22 gas each, so another order moves a call by at most 176 gas and the
-  method alone by none. Each row of LibSort is lower by 285 gas or more.
+  them, and so does the Solidity beside it. The 13 are found by halves of their
+  selectors, for 78 to 120 gas.
 - `hash` of a part cuts `end` to the length by a branch. The original has a
   formula without one, which Tarn [refuses](#what-tarn-cannot-do-yet).
 - `Words.lean` names the operations on words, `add` or `shl`, since the source
@@ -697,6 +786,7 @@ The steps, the constants and the rounding are the original's. These differ:
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
 | `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
+| `hasDuplicate` tests the size of its table against 2^64 | [sort](sort/formal/Main.lean) | The same: a loop writes the zeros of the table |
 | Both loops of Base64 test the number of groups against 2^64 first | [base64](base64/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes. It takes one from a test of the count itself and not from one of the length that the count comes from. Neither test can fail, since the length is below 2^64 |
 | `decode(string)` reads the offset and length itself | [base64](base64/formal/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
@@ -724,6 +814,11 @@ Met on the way and left as it is, with no change of the compiler:
    for Witness").
 7. Offsets of arrays that solc takes and Tarn refuses, as in
    [the table above](#what-is-checked-by-running).
+8. One array in memory at a time, a loop for its zeros, and a test of the index at
+   each read and write, as [above](#where-tarn-loses).
+9. The stack is arranged for a contract as a whole, so one method can cost another
+   gas. With the four new methods a turn of `difference` takes 425 gas, and took 378
+   without them.
 
 ## Reproduce
 

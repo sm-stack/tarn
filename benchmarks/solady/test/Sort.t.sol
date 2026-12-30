@@ -8,6 +8,10 @@ contract SortTest is Beside {
     string constant STRICT = "isSortedAndUniquified(uint256[])";
     string constant SEARCH = "searchSorted(uint256[],uint256)";
     string constant IN = "inSorted(uint256[],uint256)";
+    string constant INSERTION = "insertionSort(uint256[])";
+    string constant SORT = "sort(uint256[])";
+    string constant TWICE = "hasDuplicate(uint256[])";
+    string constant COPY = "copy(uint256[])";
     string constant REVERSE = "reverse(uint256[])";
     string constant UNIQUIFY = "uniquifySorted(uint256[])";
     string constant DIFFERENCE = "difference(uint256[],uint256[])";
@@ -52,6 +56,53 @@ contract SortTest is Beside {
         (bool ok, bytes memory out) = same(method, args);
         require(ok, method);
         return abi.decode(out, (uint256[]));
+    }
+
+    function equal(string memory method, uint256[] memory a, uint256[] memory wanted) private view {
+        require(keccak256(abi.encode(list(method, abi.encode(a)))) == keccak256(abi.encode(wanted)), method);
+    }
+
+    /// What puts an array in order, looks for equal elements and copies it.
+    function put(uint256[] memory a) private view {
+        bool twice = false;
+        for (uint256 i = 0; i < a.length; i++) {
+            for (uint256 j = 0; j < i; j++) {
+                twice = twice || a[i] == a[j];
+            }
+        }
+        flag(TWICE, abi.encode(a), twice);
+        equal(COPY, a, a);
+        uint256[] memory wanted = sorted(abi.decode(abi.encode(a), (uint256[])));
+        equal(INSERTION, a, wanted);
+        equal(SORT, a, wanted);
+    }
+
+    /// Both ways of `sort`, which has one for more than 24 elements: arrays in no
+    /// order, in order, with one element out of its place and from the last to the
+    /// first. A small `top` makes many equal.
+    function testFuzz_put(uint256 seed, uint8 size, uint8 top) public view {
+        uint256[] memory a = some(seed, size % 60, top);
+        put(a);
+        sorted(a);
+        put(a);
+        if (a.length == 0) return;
+        a[seed % a.length] = sized(~seed);
+        put(a);
+        put(list(REVERSE, abi.encode(sorted(a))));
+    }
+
+    /// Each length on both sides of 24, where `sort` changes its way.
+    function test_lengths() public view {
+        for (uint256 n = 0; n < 70; n++) {
+            this.length(n);
+        }
+    }
+
+    function length(uint256 n) external view {
+        put(some(n, n, 0));
+        put(some(n, n, n / 2));
+        put(steps(n, 1));
+        put(list(REVERSE, abi.encode(steps(n, 1))));
     }
 
     /// What each method answers, for an array in order or not.
@@ -157,6 +208,7 @@ contract SortTest is Beside {
             a[i] = w[(k >> 2 * i) % 4];
         }
         one(a);
+        put(a);
         uint256[] memory b = new uint256[](2);
         (b[0], b[1]) = (1, MAX);
         same(UNION, abi.encode(a, b));
@@ -184,8 +236,8 @@ contract SortTest is Beside {
 
     function encoded(uint256 offset, uint256 length, bytes32 a, bytes32 b) private view {
         bytes memory args = abi.encode(offset, length, a, b);
-        string[4] memory methods = [SORTED, STRICT, REVERSE, UNIQUIFY];
-        for (uint256 i = 0; i < 4; i++) {
+        string[8] memory methods = [SORTED, STRICT, REVERSE, UNIQUIFY, INSERTION, SORT, TWICE, COPY];
+        for (uint256 i = 0; i < 8; i++) {
             (bool taken, bytes memory out) = TARN.staticcall(data(methods[i], args));
             (bool wanted, bytes memory answer) = original(2).staticcall(data(methods[i], args));
             if (taken) {
@@ -201,6 +253,10 @@ contract SortTest is Beside {
         uint256[] memory a = some(1, 2, 0);
         malformed(SORTED, abi.encode(a));
         malformed(SEARCH, abi.encode(a, 1));
+        malformed(INSERTION, abi.encode(a));
+        malformed(SORT, abi.encode(a));
+        malformed(TWICE, abi.encode(a));
+        malformed(COPY, abi.encode(a));
         malformed(REVERSE, abi.encode(a));
         malformed(UNION, abi.encode(a, a));
     }
@@ -219,6 +275,32 @@ contract SortTest is Beside {
         for (uint256 i = 0; i < 4; i++) {
             each(sizes[i]);
         }
+        uint256[] memory none = new uint256[](0);
+        ordering(0, "", none);
+        row("hasDuplicate, 0", TWICE, abi.encode(none));
+        row("copy, 0", COPY, abi.encode(none));
+        uint256[5] memory more = [uint256(2), 10, 32, 100, 1000];
+        for (uint256 i = 0; i < 5; i++) {
+            uint256[] memory a = steps(more[i], 3);
+            ordering(more[i], ", in order", a);
+            for (uint256 j = 0; j < a.length; j++) {
+                a[j] = (a.length - j) * 3;
+            }
+            ordering(more[i], ", reversed", a);
+            for (uint256 j = 0; j < a.length; j++) {
+                a[j] = uint256(keccak256(abi.encode(j)));
+            }
+            ordering(more[i], ", in no order", a);
+            string memory size = string.concat(", ", vm.toString(more[i]));
+            row(string.concat("hasDuplicate", size), TWICE, abi.encode(a));
+            row(string.concat("copy", size), COPY, abi.encode(a));
+        }
+    }
+
+    function ordering(uint256 n, string memory how, uint256[] memory a) private {
+        string memory size = string.concat(", ", vm.toString(n), how);
+        row(string.concat("sort", size), SORT, abi.encode(a));
+        row(string.concat("insertionSort", size), INSERTION, abi.encode(a));
     }
 
     function each(uint256 n) private {

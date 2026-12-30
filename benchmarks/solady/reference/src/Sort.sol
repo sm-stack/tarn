@@ -43,4 +43,22 @@ contract Sort {
     function union(uint256[] memory a, uint256[] memory b) external pure returns (uint256[] memory) {
         return Lib.union(a, b);
     }
+
+    function insertionSort(uint256[] memory a) external pure returns (uint256[] memory) {
+        Lib.insertionSort(a);
+        return a;
+    }
+
+    function sort(uint256[] memory a) external pure returns (uint256[] memory) {
+        Lib.sort(a);
+        return a;
+    }
+
+    function hasDuplicate(uint256[] memory a) external pure returns (bool) {
+        return Lib.hasDuplicate(a);
+    }
+
+    function copy(uint256[] memory a) external pure returns (uint256[] memory) {
+        return Lib.copy(a);
+    }
 }
