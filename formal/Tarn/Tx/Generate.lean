@@ -347,11 +347,12 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
   let mut s := {start with pc := 0}
   let mut ids := #[]
   let mut count := 0
+  let low := w.low.toArray
   let rec guess (s : CState) : List Nat → Option (Array Nat × CState × List Nat)
     | [] => none
     | j::rest =>
       -- A hash of parts of words takes a second witness, unused here.
-      let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
+      let js := match low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
       match cstep P c s js with
       | .next t [] => some (js.toArray,t,rest)
       | _ => guess s rest
@@ -444,15 +445,18 @@ def Heads.limit : Nat := 1024
     or none. The last one comes first, since that is how the layout by the
     present scheduler has them. Below `n` no node changes in a turn. -/
 private def heads (g : Nodes) (w : Witness) (n : Nat) (tags : List Tag) (ids : List (Nat × Nat)) : Option Heads :=
-  let carried (a : Tag) := ids.filterMap fun p =>
+  -- Building the context once matters when many initial words are equal.
+  let c := bare w.low
+  let names := index w.ids
+  let src := g.length
+  let carried (a : Tag) := ids.filterMap fun (id,x) =>
     match a with
-    | .val i b => if i == w.atN p.2 then some (Tag.val (w.atN p.1) b) else none
-    | _ => if operands g w [a] [p.2] then some (Tag.is (w.atN p.1)) else none
+    | .val i b => if i == mw names x then some (Tag.val (mw names id) b) else none
+    | _ => if x < src && exactIs P c a (mw names x) then some (Tag.is (mw names id)) else none
+  let choices := tags.map carried
   Heads.settle {
-    names := (ids.map fun p => Tag.is (w.atN p.1)) ++ (tags.flatMap carried).filter (· matches .val ..)
-    slots := tags.map fun a =>
-      (carried a).reverse ++
-        if lasting n a then [a] else []}
+    names := (ids.map fun p => Tag.is (mw names p.1)) ++ choices.flatten.filter (· matches .val ..)
+    slots := tags.zipWith (fun a can => can.reverse ++ if lasting n a then [a] else []) choices}
 
 /-- How a flow and its region know each other. -/
 inductive Role where
@@ -566,10 +570,39 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : C
     | .error {said := s!"no words for the join at PC {t.pc}, {OrderedText.state t}", waits := if all.isEmpty then some (hidden t) else do (← all.mapM (parting w names t.tags ·.tags (← goal).tags)).flatten}
   return {spans := [(l.key s,b),(l.key t,⟨0,[]⟩)], exit := some j, others}
 
+/-- The scheduler names the carried words by their lowered positions. Recover
+    the source IDs before reordering the witness. This is only a search hint,
+    never part of the checked layout. -/
+abbrev HeadHints := List (Nat × List (Option Nat))
+
+private def headHints (path : String) (w : Witness) : IO HeadHints := do
+  unless ← System.FilePath.pathExists path do return []
+  let low := w.low.toArray
+  let source (i : Nat) := match low[i]? with | some (.wvar j) => some j | _ => none
+  return ((← IO.FS.readFile path).splitOn "\n").filterMap fun row => do
+    let i::stack ← (OrderedText.words row).mapM String.toNat? | none
+    return (← source i, stack.map source)
+
+/-- Distinguish equally initialized words without trying their permutations.
+    Keep the ordinary search if any choice is missing or inconsistent. -/
+private def Heads.suggest (h : Heads) (w : Witness) (loop : Head) (hints : HeadHints) : Option Heads := do
+  let row ← hints.lookup loop.i
+  _root_.guard (row.length == h.slots.length)
+  let names := index w.ids
+  let slots ← (h.slots.zip row).mapM fun (can,name) => do
+    let id := (name.filter loop.ids.contains).map (mw names)
+    let fits := can.filter fun t => match id,t with
+      | some j,.is k | some j,.val k _ => j == k
+      | some _,_ => false
+      | none,_ => !h.names.contains t
+    let [t] := fits | none
+    return [t]
+  {h with slots}.settle
+
 /-- A loop from `s` on, where `turn` goes through a turn from a head state and
     gives the state after the loop, and `rest` goes on from there. While a
     buffer is open a head state says nothing of the bytes in it. -/
-partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
+partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
     (turn : CState → Except Fault (Discovery × CState)) (rest : CState → Except Fault Discovery) : Except Fault Discovery := do
   -- A guard right before the loop ends at a JUMPDEST of its own.
   let dest pc := opcode code pc == some (.jumpdest,pc+1)
@@ -579,7 +612,11 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
   let mut failed : Fault := s!"no loop head after PC {s.pc}"
   -- The open slots of the loops around this one that some way here waits for.
   let mut waits := if first.isSome then some [] else none
-  for head in first.toList ++ later.toList do
+  -- A guard's landing pad may be followed by a long stack setup. Try
+  -- the next destination first if this stack has the wrong height.
+  let pads := first.toList ++ later.toList
+  let wrongHeight := (hints.lookup h.i).any (·.length != s.tags.length)
+  for head in (if wrongHeight then pads.reverse else pads) do
     let (b,t) ← match span w code s (some head) (h.xs.head?.map w.atN) with
       | .ok r => pure r
       | .error e =>
@@ -596,6 +633,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
       | failed := s!"no head state at PC {t.pc}, {OrderedText.state t}"
         waits := none
         continue
+    let start := (start.suggest w h hints).getD start
     let mut left := [start]
     -- Names for a slot that no failure asked for. They wait until none is left
     -- of a slot that one did, since a wrong name there can be all that failed.
@@ -645,7 +683,7 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
   -- A guard that ends in shared code goes back from there first.
   let some (xs,u) := cross w code l s none | .error failed
   if u.pc == s.pc then .error failed
-  let next ← headed g w code l h binds built u turn rest
+  let next ← headed hints g w code l h binds built u turn rest
   return {next with spans := xs ++ next.spans}
 
 /-- The first PC from `s` on at which `is` holds and that `rule` allows. A
@@ -735,13 +773,13 @@ def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option
 /-- `discover` while a buffer is open from `base` on, where `stop` has the
     nodes of the ends and `over` what it lies on. `fin` goes on from the state in which
     the bytes are complete. -/
-partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
+partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
     (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) (over : Option (Nat × Nat)) :
     Grow → List Nat → Stop → CState → Option Turn → (parents : List (Nat × Option (Nat × Nat)) := []) → Except Fault Discovery
   | p,fs,stop,s,turn,parents => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Stop) (s : CState) := do
-      let next ← grown g w code l base fin over p fs stop s turn parents
+      let next ← grown hints g w code l base fin over p fs stop s turn parents
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
@@ -834,10 +872,10 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
           return ← on xs rest (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_} t
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
-      headed g w code l h body.binds true s (fun j => do
+      headed hints g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
-        let inner ← grown g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
+        let inner ← grown hints g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (tallied g h (kept g h.ids fs)) head y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
@@ -849,7 +887,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
     | .built start room wide b f out p => do
       if wide.isNone && f.across then
         unless b.suffix do throw "a suffix may only append to its list"
-        return ← grown g w code l base (fun _ stop' size t => do
+        return ← grown hints g w code l base (fun _ stop' size t => do
           let (xs,u) ← passed g w code l base over f stop'.top size fs out t
           let some u := u | return {spans := xs}
           on xs p (kept g out.binds fs) stop u) over b fs stop s none parents
@@ -859,7 +897,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
         unless reserved c roof stop.top each count do throw s!"node {roof} does not leave room for a list that grows under another"
       unless beyond c start end_ (32*room) do throw s!"bytes at node {start} do not start behind those that are open"
       unless s.tags.all flat do throw s!"a word on the stack at PC {s.pc} is of the open buffer, {OrderedText.state s}"
-      grown g w code l base (fun fs' stop' size s => do
+      grown hints g w code l base (fun fs' stop' size s => do
         let (ys,u) ← passed g w code l base (some (end_,room)) f stop'.top size fs' out s
         let some u := u | return {spans := ys}
         let stop ← if wide.isNone then pure stop else
@@ -890,7 +928,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless Stand.starts ⟨over,0,parents⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
       on [] p fs {stop with top := stop'} {s with mem := remember flat s.mem}
 
-partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
+private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
     Flow → CState → Option CState → (turn : Option (CState × Option (Nat × CState)) := none) → (fs : List Nat := []) → (entered : Bool := false) →
       Except Fault Discovery
   | p,s,goal,turn,fs,entered => do
@@ -905,10 +943,10 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let u : CState := ⟨back,tags.drop params,[]⟩
         let after := past (params+steps) p
         let bound := p.binds.take (p.binds.length - after.binds.length)
-        let next ← discover a w code l role after u goal turn (kept a.nodes bound fs)
+        let next ← discoverWith hints a w code l role after u goal turn (kept a.nodes bound fs)
         return {next with spans := f ++ next.spans, calls := (t,u) :: next.calls}
     let onward (xs : Spans) (u : CState) := do
-      let next ← discover a w code l role p u goal turn fs true
+      let next ← discoverWith hints a w code l role p u goal turn fs true
       return {next with spans := xs ++ next.spans}
     -- The head of a loop can stand right before a JUMP into shared code, so
     -- `headed` looks for it first and crosses by itself.
@@ -924,14 +962,14 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     if let .built base start b xs o p := p then
       if let some why := uncounted a.nodes false b fs then .error {said := why, final := true}
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {OrderedText.state s}"
-      return ← grown a.nodes w code l base (fun fs stop size s => do
+      return ← grown hints a.nodes w code l base (fun fs stop size s => do
         let (f,u) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o s
         let some u := u | return {spans := f}
-        let next ← discover a w code l role p u goal turn (kept a.nodes o.binds fs)
+        let next ← discoverWith hints a w code l role p u goal turn (kept a.nodes o.binds fs)
         return {next with spans := f ++ next.spans}) none b fs start t none
     if let .read q@(.data _ i) j p := p then
       let (f,u) ← placeAt w code l (some (w.atN i)) "read of a table" (dataStart code) (reads a.nodes w code · fs q j) s
-      let next ← discover a w code l role p u goal turn (kept a.nodes [j] fs)
+      let next ← discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       return {next with spans := f ++ next.spans}
     let c := bare a.nodes
     let stop (what : String) (p : Nat → Bool) : Except Fault (Option Nat) := do
@@ -984,40 +1022,40 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .method p => do
         -- `checkFrom` forgets `fs` here, and a block has no marks: where what
         -- follows needs one of them, `carve` makes one block of both parts.
-        let inner ← discover a w code l role p s goal turn fs
+        let inner ← discoverWith hints a w code l role p s goal turn fs
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {OrderedText.state t}")
         let (f,r) ← reach w code l v
         unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
-        let next ← discover a w code l role p u goal turn (learn c 16 true i fs)
+        let next ← discoverWith hints a w code l role p u goal turn (learn c 16 true i fs)
         pure {next with spans := f ++ next.spans}
       | .revert x => do
         unless raises a.nodes w code t x do .error (halted code t s!"revert at PC {t.pc}, {OrderedText.state t}")
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {OrderedText.state t}")
-        let yes ← discover a w code l role y u goal turn (learn c 16 true i fs)
-        let no ← discover a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
+        let yes ← discoverWith hints a w code l role y u goal turn (learn c 16 true i fs)
+        let no ← discoverWith hints a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               exit := yes.exit <|> no.exit, others := yes.others ++ no.others,
               methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
         let some u := reads a.nodes w code t fs q j | .error (stopped code t s!"read {repr q} at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
+        discoverWith hints a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | .error (stopped code t s!"write at PC {t.pc}")
-        discover a w code l role p u goal turn fs
+        discoverWith hints a w code l role p u goal turn fs
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | .error (stopped code t s!"log at PC {t.pc}")
-        discover a w code l role p u goal turn fs
+        discoverWith hints a w code l role p u goal turn fs
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"fork at PC {t.pc}")
         -- The arm after the JUMPI jumps to the join, and the other one can
         -- fall into it.
         let arm (yes : Bool) (goal : Option CState) :=
-          if yes then discover a w code l role y u goal turn (learn c 16 true i fs)
-          else discover a w code l role n v goal turn (learn c 16 false i fs)
+          if yes then discoverWith hints a w code l role y u goal turn (learn c 16 true i fs)
+          else discoverWith hints a w code l role n v goal turn (learn c 16 false i fs)
         let first := u.pc == t.pc+1
         -- A method that is asked for alone does not come to the join.
         let one ← arm first none
@@ -1037,7 +1075,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
             named e
             failed := (failed.map (·.or e)).getD e
           | .ok (left,right) =>
-            match discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs) with
+            match discoverWith hints a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs) with
             | .error e =>
               named e
               later := (later.map (·.or e)).getD e
@@ -1061,35 +1099,35 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         pure {exit := some j}
       | .closed pc xs j p => do
         let some u := checkCall a.nodes w code t pc xs j | .error (halted code t s!"precompile {pc.addr} at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
         let some u := make a.nodes w code l.image t v salt x j | .error (halted code t s!"creation at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (address c j (kept a.nodes [j] fs))
+        discoverWith hints a w code l role p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
         let some u := look a.nodes w code t q j | .error (stopped code t s!"question {repr q} at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
         let some u := codeCopy a.nodes w code t i off js | .error (halted code t s!"copy of code at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes js fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes js fs)
       | .destroys i => do
         unless destroys a.nodes w code t i do .error (stopped code t s!"SELFDESTRUCT at PC {t.pc}, {OrderedText.state t}")
         pure {}
       | .reply i j p => do
         let some u := copy a.nodes w code t i j | .error (halted code t s!"copy of a reply at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
         unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
         pure {}
       | .loop h body rest => do
-        return ← headed a.nodes w code l h body.binds false s (fun j => do
+        return ← headed hints a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
           let some (x,y) := loopFork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
-          let inner ← discover a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
+          let inner ← discoverWith hints a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
-            discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
+            discoverWith hints a w code l role rest y goal turn (kept a.nodes h.ids fs)
       | .alias y j p => do
         -- No instruction says where. Take the first place that leads on, and
         -- as the checker does, the first slot there.
@@ -1105,7 +1143,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           let here := if pc == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some pc) (some (w.atN y))
           if let .ok (b,t) := here then
             for u in rename a.nodes w t y j do
-              match discover a w code l role p u goal turn (kept a.nodes [j] fs) with
+              match discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs) with
               | .ok next => return if pc == s.pc then next else {next with spans := (l.key s,b)::next.spans}
               | .error e =>
                 if e.final || e.waits.any (!·.isEmpty) then .error e
@@ -1126,7 +1164,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         pure {}
       | .arg i j p => do
         let some u := arg w code t l.image i j | .error (halted code t s!"argument {i} at PC {t.pc}, {OrderedText.state t}")
-        discover a w code l role p u goal turn (kept a.nodes [j] fs)
+        discoverWith hints a w code l role p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
         unless installs a.nodes w code t l.image xs do .error (halted code t s!"deploy at PC {t.pc}, {OrderedText.state t}")
         pure {}
@@ -1143,6 +1181,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
             .error {said := s!"joined return at PC {r.pc}, {OrderedText.state r}", waits}
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
+
+def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :=
+  discoverWith [] a w code l role
 
 /-- Where the body of a block goes on to its exit. A state between blocks says
     nothing of memory. -/
@@ -1271,7 +1312,8 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← proposal a.nodes ("../out/" ++ graphName) path
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
-  let found (w : Witness) := return (w,← discover a w code (layout [] [] image sites data) none a.body (cut 0 []) none)
+  let hints ← headHints (path ++ ".heads") w
+  let found (w : Witness) := return (w,← discoverWith hints a w code (layout [] [] image sites data) none a.body (cut 0 []) none)
   -- The second order is for the few that need it: any other keeps its witness.
   let (w,d) ← IO.ofExcept <| match found w with
     | .ok x => .ok x

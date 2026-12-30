@@ -205,6 +205,8 @@ pub struct Raise {
 
 #[derive(Clone)]
 pub struct Structured {
+    /// Lowered index and stack words, top first, for ordered loop discovery.
+    pub head_stacks: Vec<Vec<u32>>,
     /// This frame before the schedules that are tried last. Two copies of a
     /// graph are compared by it.
     pub early: Option<Box<Structured>>,

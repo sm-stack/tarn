@@ -972,9 +972,20 @@ fn testing_a_dynamic_bound_at_the_foot_preserves_zero_turns() {
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.
-    let (_, _, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
+    let (low, words, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
         S 4 0\nwmul 4 2\nwadd 5 8\neffect SStore 6 4 9\nU 1\nwadd 4 11\neffect Carry 10 12\neffect Carry 13 9\n\
         effect Next 14 13 14\nU ff\neffect SStore 6 16 5\neffect Return 17 5\neffect Select 6 7 15 18\nO 19\n");
+    // The index and the sum both start at zero. Name each exactly
+    // once in the hint even though the two seed literals are equal.
+    let carried = low.ops.iter().find_map(|op| match op {
+        LOp::Effect(crate::graph::Effect::Head, first, _) => Some(first.words()),
+        _ => None,
+    }).unwrap();
+    let [hint] = built.head_stacks.as_slice() else { panic!("expected one loop") };
+    assert_eq!(hint[0], words.places.node[carried[0] as usize]);
+    for v in carried {
+        assert_eq!(hint[1..].iter().filter(|&&x| x == words.places.node[v as usize]).count(), 1);
+    }
     let code = built.linked();
     let mut spent = Vec::new();
 

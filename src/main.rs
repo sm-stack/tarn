@@ -1653,6 +1653,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
         }
         write_sites(outdir, name, outlined.as_ref());
+        let heads = format!("{outdir}/{name}.heads");
+        if ordered && !built.head_stacks.is_empty() {
+            let rows = built.head_stacks.iter().map(|row| row.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+            write(heads, rows.collect::<Vec<_>>().join("\n") + "\n");
+        } else {
+            remove(&heads);
+        }
         if !built.external_rom.is_empty() {
             write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
         }
