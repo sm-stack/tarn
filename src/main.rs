@@ -762,7 +762,7 @@ impl Kernel {
             }
             let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
             let at = lowered.len();
-            let words = match self.words(shared, &low) {
+            let mut words = match self.words(shared, &low) {
                 Ok(words) => words,
                 Err(why) => {
                     println!("  [{label}, {how}] not used: {}", said(why));
@@ -790,6 +790,7 @@ impl Kernel {
                 Ok(built) => {
                     if ordered && opt.fast && built.under.is_empty() {
                         println!("  [{label}, {how}] first layout: {} B", built.linked().len());
+                        if !built.foot_tests { words.omit_foot_tests(); }
                         return Some((built, words));
                     }
                     probe(&built);
@@ -849,7 +850,11 @@ impl Kernel {
                 let how = self.copies[copy].how;
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
-                        if opt.fast && built.under.is_empty() { return Some((built, lowered[at].take()?.1)); }
+                        if opt.fast && built.under.is_empty() {
+                            let mut words = lowered[at].take()?.1;
+                            if !built.foot_tests { words.omit_foot_tests(); }
+                            return Some((built, words));
+                        }
                         probe(&built);
                         println!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
                         if best.as_ref().is_none_or(|(kept, _)| raised(&built) < raised(kept)) { best = Some((built, at)); }
