@@ -23,6 +23,54 @@ private theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) 
   subst op
   exact ⟨next,dec,h⟩
 
+/-- A branch in a packed account uses the new destination. Check both
+    possible successors against the mapping. The original PUSH width
+    does not determine the size of the relocated instruction. -/
+def mappedJump (page : List Nat) (loc : Nat → Option Nat)
+    (pc dest fall : Nat) (conditional : Bool) : Bool :=
+  match loc pc, loc dest with
+  | some p, some d =>
+    EVM.isDest page d &&
+      match path page p [.push d, if conditional then .jumpi else .jump] with
+      | some q => !conditional || loc fall == some q
+      | none => false
+  | _,_ => false
+
+theorem mappedJump_ok {page loc pc dest fall conditional cd own ret mem st out}
+    (h : mappedJump page loc pc dest fall conditional = true)
+    (test : Nat) {p : Nat} (atPc : loc pc = some p)
+    (k : ∀ q, loc (if conditional && test == 0 then fall else dest) = some q →
+      From cd page (frame ⟨q,st,mem⟩ own ret) out) :
+    From cd page (frame ⟨p,if conditional then test::st else st,mem⟩ own ret) out := by
+  unfold mappedJump at h
+  rw [atPc] at h
+  cases to : loc dest with
+  | none => simp [to] at h
+  | some d =>
+    simp only [to,Bool.and_eq_true] at h
+    obtain ⟨valid,h⟩ := h
+    split at h <;> try contradiction
+    rename_i q ops
+    obtain ⟨a,u,ops⟩ := cons ops
+    obtain ⟨_,j,ops⟩ := cons ops
+    cases ops
+    refine onward (m' := frame ⟨a,d::(if conditional then test::st else st),mem⟩ own ret)
+      (step_next (i := .push d) u rfl) ?_
+    cases conditional with
+    | false =>
+      refine onward ?_ (k d to)
+      simp only [Bool.false_eq_true,ite_false] at j ⊢
+      simp only [EVM.step,frame,j,EVM.execute,EVM.ofStock,valid,ite_true]
+    | true =>
+      simp only [ite_true] at j ⊢
+      cases test with
+      | zero =>
+        refine onward ?_ (k q (eq_of_beq h))
+        simp only [EVM.step,frame,j,EVM.execute,EVM.ofStock,ite_true]
+      | succ n =>
+        refine onward ?_ (k d to)
+        simp only [EVM.step,frame,j,EVM.execute,EVM.ofStock,valid,Nat.succ_ne_zero,ite_false,ite_true]
+
 /-- Relocating a ROM read changes the offset literal and the copy
     instruction. Check the entire replacement, including the scratch address. -/
 def tableRead (page : List Nat) (pc dest addr : Nat) : Option Nat := do

@@ -104,3 +104,19 @@ example : PackedCall.tableRead (romRead 0 0x3c) 0 1 4097 = none := by decide
 example : PackedCall.tableRead (romRead 0 0x3c) 0 2 4096 = none := by decide
 /-- info: 'Tarn.Tx.PackedCall.tableRead_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.tableRead_ok
+
+-- A PUSH3 of an old PC becomes a PUSH2. The fall-through and the taken
+-- edge must both still be correct. A PUSH payload is never a target.
+private def mapped (dest fall : Nat) : Nat → Option Nat
+  | 66000 => some 0
+  | 66005 => some fall
+  | 67000 => some dest
+  | _ => none
+private def branch (d op : Nat) := [0x61,0,d,op,0x60,0x5b,0x5b]
+example : PackedCall.mappedJump (branch 6 0x57) (mapped 6 4) 66000 67000 66005 true = true := by decide
+example : PackedCall.mappedJump (branch 6 0x57) (mapped 6 5) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (branch 5 0x57) (mapped 5 4) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (branch 5 0x56) (mapped 6 4) 66000 67000 66005 false = false := by decide
+example : PackedCall.mappedJump (branch 6 0x56) (mapped 6 4) 66000 67000 66005 false = true := by decide
+/-- info: 'Tarn.Tx.PackedCall.mappedJump_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.mappedJump_ok
