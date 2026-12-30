@@ -60,7 +60,7 @@ def backward : (k : Nat) → Nat → Coeff k → Coeff k
 def reciprocal : Nat → Nat → Nat → Bool
   | 0, _, _ => true
   | k+1, t, r =>
-      (-(z r : Int) * z t) % 12289 == 1 &&
+      decide ((-(z r : Int) * z t) % 12289 = 1) &&
       reciprocal k (2*t) (2*r+1) && reciprocal k (2*t+1) (2*r)
 
 private theorem cancel (a b d x y : Int) (h : a * b % 12289 = 1) :
@@ -77,7 +77,7 @@ private theorem roundTrip (k t r : Nat) (v : Coeff k) (i : Path k)
   induction k generalizing t r with
   | zero => simp [forward, backward]
   | succ k ih =>
-    simp only [reciprocal, Bool.and_eq_true, beq_iff_eq] at ok
+    simp only [reciprocal, Bool.and_eq_true, decide_eq_true_eq] at ok
     cases i with
     | bit b i =>
       rw [backward]
