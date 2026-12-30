@@ -1,13 +1,13 @@
 ---
 title: Specs of Stateful Contracts
-description: State what a method with storage, events and calls does with the five claims of Tarn.Tx.Claims, prove it with tx_spec, carry it to the deployed bytecode and read it with tarn audit --claim.
+description: State what a method with storage, events and calls does with the five claims of Tarn.Tx.Claims, prove it with tarn_spec, carry it to the deployed bytecode and read it with tarn audit --claim.
 showAskAi: false
 ---
 
 # Specs of Stateful Contracts [Claim, prove and read what a `Tx` method does]
 
 `tarn build` proves that the bytecode of a [stateful project](/getting-started/stateful)
-does what `Main.lean` says. What you meant by it goes into `formal/Spec.lean`:
+does what `Main.lean` says. What you meant by it goes into `src/Spec.lean`:
 
 ```lean
 import Statements
@@ -23,7 +23,7 @@ def owner (s : Own) : Nat := (Till.owner.field.value s).val
 theorem setFee_succeeds (bps : U256) :
     Tx.Succeeds .any (fun cd s => cd.static = false ∧ cd.sender = owner s ∧ bps.val ≤ 1000) (setFee bps)
       fun _ _ _ t => fee t = bps.val := by
-  tx_spec [fee, owner]
+  tarn_spec [fee, owner]
 ```
 
 A claim specifies the allowed external callee responses, a precondition on the
@@ -48,7 +48,7 @@ consists of 51 pinned lines defining five claim predicates:
 A method that always reverts vacuously satisfies every `Tx.OnSuccess` and every
 `Tx.Keeps`. Pair each partial claim with a `Tx.Succeeds` stating the exact
 conditions under which the call must return. `tarn audit` warns if
-`formal/Spec.lean` contains only claims that allow reverts.
+`src/Spec.lean` contains only claims that allow reverts.
 :::
 
 Here are the matching partial-correctness and revert claims for `setFee`:
@@ -58,13 +58,13 @@ Here are the matching partial-correctness and revert claims for `setFee`:
 theorem setFee_result (bps : U256) :
     Tx.OnSuccess .any (fun _ _ => True) (setFee bps) fun cd s _ t =>
       cd.sender = owner s ∧ bps.val ≤ 1000 ∧ fee t = bps.val ∧ owner t = owner s := by
-  tx_spec [fee, owner]
+  tarn_spec [fee, owner]
 
 /-- Anyone else is refused, with their address in the error. -/
 theorem setFee_refused (bps : U256) :
     Tx.RevertsWith .any (fun cd s => cd.sender ≠ owner s) (setFee bps)
       fun cd _ => Ownable.unauthorized (Address.ofWord cd.sender) := by
-  tx_spec [owner]
+  tarn_spec [owner]
 ```
 
 Two more pitfalls are demonstrated as counterexample theorems in
@@ -86,22 +86,22 @@ Two more pitfalls are demonstrated as counterexample theorems in
 | `Preserves I` | Any callee invoked while invariant `I` holds returns with `I` still holding |
 
 Every predicate except `.any` is an explicit assumption visible in the theorem
-statement. [examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/formal/Spec.lean)
+statement. [examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/src/Spec.lean)
 proves `deposit` under the `Reentered dispatch` assumption and proves in
 `token_keeps` that its reentrancy lock preserves storage while held.
-[tests/std](https://github.com/sm-stack/tarn/blob/main/tests/std/formal/Spec.lean)
+[tests/std](https://github.com/sm-stack/tarn/blob/main/tests/std/src/Spec.lean)
 proves `withdraw` under `Locked lock`.
 
-## Proving claims with `tx_spec`
+## Proving claims with `tarn_spec`
 
 | Tactic | Purpose |
 | --- | --- |
-| `tx_spec [fee, owner]` | Discharges the claim, unfolding listed spec helpers and rewriting with listed lemmas |
-| `tx_spec [-callAsset]` | Keeps `callAsset` opaque so you can apply a separate lemma about it |
-| `tx_spec?` | Prints the underlying tactic script |
+| `tarn_spec [fee, owner]` | Discharges the claim, unfolding listed spec helpers and rewriting with listed lemmas |
+| `tarn_spec [-callAsset]` | Keeps `callAsset` opaque so you can apply a separate lemma about it |
+| `tarn_spec?` | Prints the underlying tactic script |
 | `tx_open` and `tx_close` | Runs the opening (goal decomposition) and closing (arithmetic) phases separately |
 
-Any remaining proof obligations are left as plain arithmetic goals. `tx_spec`
+Any remaining proof obligations are left as plain arithmetic goals. `tarn_spec`
 stays strictly on `[propext, Quot.sound]` and refuses steps that would introduce
 `Classical.choice`. Loops require an explicit invariant, and `SafeERC20` calls
 use lemmas from `Tarn.Tx.StdProof`; see the

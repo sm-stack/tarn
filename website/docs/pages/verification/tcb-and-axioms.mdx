@@ -1,6 +1,6 @@
 ---
 title: TCB & Axiom Policy
-description: What you must trust in traditional compilers versus Tarn Level 1, Level 2 (Tarn.Spec), and Level 3 (EthLib), and why the optimizer and checker stay outside the TCB.
+description: What you must trust in traditional compilers versus Tarn Level 1, Level 2 (Tarn.Tx.Spec.Auto), and Level 3 (EthLib), and why the optimizer and checker stay outside the TCB.
 showAskAi: false
 ---
 
@@ -14,7 +14,7 @@ dispatcher, and your manual audit of the Solidity code against a paper spec.
 With Tarn, the compiler and bytecode checker are **never** in the Trusted Computing Base (TCB).
 Depending on how far you verify, you peel away the remaining layers in three clear steps:
 
-| Layer | Solidity (`solc`) | Tarn Level 1 (default) | Tarn Level 2 (`+ Tarn.Spec`) | Tarn Level 3 (`+ EthLib`) |
+| Layer | Solidity (`solc`) | Tarn Level 1 (default) | Tarn Level 2 (`+ Tarn.Tx.Spec.Auto`) | Tarn Level 3 (`+ EthLib`) |
 | --- | --- | --- | --- | --- |
 | Optimizing compiler & codegen | Trusted | **Outside TCB** | **Outside TCB** | **Outside TCB** |
 | Bytecode checker (`Check.lean`) & lowering (`Read/`) | N/A | **Outside TCB** | **Outside TCB** | **Outside TCB** |
@@ -26,7 +26,7 @@ Depending on how far you verify, you peel away the remaining layers in three cle
 ## Level 1: Default build
 
 Every `tarn build` emits `Verified.bytecode` on `[propext, Quot.sound]`, and for standard
-`@[external]` contracts it also emits `Verified.encodedCall`:
+method tables it also emits `Verified.encodedCall`:
 
 ```lean
 -- Bytecode matches your Lean entry on every call:
@@ -46,17 +46,17 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
-## Level 2: Attach a spec (`Tarn.Spec`)
+## Level 2: Attach a spec (`Tarn.Tx.Spec.Auto`)
 
 Prove in a separate file that your Lean handler equals a pure mathematical function (over `Nat`,
 `ByteArray`, or an upstream protocol `Spec`), then compose it with `Verified.bytecode` or
 `Verified.encodedCall`:
 
 - **Your `Main.lean` body and the entire `tarn_do` frontend library drop out of the theorem statement** (0 lines of frontend TCB).
-- For `@[external]` contracts, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler, so you write **0 lines of ABI glue**.
+- For method tables, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler, so you write **0 lines of ABI glue**.
 - What remains: Lean's kernel, `Machine.lean` + `Call`/`Chain`/`Outcome`, the ABI codec or spec decoder, and your mathematical `Spec`. (Any execution path omitted by a partial spec still requires reading `Main.lean`.)
 
-See [Proving Contract Specs with `Tarn.Spec`](/verification/tarn-spec) for a concrete 5-step guide.
+See [Proving Contract Specs with `Tarn.Tx.Spec.Auto`](/verification/tarn-spec) for a concrete 5-step guide.
 
 ## Level 3: Compose with EthLib
 
@@ -119,7 +119,7 @@ are exempt).
 
 ## Axioms, dual-kernel audit & model boundaries
 
-- **Strict axioms**: `Verified.bytecode` and `Verified.encodedCall` must depend on `[propext, Quot.sound]` only (zero `sorry`, zero `native_decide`, zero `Classical.choice`). Keep user `Tarn.Spec` or Mathlib/EthLib proofs in a separate file so they do not add `Classical.choice` to the bytecode proof.
+- **Strict axioms**: `Verified.bytecode` and `Verified.encodedCall` must depend on `[propext, Quot.sound]` only (zero `sorry`, zero `native_decide`, zero `Classical.choice`). Keep user `Tarn.Tx.Spec.Auto` or Mathlib/EthLib proofs in a separate file so they do not add `Classical.choice` to the bytecode proof.
 - **Source & module guards**: `tarn audit` rejects reserved module roots (`Init`, `Std`, `Lean`, `Tarn`) and scans project and core files for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`, `tactic`, `delab`, `app_delab`, `app_unexpander`, `formatter`, `parenthesizer`).
 - **Dual-kernel replay**: run `tarn audit --checker both` to cross-check `Verified.bytecode` in both stock C++ `leanchecker --fresh` and zkSecurity's independent safe-Rust [`leap-kernel`](https://github.com/zksecurity/leap) ([setup guide](/verification/auditing#dual-kernel-audit-leap-kernel)).
 - **Gasless EVM model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack cap. Proofs hold whenever execution does not run out of gas or hit stack limits.

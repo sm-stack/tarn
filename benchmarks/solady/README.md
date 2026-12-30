@@ -18,14 +18,14 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 
 | Contract | Functions | Claims about the bytes |
 | --- | --- | --- |
-| [fixed-point](fixed-point/formal/Main.lean) | `mulWad`, `mulWadUp`, `divWad`, `divWadUp`, `fullMulDiv`, `fullMulDivUp`, `sqrt`, `expWad`, `lnWad`, `rpow` | [Spec.lean](fixed-point/formal/Spec.lean): the first seven are exact |
-| [bit](bit/formal/Main.lean) | `fls`, `clz`, `ffs`, `popCount`, `countZeroBytes`, `isPo2`, `reverseBits`, `reverseBytes`, `commonBitPrefix`, `commonNibblePrefix`, `commonBytePrefix` | [Spec.lean](bit/formal/Spec.lean): six of the eleven |
-| [merkle](merkle/formal/Main.lean) | `verify`, `verifyCalldata` | [Spec.lean](merkle/formal/Spec.lean): both |
-| [date-time](date-time/formal/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/formal/Spec.lean): both round trips and the last four |
-| [ecdsa](ecdsa/formal/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/formal/Spec.lean): all 14 |
-| [hash](hash/formal/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/formal/Spec.lean): all 23 |
-| [sort](sort/formal/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `insertionSort`, `sort`, `hasDuplicate`, `copy`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/formal/Spec.lean): all 13 |
-| [base64](base64/formal/Main.lean) | `encode` in three forms and `decode` | [Spec.lean](base64/formal/Spec.lean) proves all four |
+| [fixed-point](fixed-point/src/Main.lean) | `mulWad`, `mulWadUp`, `divWad`, `divWadUp`, `fullMulDiv`, `fullMulDivUp`, `sqrt`, `expWad`, `lnWad`, `rpow` | [Spec.lean](fixed-point/src/Spec.lean): the first seven are exact |
+| [bit](bit/src/Main.lean) | `fls`, `clz`, `ffs`, `popCount`, `countZeroBytes`, `isPo2`, `reverseBits`, `reverseBytes`, `commonBitPrefix`, `commonNibblePrefix`, `commonBytePrefix` | [Spec.lean](bit/src/Spec.lean): six of the eleven |
+| [merkle](merkle/src/Main.lean) | `verify`, `verifyCalldata` | [Spec.lean](merkle/src/Spec.lean): both |
+| [date-time](date-time/src/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/src/Spec.lean): both round trips and the last four |
+| [ecdsa](ecdsa/src/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/src/Spec.lean): all 14 |
+| [hash](hash/src/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/src/Spec.lean): all 23 |
+| [sort](sort/src/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `insertionSort`, `sort`, `hasDuplicate`, `copy`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/src/Spec.lean): all 13 |
+| [base64](base64/src/Main.lean) | `encode` in three forms and `decode` | [Spec.lean](base64/src/Spec.lean) proves all four |
 
 `rpow` is in FixedPointMathLib in the original too, not in LibBit. The other
 functions of these libraries, such as `cbrt`, `log2` or those of `bytes` in
@@ -789,9 +789,9 @@ The steps, the constants and the rounding are the original's. These differ:
 | What | Where | Why |
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
-| `decode` tests the number of groups against 2^64 before its loop | [base64](base64/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes. It finds none here, since the count comes from a difference, the size less the padding, which it does not know to stay above 0. The test cannot fail, since the length is below 2^64 |
-| `encode` does the same | [base64](base64/formal/Main.lean) | The build finds the bound of this count by itself. Without the test the first two forms take 23 gas less, but the third has its stack in another order and takes 13 gas more for each 24 bytes, 500 more for 960 bytes |
-| `decode(string)` reads the offset and length itself | [base64](base64/formal/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
+| `decode` tests the number of groups against 2^64 before its loop | [base64](base64/src/Main.lean) | The build asks for a bound of the bytes that a loop writes. It finds none here, since the count comes from a difference, the size less the padding, which it does not know to stay above 0. The test cannot fail, since the length is below 2^64 |
+| `encode` does the same | [base64](base64/src/Main.lean) | The build finds the bound of this count by itself. Without the test the first two forms take 23 gas less, but the third has its stack in another order and takes 13 gas more for each 24 bytes, 500 more for 960 bytes |
+| `decode(string)` reads the offset and length itself | [base64](base64/src/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
 ### What Tarn cannot do yet

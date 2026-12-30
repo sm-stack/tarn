@@ -32,18 +32,18 @@ const stages: Stage[] = [
     node: 'Lean contract',
     trustLabel: 'Specification',
     parts: [
-      <code key="a">import Tarn.Prelude</code>,
+      <code key="a">import Tarn</code>,
       <>
-        <code>@[external]</code> · <code>tarn_do</code>
+        <code>contract</code> · <code>tarn_do</code>
       </>,
       <>
-        Optional <code>Tarn.Spec</code> · <code>vcgen</code>
+        Optional <code>tarn_spec</code>
       </>,
     ],
     summary: (
       <>
-        A contract is an ordinary Lean function that returns a <code>Pure</code>. The theorem at the
-        end of the pipeline is stated about this function, so it is the specification.
+        A contract lists Lean methods graded <code>Pure</code>, <code>View</code> or <code>Tx</code>.
+        The theorem at the end of the pipeline relates the runtime to this entry.
       </>
     ),
     points: [
@@ -52,7 +52,7 @@ const stages: Stage[] = [
         <code>U256</code> arithmetic.
       </>,
       <>
-        <code>Tarn.Spec</code> proves properties of the same function, such as <code>Succeeds</code>{' '}
+        <code>tarn_spec</code> proves properties of the same function, such as <code>Succeeds</code>{' '}
         or <code>Refines</code>.
       </>,
       <>Whether the function implements your protocol is yours to establish.</>,

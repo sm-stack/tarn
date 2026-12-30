@@ -13,12 +13,14 @@ that, in increasing order of control.
 ## Packed layouts
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 packedLayout! Packet [a : u16, b : u8] exact
 
-@[external] def verify (p : Packet) : Pure Bool := pure (p.a == p.b)
+def verify (p : Packet) : Pure Bool := pure (p.a == p.b)
+
+contract [verify]
 ```
 
 The selector is the first four bytes of Keccak-256 of `verify(bytes)`, and
@@ -50,7 +52,7 @@ check each index against its group count before use.
 ## Cursors
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface Tarn.Surface.Pure
 
 def packet : Pure (List Nat) := tarn_do
@@ -115,7 +117,7 @@ split = "auto"
   satellite bytes at each listed address.
 - `tarn build` writes `sat_0.hex` and later satellites, creation code,
   `bundle.json` and `Deploy.s.sol`. Keep these files together.
-- `.tarn/out/<Name>Codes.sol` has `verify(main)`, which checks `EXTCODEHASH` of
+- `out/<Name>Codes.sol` has `verify(main)`, which checks `EXTCODEHASH` of
   Main and every satellite and reverts with `CodeMismatch` where one differs.
 - `tarn deploy` verifies the output and simulates deployment in Forge.
   Add `--rpc-url "$RPC_URL" --broadcast` for a real deployment.

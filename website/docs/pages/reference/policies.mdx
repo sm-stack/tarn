@@ -12,7 +12,7 @@ the repository.
 
 ## ABI input
 
-A standard `@[external]` table gets two theorems:
+A standard `contract` table gets two theorems:
 
 | Theorem | Calldata | What it says |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ to match across different host platforms.
 Archive the Lean source, `Tarn.toml`, the full Tarn commit SHA, any CLI build
 flags, and the runtime SHA-256 with each release. Preserving the generated
 artifacts (`out/` plus `Witness*` and `Creation.lean` under `formal/` for
-stateful projects, or `.tarn/out` for stateless projects) lets auditors replay
+stateful projects, or `out` for stateless projects) lets auditors replay
 the proof without repeating layout search:
 
 ```sh

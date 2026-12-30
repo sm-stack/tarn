@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface Tarn.Surface.Pure
 
 open scoped Tarn.Surface.WordOps

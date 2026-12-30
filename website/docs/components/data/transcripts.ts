@@ -1,7 +1,7 @@
 // Source and terminal text for the hero showcase.
 //
 // Nothing here is invented. The sources are copied from the repository:
-// the starter is what `tarn init sum` writes, and the Curve excerpt is
+// the sum is from `examples/highlevel`, and the Curve excerpt is
 // `productD` from `benchmarks/curve-stableswap/src/Main.lean`. Terminal
 // lines follow the CLI's own format strings (`src/project.rs`,
 // `src/project/verify.rs`, `src/project/audit.rs`), and the Curve size
@@ -34,19 +34,29 @@ export const examples: Example[] = [
     tab: 'sum',
     tag: 'Starter',
     file: 'src/Main.lean',
-    source: `import Tarn.Prelude
+    source: `import Tarn
 open Tarn.Surface
 
-@[external]
-def add (a b : U256) : Pure U256 := tarn_do
-  require! b != 0, stringPayload "zero increment"
-  let sum ← a + b
-  return sum`,
-    cwd: 'sum',
+open scoped Tarn.Surface.Unchecked in
+def sum [CallCtx] (xs : CallArray U256) : U256 :=
+  xs.foldl 0 (· + ·)
+
+def Balances.sum (xs : CallArray U256) : Pure U256 := tarn_do
+  let mut acc : U256 := 0
+  let mut pos := xs.off
+  unchecked do
+    for _ in [0:xs.len] do
+      let x ← Pure.wordAt pos
+      acc := acc + x
+      pos := Tarn.wadd pos 32
+    return acc
+
+contract TypedSum [Balances.sum]`,
+    cwd: 'examples/highlevel',
     command: 'tarn build && tarn audit',
     lines: [
       'elide',
-      { parts: ['  ∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))'] },
+      { parts: ['  ∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (TypedSum.entry cd.toCall)))'] },
       { parts: ['  Axioms ', axioms, ' · ', ['2 tamper checks passed', 'ok']] },
       'elide',
       {
@@ -61,7 +71,7 @@ def add (a b : U256) : Pure U256 := tarn_do
       },
       { parts: ['  Compiled kernel type checked · fresh replay of all modules'] },
     ],
-    note: 'Tarn infers add(uint256,uint256) from the declaration, checks the selector and call value, and reverts on overflow. The proof covers each of these paths.',
+    note: 'The contract lists Balances.sum as its only method. The proof covers payment checks, argument decoding and the loop over calldata.',
     caption:
       'Abridged. The commands also print gas per test, the runtime size and its SHA-256.',
   },

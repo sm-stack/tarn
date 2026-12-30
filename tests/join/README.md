@@ -51,7 +51,7 @@ a method and both flags of `minus`. The runtime has 934 B and 1,096 B.
 
 ## More words than a SWAP reaches
 
-`walk` in [turns](turns/formal/Main.lean) has a loop with eight `if`s one after
+`walk` in [turns](turns/src/Main.lean) has a loop with eight `if`s one after
 another. It keeps 25 words, and a turn reads each of them. A SWAP reaches 17, so
 no order of the stack is enough. Only the stretches between two jumps that need
 it store a few words and load them again. The two words of the call are loaded

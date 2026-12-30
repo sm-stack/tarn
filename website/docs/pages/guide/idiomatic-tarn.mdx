@@ -43,7 +43,6 @@ the method, storage is updated after the external call, the token return value
 is ignored, and reverts carry no error data:
 
 ```lean
-@[external "withdraw(uint256)"]
 def withdraw (amount : U256) : Tx Unit := tarn_do
   let taken ← tload 0
   Core.req (taken = 0) []
@@ -59,6 +58,8 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
   let left ← credit - amount
   Till.accounts.credit.set (Address.ofWord sender) left
   tstore 0 0
+
+contract [withdraw "withdraw(uint256)"]
 ```
 
 **After.** The fee calculation is a named helper with explicit rounding, the
@@ -72,7 +73,6 @@ def feeOn (amount feeBps : U256) : View U256 := tarn_do
   let fee ← scaled / (10000 : U256)
   return fee
 
-@[external "withdraw(uint256)"]
 def withdraw (amount : U256) : Tx Unit := tarn_do
   ReentrancyGuard.guarded lock do
     -- Checks
@@ -90,6 +90,8 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
     Withdrawn.emit who amount fee
     -- Interactions
     SafeERC20.transfer (← Till.token.get) who sent
+
+contract [withdraw "withdraw(uint256)"]
 ```
 
 In a stateless contract the same split is a method that validates and a
@@ -102,17 +104,19 @@ def sharesFor (amount supply assets : U256) : Pure U256 := tarn_do
   let shares ← scaled / assets
   return shares
 
-@[external]
 def quote (amount fee supply assets : U256) : Pure U256 := tarn_do
   require! assets != 0, stringPayload "no assets"
   let net ← amount - fee
   let shares ← sharesFor net supply assets
   return shares
+
+contract [quote]
 ```
 
-`Pure` is for stateless projects only and does not typecheck inside `Tx`. The
-pure core of a stateful contract is a `View` that reads no storage, or a plain
-function such as `U256 → U256`.
+Choose the narrowest grade a helper needs. Use a plain function for total
+arithmetic, `Pure` for calldata and checked operations, `View` to read state,
+and `Tx` for writes, events and calls. A `tarn_do` block can lift a `Pure`
+action into `View` and a `View` action into `Tx`.
 
 ## Use the standard modules
 
@@ -190,7 +194,7 @@ on `U256`).
 ## Leave optimization to the compiler
 
 Tarn selects the layout and proves the layout it chose. Avoid manually
-reordering methods in `tx_dispatch`, duplicating helpers by hand, or splitting a
+reordering methods in `contract`, duplicating helpers by hand, or splitting a
 contract manually. Without tuning keys in `Tarn.toml`, a stateful build
 automatically:
 
@@ -212,5 +216,5 @@ In a stateless project, enable satellite splitting with
 Lean source matches protocol intent. Pair `Tx.Succeeds` with `Tx.OnSuccess`,
 lift specs to `Verified.code`, and inspect them with `tarn audit --claim`. See
 [Specs of Stateful Contracts](/verification/stateful-specs), or
-[Proving Contract Specs with `Tarn.Spec`](/verification/tarn-spec) for stateless
+[Proving Contract Specs with `Tarn.Tx.Spec.Auto`](/verification/tarn-spec) for stateless
 contracts.

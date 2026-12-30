@@ -88,7 +88,7 @@ the same ones, and eleven are patterns of real contracts that the axes do not ma
 
 | Stage | Question | Cases |
 | --- | --- | --- |
-| O1 | Does `tx_dispatch` read it? | all |
+| O1 | Does `contract` read it? | all |
 | O2 | Is there a layout that the checker follows? | those read |
 | O3 | Does the kernel prove `tarn build` of it in less than 4,000 MB? | those with `rss:` |
 | O4 | Does the code do what the atoms say, for seven counts? | those with `rss:` |
@@ -125,7 +125,7 @@ source for the same behavior has one.
 
 Each worker owns its temporary project, manifest, generated modules,
 case files, output bytes and Forge project. A fixture copied into a
-temporary directory needs a resolved `tarn_path`. Copy additional
+temporary directory needs a Lake dependency on Tarn. Copy additional
 source modules and data files if a fixture begins to use them.
 
 Treat the imported formal build as read-only during a smoke run.
@@ -179,7 +179,7 @@ of Main and looks for the function and the line.
 The price of the workload ranks the layouts. It is a sum, so one case can get
 dearer while it falls, and a `[[test]]` beside a `[[profile]]` is in no sum. To
 take a setting out of a manifest asks for more: no case may cost more. A build
-leaves what that needs in `.tarn/out/<name>.costs.json`
+leaves what that needs in `out/<name>.costs.json`
 ([costs.rs](../../src/project/costs.rs)): for the cheapest layout of each plan and
 for the one taken, the gas of every `[[test]]` and `[[profile]]`, the bytes of each
 contract, the gas of deployment and whether a proof was refused. Under

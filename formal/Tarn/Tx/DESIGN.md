@@ -5,39 +5,36 @@ Tx model**. The [EthLib bridge](../../../bridges/ethlib/README.md#phase-c-statef
 relates closed runs to Osaka execution after message setup, and a creation
 message to the code and storage it leaves. The original
 fixtures check hand-assembled runtimes against independent Lean programs. The
-[transfer regression](../../../tests/tx/formal/Main.lean) and the
+[transfer regression](../../../tests/tx/src/Main.lean) and the
 [ten-entry ERC-20](../../../tests/erc20/README.md) run the source
 reader, Rust stack optimizer, certificate checker and manifest-based
 `tarn audit` path together.
 
 ## Project interface
 
-A [manifest](../../../tests/erc20/Tarn.toml) selects `kind = "tx"`, the project
+A [manifest](../../../tests/erc20/Tarn.toml) selects a contract with storage, the project
 name, the Lean entry and optionally optimizer runs (default 200) and `fork`
 ([what a byte costs](#a-schedule-for-each-method)). Put the
-Lake package in `formal/`. Define the entry in Main and supply the composition
+Lake package in `src/`. Define the entry in Main and supply the composition
 of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
-`out/Witness.hex` and the Lake inputs `formal/Witness.{lean,hex}`.
+`out/Witness.hex` and the Lake inputs `src/Witness.{lean,hex}`.
 With `constructor = "create"` in the manifest it also writes
-`formal/Creation.lean` and `out/Creation.hex`, see [Constructors](#constructors).
+`src/Creation.lean` and `out/Creation.hex`, see [Constructors](#constructors).
 `immutables = n` says that `n` words follow the deployed runtime, see
 [Immutable words](#immutable-words).
-With `namespace = "Safe"` the two modules are `formal/Safe/Witness.lean` and
-`formal/Safe/Creation.lean`, and so are their namespaces. One module can then
+With `namespace = "Safe"` the two modules are `src/Safe/Witness.lean` and
+`src/Safe/Creation.lean`, and so are their namespaces. One module can then
 import the witnesses of several projects, as the bridge does. `Statements`
 still has to define `Verified.code` and prove `Verified.bytecode`.
 `tarn build --proof-only` checks the claim and `tarn audit --summary [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
-[fresh replay](#replay-in-an-audit). The standalone `--tx` audit and inspection forms still work
+[fresh replay](#replay-in-an-audit). The standalone `--entry` audit and inspection forms still work
 inside the Lake package.
 
-By default the manifest entry must be registered by `tx_dispatch`.
-For a raw entry such as [accumulate](../../../tests/phaseb/formal/Main.lean),
-set `raw_entry = true` in the manifest or append `--raw-entry` to the
-standalone audit command. Audit reports `selectors not checked (raw_entry)`
-for an unregistered raw entry. The opt-in cannot exempt a definition that
-uses `Tarn.Tx.External.dispatch` or `Tarn.ABI.dispatch`, even through aliases.
-Registered selectors and event topics are always checked.
+List the public methods in `contract`. Tarn recognizes a direct entry such as
+[accumulate](../../../tests/phaseb/src/Main.lean) by its type. A direct entry
+cannot use either ABI dispatcher, even through aliases. The audit reports
+when selectors are unavailable and always checks registered selectors and event topics.
 
 Audit reads Main's transitive module list and checks resolved object paths
 using Lake's standard `.lake/build/lib/lean` layout. Only scanned project
@@ -153,11 +150,11 @@ It lists what is to be read and does not judge whether it says what was meant.
 
 ## External methods and typed actions
 
-Import `Tarn.Tx.Dispatch`. See the [explicit](../../../tests/tx/formal/Api.lean)
-and [inferred](../../../tests/phaseb/formal/Api.lean) signatures. Use
-`@[external, payable]` to accept value. By default a selected method
+Import `Tarn.Tx.Dispatch`. See the [explicit](../../../tests/tx/src/Api.lean)
+and [inferred](../../../tests/phaseb/src/Api.lean) signatures. Use
+`@[payable]` to accept value. By default a selected method
 rejects nonzero value. Unknown selectors and short calldata revert.
-`tx_dispatch dispatch [update, query]` builds a table for the shared
+`contract dispatch [update, query]` builds a table for the shared
 `ABI.dispatch` interpreter and specializes it to ordered binds. The
 kernel checks the specialization and `dispatch.run_eq`. The final
 [proof](../../../tests/ApiProof.lean) uses `tx_segments` and
@@ -172,7 +169,7 @@ and paths remain available to specifications. `event!` supplies
 `.emit` with typed fields in declaration order. The signature includes
 all fields, and the export has the names of the parameters. Up to three indexed words follow topic0, and the remaining
 zero to seven words occupy consecutive 32-byte memory slots. From a
-fixture's `formal/` directory, `tarn audit --summary --tx Api` compares each
+fixture's `src/` directory, `tarn audit --summary --module Api` compares each
 elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 
 `Core.req` and `if` take comparisons with `<`, `≤`, `>`, `≥`, `=`
@@ -238,7 +235,7 @@ tests it with one comparison, `x + 2^(bits-1) < 2^bits` modulo 2^256.
 has: a word of 2^bits or more reverts with no data.
 
 A method that returns one `U256` can say `(uint8)` to `(uint248)` in its
-signature. `tx_dispatch` then puts `Core.req (x ≤ 2^bits-1) []` between the
+signature. `contract` then puts `Core.req (x ≤ 2^bits-1) []` between the
 method and its word, which is the test that `event!` has. It is in the table,
 so in the statement, and `narrows_methods` in
 [Signed](../../Test/Tx/Signed.lean) says what it means without the macro.
@@ -261,7 +258,7 @@ is refused.
 
 ### What reading a method took
 
-`set_option trace.Tarn.reader true in` before `tx_dispatch` prints a line for each
+`set_option trace.Tarn.reader true in` before `contract` prints a line for each
 method: the steps of simp, the nodes of the term that is left, whether it
 was read again without joins, and each `let` of a word that was written out at
 its uses because what follows has no type with a name in its place. Such a
@@ -299,14 +296,14 @@ Lean stops at its recursion limit. A helper that returns its word in `Tx`,
 
 ### What a source leaves out
 
-- **Helpers.** `tx_dispatch` and `tx_constructor` open the definitions of the
+- **Helpers.** `contract` and `tx_constructor` open the definitions of the
   same file that their methods use, directly or not. `helpers` in
   [Reader](Reader.lean) collects them: no theorem, type, instance or
   projection, no other method of the table, and no initcode given to `embed`,
   which the exporter finds by its name. A helper that calls itself and is an
   action is refused at the method that uses it. One of another module
   takes `tx_inline`, which is also how a library offers its own.
-- **Limits.** `tx_dispatch`, `tx_constructor`, `tx_segments`, `tx_encoded_call`
+- **Limits.** `contract`, `tx_constructor`, `tx_segments`, `tx_encoded_call`
   and `tx_deploys` run in `Read.withRoom`: `maxRecDepth` 16,000 and
   `maxHeartbeats` 4,000,000 or what the file has, if that is more. The last
   three also turn `Elab.async` off. The options of the file are as before when
@@ -323,7 +320,7 @@ Lean stops at its recursion limit. A helper that returns its word in `Tx`,
   after another, and with the bodies in place each went through all of them.
   A last run for each method then puts the arguments in. So the limit is one
   on a method and not on the table ([Arms](../../Test/Tx/Arms.lean)).
-- **Places.** `tx_dispatch` puts an error in a method at its name in the list.
+- **Places.** `contract` puts an error in a method at its name in the list.
   An error at column 0 of the command is one of the whole table.
 
 The Tx adapter accepts static scalar arguments, `Bytes32` and a `uint8`
@@ -336,7 +333,7 @@ effect carries its own list of return words. Only intra-method joins
 need to agree on live values. The encoded-call theorem relates the EVM to
 the handler's word list.
 
-`tx_dispatch entry [f, g] receive r fallback h` names what runs where no
+`contract entry [f, g] receive r fallback h` names what runs where no
 method does. Either part can be left out, and the table can be empty where
 one is there. [`route`](External.lean) is the statement: `receive` for empty
 calldata, then the method the selector names, then `fallback`, which also
@@ -388,7 +385,7 @@ after it (`fused`, `tidied`, regions, blocks) starts from `asked`. The proof is
 before a place say of the selector and refuses a place without a method unless
 they rule out each method of the source. A comparison with any number is sound,
 so nothing rests on the order of the selectors. That with 0 is an `iszero` of the
-selector, in both tables ([tests/hybrid/zero](../../../tests/hybrid/zero/formal/Main.lean)). It gives the pairs of arms that
+selector, in both tables ([tests/hybrid/zero](../../../tests/hybrid/zero/src/Main.lean)). It gives the pairs of arms that
 must be alike, and `same` checks one pair: the arm of `asked` is that of
 `read` with its nodes moved, each node the same over the nodes moved. Large
 arms have a declaration each.
@@ -397,7 +394,7 @@ The last method of a table without a fallback has no `method` mark in `read`
 where it goes two ways, by an `if` or in a loop with a `break`: its ways have the
 marks. In `asked` it has one, as every other arm, and so its block is one more to
 name in a list after `states`. [Order](../../Test/Tx/Order.lean) puts such tables
-in other orders, and [tests/hybrid/last](../../../tests/hybrid/last/formal/Main.lean)
+in other orders, and [tests/hybrid/last](../../../tests/hybrid/last/src/Main.lean)
 is one that is proved and run.
 
 A `fallback` stands once. The table is a `branch` whose ways without a method
@@ -623,7 +620,7 @@ itself. `Reentered entry` of [Reenter](Reenter.lean) allows a callee any number
 of calls of the contract, which may call out again, and no other write of its
 storage. If each call of the entry leaves `I` when its own callees preserve it,
 `Run.wp_reentered` turns `Preserves I` into `Reentered entry`. `books_reentered`
-of the [payouts](../../../tests/payouts/formal/Spec.lean) is `books_last` closed
+of the [payouts](../../../tests/payouts/src/Spec.lean) is `books_last` closed
 that way. That nobody else writes the storage is still assumed there, and the
 bridge proves it.
 
@@ -642,7 +639,7 @@ uses [Flow](Flow.lean) for both the reader and synthetic fixtures.
 
 ## Checked entries and the shared compiler
 
-The executable regression in [Main](../../../tests/tx/formal/Main.lean)
+The executable regression in [Main](../../../tests/tx/src/Main.lean)
 has one nonpayable ABI dispatcher. It tests the selector in the high four
 bytes of the first calldata word. The two arms check minimum argument
 lengths and reject noncanonical addresses. Unknown selectors revert.
@@ -698,9 +695,9 @@ are checked U256 actions. Both arithmetic failures revert with the full
    carry no semantic authority. The lower check consumes original bytes
    throughout, including any jump to a shared return. A failed guard
    uses stock `crevert` to check the actual memory slice byte for byte.
-   [Statements](../../../tests/tx/formal/Statements.lean) composes the
+   [Statements](../../../tests/tx/src/Statements.lean) composes the
    checks with the source equation for all calls and initial states.
-6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
+6. From the fixture's Lake package, `tarn audit --entry dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
    68 additional SHA-256 pins for the kernel language, checked
@@ -820,9 +817,10 @@ stateless contract. The contract imports `Tarn.Surface.Table`:
 table! alphabet : Array Nat :=
   ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.map Char.toNat).toArray
 
-@[external "letter(uint256)(uint256)"]
 def letter (x : U256) : Tx U256 := do
   return .ofNat (← Core.tableGet alphabet (x &&& 63).val)
+
+contract [letter "letter(uint256)(uint256)"]
 ```
 
 An index past the end is a Panic(0x32), as in the source. The reader proves the
@@ -928,7 +926,7 @@ lemmas are beside it in a `*Proof` file that is not. A Spec imports all of them 
 
 None of them says that the token moved anything, that nobody else writes the
 owner's slot, or that every method of a contract takes the lock. The last is
-what `Locked` assumes. [tests/std](../../../tests/std/formal/Spec.lean) puts the
+what `Locked` assumes. [tests/std](../../../tests/std/src/Spec.lean) puts the
 three together.
 
 #### Structs in a mapping
@@ -952,7 +950,7 @@ of one struct differ without a hypothesis: `offset_same`, `offset_first` and
 `first_offset` in [Frame](Frame.lean). Slots of two structs, or of a struct
 and a field, are images of the hash with a constant added, and a claim that needs
 them apart has that as a hypothesis.
-[tests/market](../../../tests/market/formal/Spec.lean) has such a claim.
+[tests/market](../../../tests/market/src/Spec.lean) has such a claim.
 
 `storage!` writes version 2 of the lock where it uses a struct. It adds
 `structs`, with the number of slots of each and for each field its type, its
@@ -982,7 +980,7 @@ Slots of a vector are numbers and no hashes, so claims about them need no
 hypothesis. [FieldProof](FieldProof.lean) has `start_eq` and `member_eq`, the words
 do not wrap, and `apart`, two elements share no slot.
 [Rules](Rules.lean) has `wp_vectorSlot`, with which `tx_wp` splits an access
-into its two cases. [tests/vector](../../../tests/vector/formal/Spec.lean) proves
+into its two cases. [tests/vector](../../../tests/vector/src/Spec.lean) proves
 with them that a write leaves every slot of the account but those of its element.
 
 An element is a word of more than 16 bytes or a struct, so that it starts a slot in
@@ -998,7 +996,7 @@ An index that is the counter of a loop and nothing else keeps a multiplication b
 it sees is one.
 
 The [vault fixture](../../../tests/vault/README.md) uses both features.
-[Spec](../../../tests/vault/formal/Spec.lean) proves for each setter that the
+[Spec](../../../tests/vault/src/Spec.lean) proves for each setter that the
 neighbours and all other slots stay, and for the constructor and one admin
 method that the words returned are those read.
 [Negative](../../../tests/vault/formal/Negative.lean) replaces a shift, a mask,
@@ -1142,7 +1140,7 @@ the checker, in the machine or in a statement is new.
   has the key. `Joining.copied` counts them: the size of the source with its
   joins written out, less its own. The largest of the older projects repeats
   176. Below the limit the method is read as before, to the same terms.
-  `set_option tarn.joins n in` before `tx_dispatch` goes before the key. Lean
+  `set_option tarn.joins n in` before `contract` goes before the key. Lean
   does not read the manifest: `tarn` leaves the number that it read in
   `formal/.lake/join_after` before it starts Lake.
 - **What meets.** The words that a loop can carry too, by the same `Lane`: a
@@ -1220,7 +1218,7 @@ decoder of `External`. Writing or returning arrays is not supported.
 `abi_struct! MarketParams { loanToken : Address, lltv : U256 }` declares a
 structure whose members are `Address`, `Bool`, `Bytes32`, `U8` to `U256` or `I8`
 to `I256`, and a signature has the tuple `(address,uint256)` for it. The table of
-`tx_dispatch` has no tuple. It has a scalar for each member, in order, and the
+`contract` has no tuple. It has a scalar for each member, in order, and the
 handler gets the structure made of them, so each member is checked as an
 argument of its type is and the statement definitions know nothing of structs.
 `encodeCall_flat` in [AbiTuple](../Proof/AbiTuple.lean) proves that Solidity's
@@ -1252,7 +1250,7 @@ of one inside another type. A parameter of the table is `Scalar.tuple Order.abi`
 or `Scalar.array (.tuple Order.abi)`. In the answer of a call the same type is a
 [`ReplyPlace`](#stubs-of-other-contracts).
 
-- Decoding is lazy. `tx_dispatch` tests the offset of the argument and that the
+- Decoding is lazy. `contract` tests the offset of the argument and that the
   head of its struct, or the heads of all elements, lie in the calldata. A part
   is tested when the method reads it, and what no method reads is not looked
   at. solc tests the same when a `calldata` struct is used, and the whole value
@@ -1265,7 +1263,7 @@ or `Scalar.array (.tuple Order.abi)`. In the answer of a call the same type is a
 - `string`, an array of fixed length and an array of arrays are no members, and
   an error takes no place.
 - A struct of words alone that has another such struct in it is no argument of
-  its own yet: `tx_dispatch` refuses it. In a list or a struct with a list it is.
+  its own yet: `contract` refuses it. In a list or a struct with a list it is.
 
 `Core.callWord` reads a place with a base that the source computed, so the
 reader has no rule for places. [PlaceProof](PlaceProof.lean) gives it the
@@ -1776,7 +1774,7 @@ on, opens the method and what it calls in the source, and rewrites with the sets
 below. The names are definitions of the Spec and rules of its own. `-g` keeps a
 part of the method closed, for a rule about it, and the goal that is left goes on
 from there, as `callAsset` does in the
-[vault](../../../examples/vault/formal/Spec.lean). At its end it refuses an `omega`
+[vault](../../../examples/vault/src/Spec.lean). At its end it refuses an `omega`
 or `simp` whose proof takes `Classical.choice`. `Tx.slot (Vault.shares who) cd` names the slot of a mapping,
 and `(Vault.shares.field slot).value s` the word in it. No pin covers `Auto`, so
 `tarn audit --claim --strict-axioms` refuses a statement that reads it. Such a
@@ -1803,7 +1801,7 @@ postcondition can speak of a revert's bytes, of `halts` and of `destroys`.
 Checked `+`, `-`, `*`, `/` and `%` go on with a word whose value is the exact
 result on `Nat`, under the bound that makes it one, or revert with the panic.
 [CheckedNat](../Proof/CheckedNat.lean) proves this once for every monad that
-can revert, and `Tarn.Spec` uses the same equations.
+can revert, and `Tarn.Tx.Spec.Auto` uses the same equations.
 
 After `call`, `static` or `create` a proof goes on once for a failure and once
 for a success, each under what `allowed` says of that answer. `tx_wp` unfolds
@@ -1817,14 +1815,14 @@ survive `Own.after`: put into it only what `allowed` keeps or what the turn
 writes again after the answer. `Q` holds where the loop is left. A break owes
 `Q` at once, and the last turn owes it by `finish : I n a s → Q a s`, as in
 `forLoop_spec` of `CoreSpec`.
-[The payouts Spec](../../../tests/payouts/formal/Spec.lean) has both kinds:
+[The payouts Spec](../../../tests/payouts/src/Spec.lean) has both kinds:
 `payAll` keeps "at least `n` is booked", which `Preserves` grants, and
 `makeAll` keeps a list of the addresses made, which no callee can change.
 
 Slots of mappings are values of the hash, which is a parameter. A claim that
 two of them do not meet has the `Pairwise` hypothesis in its statement, over
 the slots that the call touches. `move_apart` of the
-[ERC-20](../../../tests/erc20/formal/Spec.lean) is an example. Two keys may
+[ERC-20](../../../tests/erc20/src/Spec.lean) is an example. Two keys may
 also be equal, as in a transfer to oneself. `Pairwise` would rule that out, so
 state instead that equal slots mean equal keys, `key a = key b → a = b`, and
 split on `a = b`: `Separation.pair` there. A claim that holds either way
@@ -1841,7 +1839,7 @@ scan of a project's sources refuses it. What is left are claims about words.
 `dispatch_all` then makes one claim of those about the methods, and
 `Run.wp_reentered` drops `I` from what is assumed of the callees.
 [Test/Tx/Spec](../../Test/Tx/Spec.lean) does this for two methods and
-[Morpho Blue](../../../benchmarks/morpho-blue/formal/Spec.lean) for the seventeen
+[Morpho Blue](../../../benchmarks/morpho-blue/src/Spec.lean) for the seventeen
 that are not views.
 
 A sum over accounts is over a list, `BackedOn`, whose premise `ApartOn` is about
@@ -1966,7 +1964,7 @@ refuses it.
 
 ## ERC-20 runtime milestone
 
-[Main](../../../tests/erc20/formal/Main.lean) implements a ten-selector
+[Main](../../../tests/erc20/src/Main.lean) implements a ten-selector
 nonpayable entry with minimum argument lengths. [Schema](Schema.lean)
 turns `storage!` into literal base slots and nested key lookups. The
 reader folds each address into the previous slot using `E.hash2`.
@@ -1979,11 +1977,11 @@ share a word, see [Packed storage](#packed-storage).
 The finite and infinite allowance branches both end in `moveTokens`.
 Only the finite branch debits allowance. Each later load reads the
 updated frame, including when keys alias.
-[Statements](../../../tests/erc20/formal/Statements.lean) checks ten
+[Statements](../../../tests/erc20/src/Statements.lean) checks ten
 methods, the two ways of the allowance test, routing and upper refinement.
 The block of transferFrom checks its own prefix through the allowance test.
 
-[Spec](../../../tests/erc20/formal/Spec.lean) characterizes transfer
+[Spec](../../../tests/erc20/src/Spec.lean) characterizes transfer
 success and the exact returned state and event. It derives local balance
 conservation for different addresses assuming that their two storage
 locations and the total supply cell are distinct. Self-transfer balance
@@ -2058,7 +2056,7 @@ them at once, and a theorem per method that rebuilds an index of the whole
 entry takes time in `n` squared. So a check is cut where methods meet, and
 what it needs of the whole entry is a literal, checked once.
 
-- **The source.** `tx_dispatch` normalizes the table with its handlers closed.
+- **The source.** `contract` normalizes the table with its handlers closed.
   Where the table runs a handler, that call is normalized on its own:
   `dispatch.<method>.same`. The value is what one pass over everything gives,
   since the handler is taken before its arguments are rewritten.
@@ -2277,7 +2275,7 @@ What the commands define beside the theorems, in the namespace they stand in:
 | --- | --- |
 | `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidyAt<i>`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>`. In another order than that of the source also `asked`, `askedMatch`, `askedTables`, `askedArms`, `askedOpens`, `askedTable`, `askedMoves<i>`, `askedCheck<i>`, `askedSame`, `sourceSame`, and with a `fallback` `opened` and `openedSame` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
-| `tx_dispatch d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
+| `contract d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 
 They are in `Verified` or in the project's namespace, which no other file
 should add to. Only `bytecode` and `encodedCall` are claims to cite.
@@ -3181,7 +3179,7 @@ slices. They do not implement arbitrary allocation or open calls.
 ### Reproduction
 
 Run `make -C tests/phaseb check audit` and `make -C tests/tx check audit`.
-[Statements](../../../tests/phaseb/formal/Statements.lean) and
+[Statements](../../../tests/phaseb/src/Statements.lean) and
 [ExtraProofs](../../../tests/phaseb/formal/ExtraProofs.lean) include
 Tx equations for accumulation and runtime iteration.
 [Negative](../../../tests/phaseb/formal/Negative.lean) changes bytes,

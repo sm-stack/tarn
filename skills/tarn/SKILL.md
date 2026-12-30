@@ -1,6 +1,6 @@
 ---
 name: tarn
-description: Write, compile, verify, audit, and prove functional specs for EVM smart contracts in Lean 4 using Tarn, stateless (`Pure`, `Tarn.Prelude`, `Tarn.Spec`) and stateful (`Tx`, `storage!`, events, external calls, `Tarn.Tx.Std`, `Tarn.Tx.Claims`, `tx_spec`), with `Tarn.toml`, Foundry `forge test` and the `tarn` CLI. Use whenever a task involves authoring or reviewing Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications.
+description: Write, compile, verify, audit, and prove functional specs for EVM smart contracts in Lean 4 using Tarn, using `import Tarn`, `contract`, `Pure`, `View`, `Tx`, `storage!`, events, external calls and `tarn_spec`, with `Tarn.toml`, Foundry `forge test` and the `tarn` CLI. Use whenever a task involves authoring or reviewing Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications.
 ---
 
 # Tarn: Verified Lean 4 to EVM Compiler
@@ -11,20 +11,16 @@ inside Lean 4's kernel via translation validation. Compiled bytecode theorems
 depend strictly on `[propext, Quot.sound]` (zero `sorry`, zero `native_decide`,
 zero `solc` in the trust chain).
 
-## Pick the Project Kind First
+## Start with the methods
 
-| | Stateless | Stateful |
-|---|---|---|
-| Use for | Math kernels, verifiers, parsers (pure function of calldata) | Storage, events, `msg.sender`, constructors, immutables, external calls |
-| Create | `tarn init <dir>` | `tarn init --tx <dir> --local` (requires `tarn` built from source; added after `v0.1.0-beta.1`) |
-| Source | `src/Main.lean`, `import Tarn.Prelude`, `open Tarn.Surface` | `formal/Main.lean`, `import Tarn.Tx.Dispatch`, `open Tarn hiding dispatch`, `open Tarn.Tx` |
-| Method | `@[external] def f .. : Pure α := tarn_do` | `@[external "f(uint256)(uint256)"] def f .. : Tx α := tarn_do`, listed in `tx_dispatch dispatch [f, ..]` |
-| Tests | `[[test]]` in `Tarn.toml`, then Foundry | Foundry (`forge test`), run via `tarn test` |
-| Spec | `src/Spec.lean` with `Tarn.Spec` and `vcgen` | `formal/Spec.lean` with `Tarn.Tx.Claims` and `tx_spec` |
-| Output | `.tarn/out/` | `out/` |
-
-For any stateful contract task, read `references/stateful-contracts.md` before
-writing code. Everything below applies to both kinds unless noted.
+Use `tarn init <dir> --local` with a source build. Edit `src/Main.lean`.
+Write `import Tarn` and `open Tarn.Surface`. The method result specifies which
+operations are available. A `Pure` computation reads calldata, a `View` can
+also read storage and a `Tx` can change state and interact with other accounts.
+The grades lift in that order. List public methods in `contract dispatch [f, g]`
+and set `entry = "dispatch"` in `Tarn.toml`. For storage and calls, read
+`references/stateful-contracts.md`. Put claims in `src/Spec.lean`, import
+`Main` and `Tarn.Tx.Spec.Auto`, and prove them with `tarn_spec`.
 
 ## Installation
 
@@ -40,21 +36,21 @@ If `tarn` is not on `PATH`:
 
 ## Quick Workflow
 
-Stateless projects commit only `Tarn.toml` and `src/` (everything under `.tarn/` is generated). `tarn init --tx` writes the `.gitignore` for a stateful project.
+Commit the Lake package in `src/` alongside `Tarn.toml` and the Foundry test.
 
 ```sh
 tarn init mycontract && cd mycontract  # add --local when using a tarn built from source
 tarn doctor         # verify elan, Lean 4.36.0, Lake, Cargo, Foundry, and Tarn library
 tarn check          # fast elaboration + subset check (no bytecode or proof)
 tarn test           # stateless: fast build + [[test]] in revm (--fuzz N diffs vs Lean; --trace shows all reverts/frames)
-                    # stateful (kind = "tx"): rebuild if changed + forge test (--fast skips full search; -- passes flags to forge)
+                    # with storage: rebuild if changed + forge test (--fast skips full search; -- passes flags to forge)
 tarn build          # layout search, kernel proof + 2 tamper rejections, then ABI and Solidity exports
 tarn test --profile # stateless: gas per call, opcode class, loop, and frame (--disasm [frame] lists instructions)
 tarn audit --summary                 # ABI routing table, selectors, entry, safety notes, axioms (--expanded shows macro output)
-tarn audit --claim Spec.my_theorem   # premises, pinned claim definitions, transitive closure, and axioms
+tarn audit --claim Spec.count_value   # premises, pins selected by the statement closure, and proof axioms
                     # (--strict-axioms also rejects Classical.choice; repeat --claim to check multiple theorems in one build;
                     # does not replay proofs)
-tarn audit          # verify library pins (29 stateless / 97 stateful), scan sources, match bytes, replay with leanchecker --fresh
+tarn audit          # verify library pins, scan sources, match bytes, replay with leanchecker --fresh
                     # (stateless only: --checker leap replays in leap-kernel alone; --checker both runs dual-kernel replay;
                     # pass deployed.hex to verify on-chain bytes; for stateful immutables, verify printed immutable words separately)
 tarn deploy         # Forge deployment script (local simulation unless --rpc-url and --broadcast are passed)
@@ -62,7 +58,7 @@ forge test -vv      # full Solidity/Foundry unit, differential, and fuzz suites
 ```
 
 - During iteration, use `tarn build --fast` (small search, no proof) or `--no-verify` (full search, no proof). `tarn build --proof-only` proves the already-built bytes without re-searching. `tarn build` selects the cheapest layout that passes proof verification, so its bytes can differ from `--no-verify`.
-- Stateless builds also emit `.tarn/out/<name>.export.json` (selected frames and layout form) and `<name>.costs.json` (per-case gas and byte counts across compared plans). Inspect them; never hand-edit them.
+- Stateless builds also emit `out/<name>.export.json` (selected frames and layout form) and `<name>.costs.json` (per-case gas and byte counts across compared plans). Inspect them; never hand-edit them.
 - `--allow-oversize` (`build` and `test` only) permits runtimes exceeding 24,576 B for measurement. `tarn audit` and `tarn deploy` reject oversized code: never ship it.
 - Bound laptop resources:
   `export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2`
@@ -75,7 +71,7 @@ Verify every item before considering a contract finished. See [Idiomatic Tarn](h
 | Do | Don't |
 |---|---|
 | Put math and validation in small pure helpers; document rounding direction | Interleave complex math with storage reads, writes, and external calls |
-| Give each helper the narrowest type: plain function, `View`, `Query`, then `Tx` | Make every helper a `Tx`, or call a stateless `Pure` helper from `Tx` (does not typecheck) |
+| Give each helper the narrowest grade it needs. Lean lifts `Pure` to `View` and `View` to `Tx` | Make every helper a `Tx` |
 | Use `Ownable.only`, `ReentrancyGuard.guarded`, `SafeERC20.transfer` from `Tarn.Tx.Std` | Hand-write owner checks, reentrancy locks, or raw ERC-20 calls |
 | Follow checks, then storage effects and events, then external calls | Update storage after an external call, or ignore a call's return value |
 | Use `storage!` and `struct!`; pack co-accessed fields in one slot; reuse `.at` handles | Shift and mask storage slots manually |
@@ -87,8 +83,8 @@ Verify every item before considering a contract finished. See [Idiomatic Tarn](h
 
 ### Supported vs. Rejected Lean Subset
 
-- **Supported**: `U256`, `I8`..`I256`, `Address`, `Bool`, `Bytes32`, calldata arrays, `if`, bounded `for i in [0:n]` with `break`, ordinary helper definitions, wrapper `structure`s around words. Stateful also supports `CallBytes`, `Mapping K V`, `Vector T n`, `Core.req`, and memory `Array U256` (`Array.replicate n 0` or push-loop with `Checked.get`/`Checked.set`).
-- **Rejected in both kinds**: `Nat` arithmetic on `.val`, `Int`, recursive helpers (including over `List`), `while`, `try`, `return` inside a loop, `match` on a branch-dependent `Option`, `IO`, `StateM`.
+- **Supported**: `U256`, `I8`..`I256`, `Address`, `Bool`, `Bytes32`, calldata arrays, `if`, bounded `for i in [0:n]` with `break`, ordinary helper definitions, wrapper `structure`s around words. Use `CallBytes` for calldata bytes. Storage types include `Mapping K V`, `Vector T n`, `Core.req`, and memory `Array U256` (`Array.replicate n 0` or push-loop with `Checked.get`/`Checked.set`).
+- **Rejected**: `Nat` arithmetic on `.val`, `Int`, recursive helpers (including over `List`), `while`, `try`, `return` inside a loop, `match` on a branch-dependent `Option`, `IO`, `StateM`.
 - **Rejected in `Tx` only**: helpers over user-defined type classes. **Rejected in `Pure` only**: monad-polymorphic helpers.
 - `set_option tarn.unroll 4` (power of two, `Pure` projects only) unrolls dynamic-count loops; short loops can regress in gas, so measure with `tarn test --profile`.
 - `Nat` is for loop indices, constants, and specs. Always bound caller-controlled loop counts explicitly because the EVM model is gasless.
@@ -96,23 +92,24 @@ Verify every item before considering a contract finished. See [Idiomatic Tarn](h
 
 ## Writing Stateless Contracts
 
-Import `Tarn.Prelude` and open `Tarn.Surface`:
+Import `Tarn` and open `Tarn.Surface`:
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
+
+contract [add]
 ```
 
 ### Key Rules
-- **Two public function attributes**:
-  - `@[external]` (or `@[external "sig(...)"]`): Solidity ABI method. Omit `entry` in `Tarn.toml` to auto-generate multi-method `contract.entry`.
-  - `@[internal]`: keeps a helper as a shared frame (and satellite split candidate).
+- List each ABI method once in `contract [add]`. Supply an explicit ABI signature after the method name when needed.
+- `@[internal]` keeps a helper as a shared frame.
+
 - Pure arithmetic helpers need no attribute; Tarn checks dependencies and inlines them automatically.
 - **Bindings & control flow**:
   - `let x ← expr` sequences a `Pure`/`May` action (checked `+`, `-`, `*`, `/`, `%`, `xs[i]` for memory, `xs.get i` for calldata).
@@ -130,11 +127,11 @@ def add (a b : U256) : Pure U256 := tarn_do
 
 ## `Tarn.toml` & Testing Conventions
 
-Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or `tarn_git`+`tarn_rev`, `theorems`, `proof_split_segments`) **above** the first `[build]`, `[[test]]`, or `[[profile]]` table.
+Place all top-level keys (`name`, `entry`, `optimizer_runs`, `theorems`, `proof_split_segments`) **above** the first `[build]`, `[[test]]`, or `[[profile]]` table.
 
-- **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
-- **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it, `tarn build` ranks by `[[test]]`. Releases up to `v0.1.0-beta.1` named this table `[[bench]]`.
-- **Foundry tests**: run `tarn build` (writes `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and run `forge test` for full unit, differential, and fuzz suites.
+- **Built-in revm tests (`[[test]]`)**: Use `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
+- **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it, `tarn build` ranks by `[[test]]`.
+- **Foundry tests**: run `tarn build` (writes `out/I<Name>.sol` and `out/<Name>Deploy.sol`) and run `forge test` for full unit, differential, and fuzz suites.
 - **Frames**: omit `frames` initially. `tarn build` discovers reusable helpers and adopts them only with a valid proof and when no case regresses in gas (so give every method a case). Any explicit `frames` list (including `[]`) disables auto-discovery. The optimizer automatically inlines frames at call sites where cheaper; manifests containing the removed `inline` key are rejected.
 - **Oversized contracts (>24,576 B, EIP-170)**: for stateless projects, set `[build] split = "auto"` and mark cold stages `@[internal]`. Stateful projects need no manifest key: the build shares repeated code automatically and, if still oversized, moves methods into `DELEGATECALL` facets behind a router.
 
@@ -144,7 +141,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or `tar
 - **Never** add artificial calldata preconditions to force a proof through, or hide callee assumptions (`Reentered`, `Locked`, `Preserves` must stay explicit in the statement and your report).
 - **Never** report a source-level Lean lemma as a bytecode theorem. Check the `machine` line of `tarn audit --claim` to confirm it reaches `Tarn.EVM.Runs` or `Tarn.EVM.RunsBundle`.
 - **Never** use `unchecked do`, `open scoped Tarn.Surface.Unchecked`, or `CallArray.getUnchecked` merely to silence a checked-arithmetic or bounds panic without proving the bound.
-- **Never** hand-edit generated files: `.tarn/`, `out/`, and in `formal/` `Witness*`, `Creation.lean`, and `Bundled*`.
+- **Never** hand-edit generated files: `out/` and in `src/` `Witness*`, `Creation.lean`, and `Bundled*`.
 - **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit pinned core files (`formal/Tarn/{Lang,Plain,Tx/Tree,Machine,Core,Check}.lean`).
 
 ## Current Scope & Trust Boundary
@@ -164,6 +161,6 @@ In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks) (each REA
 ## Deeper References
 
 Load these files only when needed:
-- `references/stateful-contracts.md`: `storage!`, `struct!`, `event!`, `error!`, `interface!`, `Tarn.Tx.Std`, memory arrays, constructors, facets, and specs with `Tarn.Tx.Claims`, `tx_spec`, and bytecode lifts.
+- `references/stateful-contracts.md`: `storage!`, `struct!`, `event!`, `error!`, `interface!`, `Tarn.Tx.Std`, memory arrays, constructors, facets, and specs with `Tarn.Tx.Claims`, `tarn_spec`, and bytecode lifts.
 - `references/tarn-do-and-abi.md`: exact surface types, `CallArray`, strict ABI rules, `tarn.unroll`, `packedLayout!`, `Cursor`, `buffer!`, `table!`, precompiles.
-- `references/verification-and-spec.md`: `Tarn.Spec` predicates & bytecode lifts, `vcgen` loop proofs, `leanSPHINCS-160` bridge pattern, Foundry tests, and live `tarn audit`.
+- `references/verification-and-spec.md`: `Tarn.Tx.Spec.Auto` predicates & bytecode lifts, `vcgen` loop proofs, `leanSPHINCS-160` bridge pattern, Foundry tests, and live `tarn audit`.

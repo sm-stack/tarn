@@ -6,12 +6,12 @@ showAskAi: false
 
 # CLI Commands [The `tarn` binary, command by command]
 
-Run `tarn` beside a project's `Tarn.toml`. Generated files go under `.tarn/`.
+Run `tarn` beside a project's `Tarn.toml`. The Lake package lives in `src/` and runtime files go to `out/`.
 
 ```text
 Usage: tarn <command> [options]
 
-  init     Create a project (--tx for a stateful one)
+  init     Create a project
   check    Elaborate the source and check that Tarn supports it. No code
   build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
   test     Run the [[test]] cases in revm, or measure them with --profile
@@ -41,12 +41,12 @@ Five commands are gone. Each prints what to run in its place, and runs nothing.
 
 ```sh
 tarn init sum
-tarn init --tx mycounter
+tarn init mycounter
 tarn init sum --rev v1.2.3
 tarn init sum --local ../tarn
 ```
 
-Writes a starter contract and a manifest with two tests, and says where the
+Writes a counter, its specification and a manifest, and reports where the
 project finds the Lean library.
 
 | Option | The library |
@@ -55,7 +55,7 @@ project finds the Lean library.
 | `--rev <rev>` | Another release tag or full commit from there. Use the `tarn` of that revision |
 | `--local [path]` | A Tarn checkout on this machine. `tarn init --local <project>` takes the one that your `tarn` was built in, and `tarn init --local <path> <project>` the one at `<path>` |
 
-With `--tx` it writes a stateful counter with its constructor, theorems and
+The project includes a constructor, theorems and a
 Foundry test. `tarn test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
 `forge clean` leaves Tarn's `out/` alone.
 
@@ -90,16 +90,16 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `--proof-only` | Checks and exports the bytes of the last build. Compiles only if there are none. |
 | `--runs N` | Expected calls over the contract's life, for this build. The default is 200. |
 | `--allow-oversize` | [Development only](#code-over-the-size-limit): lets the runtime pass 24,576 B |
-| `--opt gas\|size` | The least gas or the fewest bytes, for this build. Only with `kind = "tx"`, where the `opt` key of `Tarn.toml` sets the default. |
+| `--opt gas\|size` | The least gas or the fewest bytes, for this build. Only with a contract with storage, where the `opt` key of `Tarn.toml` sets the default. |
 | `-j N` | Concurrent Lean jobs |
 | `--opt-jobs N` | Concurrent layout searches |
 | `--trial-memory MB` | [Memory for each process of an optimization trial](#memory-of-a-trial). The default is 3500. |
 | `--no-cache` | Compiles without Tarn's caches |
-| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside. With `kind = "tx"` a build always does, and with the flag also on code that the checker does not follow. |
-| `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
+| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside. With a contract with storage a build always does, and with the flag also on code that the checker does not follow. |
+| `--keep-failed` | Keeps refused trials under `src/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 
-A stateful project (`kind = "tx"`) supports the first six flags plus `--strict-trials`.
+A stateful project (a contract with storage) supports the first six flags plus `--strict-trials`.
 
 With `[[test]]` or `[[profile]]` cases in the manifest, Tarn runs each eligible candidate in
 revm and ranks by measured, weighted execution gas, breaking ties by
@@ -109,7 +109,7 @@ error if `Tarn.toml` contradicts the Lean source, and as a miscompile if the
 candidate does. Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`.
 
-A project with `kind = "tx"` has a `fork` key in `Tarn.toml` for the price of a
+A project with a contract with storage has a `fork` key in `Tarn.toml` for the price of a
 deployed byte: `"glamsterdam"` (1,530 gas, the default) or `"osaka"` (200 gas).
 It changes how layouts are compared, not the EVM model of the proof.
 
@@ -117,25 +117,25 @@ Outputs, for a project named `sum`:
 
 | File | Purpose |
 | --- | --- |
-| `.tarn/out/sum.hex` | Runtime bytes covered by the theorem |
-| `.tarn/out/sum.creation.hex` | Creation code for deployment |
-| `.tarn/out/sum.abi.json` | ABI for callers |
-| `.tarn/out/ISum.sol` | Solidity interface |
-| `.tarn/out/SumDeploy.sol` | Library that deploys the runtime |
-| `.tarn/out/sum.sol` | Standalone deployment contract with the theorem and SHA-256. Written only once the proof is checked. |
-| `.tarn/out/sum.export.json` | The set of frames and the form of the layout that the build took |
-| `.tarn/out/sum.costs.json` | Gas of each case and the bytes under each plan compared, and why another set of frames was dropped. No theorem reads it. |
-| `.tarn/Statements.lean` | Generated proof statement |
+| `out/sum.hex` | Runtime bytes covered by the theorem |
+| `out/sum.creation.hex` | Creation code for deployment |
+| `out/sum.abi.json` | ABI for callers |
+| `out/ISum.sol` | Solidity interface |
+| `out/SumDeploy.sol` | Library that deploys the runtime |
+| `out/sum.sol` | Standalone deployment contract with the theorem and SHA-256. Written only once the proof is checked. |
+| `out/sum.export.json` | The set of frames and the form of the layout that the build took |
+| `out/sum.costs.json` | Gas of each case and the bytes under each plan compared, and why another set of frames was dropped. No theorem reads it. |
+| `src/Statements.lean` | Generated proof statement |
 
-In a project with `kind = "tx"` the proof comes before every export: `<Name>.abi.json`,
+In a project with a contract with storage the proof comes before every export: `<Name>.abi.json`,
 `I<Name>.sol` and `<Name>Deploy.sol` under `out/`. The library's `deploy` takes
 the constructor's arguments.
 
-For a standard `@[external]` table, the build also generates
+For a standard `contract` table, the build also generates
 [`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
-in `.tarn/Statements.lean`. It connects a canonical call to the selected
+in `src/Statements.lean`. It connects a canonical call to the selected
 handler and its return encoding. It says nothing of the arguments of a stateful
-method that `tx_dispatch` lists as `raw f`, which reads its calldata itself.
+method that `contract` lists as `raw f`, which reads its calldata itself.
 
 #### Memory of a trial
 
@@ -154,7 +154,7 @@ tarn build --trial-memory 10000 -j 4
 ```
 
 `TARN_TRIAL_MEMORY_MB` sets the same for every build, and the option comes
-before it. Neither is a key of `Tarn.toml`, and a project with `kind = "tx"` has no
+before it. Neither is a key of `Tarn.toml`, and a project with a contract with storage has no
 such trials. The limit is for each process, so leave room for all of them.
 
 #### Code over the size limit
@@ -165,7 +165,7 @@ it is optimized. No chain deploys such code, so the build writes no creation
 code and no deployment library. `tarn audit` and `tarn deploy` have no such flag
 and refuse the bytes.
 
-A project with `kind = "tx"` that is over the limit shares repeated code and then
+A project with a contract with storage that is over the limit shares repeated code and then
 moves methods into facets, by itself: see
 [Contracts over 24,576 bytes](/reference/limits#contracts-over-24576-bytes).
 
@@ -179,7 +179,7 @@ tarn test --profile
 ```
 
 Runs each `[[test]]` case in revm under Osaka rules, using a fast build
-under `.tarn/test/`. Your selected build in `.tarn/out/` stays intact.
+under `src/test/`. Your selected build in `out/` stays intact.
 
 A case that fails is run once more, to say where it reverted: the decoded error,
 then each function from the innermost with its `file:line:col`, and the turn of
@@ -198,7 +198,7 @@ For each frame of Main and of every satellite it prints exclusive gas,
 inclusive gas and the number of bounds, overflow and other guards.
 `--disasm [frame]` adds the instructions with the runs and gas of each.
 
-In a stateful project (`kind = "tx"`), `tarn test` runs `forge test` after
+In a stateful project (a contract with storage), `tarn test` runs `forge test` after
 rebuilding if the source changed since the last build, and attempts best-effort
 source attribution on failed tests (mapping revert PCs to Lean source lines when
 trace and span data are available). `--fast` uses the first layout and checks
@@ -229,7 +229,7 @@ replays in `leanchecker --fresh`, `--checker leap` replays in `leap-kernel`
 alone, and `--checker both` runs dual-kernel replay across both kernels. Code
 over 24,576 B is refused. See [Auditing Deployed Bytecode](/verification/auditing).
 
-In a project with `kind = "tx"`, `--ethlib` also carries the theorem to frames of
+In a project with a contract with storage, `--ethlib` also carries the theorem to frames of
 Ethereum's EthLib, with `--fork osaka` (default) or `--fork glamsterdam`.
 `--invariant <Module.theorem>` does the same with an invariant of the storage.
 
@@ -245,7 +245,7 @@ tarn audit --claim Main.my_spec
 input and output signatures, and the head size in words. Each argument shows its
 zero-based slot and absolute byte position. A dynamic offset counts bytes
 from byte 4, after the selector. A static tuple can occupy multiple slots.
-For `@[external]` methods it fails if a selector computed in Rust
+For `contract` methods it fails if a selector computed in Rust
 has no matching Lean route. For manifest-only `Tarn.toml` signatures, the table describes metadata and names the
 configured entry. Review its dispatch logic separately. The entry, reachable
 handlers, axioms and safety notes follow.
@@ -272,7 +272,7 @@ tarn deploy --rpc-url "$RPC_URL" --broadcast
 Checks the proof of the last build and runs the CREATE2 deployment script in
 Forge. Without flags it is a local simulation.
 
-A project with `kind = "tx"` takes the arguments of its constructor and is created
+A project with a contract with storage takes the arguments of its constructor and is created
 with CREATE, by a script over the library in `out/<Name>Deploy.sol`. Options after
 `--` are Forge's, such as the signer:
 
@@ -293,7 +293,6 @@ tarn deploy 41 --rpc-url "$RPC_URL" --broadcast -- --account deployer
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
 | `TARN_KEEP_FAILED=1` | Same as `--keep-failed` |
 | `TARN_GEN_WORKER=1` or `0` | Requires, or disables, the native proof generator |
-| `TARN_STORE` | Directory of the libraries that projects with `tarn_git` share (default `~/.cache/tarn/lib`), or `0` to build one in each project |
 | `TARN_LEAP_KERNEL` | Path to the `leap-kernel` binary used by `tarn audit --checker leap|both` |
 
 ## Low-level commands

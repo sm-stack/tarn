@@ -113,14 +113,14 @@ Use `docs/user-guide.md#starting-an-example` for dedicated Lake packages.
 The project CLI reads Lean projects via `Tarn.toml` and exports graphs.
 The low-level `tarn lean` command accepts graph text directly.
 
-Start contracts with `import Tarn.Prelude` and `open Tarn.Surface`.
-Mark Solidity methods `@[external]` for inference or give a signature
-such as `@[external "add(uint256,uint256)(uint256)"]`. Mark shared
-helpers `@[internal]`. These are the two public function attributes.
+Start contracts with `import Tarn` and `open Tarn.Surface`.
+List Solidity methods in `contract` for inference or give a signature
+such as `contract [add "add(uint256,uint256)(uint256)"]`. Mark shared
+helpers `@[internal]`.
 Tarn checks and inlines ordinary pure Lean helpers automatically. Declare
 custom errors with `error!`. Closed frames are enabled by default.
 
-Keep `Tarn.Spec` in separate user proof files. On Lean 4.36, enable
+Keep `Tarn.Tx.Spec.Auto` in separate user proof files. On Lean 4.36, enable
 `set_option experimental.vcgen true` to use `vcgen`. For calls satisfying
 `P`, `OnSuccess P x Q` and `Refines P x spec` allow even an unconditional
 revert. `Succeeds P x Q` requires a return satisfying `Q`, and
@@ -195,7 +195,7 @@ high-level project, divide the reading list into three categories:
    - `IR.lean` (552 lines: internal graph IR `Op`, `Node`, `Loops`, `evalNode`,
      `Compiled`, `outcomeOf`, and helper lemmas) — only for low-level `Build`
      kernels, never in high-level `Verified.bytecode`.
-   - For standard `@[external]` contracts, `Surface/Dispatch.lean` and
+   - For standard `contract` contracts, `Surface/Dispatch.lean` and
      `SolidityABI.AbiType` enter the `Verified.bytecode` dependency closure.
      `Verified.encodedCall` also depends on the codec in `SolidityABI.lean`
      and the input, validity and decoding definitions in `Surface/Dispatch.lean`.
@@ -262,7 +262,7 @@ project code.
 
 #### Stateful projects
 
-Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
+Set `name`, `entry` and optionally `constructor`,
 `immutables` (words after the deployed runtime), `optimizer_runs`, `fork`
 (`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs), `opt`
 (`"gas"` by default or `"size"`: the fewest bytes, where repeated code becomes
@@ -291,7 +291,7 @@ does so in a test for any size, with three theorems each. With
 `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
-`tarn init --tx <dir>` writes such a project with a Foundry test, whose output
+`tarn init <dir>` writes such a project with a Foundry test, whose output
 goes to `forge-out/` and not to Tarn's `out/`. `tarn init` names the library at
 the commit that a release binary was built from (`TARN_RELEASE_REV`) and, built
 from source, at the tag `v<version of Cargo.toml>`. `--rev <rev>` names another and
@@ -360,7 +360,7 @@ The default runtime is `out/Witness.hex`.
    calls) in `Interface` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
    `struct!` and `storage!` say where a field lies, as a `Field`, and `Field.lean`
-   says what is done with it. `raw f` in the list of `tx_dispatch` is a method
+   says what is done with it. `raw f` in the list of `contract` is a method
    with no parameters in the table: it reads its calldata itself.
    Rust recomputes the selectors of methods, of each `error!`, of each stub of
    `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
@@ -377,8 +377,8 @@ The default runtime is `out/Witness.hex`.
    encodes), `Proof/AbiArgs` (`encoded` gives what the codec of `SolidityABI` does),
    `FieldProof`, `AnswersProof`, `GhostProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
    `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
-   accounts, and in `Auto` the tactic `tx_spec` and the lemmas `.runs`). State what a method
-   does with the claims of `Claims` and prove it `by tx_spec [..]`, with the
+   accounts, and in `Auto` the tactic `tarn_spec` and the lemmas `.runs`). State what a method
+   does with the claims of `Claims` and prove it `by tarn_spec [..]`, with the
    definitions of the Spec in brackets. Keep a `Pairwise` condition over mapping slots in the statement. A claim of
    another shape is `Run.wp allowed ..`, never a `Triple`. The
    public claim names the source directly. `Token`, `Vault` and `Deploy` of
@@ -422,13 +422,12 @@ the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
 With `--ethlib` it checks those of the module it writes and of the Spec that
 `--invariant` names, where the bridge and its EthLib are allowed as well.
 Unpinned Tarn imports must pass the frontend token scan. Other packages
-are rejected. The manifest entry must have a nonempty `tx_dispatch` table.
-Use `raw_entry = true` only for low-level entries that do not use either
-ABI dispatcher. Audit reports when selector checks are unavailable.
-Every command of a stateful project holds its `lakefile.toml` to a list of
+are rejected. The compiler reads the entry grade from the elaborated declaration.
+A direct entry must use neither ABI dispatcher. Audit reports when selector checks are unavailable.
+Every project command using Lake holds its `lakefile.toml` to a list of
 keys (`src/project/lakefile.rs`): `name`, `defaultTargets`, `[[require]]` with
 `name`, `path`, `git`, `rev` and `subDir`, and `[[lean_lib]]` with `name`,
-`roots` and a `srcDir` inside `formal/`. A `lakefile.lean` is refused, and
+`roots` and a `srcDir` inside `src/`. A `lakefile.lean` is refused, and
 required packages are held to the same, the library to the `lakefile.toml` of
 the checkout that this `tarn` was built from. Only `tarn` may be a git
 dependency, of its own repository. Before the first call of Lake or Lean,
@@ -475,7 +474,7 @@ What an audit still trusts:
   lakefile too: it checks the toolchain alone. Use it on a package of your own.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
-For standard `@[external]` methods the generated entry calls
+For standard `contract` methods the generated entry calls
 `Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
 parameter layouts and typed handlers. The contract selects a single return
 encoding for the table. The reader uses a
@@ -559,7 +558,7 @@ handler output. The EthLib layer retains its own assumptions.
   the witness.
 - No `sorry`, no `native_decide`, no new axioms. Compiler proofs, including
   `Verified.bytecode`, depend only on `[propext, Quot.sound]`. User proofs
-  in `Tarn.Spec`, including lifted theorems, inherit `Classical.choice`
+  in `Tarn.Tx.Spec.Auto`, including lifted theorems, inherit `Classical.choice`
   from `Std.WP`. Pin each final theorem with `#guard_msgs` over `#print axioms`.
 - Lean core only: no Mathlib and no other dependency in `formal/`.
 - Nothing in `src/` is trusted, so it needs no proof, but `lift.rs` shares no
@@ -594,7 +593,7 @@ two close. They hold for every change to what a contract can be written with:
    over a `Field`, a slot or an address that the contract passes. The lemmas
    for a Spec are beside them in `Std/*Proof`, unpinned. Neither adds syntax, an
    instance, an attribute or a method: the contract lists each method in its
-   own `tx_dispatch`.
+   own `contract`.
 5. **No syntax with a hidden meaning.** What may revert, call, write or take a
    lock is visible where it is written. No modifier runs code around a
    method and no declaration adds a check that the method does not show.
@@ -608,7 +607,7 @@ two close. They hold for every change to what a contract can be written with:
    or of a struct that is no value of its type. An answer with several values, or
    with one that is no word, reverts so right after the call if it is too short or
    if a word among the values is none of its type. What a list, a struct or `bytes`
-   in it asks is where the source reads it. The table of tx_dispatch shows the
+   in it asks is where the source reads it. The table of contract shows the
    tests of a parameter and a result, and `tarn audit --expanded` all of them.
 
 ### Checking in the Kernel

@@ -10,13 +10,14 @@ showAskAi: false
 `do` elaborator with checked arithmetic instances for typed words.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def mulDiv (x y den : U256) : Pure U256 := tarn_do
   let q ← (x * y) / den
   return q
+
+contract [mulDiv]
 ```
 
 ## `Pure`, `←` and `:=`
@@ -35,11 +36,12 @@ takes precedence over division by zero.
 ## Failing
 
 ```lean
-@[external]
 def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
+
+contract [scale]
 ```
 
 | Form | Effect |
@@ -132,7 +134,7 @@ to expose a method or share a helper.
 
 | Attribute | When to use it |
 | --- | --- |
-| `@[external]` | Expose a method through the Solidity dispatcher |
+| `contract` | Expose a method through the Solidity dispatcher |
 | `@[internal]` | Keep a helper as a separate function that callers can share |
 
 An `@[internal]` helper may return an array or several words. Use

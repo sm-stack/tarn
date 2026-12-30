@@ -13,14 +13,15 @@ for every call.
 [Agent Skill](skills/tarn/SKILL.md)
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def add (a b : U256) : Pure U256 := tarn_do
   require! b != 0, stringPayload "zero increment"
   let sum ← a + b
   return sum
+
+contract [add]
 ```
 
 Every build emits `Verified.bytecode` with axioms strictly `[propext, Quot.sound]`
@@ -28,7 +29,7 @@ Every build emits `Verified.bytecode` with axioms strictly `[propext, Quot.sound
 
 ```lean
 ∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
-  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
+  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (contract.entry cd.toCall)))
 ```
 
 ## Benchmarks
@@ -99,42 +100,34 @@ cargo build --release -p tarn-lang
 export PATH="$PWD/target/release:$PATH"
 ```
 
-Create, compile, verify, and audit a project:
+Create the starter counter with `tarn init counter --local`. Run these commands in `counter/`:
 
 ```sh
-tarn init sum && cd sum  # with a tarn built from source: tarn init sum --local
-tarn test              # run the [[test]] cases of Tarn.toml in revm
-tarn build             # compile, prove, and write ISum.sol and SumDeploy.sol to .tarn/out
-tarn audit --summary   # review selectors, handlers, head words and dynamic offsets
-tarn audit             # replay the proof afresh and compare the runtime with it
-forge test -vv
+tarn check
+tarn build
+tarn audit --claim Statements.Verified.bytecode
+tarn audit
+tarn test
 ```
 
-A release binary's `tarn init` pins the Tarn library to that release's commit;
-with `--local`, a `tarn` built from source uses its local checkout.
-
-For a stateful contract with storage and events, start with
-`tarn init --tx mycounter` and follow the
-[stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).
-Stateful projects were added after `v0.1.0-beta.1`, so build `tarn` from source.
-
-See the [Quickstart](https://sm-stack.github.io/tarn/getting-started/quickstart)
-and [User Guide](docs/user-guide.md) for `Tarn.Spec` proofs, `[[profile]]` PGO,
-and on-chain `tarn audit deployed.hex`.
+The [tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract) walks
+through the counter and its Foundry test. The project owns its Lake package in
+`src/`. Its `lakefile.toml` selects the library. A release binary pins its commit
+when you omit `--local`. Use `Pure` for calldata computations, `View` to read
+state and `Tx` to write it. List the public methods together in `contract`.
 
 ## Verification, Scope & Limits
 
 - **Translation validation**: an untrusted Rust optimizer searches layouts and
   emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit` checks 29 SHA-256 pins for
-  a stateless project and 97 for a stateful project, including the
-  [library and its macros](CLAUDE.md#trust-boundary) audited once per
+  the chosen bytes inside Lean's kernel. `tarn audit --claim` lists the library pins reached by the statement.
+  `tarn audit` checks the [library and its macros](CLAUDE.md#trust-boundary) for each
   version, enforces `[propext, Quot.sound]`, and replays with
   `leanchecker --fresh` (plus optional `--checker both` dual-kernel replay with
   `leap-kernel` on stateless projects).
   See the [TCB reading guide](docs/tcb-guide.md) for the exact files to review,
   in order.
-- For standard `@[external]` contracts, `tarn audit --summary` shows the routing
+- For explicit method tables, `tarn audit --summary` shows the routing
   table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
   `tarn build` generates `Verified.encodedCall` to relate a canonical
   [Solidity ABI](formal/Tarn/SolidityABI.lean) call to the selected handler.
@@ -179,7 +172,7 @@ Or install directly inside Claude Code as a plugin:
 | Path | Contents |
 | --- | --- |
 | [src/](src/) | Rust CLI (`tarn`), project driver, untrusted optimizer, and codegen |
-| [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Spec` |
+| [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Tx.Spec.Auto` |
 | [evmrun/](evmrun/) | Local revm execution and gas profiler |
 | [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks, plus ERC-20, Morpho Blue, Safe v1.4.1, Seaport 1.6 basic orders, Uniswap v3 pool math, and Solady libraries benchmarked against their originals |
 | [bridges/](bridges/ethlib/README.md) | Optional external EthLib EVM bridge (`bridges/ethlib`) and shared 148-line ABI codec (`bridges/abi`) |

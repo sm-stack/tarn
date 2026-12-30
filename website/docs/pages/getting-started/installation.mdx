@@ -101,52 +101,23 @@ Lean library:
 
 A `tarn` built from source can be ahead of the last release, and `tarn audit`
 refuses a library whose pinned files are not its own. Use `--local` there. Version
-`0.0.0` is a dev version without a tag. A project with `--local` holds a path of your machine. To make it portable, replace `tarn_path` in
-`Tarn.toml` with the revision of your `tarn`:
+`0.0.0` is a dev version without a tag. A project with `--local` holds a path of your machine. To make it portable, replace `path` under `[[require]]` in
+`src/lakefile.toml` with the revision of your `tarn`:
 
-```toml [Tarn.toml]
-tarn_git = "https://github.com/sm-stack/tarn"
-tarn_rev = "<full commit SHA>"
+```toml [src/lakefile.toml]
+git = "https://github.com/sm-stack/tarn"
+rev = "<full commit SHA>"
+subDir = "formal"
 ```
 
-Run `tarn build` once to fetch the dependency, then `tarn doctor`. Tarn
-builds the repository's `formal` subdirectory once in `~/.cache/tarn/lib`,
-for all projects that pin the same sources. Commit `Tarn.toml` and `src/`.
-Other build output stays under `.tarn/`.
-
-Stored libraries are read-only. To remove one of them, or the whole store,
-run
-
-```bash
-chmod -R u+w <store> && rm -r <store>
-```
-
-`tarn audit` replays the compiled files of the store in a fresh kernel. It
-does not compile them again. For an audit that starts from the sources, let
-`TARN_STORE` name an empty directory, or run with `TARN_STORE=0` in a
-checkout without `.tarn`.
-
-In GitHub Actions, keep the store between runs:
-
-```yaml
-- uses: actions/cache@v4
-  with:
-    path: ~/.cache/tarn/lib
-    key: tarn-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Tarn.toml') }}
-```
-
-Whoever can write that cache can replace the library, so leave it out of a
-job whose audit you rely on.
-
-:::warning[Builds run code]
-Lean elaboration and Lake can execute project code. Review a third-party
-project before building it, and run untrusted builds in isolation.
-:::
+Run `tarn build` to fetch the Lake dependency, then `tarn doctor`. Commit
+`Tarn.toml` and the source package in `src/`. Lake keeps compiled objects in
+`src/.lake/`. Tarn writes deployment files under `out/`.
 
 ## AI Agent Skills (Claude Code & Codex)
 
 Install the official Tarn skill so Claude Code, OpenAI Codex, or Cursor can
-write `tarn_do` contracts, prove `Tarn.Spec` invariants, and run `tarn audit`:
+write `tarn_do` contracts, prove `Tarn.Tx.Spec.Auto` invariants, and run `tarn audit`:
 
 ```sh
 # Universal installer (Claude Code, Codex, Cursor, etc.)

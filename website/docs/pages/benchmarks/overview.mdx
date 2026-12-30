@@ -71,7 +71,7 @@ benchmarked against their upstream originals.
 
 ```sh
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
-(cd formal && lake build) && cargo build --release --workspace
+(cd src && lake build) && cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/curve-stableswap && tarn build -j 2 --opt-jobs 2 && forge test -vv
 ```

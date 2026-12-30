@@ -6,13 +6,12 @@ showAskAi: false
 
 # `Tarn.toml` Manifest [Entry, profiling fixtures, and build settings]
 
-A stateless project consists of `Tarn.toml` and `src/`. Everything under `.tarn/` is
-generated. A [stateful project](#stateful-projects) has `kind = "tx"` and keys of its
-own. Unknown manifest fields are rejected.
+Keep `Tarn.toml` beside the Lake package in `src/`. Put the library requirement
+in `src/lakefile.toml`. The declared methods determine compilation. Unknown
+manifest fields are rejected.
 
 ```toml [Tarn.toml]
 name = "CurveStableSwap"
-tarn_path = "../.."
 optimizer_runs = 10000
 
 [[profile]]
@@ -34,20 +33,22 @@ above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name` | string | Project name and output file stem (required) |
-| `entry` | string | Lean entry point; omit to auto-generate `contract.entry` from `@[external]` methods |
+| `entry` | string | Name in the `contract` declaration. Omit for `contract [f, g]` |
+| `constructor` | string | Name declared with `tx_constructor` |
+| `immutables` | integer | Number of immutable words appended to the runtime |
+| `namespace` | string | Module namespace for generated witnesses |
+| `opt` | string | Layout objective, `gas` or `size` |
+| `max_regress` | integer | Extra gas allowed per call when reducing deployment cost |
+| `[weights]` | table | Relative call frequencies by method name or signature |
+| `fork` | string | Deployment pricing for `osaka` or `glamsterdam` |
+| `join_after` | integer | Limit on duplicated steps before paths rejoin |
 | `optimizer_runs` | integer | Expected calls per deployment, balancing runtime size vs execution gas (default 200) |
-| `tarn_path` | path | Local Tarn repository root |
-| `tarn_git`, `tarn_rev` | string | The URL of the Tarn repository and a full commit SHA in the history of its `main` or of a release, in place of `tarn_path`. A release tag works too, and can be moved |
 | `theorems` | list | Public Lean theorem names that `tarn audit` checks and reports with their axioms |
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
 
-The [library pins](/verification/auditing#library-pins) are built into
-Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
-statement digest and the `inline` key of `[build]` from their manifest: every
-build but a `--fast` one tries to expand frames and does so where that is
-cheaper. Use `tarn audit --summary` to check the ABI routing table against your
-intended interface.
+Tarn embeds the [library pins](/verification/auditing#library-pins). Use
+`tarn audit --summary` to compare the ABI routing table with your intended interface.
 
 ## `[[profile]]` (profile-guided optimization)
 
@@ -55,11 +56,6 @@ intended interface.
 in revm and that `tarn test --profile` breaks down by opcode and loop. Without
 them `tarn build` ranks by the `[[test]]` entries that return, and without
 either by its own gas estimate, with a warning.
-
-:::note[Earlier name]
-Releases up to `v0.1.0-beta.1` know this table as `[[bench]]` alone. Later
-versions accept that name with a deprecation notice, but not both in one file.
-:::
 
 ```toml
 [[profile]]
@@ -109,10 +105,9 @@ project has no such cases: `tarn test` runs its Foundry tests.
 
 ## Stateful projects
 
-`tarn init --tx` writes the first five lines. The rest is optional:
+`tarn init` writes the first five lines. The rest is optional:
 
 ```toml [Tarn.toml]
-kind = "tx"
 name = "Pool"
 entry = "dispatch"
 constructor = "create"
@@ -131,23 +126,27 @@ setFee = 0
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `kind` | | `"tx"` for a stateful project (required) |
 | `name` | | Name of the exported ABI, interface and deployment library (required) |
-| `entry` | | The dispatcher that `tx_dispatch` defines in `formal/Main.lean` (required) |
+| `entry` | | The dispatcher that `contract` defines in `src/Main.lean` (required) |
 | `constructor` | none | The constructor that `tx_constructor` defines |
 | `immutables` | `0` | How many words the constructor puts after the runtime |
+| `constructor` | string | Name declared with `tx_constructor` |
+| `immutables` | integer | Number of immutable words appended to the runtime |
+| `namespace` | string | Module namespace for generated witnesses |
+| `opt` | string | Layout objective, `gas` or `size` |
+| `max_regress` | integer | Extra gas allowed per call when reducing deployment cost |
+| `[weights]` | table | Relative call frequencies by method name or signature |
+| `fork` | string | Deployment pricing for `osaka` or `glamsterdam` |
+| `join_after` | integer | Limit on duplicated steps before paths rejoin |
 | `optimizer_runs` | `200` | Expected calls per deployment. A deployed byte is spread over them |
 | `fork` | `"glamsterdam"` | Deployed-byte price used when ranking layouts: 1,530 gas (`"glamsterdam"`), or 200 gas (`"osaka"`). Changes neither emitted opcodes nor the theorem |
 | `opt` | `"gas"` | `"size"` minimizes deployed bytes by outlining and sharing repeated code blocks |
 | `max_regress` | `0` | With `opt = "gas"`: maximum extra gas a returning call may pay when code sharing saves enough bytes to be worthwhile |
 | `join_after` | `256` | Maximum number of steps duplicated after `if` branches before compiling the continuation once as a shared jump target (`0` shares wherever possible; continuations are still duplicated if branches leave unjoinable values such as unbounded `Nat` or read a pre-branch call reply after an intervening call) |
 | `namespace` | none | Places generated modules under `<namespace>/` so one module can import witnesses from multiple contracts |
-| `raw_entry` | `false` | Allows an entry without a `tx_dispatch` table (disables selector checks in `tarn audit`) |
 
 `--runs` and `--opt` on [`tarn build`](/reference/cli#tarn-build) override those
-keys for a single build. Stateful projects declare the Tarn library in
-`formal/lakefile.toml`, so `tarn_path` and `tarn_git` are not used here, and
-`[build]`, `[[test]]`, and `[[profile]]` apply to stateless projects only.
+keys for a single build.
 
 ### `[weights]`
 

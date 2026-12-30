@@ -45,7 +45,7 @@ low-level `Build` kernels. Their theorem replaces `dispatch cd pre` with
 `ended own (Outcome.of ..)`: the call terminates with the function's output and
 leaves account state unchanged.
 
-**Stateful projects (`Tx`)** continue in [Tx](../formal/Tarn/Tx):
+**Claims that reach ordered actions** continue in [Tx](../formal/Tarn/Tx):
 
 | Order | Files | When to read |
 | --- | --- | --- |
@@ -121,10 +121,17 @@ the specification, not that the specification matches your business intent.
 
 ## Reading one contract
 
+`tarn audit --claim Statements.Verified.bytecode` checks imported pins for
+edits and follows definitions from the type of the theorem. The reading list
+includes the shared pins, including `Tx/Tree` for the machine state. When the
+statement reaches other `Tarn.Tx` modules it also lists the imported pins for
+ordered actions. A proof can import more modules than its statement needs.
+For a nonpayable table, `Verified.perMethod` applies
+[`ABI.dispatch_nonpayable`](../formal/Tarn/Proof/Policy.lean) to the same runtime.
+
 1. **Inspect the ABI surface:** run `tarn audit --summary` to review methods,
    4-byte selectors, and event topics.
-2. **Inspect the theorem statement:** read `Statements.lean` (under `formal/`
-   for stateful projects, `.tarn/` for stateless ones). The `example` below
+2. **Inspect the theorem statement:** read `src/Statements.lean`. The `example` below
    `tx_segments` spells out the exact theorem type and compiles only if
    `Verified.bytecode` satisfies it. With *n* immutables it reads:
 

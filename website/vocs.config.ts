@@ -107,7 +107,7 @@ export default defineConfig({
       items: [
         { text: 'How Translation Validation Works', link: '/verification/how-it-works' },
         { text: 'TCB & Axiom Policy', link: '/verification/tcb-and-axioms' },
-        { text: 'Proving Contract Specs with Tarn.Spec', link: '/verification/tarn-spec' },
+        { text: 'Proving Contract Specs with tarn_spec', link: '/verification/tarn-spec' },
         { text: 'Specs of Stateful Contracts', link: '/verification/stateful-specs' },
         { text: 'Verified Bridges', link: '/verification/bridges' },
         { text: 'Auditing Deployed Bytecode', link: '/verification/auditing' },

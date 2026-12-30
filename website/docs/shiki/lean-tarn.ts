@@ -16,9 +16,10 @@ import lean from 'shiki/langs/lean.mjs'
 const [upstream] = lean
 if (!upstream) throw new Error('shiki no longer bundles the Lean 4 grammar')
 
-const blocks = ['tarn_do', 'kernel_do', 'unchecked']
+const blocks = ['contract', 'tarn_do', 'kernel_do', 'unchecked']
 
 const macros = [
+  'error!',
   'require!',
   'revert!',
   'checked!',
@@ -40,9 +41,11 @@ const types = [
   'BytesN',
   'Bytes8',
   'Address',
-  'BytesSlice',
+  'CallBytes',
   'CallArray',
   'Pure',
+  'View',
+  'Tx',
   'May',
   'Fp',
   'ChainCtx',
@@ -55,7 +58,7 @@ const types = [
   'Option',
 ]
 
-const spec = ['OnSuccess', 'Succeeds', 'Refines', 'RefinesTotal', 'RevertsWhen', 'vcgen']
+const spec = ['OnSuccess', 'Succeeds', 'Refines', 'RefinesTotal', 'RevertsWhen', 'tarn_spec', 'vcgen']
 
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\!]/g, '\\$&')
 const anyOf = (words: string[]) => words.map(escape).join('|')

@@ -20,7 +20,7 @@ Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
 
 <PipelineDiagram />
 
-1. **Lean contract.** An `@[external]` function and the dispatcher Tarn
+1. **Lean contract.** An `contract` function and the dispatcher Tarn
    generates around it. This defines the specification in the final theorem.
 2. **Frontend and single IR.** Lean elaborates `tarn_do` with standard `do`.
    The reader proves its normalization to `Tarn.Core` operations.
@@ -63,7 +63,7 @@ invariant over loop state that covers zero iterations and early exits.
 
 ## The final theorem
 
-`.tarn/Statements.lean` combines the checked segments into one theorem:
+`src/Statements.lean` combines the checked segments into one theorem:
 
 ```lean
 theorem bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) :
@@ -79,7 +79,7 @@ the run returns or reverts as the Lean entry does and leaves that state as it wa
 ## Scope limits
 
 - **Specification review**: check the generated ABI wrapper with `tarn audit --summary`
-  and prove source properties with [`Tarn.Spec`](/verification/tarn-spec).
+  and prove source properties with [`Tarn.Tx.Spec.Auto`](/verification/tarn-spec).
 - **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits,
   and the 1,024-word EVM stack cap.
 - **Chain oracles**: hashes and precompiles are modeled as abstract chain

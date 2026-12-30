@@ -28,9 +28,7 @@ Write imperative Lean 4 (`tarn_do`) for both stateless `Pure` verifiers and
 source). An untrusted Rust optimizer searches for a low-gas layout and submits
 the bytecode plus a witness to a checker proved sound once in Lean. Prove
 contract-level invariants in ~20 lines and lift them straight to `Verified.code`
-using [`Tarn.Spec` and `vcgen`](/verification/tarn-spec) for stateless contracts
-or [`Tarn.Tx.Claims` and `tx_spec`](/verification/stateful-specs) for stateful
-contracts.
+using [`tarn_spec`](/verification/tarn-spec), including for [methods that update storage](/verification/stateful-specs).
 
 <PipelineDiagram />
 

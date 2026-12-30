@@ -23,16 +23,17 @@ With `open Tarn.Surface`, `Nat` keeps its mathematical meaning.
 ## Checked by default
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
   return product
 
 def difference (x y : U256) : May U256 := x - y
+
+contract [scale]
 ```
 
 A single binary operator on typed inputs already returns `May`. For a
@@ -78,7 +79,7 @@ state makes one checked operation redundant.
 | --- | --- | --- |
 | `U256`, `Bytes32` | `uint256`, `bytes32` | Arithmetic and digests have distinct types |
 | `Address`, `Bool` | `address`, `bool` | The decoder checks canonical values |
-| `BytesSlice` | `bytes` | `off` is absolute and `len` counts bytes |
+| `CallBytes` | `bytes` | `off` is absolute and `len` counts bytes |
 | `CallArray U256`, `CallArray Bytes32` | `uint256[]`, `bytes32[]` | `len` counts elements |
 | `Unit`, `U256 × Bool` | No result, two results | A static record returns one tuple in field order |
 

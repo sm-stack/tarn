@@ -161,7 +161,7 @@ frame is laid out once for each schedule. Two things keep that short:
 
 ### Schedules of an ordered frame
 
-The frame of a contract with `kind = "tx"` keeps the order of what it does, with
+The frame of a contract with a contract with storage keeps the order of what it does, with
 storage or without. Each of these is one more schedule beside those that were
 there, and a mix of them is taken only where no way that returns gets dearer
 (`improves_ways`).

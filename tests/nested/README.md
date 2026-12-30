@@ -10,7 +10,7 @@ The names are of no contract.
 | `deep` | three loops, one in another |
 | `cut` | three loops with a `break` each, and a write in the innermost |
 
-`push` adds the checkpoints that `at_` reads. [mixed](mixed/formal/Main.lean) has
+`push` adds the checkpoints that `at_` reads. [mixed](mixed/src/Main.lean) has
 loops in turns beside other things: an `if` whose sides meet after the inner
 loop, two loops in one turn, an address and a flag as carried words, a call in
 the innermost turn, and four loops of which two have a way out.

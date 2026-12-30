@@ -1,10 +1,10 @@
 ---
 title: Stateful Contracts
-description: Create, prove and test an EVM contract with storage, events and custom errors, from tarn init --tx to tarn test.
+description: Create, prove and test an EVM contract with storage, events and custom errors, from tarn init to tarn test.
 showAskAi: false
 ---
 
-# Stateful Contracts [Storage, events and calls, from `tarn init --tx` to `tarn test`]
+# Stateful Contracts [Storage, events and calls, from `tarn init` to `tarn test`]
 
 A stateful project compiles a contract with storage, events, custom errors,
 `msg.sender`, immutables, a constructor, and external calls. It receives the
@@ -21,7 +21,7 @@ checkout as described in [Installation](/getting-started/installation).
 With [Foundry](https://getfoundry.sh/) installed:
 
 ```sh
-tarn init --tx mycounter --local
+tarn init mycounter --local
 cd mycounter
 tarn check
 tarn build
@@ -32,7 +32,7 @@ tarn audit
 `--local` resolves the Lean library from the checkout used to build `tarn`. A
 release binary omits `--local` and pins the library to its release commit.
 
-The contract lives in `formal/Main.lean`. Here is one of its methods:
+The contract lives in `src/Main.lean`. Here is one of its methods:
 
 ```lean
 storage! Counter { value : U256 }
@@ -41,7 +41,6 @@ event! Incremented (indexed who : Address) (value : U256)
 
 error! LimitReached (value : U256)
 
-@[external "increment()(uint256)"]
 def increment : Tx U256 := tarn_do
   let sender ← caller
   let old ← Counter.value.get
@@ -50,6 +49,8 @@ def increment : Tx U256 := tarn_do
   Counter.value.set new
   Incremented.emit (Address.ofWord sender) new
   return new
+
+contract [increment "increment()(uint256)"]
 ```
 
 `+`, `-`, `*`, `/`, and `%` are checked by default, matching Solidity overflow
@@ -64,7 +65,7 @@ best-effort basis when trace and span data are available.
 - [Idiomatic Tarn](/guide/idiomatic-tarn) explains how to structure stateful
   contracts, and [Specs of Stateful Contracts](/verification/stateful-specs)
   shows how to state and prove functional properties with `Tarn.Tx.Claims` and
-  `tx_spec`.
+  `tarn_spec`.
 - The [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract)
   walks Solidity developers side-by-side from Lean to Solidity, adds a new
   method with Foundry tests, and proves a property about it.

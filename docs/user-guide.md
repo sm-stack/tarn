@@ -1,63 +1,27 @@
 # From a Lean contract to audited EVM bytecode
 
-Tarn is a language for verified contracts. Write one in Lean and get EVM
-bytecode with a proof that it does what the source says. There are two kinds of
-project:
-
-- A stateless one is a verifier or a math kernel: a function of its calldata,
-  as `pure` in Solidity. The quickstart below creates one, and most of this
-  guide is about them.
-- A stateful one has storage, events, `msg.sender` and calls of other
-  contracts. Start with
-  [the stateful tutorial](#tutorial-your-first-stateful-contract).
+Write each public method with the least access it needs. `Pure` reads calldata,
+`View` can read storage and `Tx` can change state or call other accounts.
+A method may use computations of a lower grade.
 
 ## Five-minute quickstart
 
-Write each Solidity method as a Lean function in `Tarn.Surface`. Mark it
-`@[external]` and return a `Pure`. Here is the entire `src/Main.lean` that
-`tarn init sum` creates.
-
-```lean
-import Tarn.Prelude
-open Tarn.Surface
-
-@[external]
-def add (a b : U256) : Pure U256 := tarn_do
-  require! b != 0, stringPayload "zero increment"
-  let sum ← a + b
-  return sum
-```
-
-With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
-run the following from the Tarn checkout.
+From a checkout with Rust and [elan](https://github.com/leanprover/elan) installed:
 
 ```sh
 cargo build --release -p tarn-lang
 export PATH="$PWD/target/release:$PATH"
-tarn doctor
-tarn init sum --local
-cd sum
-tarn test
+tarn init mycounter --local
+cd mycounter
+tarn check
 tarn build
+tarn audit --claim Statements.Verified.bytecode
 tarn audit
-tarn test --profile
 ```
 
-`--local` takes the Lean library from this checkout. Leave it out with a
-[release binary](#use-tarn-from-another-repository). Tarn builds the required
-Lean libraries in `formal/` automatically through Lake. The first toolchain download and build can take a few minutes.
-`tarn build` compiles the contract, checks in Lean's kernel that the bytes do
-what the source says and writes the Solidity files. `tarn audit` replays that
-proof afresh. Deployment is a separate step. While you edit, `tarn check` reads
-the source alone, and `tarn build --fast` compiles a quick layout without a proof.
-
-Check that both tests pass, the audit matches the runtime to `Verified.code`
-and kernel replay succeeds. Use `.tarn/out/sum.creation.hex` to deploy and
-`.tarn/out/sum.hex` to [check the installed code](#audit-a-deployment).
-`.tarn/out/sum.sol` has the contract for Foundry.
-
-`tarn --help` lists the six commands and `tarn doctor`, and `tarn <command> --help`
-the options of one.
+The starter contains a counter, a specification and a Foundry test.
+Follow the [counter tutorial](#tutorial-your-first-stateful-contract) to
+run the test and extend the contract. The next example uses only calldata.
 
 ## Check your tools
 
@@ -71,11 +35,22 @@ Forge is only needed to run Foundry tests.
 
 ## Edit two files
 
-Edit `src/Main.lean` and `Tarn.toml`. The starter's `add` function takes
-two unsigned 256-bit words. `Pure U256` means it can read the current call,
-return one unsigned word or revert. All helpers in a `Pure` computation see
-the same call. This example rejects a zero increment with a custom
-message and reverts on overflow. Bind a computation with `←` and a pure value with `:=`.
+For a standalone addition example, start with the package files
+`src/lakefile.toml` and `src/lean-toolchain` from the starter. In the Lake
+library set `roots = ["Main", "Export", "Planned", "Refined", "DryRun", "Artifact", "Statements"]`
+and `defaultTargets = ["Main"]` at package level. Write `src/Main.lean`:
+
+```lean
+import Tarn
+open Tarn.Surface
+
+def add (a b : U256) : Pure U256 := tarn_do
+  require! b != 0, stringPayload "zero increment"
+  let sum ← a + b
+  return sum
+
+contract arithmetic [add]
+```
 
 Tarn derives `add(uint256,uint256)` from the Lean declaration. The wrapper
 checks the selector, zero call value and a complete two-word head. Short
@@ -83,14 +58,12 @@ calls, unknown selectors and value transfers revert with empty data.
 Trailing bytes are allowed. The same signature supplies the JSON ABI,
 test routing, fuzz inputs and Solidity interface.
 
-The starter manifest below uses a relative `tarn_path` for a project
-immediately inside the checkout. `tarn init --local` writes the full path for you.
+Use this `Tarn.toml` beside `src/`.
 
 ```toml
 name = "sum"
-entry = "add"
+entry = "arithmetic"
 optimizer_runs = 200
-tarn_path = ".."
 
 [[test]]
 name = "two plus three"
@@ -104,12 +77,8 @@ fn = "add"
 revert = ""
 ```
 
-Run the CLI beside the manifest. Tarn generates a Lake package, compiler
-graph, proof inputs and statements under `.tarn/`. No key of the manifest
-sets the limits of Lean, picks a search for layouts or keeps a frame from being
-expanded. One that still has `kernel_seconds`, `max_heartbeats`,
-`bounded_layout` or `inline` is refused: remove the line. Omitting `entry` lets
-the CLI name the generated dispatcher `contract.entry`.
+Run the CLI beside the manifest. The name after `contract` is the manifest entry.
+With `contract [add]` omit the entry key. The generated proof is in `src/Statements.lean`.
 
 ### Use Tarn from another repository
 
@@ -128,22 +97,16 @@ A `tarn` built from a checkout can be ahead of the last release, and `tarn audit
 refuses a library whose pinned files are not its own: use `--local` there. Version
 `0.0.0` is a dev version without a tag. With `--local`, a single directory is the
 project: `tarn init --local sum` takes the checkout that `tarn` was built in, and
-`tarn init --local <path> sum` the one at `<path>`. A project with `--local` holds a path of your
-machine. To make it portable, replace `tarn_path` above the first `[[test]]` with
-these two fields, for the revision of your `tarn`:
+`tarn init --local <path> sum` the one at `<path>`. For a portable package replace the local path in the `[[require]]` for
+`tarn` in `src/lakefile.toml` with the following fields:
 
 ```toml
-tarn_git = "https://github.com/sm-stack/tarn"
-tarn_rev = "<full commit SHA>"
+git = "https://github.com/sm-stack/tarn"
+rev = "<full commit SHA>"
+subDir = "formal"
 ```
 
-Run `tarn build` once to fetch the dependency, then `tarn doctor`.
-Tarn takes the repository's `formal` subdirectory and builds it once for
-all projects that pin the same sources, in the
-[library store](#the-library-store). The CLI bootstraps the download with
-its own Lean pin. With a local checkout, `tarn_path` points to the
-repository root and the checkout supplies the pin. Commit `Tarn.toml` and `src/`.
-Build output stays under `.tarn/`.
+Commit the Lake package and `Tarn.toml`. Build outputs go to `out/`.
 
 ## Test a boundary
 
@@ -163,9 +126,9 @@ or `0x` strings for large values. Set `value = 1` to send one wei. Give exactly 
 either `returns` as a list of words or `revert` as hex bytes. An unexpected
 status or payload fails the command.
 
-`tarn test` builds fast code under `.tarn/test/` and runs it in revm
+`tarn test` builds fast code under `src/test/` and runs it in revm
 under Osaka rules. Each gas figure excludes intrinsic transaction gas.
-Your selected build in `.tarn/out/` stays intact.
+Your selected build in `out/` stays intact.
 
 A case that passes runs once. One that fails is run once more, without a flag,
 to say where it reverted: the error by name, each function from the innermost
@@ -192,7 +155,7 @@ too, and adds the frames of every case with their gas.
 
 ### Test a stateful project
 
-With `kind = "tx"`, `tarn test` runs `forge test`. It builds and proves the
+With a contract with storage, `tarn test` runs `forge test`. It builds and proves the
 contract first if the source changed since the last build, so the tests are
 always of proved bytes. The source is `Tarn.toml` and what `Main.lean` and
 `Statements.lean` import. An edit of a Spec that they do not import asks for no
@@ -210,9 +173,9 @@ where the contract reverted in the last call that failed:
 ```text
   testBad() of test/A.t.sol:ATest
     transfer(address,uint256) → revert with ERC20InsufficientBalance(sender=0x7fa9385be102ac3eac297483dd6233d62b3e1496, balance=95, needed=500)
-    at move (formal/Main.lean:74:31)
+    at move (src/Main.lean:74:31)
        | Core.req (amount ≤ balance) (ERC20InsufficientBalance src balance amount)
-    at transfer (formal/Main.lean:85:2)
+    at transfer (src/Main.lean:85:2)
        | move (Address.ofWord sender) dst amount
 ```
 
@@ -293,43 +256,30 @@ Without signatures only the head words can be inferred.
 The Lean evaluator computes Ethereum Keccak-256 locally. When a source
 call requests a precompile, the local oracle cannot supply its answer.
 Tarn checks for halts and compares the fast runtime with a current build
-in `.tarn/out/` when available. Keep explicit known-answer tests for these calls.
+in `out/` when available. Keep explicit known-answer tests for these calls.
 Bound user-controlled loops and allocations before executing them. A revm
 halt fails the run.
 
-## Choose a function attribute
-
-Tarn has two public function attributes. Ordinary pure Lean helpers need
-neither. Tarn checks their dependencies and inlines them automatically.
-
-| Attribute | When to use it |
-| --- | --- |
-| `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
-| `@[internal]` | Keep a helper as a separate function that callers can share. |
-
 ## Infer a Solidity interface
 
-To specify a wire signature explicitly, write
-`@[external "add(uint256 a, uint256 b)(uint256 result)"]` above the Lean
-definition. This also works for raw `Nat` parameters encoded as `uint256`
-or `bytes32`. Use the corresponding typed parameters for addresses,
-booleans and signed integers.
-
-Omit `entry` in `Tarn.toml` and keep one `@[external]` declaration for
-each method. Replace the starter source with the following.
+List all public methods in one declaration. The default entry needs no
+manifest key. To supply a signature, write
+`contract [add "add(uint256 a, uint256 b)(uint256 result)", less]`.
+A raw `Nat` parameter needs an explicit `uint256` or `bytes32` signature.
+Give helpers the `@[internal]` attribute to keep them as separate functions.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def add (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b
   return sum
 
-@[external]
 def less (a b : I128) : Pure Bool := tarn_do
   return decide (a < b)
+
+contract [add, less]
 ```
 
 By default the unqualified Lean names give the Solidity names. Tarn dispatches both
@@ -372,7 +322,7 @@ negative indices too.
 | --- | --- | --- |
 | `U256`, `Bytes32` | `uint256`, `bytes32` | Arithmetic and digests have distinct types |
 | `Address`, `Bool` | `address`, `bool` | The decoder checks canonical values |
-| `BytesSlice` | `bytes` | `off` is absolute and `len` counts bytes |
+| `CallBytes` | `bytes` | `off` is absolute and `len` counts bytes |
 | `CallArray U256`, `CallArray Bytes32` | `uint256[]`, `bytes32[]` | `len` counts elements |
 | `Unit`, `U256 × Bool` | No result, two results | A static record instead returns one tuple in field order |
 
@@ -398,7 +348,7 @@ reader’s result type. Bind it directly in `tarn_do` with a zero-based
 even when more calldata follows the array.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def readAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
@@ -413,7 +363,7 @@ result without checking the index. Use it only when you have established
 ### Mix static and dynamic results
 
 Methods returning fixed words can share a runtime with methods returning
-calldata slices. A single `BytesSlice` or `CallArray U256` result can refer to the original
+calldata slices. A single `CallBytes` or `CallArray U256` result can refer to the original
 calldata. The encoder supplies the ABI offset, length and padding. For a
 five-byte `bytes` result, the three words contain 32, 5 and the five
 left-aligned bytes followed by 27 zero bytes. Keep
@@ -439,8 +389,8 @@ same, and `RawReturn 0` returns no bytes for the list `[]`. The build refuses a
 list that has not exactly the words for `n` bytes. The theorem states
 `RawReturn.result n (Outcome.of (total ..))`: the first `n` bytes of the words,
 and a revert as it is. The rest of the last word is not returned, whatever it
-holds. A method with `@[external]` cannot return so, `returns` in a `[[test]]`
-lists whole words only, and `Tarn.Spec` has no rule that lifts such a result.
+holds. A method with `contract` cannot return so, `returns` in a `[[test]]`
+lists whole words only, and `Tarn.Tx.Spec.Auto` has no rule that lifts such a result.
 See the [fixture](../tests/fixtures/raw-return/src/Main.lean).
 
 ## Write typed contracts
@@ -453,7 +403,7 @@ one field, `chain`. It cannot supply the current calldata, size or value.
 A pure calculation that can fail can return `May α`.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def combine [ChainCtx] (x : U256) : Bytes32 := hashTwo (keccakWords [x]) 0
@@ -499,10 +449,9 @@ dialect remains available for existing kernels.
 ### Checked arithmetic and failures
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def scale (a b c : U256) : Pure U256 := tarn_do
   require! c != 0, stringPayload "empty group"
   let product ← (a + b) * c
@@ -512,6 +461,8 @@ def difference (x y : U256) : May U256 := x - y
 
 def next (x : U256) : Pure U256 := tarn_do
   unchecked do return x + 1
+
+contract [scale]
 ```
 
 Use `checked!` for an arithmetic expression in `May` or `Pure`. It lifts
@@ -534,13 +485,14 @@ Use `tarn_do` for imperative `Pure` functions. It checks arithmetic on
 typed words bound with `←`, including operations inside loops.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def mulDiv (x y den : U256) : Pure U256 := tarn_do
   let q ← (x * y) / den
   return q
+
+contract [mulDiv]
 ```
 
 On the right of `←`, checked instances sequence arithmetic operations on
@@ -573,8 +525,8 @@ Lean definitions.
 
 ### Prove a property of a contract
 
-In a separate proof file, import the contract and `Tarn.Spec`, open
-`Tarn.Spec Std.WP` and enable `set_option experimental.vcgen true` on
+In a separate proof file, import the contract and `Tarn.Tx.Spec.Auto`, open
+`Tarn.Surface Std.WP` and enable `set_option experimental.vcgen true` on
 Lean 4.36. Each claim applies to calls satisfying `P cd`.
 
 * `OnSuccess P x Q` proves `Q result cd` on success. Even a function that
@@ -597,7 +549,7 @@ a positive denominator and the stopping condition `|y - prev| ≤ 1`.
 The proof allows reverts and makes no claim of global convergence to a
 real-valued root.
 
-`Tarn.Spec`’s `OnSuccess.returns` and `Succeeds.runs` take a theorem of
+`Tarn.Tx.Spec.Auto`’s `OnSuccess.returns` and `Succeeds.runs` take a theorem of
 the form `Computes code fun cd => Outcome.of (entry cd)`: for every
 `cd : TxCall` and `own : Own`, the code runs to that outcome and leaves the
 account as it was. For satellite-pinned
@@ -620,9 +572,9 @@ With `h : Succeeds P contract.entry Q`, use
 corresponding `.runs` gives a reverting execution and its payload predicate.
 
 `Verified.bytecode` uses only `[propext, Quot.sound]`. The optional
-`Tarn.Spec` proofs, including lifted theorems, inherit `Classical.choice`
+`Tarn.Tx.Spec.Auto` proofs, including lifted theorems, inherit `Classical.choice`
 from the `Std.WP` instance for `ReaderT`. Generated bytecode proofs do
-not import `Tarn.Spec` or `Tarn.CoreSpec`.
+not import `Tarn.Tx.Spec.Auto` or `Tarn.CoreSpec`.
 
 ### How imperative code compiles
 
@@ -698,10 +650,9 @@ not, `tarn build` ends with `a loop whose turn requires` and gives no artifact.
 ### Check array indices
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def readAt (xs : Array U256) (i : U256) : Pure U256 :=
   Checked.get xs i.val
 
@@ -711,6 +662,8 @@ def fill (seed : Nat) : Pure Nat := tarn_do
     let x ← xs[i]
     xs[i] := Tarn.wadd x i
   return ← xs[3]
+
+contract [readAt]
 ```
 
 Use `Checked.get xs i` and `Checked.set xs i x` in `Pure` or `May`. Both
@@ -729,14 +682,15 @@ offset and the second is the length.
 ### Hash calldata
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
-def commitment (owner : Address) (data : BytesSlice) : Pure Bytes32 := tarn_do
+def commitment (owner : Address) (data : CallBytes) : Pure Bytes32 := tarn_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)
+
+contract [commitment]
 ```
 
 This hashes 20 address bytes followed by 18 payload bytes. Slice offsets
@@ -747,16 +701,18 @@ Fixed arrays of up to 64 parts pack in index order.
 
 ## Parse packed calldata
 
-Use the same `@[external]` attribute with a single packed structure and a
+Use the same `contract` declaration with a single packed structure and a
 `Pure` result. Omit `entry` from the manifest.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 packedLayout! Packet [a : u16, b : u8] exact
 
-@[external] def verify (p : Packet) : Pure Bool := pure (p.a == p.b)
+def verify (p : Packet) : Pure Bool := pure (p.a == p.b)
+
+contract [verify]
 ```
 
 The selector is the first four bytes of Keccak-256 of `verify(bytes)`.
@@ -775,7 +731,7 @@ For protocols with a different header, name a raw `Pure` entry in
 ### Walk a packet with Cursor
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface Tarn.Surface.Pure
 
 def packet : Pure (List Nat) := tarn_do
@@ -798,7 +754,7 @@ limit are in 32-byte words. The returned offset and next position stay in bytes.
 ### Describe repeating groups
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface Tarn.Surface.Pure
 
 packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
@@ -823,7 +779,7 @@ zero padding. Use a layout or a cursor to establish the span first.
 ## Name scratch space and generate tables
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 buffer! State [valid : 1, point : 4, cache : 128]
@@ -857,9 +813,10 @@ do not run on chain.
 import Tarn.Precompiles
 open Tarn.Surface
 
-@[external]
 def power [ChainCtx] (a b m : U256) : May U256 :=
   modexp a b m
+
+contract [power]
 ```
 
 The context supplies the chain oracle. Helpers that consume calldata
@@ -931,7 +888,7 @@ differ from `tarn build`.
 ## Profile gas and code size
 
 Run `tarn build` followed by `tarn test --profile`. The profiler executes
-`.tarn/out/<name>.hex` against the selected workload in revm and checks each
+`out/<name>.hex` against the selected workload in revm and checks each
 expected return or revert. A missing runtime triggers a build. After
 editing the source, rebuild so the `.spans` file matches your code.
 
@@ -998,7 +955,7 @@ The report starts with what you grant when you use the theorem:
 | Row | What it says |
 | --- | --- |
 | `for every`, `premise` | What stands before the last arrow of the statement. One inside a definition is not opened |
-| `concludes` | The constant at the head of what is left. A definition such as `Tarn.Spec.OnSuccess` is marked as one and not opened: it may have premises of its own |
+| `concludes` | The constant at the head of what is left. A definition such as `Tarn.Surface.OnSuccess` is marked as one and not opened: it may have premises of its own |
 | `code` | The code that a premise gives an account, such as a ROM, a satellite or the runtime with its immutables. Bytes written in the statement come with their SHA-256, to compare with the deployed ones |
 | `machine` | Whether the statement reaches `Tarn.EVM.Runs`, a run of bytecode in the model, or `Tarn.EVM.RunsBundle`, that of a router and its facets. It says no more than that: read how the statement uses it |
 | `fork` | The fork of EthLib that a theorem of the bridge is at. One that only a definition under it names, such as the fork from which a rule holds, says so |
@@ -1071,7 +1028,7 @@ layouts all agree, is not compared with Lean here. The proof at the end of
 `tarn build` compares the selected runtime with the source.
 
 After a miscompile or an internal error the trial stays in
-`.tarn/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
+`src/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
 it failed on, and each file the layout wrote (`code.ir`, `code.facts`,
 `code.plan` and `code.hex`, and `cut.*.hex` for a split). `--keep-failed` or
 `TARN_KEEP_FAILED=1` keeps refused trials as well. A build keeps eight at
@@ -1127,15 +1084,15 @@ the worker binary or the Lean library invalidate cached trials.
 
 ### What a rebuild repeats
 
-`tarn build` keeps two kinds of results in `.tarn/cache`.
+`tarn build` keeps two kinds of results in `src/cache`.
 
 - With the same sources, `Tarn.toml`, compiler and library, and an intact
-  `.tarn/out`, nothing runs (`cache hit`).
+  `out`, nothing runs (`cache hit`).
 - With other sources that export the same graph, frames and ABI, the export
   runs and the trials, their measurements and the proof trials do not
   (`same graph, search reused`). A comment, a blank line, a lemma and a
   field of `Tarn.toml` that names a theorem are such edits. The spans in
-  `.tarn/out` are written again, so that reports name the lines of now.
+  `out` are written again, so that reports name the lines of now.
 
 A search is kept only if each trial has its answer: a layout or proof, a
 refusal, or the end of its budget. After one with an internal error or a
@@ -1157,51 +1114,11 @@ audit` replays every module as before. Tarn itself keeps no result of a
 check. Lake does: `tarn build` does not check a proof module again that
 Lake finds up to date, and only `tarn audit` does.
 
-### The library store
+### Lake dependencies
 
-For a project with `tarn_git`, the library lives in `~/.cache/tarn/lib`, or
-in `$XDG_CACHE_HOME/tarn/lib`. An entry is named by the digest of its
-sources, built once under a file lock and then read-only. It takes some 420
-MB, and more with the native proof generator that `TARN_GEN_WORKER=1` adds.
-Each command hashes the sources against that name, and the compiled files
-against a list made after the build. It stops at any difference and prints
-how to remove the entry. Nothing is repaired or deleted by itself. Entries
-of older revisions stay. Remove one of them, or the whole store, with
-
-```bash
-chmod -R u+w <store> && rm -r <store>
-```
-
-`TARN_STORE=<absolute path>` puts the store elsewhere. `TARN_STORE=0` has
-Lake clone and build the library in `.tarn/.lake` of each project. That
-directory is not used with the store, and you can delete an old one.
-
-The check finds damage and edits. It cannot find a process of your own user
-that replaces a compiled file and its line in the list, so keep the store
-away from builds you do not trust. `tarn audit` still compares the sources
-to its pins and replays the compiled files of the store in a fresh kernel.
-It does not compile them again. For an audit that starts from the sources,
-let `TARN_STORE` name an empty directory, or run with `TARN_STORE=0` in a
-checkout without `.tarn`. Remove `.tarn` in any case where others built it: the
-audit of a stateless project takes the objects there that Lake finds up to date.
-
-Stateful projects declare the library in their own `formal/lakefile.toml`
-and do not use the store. An entry has only those modules under `Tarn/Tx`
-that others import, so a stateless project that imports another one needs
-`TARN_STORE=0`.
-
-In GitHub Actions, keep the store between runs. A new `tarn_rev` gets a new
-cache:
-
-```yaml
-- uses: actions/cache@v4
-  with:
-    path: ~/.cache/tarn/lib
-    key: tarn-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Tarn.toml') }}
-```
-
-Whoever can write that cache can replace the library and its list, so leave
-it out of a job whose audit you rely on.
+Lake resolves the package declared in `src/lakefile.toml`. Use a trusted
+checkout or the official repository at a pinned revision. Keep compiler options
+out of the Lake file. The audit checks its keys and the toolchain before building.
 
 To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
 `benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
@@ -1259,19 +1176,19 @@ bytes. After three in a row the build leaves the rest of that search out.
 After changing the source, run `tarn test`, then `tarn build`. Once the
 layout is selected, the build checks its bytes against the source. If the
 proof of that layout is refused, the build says why and tries the next one, so
-`.tarn/out/` has the cheapest layout **with a proof**. It then says
+`out/` has the cheapest layout **with a proof**. It then says
 `Not the cheapest layout` with the gas and the bytes of both. If none has one,
 the build fails with the first refusal and leaves no output.
 `--no-verify` stops before the proof, and `--fast` also skips the layout
 search. Both take the cheapest layout, which may have no proof, and write
-`.tarn/out/<name>.unverified` beside it.
+`out/<name>.unverified` beside it.
 `tarn build --proof-only` starts there: it checks the **existing** output
 against the current source, and compiles only if the hex file is missing. It
 never takes another layout: where it refuses the bytes of `--no-verify`, run
 `tarn build`. It also keeps the frames and the inlining of that build, so an
 edit of `frames` in `Tarn.toml` counts from the next `tarn build` on. Tarn
 selects the straight-line witness, structured plan or array lowering proof and runs
-Lake on `.tarn/Statements.lean`. The theorem `Verified.bytecode` states
+Lake on `src/Statements.lean`. The theorem `Verified.bytecode` states
 `Tarn.EVM.Runs` for every call and every state of the account. For the
 starter it proves `∀ cd own, Tarn.EVM.Runs cd own Verified.code
 (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))`,
@@ -1302,13 +1219,13 @@ handling a failed precompile is safe even if the caller supplies too little
 gas. Check gas sufficiency, physical memory bounds and the intended
 business rules separately.
 
-For `@[external]`, inspect the generated entry and the handlers
+For `contract`, inspect the generated entry and the handlers
 it calls. Compare selectors, decoding checks and return encoding with the
 intended ABI. The [two layers of the specification](../CLAUDE.md#trust-boundary)
 include the core semantics and the surface definitions used by the entry.
 The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
 and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semantic TCB. Review their output with
-`tarn audit --expanded` or prove properties of the entry with `Tarn.Spec`.
+`tarn audit --expanded` or prove properties of the entry with `Tarn.Tx.Spec.Auto`.
 The audit pins the Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.
 
@@ -1364,10 +1281,10 @@ If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bound
 the layout searches, which take the CPUs up to eight. A stateful project has no
 `-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
 a stateful contract of 8 KB or more goes over several modules by itself, so that no
-Lean process keeps all of it: `tarn build` writes them as `formal/Witness/`, and
-`formal/Statements.lean` stays as it is. A contract that is split into a router and
+Lean process keeps all of it: `tarn build` writes them as `src/Witness/`, and
+`src/Statements.lean` stays as it is. A contract that is split into a router and
 facets is divided by those instead and has no `Witness/Part1.lean`. Put no file of
-your own in `formal/Witness/` or `formal/Bundled/`: `tarn audit` refuses it. If
+your own in `src/Witness/` or `src/Bundled/`: `tarn audit` refuses it. If
 memory still runs out, change the shape of the source:
 
 - **Do not unroll a large loop in the source.** A `for` is proved once for all its
@@ -1383,7 +1300,7 @@ memory still runs out, change the shape of the source:
 ## Deploy from Foundry
 
 `tarn build` writes the runtime, creation code and standard JSON ABI under
-`.tarn/out/`. `@[external]` supplies the method signatures and return types.
+`out/`. `contract` supplies the method signatures and return types.
 
 Once the proof is checked, it also writes a standalone Solidity file with the
 Lean entry, theorem and SHA-256. For the starter project, copy `sum.sol` into
@@ -1423,7 +1340,7 @@ the checkout as in the [quickstart](#five-minute-quickstart): the release
 In any directory:
 
 ```sh
-tarn init --tx mycounter --local
+tarn init mycounter --local
 cd mycounter
 tarn check
 tarn build
@@ -1435,7 +1352,7 @@ tarn audit
 - `tarn build` compiles it, proves that the bytecode does what the source says
   and writes a Solidity interface and a deployment library to `out/`.
 - `tarn test` runs `test/Mycounter.t.sol` with them in Forge. After an edit it
-  builds first, and where a test fails it names the line of `formal/Main.lean`
+  builds first, and where a test fails it names the line of `src/Main.lean`
   that reverted.
 - `tarn audit` replays every proof afresh, which takes a minute or more. The last
   line says `fresh Tx replay passed`. Run it before you deploy or share the bytes.
@@ -1449,13 +1366,13 @@ tarn audit
 
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
-done. `tarn init --tx` says whether the library is built already, and where it is:
+done. `tarn init` says whether the library is built already, and where it is:
 with `--local` in the checkout that your `tarn` was built in, and with a release
 binary at its commit on GitHub.
 
 ### 2. Read the contract
 
-Open `formal/Main.lean`. In Solidity its middle would be this:
+Open `src/Main.lean`. In Solidity its middle would be this:
 
 ```solidity
 uint256 value;
@@ -1483,10 +1400,10 @@ function increment() external returns (uint256) {
 | `address(this)` | `let self ← address`, a word |
 | `emit Incremented(who, x);` | `Incremented.emit who x` |
 | `address immutable owner;` | `immutables! Config { owner : Address }` |
-| `external view returns (uint256)` | `@[external "count()(uint256)"]` and the result type `View U256` |
+| `external view returns (uint256)` | `contract [count "count()(uint256)"]` and the result type `View U256` |
 | `external returns (uint256)` | The same with `Tx U256` |
-| `external` without a result | `@[external "distribute(uint256)()"]`, the result type `Tx (List Nat)` and `return []` at the end |
-| `external payable` | `@[external "deposit()(uint256)", payable]` |
+| `external` without a result | `contract [distribute "distribute(uint256)()"]`, the result type `Tx (List Nat)` and `return []` at the end |
+| `external payable` | `@[payable]` on the handler and `deposit "deposit()(uint256)"` in the table |
 | `msg.value` | `let value ← received` |
 | `block.timestamp` | `let now ← timestamp`, a word |
 | `token.transfer(to, x)`, reverting if the call fails | `let reply ← Tx.call token.val 0 (W - 1) (callData 0xa9059cbb [to.val, x.val])`, then `succeed reply` |
@@ -1496,16 +1413,15 @@ calldata: a selector and its words. It does not look at the `bool` that a token
 returns. `callAsset` in the vault below does.
 
 `←` runs a step that can read, write or revert, and names its result. `:=`
-only names a value. A method is part of the contract once `tx_dispatch` lists
+only names a value. A method is part of the contract once `contract` lists
 it.
 
 ### 3. Add a method
 
-In `formal/Main.lean`, replace the line that starts with `tx_dispatch` by this:
+In `src/Main.lean`, replace the line that starts with `contract` by this:
 
 ```lean
 /-- Adds `amount` and returns the new count. Past 100 it reverts. -/
-@[external "increase(uint256)(uint256)"]
 def increase (amount : U256) : Tx U256 := tarn_do
   let sender ← caller
   let old ← Counter.value.get
@@ -1515,7 +1431,7 @@ def increase (amount : U256) : Tx U256 := tarn_do
   Incremented.emit (Address.ofWord sender) new
   return new
 
-tx_dispatch dispatch [count, increment, increase]
+contract dispatch [count, increment, increase "increase(uint256)(uint256)"]
 ```
 
 In `test/Mycounter.t.sol`, put a test of it before the last `}`:
@@ -1549,7 +1465,7 @@ write. The commonest is `let new ← old + 1`: give the literal its type, as in
 ### 4. Prove something about it
 
 `tarn build` has proved that the bytecode does what `Main.lean` says. Whether
-`Main.lean` says what you meant is for you to state. Create `formal/Spec.lean`:
+`Main.lean` says what you meant is for you to state. Create `src/Spec.lean`:
 
 ```lean
 /- What the counter promises, proved of Main.lean. -/
@@ -1567,25 +1483,25 @@ def stored (s : Own) : Nat := (Counter.value.field.value s).val
 theorem increase_result (amount : U256) :
     Tx.OnSuccess .any (fun _ _ => True) (increase amount) fun _ s new t =>
       new.val = stored s + amount.val ∧ stored t = new.val ∧ new.val ≤ 100 := by
-  tx_spec [stored]
+  tarn_spec [stored]
 
 /-- Up to 100 it returns. -/
 theorem increase_returns (amount : U256) :
     Tx.Succeeds .any (fun cd s => cd.static = false ∧ stored s + amount.val ≤ 100) (increase amount)
       fun _ _ _ _ => True := by
-  tx_spec [stored]
+  tarn_spec [stored]
 
 /-- Past 100 it reverts, and the error has the count so far. -/
 theorem increase_limit (amount : U256) :
     Tx.RevertsWith .any (fun _ s => 100 < stored s + amount.val ∧ stored s + amount.val < W) (increase amount)
       fun _ s => LimitReached (Counter.value.field.value s) := by
-  tx_spec [stored]
+  tarn_spec [stored]
 
 /-- info: 'increase_result' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms increase_result
 ```
 
-In `formal/lakefile.toml`, add the file to the last line:
+In `src/lakefile.toml`, add the file to the last line:
 
 ```toml
 roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
@@ -1609,12 +1525,12 @@ reverts. A counter that always reverts would pass too, so `Tx.Succeeds` stands
 beside it: under its conditions the call does return. `Tx.RevertsWith` names the
 exact error. `W` is 2^256, and a sum past that reverts with a panic instead.
 
-`tx_spec` steps through the method for you. In brackets it gets the definitions
+`tarn_spec` steps through the method for you. In brackets it gets the definitions
 of the Spec, here `stored`. What it cannot close it leaves as a goal about
-numbers. `tx_spec?` prints the steps it took.
+numbers. `tarn_spec?` prints the steps it took.
 
 `tarn build` does not build `Spec.lean`, so run the last command, or
-`(cd formal && lake build +Spec)`, when you change either file. If the proof
+`(cd src && lake build +Spec)`, when you change either file. If the proof
 breaks after you edit `increase`, first ask whether the theorem is still true,
 then read in the error what is left to prove.
 
@@ -1631,17 +1547,17 @@ tarn check
 tarn build
 tarn test
 tarn audit
-(cd formal && lake build +Spec)
+(cd src && lake build +Spec)
 ```
 
 Read these in order:
 
-1. [formal/Main.lean](../examples/vault/formal/Main.lean), the contract. Start at
+1. [src/Main.lean](../examples/vault/src/Main.lean), the contract. Start at
    `deposit`: the checks, then every write, then the call of the token.
 2. [test/Vault.t.sol](../examples/vault/test/Vault.t.sol), which deploys it with
    `VaultDeploy.deploy(asset, owner, cap)` and calls it with tokens that return
    nothing, refuse or call back.
-3. [formal/Spec.lean](../examples/vault/formal/Spec.lean), for whatever the token
+3. [src/Spec.lean](../examples/vault/src/Spec.lean), for whatever the token
    answers or calls. `redeem_open` says that neither the pause nor the cap
    keeps a holder from leaving. The [README](../examples/vault/README.md) lists
    every theorem and what none of them covers.
@@ -1652,20 +1568,19 @@ OpenZeppelin, Solmate and Solady see
 
 ## Stateful projects
 
-A contract with storage, events or external calls is a project with
-`kind = "tx"`. `tarn init --tx mycounter` writes one that is complete:
+The starter counter has these files.
 
 | File | Contents |
 | --- | --- |
 | `Tarn.toml` | The name, the entry and the constructor |
-| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `formal/`, and only `tarn` may come from git, at a release tag or a full commit of its `main` |
-| `formal/Main.lean` | Your contract |
-| `formal/Statements.lean` | The theorems about the generated code, each written out in an `example` |
+| `src/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `src/`, and only `tarn` may come from git, at a release tag or a full commit of its `main` |
+| `src/Main.lean` | Your contract |
+| `src/Statements.lean` | The theorems about the generated code, each written out in an `example` |
 | `test/Mycounter.t.sol` | A Foundry test of the exported contract |
 | `foundry.toml` | Puts Foundry's output in `forge-out/`, so that `forge clean` leaves Tarn's `out/` alone |
 | `.gitignore` | The generated files. Take out its last lines to commit the proved bytecode |
 
-`tarn init --tx` replaces none of these files. It keeps a `.gitignore` that is
+`tarn init` replaces none of these files. It keeps a `.gitignore` that is
 there and prints the lines to add. `lakefile.toml` names the library at the
 commit of your release binary or, with a `tarn` built from source, at the tag of its
 version. `--rev <rev>` names another release tag or full commit. With
@@ -1674,7 +1589,7 @@ share such a project, put the `git`, `rev` and `subDir` of the comment there in
 its place.
 
 - `tarn check` elaborates `Main.lean`, which includes the reader behind
-  `tx_dispatch`. It generates no code and proves nothing.
+  `contract`. It generates no code and proves nothing.
 - `tarn build` writes the Solidity files only for bytes that it has proved. A
   stateful project has no `[[test]]` cases: Foundry tests what the build wrote.
 - An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
@@ -1683,7 +1598,7 @@ its place.
   embedded contract it is about more bytes. Write the `example` of `Statements.lean`
   as [the reading guide](tcb-guide.md#reading-one-contract) has it, or leave it out:
   the theorem is the same without it.
-- After you add a method, name it in `tx_dispatch`. `Statements.lean` stays as
+- After you add a method, name it in `contract`. `Statements.lean` stays as
   it is: `tx_segments` calls each block of the code after its method, and a block
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
   to such a block, give the names yourself with `states [first, second, ..]`,
@@ -1696,7 +1611,7 @@ its place.
   hot methods to the front regardless of method count, assign them weights under
   `[weights]` in `Tarn.toml`. The theorem is unaffected.
 - `E019` marks source that the stateful reader does not take, and says what to
-  write in its place. An error in a method that stands at `tx_dispatch` is at
+  write in its place. An error in a method that stands at `contract` is at
   the method's name in the list.
 - You need no `set_option`: these commands take the room they need, and leave
   the options of your file alone. A proof of your own can still need more.
@@ -1819,7 +1734,7 @@ of one code does.
 The build proves in `Bundled/Theorem.lean` that the runtime and the facets
 together do what the source says, given that each facet has been deployed at its
 address. Statements has to import `Bundled`, and the library in
-`formal/lakefile.toml` needs it as a root. A
+`src/lakefile.toml` needs it as a root. A
 call of a method that moved pays about 2,900 gas more, 2,600 of it for the first
 use of an address in a transaction. A method that can end in SELFDESTRUCT or
 that returns all of a reply stays in the runtime.
@@ -1833,7 +1748,7 @@ it should. It reverts if one is missing. State it in Statements in place of your
 import Main
 import Bundled
 import Creation
-import Tarn.Tx.Constructor
+import Tarn
 
 namespace Created
 tx_deploys Bundled.create Verified.code code witness cuts
@@ -1932,7 +1847,7 @@ The result type of a method says what it may do:
 It also says what the method returns. `Tx Unit` returns nothing, and a `U256`,
 `Address`, `Bool`, `Bytes32` or signed word is one result. The signature of a
 method that returns nothing can end after its parameters, as in
-`@[external "setFee(uint256)"]`. For several results return a `List Nat` with a
+`contract [setFee "setFee(uint256)"]`. For several results return a `List Nat` with a
 word for each, and write their types in the signature.
 
 `+`, `-`, `*`, `/` and `%` on `U256` are checked as in Solidity: an overflow
@@ -2015,7 +1930,7 @@ of several times. The loop around may write a list, and so may the one inside
 A `return` inside a loop is refused.
 
 Definitions of the same file that a method uses need no mark. For a helper from
-another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
+another module write `tx_inline <helper>` before `contract`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
@@ -2062,12 +1977,13 @@ structure Shares where
 def toShares (a : Assets) (rate : U256) : Tx Shares := do
   return ⟨← a.raw * rate⟩
 
-@[external "deposit(uint256)()"]
 def deposit (amount : U256) : Tx (List Nat) := do
   let assets : Assets := ⟨amount⟩
   let shares ← toShares assets 3
   Bank.total.field.add shares.raw
   return []
+
+contract [deposit "deposit(uint256)()"]
 ```
 
 Wrap with `⟨x⟩` where a number comes in, from an argument, a field of storage or
@@ -2093,27 +2009,27 @@ argument:
 | `Bank.total.field.update f` | The same with any `f : U256 → Tx U256` |
 | `let key ← Bank.credit who.val`, then `(Bank.credit.field key).add n` | A value of a mapping: the hash is taken once |
 
-`import Tarn.Tx.Std` and `open Tarn.Tx.Std` give three modules made that way.
+`import Tarn` and `open Tarn.Tx.Std` give three modules made that way.
 They are plain functions. You declare the field, call the function in the method
-that needs it and list your methods in `tx_dispatch` as always:
+that needs it and list your methods in `contract` as always:
 
 ```lean
 storage! Locker { owner : Address, paused : Bool, token : Address }
 
 abbrev lock : Nat := 0
 
-@[external "setPaused(bool)()"]
 def setPaused (on : Bool) : Tx (List Nat) := do
   Ownable.only Locker.owner.field
   Locker.paused.set on
   return []
 
-@[external "sweep(address,uint256)()"]
 def sweep (to : Address) (amount : U256) : Tx (List Nat) := do
   Ownable.only Locker.owner.field
   ReentrancyGuard.guarded lock do
     SafeERC20.transfer (← Locker.token.get) to amount
   return []
+
+contract [setPaused "setPaused(bool)()", sweep "sweep(address,uint256)()"]
 ```
 
 | Module | Gives |
@@ -2142,15 +2058,15 @@ storage! Pool { tick : I24, ticks : Mapping I24 TickInfo }
 
 def MIN_TICK : I24 := .ofInt (-887272)
 
-@[external]
 def cross (tick : I24) : View I128 := do
   Pool.ticks.liquidityNet.get tick
 
-@[external]
 def moved (tick : I24) (delta : I24) : Query I24 := do
   let next ← tick + delta
   Core.req (next ≥ MIN_TICK) []
   return next
+
+contract [cross, moved]
 ```
 
 | Write | Solidity |
@@ -2208,7 +2124,7 @@ each fits first, so it can revert where an `emit` of Solidity cannot. An
 
 A single `U256` is returned as `uint256`, or as the narrower type that the
 signature gives, as in
-`@[external "decimals()(uint8)"] def decimals : View U256 := return 18`. The
+`def decimals : View U256 := return 18` followed by `contract [decimals "decimals()(uint8)"]`. The
 entry tests that the word fits, as an `emit` does. Of the words of a `List Nat`
 nothing is tested. This is not what a cast does in Solidity:
 
@@ -2217,12 +2133,12 @@ nothing is tested. This is not what a cast does in Solidity:
   `let low ← x % (0x100000000000000000000000000000000 : U256)`.
 - The test comes after the whole body. The method has made its calls and its
   writes by then, and the revert undoes them.
-- The test is in the table of `tx_dispatch` and not in the function. A claim of a
+- The test is in the table of `contract` and not in the function. A claim of a
   Spec about the function says nothing of it, since that returns the wide word.
   One about the entry includes it, and so does the theorem about the bytecode.
 
 Where a Forge test fails on it, `tarn test` says so: `the answer of low does not
-fit uint128 (signature at formal/Main.lean:9:11)`.
+fit uint128 (signature at src/Main.lean:9:11)`.
 
 A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:
@@ -2232,11 +2148,12 @@ interface! IMorphoSupplyCallback {
   "onMorphoSupply(uint256,bytes)()" (assets : U256) (data : CallBytes) : Unit
 }
 
-@[external "supply((address,address,address,address,uint256),uint256,address,bytes)(uint256)"]
 def supply (marketParams : MarketParams) (assets : U256) (onBehalf : Address) (data : CallBytes) : Tx U256 := do
   ..
   if data.len ≠ 0 then IMorphoSupplyCallback.onMorphoSupply sender assets data
   return shares
+
+contract [supply "supply((address,address,address,address,uint256),uint256,address,bytes)(uint256)"]
 ```
 
 [`interface!`](#calls-of-other-contracts) writes the offset and the length of
@@ -2256,7 +2173,6 @@ and reads the members that it needs:
 abi_struct! Item { token : Address, amount : U256 }
 abi_struct! Order { maker : Address, items : CallArray Item, signature : CallBytes }
 
-@[external "total((address,(address,uint256)[],bytes)[])(uint256)"]
 def total (orders : Places Order.abi) : Tx U256 := tarn_do
   let mut sum : U256 := 0
   for i in [0:orders.count] do
@@ -2266,6 +2182,8 @@ def total (orders : Places Order.abi) : Tx U256 := tarn_do
       let amount ← Item.amount.getAt (← items.item j)
       sum ← sum + amount
   return sum
+
+contract [total "total((address,(address,uint256)[],bytes)[])(uint256)"]
 ```
 
 | Write | For |
@@ -2290,19 +2208,19 @@ member. [`event!` and `interface!`](#bytes-and-arrays-of-an-event-or-a-call) do.
 
 #### A method that reads its calldata itself
 
-`raw` in the list of `tx_dispatch` is for a method that reads its arguments from
+`raw` in the list of `contract` is for a method that reads its arguments from
 the calldata, as some Solidity contracts do past the decoder: to refuse an
 encoding with an error of its own, or for a type that there is none for. The
 signature gives the selector and the ABI, and the method takes no argument:
 
 ```lean
-@[external "fill((address,uint256,(uint256,address)[],bytes) order)(bool)", payable]
+@[payable]
 def fill : Tx (List Nat) := do
   let offset ← argument 0x04
   Core.req (decide (offset.val = 0x20)) BadOffset
   ..
 
-tx_dispatch dispatch [raw fill, paid]
+contract dispatch [raw fill, paid]
 ```
 
 Nothing of the arguments is tested for you: not that they are there, not an
@@ -2317,12 +2235,10 @@ calldata reads as zero. `Verified.bytecode` holds for every calldata, and
 Its result can be returned, logged, hashed or sent:
 
 ```lean
-@[external "note(bytes data)()"]
 def note (data : CallBytes) : Tx (List Nat) := tarn_do
   logBytes [NOTE] (encoded [.ofBytes (← data.bytes)])
   return []
 
-@[external "extSloads(bytes32[] slots)(bytes32[])"]
 def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   let mut out : List Nat := []
   for i in [0:slots.len] do
@@ -2330,6 +2246,8 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     let x ← readSlot slot.val
     out := out ++ [x.val]
   returnBytes (encoded [.ofWords out])
+
+contract [note "note(bytes data)()", extSloads "extSloads(bytes32[] slots)(bytes32[])"]
 ```
 
 - A struct with a tail is `.ofStruct [.word a, .ofBytes bs]`, and an array of two
@@ -2395,21 +2313,23 @@ Bytes are joined with `++`, and a piece can be shorter than a word. `bytesOf n x
 is the last `n` bytes of a word, here the two that EIP-712 puts first:
 
 ```lean
-@[external "transactionHash(bytes32,bytes32)(bytes32)"]
 def digest (domain hash : Bytes32) : Tx (List Nat) := do
   return [← hashBytes (bytesOf 2 0x1901 ++ bytesOf 32 domain.val ++ bytesOf 32 hash.val)]
+
+contract [digest "transactionHash(bytes32,bytes32)(bytes32)"]
 ```
 
 What a call returned is `replyBytes r.2`. Read its length and bound it first.
 In `encoded` it comes last:
 
 ```lean
-@[external "execute(address,bytes)(bool,bytes)"]
 def execute (to : Address) (data : CallBytes) : Tx (List Nat) := do
   let r ← Tx.call to.val 0 (← gas) (← data.bytes)
   let n ← replySize r.2
   Core.req (decide (n < 2^64)) []
   returnBytes (encoded [.word (boolWord r.1), .ofBytes (replyBytes r.2)])
+
+contract [execute "execute(address,bytes)(bool,bytes)"]
 ```
 
 #### An array in memory
@@ -2418,7 +2338,6 @@ A loop can make an array that later loops read and write by an index, as a sort
 or a sum for each account needs. Open `Tarn.Surface` for `Checked`:
 
 ```lean
-@[external "sort(uint256[])(uint256[])"]
 def sort (xs : CallArray U256) : Tx (List Nat) := do
   let mut t : Array U256 := #[]
   for i in [0:xs.len] do
@@ -2433,6 +2352,8 @@ def sort (xs : CallArray U256) : Tx (List Nat) := do
       hole := Word256.ofNat (wsub hole.val 1)
     t ← Checked.set t hole.val x
   returnBytes (encoded [.ofWords (t.toList.map (·.val))])
+
+contract [sort "sort(uint256[])(uint256[])"]
 ```
 
 - Initialize an array either from `#[]` with one loop whose iterations end in
@@ -2530,9 +2451,10 @@ import Tarn.Surface.Table
 table! alphabet : Array Nat :=
   ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.map Char.toNat).toArray
 
-@[external "letter(uint256)(uint256)"]
 def letter (x : U256) : Tx U256 := do
   return .ofNat (← Core.tableGet alphabet (x &&& 63).val)
+
+contract [letter "letter(uint256)(uint256)"]
 ```
 
 The build puts the table behind the code, each entry as wide as the largest one
@@ -2731,7 +2653,7 @@ list and `bytes`, a list of words and several values, beside the same in Solidit
 ### Say what a method does
 
 `tarn build` proves that the bytecode does what `Main.lean` says. What you meant
-by it goes into `formal/Spec.lean`, as the
+by it goes into `src/Spec.lean`, as the
 [tutorial](#4-prove-something-about-it) does for a counter. A claim has the
 answers of other contracts, a condition on the call `cd` and the state `s` before
 it, the method, and what holds of the result `out` and the state `t` after it:
@@ -2740,10 +2662,10 @@ it, the method, and what holds of the result `out` and the state `t` after it:
 theorem setFee_succeeds (bps : U256) :
     Tx.Succeeds .any (fun cd s => cd.static = false ∧ cd.sender = owner s ∧ bps.val ≤ 1000) (setFee bps)
       fun cd s out t => fee t = bps.val := by
-  tx_spec [fee, owner]
+  tarn_spec [fee, owner]
 ```
 
-[Tx/Claims.lean](../formal/Tarn/Tx/Claims.lean) defines five:
+[Tx/Claims.lean](../formal/Tarn/Tx/Claims.lean) defines the following claims. `Tx.Refines` checks the returned value on success. `Tx.RefinesTotal` also requires a successful return on every allowed path.
 
 | Claim | Each call with the condition |
 | --- | --- |
@@ -2775,9 +2697,9 @@ has a theorem for each of these:
 | `Locked lock` | A contract that leaves your storage as it is while the transient word `lock` is 1 |
 | `Preserves I` | A contract that finds your state with `I` and leaves it so |
 
-Each but the first is an assumption. [examples/vault](../examples/vault/formal/Spec.lean)
+Each but the first is an assumption. [examples/vault](../examples/vault/src/Spec.lean)
 claims `deposit` under `Reentered dispatch` and proves in `token_keeps` what its lock
-makes of that. [tests/std](../tests/std/formal/Spec.lean) claims `withdraw` under
+makes of that. [tests/std](../tests/std/src/Spec.lean) claims `withdraw` under
 `Locked lock`.
 
 #### Prove it
@@ -2786,9 +2708,9 @@ makes of that. [tests/std](../tests/std/formal/Spec.lean) claims `withdraw` unde
 
 | Write | For |
 | --- | --- |
-| `tx_spec [fee, owner]` | The whole proof. In brackets go the definitions of your Spec and lemmas to rewrite with |
-| `tx_spec [-callAsset]` | The same, and `callAsset` stays closed for a lemma of yours about it |
-| `tx_spec?` | Also prints the steps, to put in its place |
+| `tarn_spec [fee, owner]` | The whole proof. In brackets go the definitions of your Spec and lemmas to rewrite with |
+| `tarn_spec [-callAsset]` | The same, and `callAsset` stays closed for a lemma of yours about it |
+| `tarn_spec?` | Also prints the steps, to put in its place |
 | `tx_open` and `tx_close` | Its first and its last step by themselves: the method opened, and the goals closed that arithmetic can |
 
 What it cannot close it leaves as a goal, with the conditions as `given_1`,
@@ -2796,7 +2718,7 @@ What it cannot close it leaves as a goal, with the conditions as `given_1`,
 
 A loop needs an invariant: `Run.wp_forIn` in [Tx/Inverse](../formal/Tarn/Tx/Inverse.lean).
 A call through `SafeERC20` needs `SafeERC20.wp_confirmed` of `Tarn.Tx.StdProof`, as
-`withdraw_ends` in [tests/std](../tests/std/formal/Spec.lean) uses it. Two slots of a
+`withdraw_ends` in [tests/std](../tests/std/src/Spec.lean) uses it. Two slots of a
 mapping differ only if the hash has no collision there. That is a condition
 of the claim and never assumed for you: see `Apart` in the vault.
 
@@ -2825,12 +2747,12 @@ theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value 
 - `External.encoded_hit`, in [Tx/Spec/Encoded](../formal/Tarn/Tx/Spec/Encoded.lean),
   says that such a call runs that method. It takes the arguments as `.word x`,
   `.address a` and `.flag b`, so it is for methods without bytes or arrays.
-- `dispatch.methods[2]` is the third method in the list of `tx_dispatch`.
+- `dispatch.methods[2]` is the third method in the list of `contract`.
 - `fun _ => []` says how the result is returned: no word here, and
   `fun x => [x.val]` for a `U256`.
 
 `.runs` is there for `Tx.Succeeds`, `Tx.OnSuccess` and `Tx.RevertsWith`. The
-[vault](../examples/vault/formal/Spec.lean) has the same for a contract with
+[vault](../examples/vault/src/Spec.lean) has the same for a contract with
 immutables, and for a call of which only the selector and the size are known:
 `runtime_deposit`. The [guide on style](idiomatic-tarn.md#a-whole-contract) has the
 contract that `setFee` is from, with this whole Spec.
@@ -2912,7 +2834,7 @@ emit IErc20.Transfer(alice, bob, 400);
 - Each selector and event topic is computed again and has to be one that
   `tarn audit --summary` lists.
 - A build removes the three files first, and writes none after a refused proof or
-  with `--no-verify`. A project with `raw_entry = true` has no ABI to export.
+  with `--no-verify`. A direct entry without a method table has no ABI to export.
 - `tarn deploy <arguments>` checks the proof again, writes `out/Deploy.s.sol`
   over the library in `Erc20Deploy.sol` and runs it in Forge as a simulation.
   `--rpc-url URL --broadcast` sends it, with the signer among Forge's own
@@ -2927,7 +2849,7 @@ emit IErc20.Transfer(alice, bob, 400);
 A theorem such as `transfer .. = .pure out t → ..`, a `Tx.OnSuccess` or a
 `Run.wp` whose `.reverts _` arm is `True` says what a call that succeeds has
 done. A contract that always reverts satisfies it. `tarn audit`, also with
-`--summary`, warns when `formal/Spec.lean` has only such claims. For each
+`--summary`, warns when `src/Spec.lean` has only such claims. For each
 method, add a theorem that a call under stated conditions returns:
 `Tx.Succeeds allowed P x Q`, `∃ t, transfer .. = .pure [1] t`, or a `Run.wp` whose
 `.reverts` arm says when it may revert. The warning reads the text of that one
@@ -3020,7 +2942,7 @@ Without a workload it estimates execution from the call graph.
 Run `tarn test --profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
 Add a case that reaches it to measure its cost.
 
-`tarn build` writes Main to `.tarn/out/<name>.hex`. A bundle also has
+`tarn build` writes Main to `out/<name>.hex`. A bundle also has
 `sat_0.hex` and subsequent satellite files, creation code, `bundle.json`,
 `<Name>Codes.sol` and `Deploy.s.sol`. Keep these files together. Run
 `tarn audit` as usual. Each satellite gets its own proof. The theorem for
@@ -3028,7 +2950,7 @@ Main assumes the exact satellite bytes at each listed address. An audit
 checks the local satellites even when you supply Main's runtime as an
 argument. To check a live deployment, also compare `cast code` at every
 satellite address in the manifest with its local runtime, or call the
-library in `.tarn/out/<Name>Codes.sol` from a contract or a Forge script:
+library in `out/<Name>Codes.sol` from a contract or a Forge script:
 
 ```solidity
 TableSumsCodes.verify(main);
@@ -3086,14 +3008,14 @@ tarn audit deployed.hex
 tarn audit "$(cat deployed.hex)"
 ```
 
-Without an argument, Tarn reads `.tarn/out/<name>.hex`. Supply a file of
+Without an argument, Tarn reads `out/<name>.hex`. Supply a file of
 hex digits with an optional `0x` prefix or pass the `0x` string directly.
 Use the runtime at the address of interest. Creation code includes a
 constructor, and a proxy's runtime typically differs from its implementation.
 
 A successful audit compares decoded bytes and SHA-256 with the length and
 literal in `Verified.code`. It regenerates the proof, checks
-`.tarn/Statements.lean` again even on a warm build, and replays the
+`src/Statements.lean` again even on a warm build, and replays the
 entry and generated proof modules with Lean's `leanchecker`. The certificate
 shows the `Verified.bytecode` statement, the exact axiom list
 `[propext, Quot.sound]`, both tamper checks, and SHA-256 for each of
@@ -3112,7 +3034,7 @@ the library, so write `0#(w)` for a width `w`. A command or an attribute that ru
 code of the project while Lean compiles or imports it is refused as well:
 `simproc`, `register_option` and `@[init]` for example. `init` stays free as a
 name.
-For a stateful project it checks those under `formal/` and also the library's
+For a stateful project it checks those under `src/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
 `Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec
 reads, `Tx/Claims` and `Tx/Ghost`.
@@ -3244,7 +3166,7 @@ The name is that of a theorem as `--claim` takes it, which ends in
   makes with `I` comes back with it (`Preserves I`). `tx_vc` proves it method
   by method.
 
-`open_upheld` in [SafeSpec](../tests/router/vault/formal/SafeSpec.lean) is a
+`open_upheld` in [SafeSpec](../tests/router/vault/src/SafeSpec.lean) is a
 short one. The theorem may have parameters, which stay in front. The audit
 writes `EthlibInvariant.lean` beside `EthlibAudit.lean`, with two theorems:
 
@@ -3304,10 +3226,10 @@ to test the algorithm itself.
 
 ## Low-level Prelude
 
-Existing kernels may import `Tarn.Prelude` and open `Tarn.Prelude`.
+For low-level kernels, import `Tarn` and open `Tarn.Prelude`.
 They use `Word` for a 256-bit lane and often take a `Call` explicitly.
 `dispatch!` routes manually specified signatures to pure handlers and
-`dispatchMay!` supports handlers that can revert. Use `@[external]` for typed ABI methods.
+`dispatchMay!` supports handlers that can revert. Use `contract` for typed ABI methods.
 
 A raw entry can declare `signatures = ["add(uint256,uint256)(uint256)"]`
 at the top of the manifest for client metadata and `fn` routing. Check

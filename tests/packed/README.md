@@ -3,7 +3,7 @@
 [cross](src/Main.lean) changes two neighbors in one slot, as `Tick.cross` of
 Uniswap V3 does with `secondsPerLiquidityOutsideX128` and `secondsOutside`. The
 second is read from the word that already has the first in it, so the optimizer
-takes it from the word that was loaded. [carry](carry/formal/Main.lean) puts the
+takes it from the word that was loaded. [carry](carry/src/Main.lean) puts the
 upper field of one word at the bottom of another and reads the field above it
 before and after.
 

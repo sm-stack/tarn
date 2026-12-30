@@ -6,12 +6,12 @@ zero `sorry`, zero `native_decide`, zero `solc` in the TCB).
 
 For full internal architecture, proof engineering rules, and optimization
 conventions, read [CLAUDE.md](CLAUDE.md). For authoring Tarn smart contracts
-and proving specs with `Tarn.Spec`, use the skill in
+and proving specs with `tarn_spec`, use the skill in
 [skills/tarn/SKILL.md](skills/tarn/SKILL.md).
 
 ## Key Directories
 
-- `formal/Tarn/` — Lean 4 checker, EVM/Core semantics, surface DSL (`tarn_do`), and `Tarn.Spec` (pinned to Lean 4.36.0 in `formal/lean-toolchain`).
+- `formal/Tarn/` - Lean 4 checker, EVM/Core semantics, surface DSL (`tarn_do`), and `Tarn.Tx.Spec.Auto` (pinned to Lean 4.36.0 in `formal/lean-toolchain`).
 - `src/` — Untrusted Rust optimizer, CLI (`tarn`), and proof witness emitter.
 - `evmrun/` — Local revm execution & profiling runner.
 - `benchmarks/`: 11 verified stateless benchmarks (Post-Quantum, ZK, DeFi, Storage Proof, ECDSA) and a stateful ERC-20.
