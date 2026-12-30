@@ -22,7 +22,7 @@
 //! plain `audit` does.
 use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fmt::Write};
+use std::{collections::{BTreeMap, BTreeSet}, fmt::Write};
 
 const USAGE: &str = "expected audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]";
 
@@ -641,12 +641,12 @@ impl Request {
         // Object files without a source count too.
         refuse_shadows(&origin::search_path(Path::new("."), "LEAN_PATH")?, &toolchain)?;
         let setting = Setting { root: root.canonicalize()?, active, dirs, price, cleared };
-        let mut errors = vec![];
+        let (mut errors, mut said) = (vec![], BTreeMap::new());
         for (i, claim) in placed.iter().enumerate() {
             if i > 0 {
                 println!();
             }
-            match claim.report(&setting) {
+            match claim.report(&setting, &mut said) {
                 Ok(found) => errors.extend(found),
                 // One that did not run to its end says nothing of the claim.
                 Err(e) if e.is::<Unfinished>() => return Err(e),
@@ -702,8 +702,10 @@ impl Request {
 
 impl Placed<'_> {
     /// Print what the compiled theorem says and rests on. Returns what is not
-    /// allowed of it.
-    fn report(&self, setting: &Setting) -> Result<Vec<String>> {
+    /// allowed of it. `said` has the module and the name of each theorem before
+    /// this one, with how the command named it: two names can be of one theorem,
+    /// and only Lean knows.
+    fn report<'a>(&'a self, setting: &Setting, said: &mut BTreeMap<(String, String), &'a str>) -> Result<Vec<String>> {
         let Setting { root, active, dirs, price, cleared } = setting;
         let (name, strict, main) = (&self.asked.name, self.asked.strict, self.main.as_ref());
         let pairs: Vec<_> = self.modules.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{name}\".toName])")).collect();
@@ -712,6 +714,11 @@ impl Placed<'_> {
         let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
         let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
         let report: Report = serde_json::from_str(line)?;
+        let theorem = (report.modules[report.claim.module].name.clone(), report.claim.name.clone());
+        if let Some(first) = said.get(&theorem) {
+            return Err(format!("this is {} of {}, which --claim {first} names too. Give it once", theorem.1, theorem.0).into());
+        }
+        said.insert(theorem, name);
         let read = |i: usize, m: &Module| !m.core
             && (i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
         let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();

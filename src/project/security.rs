@@ -2284,6 +2284,14 @@ fn claims_of_one_command_share_one_build_and_are_judged_apart() {
     let (log, compiled) = audit(&["--claim", "Apart.ends", "--claim", "Spec.runs"], true);
     assert_eq!(compiled, ["Apart", "Main", "Spec", "Statements", "Witness"], "{log}");
 
+    // Two names of one theorem, with its module's name and without: only the
+    // first has a report. Those of two theorems are two claims.
+    for (first, again) in [("Apart.ends", "Apart.Apart.ends"), ("Apart.Apart.ends", "Apart.ends")] {
+        let (log, _) = audit(&["--claim", first, "--claim", again], false);
+        assert!(log.contains(&format!("tarn: {again}: this is Apart.ends of Apart, which --claim {first} names too")), "{log}");
+        assert_eq!(titles(&log), ["Apart.ends"], "{log}");
+    }
+
     // Choice is a user's to use, and the flag is for every claim. Whichever
     // fails, the others have their reports.
     let mixed = ["--claim", "Spec.chosen", "--claim", "Spec.absent", "--claim", "Spec.runs", "--claim", "Statements.Verified.bytecode"];
