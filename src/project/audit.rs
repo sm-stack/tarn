@@ -105,6 +105,7 @@ pub(super) fn check_type(
         .join(", ");
     let check = include_str!("Audit.lean")
         .replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
+        .replace(RAW_TYPE.0, RAW_TYPE.1)
         .replace("@MODULE@", module)
         .replace("@ENTRY@", entry)
         .replace("@LENGTH@", &code.len().to_string())

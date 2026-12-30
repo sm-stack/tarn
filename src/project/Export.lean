@@ -29,6 +29,8 @@ run_cmd do
     let discover := mkIdent `Tarn.Read.discoverFrames
     elabCommand (← `(run_cmd ($discover:ident $(quote f))))
   if (← get).messages.hasErrors then return
+-- @RAW_TYPE@
+  let raw ← liftTermElabM <| rawReturn? f
   Tarn.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless ← @PREPARE@ do
     IO.FS.writeFile "@MODULE@.frames" ""
@@ -51,10 +53,18 @@ run_cmd do
   let dynamic := (Tarn.Prelude.returnSlots (← getEnv)).isSome
   let paired := Tarn.Prelude.pairedReturn (← getEnv)
   let kernel := mkIdent (f ++ `kernel)
+  if let some n := raw then
+    -- The operators may be those of words here, by an `open` of the source.
+    let words := Nat.div (Nat.add n 31) 32
+    elabCommand (← `(#eval show IO Unit from do
+      unless ($kernel).outs.length == $(quote words) do
+        throw <| IO.userError s!"RawReturn {$(quote n)} takes {$(quote words)} words, not {($kernel).outs.length}"))
+    if (← get).messages.hasErrors then return
   elabCommand (← `(#eval do
     @SERIALIZE@
     let file ← IO.FS.Handle.mk "@MODULE@.graph" .write
     if $(quote paired) then file.putStrLn "PAIR_RETURN"
     else if $(quote dynamic) then file.putStrLn "DYNAMIC_RETURN"
+    else if let some n := ($(quote raw) : Option Nat) then file.putStrLn s!"RAW_RETURN {n}"
     IO.withStdout (IO.FS.Stream.ofHandle file) (Tarn.exportArrays $kernel)))
 @DATA@

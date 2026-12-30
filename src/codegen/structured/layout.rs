@@ -1054,6 +1054,15 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
                 e.code.push(0xf3);
                 // Base opcode cost. Project selection measures copy and expansion in revm.
                 if opt.pair_return { 257 } else { 121 }
+            } else if let Some(bytes) = opt.raw_return {
+                // Tarn.Kernel.RawReturn.check verifies what follows the cut.
+                if bytes.div_ceil(32) as usize != low.outputs.len() {
+                    return Err("a raw return needs the words that its bytes lie in".into());
+                }
+                e.cut_with("END_RAW", Some(bytes as usize), "");
+                e.code.extend(push_bytes(U256::from(bytes)));
+                e.code.extend([0x5f, 0xf3]);
+                if bytes == 0 { 4 } else { 5 }
             } else if opt.counted_return {
                 // [n, payload ...] is a bounded response buffer. Never
                 // let a malformed count return unrelated scratch data.

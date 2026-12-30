@@ -29,8 +29,8 @@ of a file: `tarn audit --claim` lists what the theorem reaches.
 | 6 | [Surface/Dispatch](../formal/Tarn/Surface/Dispatch.lean), [SolidityABI](../formal/Tarn/SolidityABI.lean) | Selectors, parameters and their encoding |
 
 **A stateless project** (`Pure`) needs these. It also needs
-[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if it returns `bytes` or an
-array, and [IR](../formal/Tarn/IR.lean) only if it is a low-level `Build` kernel. Its
+[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if it returns `bytes`, an
+array or a `RawReturn`, and [IR](../formal/Tarn/IR.lean) only if it is a low-level `Build` kernel. Its
 theorem has `ended own (Outcome.of ..)` in place of `dispatch cd pre`: the call
 ends as the function says and leaves the state as it was.
 

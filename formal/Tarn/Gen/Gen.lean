@@ -15,6 +15,7 @@ import Tarn.Proof.Loop
 import Tarn.Proof.Call
 import Tarn.Proof.Aside
 import Tarn.Surface.DynamicReturn
+import Tarn.Surface.RawReturn
 
 import Tarn.Proof.ArrLoop
 
@@ -2438,12 +2439,15 @@ def Leaving.failsAt (lv : Leaving) (c : Ctx) (ctx label : String) (data : List N
   throw s!"a turn reverts on a path where each of its requirements holds, knowing {lv.text}"
 
 inductive ReturnMode where
-  | fixed | single | pair
+  | fixed | single | pair | raw (n : Nat)
   deriving BEq
 
 def returnMode (plan : String) : ReturnMode :=
   if plan.contains "END_DYNAMIC_PAIR " then .pair
-  else if plan.contains "END_DYNAMIC " then .single else .fixed
+  else if plan.contains "END_DYNAMIC " then .single
+  else match plan.splitOn "END_RAW " with
+    | [_, rest] => ((rest.splitOn " ")[1]?.bind String.toNat?).elim .fixed .raw
+    | _ => .fixed
 
 def ReturnMode.dynamic (mode : ReturnMode) := mode != .fixed
 
@@ -2451,11 +2455,28 @@ def ReturnMode.prefixName : ReturnMode → String
   | .fixed => ""
   | .single => "DynamicReturn."
   | .pair => "DynamicReturn.Pair."
+  | .raw _ => "RawReturn."
+
+/-- The module of the exit's rules, and what its `check` and `result` take first. -/
+def ReturnMode.module : ReturnMode → String
+  | .raw _ => "Tarn.Surface.RawReturn"
+  | _ => "Tarn.Surface.DynamicReturn"
+
+def ReturnMode.checkText (mode : ReturnMode) : String :=
+  mode.prefixName ++ match mode with
+    | .raw n => s!"check {n}"
+    | _ => "check"
+
+def ReturnMode.resultText (mode : ReturnMode) : String :=
+  mode.prefixName ++ match mode with
+    | .raw n => s!"result {n}"
+    | _ => "result cd"
 
 def ReturnMode.check : ReturnMode → Nat → Ctx → CState → Bool
   | .fixed => fun _ _ _ => false
   | .single => DynamicReturn.check
   | .pair => DynamicReturn.Pair.check
+  | .raw n => RawReturn.check n
 
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
@@ -2591,7 +2612,7 @@ def Reading.revertRule (r : Reading) : String :=
 def refusalRule (mode : ReturnMode) := if mode.dynamic then mode.prefixName ++ "refused" else "outcomeOf_refused"
 
 def returnGoal (mode : ReturnMode) (goal : String) :=
-  if mode.dynamic then s!"({mode.prefixName}result cd {goal})" else goal
+  if mode.dynamic then s!"({mode.resultText} {goal})" else goal
 
 /-- A proof that the requirement on node `cond` is the first to fail, from the
     fact `fails` that it does and the facts of the path for those before it. -/
@@ -3359,7 +3380,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let i ← fresh
       let finalName ← addState endState
       addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {finalName} {← addWitness wit}"
-      addCheck s!"last{i}" s!"{r.mode.prefixName}check μ ctx {finalName}"
+      addCheck s!"last{i}" s!"{r.mode.checkText} μ ctx {finalName}"
       return s!"(seg_sound ctx_ok seg{i} {h} fun _ end{i} => {r.mode.prefixName}{r.lastRule} ctx_ok last{i} end{i} {← r.held facts})"
     else
     match advance μ c steps 0 s wit with
@@ -3926,7 +3947,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let mode := returnMode plan
   let dynamic := mode.dynamic
   if dynamic && (!k.read || stated.isSome) then throw "dynamic return needs a project entry"
-  let t := if dynamic then { t with imports := "Tarn.Surface.DynamicReturn" :: t.imports } else t
+  let t := if dynamic then { t with imports := mode.module :: t.imports } else t
   let reading : Reading := { tree, mode, sem := low, goal := returnGoal mode goal, kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns, asks := l.asks }
   let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls

@@ -1,0 +1,3 @@
+name = "RawArray"
+entry = "reversed"
+tarn_path = "../../../.."

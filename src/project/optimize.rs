@@ -2137,7 +2137,7 @@ impl Project {
                 && tarn::simplify::backend_supported(&graph)
                 && !fs::read_to_string(format!("{main}.graph"))?
                     .lines()
-                    .any(|s| s.starts_with("DYNAMIC_RETURN") || s.starts_with("PAIR_RETURN"));
+                    .any(|s| ["DYNAMIC_RETURN", "PAIR_RETURN", "RAW_RETURN"].iter().any(|kind| s.starts_with(kind)));
             let backend = eligible && sample.is_some();
             if eligible {
                 let mut plans = vec![vec![]];

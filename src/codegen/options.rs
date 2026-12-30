@@ -55,6 +55,8 @@ pub struct Options {
     pub dynamic_return: bool,
     /// Stream two slices with a checked ABI length word between them.
     pub pair_return: bool,
+    /// Return this many bytes of the output words, not all of them.
+    pub raw_return: Option<u32>,
     pub beam: usize,
     /// Longest operand arrangement tried before one operation.
     pub max_moves: usize,
@@ -218,6 +220,7 @@ impl Default for Options {
             image: 0,
             dynamic_return: false,
             pair_return: false,
+            raw_return: None,
             beam: 24,
             max_moves: 5,
             max_swap: 6,
