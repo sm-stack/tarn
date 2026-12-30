@@ -1828,6 +1828,8 @@ theorem fronts_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {o}
 def Front.hand (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (over : Option (Nat × Nat))
     (f : Front) (stop size : Nat) (near : Nat → Bool) (o : Out) (next : CState → Bool) (s : CState) : Bool :=
   let after := fun r => (shut r).any next
+  -- Closing discards the frame without presenting an offset or length.
+  if o = .close then after s else
   match over with
   | none => f.places.isEmpty && o.check g w code (atLit (f.lead.lies g w base stop size s)) near s after
   | some (end_,n) =>
@@ -1901,6 +1903,14 @@ theorem hand_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {over
   have arr {e'} (s : Same o.binds e e') : e'.arr = e.arr := by obtain ⟨_,rfl,_⟩ := s; rfl
   unfold Front.hand at h
   dsimp only at h
+  split at h
+  · subst o
+    obtain ⟨t,ht,hn⟩ := Option.any_eq_true _ _ |>.mp h
+    obtain ⟨ts,ht⟩ := of_cond ht
+    cases ht
+    refine then_ ex.ret _ hn (fun _ => rfl) e own m ⟨e,⟨hz,hh.1⟩,.refl _ _⟩ he
+      (fun a => ⟨hm.1,flat_stack lw ts hm.2.1,?_⟩) hh.2
+    exact remember_ok (fun t x f h => flat_ok lw f h) hm.2.2
   split at h
   · obtain ⟨_,h⟩ := Bool.and_eq_true_iff.mp h
     refine Out.check_ok v h small he hm (fun off len a n lies ho hn => ?_) fun d t hn st e' own' m' s h' hm' mem => ?_

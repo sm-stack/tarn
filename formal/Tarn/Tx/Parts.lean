@@ -350,6 +350,7 @@ def Out.leads (g : Nodes) (w : Witness) (code : List Nat) (lies : Tag → Tag �
 /-- And with the words before the bytes. -/
 def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (over : Option (Nat × Nat))
     (f : Front) (stop size : Nat) (near : Nat → Bool) (o : Out) (s : CState) : Option CState :=
+  if o = .close then shut s else
   match over with
   | none => (o.leads g w code (atLit (f.lead.lies g w base stop size s)) near s).bind shut
   | some (end_,n) => (fronts g w code base go end_ n (f.lead.words.zip f.places).reverse s).bind fun t =>
@@ -475,6 +476,8 @@ theorem Front.hand_mono {g w code base go over f stop size near o s} {next next'
     exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ c⟩
   unfold Front.hand at ok ⊢
   dsimp only at ok ⊢
+  by_cases close : o = .close <;> simp only [close,ite_true,ite_false] at ok ⊢
+  · exact after s ok
   split at ok
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
     exact Bool.and_eq_true_iff.mpr ⟨a,Out.check_mono after b⟩

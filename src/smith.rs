@@ -102,7 +102,7 @@ const BOUND: [(&str, &str); 4] =
 
 /// Patterns that contracts have and the axes do not make: a name, the limit of
 /// the design that it meets, if any, and the source.
-const NAMED: [(&str, &str, &str); 15] = [
+const NAMED: [(&str, &str, &str); 17] = [
     ("K1-conduit", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do t := t.push (← xs.item i)\nlet mut l : List Nat := []\nfor i in [0:m] do\n  let x ← Checked.get t i\n  if x.val = 7 then\n    let c ← Tx.call to.val 0 (← gas) (wordsBytes l)\n    Core.req c.1 []\n    l := []\n  l := l ++ [1, x.val]\nlet c ← Tx.call to.val 0 (← gas) (wordsBytes l)\nreturnBytes (wordsBytes [1])"),
     ("K2-zone-event", "", "let mut l : List Nat := []\nfor i in [0:m] do l := l ++ [(← xs.item i).val]\nlet c ← Tx.call to.val 0 (← gas) (wordsBytes [m] ++ wordsBytes l ++ wordsBytes [1, 2])\nCore.req c.1 []\nlogBytes [1] (wordsBytes [m] ++ wordsBytes l)\nreturnBytes (wordsBytes [1])"),
     ("K4-two-tables", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do t := t.push (← xs.item i)\nlet mut u : Array U256 := #[]\nfor i in [0:m] do u := u.push (← Checked.get t i)\nreturnBytes (wordsBytes (u.toList.map (·.val)))"),
@@ -115,6 +115,9 @@ const NAMED: [(&str, &str, &str); 15] = [
     ("R2-two-unbounded", "R2", "let mut a : List Nat := []\nlet mut l : List Nat := []\nfor i in [0:m] do\n  a := a ++ [i]\n  for j in [0:m] do l := l ++ [(← xs.item j).val]\nlogBytes [1] (wordsBytes a)\nreturnBytes (wordsBytes l)"),
     ("R2-three", "R2", "let mut a : List Nat := []\nlet mut b : List Nat := []\nlet mut l : List Nat := []\nfor i in [0:m] do\n  a := a ++ [i]\n  b := b ++ [i, i]\n  l := l ++ [(← xs.item i).val]\nlogBytes [1] (wordsBytes a)\nlogBytes [2] (wordsBytes b)\nreturnBytes (wordsBytes l)"),
     ("R3-bytes", "", "let mut l : List Nat := []\nfor i in [0:m] do l := l ++ bytesOf 1 (← xs.item i).val\nreturnBytes l"),
+    // Close a dynamic child after a prefixed handoff or an independent update.
+    ("R3-close-two-tables", "", "let mut t : Array U256 := #[]\nfor i in [0:m] do t := t.push (← xs.item i)\nlet mut a : List Nat := []\nfor i in [0:m] do a := a ++ [(← Checked.get t i).val]\nlogBytes [3] (wordsBytes [m] ++ wordsBytes a)\nlet mut u : Array U256 := #[]\nfor i in [0:m] do u := u.push (← xs.item (wadd i 1))\nsstore 0 (← Checked.get t 0).val\nsstore 1 (← Checked.get u 0).val\nreturnBytes (wordsBytes [1])"),
+    ("R3-close-separate", "", "let mut t : Array U256 := Array.replicate m 0\nt ← Checked.set t 0 n\nlet mut u : Array U256 := Array.replicate m 0\nu ← Checked.set u 1 (← Checked.get t 0)\nt ← Checked.set t 0 99\nsstore 1 (← Checked.get t 0).val\nsstore 2 (← Checked.get u 1).val\nsstore 0 (← Checked.get u 0).val\nreturnBytes (wordsBytes [1])"),
     ("R3-replicate", "", "let mut t : Array U256 := Array.replicate m 0\nfor i in [0:m] do t ← Checked.set t i (← xs.item i)\nreturnBytes (wordsBytes (t.toList.map (·.val)))"),
     ("R4a-lock", "", "let mut l : List Nat := []\nfor i in [0:m] do\n  let x ← xs.item i\n  S.map.set (Word256.ofNat i) x\n  l := l ++ [x.val]\nS.cell.set 1\nlogBytes [1] (wordsBytes l)\nreturnBytes (wordsBytes [1])"),
     ("R4b-joins", "", "let mut l : List Nat := []\nfor i in [0:m] do l := l ++ [(← xs.item i).val]\nlet mut z : U256 := 0\nif n.val > 3 then z ← z + (← S.map.get (Word256.ofNat 3))\nif n.val > 5 then z ← z + (← S.map.get (Word256.ofNat 5))\nif n.val > 9 then z ← z + (← S.map.get (Word256.ofNat 9))\nif n.val > 17 then z ← z + (← S.map.get (Word256.ofNat 17))\nif n.val > 33 then z ← z + (← S.map.get (Word256.ofNat 33))\nif n.val > 65 then z ← z + (← S.map.get (Word256.ofNat 65))\nif n.val > 129 then z ← z + (← S.map.get (Word256.ofNat 129))\nif n.val > 257 then z ← z + (← S.map.get (Word256.ofNat 257))\nreturnBytes (wordsBytes [z.val] ++ wordsBytes l)"),
@@ -431,6 +434,8 @@ fn before() -> BTreeMap<U256, U256> { (0..64).map(|i| (slot(i), held(i))).chain(
 
 fn reverted(output: Vec<u8>) -> End { End { output, reverts: true, logs: vec![], storage: before() } }
 
+fn outside() -> End { reverted([&[0x4e, 0x48, 0x7b, 0x71][..], &words(&[n(0x32)])].concat()) }
+
 impl Case {
     fn input(self) -> Vec<U256> {
         let mut xs = items();
@@ -452,6 +457,18 @@ impl Case {
                 let taken = &xs[..count];
                 match NAMED[i].0 {
                     "K4-two-tables" | "R3-replicate" => end.output = words(taken),
+                    "R3-close-two-tables" => {
+                        if count == 0 { return outside(); }
+                        end.logs.push((true, vec![n(3)], [words(&[n(count)]), words(taken)].concat()));
+                        end.storage.insert(n(0), xs[0]);
+                        end.storage.insert(n(1), xs[1]);
+                    }
+                    "R3-close-separate" => {
+                        if count < 2 { return outside(); }
+                        end.storage.remove(&n(0));
+                        end.storage.insert(n(1), n(99));
+                        end.storage.insert(n(2), n(count));
+                    }
                     "P2-1-siblings" => {
                         for topic in [1, 2] { end.logs.push((true, vec![n(topic)], words(taken))); }
                     }
@@ -520,7 +537,7 @@ impl Case {
         let mut z = U256::ZERO;
         for i in turns {
             // An index past the table: Panic(0x32).
-            let Some(x) = item(i) else { return reverted([&[0x4e, 0x48, 0x7b, 0x71][..], &words(&[n(0x32)])].concat()) };
+            let Some(x) = item(i) else { return outside() };
             let call = |bytes: &[u8]| (false, vec![], bytes.to_vec());
             match EFFECT[e].0 {
                 "sload" => z = z.wrapping_add(if x < n(64) { held(x.to()) } else { U256::ZERO }),
@@ -689,6 +706,7 @@ fn chosen(cases: &[Case], now: &[Status], had: &BTreeMap<String, Status>) -> Vec
         let previous = had.get(&case.id());
         let regions = previous.is_some_and(|s| matches!(s.cause(), "K1" | "K2"))
             || case.id().starts_with("P2-")
+            || case.id().starts_with("R3-close-")
             || matches!(case.id().as_str(), "K4-two-tables" | "R3-replicate");
         if (matches!(previous, Some(Status::Proves(Some(_)))) || regions && proved.contains(case)) && !out.contains(case) {
             out.push(*case);

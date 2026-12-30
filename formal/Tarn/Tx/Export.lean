@@ -972,6 +972,8 @@ private def upon (table : Bool) (room : Nat) (ctx : Trie Nat) (slot : Nat) (init
     ctx slot (if table then inits else start::inits) n body rest (if table then some own else none)
   let (steps,end_) ← p.steps (← get).asides none
   let (front,o,next) ← match end_ with
+    -- A close carries the base of the table, not a handover index.
+    | some (_,_,.close,next) => pure ({},.close,next)
     | some (which,_,o,next) => pure ((← get).fronts.getD which {},o,next)
     | none =>
       -- A terminal take of several lists ends the frame inside the loop's

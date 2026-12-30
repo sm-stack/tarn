@@ -371,6 +371,10 @@ def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Nat
   | .fork _ a b => cond a.goes (a.loops+1) (cond b.goes (b.loops+1) 0)
   | .next .. | .leave .. | .done _ | .relay _ => 0
 
+/-- Closing a frame emits neither prefix writes nor a consumer. -/
+private def handLines (o : Out) (writes : Nat) : Nat :=
+  if o == .close then 0 else writes + 1
+
 /-- How many effects the text has for the steps, but for those choices. -/
 def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .done _ => 0
@@ -381,7 +385,7 @@ def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .loop h _ _ a p => h.js.length + 2 + a.lines + a.loops + p.lines
   | .next _ ys => ys.length + 2
   | .leave _ ys => ys.length + 1
-  | .built _ _ _ b l _ p => b.lines + cond b.goes (l.places.length + 1 + p.lines) 0
+  | .built _ _ _ b l o p => b.lines + cond b.goes (handLines o l.places.length + p.lines) 0
   | .take l _ _ p => l.places.length + l.extra.length + 1 + p.lines
   | .clear _ p => p.lines
 
@@ -563,8 +567,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           counted_ j t
         modify fun w => {w with pos := j+1, run := j}
       copy j
-      -- What closes it has no line.
-      for _ in [0:s.lines + cond (s.goes && o != .close) 1 0] do copy (← ahead)
+      for _ in [0:s.lines + cond s.goes (handLines o 0) 0] do copy (← ahead)
       let w ← get
       let f := w.m.at_
       let count t := (((w.raised.back?.map (·.counts)).getD []).find? fun (n,_) => f n == t).elim t (·.2)
