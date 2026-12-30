@@ -153,9 +153,11 @@ if [ "$4 $kind" = "Witness replay" ]; then echo "replay $(cat $schedule)" >> "$L
 if [ "$MODE $4 $kind" = "back Witness full" ] && [ -e "$LOG.fits" ]; then refuse; fi
 if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
 "$TARN" "$@" || exit $?
-if [ "$4 $kind" = "Witness full" ] && [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"; fi
-if [ "$4 $kind" = "Witness fast" ] && [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then
-  touch "$LOG.fits"; echo "fits $(cat $schedule)" >> "$LOG"
+if [ "$4 $kind" = "Witness full" ]; then
+  if [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"
+  elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then
+    touch "$LOG.fits"; echo "fits $(cat $schedule)" >> "$LOG"
+  fi
 fi
 if [ "$MODE $4 $kind" = "shared Witness replay" ]; then
   # The rounds of the router with the views, which are those before a retry.
