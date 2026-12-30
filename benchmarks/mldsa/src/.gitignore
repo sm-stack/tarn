@@ -1,3 +1,5 @@
 /Export.lean
-/Statements.lean
+/Witness.lean
+/Witness/
 /lake-manifest.json
+/Witness.hex

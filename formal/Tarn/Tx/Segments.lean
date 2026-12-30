@@ -354,7 +354,9 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
   let claim (type : Term) : CommandElabM Term := do
     let id ← fresh "Part"
-    Resume.weighted 3 (← `(theorem $id : $type := by decide +kernel))
+    -- Each check reduces a path from the block root and its live buffer stack.
+    -- Bound the number of these reductions retained by a single sibling.
+    Resume.weighted 9 (← `(theorem $id : $type := by decide +kernel))
     return id
   let part (type : Term) := do claim (← `($type = true))
   let literal (type : Name) (x : Expr) : CommandElabM Term := do
@@ -367,6 +369,10 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
   let (g,w,l,code) := (← `(($(a.entry)).nodes),a.witness,a.layout,a.code)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
+    | .lastSpan => do
+      let ready ← part (← `(Layout.decoded $l $w $code ($x).s))
+      let done ← part (← `(Grow.lastSpan $g $w $l $code $base $turn $p $x))
+      `(Grow.lastSpan_ok (fin := $fin) (up := $up) $ready $done)
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
     | .walk ds y rest => do
       let (at_,way) := (← stage y,← steps ds)

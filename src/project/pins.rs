@@ -91,6 +91,17 @@ pub const SURFACE: &[Pin] = &[
         "80c61a019b26e4d3c4dc2b130b9d8f666609f7592b0239fb908acd9100574da2",
         HashOnly,
     ),
+    // Surface word lanes and their field constants occur in ordered claims.
+    (
+        "Swar/Fields",
+        "b120cee821b0dc5b1785422296e1d1659039af947d838e9374826df922f3ea68",
+        HashOnly,
+    ),
+    (
+        "Swar/Library",
+        "34a778c0b57a223053d631e1d9944394b866529bfdee4313b2920150f22062c7",
+        HashOnly,
+    ),
     (
         "Surface/Pure",
         "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
@@ -431,7 +442,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Segments",
-        "dec2b2d0c02e1b31039e768df98b2bde9bc33c4a070e5fc71323d6f016140b1d",
+        "979b02f5852437244072168b631f401bec5f44fbea73bc609d5a2b9739af78d7",
         HashOnly,
     ),
     (
