@@ -137,7 +137,7 @@ private def leavesAt (to : Nat) (free : Option Bool) : Bool :=
     (o.go j).any fun u => (fork g w code u h.test).any fun (a,b) =>
       match body with
       | .fork i out _ => (o.go a).any fun t => (fork g w code t i).any fun (x,_) =>
-        out.check g w code 96 o (fun _ _ _ _ => false) ⟨none,2^170⟩ [] at_ (2^170) x
+        out.check g w code 96 o (fun _ _ _ _ => false) {most := 2^170} [] at_ (2^170) x
           (some ⟨pace.last at_,2^170,turned w h j,at_,b,free.getD (settles w h.js body.binds b)⟩)
       | _ => false
 
