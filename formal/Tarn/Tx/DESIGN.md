@@ -3019,7 +3019,8 @@ and stops at the first that is within that with everything shared. It runs on a
 thread of its own, so the search that goes on makes the code that it makes
 without it. Where every layout is over, and so is every one with
 [a region](#regions-in-a-project) if the entry has one, the search ends there, the
-build splits and its trace says `[split] scout N B over M B`.
+build splits and its trace says `[split] scout N B over M B`. If the search for a
+region ends with an error, the full search decides.
 A router that is as far over loses more methods in the same way, and one that is
 not gets the full search. The margin is wide since a split is not free: it adds a
 DELEGATECALL and the premises below. `make check-scout` fails if the full search

@@ -129,8 +129,19 @@ def oversized (args scout : List String) (optimize : List String → IO Unit) (s
   optimize (args ++ scout)
   let some (alone,most) ← read "Witness" | return false
   let mut least := alone
+  let again : IO Bool := do
+    drop ["../out/Witness.scout"]
+    optimize args
+    return false
   if regional then
-    if let .ok (some made) ← find [] then
+    match ← find [] with
+    | .ok none => pure ()
+    | .error why =>
+      -- Nothing is known of what a region saves.
+      IO.println s!"  [region] none for the scout, so the code is searched in full: {why}"
+      (← IO.getStdout).flush
+      return ← again
+    | .ok (some made) =>
       Tarn.Tx.DAG.writeRegion "Shared" start.graph made
       match args with
       | cmd :: _ :: out :: _ :: options =>
@@ -138,10 +149,7 @@ def oversized (args scout : List String) (optimize : List String → IO Unit) (s
       | _ => throw (.otherError 1 "expected a graph, a directory and a name")
       let found ← read "Shared"
       drop (["../out/Shared.scout","../out/Shared.price"] ++ beside)
-      let some (entered,_) := found | do
-        drop ["../out/Witness.scout"]
-        optimize args
-        return false
+      let some (entered,_) := found | return ← again
       least := min least entered
   IO.println s!"  [split] scout {least} B over {most} B"
   (← IO.getStdout).flush
