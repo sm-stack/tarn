@@ -124,6 +124,16 @@ fn both(kernel: &Kernel, path: &str, opt: &codegen::Options, share: Copies, mut 
     if let Ok(other) = Kernel::try_of(other, share) { layouts(&other, "simplified, ", opt, &mut take); }
 }
 
+/// None where a layout has a form that no region may have, since another one may
+/// do. Code that does not read back is a bug, here as in a build.
+fn regional<T>(done: Result<T, Unshared>) -> Result<Option<T>, Unshared> {
+    match done {
+        Ok(done) => Ok(Some(done)),
+        Err(Unshared::Region(_)) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// What the layouts say of the frame `kernel`, whose graph is at `path`, with
 /// the region at `region` if its methods enter one.
 fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options, share: Copies) -> Said {
@@ -138,7 +148,8 @@ fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options
         let args = kernel.source.graph.nodes.iter().filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Param(_), ..))).count();
         both(&kernel, region, &opt, share, |_, built| {
             let smaller = callee.as_ref().is_none_or(|(old, _)| built.code.len() < old.code.len());
-            if let (true, Ok(entry)) = (smaller, built.callee(args)) { callee = Some((built, entry)); }
+            let entry = regional(built.callee(args)).unwrap_or_else(|why| super::unshared(why));
+            if let (true, Some(entry)) = (smaller, entry) { callee = Some((built, entry)); }
             true
         });
         if callee.is_none() { return Said::Nothing; }
@@ -148,15 +159,15 @@ fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options
     both(kernel, path, &opt, share, |what, mut built| {
         let before = built.linked().len();
         let methods = for_split(false, &built.methods);
-        let least = match share_code(&mut built, &codegen::Options { small: true, ..opt }, callee.as_ref().map(|(code, entry)| (code, *entry))) {
-            Ok(Fitted::TooLarge(least)) => least.bytes,
-            Ok(_) => {
+        let done = share_code(&mut built, &codegen::Options { small: true, ..opt }, callee.as_ref().map(|(code, entry)| (code, *entry)));
+        let least = match regional(done).unwrap_or_else(|why| super::unshared(why)) {
+            Some(Fitted::TooLarge(least)) => least.bytes,
+            None => return true,
+            Some(_) => {
                 if telling { println!("  [scout] {what}: {before} B before any is shared, within {most} B with it"); }
                 said = Said::Within;
                 return false;
             }
-            Err(Unshared::Region(_)) => return true,
-            Err(why) => super::unshared(why),
         };
         if telling { println!("  [scout] {what}: {before} B, {least} B at the least"); }
         said = match std::mem::replace(&mut said, Said::Nothing) {
@@ -167,4 +178,33 @@ fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options
         true
     });
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_region_that_does_not_read_back_is_no_region_that_is_left_out() {
+        // Arrange: a region with one argument, which it writes.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("entry.graph");
+        std::fs::write(&path, "effect Param(0) -\nW 4\nU 0\neffect SStore 0 1 2\neffect Back 3\nO 4\n").unwrap();
+        let share = super::super::sharing(&[]);
+        let kernel = Kernel::try_of(given_graph(path.to_str().unwrap()), share).unwrap();
+        let mut made = None;
+        layouts(&kernel, "", &codegen::Options::default(), &mut |_, built| { made = Some(built); false });
+        let built = made.unwrap();
+        let [mut dear, mut broken] = [built.clone(), built.clone()];
+        dear.gas = u64::MAX;
+        broken.code = vec![0x01];
+
+        // Act
+        let [built, dear, broken] = [built, dear, broken].map(|code| regional(code.callee(1)).map(|callee| callee.is_some()));
+
+        // Assert
+        assert!(matches!(built, Ok(true)), "{built:?}");
+        assert!(matches!(dear, Ok(false)), "{dear:?}");
+        assert!(matches!(broken, Err(Unshared::Broken(_))), "{broken:?}");
+    }
 }
