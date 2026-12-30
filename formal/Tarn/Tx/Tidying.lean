@@ -355,6 +355,16 @@ def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
   | .take _ n _ p => n :: p.counts
   | .next .. | .leave .. | .relay _ => []
 
+/-- The index and size of each table access. The address and its test
+    must use these very nodes, even when a path equates two indices. -/
+private def cells : Grow → List (Nat × Nat)
+  | .peek _ i n _ _ p | .poke _ i n _ _ p => (i,n) :: cells p
+  | .fork _ a b | .loop _ _ _ a b | .built _ _ _ a _ _ b => cells a ++ cells b
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .write _ _ _ p
+  | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => cells p
+  | .done _ | .next .. | .leave .. | .relay _ => []
+
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
   | .done _ => true
@@ -490,7 +500,12 @@ private partial def simplify (words copy : Nat → Path → Walk Path) : Grow �
     let j ← ahead
     let path ← words j path
     let w ← get
-    if !w.form.contains i && w.m.proved path.st i then
+    -- The memory checker needs an actual comparison of these nodes.
+    -- An interval alone cannot replace the test before a table access.
+    let needsTest := match p with
+      | .peek _ x n _ _ _ | .poke _ x n _ _ _ => !isBelow w.m.a path.st.yes x n
+      | _ => false
+    if !needsTest && !w.form.contains i && w.m.proved path.st i then
       -- As for a guard outside the buffer, advance past its line without
       -- emitting an effect. Result.follows reconnects the successor.
       modify fun w => {w with pos := j+1, run := j}
@@ -504,10 +519,18 @@ private partial def simplify (words copy : Nat → Path → Walk Path) : Grow �
     let path ← words (i+1) path
     let m := (← get).m
     let st := path.st
-    let (u,left) ← simplify words copy a {path with st := m.know 16 true i st}
-    unless a.goes do discard <| copy a.loops left
-    let (v,right) ← simplify words copy b {path with st := m.know 16 false i st}
-    unless b.goes do discard <| copy b.loops right
+    let arm (yes : Bool) (s : Grow) := do
+      let (u,last) ← simplify words copy s {path with st := m.know 16 yes i st}
+      unless s.goes do discard <| copy s.loops last
+      return u
+    -- Export emits the way out first and the handover last. Keep the
+    -- logical order of the fork independent of that order in the graph.
+    let (u,v) ← if a.goes && !b.goes then do
+      let v ← arm false b
+      pure (← arm true a,v)
+    else do
+      let u ← arm true a
+      pure (u,← arm false b)
     let path ← if a.goes || b.goes then pure path else copy 1 path
     return (.fork i u v,path)
   | .loop h t pace a p,path => do
@@ -611,6 +634,11 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let more := ((← get).under.headD 0) - base
       modify fun w => {w with under := w.under.tail, raised := w.raised.push {line := j, base, to := base+more}}
       let src : Array Kernel.Node := (← get).src
+      let tables := cells s
+      let structural : Kernel.Node → Bool
+        | .op .shl [_,x] => tables.any fun (i,n) => x == i || x == n
+        | .op .lt [x,y] => tables.contains (x,y)
+        | _ => false
       let fixed := i :: s.ends ++ s.counts
       let ends := if more == 0 then [] else i :: s.ends
       let counts := if more == 0 then [] else s.counts
@@ -623,7 +651,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
           if !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
-            path ← pure_ k false path
+            path ← pure_ k (structural n) path
             continue
           let at_ := (← get).m.at_
           let moved := ends.contains k || offs.contains k

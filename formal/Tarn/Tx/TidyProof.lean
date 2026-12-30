@@ -1453,16 +1453,21 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
 section guards
 variable {cd : Call} {m : Match} {st : Seen} {A B : Nat → Nat}
 
-private theorem Fits.prepare (g : Graphs cd m A B) : ∀ n i {st}, Fits m st A B → Fits m (m.prepare n i st) A B
+private theorem Fits.prepareAux (g : Graphs cd m A B) : ∀ n i (s : Seen × Nat),
+    Fits m s.1 A B → Fits m (m.prepareAux n i s).1 A B
   | 0,_,_,h => h
-  | n+1,i,st,h => by
-    rw [Match.prepare]
-    cases bit st.seen i && bit st.done i
-    · apply Fits.visit g
+  | n+1,i,s,h => by
+    rw [Match.prepareAux]
+    cases bit s.2 i
+    · simp only [Bool.cond_false]
       split
-      · exact folded (p := fun st => Fits m st A B) (fun x _ h => Fits.prepare g n x h) _ _ h
+      · apply Fits.visit g
+        exact folded (p := fun t : Seen × Nat => Fits m t.1 A B) (fun x t h => Fits.prepareAux g n x t h) _ _ h
       · exact h
     · exact h
+
+private theorem Fits.prepare (g : Graphs cd m A B) (n i) (h : Fits m st A B) : Fits m (m.prepare n i st) A B :=
+  Fits.prepareAux g n i _ h
 
 private theorem Fits.interval (g : Graphs cd m A B) (h : Fits m st A B) :
     ∀ k i, bit st.seen i = true → (m.interval st k i).Has (A i)

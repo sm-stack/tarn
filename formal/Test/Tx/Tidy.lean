@@ -537,6 +537,16 @@ example : tidyOk (guarded true true) (guarded false true) ⟨id_ 9,[],.step 0 1 
 
 #guard (raised (guarded true true) 320).any fun (b,_) => starts b 320
 
+-- Each addition reads the same dropped child twice. The last node has
+-- over a billion paths to the leaf, but only 32 nodes to visit. No source
+-- node can claim a match in the empty target.
+private def diamond : Match :=
+  let g := [.word 4] ++ (List.range 31).map fun i => .op .add [i,i]
+  ⟨bare g,bare [],.nil,.nil⟩
+
+#guard (diamond.prepare 32 31 {}).seen == 2^32-1
+example : (diamond.prepare 32 31 {}).done = 0 := by decide +kernel
+
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tidy_eval
 

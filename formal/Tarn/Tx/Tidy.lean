@@ -575,14 +575,21 @@ def Match.worded (m : Match) (a : Flow) : Bool :=
 namespace Match
 variable (m : Match)
 
+/-- A removed operand has no matching target. Record its visit locally
+    without claiming the equality that `Seen.done` would certify. -/
+def prepareAux : Nat → Nat → Seen × Nat → Seen × Nat
+  | 0,_,s => s
+  | n+1,i,s => cond (bit s.2 i) s <|
+    match m.a.node i with
+    | some a =>
+      let r := (Tidying.args a).foldl (fun t x => prepareAux n x t) s
+      (m.visit i r.1,mark r.2 i)
+    | none => s
+
 /-- An identity can lose an operand, so visit the source even where the
     target has no corresponding child. -/
-def prepare : Nat → Nat → Seen → Seen
-  | 0,_,st => st
-  | n+1,i,st => cond (bit st.seen i && bit st.done i) st <|
-    m.visit i <| match m.a.node i with
-      | some a => (Tidying.args a).foldl (fun s x => prepare n x s) st
-      | none => st
+def prepare (n i : Nat) (st : Seen) : Seen :=
+  (m.prepareAux n i (st,Nat.land st.seen st.done)).1
 
 /-- Refine the bit bound by the arithmetic that produced the word.
     Only checked operands can supply ranges. -/
