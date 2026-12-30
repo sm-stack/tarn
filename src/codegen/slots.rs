@@ -49,6 +49,10 @@ impl Pool {
         }
     }
 
+    fn join(&self) -> Result<File, String> {
+        self.first().map_err(|why| format!("cannot take a slot for a worker in {}: {why}", self.dir.display()))
+    }
+
     /// A slot for one more worker, if no process waits for its first.
     fn more(&self) -> io::Result<Option<File>> {
         let door = self.open("door")?;
@@ -73,17 +77,11 @@ fn pool() -> Option<&'static Pool> {
     POOL.get_or_init(|| Some(Pool::at(Path::new(&std::env::var_os("TARN_SLOTS")?), super::Analysis::workers()))).as_ref()
 }
 
-/// Wait for the slot of this process, which has it to its end. Whether it has
-/// one: not where the system gives no lock.
-pub fn join() -> bool {
-    static SLOT: OnceLock<Option<File>> = OnceLock::new();
-    SLOT.get_or_init(|| pool()?.first().ok()).is_some()
-}
-
-/// How many of `jobs` workers to start. With a pool and no lock it is one: a
-/// build starts no more processes than it has jobs.
-pub(super) fn workers(jobs: usize) -> usize {
-    if pool().is_some() && !join() { jobs.min(1) } else { jobs }
+/// Wait for the slot of this process, which has it to its end. Where there is a
+/// pool and the system gives no lock, nothing may work.
+pub fn join() -> Result<(), String> {
+    static SLOT: OnceLock<Result<Option<File>, String>> = OnceLock::new();
+    SLOT.get_or_init(|| pool().map(Pool::join).transpose()).as_ref().map(|_| ()).map_err(String::clone)
 }
 
 /// What the workers of one process share: the layouts that are left to make.
@@ -104,7 +102,11 @@ impl Drop for Alarm<'_> {
 }
 
 impl Trials<'static> {
-    pub(super) fn new(all: usize) -> Self { Trials::of(pool(), all) }
+    pub(super) fn new(all: usize) -> Self {
+        // The command has joined, so this only fails for a caller that did not.
+        join().unwrap_or_else(|why| panic!("{why}"));
+        Trials::of(pool(), all)
+    }
 }
 
 impl<'a> Trials<'a> {
@@ -186,9 +188,9 @@ mod tests {
         const SLOTS: usize = 3;
         if let Some(log) = std::env::var_os(LOG) {
             let log = File::options().append(true).open(log).unwrap();
-            assert!(join());
+            join().unwrap();
             let trials = Trials::new(12);
-            std::thread::scope(|scope| for worker in 0..workers(super::super::Analysis::workers()) {
+            std::thread::scope(|scope| for worker in 0..super::super::Analysis::workers() {
                 let (trials, mut log) = (&trials, &log);
                 scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
                     log.write_all(b"+").unwrap();
@@ -223,6 +225,20 @@ mod tests {
         }
         assert_eq!((said.len(), now), (4 * 12 * 2, 0));
         assert!((2..=SLOTS).contains(&most), "{most} at once with {SLOTS} slots");
+    }
+
+    #[test]
+    fn a_pool_that_gives_no_lock_is_an_error() {
+        // Arrange: a file is where the directory should be.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        File::create(&file).unwrap();
+
+        // Act
+        let why = Pool::at(&file, 2).join().unwrap_err();
+
+        // Assert
+        assert!(why.starts_with(&format!("cannot take a slot for a worker in {}: ", file.display())), "{why}");
     }
 
     #[test]

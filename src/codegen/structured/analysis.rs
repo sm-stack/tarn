@@ -36,7 +36,7 @@ impl Analysis {
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        let jobs = slots::workers(Self::workers().min(trials.len()));
+        let jobs = Self::workers().min(trials.len());
         let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
         // Keep a process-wide budget on its original thread. The ordered
         // tree must already have interned its parts before taking a snapshot.

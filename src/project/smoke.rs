@@ -5852,6 +5852,15 @@ O 14
         drop(held);
     }
 
+    // Without a lock it makes nothing, and does not say that there is no layout.
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+        .env("TARN_JOBS", "4").env("TARN_SLOTS", dir.join("entry.graph")).env_remove("TARN_TIME")
+        .args(["lean", "entry.graph", "unslotted", "Witness", "--small", "1"]).output().unwrap();
+    let why = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{why}");
+    assert!(why.contains("cannot take a slot for a worker in "), "{why}");
+    assert!(!dir.join("unslotted").exists());
+
     // Timing adds lines to the trace and changes no file.
     let timed = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_JOBS", "2").env("TARN_TIME", "1")
         .args(["lean", "entry.graph", "timed", "Witness", "--small", "1"]).output().unwrap();

@@ -2312,7 +2312,7 @@ fn main() {
         Some("lean") => {
             let phase = Phase::start("Rust layout");
             if phase.is_some() { codegen::start_counting(); }
-            codegen::slots::join();
+            or_refuse(codegen::slots::join());
             let flags = &args[5..];
             let schedule = format!("{}/{}.schedule", args[3], args[4]);
             let replay = flag(flags, "--replay") == Some("1");
