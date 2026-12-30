@@ -831,17 +831,27 @@ impl TxProject {
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
     fn lay_out(&self, asked: Asked, weights: &[(u32, u32)]) -> Result<(String, usize)> {
+        let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         let trace = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
+                .args(["--witness-limit", &room.to_string()])
                 .args(self.objective(asked, weights)),
             self.strict,
         )?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         Ok((String::from_utf8(trace)?, audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2))
+    }
+
+    fn fits_monolith(&self, size: usize) -> Result<()> {
+        self.fits(size)?;
+        if !self.allow_oversize && self.deposit(size) > facets::limit() {
+            return Err(format!("the code exceeds the split limit of {} B", facets::limit()).into());
+        }
+        Ok(())
     }
 
     /// The build that `lay` makes for the goal. The searches for the two goals
@@ -852,7 +862,7 @@ impl TxProject {
         let first = lay(asked);
         let (before, why) = match &first {
             _ if asked.goal == Goal::Gas => return first,
-            Ok((trace, size)) => match self.fits(*size) {
+            Ok((trace, size)) => match self.fits_monolith(*size) {
                 Ok(()) => return first,
                 Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
             },
@@ -861,7 +871,7 @@ impl TxProject {
         };
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
         match lay(Asked { goal: Goal::Gas, ..asked }) {
-            Ok((trace, size)) if self.fits(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
+            Ok((trace, size)) if self.fits_monolith(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
             // Of two that do not fit the first says more: it was asked for.
             Ok(_) => first,
             Err(why) if no_layout(&*why) => first,
@@ -886,7 +896,8 @@ impl TxProject {
         let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
-            return self.cut(asked, &weights, &trace, size);
+            if methods.is_empty() { methods = Self::methods().unwrap_or_default(); }
+            return self.cut(asked, &weights, &methods, &trace, size);
         }
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
@@ -924,9 +935,8 @@ impl TxProject {
 
     /// The router and the facets of a code that is over the limit however much
     /// it shares. `trace` is of that code, which has `size` bytes.
-    fn cut(&self, asked: Asked, weights: &[(u32, u32)], trace: &str, size: usize) -> Result<()> {
-        let methods = Self::methods().unwrap_or_default();
-        println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), &methods));
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<()> {
+        println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
         // No later step may take it for the last build.
@@ -961,7 +971,7 @@ impl TxProject {
         })?;
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
-        println!("{}", with_names(&trace, &methods));
+        println!("{}", with_names(&trace, methods));
         for name in ["Witness", "Bundled"] {
             self.install(name, &format!("../out/{name}.lean"))?;
         }

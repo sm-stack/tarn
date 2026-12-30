@@ -688,7 +688,7 @@ impl Kernel {
     /// two searches do not see each other: a copy that leads halfway can end
     /// behind. A frame that is the same in both orders is searched once.
     fn or_first_use(&self, first: Option<(codegen::Structured, tarn::words::Words)>, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        if !self.copies.iter().any(|copy| copy.first_use) { return first; }
+        if opt.fast && first.is_some() || !self.copies.iter().any(|copy| copy.first_use) { return first; }
         let Some((new, words)) = self.laid_out_of(true, opt, base, label) else { return first };
         let Some((named, _)) = &first else { return Some((new, words)) };
         let keep = named.stays(&new, opt);
@@ -785,6 +785,10 @@ impl Kernel {
             let (built, spent) = codegen::worked(|| analysis.emit(&words.places, opt, base));
             match built {
                 Ok(built) => {
+                    if ordered && opt.fast && built.under.is_empty() {
+                        println!("  [{label}, {how}] first layout: {} B", built.linked().len());
+                        return Some((built, words));
+                    }
                     probe(&built);
                     words.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
                     // With its tables, as it would be alone.
@@ -842,6 +846,7 @@ impl Kernel {
                 let how = self.copies[copy].how;
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
+                        if opt.fast && built.under.is_empty() { return Some((built, lowered[at].take()?.1)); }
                         probe(&built);
                         println!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
                         if best.as_ref().is_none_or(|(kept, _)| raised(&built) < raised(kept)) { best = Some((built, at)); }
@@ -1406,7 +1411,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
         let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
-        if let Some((candidate, proof)) = scalar {
+        if let Some((candidate, proof)) = scalar.filter(|_| !opt.fast) {
             // Keep the array proof protocol even if all slots disappeared.
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(candidate, share) {
@@ -1418,7 +1423,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
-        if let Some((flat, n, proof)) = unrolled {
+        if let Some((flat, n, proof)) = unrolled.filter(|_| !opt.fast) {
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(flat, share) {
                 if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
@@ -1448,7 +1453,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Pre-sharing may increase stack pressure. Keep a word rewrite
         // only where the actual layout wins with no dearer path.
-        if let Some((candidate, witness)) = alternative {
+        if let Some((candidate, witness)) = alternative.filter(|_| !opt.fast) {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
                 if better(&new, &built, opt, ordered) {
@@ -1465,6 +1470,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
+            // A tentative layout cannot decide that a code needs splitting.
+            // Leave it oversized so the caller can run the full search.
+            Ok(Fitted::TooLarge(_)) if opt.fast => None,
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
@@ -1529,7 +1537,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
         }
         if ordered {
-            write_code(outdir, name, &code);
+            write_code(outdir, name, &code, opt);
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
@@ -1736,7 +1744,11 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 }
 
 /// The Lean module with the bytes of an ordered frame, for its witness.
-fn write_code(outdir: &str, name: &str, code: &[u8]) {
+fn write_code(outdir: &str, name: &str, code: &[u8], opt: &codegen::Options) {
+    if code.len() + opt.image > opt.witness_limit {
+        remove(&format!("{outdir}/{name}.lean"));
+        return;
+    }
     write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.Flow\nnamespace Verified\n\
         @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
         end Verified\n", code.len(), to_hex(code)));
@@ -1905,7 +1917,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     write(file(name, "hex"), to_hex(&code));
     write(file(name, "gas"), built.model());
     write(file(name, "plan"), built.plan.join("\n") + "\n");
-    write_code(outdir, name, &code);
+    write_code(outdir, name, &code, opt);
     for (name, words, proof) in parts {
         write_low(outdir, name, &words.low);
         write(file(name, "ir"), words.graph);
@@ -2031,6 +2043,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--byte-gas" => opt.byte_gas = value as u64,
             "--small" => opt.small = value != 0,
             "--fit" => opt.fit = value,
+            "--fast" => opt.fast = value != 0,
+            "--witness-limit" => opt.witness_limit = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,

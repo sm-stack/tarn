@@ -83,6 +83,10 @@ pub struct Options {
     /// The bytes that an ordered frame may have with its `image`, or 0 for no
     /// limit. One with more shares code until it has no more (`Structured::fit`).
     pub fit: usize,
+    /// First successful layout only, for a tentative Tx router.
+    pub fast: bool,
+    /// Suppress the Lean code declaration for a discarded Tx runtime.
+    pub witness_limit: usize,
     /// Over that limit copies that were laid out in different ways may get one
     /// body too (`unify.rs`). A build whose checker does not follow such a body
     /// starts again without.
@@ -235,6 +239,8 @@ impl Default for Options {
             weights: &[],
             max_regress: 0,
             fit: 0,
+            fast: false,
+            witness_limit: usize::MAX,
             unify: true,
             marked: false,
             over: false,

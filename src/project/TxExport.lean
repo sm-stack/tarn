@@ -136,6 +136,9 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
       | _ => throw (.otherError 1 "expected a graph, a directory and a name")
     let made ← made.get
     unless ← System.FilePath.pathExists "../out/Shared.hex" do drop beside; return none
+    -- The optimizer omits the code declaration only past the witness limit.
+    -- An oversized regional candidate cannot replace a deployable entry.
+    unless ← System.FilePath.pathExists "../out/Shared.lean" do drop beside; return none
     timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
     drop ["../out/Witness.unified"]
     for x in ["hex","lean","gas","plan","sites","unified"] do
@@ -169,7 +172,7 @@ def main (args : List String) : IO Unit := do
   -- Code is shared whatever a call pays for size, or over the limit of a
   -- deployed code. A region runs in no code that has an image after it.
   let small := (args.dropWhile (· != "--small"))[1]? == some "1"
-  let build (start : Start) : IO Nat := do
+  let build (start : Start) : IO (Option Nat) := do
     drop beside
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
@@ -186,6 +189,9 @@ def main (args : List String) : IO Unit := do
     if !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args
+    -- Compare the region first. Only the selected deployable code needs
+    -- a certificate. The caller reads the size before using the block count.
+    if blocks.isNone && !(← System.FilePath.pathExists "../out/Witness.lean") then return none
     let mut args := args
     let mut done := false
     -- What the checker does not follow is left out: first the bodies for
@@ -204,12 +210,13 @@ def main (args : List String) : IO Unit := do
       if made == "unified" then args := args ++ more
       -- The region was compared with a code that is out now.
       blocks ← region args
+      if blocks.isNone && !(← System.FilePath.pathExists "../out/Witness.lean") then return none
     unless done || blocks.isSome do emit
     let (steps,of) := Tarn.Tx.DAG.Asking.longest start.entry
     IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
     -- leaves. tarn compares the number with the names in Statements.
-    return blocks.getD (start.entry.tidied under).1.body.methods.length
+    return some (blocks.getD (start.entry.tidied under).1.body.methods.length)
   let blocks ← match ← ordered cmd (args.drop 4) source with
     | none => build source
     | some start =>
@@ -217,4 +224,4 @@ def main (args : List String) : IO Unit := do
         let said ← refusal strict "the order of the methods" why
         IO.println s!"  [dispatch] in the order of the source, the other one was not followed: {said}"
         build source
-  IO.println s!"blocks {blocks}"
+  if let some blocks := blocks then IO.println s!"blocks {blocks}"

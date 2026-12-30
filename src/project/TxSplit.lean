@@ -192,7 +192,15 @@ def run (args : List String) : IO Unit := do
     takes := (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
     gone := (takes.map (·.length)).sum
     let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
-    size := (← lay cmd mine "Witness" cut).length
+    -- A fitting trial suffices to begin the address rounds. Confirm any
+    -- refusal with the full search before moving another method.
+    let trial ← try
+      pure (← lay cmd (mine ++ ["--fast","1","--witness-limit","0"]) "Witness" cut).length
+    catch why =>
+      let .userError msg := why | throw why
+      unless msg.startsWith "the optimizer exited with 1," do throw why
+      pure (room+1)
+    size ← if trial ≤ room then pure trial else do pure (← lay cmd mine "Witness" cut).length
     if size ≤ room then
       found := true
       break
