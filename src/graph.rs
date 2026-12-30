@@ -1440,7 +1440,7 @@ impl FirstUse<'_> {
         let source = self.source;
         let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
         let reads = Reads::of(source);
-        let Some(always) = reads.always(fork, prev, &reads.none(), false) else { return };
+        let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
         // The nodes that this loop reads, and not the first that is the same word:
         // that may be another method's.
         let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
@@ -1614,31 +1614,34 @@ impl Reads<'_> {
     /// The words that every way from after `start` to `end` reads, where one that
     /// passes on to what follows a join reads `rest` too. None where no way is
     /// left: one that reverts is none, and `within` the turn of a loop neither is
-    /// one that ends the turn, since the code after the loop follows it.
-    fn always(&self, end: u32, start: Option<u32>, rest: &Marked, within: bool) -> Option<Marked> {
+    /// one that ends the turn, since the code after the loop follows it. A side of
+    /// a join before such an end may still return by itself, so the walk goes on
+    /// to `start` with no way so far.
+    fn always(&self, end: u32, start: Option<u32>, rest: Option<&Marked>, within: bool) -> Option<Marked> {
         use Effect::*;
-        let mut all = self.none();
+        let mut all = Some(self.none());
         let mut at = Some(end);
         while at != start {
             let FNode::Effect(op, args, prev) = self.source.nodes[at? as usize] else { return None };
             let words = args.words();
             match op {
-                Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert) => return None,
-                Next(_) | Quit(_) if within => return None,
-                Pass(_) => all = rest.clone(),
+                Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert) => all = None,
+                Next(_) | Quit(_) if within => all = None,
+                Pass(_) => all = rest.cloned(),
                 _ => {}
             }
-            if matches!(op, Select | Join) {
+            let forks = matches!(op, Select | Join);
+            if forks {
                 let of_loop = op == Select && prev.is_some_and(|prev| matches!(self.source.nodes[prev as usize], FNode::Effect(Head, ..)));
-                let sides = words[1..].iter().enumerate().filter_map(|(k, &side)| self.always(side, prev, &all, within || of_loop && k == 0));
-                all = sides.reduce(|a, b| a.both(&b))?;
-                self.add(words[0], &mut all);
-            } else {
-                words.into_iter().for_each(|x| self.add(x, &mut all));
+                let sides = words[1..].iter().enumerate().filter_map(|(k, &side)| self.always(side, prev, all.as_ref(), within || of_loop && k == 0));
+                all = sides.reduce(|a, b| a.both(&b));
+            }
+            if let Some(all) = &mut all {
+                words[..if forks { 1 } else { words.len() }].iter().for_each(|&x| self.add(x, all));
             }
             at = prev;
         }
-        Some(all)
+        all
     }
 
     /// Marks what some way from after `start` to `end` reads.
@@ -2484,6 +2487,29 @@ mod tests {
         // Arrange, Act, Assert: x + 3 and x * x + 3, both read by the turn and behind it.
         assert_eq!(ahead("0 1", "Revert 10 0", "effect Return 10 4"), [true, false, false, false]);
         assert_eq!(ahead("3 1", "Revert 10 0", "effect Return 10 4"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn a_side_of_a_join_that_returns_is_a_way_whatever_ends_the_code_behind_it() {
+        // Arrange: a turn may do `leaves` on one side of a join. The other goes on
+        // to a store by x * x and to the next turn. `ends` follows the loop.
+        let ahead = |leaves: &str, ends: &str| {
+            let last = 15 + ends.lines().count();
+            let text = format!("W 4\nU 3\nwmul 0 0\nwmul 0 1\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 0\n\
+                effect {leaves}\neffect Pass 8\neffect Join 8 0 10 11\neffect SStore 12 2 3\neffect Carry 13 7\neffect Next 14 14\n\
+                {ends}\neffect Select 8 9 15 {last}\nO\n");
+            let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
+            to[2] < copy.nodes.iter().position(|node| matches!(node, FNode::Effect(Effect::Head, ..))).unwrap() as u32
+        };
+        let joined = |word: u32| format!("effect Return 8 {word}\neffect Pass 8\neffect Join 8 0 16 17\neffect Revert 18 0");
+
+        // Assert: before the end of a turn.
+        assert!(!ahead("Return 8 0", "effect Return 8 2"));
+        assert!(ahead("Return 8 2", "effect Return 8 2"));
+        assert!(ahead("Revert 8 0", "effect Return 8 2"));
+        // Before a revert.
+        assert!(!ahead("Return 8 2", &joined(0)));
+        assert!(ahead("Return 8 2", &joined(2)));
     }
 
     #[test]
