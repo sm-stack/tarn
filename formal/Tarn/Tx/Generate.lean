@@ -841,7 +841,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     let (b,t) ← match p with
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)
       | .recover .. =>
-        let start pc := [0,3].any fun z =>
+        let start pc := [0,3].any fun z => isRoom code (pc+23) z &&
           (recoverCode (pc+(23+z)) z).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
         span w code s (← stop "call of ecrecover" start) (takes := takes)
       | .ask q x .. =>

@@ -177,6 +177,9 @@ example : answered 23 [0x5f,0x5f,0xfd,0x5b,0x60,0x80,0x51] =
 -- So it does with the room for a mark after the REVERT.
 example : answered 26 [0x5f,0x5f,0xfd,0,0,0,0x5b,0x60,0x80,0x51] =
     some [some (.is 0),some (.is 13),some (.word 32),none] := by decide +kernel
+-- A byte of the room that is no zero, each of the three in turn.
+example : [[0x50,0,0],[0,0x50,0],[0,0,0x50],[1,0,0],[0,0,0x5b],[0xfd,0xfd,0xfd]].all (fun room =>
+    (answered 26 ([0x5f,0x5f,0xfd] ++ room ++ [0x5b,0x60,0x80,0x51])).isNone) = true := by decide +kernel
 /- Room of another size. A branch into the room, or past the JUMPDEST. A call
    that failed returns, stops or goes on, and the code with its mark, which has
    no proof of its own. -/

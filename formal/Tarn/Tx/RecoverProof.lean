@@ -28,19 +28,23 @@ def recovered (cd : TxCall) (xs : List Nat) (k : List Nat → Nat → Run) : Run
 /-- Each instruction with its offset and the offset after it. The input is
     at 0, the output at 128, and no other byte of memory changes. `d` is where
     status one goes on, `z` bytes after the REVERT. `recover` takes no such byte,
-    or the three that a facet has there (`EVM.marks`). Nothing runs them. -/
+    or the three zeros that a facet has there (`EVM.marks`). Nothing runs them. -/
 def recoverCode (d z : Nat) : List (Nat × Instr × Nat) :=
   [(0,.push 0,1),(1,.push 128,3),(3,.mstore,4),(4,.push 32,6),(6,.push 128,8),(8,.push 128,10),
    (10,.push 0,11),(11,.push 1,13),(13,.push 0,14),(14,.not,15),(15,.staticcall,16),
    (16,.push d,19),(19,.jumpi,20),(20,.push 0,21),(21,.push 0,22),(22,.revert,23),
    (23+z,.jumpdest,24+z),(24+z,.push 128,26+z),(26+z,.mload,27+z)]
 
+/-- The `z` bytes from `pc` on are zeros. -/
+def isRoom (code : List Nat) (pc z : Nat) : Bool :=
+  (List.range z).all fun i => decide (opcode code (pc+i) = some (.stop,pc+i+1))
+
 def recover (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List Nat) (j : Nat) :
     Option CState :=
   let r := w.atN j
   let z := cond (isDest code (s.pc+23)) 0 3
   if ((recoverCode (s.pc+(23+z)) z).all fun (k,i,n) => decide (opcode code (s.pc+k) = some (ofStock i,s.pc+n))) = true ∧
-      isDest code (s.pc+(23+z)) = true ∧ xs.length = 4 ∧ allBelowB g.length xs = true ∧
+      isRoom code (s.pc+23) z = true ∧ isDest code (s.pc+(23+z)) = true ∧ xs.length = 4 ∧ allBelowB g.length xs = true ∧
       checkOuts P (bare w.low) s.mem 0 (xs.map w.atN) = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r s.tags = true then
     some ⟨s.pc+(27+z),.is r :: s.tags,Seg.word 128 (.is r) :: remember (live r) s.mem⟩
@@ -56,7 +60,7 @@ theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tai
   split at h <;> try contradiction
   rename_i ok
   cases h
-  obtain ⟨steps,dest,len,lt,outs,node,fr⟩ := ok
+  obtain ⟨steps,_,dest,len,lt,outs,node,fr⟩ := ok
   simp only [recoverCode,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true,decide_eq_true_eq] at steps
   obtain ⟨p0,p1,p3,p4,p6,p8,p10,p11,p13,p14,p15,p16,p19,p20,p21,p22,p23,p24,p26⟩ := steps
   replace p0 := ex.fetch p0
