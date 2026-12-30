@@ -10,8 +10,6 @@ namespace DAG
 open Kernel
 open EVM (ofStock From frame segment)
 
-private local instance : Modulus P := ⟨by decide, by decide⟩
-
 /-- The first output word, zeros where the output is shorter. -/
 def firstWord (bs : List Nat) : Nat :=
   beNat ((bs.take 32).map (· % 256) ++ List.replicate (32 - bs.length) 0) 0
@@ -69,6 +67,7 @@ theorem closed_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Ta
     Resume w.low code cd ex s z fun e own =>
       closedCall cd p (xs.map (value g cd e)) fun d a => k d (bindWord e j a) own := by
   intro e own m hz he hm
+  letI : Modulus P := ⟨by decide, by decide⟩
   let n := 32 * xs.length
   let b := wideCall p n
   have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
