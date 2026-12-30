@@ -357,56 +357,60 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
       (o.leads g w code (fun a l => operands g w [a,l] [f.off,size]) near t).bind shut
 
 /-- Where the steps of an open region lead, by one way. `strides` checks it. -/
-def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) :
+def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) (closing : Bool) :
     Grow → (List Nat → Stop → Nat → CState → Option Spot) → Stand → List Nat → Stop → CState → Option Spot
-  | .done size,fin,_,fs,stop,s => ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
+  | .done size,fin,_,fs,stop,s =>
+      -- Closing a table consumes no code. The next span belongs to its caller.
+      if closing then fin fs stop size s else ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
   | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
-      (leads g w code base o p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .look q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => lookB g w stop code t q j).bind
-      (leads g w code base o p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .said off j p,fin,up,fs,stop,s => ((o.go s).bind fun t => sayB g w stop code base t off j).bind
-      (leads g w code base o p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .require i _ p,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      leads g w code base o p fin up (learnt g true i fs) stop x.1
+      leads g w code base o closing p fin up (learnt g true i fs) stop x.1
   | .fork i a b,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      (leads g w code base o a fin up (learnt g true i fs) stop x.1).or
-        (leads g w code base o b fin up (learnt g false i fs) stop x.2)
+      (leads g w code base o closing a fin up (learnt g true i fs) stop x.1).or
+        (leads g w code base o closing b fin up (learnt g false i fs) stop x.2)
   | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x)).bind
-      (leads g w code base o p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .under x stop' p,fin,up,fs,stop,s => stop.low.bind fun l => ((o.go s).bind (putUnder g w code base l stop' x)).bind
-      (leads g w code base o p fin up fs {stop with low := some stop'})
+      (leads g w code base o closing p fin up fs {stop with low := some stop'})
   | .write temp x y p,fin,up,fs,stop,s => ((o.go s).bind (store g w code · temp x y)).bind
-      (leads g w code base o p fin up fs stop)
+      (leads g w code base o closing p fin up fs stop)
   | .peek _ _ _ a j p,fin,up,fs,stop,s => ((o.go s).bind (peekAt g w stop code a j)).bind
-      (leads g w code base o p fin up (kept g [j] fs) stop)
-  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x)).bind (leads g w code base o p fin up fs stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
+  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x)).bind (leads g w code base o closing p fin up fs stop)
   | .bytes off len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).bind
-      (leads g w code base o p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
-      (leads g w code base o p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .loop h at_ pace body rest,fin,up,fs,stop,s =>
       match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
-      | some t => leads g w code base o rest fin up (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_} t
+      | some t => leads g w code base o closing rest fin up (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_} t
       | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
-        leads g w code base o rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
+        leads g w code base o closing rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
   | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
-      (leads g w code base o p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
-      (leads g w code base o p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .built start n wide b f out p,fin,up,fs,stop,s =>
       if wide.isNone && f.across then
-        leads g w code base o b (fun fs' stop' size r =>
+        leads g w code base o (out == .close) b (fun fs' stop' size r =>
           (f.leads g w code base o.go up.over stop'.top size (elem · fs') out r).bind fun r =>
-            leads g w code base o p fin up (kept g out.binds fs') stop r) up fs stop s
+            leads g w code base o closing p fin up (kept g out.binds fs') stop r) up fs stop s
       else
       let inner := match wide with
         | none => up.above stop.top n 0
         | some w => {over := some (w.roof,n), most := 0}
-      (o.go s).bind fun t => leads g w code base o b (fun fs' stop' size r =>
+      -- Opening the nested region only forgets memory. Its first step
+      -- advances the layout, just as in Grow.check.
+      leads g w code base o (out == .close) b (fun fs' stop' size r =>
         (f.leads g w code base o.go inner.over stop'.top size (elem · fs') out r).bind fun r =>
           (match wide with | none => some stop | some _ => stop'.low.map (↑·)).bind fun on =>
-            leads g w code base o p fin up (kept g out.binds fs') on r)
-        inner fs {top := start, low := wide.map fun _ => stop.top} {t with mem := remember flat t.mem}
+            leads g w code base o closing p fin up (kept g out.binds fs') on r)
+        inner fs {top := start, low := wide.map fun _ => stop.top} {s with mem := remember flat s.mem}
   | .take f size out p,fin,up,fs,stop,s => do
       let t ← o.go s
       let (last,origin) ← up.range stop f.span.1 f.span.2
@@ -414,8 +418,8 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
         else do
           let (end_,u) ← up.finish stop g w code base o.go f last t
           (out.leads g w code (f.sliceAt g w base end_ size u origin) (elem · fs) u).bind shut
-      leads g w code base o p fin up (kept g out.binds fs) stop r
-  | .clear stop' p,fin,up,fs,stop,s => leads g w code base o p fin up fs {stop with top := stop'} {s with mem := remember flat s.mem}
+      leads g w code base o closing p fin up (kept g out.binds fs) stop r
+  | .clear stop' p,fin,up,fs,stop,s => leads g w code base o closing p fin up fs {stop with top := stop'} {s with mem := remember flat s.mem}
   | .next _ _,_,_,_,_,_ | .leave _ _,_,_,_,_,_ | .relay _,_,_,_,_,_ => none
 
 variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
@@ -453,7 +457,7 @@ def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) 
   | .alias y j _,fs,s =>
     ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
   | .built base start b xs o p,fs,s =>
-    ((begin g base start s).bind fun t => b.leads g w code base (l.way w code base) (fun fs stop size t =>
+    ((begin g base start s).bind fun t => b.leads g w code base (l.way w code base) (o == .close) (fun fs stop size t =>
       ((o.leads g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t).bind shut).map fun r => (kept g o.binds fs,r)) {most := 0} fs start t).toList.filter fun x =>
         (b.still || !o.still || p.deaf) && builtOk g w l code base start b xs o fs s fun fs r => decide ((fs,r) = x)
   | _,_,_ => []

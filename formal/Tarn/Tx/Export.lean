@@ -25,6 +25,9 @@ private structure Listing where
 
 private structure Emission where
   nodes : Array Kernel.Node := #[]
+  /-- Value numbering for the arithmetic inside an open table. Effect
+      nodes have distinct identifiers, including every load and loop input. -/
+  words : Std.HashMap String Nat := {}
   lines : Array String := #[]
   last : Option Nat := none
   list : Option Listing := none
@@ -51,11 +54,33 @@ private def appendLine (n : Kernel.Node) (line : String) : Emit Nat := do
   modify fun g => { g with nodes := g.nodes.push n, lines := g.lines.push line }
   return i
 
+/-- Keep repeated address calculations and literal strides out of the
+    certificate. The source link checks the resulting graph against the entry. -/
+private def scalarNode (n : Kernel.Node) : Emit Nat := do
+  let line ← liftM (exportKernelNode n)
+  unless (← get).list.any (·.size.isSome) do return ← appendLine n line
+  match n with
+  | .num _ | .op .. | .read _ | .word _ =>
+    if let some i := (← get).words[line]? then
+      if (← get).nodes[i]? == some n then return i
+    let i ← appendLine n line
+    modify fun g => {g with words := g.words.insert line i}
+    return i
+  | _ => appendLine n line
+
 private def scalar (ctx : Trie Nat) (x : E) : Emit Nat := do
-  let r := ecomp x ctx 0 (← get).lines.size
+  let base := (← get).lines.size
+  let r := ecomp x ctx 0 base
   unless r.ok do throw "unsupported scalar in ordered Ap"
-  for n in r.nodes do discard <| appendLine n (← liftM (exportKernelNode n))
-  return r.at_
+  let atNode (ids : Array Nat) (i : Nat) := if i < base then i else ids.getD (i-base) i
+  let mut ids := #[]
+  for n in r.nodes do
+    let f := atNode ids
+    let n := match n with
+      | .ite p a b => Kernel.Node.ite (f p) (f a) (f b)
+      | _ => Tidying.rename f n
+    ids := ids.push (← scalarNode n)
+  return atNode ids r.at_
 
 private def effect (op : String) (xs : List Nat) : Emit Nat := do
   let prev := (← get).last.map toString |>.getD "-"
@@ -527,15 +552,15 @@ private partial def indexes (kind : Nat) : Ap → Bool
 private def cellAddress (ground fuel x : Nat) : Emit Nat := do
   let ns := (← get).nodes
   if let some (.num a) := ns[x]? then
-    if let some (.num b) := ns[ground]? then return ← node (.num (wadd (wshl 5 a) b))
-    return ← node (.op .add [← node (.num (wshl 5 a)),ground])
+    if let some (.num b) := ns[ground]? then return ← scalarNode (.num (wadd (wshl 5 a) b))
+    return ← scalarNode (.op .add [← scalarNode (.num (wshl 5 a)),ground])
   if let fuel+1 := fuel then
     if let some (.op .add [j,d]) := ns[x]? then
       if let some (.num n) := ns[d]? then
         let prev ← cellAddress ground fuel j
-        return ← node (.op .add [prev,← node (.num (wshl 5 n))])
-  let far ← node (.op .shl [← node (.num 5),x])
-  node (.op .add [far,ground])
+        return ← scalarNode (.op .add [prev,← scalarNode (.num (wshl 5 n))])
+  let far ← scalarNode (.op .shl [← scalarNode (.num 5),x])
+  scalarNode (.op .add [far,ground])
 
 /-- Where word `x` of the open table lies, how many it has, and `x` as the test
     before it has it. -/
