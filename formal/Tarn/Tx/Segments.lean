@@ -16,37 +16,37 @@ open Command hiding elabCommand
 -- A declaration that a module imported has made is not made again.
 open Resume renaming run → elabCommand
 
-theorem segmented {a : Entry} {src code m} (eq : src = a.run) (does : Does code m a) (size : m = 0)
-    (cd pre) : Runs cd pre code (src cd pre) := by
+theorem segmented {a : Entry} {bound} {src code m} (eq : src = a.run) (does : Does code m bound a) (size : m = 0)
+    (suffix : FitsData bound 0) (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
-  have run := does.runs [] [] size.symm cd pre
+  have run := does.runs [] [] size.symm suffix cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- With immutable words after the code. The account's own code is what
     the source reads them from. -/
-theorem segmentedData {a : Entry} {src code m n} (eq : src = a.runData n) (does : Does code m a) (size : m = 0)
-    (data : List Nat) (words : data.length = 32*n) (cd pre)
+theorem segmentedData {a : Entry} {bound} {src code m n} (eq : src = a.runData n) (does : Does code m bound a) (size : m = 0)
+    (suffix : FitsData bound (32*n)) (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
     Runs cd pre (code ++ data) (src cd pre) := by
   subst src
-  have run := does.runs [] data size.symm cd pre
+  have run := does.runs [] data size.symm (words.symm ▸ suffix) cd pre
   unfold Entry.runData
   rwa [ownData_eq words own]
 
 /-- With the image that the entry's creations run after the code. -/
-theorem segmentedImage {a : Entry} {src code m image} (eq : src = a.runWith image []) (does : Does code m a)
-    (size : image.length = m) (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
+theorem segmentedImage {a : Entry} {bound} {src code m image} (eq : src = a.runWith image []) (does : Does code m bound a)
+    (size : image.length = m) (suffix : FitsData bound 0) (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
   subst src
-  have run := does.runs image [] size cd pre
+  have run := does.runs image [] size suffix cd pre
   rwa [List.append_nil] at run
 
 /-- With both: the image and then the immutable words. -/
-theorem segmentedBoth {a : Entry} {src code m image n} (eq : src = a.runBoth image n) (does : Does code m a)
-    (size : image.length = m) (data : List Nat) (words : data.length = 32*n) (cd pre)
+theorem segmentedBoth {a : Entry} {bound} {src code m image n} (eq : src = a.runBoth image n) (does : Does code m bound a)
+    (size : image.length = m) (suffix : FitsData bound (32*n)) (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
     Runs cd pre (code ++ image ++ data) (src cd pre) := by
   subst src
-  have run := does.runs image data size cd pre
+  have run := does.runs image data size (words.symm ▸ suffix) cd pre
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
@@ -589,12 +589,12 @@ private def addClaims (src : Name) (source account l : Ident) (large : Bool) (do
           (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
           Runs cd pre ($runtime ++ data) ($source cd pre) :=
         $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ data → Runs cd pre (c ++ data) ($source cd pre)))
-          (← `(fun own => segmentedData $eq $does rfl data size cd pre own))) own))
+          (← `(fun own => segmentedData $eq $does rfl (by decide +kernel) data size cd pre own))) own))
     else
       elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
           Runs cd pre $runtime ($source cd pre) :=
         $(← claim (← `(fun c => Runs cd pre c ($source cd pre)))
-          (← `(segmented $eq $does rfl cd pre)))))
+          (← `(segmented $eq $does rfl (by decide +kernel) cd pre)))))
   let image := mkIdent (`_root_ ++ c)
   let size := mkIdent `imageSize
   elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
@@ -604,12 +604,12 @@ private def addClaims (src : Name) (source account l : Ident) (large : Bool) (do
         Runs cd pre ($runtime ++ $image ++ data) ($source cd pre) :=
       $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ $image ++ data →
           Runs cd pre (c ++ $image ++ data) ($source cd pre)))
-        (← `(fun own => segmentedBoth $eq $does $size data size cd pre own))) own))
+        (← `(fun own => segmentedBoth $eq $does $size (by decide +kernel) data size cd pre own))) own))
   else
     elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
         Runs cd pre ($runtime ++ $image) ($source cd pre) :=
       $(← claim (← `(fun c => Runs cd pre (c ++ $image) ($source cd pre)))
-        (← `(segmentedImage $eq $does $size cd pre)))))
+        (← `(segmentedImage $eq $does $size (by decide +kernel) cd pre)))))
 
 syntax nameList := " [" ident,* "]"
 

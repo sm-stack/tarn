@@ -21,9 +21,10 @@ field at a time, and names the reason for which each is refused. [pay](pay) has
 four methods that call an address after the region, which is masked again there.
 One sends bytes on, whose length was tested before the region. Its
 [Mutants.lean](pay/Mutants.lean) changes what the witness says of both.
-[many](many) has 14 methods, so the build finds each by halves of the selectors.
+[many](many) has 15 methods, so the build finds each by halves of the selectors.
 Four of them, which are not beside each other in that order, enter a region that
-itself calls a contract.
+itself calls a contract. The build also checks that `zeros` fills its buffer
+with one `CODECOPY` in the caller.
 [bytes](bytes) has two methods more, which write bytes of any length. No region
 goes into their buffers, and the one that the other methods share is kept. With a
 weight on `extSloads` the build asks for it first, and

@@ -82,6 +82,7 @@ pub enum Effect {
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
     Open(u16), Put, Peek, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
+    ZeroWords,
 }
 
 /// What takes the bytes of a buffer.
@@ -259,7 +260,7 @@ impl Effect {
             ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
-            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("Peek", 1) => Peek, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
+            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("ZeroWords", 2) => ZeroWords, ("Peek", 1) => Peek, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
             ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0), ("Quit", _) => Quit(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),

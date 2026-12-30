@@ -486,6 +486,26 @@ fn arms_that_revert_alike_are_one_whatever_lies_under_them() {
 }
 
 #[test]
+fn zero_fill_is_only_available_in_unmarked_runtime_code() {
+    let (low, words) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Return 2 2\nO 3\n", true);
+    let (creation, places) = lowered_with_stops("W 0\nU 40\neffect ZeroWords - 0 1\neffect Deploy 2 2\nO 3\n", true);
+    assert!(emit_structured(&low, &words.places, &Options::default(), 0).is_err());
+    for (offset, push) in [(0xffff, "61ffff"), (0xffffff, "62ffffff")] {
+        let opt = Options { zero_offset: Some(offset), ..Options::default() };
+        let code = emit_structured(&low, &words.places, &opt, 0).unwrap().linked();
+        let fill = evmrun::from_hex(&format!("8160051b90{push}9039"));
+        assert!(code.windows(fill.len()).any(|b| b == fill));
+        for count in [0, 1, 31, 1024] {
+            let input = U256::from(count).to_be_bytes::<32>();
+            let out = evmrun::World::new(&code).call(&input);
+            assert_eq!(out.output, input);
+        }
+        assert!(emit_structured(&creation, &places.places, &opt, 0).is_err());
+        assert!(emit_structured(&low, &words.places, &Options { marked: true, ..opt }, 0).is_err());
+    }
+}
+
+#[test]
 fn a_constructor_reads_its_arguments_and_returns_the_image() {
     // Arrange: 35 bytes of image, so that neither suffix is aligned.
     let (low, words) = lowered_with_stops("effect CodeArg(1) -\neffect CodeArg(0) 0\n\

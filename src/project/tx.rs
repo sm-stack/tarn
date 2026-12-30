@@ -956,6 +956,7 @@ impl TxProject {
         let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
         let weights = weighted(&self.weights, &methods)?;
         let script = include_str!("TxExport.lean")
+            .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;
