@@ -3486,6 +3486,36 @@ where
       if let some v ← reduceProj? x then return v
     return x
 
+private theorem underMask (x y : Nat) (f : Nat → Nat) (z : Nat)
+    (zero : f 0 = z) (one : f 1 = z) : f (weq x y) = z := by
+  unfold weq
+  split <;> assumption
+
+private theorem mulZero (x : Nat) : wmul 0 x = 0 := by simp [wmul]
+private theorem xorZero (x : Nat) : wxor x 0 = x := Nat.xor_zero _
+private theorem zeroXor (x : Nat) : wxor 0 x = x := Nat.zero_xor _
+
+/-- A comparison against a word selected by an equality mask can be
+    constant even though the mask itself is unknown. Check both cases
+    before the decision pass turns the comparison into a branch. -/
+private def foldMask (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``weq 2 && !e.appArg!.hasFVar do return none
+  let v := e.getArg! 0
+  unless v.isAppOfArity ``wxor 2 && v.appArg!.isAppOfArity ``wmul 2 do return none
+  let cond := v.appArg!.getArg! 0
+  unless cond.isAppOfArity ``weq 2 do return none
+  let f ← withLocalDeclD `b (mkConst ``Nat) fun b =>
+    mkLambdaFVars #[b] (e.replace fun t => if t == cond then some b else none)
+  if f.hasFVar || f.hasMVar then return none
+  let a := f.beta #[mkNatLit 0]
+  let b := f.beta #[mkNatLit 1]
+  let some x := (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} a)).rawNatLit? | return none
+  let some y := (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} b)).rawNatLit? | return none
+  if x != y then return none
+  let w := mkNatLit x
+  let r := mkAppN (mkConst ``underMask) (cond.getAppArgs ++ #[f,w,← mkEqRefl w,← mkEqRefl w])
+  return some {expr := w, proof? := some r}
+
 private theorem chooseWord (c x y : Nat) (hx : x < W) (hy : y < W) :
     (⟨decision c x y,chooseBound c x y hx hy⟩ : U256) =
       if c = 0 then ⟨y,hy⟩ else ⟨x,hx⟩ := by
@@ -3519,6 +3549,11 @@ private def choiceAction (e : Expr) : MetaM (Option Simp.Result) := do
   let some q := a.find? ready | return none
   unless ← Joining.isEntry (← inferType e) do return none
   let c := q.getArg! 0
+  if !c.hasFVar && !c.hasMVar then
+    let v ← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} c)
+    if let some k := v.rawNatLit? then
+      let chosen := q.getArg! (if k == 0 then 2 else 1)
+      return some {expr := e.replace fun t => if t == q then some chosen else none}
   let mut qs := #[q]
   while true do
     let some r := a.find? (fun t => ready t && t.getArg! 0 == c && !qs.contains t) | break
@@ -4045,6 +4080,15 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         if let some u ← unfoldDefinition? e then
           if let some x ← reduceProj? u then return .done x
       return .done e)
+    let mut rules : SimpTheorems := {}
+    for n in [``mulZero,``xorZero,``zeroXor] do rules ← rules.addConst n
+    let before (e : Expr) : Simp.SimpM Simp.Step := do
+      if let some r ← foldMask e then return .done r
+      return .continue
+    let ctx ← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000} (simpTheorems := #[rules])
+    let (w,_) ← Simp.main value ctx (methods := {pre := before})
+    let value := w.expr
+    let proof ← mkEqTrans proof (← w.getProof)
     let pre (e : Expr) : Simp.SimpM Simp.Step := do
       if let some r ← choiceAction e then return .visit r
       return .continue

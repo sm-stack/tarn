@@ -43,9 +43,17 @@ def bounds (b : CallBytes) : Pure Bytes32 := tarn_do
   require! x < y && y < b.len && ok
   return ← Pure.readScalar x (y - x)
 
+-- Both arms rule out the same length. The equality test need not branch.
+open Tarn.Surface.WordOps in
+def picked (b : CallBytes) : Pure Bytes32 := tarn_do
+  let v ← Pure.byteAt b.off
+  let width := if v == 0 then 3 else 9
+  let pos := if width == 5 then b.off + width else b.off
+  return ← Pure.readScalar pos width
+
 def echo (x : U256) : Tarn.Tx.View U256 := pure x
 
-contract mixed [scan, plus, untilClose, bounds, echo]
+contract mixed [scan, plus, untilClose, bounds, picked, echo]
 
 /-- info: 'Test.Tx.PureLift.mixed.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
