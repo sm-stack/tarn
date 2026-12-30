@@ -18,6 +18,7 @@
    counted by how often the inner one turns. That has to be known to be small. -/
 import Tarn.Tx.Open
 import Tarn.Tx.Data
+import Tarn.Tx.Bounds
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -1960,12 +1961,12 @@ theorem loop_open {g w gr code cd} {start at_ : Stop} {ex : Extra} {h : Head} {p
       Going g w gr at_ code cd {ex with ret := d} t z k)
     (turn : ∀ d, R d → ∀ n m, m < n → ∀ (z' : Kernel.Env → Prop) o k,
       (∀ e, z' e → ReachB h.ids z e ∧ I n m e.arr ∧ value g cd e h.test ≠ 0 ∧
-        value g cd e h.i ≤ value g cd e h.count ∧ value g cd e h.count < W) →
+        value g cd e h.i ≤ value g cd e h.count ∧ Bounded e) →
       (settles w h.js ids b = true → ∀ d, R d → Going g w gr at_ code cd {ex with ret := d} b (fun e => ReachB ids z' e ∧ J e.arr) o) →
       (∀ d, R d → Going g w gr (at_.after pace) code cd {ex with ret := d} back (fun e => ReachB ids z' e ∧ I n (m+1) e.arr) k) →
       Going g w gr at_ code cd {ex with ret := d} a z' (body o k))
     (after : ∀ d, R d → Going g w gr at_ code cd {ex with ret := d} b
-      (fun e => ReachB h.ids z e ∧ J e.arr ∧ value g cd e h.i ≤ value g cd e h.count ∧ value g cd e h.count < W) rest)
+      (fun e => ReachB h.ids z e ∧ J e.arr ∧ value g cd e h.i ≤ value g cd e h.count ∧ Bounded e) rest)
     (first : R ex.ret) :
     Going g w gr start code cd ex s z (h.evalB (value g cd) body rest) := by
   subst eq
@@ -2006,9 +2007,9 @@ theorem loop_open {g w gr code cd} {start at_ : Stop} {ex : Extra} {h : Head} {p
     show Tarn.Op.lt.eval [(h.env e m ys).word h.i,N] = _
     rw [index]; rfl
   have upto {m} (le : m ≤ N) (ys a) : value g cd (refill (h.env e m ys) a) h.i ≤ value g cd (refill (h.env e m ys) a) h.count ∧
-      value g cd (refill (h.env e m ys) a) h.count < W := by
+      Bounded (refill (h.env e m ys) a) := by
+    refine ⟨?_,envLt (Nat.lt_of_le_of_lt le hN) ys⟩
     rw [count,node (by simp [Head.ids])]
-    refine ⟨?_,hN⟩
     show (h.env e m ys).word h.i ≤ N
     rw [index]; exact le
   let O : Nat → Tail := fun m e' => rest (refill (h.env e m (h.js.map e'.word)) (topped (contents e') (unders e')))
@@ -2454,10 +2455,16 @@ def limit (c : Ctx) (n b t : Nat) : Nat :=
 
 /-- The most that word `n` can be with facts `fs`: what it is, where it is a
     constant, or the least that they say. -/
-def atMost (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
+def stated (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
   match c.node n with
   | some (.num m) => m
   | _ => fs.foldl (limit c n) (cond (elem n fs) (2^160) W)
+
+/-- The same, and where that leaves more than 2^64 also what follows from how
+    the word is made. A bound above 2^160 is of no use to a loop. -/
+def atMost (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
+  let b := stated c fs n
+  cond (Nat.ble b (2^64)) b (let m := (bounds c fs 8 n).hi; cond (Nat.ble m (2^160)) (Bounds.least b m) b)
 
 private theorem least_ok {v m b : Nat} (any : v ≤ b) (h : v ≤ m) : v ≤ cond (Nat.ble m b) m b := by
   cases Nat.ble m b
@@ -2517,8 +2524,8 @@ private theorem limits_ok {g cd e fs n} (l : Low g cd e fs) : ∀ (ts : List Nat
   | [],_,_,h => h
   | t::ts,_,sub,h => limits_ok l ts _ (fun t h => sub t (List.mem_cons_of_mem _ h)) (limit_ok l (sub t (List.mem_cons_self ..)) h)
 
-private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e n < W) : value g cd e n ≤ atMost (bare g) fs n := by
-  unfold atMost
+private theorem stated_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e n < W) : value g cd e n ≤ stated (bare g) fs n := by
+  unfold stated
   split
   · rename_i m nd
     exact Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) nd))
@@ -2527,20 +2534,36 @@ private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e
     · rw [Bool.cond_false]; exact Nat.le_of_lt lt
     · rw [Bool.cond_true]; exact Nat.le_of_lt (l.small _ (mem_of is))
 
+private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : ∀ i, value g cd e i < W) : value g cd e n ≤ atMost (bare g) fs n := by
+  have h := stated_ok n l (lt n)
+  unfold atMost
+  dsimp only
+  cases Nat.ble (stated (bare g) fs n) (2^64)
+  · cases Nat.ble (bounds (bare g) fs 8 n).hi (2^160)
+    · exact h
+    · exact Bounds.le_least h (bounds_ok l lt 8 n).2
+  · exact h
+
 /-- Word `n` is known to be below 2^160. -/
 def few (c : Ctx) (fs : List Nat) (n : Nat) : Bool := elem n fs || Nat.blt (atMost c fs n) (2^160)
 
-private theorem few_ok {g cd e fs n} (h : few (bare g) fs n = true) (l : Low g cd e fs) (lt : value g cd e n < W) : value g cd e n < 2^160 := by
+private theorem few_ok {g cd e fs n} (h : few (bare g) fs n = true) (l : Low g cd e fs) (lt : ∀ i, value g cd e i < W) : value g cd e n < 2^160 := by
   rcases Bool.or_eq_true_iff.mp h with h | h
   · exact l.small _ (mem_of h)
   · exact Nat.lt_of_le_of_lt (atMost_ok n l lt) (Nat.blt_eq.mp h)
 
-/-- `fs` with the comparisons that came out true where `x` did, or did not. -/
+/-- Node `y` compares two words. -/
+def compares (c : Ctx) (y : Nat) : Bool := match c.node y with
+  | some (.op .lt _) => true
+  | _ => false
+
+/-- `fs` with the comparisons that came out true where `x` did, or did not, and
+    the zeros of those that came out false. -/
 def tested (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
   | 0,_,_,fs => fs
   | n+1,yes,x,fs => match c.node x with
     | some (.op .lt [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x) (x::fs) fs
-    | some (.op .iszero [y]) => cond (Nat.blt y x) (tested c n (!yes) y fs) fs
+    | some (.op .iszero [y]) => cond (Nat.blt y x) (tested c n (!yes) y (cond (yes && compares c y) (x::fs) fs)) fs
     | some (.op .and [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x) (tested c n true q (tested c n true p fs)) fs
     | _ => fs
 
@@ -2563,7 +2586,10 @@ private theorem tested_ok {g cd e} (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low
       · exact l
       have den : value g cd e x = if value g cd e y = 0 then 1 else 0 :=
         Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨Nat.blt_eq.mp lt,trivial⟩ : allBelow _ [_])
-      refine tested_ok hc n _ y _ l ?_
+      refine tested_ok hc n _ y _ (by
+        cases ok : yes && compares (bare g) y
+        · exact l
+        · exact l.test (by rw [den]; split <;> decide) (h.mp (Bool.and_eq_true_iff.mp ok).1)) ?_
       rw [den] at h
       cases yes <;> by_cases z : value g cd e y = 0 <;> simp_all
     · rename_i p q nd
@@ -2587,7 +2613,7 @@ def learnt (g : Nodes) (yes : Bool) (i : Nat) (fs : List Nat) : List Nat := test
 def tallied (g : Nodes) (h : Head) (fs : List Nat) : List Nat := cond (few (bare g) fs h.count) (note (bare g) h.i fs) fs
 
 private theorem tallied_ok {g cd e fs} {h : Head} (l : Low g cd e fs) (le : value g cd e h.i ≤ value g cd e h.count)
-    (lt : value g cd e h.count < W) : Low g cd e (tallied g h fs) := by
+    (lt : ∀ i, value g cd e i < W) : Low g cd e (tallied g h fs) := by
   unfold tallied
   cases f : few (bare g) fs h.count
   · exact l
@@ -3046,7 +3072,7 @@ private theorem inTable_ok {g w cd gr up fs a i n base e} {stop : Stop} (v : Val
     simp only [eq] at fits
     rw [← hb,fits]
   have hi := isBelow_ok low v.given hi
-  have hn := few_ok hn low (value_lt gw he cd _)
+  have hn := few_ok hn low (value_lt gw he cd)
   have ha := spot_ok v.given ha first lit
   have hs := spot_ok v.given hs first lit
   rw [times (Nat.lt_trans hi hn)] at ha
@@ -3266,11 +3292,11 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
         (stop.low.isSome = true → gr.bed + (a 1).length + left + u0 ≤ gr.keep)
     have some_ : (stop.low.map h.heir).isSome = true → stop.low.isSome = true := by cases stop.low <;> exact id
     refine way.go hb ht (loop_open (R := fun d => body.still = true → d = ex.ret) (I := I) (J := J) v ok paces ⟨ts,mem,lw⟩ rfl
-      (fun e hz he => (Bool.or_eq_true_iff.mp few).imp_right fun h => few_ok h (fit e hz).1 (value_lt gw he cd _)) (fun e hz he => ?_) (fun n a i => ?_)
+      (fun e hz he => (Bool.or_eq_true_iff.mp few).imp_right fun h => few_ok h (fit e hz).1 (value_lt gw he cd)) (fun e hz he => ?_) (fun n a i => ?_)
       (fun d z k ha hb' => way.go hb hu (loopFork_open v hf ha hb')) (fun d hd n m lt z' o' k' bnd off on => ?_)
       (fun d hd => ?_) fun _ => rfl)
     · obtain ⟨facts,len,_,_,low⟩ := fit e hz
-      refine ⟨atMost_ok _ facts (value_lt gw he cd _),?_,fun is => ?_⟩
+      refine ⟨atMost_ok _ facts (value_lt gw he cd),?_,fun is => ?_⟩
       · change gr.at_ + (e.arr 0).length + t0 < B at len
         rw [Nat.sub_zero]; omega
       · have low := low is
@@ -3296,7 +3322,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
         (fun e hz => ?_) ⟨nofun,?_,?_⟩
       · obtain ⟨r,⟨_,len,low⟩,yes,le,lt⟩ := bnd e hz
         obtain ⟨fits,facts,_⟩ := heads r
-        refine ⟨(tallied_ok facts le lt).test (test_le ok) yes,len,(by show gr.at_ + _ < B + c*pace.room; omega),fits,fun is => ?_⟩
+        refine ⟨(tallied_ok facts le (value_lt gw lt cd)).test (test_le ok) yes,len,(by show gr.at_ + _ < B + c*pace.room; omega),fits,fun is => ?_⟩
         have low := low (some_ is)
         show gr.bed + (e.arr 1).length + each + _ ≤ gr.keep
         omega
@@ -3318,7 +3344,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
         · rw [hd q]
         · exact (rest.deaf_run _ _ _ _ _ _ (Bool.and_eq_true_iff.mp q).2).symm
       rw [same]
-      have up' := fun e (r : ReachB rest.binds (fun e => ReachB h.ids z e ∧ J e.arr ∧ value g cd e h.i ≤ value g cd e h.count ∧ value g cd e h.count < W) e) =>
+      have up' := fun e (r : ReachB rest.binds (fun e => ReachB h.ids z e ∧ J e.arr ∧ value g cd e h.i ≤ value g cd e h.count ∧ Bounded e) e) =>
         reachB_reachB (xs := h.ids) (ys := rest.binds) (zs := h.ids ++ rest.binds) (z := z)
           (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e (reachB_le (fun _ h => h) (fun _ h => h.1) e r)
       refine run_ok v gw lw way rest {ex with ret := d} _ gr _ _ _ _ t0 u0 _ _ _ out k hb hrest (fun e hz => ?_)
@@ -3326,7 +3352,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       obtain ⟨fits,low,most⟩ := heads hz.1
       obtain ⟨_,⟨len,left⟩,le,lt⟩ := hz
       refine ⟨?_,len,most,fits,fun is => left (some_ is)⟩
-      exact tallied_ok low le lt
+      exact tallied_ok low le (value_lt gw lt cd)
   | .next js ys,ex,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨q,rfl,room,t,ht,h⟩ := h
@@ -3461,7 +3487,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     intro e own m hz he hm hh
     subst hb
     have ⟨low,len,most,fits,_⟩ := fit e hz
-    have near := few_ok near low (value_lt gw he cd _)
+    have near := few_ok near low (value_lt gw he cd)
     have big : 2^240 + 2^192 + 2^37 < W := by decide
     have end_ := hh.1.1
     have bound : each * value g cd e count ≤ each * 2^160 := Nat.mul_le_mul_left _ (Nat.le_of_lt near)

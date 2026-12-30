@@ -623,8 +623,8 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
     the search for a head state would lose which count it is. -/
 def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option String
   | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs | .peek _ _ _ j p,fs => uncounted g inner p (kept g [j] fs)
-  | .require i _ p,fs => uncounted g inner p (learn (bare g) 16 true i fs)
-  | .fork i a b,fs => uncounted g inner a (learn (bare g) 16 true i fs) <|> uncounted g inner b (learn (bare g) 16 false i fs)
+  | .require i _ p,fs => uncounted g inner p (learnt g true i fs)
+  | .fork i a b,fs => uncounted g inner a (learnt g true i fs) <|> uncounted g inner b (learnt g false i fs)
   | .put _ _ p,fs | .poke _ _ _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
   | .clear _ p,fs => uncounted g inner p fs
   | .loop h _ pace a p,fs =>
