@@ -1,4 +1,5 @@
-import Tarn.Tx.PackedCall
+import Tarn.Tx.Relay
+import Tarn.Tx.Transport
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -39,3 +40,21 @@ example : PackedCall.shifted 32 (W-1) = W-1 := by decide
 example : PackedCall.shifted 32 0 = 32 := by decide
 /-- info: 'Tarn.Tx.PackedCall.at_word' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.at_word
+
+-- Both branches copy the whole response. A successful RETURN in place
+-- of the zero-status REVERT invalidates the packed call.
+private def statusCode (failed : Nat) : List Nat :=
+  [0x61,0,11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,
+   0x5b,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]
+
+example : PackedCall.checked (statusCode 0xfd) 0 11 = true := by decide
+example : PackedCall.checked (statusCode 0xf3) 0 11 = false := by decide
+example : PackedCall.checked (statusCode 0xfd) 0 12 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.tail_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.tail_ok
+/-- info: 'Tarn.Tx.PackedCall.stack' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.stack
+/-- info: 'Tarn.Tx.PackedCall.calldata' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.calldata
+/-- info: 'Tarn.Tx.PackedCall.memory' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.memory
