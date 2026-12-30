@@ -4,7 +4,7 @@ import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
-import Tarn.Gen.Gen
+import Tarn.WitnessText
 
 namespace Tarn.Tx.DAG
 open Kernel
