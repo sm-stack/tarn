@@ -638,7 +638,8 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
       if n == bytesCount then
         let parts ← (xs.take count).mapM fun | .num p => pure p | _ => throw "bytes have a shape"
         let ids ← (xs.drop count).mapM (scalar ctx)
-        let b ← built (fun k => stays k || (handings rest).any (·.kind == k) || indexes k rest) (typed::words::count::parts) (ids.drop ops)
+        let needed := fun k => stays k || (handings rest).any (·.kind == k) || indexes k rest
+        let b ← built needed (typed::words::count::parts) (ids.drop ops)
         let own := ids.take ops
         let (j,o) ← match kind,own with
           | 0,[] => do let j ← b.line "Hash"; pure (j,Out.hash j)
@@ -653,7 +654,13 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
               | _,_ => throw "invalid call operands"
             let j ← b.line ((name.splitOn "(").headD "") ops
             pure (j,Out.ask q j)
-        return ← b.then_ o (graph stays done (ctx.put (i+1) i j) rest)
+        let after := graph stays done (ctx.put (i+1) i j) rest
+        -- A child may be the final reader of a fixed parent table. Drop
+        -- that table before indexing a deeper one in the continuation.
+        if let .inr (none,_) := b.way then
+          if let some r := (← get).list then
+            if r.size.isSome && !needed r.kind then return ← b.then_ o (unused after)
+        return ← b.then_ o after
     let (count, call, xs) ← match op,xs with
       | .log, .num n :: rest =>
         if n == askCount || n == createCount then match rest with

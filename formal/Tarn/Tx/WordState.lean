@@ -92,6 +92,9 @@ theorem get (a : Array U256) (i : Nat) :
   rw [getElem!_def,getElem!_def,Array.getElem?_map]
   cases a[i]? <;> rfl
 
+theorem getValue (a : Array U256) (i : Nat) :
+    (values a)[i]! = (a[i]!).val := get a i
+
 theorem pair {α β : Type} (x a : α) (y b : β) (h : x = a) (g : y = b) :
     (x,y) = (a,b) := by rw [h,g]
 
@@ -272,4 +275,148 @@ theorem load16 (off : Nat) :
     action (Surface.readU16 off) = (Core.callWord off >>= fun x => pure (wshr 240 x)) := by
   unfold Core.callWord
   rfl
+
+/-- The copy length is bounded before it enters the buffer checker. -/
+theorem prefixed (x off len : Nat) (small : len < 2^64) :
+    action (Pure.keccakPrefixSlice x ⟨off,len⟩) =
+      (copied off len >>= fun bs => (hashBytes (bytesOf 32 x ++ bs)).toTx >>= fun h =>
+        pure (Word256.ofNat h : U256).val) := by
+  funext cd s
+  unfold copied Core.req
+  rw [decide_eq_true small]
+  let data := wordBytes x ++ bytesAt cd.data off len
+  have same : data.map (· % 256) = data := by
+    calc
+      _ = data.map id := List.map_congr_left fun b h => Nat.mod_eq_of_lt (by
+        rcases List.mem_append.mp h with hb | hb
+        · rw [Kernel.wordBytes_eq] at hb
+          exact Kernel.bytesOf_lt _ _ _ hb
+        · exact Kernel.bytesAt_lt cd.data _ _ _ hb)
+      _ = data := List.map_id data
+  change RunWith.pure (cd.chain.hash (data.map (· % 256)) % W) s =
+    RunWith.pure (cd.chain.hash (bytesOf 32 x ++ bytesAt cd.data off len) % W % W) s
+  rw [same,Nat.mod_mod,← Kernel.wordBytes_eq]
+
+/-- Materialize a fixed window in source order, including zeroes out of bounds. -/
+def window (xs : Array Nat) (start off width i : Nat) : Nat → List (Nat × Nat × Nat)
+  | 0 => []
+  | n+1 => (StdDo.uncheckedRead xs (wadd start i),off,width) :: window xs start off width (i+1) n
+
+theorem prefixRange (ps : List (Nat × Nat × Nat)) (xs : Array Nat) (start n off width : Nat) :
+    action (Pure.keccakPrefixRange ps xs start n off width) =
+    Core.hashPacked (ps ++ window xs start off width 0 n) := by
+  have same : ∀ i, window xs start off width i n =
+      (Read.tabulate (fun j => xs[wadd start j]!) i n).toArray.toList.map (fun x => (x,off,width)) := by
+    induction n with
+    | zero => intro; rfl
+    | succ n ih =>
+      intro i
+      simp only [window,Read.tabulate,List.map_cons]
+      rw [ih,List.toList_toArray]
+      rfl
+  rw [same]
+  unfold Core.hashPacked
+  rfl
+
+
+/-- The byte buffer backs hashes longer than the scalar scratch area. -/
+def packedBytes (ps : List (Nat × Nat × Nat)) := cutBytes (ps.map Prod.fst) (ps.map Prod.snd)
+
+theorem bytePart (x off n : Nat) (ps : List (Nat × Nat × Nat)) (bs : List Nat)
+    (fit : off + n ≤ 32) (more : packedBytes ps = bs) :
+    packedBytes ((x,off,n) :: ps) = bytesOf n (wshr (8*(32-off-n)) x) ++ bs := by
+  rw [← more]
+  change ((wordBytes x).drop off).take n ++ _ = _ ++ _
+  apply congrArg (· ++ packedBytes ps)
+  apply List.ext_getElem
+  · simp only [List.length_take,List.length_drop,wordBytes,List.length_map,List.length_range,
+      Kernel.bytesOf_length]
+    omega
+  · intro i hi _
+    simp only [List.length_take,List.length_drop,wordBytes,List.length_map,List.length_range] at hi
+    simp only [List.getElem_take,List.getElem_drop,wordBytes,List.getElem_map,List.getElem_range,
+      bytesOf,List.getElem_reverse]
+    rw [Kernel.bytesRev_getElem,Kernel.bytesRev_length,wshr,ite_eq_left (by omega),
+      Nat.div_div_eq_div_mul,Nat.pow_mul,show 2^8 = (256 : Nat) by decide,← Nat.pow_add]
+    rw [show 32-off-n+(n-1-i) = 31-(off+i) by omega]
+
+theorem wide (ps : List (Nat × Nat × Nat)) (bs : List Nat) (h : packedBytes ps = bs) :
+    digestWord ps = ((hashBytes bs).toTx >>= fun x => pure (Word256.ofNat x : U256)) := by
+  subst bs
+  funext cd s
+  change RunWith.pure (α := U256) ⟨cd.chain.hash (packedBytes ps) % W,_⟩ s =
+    RunWith.pure (Word256.ofNat (cd.chain.hash (packedBytes ps) % W)) s
+  apply congrArg (fun x : U256 => RunWith.pure x s)
+  apply (Word256.eqVal _ _).mpr
+  exact (Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))).symm
+
+/-- A prefix hash consumes at most the live cells of the array. -/
+def arrayDigest (xs : Array Nat) (n : Nat) : Tx U256 := fun cd s =>
+  .pure ⟨Tarn.keccakBytes cd.toCall (arrBytes xs 0 n 32), Nat.mod_lt _ (by decide)⟩ s
+
+theorem digestArray (xs : Array Nat) (n : Nat) :
+    action (Pure.keccakArray xs 0 n 32) = (arrayDigest xs n >>= fun w => pure w.val) := rfl
+
+private theorem takeWords (xs : Array U256) (n : Nat) (rest : PUnit × List Nat → Entry)
+    (bound : n ≤ xs.size) :
+    Link.loop n (PUnit.unit,[]) (fun i a k =>
+      peek xs i >>= fun x => leave k (a.1,a.2 ++ [x.val])) rest =
+    rest (PUnit.unit, (cells xs).take n) := by
+  funext cd
+  let turn := fun i (a : PUnit × List Nat) k =>
+    peek xs i >>= fun x => leave k (a.1,a.2 ++ [x.val])
+  suffices ∀ r, r ≤ n → loopFrom n turn rest cd r (PUnit.unit,(cells xs).take (n-r)) =
+      rest (PUnit.unit,(cells xs).take n) cd by
+    have eq := this n (Nat.le_refl _)
+    rw [Nat.sub_self,List.take_zero] at eq
+    exact eq
+  intro r
+  induction r with
+  | zero => intro; rw [Nat.sub_zero,loopFrom]
+  | succ r ih =>
+    intro h
+    have hi : n-(r+1) < xs.size := by omega
+    have hx : n-(r+1) < (cells xs).length := by simpa [cells] using hi
+    have eq : (cells xs).take (n-r) =
+        (cells xs).take (n-(r+1)) ++ [xs[n-(r+1)]!.val] := by
+      rw [show n-r = n-(r+1)+1 by omega,List.take_succ_eq_append_getElem hx,getElem!_pos xs _ hi]
+      simp only [cells,List.getElem_map,Array.getElem_toList]
+    rw [loopFrom,Nat.min_eq_left h,← ih (by omega),eq]
+    rfl
+
+theorem arrayLoop (xs : Array U256) (n : Nat) (k : U256 → Entry) :
+    (arrayDigest (values xs) n >>= k) =
+    Link.loop (choose (wlt n xs.size) n xs.size) (PUnit.unit,[]) (fun i a next =>
+      peek xs i >>= fun x => leave next (a.1,a.2 ++ [x.val])) (fun a =>
+      (hashBytes (wordsBytes a.2)).toTx >>= fun h => k ⟨wand h (2^256-1),and_lt _ _ (by decide)⟩) := by
+  generalize hn : choose (wlt n xs.size) n xs.size = m
+  have lim : m = min n xs.size := by
+    rw [← hn]
+    unfold choose wlt
+    split <;> simp <;> omega
+  rw [takeWords _ _ _ (by omega)]
+  have eq : (cells xs).take m = (values xs).toList.take n := by
+    simp only [values,Array.toList_map,cells]
+    by_cases h : n ≤ xs.size
+    · rw [lim,Nat.min_eq_left h]
+    · rw [List.take_of_length_le (by simp; omega),List.take_of_length_le (by simp; omega)]
+  have same : ((arrBytes (values xs) 0 n 32).map (· % 256)) = wordsBytes ((cells xs).take m) := by
+    rw [eq,← Kernel.flatMap_wordBytes]
+    simp only [arrBytes,List.drop_zero]
+    refine (List.map_congr_left (g := id) ?_).trans (List.map_id _)
+    intro b hb
+    obtain ⟨x,_,hx⟩ := List.mem_flatMap.mp hb
+    change b ∈ wordBytes x at hx
+    rw [Kernel.wordBytes_eq] at hx
+    exact Nat.mod_eq_of_lt (Kernel.bytesOf_lt _ _ _ hx)
+  funext cd s
+  change k ⟨cd.chain.hash _ % W,_⟩ cd s = k ⟨wand (cd.chain.hash _ % W) (2^256-1),_⟩ cd s
+  have word (x : Nat) : (⟨wand x (2^256-1),and_lt _ _ (by decide)⟩ : U256) = wordOf x :=
+    (Word256.eqVal _ _).mpr (Tarn.and_low 256 x)
+  rw [word]
+  congr 1
+  apply (Word256.eqVal _ _).mpr
+  change cd.chain.hash _ % W = cd.chain.hash _ % W % W
+  rw [same,Nat.mod_mod]
+
 end Tarn.Tx.FromPure

@@ -104,4 +104,93 @@ theorem range (r : Std.Legacy.Range) (s : σ) (f : Nat → σ → StdDo.Action (
   · funext x
     cases x <;> rfl
 
+/-- Run the current call under the original lexical context. Moving it
+    inside bind and range keeps reads in their proper loop iteration. -/
+def contextual (body : CallCtx → StdDo.Action α) : StdDo.Action α :=
+  fun cd => StdDo.run (body ⟨cd⟩) cd
+
+theorem enterCall (body : CallCtx → StdDo.Action α) :
+    Pure.withCall (fun [c : CallCtx] => StdDo.run (body c)) = StdDo.run (contextual body) := rfl
+
+theorem noCall (x : StdDo.Action α) : contextual (fun _ => x) = x := rfl
+
+theorem callBind (x : CallCtx → StdDo.Action α) (k : CallCtx → α → StdDo.Action β) :
+    contextual (fun c => x c >>= k c) =
+      (contextual x >>= fun a => contextual fun c => k c a) := by
+  change (fun cd => Core.seq (m := Surface.Pure) (x ⟨cd⟩) (k ⟨cd⟩) cd) =
+    Core.seq (m := Surface.Pure) (contextual x) _
+  unfold Core.seq
+  rfl
+
+theorem callRange (r : Std.Legacy.Range) (init : σ) (f : CallCtx → Nat → σ → StdDo.Action (ForInStep σ)) :
+    contextual (fun c => forIn r init (f c)) =
+      forIn r init (fun i a => contextual fun c => f c i a) := by
+  change (fun cd => Core.forLoop (m := Surface.Pure) r.size init (fun i a =>
+    StdDo.finish id (StdDo.run (f ⟨cd⟩ (r.start + i * r.step) a))) cd) =
+    Core.forLoop (m := Surface.Pure) r.size init (fun i a =>
+      StdDo.finish id (StdDo.run (contextual fun c => f c (r.start + i * r.step) a)))
+  unfold Core.forLoop StdDo.finish Core.seq
+  rfl
+
+theorem callRead (i : Nat) (k : CallCtx → Nat → StdDo.Action α) :
+    contextual (fun c => k c (@Surface.loadWord c i)) =
+      (liftM (Pure.loadWord i) >>= fun a => contextual fun c => k c a) := by
+  change _ = Core.seq (m := Surface.Pure) (Pure.loadWord i) _
+  unfold Core.seq
+  rfl
+
+theorem callWords (ws : List Nat) (k : CallCtx → Nat → StdDo.Action α) :
+    contextual (fun c => k c (letI : CallCtx := c; Surface.keccakNat ws)) =
+      (liftM (Pure.keccakNat ws) >>= fun a => contextual fun c => k c a) := by
+  change _ = Core.seq (m := Surface.Pure) (Pure.keccakNat ws) _
+  unfold Core.seq
+  rfl
+
+theorem callPacked (ps : List (Nat × Nat × Nat)) (k : CallCtx → Nat → StdDo.Action α) :
+    contextual (fun c => k c (letI : CallCtx := c; Surface.keccakPacked ps)) =
+      (liftM (Pure.keccakPacked ps) >>= fun a => contextual fun c => k c a) := by
+  change _ = Core.seq (m := Surface.Pure) (Pure.keccakPacked ps) _
+  unfold Core.seq
+  rfl
+
+theorem readWord (i : Nat) : View.toTx (liftM (Pure.loadWord i)) = Core.callWord i := by
+  unfold Core.callWord
+  rfl
+
+/-- Preserve the bound of a digest when a loop carries it as a word. -/
+def digestWord (ps : List (Nat × Nat × Nat)) : Tx U256 := fun cd s =>
+  .pure ⟨keccakOf cd.toCall ps, Nat.mod_lt _ (by decide)⟩ s
+
+theorem digest_eq (ps : List (Nat × Nat × Nat)) (k : Nat → Tx α) :
+    (Core.hashPacked ps >>= k) = (digestWord ps >>= fun w => k w.val) := by
+  unfold Core.hashPacked
+  rfl
+
+theorem packedNat (ps : List (Nat × Nat × Nat)) :
+    View.toTx (liftM (Pure.keccakPacked ps)) = Core.hashPacked ps := by
+  unfold Core.hashPacked
+  rfl
+
+theorem wordsNat (ws : List Nat) :
+    View.toTx (liftM (Pure.keccakNat ws)) = Core.hashPacked (ws.map fun w => (w,0,32)) := by
+  have eq : ws.flatMap wordBytes = cutBytes ((ws.map fun w => (w,0,32)).map Prod.fst)
+      ((ws.map fun w => (w,0,32)).map Prod.snd) := by
+    induction ws with
+    | nil => rfl
+    | cons x xs ih =>
+      rw [List.flatMap_cons,ih,List.map_cons,List.map_cons,List.map_cons,cutBytes]
+      have len : (wordBytes x).length = 32 := by simp [wordBytes]
+      simp only [List.drop_zero,List.take_of_length_le (Nat.le_of_eq len)]
+  funext cd s
+  unfold Core.hashPacked
+  change RunWith.pure (cd.chain.hash (ws.flatMap wordBytes) % W) s = _
+  rw [eq]
+  rfl
+
+theorem hashes (ws : List Nat) :
+    action (Pure.keccakNat ws) = Core.hashPacked (ws.map fun w => (w,0,32)) := wordsNat ws
+
+theorem slices (ps : List (Nat × Nat × Nat)) :
+    action (Pure.keccakPacked ps) = Core.hashPacked ps := packedNat ps
+
 end Tarn.Tx.FromPure

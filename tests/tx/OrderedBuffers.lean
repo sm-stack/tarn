@@ -1,0 +1,107 @@
+/- Exercise the reader equations for lifted word buffers. The equations
+   are kernel checked against the original surface programs. -/
+import Tarn
+
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+
+def pairedTablesBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 8 (0 : Nat)
+    xs[0] := 1
+    let mut ys := Array.replicate 12 (0 : Nat)
+    ys[0] := 2
+    let mut total := 0
+    for i in [0:8] do
+      let v ← Pure.keccakNat [loadWord (32*i)]
+      let w := keccakPacked [(v,0,32)]
+      xs[i] := w
+      ys[i+1] := w + 1
+      total := total + w
+    return [xs[5],ys[5],total]
+def pairedTables : Tx (List Nat) := Tarn.Tx.View.toTx (liftM pairedTablesBody)
+plain_kernel pairedTables
+/-- info: 'pairedTables.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairedTables.stdCore
+
+-- The loop count reads a live array before the first iteration.
+def tableTripCountBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut s := Array.replicate 18 (0 : Nat)
+    for j in [0:6] do
+      s[j] := loadWord (32*j)
+    let mut a := 0
+    for i in [0:(s[4] &&& 15)] do
+      a := a + s[i]
+    return [a]
+def tableTripCount : Tx (List Nat) := Tarn.Tx.View.toTx (liftM tableTripCountBody)
+plain_kernel tableTripCount
+/-- info: 'tableTripCount.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms tableTripCount.stdCore
+
+def prefixSliceBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let h := loadWord 0
+    let mut s ← Pure.keccakPrefixSlice h ⟨32,8⟩
+    for _ in [0:3] do
+      s ← Pure.keccakNat [s]
+    return [s]
+def prefixSlice : Tx (List Nat) := Tarn.Tx.View.toTx (liftM prefixSliceBody)
+plain_kernel prefixSlice
+/-- info: 'prefixSlice.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms prefixSlice.stdCore
+
+-- This exceeds the seven-part scalar hash limit.
+def prefixWindowBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 45 (0 : Nat)
+    for i in [0:45] do
+      xs[i] := loadWord (32*i)
+    let h ← Pure.keccakPrefixRange [(xs[0], 12, 20)] xs 1 44 0 32
+    let mut s := h
+    for _ in [0:3] do
+      s ← Pure.keccakNat [s]
+    return [s]
+def prefixWindow : Tx (List Nat) := Tarn.Tx.View.toTx (liftM prefixWindowBody)
+plain_kernel prefixWindow
+/-- info: 'prefixWindow.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms prefixWindow.stdCore
+
+def boundedArrayBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 8 (0 : Nat)
+    for i in [0:8] do
+      xs[i] := loadWord (32*i)
+    let h ← Pure.keccakArray xs 0 ((loadWord 4) &&& 7) 32
+    let mut s := h
+    for _ in [0:3] do
+      s ← Pure.keccakNat [s]
+    return [s]
+def boundedArray : Tx (List Nat) := Tarn.Tx.View.toTx (liftM boundedArrayBody)
+plain_kernel boundedArray
+/-- info: 'boundedArray.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms boundedArray.stdCore
+
+-- Both a repeated read and an index captured before a write have to
+-- refer to the original contents, even through nested scalar turns.
+def capturedBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut t := Array.replicate 24 (0 : Nat)
+    for i in [0:24] do
+      t[i] := loadWord (32*i)
+    let mut total := t[1]
+    for i in [0:6] do
+      total := t[1] + total + t[i]
+    for i in [0:8] do
+      let old := t[i]
+      t[i] := total
+      let mut n := 0
+      for j in [0:4] do
+        n := n + t[j] + old
+      t[8+i] := n
+    return [t[9],total]
+
+def captured : Tx (List Nat) := Tarn.Tx.View.toTx (liftM capturedBody)
+plain_kernel captured
+/-- info: 'captured.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms captured.stdCore

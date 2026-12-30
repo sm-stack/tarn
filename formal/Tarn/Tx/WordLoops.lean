@@ -18,6 +18,11 @@ private partial def unpair (x : Expr) : Expr := Id.run do
   let y := unpair v
   return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) else x
 
+private def tableRead (v : Expr) : Bool :=
+  (v.isAppOfArity ``StdDo.uncheckedRead 4 ||
+    (v.isAppOfArity ``getElem! 8 && v.getArg! 0 == mkApp (mkConst ``Array [0]) (mkConst ``Nat))) &&
+    !v.appFn!.appArg!.hasFVar
+
 partial def wordBound (v : Expr) : MetaM Expr := do
   let v := unpair v
   if let some n := v.getAppFn.constName? then
@@ -28,14 +33,20 @@ partial def wordBound (v : Expr) : MetaM Expr := do
     if let some x ← reduceProj? v then return ← wordBound x
   if v.isAppOfArity ``Word256.val 2 then return mkApp2 (mkConst ``Word256.bound) v.appFn!.appArg! v.appArg!
   let limit ← mkLt v (mkConst ``W)
-  if !v.hasFVar && !v.hasMVar then
+  if !v.hasFVar && !v.hasMVar && (v.find? tableRead).isNone then
     if (← whnfD (← mkDecide limit)).isConstOf ``true then return ← mkDecideProof limit
-  if v.isAppOfArity ``StdDo.uncheckedRead 4 && !v.appFn!.appArg!.hasFVar then
+  if tableRead v then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     return mkApp3 (mkConst ``table_lt) v.appFn!.appArg! v.appArg! small
   if v.isAppOfArity ``ByteSwap.reverse256 1 then return mkApp (mkConst ``reverse_lt) v.appArg!
+  if v.isAppOfArity ``MulMod.mulmod 5 then
+    let a := mkApp3 (mkConst ``wmulmod) (v.getArg! 2) (v.getArg! 3) v.appArg!
+    if ← withTransparency .all (isDefEqGuarded v a) then return ← wordBound a
   if v.isAppOfArity ``wmulmod 3 then
     return mkAppN (mkConst ``mulmod_lt) (v.getAppArgs.push (← wordBound v.appArg!))
+  if v.isAppOfArity ``wiszero 1 then return mkApp (mkConst ``Link.zero_lt) v.appArg!
+  if v.isAppOfArity ``weq 2 then return mkAppN (mkConst ``Link.eq_lt) v.getAppArgs
+  if v.isAppOfArity ``wlt 2 then return mkAppN (mkConst ``Link.lt_lt) v.getAppArgs
   if v.isAppOfArity ``wbyte 2 then return mkAppN (mkConst ``byte_lt) v.getAppArgs
   if v.getAppNumArgs ≥ 2 then
     let x := v.appFn!.appArg!
@@ -145,6 +156,9 @@ private partial def encode (t v : Expr) : MetaM (Expr × Expr) := do
       let (a,h) ← encode t xs
       let w ← word v.appArg!
       return (← mkAppM ``Array.set! #[a,i,w],mkApp5 (mkConst ``set) a xs i w h)
+    if let some r ← withTransparency .all (unfoldDefinition? v.consumeMData) then
+      let a := r.headBeta.consumeMData
+      if a.isAppOf ``Array.replicate || a.isAppOf ``Array.set! then return ← encode t a
     throwError "unknown array state at a loop edge: {v}"
   return (v,← mkEqRefl v)
 
@@ -200,7 +214,7 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
   return (← Simp.main source ctx (methods := {base with pre, post})).1
 
 def wordLoops (e : Expr) : MetaM Simp.Result := do
-  let rules ← ({} : SimpTheorems).addConst ``get
+  let rules ← (← ({} : SimpTheorems).addConst ``get).addConst ``getValue
   lower (← Simp.mkContext {maxSteps := 1000000} (simpTheorems := #[rules])) #[] e
 
 private def resultOf (proof : Expr) : MetaM Simp.Result := do
@@ -211,7 +225,7 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
     Equal reads in the same expression share their bound variable. -/
 private def access (e : Expr) : MetaM (Option Simp.Result) := do
   let loop := e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5
-  let use ← if loop then pure (e.getArg! 2) else if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
+  let use ← if loop then pure e.appFn!.appFn! else if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
     else if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then pure (e.getArg! 1)
     else if e.isAppOfArity ``Pure.pure 4 then pure e.appArg!
     else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
@@ -221,7 +235,7 @@ private def access (e : Expr) : MetaM (Option Simp.Result) := do
     let k ← withLocalDeclD `cell (← inferType x) fun y => do
       mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
     resultOf (← mkAppM rule (args.push k))
-  if let some x := use.find? fun z => z.isAppOfArity ``StdDo.uncheckedRead 4 && !z.hasLooseBVars && !z.appFn!.appArg!.hasFVar then
+  if let some x := use.find? fun z => tableRead z && !z.hasLooseBVars then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     let a := x.appFn!.appArg!
     let i := x.appArg!
@@ -235,16 +249,43 @@ private def access (e : Expr) : MetaM (Option Simp.Result) := do
       mkLambdaFVars #[y] body
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
-      z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 then
+      z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then
     return some (← bind x ``load #[x.appFn!.appArg!,x.appArg!])
-  let stores := if loop then e else use
+  if use.isAppOfArity ``arrayDigest 2 && use.appFn!.appArg!.isAppOfArity ``values 1 then
+    return some (← resultOf (mkApp3 (mkConst ``arrayLoop) use.appFn!.appArg!.appArg! use.appArg! e.appArg!))
+  -- Writes in the continuation belong after the loop, even when the
+  -- value being stored does not depend on the loop result.
+  let stores := if loop then e.appFn! else use
+  -- Values shared between an old table and later operations must be
+  -- captured before an update, including a loop that takes the table.
+  let beforeWrite (a : Expr) : MetaM (Option Simp.Result) := do
+    unless a.hasFVar do return none
+    let some x := e.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
+      z.appFn!.appArg! == a) | return none
+    return some (← bind x ``load #[a,x.appArg!])
+  if loop then
+    let init := e.getArg! 2
+    if let some x := e.appArg!.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
+        z.appFn!.appArg!.hasFVar && (init.find? (· == z.appFn!.appArg!)).isSome) then
+      return some (← bind x ``load #[x.appFn!.appArg!,x.appArg!])
   if let some x := stores.find? fun z => z.isAppOfArity ``Array.set! 4 && !z.hasLooseBVars &&
       !(z.getArg! 1).isAppOf ``Array.set! then
+    if let some r ← beforeWrite (x.getArg! 1) then return some r
     return some (← bind x ``store #[x.getArg! 1,x.getArg! 2,x.appArg!])
   return none
 
 def memory (e : Expr) : MetaM Simp.Result := do
   let pre (t : Expr) : Simp.SimpM Simp.Step := do
+    -- A closed decision may become visible only after the loop state
+    -- is specialized. Discard the dead arm before assigning live tables.
+    if t.isAppOfArity ``_root_.ite 5 then
+      let test := t.getArg! 2
+      unless test.hasFVar || test.hasMVar do
+        let verdict ← whnfD (mkApp2 (mkConst ``Decidable.decide) (t.getArg! 1) test)
+        if verdict.isConstOf ``true then return .visit {expr := t.getArg! 3}
+        if verdict.isConstOf ``false then return .visit {expr := t.appArg!}
+    if t.isAppOfArity ``getElem! 8 && t.appFn!.appArg!.isAppOfArity ``values 1 then
+      return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access t then return .visit r
     return .continue
   return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {pre})).1
@@ -281,13 +322,49 @@ def expandPasses (e : Expr) : MetaM Simp.Result := do
     return .continue
   return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000}) (methods := {post})).1
 
+private def buffered (ps : Expr) : MetaM (Option Simp.Result) := do
+  let mut rest := ps
+  let mut parts := #[]
+  while rest.isAppOfArity ``List.cons 3 do
+    let p := rest.appFn!.appArg!
+    unless p.isAppOf ``Prod.mk && p.appArg!.isAppOf ``Prod.mk do return none
+    parts := parts.push (p,rest.appArg!)
+    rest := rest.appArg!
+  unless rest.isAppOf ``List.nil && parts.size > 7 do return none
+  let mut bs ← mkListLit (mkConst ``Nat) []
+  let mut h ← mkEqRefl bs
+  for (p,tail) in parts.reverse do
+    let x := p.appFn!.appArg!
+    let o := p.appArg!.appFn!.appArg!
+    let n := p.appArg!.appArg!
+    let some off ← getNatValue? o | return none
+    let some len ← getNatValue? n | return none
+    unless off + len ≤ 32 do return none
+    let ok ← mkDecideProof (← mkAppM ``LE.le #[mkNatLit (off+len),mkNatLit 32])
+    h := mkAppN (mkConst ``bytePart) #[x,o,n,tail,bs,ok,h]
+    let v := mkApp2 (mkConst ``wshr) (mkNatLit (8*(32-off-len))) x
+    bs ← mkAppM ``List.append #[mkApp2 (mkConst ``bytesOf) n v,bs]
+  return some (← resultOf (mkApp3 (mkConst ``wide) ps bs h))
+
 /-- Supply the size premise of the calldata-copy rule from the field
     width. A length outside the proved range cannot acquire a guard here. -/
 def shortSlice (e : Expr) : MetaM (Option Simp.Result) := do
-  unless e.isAppOfArity ``action 2 && e.appArg!.isAppOfArity ``Surface.Pure.keccakBytes 2 do return none
-  let len := e.appArg!.appArg!
-  let off := e.appArg!.appFn!.appArg!
-  let prove (h : Expr) := resultOf (mkApp3 (mkConst ``slice) off len h)
+  if e.isAppOfArity ``digestWord 1 then return ← buffered e.appArg!
+  if e.isAppOfArity ``window 6 then
+    let some n ← getNatValue? e.appArg! | return none
+    if n > 128 then return none
+    let r ← whnfD e
+    if r.isAppOf ``List.cons || r.isAppOf ``List.nil then return some {expr := r}
+  unless e.isAppOfArity ``action 2 do return none
+  let x := e.appArg!
+  let header := x.isAppOfArity ``Surface.Pure.keccakPrefixSlice 2
+  unless header || x.isAppOfArity ``Surface.Pure.keccakBytes 2 do return none
+  if header && !x.appArg!.isAppOf ``CallArray.mk then return none
+  let pair := if header then x.appArg! else x
+  let len := pair.appArg!
+  let off := pair.appFn!.appArg!
+  let rule := if header then mkApp (mkConst ``prefixed) x.appFn!.appArg! else mkConst ``slice
+  let prove (h : Expr) := resultOf (mkApp3 rule off len h)
   if !len.hasFVar then
     let lt ← mkLt len (mkNatLit (2^64))
     if (← whnfD (← mkDecide lt)).isConstOf ``true then return some (← prove (← mkDecideProof lt))
@@ -302,5 +379,24 @@ def shortSlice (e : Expr) : MetaM (Option Simp.Result) := do
   unless t.isForall && (← isDefEqGuarded t.bindingBody! (← mkLt len (mkNatLit (2^64)))) do return none
   unless (← whnfD (← mkDecide t.bindingDomain!)).isConstOf ``true do return none
   return some (← prove (mkApp h (← mkDecideProof t.bindingDomain!)))
+
+/-- Lift one call-dependent word. Neither loop-local arguments nor
+    expressions still using the call may escape their binder. -/
+def contextualRead (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``contextual 2 do return none
+  withLocalDeclD `c (mkConst ``CallCtx) fun c => do
+    let body := e.appArg!.beta #[c]
+    let kinds := [(``Surface.loadWord,``callRead),(``Surface.keccakNat,``callWords),
+      (``Surface.keccakPacked,``callPacked)]
+    let some read := body.find? fun t => !t.hasLooseBVars && kinds.any (t.isAppOfArity ·.1 2) &&
+        t.appFn!.appArg!.containsFVar c.fvarId! && !t.appArg!.containsFVar c.fvarId!
+      | return none
+    let some (_,name) := kinds.find? (read.isAppOf ·.1) | return none
+    let k ← withLocalDeclD `v (mkConst ``Nat) fun v => do
+      mkLambdaFVars #[c,v] (body.replace fun x => if x == read then some v else none)
+    let h := mkApp3 (mkConst name) e.appFn!.appArg! read.appArg! k
+    let some (_,lhs,rhs) := (← inferType h).eq? | return none
+    unless ← isDefEqGuarded lhs e do return none
+    return some {expr := rhs, proof? := some h}
 
 end Tarn.Tx.FromPure
