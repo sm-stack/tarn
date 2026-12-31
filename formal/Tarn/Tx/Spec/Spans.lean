@@ -47,14 +47,29 @@ private theorem count (xs ys : List Nat) (h : xs.Nodup) (sub : xs ⊆ ys) : xs.l
   induction xs generalizing ys with
   | nil => exact Nat.zero_le _
   | cons x xs ih =>
-    have mem : x ∈ ys := sub (by simp)
     obtain ⟨fresh,nd⟩ := List.nodup_cons.mp h
-    have le := ih (ys.erase x) nd (fun {a} ha =>
-      (List.mem_erase_of_ne (show a ≠ x from fun e => fresh (e ▸ ha))).mpr (sub (List.mem_cons_of_mem _ ha)))
-    rw [List.length_erase_of_mem mem] at le
-    have := List.length_pos_of_mem mem
-    simp only [List.length_cons]
-    omega
+    have mem : x ∈ ys := sub (by simp)
+    obtain ⟨left,right,rfl⟩ := List.append_of_mem mem
+    have le := ih (left ++ right) nd (by
+      intro a ha
+      rcases List.mem_append.mp (sub (List.mem_cons_of_mem _ ha)) with m | m
+      · exact List.mem_append_left _ m
+      rcases List.mem_cons.mp m with eq | m
+      · exact (fresh (eq ▸ ha)).elim
+      · exact List.mem_append_right _ m)
+    rw [List.length_append] at le
+    rw [List.length_cons, List.length_append, List.length_cons, ← Nat.add_assoc]
+    exact Nat.succ_le_succ le
+
+private theorem rangeNodup (n : Nat) : (List.range n).Nodup := by
+  induction n with
+  | zero => exact .nil
+  | succ n ih =>
+    rw [List.range_succ, List.nodup_append]
+    refine ⟨ih, by simp, ?_⟩
+    intro a ha b hb
+    obtain rfl := List.mem_singleton.mp hb
+    exact Nat.ne_of_lt (List.mem_range.mp ha)
 
 theorem fits (h : SlotsApart l) (small : ∀ a ∈ l, a.width ≤ W) : (l.map Span.width).sum ≤ W := by
   have nd : (l.flatMap cells).Nodup := by
@@ -65,7 +80,7 @@ theorem fits (h : SlotsApart l) (small : ∀ a ∈ l, a.width ≤ W) : (l.map Sp
       rw [List.flatMap_cons, List.nodup_append]
       refine ⟨List.pairwise_map.mpr ?_, ih rest (fun b hb => small b (List.mem_cons_of_mem _ hb)), ?_⟩
       · have le := small a (by simp)
-        exact (List.nodup_range (n := a.width)).imp_of_mem fun ha hb ne =>
+        exact (rangeNodup a.width).imp_of_mem fun ha hb ne =>
           Span.apart_self (Nat.lt_of_lt_of_le (List.mem_range.mp ha) le) (Nat.lt_of_lt_of_le (List.mem_range.mp hb) le) ne
       · intro x hx y hy
         obtain ⟨b,hb,hy⟩ := List.mem_flatMap.mp hy
@@ -91,21 +106,21 @@ theorem «exists» (ws : List Nat) (bound : ws.sum ≤ W) :
   | nil => exact fun _ _ => ⟨[],rfl,.nil,by simp⟩
   | cons w ws ih =>
     intro n h
-    rw [List.sum_cons] at h
-    obtain ⟨l,e,ap,lo⟩ := ih (n+w) (by omega)
+    rw [List.sum_cons, ← Nat.add_assoc] at h
+    have end_ := Nat.le_trans (Nat.le_add_right (n+w) _) h
+    obtain ⟨l,e,ap,lo⟩ := ih (n+w) h
     refine ⟨⟨n,w⟩::l, by simp [e], List.pairwise_cons.mpr ⟨?_,ap⟩, ?_⟩
     · intro a ha i hi j hj
-      have := lo a ha
-      change i < w at hi
-      change wadd n i ≠ _
+      obtain ⟨start,stop⟩ := lo a ha
+      have left := Nat.add_lt_add_left (show i < w from hi) n
+      have right := Nat.add_lt_add_left hj a.base
       change (n+i) % W ≠ (a.base+j) % W
-      rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
-      omega
+      rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le left end_), Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le right stop)]
+      exact Nat.ne_of_lt (Nat.lt_of_lt_of_le left (Nat.le_trans start (Nat.le_add_right _ _)))
     · intro a ha
       rcases List.mem_cons.mp ha with rfl | m
-      · exact ⟨Nat.le_refl _,by dsimp; omega⟩
-      · have := lo a m
-        omega
+      · exact ⟨Nat.le_refl _,end_⟩
+      · exact ⟨Nat.le_trans (Nat.le_add_right n w) (lo a m).1, (lo a m).2⟩
 end SlotsApart
 
 theorem ApartOn.of_spans {key : Nat → Nat} {width : Nat} {hs rest : List Nat}

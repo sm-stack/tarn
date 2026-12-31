@@ -18,6 +18,7 @@ theorem extensional (x y : Prop) (h : x ↔ y) : x = y := propext h
 axioms_within [Quot.sound] for visible extensional
 
 axioms_within [propext, Quot.sound] for visible extensional
+  Tarn.Tx.SlotsApart.fits Tarn.Tx.SlotsApart.«exists»
 
 end SpecChecks
 
