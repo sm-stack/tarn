@@ -609,9 +609,22 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   discard <| addLiteral infos (mkApp (mkConst ``Trie) (mkConst ``Info)) (toExpr (index (blocks.reverse.map (·.2))))
     (run := entry.runs)
   let follow := mkIdent `blocksFollow
-  let whole ← if split.isSome then `(recalls) else `(follows)
-  elabCommand (← `(theorem $follow : $whole $names $(entry.name) = true := by decide +kernel))
   let g ← `(($(entry.name)).nodes)
+  let source := mkIdent `program.source
+  let routing := mkIdent `program.wiring0
+  let expand := mkIdent `program.expansion0
+  if let some s := split then
+    discard <| addLiteral source type (toExpr s.program.blocks) (run := entry.runs)
+    let len ← `(($g).length)
+    let root ← `(($names).length - 1)
+    let count := s.program.blocks.length
+    Resume.obligation .block count (← `(theorem $follow : recalls $source $(entry.name) = true := by decide +kernel))
+    Resume.obligation .block n (← `(theorem $routing :
+      wired $len (extras $len $names) $names $root .pass = true := by decide +kernel))
+    Resume.obligation .block (n+count) (← `(theorem $expand :
+      spliced $len $names $root .pass = spliced $len $source (($source).length - 1) .pass := by decide +kernel))
+  else
+    elabCommand (← `(theorem $follow : follows $names $(entry.name) = true := by decide +kernel))
   let layout ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
   -- Looked into in turn, so that a module that goes on has no work with those that are there.
   let found := blocks.toArray.map fun (b,i) => Thunk.mk fun _ =>
@@ -661,7 +674,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   elabCommand (← `(theorem $start : (Program.mk $g $names).starts $infos = true := by decide +kernel))
   let upper := mkIdent `upperCheck
   if split.isSome then
-    return ← `(Program.does_calls (n := $(quote n)) $(entry.same) $upper (by decide +kernel) $follow $start (by decide +kernel) $checked)
+    return ← `(Program.does_selective (n := $(quote n)) $(entry.same) $upper (by decide +kernel) $follow $routing $expand $start (by decide +kernel) $checked)
   `(Program.does (n := $(quote n)) $(entry.same) $upper $follow $start (by decide +kernel) $checked)
 
 /-- `bytecode`, from a proof that `code`, the bytes of `account`, does what

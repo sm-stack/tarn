@@ -947,6 +947,30 @@ def Split.cuts (s : Split) : Flow → Bool
 /-- What follows a call: the steps after those of the region. -/
 def Split.after (s : Split) (p : Flow) : Flow := (List.range (s.params+s.steps)).foldl (fun p _ => p.onto true) p
 
+/-- The caller graph before placement. Labels count blocks from the end.
+    Label zero is the shared procedure. It takes just its source arguments.
+    The physical program may specialize its return stack at each depth. -/
+private partial def Split.caller (s : Split) (p : Flow) (below : Nat) : List Block :=
+  match p.until s.cuts with
+  | some (body,.choose i a b) =>
+    let no := s.caller b below
+    let yes := s.caller a (below + no.length)
+    let left := below + no.length
+    ⟨body,.branch i (left + yes.length - 1) (left - 1)⟩ :: yes ++ no
+  | some (body,q) =>
+    let args := (List.range s.params).filterMap fun k =>
+      match (List.range k).foldl (fun p _ => Flow.onto true p) q with
+      | .alias x _ _ => some x
+      | _ => none
+    let params := (List.range s.params).map (s.base + ·)
+    let rest := s.caller (s.after q) below
+    ⟨body,.call 0 (below + rest.length - 1) params args⟩ :: rest
+  | none => [⟨p.splice .pass,.stop⟩]
+
+def Split.program (s : Split) : Program :=
+  if s.steps == 0 then s.entry.program else
+  ⟨s.entry.nodes,s.caller s.entry.body 1 ++ [⟨s.body,.back⟩]⟩
+
 /-- `Flow.bodies` where blocks end at calls as well. The blocks of the region
     come last. -/
 partial def Split.bodies (s : Split) (p : Flow) (xs : List Exit) : List Flow × List Exit :=

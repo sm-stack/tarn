@@ -471,6 +471,21 @@ theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes =
   rw [procedure_eval hn h.1.2 (fun _ _ _ _ => rfl),h.1.1,splice_eval _ _ .pass _ _ _ h.2]
   rfl
 
+/-- The proof before placement refers only to procedure parameters. The
+    certificate can specialize stack depths or inline individual calls. -/
+theorem Program.does_selective {a b : Entry} {source bs : List Block} {w l code info n}
+    (same : b.Same a) (v : Valid b.nodes w) (names : named 0 b.nodes = true)
+    (src : recalls source b = true)
+    (ok : wired b.nodes.length (extras b.nodes.length bs) bs (bs.length-1) .pass = true)
+    (expanded : spliced b.nodes.length bs (bs.length-1) .pass =
+      spliced b.nodes.length source (source.length-1) .pass)
+    (start : (⟨b.nodes,bs⟩ : Program).starts info = true) (count : bs.length = n)
+    (checked : stretchOk b.nodes w l code info bs n = true) : Does code l.image l.data a := by
+  subst count
+  have routes := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp src).1).2
+  refine Program.does_of ((Program.selective names ok routes expanded).trans ?_) v start checked
+  exact funext fun image => funext fun args => (Program.same_calls names src image args).trans (same image args)
+
 /-- `Program.does` for a program with regions. -/
 theorem Program.does_calls {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (names : named 0 b.nodes = true) (is : recalls bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true)

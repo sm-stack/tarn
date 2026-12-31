@@ -36,6 +36,12 @@ private def checkProcedure : Except String Bool := do
   let (a,g) ← lowerMany dispatch.ap
   let some m ← Sharing.find a g.nodes.toArray | throw "no shared procedure"
   let s := m.split
+  let bs := s.program.blocks
+  unless recalls bs s.entry && bs.countP (·.exit.calls) == 3 do throw "wrong caller graph"
+  let mutant := bs.map fun b => match b.exit with
+    | .call _ r _ _ => {b with exit := .goto r}
+    | _ => b
+  if recalls mutant s.entry then throw "missing calls accepted"
   let tr ← Sharing.follow_ m.tidied.entry s.entry s.orig s.base
   let mat : Match := ⟨bare m.tidied.entry.nodes,bare s.entry.nodes,.nil,.nil⟩
   let check := mirror mat tr {} none [] m.tidied.entry.body
