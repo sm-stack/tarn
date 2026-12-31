@@ -458,6 +458,78 @@ theorem linkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
   refine checkedCall ok pin room small words to_ v h (arguments_ok _ inputs small) ?_ k
   exact (RunWith.pure.inj (link noEnv EVM.blank)).1
 
+/-- An ordered body may contain turns, joins and local buffers. Its
+    return jump discharges the same stack interface as a straight span.
+    The first local slots hold the arguments from the prologue. -/
+def orderedBodyCheck (g : Nodes) (w : Witness) (l : Layout) (target : List Nat)
+    (start back arity : Nat) (p : Flow) (outputs : List Nat) : Bool :=
+  decide (l.image = 0 ∧ l.data.getD 0 = 0) && parameters w.low arity &&
+    g.all wordy && allBelowB g.length outputs && p.hands true &&
+    epilogue target back outputs.length &&
+    checkIn none g w l target p [] (cut start (.lit back :: (List.range arity).map Tag.is))
+      (some (cut back ((outputs.map w.atN).map Tag.is))) none
+
+/-- Prove the local program once with the ordinary ordered checker.
+    Every path reaching the return PC supplies the selected results from
+    its final environment, including the last iteration of a loop. -/
+theorem orderedBodyCheck_ok {g w l target start back p outputs} {cd : TxCall} {xs : List Nat}
+    (v : Valid g w) (h : orderedBodyCheck g w l target start back xs.length p outputs = true)
+    (small : ∀ x ∈ xs, x < W) :
+    From cd target (frame ⟨start,back::xs,fun _ => 0⟩ EVM.blank [])
+      ((Program.mk g [⟨p.splice (.finish outputs),.stop⟩]).enter xs noEnv cd EVM.blank) := by
+  simp only [orderedBodyCheck,Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨image,data⟩,params⟩,words⟩,below⟩,hands⟩,exit⟩,checked⟩ := h
+  let e := assign noEnv (List.range xs.length) xs
+  let k : Tail := fun a s => .pure (outputs.map (value g cd a)) s
+  have run := checkIn_ok (arms := none) v cd {} image.symm data (by intros; contradiction)
+    p [] _ _ none (fun _ => True) k checked (fun _ _ => Low.nil)
+  have claim : Resume w.low target cd {} (cut start (.lit back :: (List.range xs.length).map Tag.is))
+      (fun _ => True) (p.run g cd {} k) := by
+    apply run
+    intro d t _ a own m hz ha hm
+    have eq := Option.some.inj (show some (cut back ((outputs.map w.atN).map Tag.is)) = some t from hz.2)
+    subst t
+    have stack := resultStack _ hm.2.1
+    change m.stack = (outputs.map w.atN).map (value w.low cd a) at stack
+    rw [refs v cd a ha outputs below] at stack
+    have pc : m.pc = back := hm.1
+    have bounded : ∀ y ∈ outputs.map (value g cd a), y < W := by
+      intro y hy
+      obtain ⟨i,_,rfl⟩ := List.mem_map.mp hy
+      exact value_lt words ha cd i
+    rw [Extra.full_ret]
+    cases m
+    simp only at stack pc
+    subst_vars
+    exact epilogue_ok _ bounded (by simpa only [List.length_map] using exit) _
+  have bounded : Bounded e := assign_lt _ _ (fun _ => (by decide : 0 < W)) small
+  have go := claim e EVM.blank ⟨start,back::xs,fun _ => 0⟩ trivial bounded
+    ⟨rfl,⟨rfl,arguments_ok _ params small⟩,memOk_nil' _⟩
+  rw [Extra.full_ret] at go
+  change From cd target _ ((p.splice (.finish outputs)).eval (value g cd) cd {}
+    (fun _ _ => .halts) e EVM.blank)
+  rw [splice_eval _ _ (.finish outputs) _ p _ hands]
+  exact go
+
+/-- A returning ordered helper consumes the Reader's link after the
+    calldata prefix and the child body have been checked independently. -/
+theorem orderedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
+    {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
+    {g w l p outputs}
+    (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
+    (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
+    (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
+    (v : Valid g w) (h : orderedBodyCheck g w l target start done_ xs.length p outputs = true)
+    (link : ∀ e s, (Program.mk g [⟨p.splice (.finish outputs),.stop⟩]).enter xs e
+        (child copy cd addr mem base xs) s = Run.returns ys s)
+    (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
+      (wordsBytes ys)) out) :
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
+  refine crossing_ok ok pin room small words to_ (fun _ _ => ?_) k
+  have run := orderedBodyCheck_ok (cd := child copy cd addr mem base xs) v h small
+  rw [link noEnv EVM.blank] at run
+  exact run
+
 private theorem takeWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
     {stack : List Nat} (ids : List Nat)
     (h : Rel (TagOk P cd.toCall noLoops e g) (ids.map Tag.is ++ tail) stack) :

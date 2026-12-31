@@ -606,3 +606,49 @@ private def readsInput (offset : String) (copy : Bool) : Except String Bool := d
 #guard (readsInput "40" true).toOption.isNone
 #guard (readsInput "41" false).toOption.isNone
 end Returning
+
+namespace OrderedChild
+open Tarn.Tx.Procedure Tarn.Tx.DAG
+
+-- The input is the trip count. The return PC stays below the count
+-- and index on each turn, then the child returns the final index.
+private def nodes : Nodes := [.wvar 0,.num 0,.num 1,.wvar 3,.op .lt [3,0],.op .add [3,2]]
+private def w : Witness := ⟨nodes,List.range 6,[],[],[],[]⟩
+private def counted : Flow := .loop ⟨3,1,4,5,0,[],[],false⟩ (.next [] []) .pass
+private def childCode (latch : Nat) : List Nat :=
+  [0x5f,0x35,0x61,0,28, 0x5b,0x90,0x5f,
+   0x5b,0x81,0x81,0x10,0x61,0,20,0x57, 0x90,0x50,0x90,0x56,
+   0x5b,0x60,1,0x01,0x61,0,latch,0x56,
+   0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+private def pieces := layout [(5,⟨3,[]⟩),(8,⟨5,[4]⟩),(16,⟨3,[]⟩),(20,⟨4,[5]⟩)]
+  [(8,cut 8 [.is 3,.is 0,.lit 28])]
+private theorem countedOk : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [3] = true := by decide +kernel
+example : orderedBodyCheck nodes w pieces (childCode 5) 5 28 1 counted [3] = false := by decide +kernel
+example : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [0] = false := by decide +kernel
+
+private def entry : Program := ⟨nodes,[⟨counted.splice (.finish [3]),.stop⟩]⟩
+
+theorem countedRuns (cd : TxCall) (n : Nat) (h : n < W) (input : loadWord cd.data 0 = n) :
+    Runs cd EVM.blank (childCode 8) (entry.enter [n] Kernel.noEnv cd EVM.blank) := by
+  have valid : DAG.Valid nodes w := by
+    refine ⟨bare_ok _,bare_ok _,fun _ _ i _ hi => ?_⟩
+    change i < 6 at hi
+    have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
+    rcases this with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
+  have go := orderedBodyCheck_ok (xs := [n]) (cd := cd) valid countedOk (by simpa using h)
+  have enter : prologue (childCode 8) 1 28 = some 5 := by decide +kernel
+  unfold prologue at enter
+  obtain ⟨pc,loads,push⟩ := Option.bind_eq_some_iff.mp enter
+  obtain ⟨_,step,eq⟩ := PackedCall.cons push
+  cases eq
+  refine PackedCall.loads_ok [n] (fun _ => 0) (fun i hi => ?_) loads ?_
+  · have : i = 0 := by change i < 1 at hi; omega
+    subst i
+    exact input
+  exact onward (step_next (i := .push 28) step rfl) go
+
+/-- info: 'OrderedChild.countedRuns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms countedRuns
+/-- info: 'Tarn.Tx.Procedure.orderedCall' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.orderedCall
+end OrderedChild
