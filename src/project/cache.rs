@@ -216,3 +216,23 @@ fn the_cache_stays_under_its_cap() {
     assert_eq!(epochs(root).len(), 2);
     assert!(cache.epoch.exists());
 }
+
+#[test]
+fn another_compiler_reads_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join(".tarn/cache");
+    let other = root.join("1234567890abcdef");
+    fs::create_dir_all(other.join("codes")).unwrap();
+    fs::write(other.join("codes/old"), "unrelated compiler").unwrap();
+    fs::File::open(&other).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    fs::create_dir(root.join("abcdef1234567890")).unwrap();
+    let cache = Cache::open(tmp.path()).unwrap();
+    assert_ne!(cache.epoch, other);
+    assert!(!cache.epoch.join("codes").exists());
+    let mut cmd = Command::new("tarn");
+    configure(&mut cmd, Some(&cache));
+    let (_, path) = cmd.get_envs().find(|(k, _)| *k == "TARN_CACHE").unwrap();
+    assert_eq!(path, Some(cache.epoch.as_os_str()));
+    drop(cache);
+    assert!(!other.exists());
+}

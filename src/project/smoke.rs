@@ -814,3 +814,34 @@ fn variants_side_by_side_give_the_serial_trace() {
         }
     }
 }
+
+#[test]
+fn a_stretch_from_disk_is_the_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, include_str!("../regression/wide.graph")).unwrap();
+    let mut first = None;
+    for jobs in ["1", "4"] {
+        for mode in ["off", "cold", "warm"] {
+            let out = root.join(format!("{jobs}-{mode}"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            cmd.arg("lean").arg(&graph).arg(&out)
+                .args(["Witness", "--verify-ir", "--beam", "2", "--moves", "3", "--again", "0"])
+                .env_remove("TARN_CACHE").env("TARN_TIME", "1").env("TARN_JOBS", jobs);
+            if mode != "off" { cmd.env("TARN_CACHE", root.join(jobs)); }
+            if mode == "warm" { cmd.env("TARN_CACHE_VERIFY", "1"); }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|entry| {
+                let e = entry.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            assert!(first.get_or_insert_with(|| files.clone()) == &files, "{jobs} {mode}");
+            if mode == "warm" {
+                let log = String::from_utf8(result.stdout).unwrap();
+                assert!(log.contains("stretch hits=") && !log.contains("stretch hits=0 "), "{log}");
+            }
+        }
+    }
+}

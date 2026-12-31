@@ -194,13 +194,27 @@ mod tests {
             let log = File::options().append(true).open(log).unwrap();
             join().unwrap();
             let trials = Trials::new(12);
-            std::thread::scope(|scope| for worker in 0..super::super::Analysis::workers() {
-                let (trials, mut log) = (&trials, &log);
-                scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
-                    log.write_all(b"+").unwrap();
-                    std::thread::sleep(Duration::from_millis(15));
-                    log.write_all(b"-").unwrap();
-                });
+            let layout = |mut file: &File| {
+                file.write_all(b"+").unwrap();
+                std::thread::sleep(Duration::from_millis(15));
+                file.write_all(b"-").unwrap();
+            };
+            std::thread::scope(|scope| {
+                // The first process has room for a variant. Its permit and
+                // the nested uniform workers must count against the same cap.
+                if let Some(worker) = Variant::reserve() {
+                    assert!(trials.next(0).is_some());
+                    let log = &log;
+                    scope.spawn(move || worker.run(|| layout(log)));
+                } else {
+                    assert_ne!(log.metadata().unwrap().len(), 0);
+                }
+                for worker in 0..super::super::Analysis::workers() {
+                    let (trials, log) = (&trials, &log);
+                    scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
+                        layout(log);
+                    });
+                }
             });
             return;
         }
