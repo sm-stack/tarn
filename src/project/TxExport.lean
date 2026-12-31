@@ -207,6 +207,13 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
   return none
 
 open Lean Elab in
+elab "procedure_bodies% " entry:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo entry
+  let bodies := name ++ `read.procedureBodies
+  if (← getEnv).contains bodies then return mkConst bodies
+  return toExpr ([] : List String)
+
+open Lean Elab in
 elab "packable% " entry:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo entry
   let some (.defnInfo d) := (← getEnv).find? name | return toExpr false
@@ -264,7 +271,10 @@ def main (args : List String) : IO Unit := do
           let out ← IO.setStdout (.ofHandle h)
           try
             graph.print
-            for site in sites do IO.println site.line
+            unless sites.isEmpty do
+              for body in (procedure_bodies% _root_.@ENTRY@), i in [0:] do
+                IO.println s!"PROC BODY {i} {body}"
+              for site in sites do IO.println site.line
           finally discard <| IO.setStdout out
       (← IO.getStdout).flush
       if scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))

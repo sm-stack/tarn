@@ -4,6 +4,7 @@
 use super::*;
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use crate::words::Shared;
+use std::sync::Arc;
 
 /// Two different reasons to retain a procedure in a gas layout. A cold
 /// call can pay for itself in bytes. A substantial computation can also
@@ -13,6 +14,7 @@ use crate::words::Shared;
 pub enum ProcedureTrial {
     Cold,
     Substantial,
+    Declared,
     All,
 }
 
@@ -21,6 +23,7 @@ pub struct WordSite {
     procedure: u32,
     args: Vec<u32>,
     results: Vec<u32>,
+    declared: Option<Arc<Shape>>,
 }
 
 impl WordSite {
@@ -33,18 +36,42 @@ impl WordSite {
             return None;
         }
         let results = args.split_off(count);
-        Some(Self { procedure, args, results })
+        Some(Self { procedure, args, results, declared: None })
+    }
+
+    /// Each local program is written once in the ordinary word graph
+    /// language. Share its graph among all projections of the same helper.
+    pub fn read(text: &str) -> Vec<Self> {
+        let mut bodies = HashMap::new();
+        let mut sites = Vec::new();
+        for line in text.lines() {
+            if let Some(source) = line.strip_prefix("PROC BODY ") {
+                let Some((id, graph)) = source.split_once(' ') else { continue };
+                let Ok(procedure) = id.parse::<u32>() else { continue };
+                let parsed = crate::graph::parse(&graph.replace('|', "\n"));
+                let Ok([body]) = <[Body; 1]>::try_from(parsed.bodies) else { continue };
+                let nodes = body.graph.nodes;
+                let outputs = body.next;
+                bodies.insert(procedure, Arc::new(Shape { procedure, nodes, outputs }));
+            } else if let Some(site) = Self::parse(line) {
+                sites.push(site);
+            }
+        }
+        for site in &mut sites {
+            site.declared = bodies.get(&site.procedure).cloned();
+        }
+        sites
     }
 
     fn after(&self, map: &[u32]) -> Option<Self> {
         let ids = |xs: &[u32]| {
             xs.iter().map(|&x| map.get(x as usize).copied().filter(|&n| n != u32::MAX)).collect::<Option<Vec<_>>>()
         };
-        Some(Self { procedure: self.procedure, args: ids(&self.args)?, results: ids(&self.results)? })
+        Some(Self { procedure: self.procedure, args: ids(&self.args)?, results: ids(&self.results)?, declared: self.declared.clone() })
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Shape {
     procedure: u32,
     nodes: Vec<FNode>,
@@ -52,6 +79,58 @@ struct Shape {
 }
 
 impl Shape {
+    fn pure(node: &FNode) -> bool {
+        use FNode::*;
+        matches!(*node, Num(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_) | And(..) | WAdd(..) | WSub(..) | WMul(..)
+                | WDiv(..) | WMod(..) | Or(..) | Xor(..) | Not(_) | Clz(_) | WShl(..) | WAddMod(..) | WMulMod(..)
+                | ShlBy(..) | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..))
+    }
+
+    /// Check that each instruction projects into this caller. Several
+    /// formal parameters can denote the same argument. A rewrite across
+    /// the boundary may instead require a specialized body.
+    fn project(&self, graph: &FGraph, site: &WordSite) -> Option<HashMap<u32, u32>> {
+        for (id, node) in self.nodes.iter().enumerate() {
+            let valid = if id < site.args.len() {
+                *node == FNode::WVar(id as u32)
+            } else {
+                Self::pure(node) && node.reads().into_iter().all(|i| i < id as u32)
+            };
+            if !valid { return None; }
+        }
+        let first = *site.results.iter().min()?;
+        if self.nodes.len() < site.args.len() || self.outputs.len() != site.results.len() || site.args.iter().any(|&i| i >= first)
+            || site.results.iter().collect::<HashSet<_>>().len() != site.results.len() {
+            return None;
+        }
+        let mut todo: Vec<_> = self.outputs.iter().copied().zip(site.results.iter().copied()).collect();
+        let mut image = vec![None; self.nodes.len()];
+        let mut local = HashMap::new();
+        while let Some((id, caller)) = todo.pop() {
+            let entry = image.get_mut(id as usize)?;
+            if let Some(seen) = *entry {
+                if seen != caller { return None; }
+                continue;
+            }
+            *entry = Some(caller);
+            // A nested call must have an unambiguous inverse here. A
+            // caller may have identified two different formals via CSE.
+            local.entry(caller).and_modify(|i| *i = None).or_insert(Some(id));
+            let node = &self.nodes[id as usize];
+            if let FNode::WVar(slot) = *node {
+                if id != slot || *site.args.get(slot as usize)? != caller { return None; }
+                continue;
+            }
+            let actual = graph.nodes.get(caller as usize)?;
+            if node.reading(|_| 0) != actual.reading(|_| 0) { return None; }
+            for (input, source) in node.reads().into_iter().zip(actual.reads()) {
+                if input >= id || source >= caller { return None; }
+                todo.push((input, source));
+            }
+        }
+        Some(local.into_iter().filter_map(|(caller, id)| Some((caller, id?))).collect())
+    }
+
     fn of(graph: &FGraph, site: &WordSite) -> Option<(Self, HashMap<u32, u32>)> {
         use FNode::*;
         let start = *site.results.iter().min()?;
@@ -78,11 +157,8 @@ impl Shape {
                 continue;
             }
             let node = graph.nodes.get(id as usize)?;
-            match *node {
-                Num(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_) | And(..) | WAdd(..) | WSub(..) | WMul(..)
-                | WDiv(..) | WMod(..) | Or(..) | Xor(..) | Not(_) | Clz(_) | WShl(..) | WAddMod(..) | WMulMod(..)
-                | ShlBy(..) | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..) => {}
-                _ => return None,
+            if !Self::pure(node) {
+                return None;
             }
             let mut complete = true;
             for input in node.reads() {
@@ -123,9 +199,16 @@ fn factor(
     let mut keys = HashMap::new();
     for site in sites {
         let Some(mut site) = site.after(&shared.to) else { continue };
-        let mut args = HashSet::new();
-        site.args.retain(|a| args.insert(*a));
-        let Some((shape, _)) = Shape::of(&graph, &site) else { continue };
+        let shape = if matches!(mode, ProcedureTrial::Declared) {
+            let Some(body) = site.declared.as_deref() else { continue };
+            if body.project(&graph, &site).is_none() { continue; }
+            body.clone()
+        } else {
+            let mut args = HashSet::new();
+            site.args.retain(|a| args.insert(*a));
+            let Some((body, _)) = Shape::of(&graph, &site) else { continue };
+            body
+        };
         let Some(id) = flat.at(site.results[0]) else { continue };
         let work = shape.nodes.len().saturating_sub(site.args.len());
         let saved = work * 4;
@@ -182,7 +265,11 @@ fn factor(
         let mut local = FGraph::over(graph.modulus);
         local.nodes.clone_from(&shape.nodes);
         if !children.is_empty() {
-            let (_, map) = Shape::of(&shared.graph, &calls[0])?;
+            let map = if matches!(mode, ProcedureTrial::Declared) {
+                shape.project(&shared.graph, &calls[0])?
+            } else {
+                Shape::of(&shared.graph, &calls[0])?.1
+            };
             let mut inner = Vec::new();
             for &node in map.keys() {
                 let Some(&(callee, site)) = children.get(&node) else { continue };
@@ -389,6 +476,24 @@ mod tests {
     use crate::words::AtOnce;
 
     #[test]
+    fn a_local_program_projects_only_at_its_declared_arguments_and_results() {
+        let graph = crate::graph::parse("W 0\nW 32\nwsub 0 1\nwmul 0 1\nwsub 0 0\nwmul 0 0\nO 2 3 4 5\n").graph;
+        let text = "PROC BODY 7 B|WV 0|WV 1|wsub 0 1|wmul 0 1|N 2 3\nPROC 7 2 0 1 2 3\nPROC 7 2 0 0 4 5";
+        let sites = WordSite::read(text);
+        let body = sites[0].declared.as_ref().unwrap();
+        assert!(Arc::ptr_eq(body, sites[1].declared.as_ref().unwrap()));
+        assert_eq!(body.project(&graph, &sites[0]).unwrap()[&1], 1);
+        assert!(!body.project(&graph, &sites[1]).unwrap().contains_key(&0));
+        for change in ["PROC 7 2 1 0 2 3", "PROC 7 2 0 1 3 2", "PROC 7 1 0 2 3"] {
+            assert!(body.project(&graph, &WordSite::parse(change).unwrap()).is_none());
+        }
+        for extra in ["W 32", "WV 2"] {
+            let bad = WordSite::read(&text.replace("|N", &format!("|{extra}|N")));
+            assert!(bad[0].declared.as_ref().unwrap().project(&graph, &bad[0]).is_none());
+        }
+    }
+
+    #[test]
     fn a_hot_use_can_stay_inline_beside_shared_cold_uses() {
         let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
         let mut sites = Vec::new();
@@ -398,7 +503,7 @@ mod tests {
                 text += &format!("wadd {prior} 3\n");
                 prior = 4 + i * 10 + k;
             }
-            sites.push(WordSite { procedure: 0, args: vec![i, 3], results: vec![prior] });
+            sites.push(WordSite { procedure: 0, args: vec![i, 3], results: vec![prior], declared: None });
         }
         text += "effect Return - 13 23 33\nO 34\n";
         let src = crate::graph::parse(&text);

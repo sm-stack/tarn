@@ -81,18 +81,24 @@ private partial def components (type x : Expr) : MetaM (List Expr) := do
 
 /-- Prove each reified word body at symbolic inputs before lowering the
     caller. Its numbered parameters are local to this declaration. -/
-private def linkProcedure (proc : DAG.WordProcedure) : MetaM Unit := do
+private def linkProcedure (proc : DAG.WordProcedure) : MetaM String := do
   let some body := (wordBodies.getState (← getEnv)).toList.find? (·.getPrefix.toString == proc.name)
     | throwError "missing word procedure {proc.name}"
   let name := body.getPrefix
   let link := name ++ `link1
-  if (← getEnv).contains link then return
   let info ← getConstInfo (name ++ `link0)
   let nodes := (List.range proc.arity).map Kernel.Node.wvar ++ proc.body.toList
   -- The finish line has its own effect slot, just as in the root graph.
   let nodes := nodes ++ [.wvar nodes.length]
   let raw : DAG.Entry := ⟨nodes,.finish proc.outputs⟩
   let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := proc.arity))
+  let .finish ids := result.entry.body | throwError "expected a returning word procedure"
+  let ops := match result.entry.nodes.reverse with
+    | .wvar i :: rest => if i ≥ proc.arity then rest.reverse else result.entry.nodes
+    | _ => result.entry.nodes
+  let lines ← IO.ofExcept (ops.mapM exportKernelNode)
+  let text := "|".intercalate ("B" :: lines ++ ["N " ++ " ".intercalate (ids.map toString)])
+  if (← getEnv).contains link then return text
   let graph := name ++ `graph
   let localNodes := name ++ `nodes
   let program := name ++ `program
@@ -152,6 +158,8 @@ private def linkProcedure (proc : DAG.WordProcedure) : MetaM Unit := do
         let value ← mkLambdaFVars args proof
         if let some e ← addWithin (.thmDecl {name := name ++ `link, type, value, levelParams := []}) then throw e
 
+  return text
+
 /-- Define `name` as the entry of the arms `ap`. More than `lookups` nodes are
     definitions of their own, each with the next behind it: Lean's compiler goes
     about six calls deeper for every element of a list that is written out. For
@@ -162,7 +170,10 @@ def addRead (name ap : Name) : MetaM Nat := do
     | .program defs root => (defs,root)
     | root => ([],root)
   let procedures ← IO.ofExcept (DAG.wordProcedures defs)
-  for proc in procedures do linkProcedure proc
+  if !procedures.isEmpty then
+    let bodies ← procedures.toList.mapM linkProcedure
+    addAndCompile (.defnDecl {name := name ++ `procedureBodies, levelParams := [],
+                              type := toTypeExpr (List String), value := toExpr bodies, hints := .regular 0, safety := .safe})
   let entry ← match DAG.lowerBodies procedures root with
     | .ok (entry,_,_) => pure entry
     | .error msg => throwError msg

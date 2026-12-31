@@ -86,6 +86,8 @@ private def callsInTurn : Bool :=
   | _ => false
 
 #guard callsInTurn
+#guard mixEntry.read.procedureBodies.length == 2
+#guard mixEntry.read.procedureBodies.head? == some "B|WV 0|WV 1|wadd 0 1|wmul 0 1|N 2 3"
 
 open Tarn.Tx.DAG in
 private def forwardCall : Arms :=
