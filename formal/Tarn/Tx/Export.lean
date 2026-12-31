@@ -644,6 +644,12 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
         let entries ← entries.mapM fun | .num x => pure x | _ => throw "a table has an entry that is no number"
         let k ← scalar ctx at_
         let j ← effect (dataName entries) [k]
+        -- The result can be a loop length or an array index. These
+        -- comparison nodes are proof data and have no runtime users.
+        let limit := entries.foldl max 0 + 1
+        if limit < W then
+          let hi ← node (.num limit)
+          discard <| node (.op .lt [j,hi])
         let (r,p) ← graph stays done (ctx.put (i+1) i j) rest
         return (r,.read (.data entries k) j p)
     if let (.log,.num n :: xs) := (op,xs) then

@@ -363,7 +363,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       -- Closing a table consumes no code. The next span belongs to its caller.
       if closing then fin fs stop size s else ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
   | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
-      (leads g w code base o closing p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (readFacts g q j fs) stop)
   | .look q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => lookB g w stop code t q j).bind
       (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .said off j p,fin,up,fs,stop,s => ((o.go s).bind fun t => sayB g w stop code base t off j).bind
@@ -792,7 +792,7 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
   let o := l.way w code base
   match p with
   | .read q j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => loadB g w x.stop code base x.fs t q j).map
-      ({x with fs := kept g [j] x.fs, s := ·})) none
+      ({x with fs := readFacts g q j x.fs, s := ·})) none
   | .look q j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => lookB g w x.stop code t q j).map
       ({x with fs := kept g [j] x.fs, s := ·})) none
   | .said off j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => sayB g w x.stop code base t off j).map

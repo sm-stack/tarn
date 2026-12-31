@@ -775,18 +775,67 @@ private theorem held_above {g cd gr stop e mem mem'} (low : 32 ≤ gr.lit) (same
 def loadB (g : Nodes) (w : Witness) (stop : Stop) (code : List Nat) (base : Nat) (fs : List Nat) (s : CState) (q : Read) (j : Nat) : Option CState :=
   cond (stop.calm g [j] && (q.single || Nat.ble 32 base)) (reads g w code s fs q j) none
 
+/-- Two optional proof nodes following a ROM read give an exclusive upper
+    bound. Recheck every literal, including the default for a missing entry. -/
+def readFacts (g : Nodes) (q : Read) (j : Nat) (fs : List Nat) : List Nat :=
+  let rest := kept g [j] fs
+  match q with
+  | .data xs _ =>
+    let c := bare g
+    match c.node (j+1) with
+    | some (.num n) =>
+      if 0 < n ∧ xs.all (Nat.blt · n) ∧ c.node j = some (.wvar j) ∧
+          c.node (j+2) = some (.op .lt [j,j+1]) then (j+2)::rest else rest
+    | _ => rest
+  | _ => rest
+
+private theorem table_lt {xs : List Nat} {n} (pos : 0 < n) (all : xs.all (Nat.blt · n) = true)
+    (k : Nat) : xs.getD k 0 % W < n := by
+  apply Nat.lt_of_le_of_lt (Nat.mod_le ..)
+  rw [List.getD_eq_getElem?_getD]
+  cases h : xs[k]? with
+  | none => exact pos
+  | some x => exact Nat.blt_eq.mp (List.all_eq_true.mp all x (List.mem_of_getElem? h))
+
+private theorem readFacts_ok {g cd e fs} (lo : Low g cd e fs) (q : Read) (j : Nat)
+    (own : Own) (ex : Extra) :
+    Low g cd (bindWord e j (q.get cd own ex (value g cd e))) (readFacts g q j fs) := by
+  have known := kept_ok lo (same_bind e j (q.get cd own ex (value g cd e)))
+  unfold readFacts
+  dsimp only
+  split
+  · rename_i xs i
+    split
+    · rename_i n bound
+      split
+      · rename_i ok
+        obtain ⟨pos,all,node,test⟩ := ok
+        let u := bindWord e j (xs.getD (value g cd e i) 0 % W)
+        have a : value g cd u j = xs.getD (value g cd e i) 0 % W :=
+          (Kernel.den_wvar _ _ _ _ _ (ctx_node (bare_ok g) node)).trans (bound_at ..)
+        have b : value g cd u (j+1) = n := Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) bound)
+        have yes : value g cd u (j+2) = if value g cd u j < value g cd u (j+1) then 1 else 0 :=
+          Kernel.den_op P cd.toCall Kernel.noLoops u g (ctx_node (bare_ok g) test)
+            (⟨by omega,by omega,trivial⟩ : allBelow _ [_,_])
+        rw [a,b,ite_eq_left (table_lt pos all _)] at yes
+        exact known.test (Nat.le_of_eq yes) (by change value g cd u (j+2) ≠ 0; rw [yes]; decide)
+      · exact known
+    · exact known
+  · exact known
+
 theorem load_open {z g w gr stop code base fs cd ex s q j t k} (v : Valid g w) (hb : gr.lit = base) (h : loadB g w stop code base fs s q j = some t)
     (lo : ∀ e, z e → Low g cd e fs)
-    (next : Going g w gr stop code cd ex t (Reach [j] z) k) :
+    (next : Going g w gr stop code cd ex t (fun e => Reach [j] z e ∧ Low g cd e (readFacts g q j fs)) k) :
     Going g w gr stop code cd ex s z fun e own => k (bindWord e j (q.get cd own ex (value g cd e))) own := by
   intro e own m hz he hm hh
+  have facts := readFacts_ok (lo e hz) q j own ex
   obtain ⟨ok,h⟩ := of_cond h
   obtain ⟨calm,room⟩ := Bool.and_eq_true_iff.mp ok
   unfold reads at h
   split at h
   · obtain ⟨m',hm',same,run⟩ := dataAt_run (ex := ex) (own := own) v h he hm (lo e hz)
     have low : 32 ≤ gr.lit := hb ▸ Nat.le_of_ble_eq_true room
-    exact run _ (next _ own m' (reach_bind hz j _) (bounded he (Nat.mod_lt _ (by decide))) hm'
+    exact run _ (next _ own m' ⟨reach_bind hz j _,facts⟩ (bounded he (Nat.mod_lt _ (by decide))) hm'
       (held_above low same (held_same calm (same_bind _ _ _) hh)))
   simp only [load,opcode_eq] at h
   split at h <;> try contradiction
@@ -801,7 +850,7 @@ theorem load_open {z g w gr stop code base fs cd ex s q j t k} (v : Valid g w) (
       | exact Nat.mod_lt _ (by decide)
       | exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide : 2^160 < W)
   refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
-    (next _ _ _ (reach_bind hz j a) (bounded he ha) ⟨rfl,bound v ha node fr hs,rebind_mem fr a hm.2.2⟩ (held_same calm (same_bind _ _ _) hh))
+    (next _ _ _ ⟨reach_bind hz j a,facts⟩ (bounded he ha) ⟨rfl,bound v ha node fr hs,rebind_mem fr a hm.2.2⟩ (held_same calm (same_bind _ _ _) hh))
   rw [EVM.step,show (frame m own ex.ret).pc = s.pc from hm.1,dec]
   obtain ⟨pc,st,mem⟩ := m
   simp only at eq
@@ -3109,15 +3158,16 @@ private theorem directlyBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk
     · cases h
 
 def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
-  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowByCases c fs i n
+  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowReverse c fs i n || belowByCases c fs i n
 
 private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (lt : ∀ j, value g cd e j < W)
     (h : isBelow (bare g) fs i n = true) : value g cd e i < value g cd e n := by
   simp only [isBelow,Bool.or_eq_true] at h
-  rcases h with ((h | h) | h) | h
+  rcases h with (((h | h) | h) | h) | h
   · exact directlyBelow_ok l (bare_ok g) h
   · exact ordered_ok l lt h
   · exact belowBySub_ok l lt h
+  · exact belowReverse_ok l lt h
   · exact belowByCases_ok l lt h
 
 /-- Node `a` is where word `i` of the region lies, which ends after `n` words. -/
@@ -3410,7 +3460,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
     Grow → (List Nat → Stop → Nat → CState → Bool) → Stand → List Nat → Stop → Nat → CState → Option Turn → Bool
   | .done size,fin,_,fs,stop,_,s,turn => turn.isNone && ((o.go s).any (fin fs stop size) || fin fs stop size s)
   | .read q j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => loadB g w stop code base fs t q j).any
-      (check g w code base o p fin up (kept g [j] fs) stop B · turn)
+      (check g w code base o p fin up (readFacts g q j fs) stop B · turn)
   | .look q j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => lookB g w stop code t q j).any
       (check g w code base o p fin up (kept g [j] fs) stop B · turn)
   | .said off j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => sayB g w stop code base t off j).any
@@ -4148,8 +4198,12 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
   | .read q j p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨calm,u,⟨t,ht,hu⟩,h⟩ := h
-    exact way.go hb ht (load_open v hb hu (fun e hz => (fit e hz).1) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (inside_reach calm (Bool.and_eq_true_iff.mp (of_cond hu).1).1 fit)
-      (ends.mono (reachB_reach (by simp [Grow.binds]) fun _ h => List.mem_cons_of_mem _ h) fun _ h => h)))
+    refine way.go hb ht (load_open v hb hu (fun e hz => (fit e hz).1)
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (fun e hz => ?_)
+        (ends.mono (fun e r => ?_) fun _ h => h)))
+    · exact ⟨hz.2,(inside_reach calm (Bool.and_eq_true_iff.mp (of_cond hu).1).1 fit e hz.1).2⟩
+    · exact reachB_reach (xs := [j]) (ys := p.binds) (by simp)
+        (fun _ h => List.mem_cons_of_mem _ h) e (reachB_le (fun _ h => h) (fun _ h => h.1) e r)
   | .look q j p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨calm,u,⟨t,ht,hu⟩,h⟩ := h

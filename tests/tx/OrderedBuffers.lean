@@ -304,3 +304,19 @@ open Tarn.Tx.DAG in
   let g := [.num 0,.wvar 1,.num 2,.wvar 3,.num 4]
   return kept g [3] [0,2,3,4] == [0,2] && kept g [3,1] [0,2,3,4] == [0] &&
     kept g [] [0,2,3,4] == [0,2,3,4] && (kept g [1] []).isEmpty
+
+-- The table supplies m, the guard supplies k < m, and a fixed region
+-- holds n words. A reverse read at m - 1 - k also needs m ≤ n.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let g := [.wvar 0,.num 107,.op .lt [0,1],.wvar 3,.op .lt [3,0],
+            .num 1,.op .sub [0,5],.op .sub [6,3],.num 432,.num 105]
+  let facts := readFacts g (.data [10,12,18,26,74,106] 3) 0 []
+  let c := bare g
+  return facts == [2] && belowReverse c (4::facts) 7 8 &&
+    !belowReverse c facts 7 8 && !belowReverse c (4::facts) 7 9 &&
+    (readFacts g (.data [10,107] 3) 0 []).isEmpty &&
+    (readFacts g (.data [10,12] 3) 3 []).isEmpty
+
+/-- info: 'Tarn.Tx.DAG.belowReverse_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.belowReverse_ok

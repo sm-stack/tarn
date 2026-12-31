@@ -803,7 +803,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
     | .done size => fin fs stop size s
     | .read q@(.data _ i) j p => do
       let (xs,u) ← placeAt w code l (some (w.atN i)) "read of a table" (dataStart code) (loadB g w stop code base fs · q j) s
-      on xs p (kept g [j] fs) stop u
+      on xs p (readFacts g q j fs) stop u
     | .read q j p => do
       let (xs,t) ← reach w code l s
       let some u := loadB g w stop code base fs t q j | .error (halted code t s!"read {repr q} at PC {t.pc} with a buffer open")

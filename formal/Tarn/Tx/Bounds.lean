@@ -597,6 +597,41 @@ theorem belowBySub_ok {i n} (h : belowBySub (bare g) fs i n = true) :
       omega
   · cases h
 
+/-- A reverse traversal of the first m elements. The loop guard proves
+    that both subtractions are exact, even when the count can be zero. -/
+def belowReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  match c.node i with
+  | some (.op .sub [last,k]) =>
+    match c.node last with
+    | some (.op .sub [m,one]) =>
+      decide (last < i ∧ k < i ∧ m < last ∧ one < last ∧ c.node one = some (.num 1)) &&
+        ordered c fs k m 1 && ordered c fs m n 0
+    | _ => false
+  | _ => false
+
+theorem belowReverse_ok {i n} (h : belowReverse (bare g) fs i n = true) :
+    value g cd e i < value g cd e n := by
+  unfold belowReverse at h
+  split at h <;> try contradiction
+  rename_i last k nd
+  split at h <;> try contradiction
+  rename_i m one end_
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨⟨⟨a,b,c,d,num⟩,step⟩,limit⟩ := h
+  have one_eq : value g cd e one = 1 := Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) num)
+  have end_eq : value g cd e last = (value g cd e m + W - value g cd e one) % W :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) end_) (⟨c,d,trivial⟩ : allBelow _ [_,_])
+  have sub : value g cd e i = (value g cd e last + W - value g cd e k) % W :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) nd) (⟨a,b,trivial⟩ : allBelow _ [_,_])
+  have := ordered_ok l lt step
+  have := ordered_ok l lt limit
+  have := lt m
+  rw [one_eq,show value g cd e m + W - 1 = value g cd e m - 1 + W by omega,
+    Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)] at end_eq
+  rw [sub,show value g cd e last + W - value g cd e k = value g cd e last - value g cd e k + W by omega,
+    Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+  omega
+
 /-- Recompute an expression with one short loop index fixed. A shift and
     its inverse in the same address then use the same shift amount. -/
 private def atIndex (c : Ctx) (fs : List Nat) (x v : Nat) : Nat → Nat → Bounds
