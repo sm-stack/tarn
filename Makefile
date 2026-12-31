@@ -272,7 +272,7 @@ check-ethlib-morpho-glamsterdam: build
 
 # The modules by name are those that no root of the two libraries imports.
 lean:
-	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor \
+	cd formal && lake build Tarn Test +Tarn.Tx.Generate +Tarn.Tx.Constructor \
 	  +Tarn.Tx.Build +Tarn.Tx.Std +Tarn.Tx.Countdown +Tarn.Tx.Timer +Test.Tx.Measure
 
 # The opcodes `tarn pack` reads a code by are the model's.

@@ -4838,7 +4838,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
     elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
         $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
 
-@[command_elab plainKernel] def txKernel : CommandElab := fun stx => readEntry stx[1]
+elab "plain_kernel " f:ident : command => readEntry f
 
 /-- The bytes that have to follow the code of an entry, for the exporter. -/
 elab "embedded_image% " f:ident : term => do

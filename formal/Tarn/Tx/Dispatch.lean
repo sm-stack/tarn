@@ -141,11 +141,7 @@ syntax fallbackDoor := &" fallback " ident
 elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
   let id := id.getD (mkIdent `contract)
   let fs : Array Ident := ms.getElems.map fun m => ⟨m.raw[1]⟩
-  let (routes,actions) ← Prelude.contractRoutes fs (ms.getElems.map fun m => m.raw[2][0].isStrLit?)
-  let ordered := actions || recv.isSome || fall.isSome || ms.getElems.any (!·.raw[0].isNone)
-  if !ordered && !fs.isEmpty then
-    discard <| Prelude.declareContract ((← getCurrNamespace) ++ id.getId) routes
-    return
+  let routes ← Prelude.contractRoutes fs (ms.getElems.map fun m => m.raw[2][0].isStrLit?)
   let methods ← ((ms.getElems.zip fs).zip routes).mapM fun ((m,f),route) => buildMethod f (!m.raw[0].isNone) route
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"

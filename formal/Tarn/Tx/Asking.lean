@@ -18,7 +18,7 @@ import Tarn.Tx.TidyProof
 import Tarn.Tx.Follows
 import Tarn.Tx.Parts
 import Tarn.Tx.Tidying
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 open Kernel

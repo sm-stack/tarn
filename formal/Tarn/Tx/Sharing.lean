@@ -16,7 +16,7 @@
 import Tarn.Tx.Mirror
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 open Kernel

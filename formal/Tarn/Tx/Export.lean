@@ -3,7 +3,7 @@
 import Tarn.Tx.Tidying
 import Tarn.Surface.DoArr
 import Tarn.Surface.Checked
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 

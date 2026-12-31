@@ -167,7 +167,7 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
-      - name: Build the optimizer, the Lean library, its tests and tarn-gen-worker
+      - name: Build the optimizer, the Lean library and its tests
         run: make build lean opcodes
       - name: Save Lean build cache
         if: steps.lean-cache.outputs.cache-hit != 'true'

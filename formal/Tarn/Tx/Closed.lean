@@ -3,7 +3,7 @@
 import Tarn.Tx.Boundary
 import Tarn.Tx.Precompiles
 import Tarn.Proof.Precompile
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx
 

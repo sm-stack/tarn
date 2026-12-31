@@ -49,7 +49,7 @@ pub const CORE: &[Pin] = &[
     ),
     (
         "Check",
-        "44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b",
+        "06cc55e96de40813e766edbab07f44b75d5042cac6239b93d9b410f88cbae46b",
         Proved,
     ),
     (
@@ -63,11 +63,6 @@ pub const CORE: &[Pin] = &[
         Semantic,
     ),
     (
-        "IR",
-        "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
-        Semantic,
-    ),
-    (
         "Proof/WordBounds",
         "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
         Proved,
@@ -78,7 +73,7 @@ pub const CORE: &[Pin] = &[
 pub const SURFACE: &[Pin] = &[
     (
         "Prelude",
-        "6213acd954d0596fd2b611d3edef29808cb44b7a40f72d0f6213eefdcba57cd8",
+        "96dbe1a5052064627d393cec910a20a3763bb7fa1c360c3be38cb85244931324",
         HashOnly,
     ),
     (
@@ -186,7 +181,7 @@ pub fn all() -> impl Iterator<Item = &'static Pin> {
 pub const TX: &[Pin] = &[
     (
         "Kernel",
-        "b4e2c89d262dc1dd0e113bbb3805632ecf82bf2124d5fabeae63fab0493107f5",
+        "a4afb0320510fa4a7fce6c98371b1fb64459505a38b5af81df066bd98fd723bc",
         HashOnly,
     ),
     (
@@ -371,7 +366,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "1cffcfcf8d08a781d2607315d368b4237407072db9ed5504a6afb1b959b62b4b",
+        "4843041b70d0deadf6f3c5a88bbb615e06f07a68d1ea6958493f22f6e12a8366",
         HashOnly,
     ),
     (
@@ -421,12 +416,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "d7a693eb4631ddbf427890fccd6f6dc48fd32f1d3fa0b5d2ed4a81bd90ea4a9e",
+        "70e5e143b57208df5539698330502a87d463b76911d57bca93d801be68a927ec",
         HashOnly,
     ),
     (
         "Tx/Reader",
-        "42b5b8d00d2504eee7666268ff38de34c7e896f8c98d5c9f33de529513d0b36b",
+        "b768a565fe3f4e68a932aac25c82638a376f6db7396420cdd2da0539272eab25",
         HashOnly,
     ),
     (
@@ -436,7 +431,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "KernelProps",
-        "1cfad868ffd697725b0957658437ab0e74e68813c54d6a46d203919372bcbf00",
+        "9d09f0d3b880ec8893160174fd692b3d9cd6dc7c3188387b5b7cb7db6e059094",
         HashOnly,
     ),
     (
@@ -445,18 +440,8 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
-        "Proof/Build",
-        "227bbca29fa6d0ba8464f68cd1795476612bb00daaabf80303c07e941476e69d",
-        HashOnly,
-    ),
-    (
-        "Proof/Facts",
-        "a8453bca808cc56c94055615bda06b549ec49c99027559ad1f4044b11ca2f45b",
-        HashOnly,
-    ),
-    (
         "Proof/Frame",
-        "0babe233e6631520ecf7a15c05a4f09b68922d28e0005d82fb3c35a2d40461b4",
+        "a03ac59349e5138e4f7cf00478fb5614b66f1095d62d0a5b5a9dc73142eebd7d",
         HashOnly,
     ),
     (
@@ -466,7 +451,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Proof/Sound",
-        "17ede932ed492a57f275ed1267d7a1038f0249fd2b420437513db521c8320ccd",
+        "c7bf4c7985951c057fd1b78550251cd318edeef95c5ef6410bbf97e478b17c49",
         HashOnly,
     ),
     (
@@ -475,8 +460,8 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
-        "Surface/Export",
-        "f0868a436da0f45fc1012f37b1072961c7635de5f4c25a680897690595728f5e",
+        "Tx/NodeText",
+        "d4e992ba3af334171e85bd93e239b9a8f1254fbf358a1a93003790d09671f340",
         HashOnly,
     ),
     (
@@ -485,18 +470,8 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
-        "Surface/Read/Driver",
-        "e9d5f8b062b49728c005ffec7e371d3900f864236bd061bf99f4f7e5491f63c6",
-        HashOnly,
-    ),
-    (
         "Surface/Read/Link",
-        "2f72e89bd51d720d72a8924f1e01f0bab4b4809797e99862e9e370b1181ee7fa",
-        HashOnly,
-    ),
-    (
-        "Surface/Read/Program",
-        "0e1d22089c1ea309a924ac3e254460fb1172a76104571fd96ae9151ce2ebb9db",
+        "8b59b66df1ff5882f62e6058af9f2b8f6bd3e414babe66c00a4ba0c65904a788",
         HashOnly,
     ),
     (
@@ -511,7 +486,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Transform",
-        "43f8d3d270611ea09d8c2fd4a6ba876bf04b19ecc8dabc965f3ca24d6fe922b3",
+        "06c1071de5a510978218922c827796b650d17bacac7bb1ce258d2f0f878fea62",
         HashOnly,
     ),
     (

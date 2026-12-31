@@ -38,7 +38,6 @@ Nothing here is read to understand a final theorem of one function: it
 states the function, and `Plain.lean` is what the function is written with.
 A contract's theorem adds `dispatchOf` and each function's `outcome`.
 -/
-import Tarn.Proof.Build
 import Tarn.Plain
 import Tarn.Proof.Sound
 
@@ -2380,25 +2379,6 @@ def kernelOf (μ : Nat) (f : Flat) : Kernel.Compiled := ⟨f.nodes, f.outs, f.bo
 
 /-- The kernel a function's body compiles to. -/
 def Prog.kernel (μ : Nat) (p : Prog) : Kernel.Compiled := kernelOf μ (p.comp μ .nil 0 0 0 0)
-
-/-- A contract of functions read: each kernel under its selector. -/
-abbrev Kernel.Functions := List (Nat × Kernel.Compiled)
-
-/-- What a call of such a contract does: what the first function with the
-    call's selector does, and a revert with no data if no function has it. -/
-def Kernel.dispatchOf : Kernel.Functions → Call → Outcome
-  | [], _ => .reverts []
-  | (sel, k) :: rest, cd => if selector cd = sel then k.outcome cd else Kernel.dispatchOf rest cd
-
-theorem Kernel.dispatchOf_skip {sel : Nat} {k : Kernel.Compiled} {rest : Kernel.Functions} {cd : Call}
-    (h : selector cd ≠ sel) : Kernel.dispatchOf ((sel, k) :: rest) cd = Kernel.dispatchOf rest cd := by
-  simp [Kernel.dispatchOf, h]
-
-theorem Kernel.dispatchOf_hit {sel : Nat} {k : Kernel.Compiled} {rest : Kernel.Functions} {cd : Call}
-    (h : selector cd = sel) : Kernel.dispatchOf ((sel, k) :: rest) cd = k.outcome cd := by
-  simp [Kernel.dispatchOf, h]
-
-theorem Kernel.dispatchOf_none (cd : Call) : Kernel.dispatchOf [] cd = .reverts [] := rfl
 
 theorem plain_ok (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
     (p.kernel μ).denote cd = p.den μ cd noFns .nil 0 0 ∧ (p.kernel μ).outcome cd = p.out μ cd noFns .nil 0 0 := by

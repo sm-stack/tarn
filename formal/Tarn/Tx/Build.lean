@@ -2,7 +2,7 @@
    Use the same graph printer as the imperative reader. -/
 import Tarn.Tx.Countdown
 import Tarn.Tx.Generate
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 

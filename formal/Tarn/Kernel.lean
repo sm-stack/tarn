@@ -1,24 +1,6 @@
-/-
-The kernel language the checker's proofs are to be about: `Lang.lean`'s,
-with a value that may be an array of words, a loop that may stop early, a
-loop and a function that may fail, a requirement inside a body, and a hash
-of parts whose place and length are values of the run.
-
-This file is not trusted by an example: no final theorem of `examples/`
-is stated with a definition of it. A kernel written with `Build` means
-what `Lang.lean` says, and a function read from Lean means what the
-function says; `Bridge.lean` proves that a kernel of `Lang.lean` sent
-here by `up` has the outcome it has there. The kernels of `tests/array`
-are written here by hand, and their theorems state this file's `outcome`:
-there it is read, as that test's `Statements.lean` says.
-
-What it does not do: the checker for its arrays is `Region.lean` and
-`ArrLoop.lean`, with `carr` in `Check.lean`; `alit`, `amk` and `apush`
-have none, and no code is compiled from them. No reader makes an `acopy`:
-it is the optimizer's, in the copy it lowers (`RefineArr.lean`).
--/
+/- Graph operations shared by the ordered reader and the checker. -/
 import Tarn.Plain
-import Tarn.IR
+import Tarn.WordOp
 
 namespace Tarn.Kernel
 
