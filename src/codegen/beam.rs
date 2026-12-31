@@ -45,17 +45,40 @@ enum Kept {
     Nowhere,
 }
 
-impl State {
-    /// The lowest place that a value kept so can have.
-    fn free_place(&self, kept: Kept) -> Option<u16> {
-        let mut places = match kept {
-            Kept::Anywhere => 0..u16::MAX,
-            Kept::Below(n) => 0..n,
-            Kept::Nowhere => return None,
-        };
-        places.find(|place| self.mem.iter().all(|&(_, taken)| taken != *place))
+/// Every spill constraint admits a prefix of the same slots. Find the
+/// first hole once per eviction, then test it against each operand's limit.
+/// The first free slot cannot exceed the number of occupied slots.
+fn first_free(mem: &[(u32, u16)]) -> Option<u16> {
+    let mut local = [0u64; 4];
+    let mut large;
+    let groups = mem.len() / 64 + 1;
+    let used = if groups <= local.len() {
+        &mut local[..groups]
+    } else {
+        large = vec![0u64; groups];
+        &mut large[..]
+    };
+    for &(_, slot) in mem {
+        if let Some(bits) = used.get_mut(usize::from(slot) / 64) {
+            *bits |= 1 << (slot % 64);
+        }
     }
+    let group = used.iter().position(|&bits| bits != u64::MAX)?;
+    let slot = group * 64 + used[group].trailing_ones() as usize;
+    (slot < usize::from(u16::MAX)).then_some(slot as u16)
+}
 
+impl Kept {
+    fn allows(self, slot: u16) -> bool {
+        match self {
+            Kept::Anywhere => true,
+            Kept::Below(n) => slot < n,
+            Kept::Nowhere => false,
+        }
+    }
+}
+
+impl State {
     /// The state with no copy left on its stack that nothing reads, of those
     /// that a SWAP reaches.
     fn swept(mut self, need: &[u32]) -> State {
@@ -154,9 +177,10 @@ fn evict(
             .map(|depth| len - 1 - depth)
             .filter(|&at| free(at));
         let gone = reach.clone().find(|&at| dead(at));
+        let free_slot = if gone.is_none() { first_free(&state.mem) } else { None };
         let victim = |at: usize| {
             let v = state.stack[at];
-            let slot = state.free_place(kept(v))?;
+            let slot = free_slot.filter(|&slot| kept(v).allows(slot))?;
             // A distant read gives the slot on the stack to more intervening
             // instructions. Charge repeated reloads against that benefit.
             let distance = next(v);
@@ -177,7 +201,7 @@ fn evict(
             cost += 2;
             continue;
         }
-        let place = state.free_place(kept(v))
+        let place = free_slot
             .ok_or_else(|| LayoutError::StackDepth("spill slot limit exceeded".into()))?;
         let push = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
         cost += if push[0] == 0x5f { 5 } else { 6 };
@@ -779,4 +803,19 @@ pub(super) fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
         }
     }
     need
+}
+
+#[test]
+fn spill_candidates_share_the_first_free_slot_below_their_limit() {
+    for count in [0, 1, 63, 64, 65, 255, 256, 512, u16::MAX] {
+        let mut mem: Vec<_> = (0..count).rev().enumerate().map(|(i, n)| (i as u32, n)).collect();
+        assert_eq!(first_free(&mem), (count < u16::MAX).then_some(count));
+        if count == 0 { continue; }
+        let (_, hole) = mem.remove(usize::from(count) / 2);
+        assert_eq!(first_free(&mem), Some(hole));
+        assert!(Kept::Anywhere.allows(hole));
+        assert!(Kept::Below(hole + 1).allows(hole));
+        assert!(!Kept::Below(hole).allows(hole));
+        assert!(!Kept::Nowhere.allows(hole));
+    }
 }

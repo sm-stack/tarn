@@ -1171,7 +1171,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
             .and_then(|(mut built, words)| {
                 let before = built.linked().len();
-                if before > fit_limit(opt) || (opt.remote_frame.is_some() && before > opt.witness_limit) || !built.under.is_empty() { return None; }
+                if !built.under.is_empty() { return None; }
+                if before > fit_limit(opt) || (opt.remote_frame.is_some() && before > opt.witness_limit) {
+                    // A fast build already has its canonical layout. Keep it
+                    // for the procedure trials and avoid scheduling the same
+                    // oversized caller a second time before placement.
+                    return opt.fast.then_some((built, words));
+                }
                 let done = built.factor_loops(&Objective::gas(opt))?;
                 helpers = Some((before, done));
                 Some((built, words))
