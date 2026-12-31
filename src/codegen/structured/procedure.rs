@@ -363,7 +363,16 @@ fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> 
             let op = low.ops[k];
             let reads: Vec<_> = op.reads(low.word[k]).iter().map(|&(i, _)| prior[i as usize]).collect();
             let mapped = op.reading(&reads);
-            old.ops.iter().enumerate().find(|&(i, op)| old.origin[i] == u32::MAX && *op == mapped)?.0 as u32
+            // The same difference may occur in several masked choices.
+            // Its product uses the copy immediately before that choice.
+            // Prefer the matching slot relative to the source operation
+            // before falling back to a shared synthetic operand.
+            let owner = low.origin[k..].iter().position(|&n| n != u32::MAX)?;
+            let expected = old.at(low.origin[k + owner])?.checked_sub(owner as u32);
+            let matches = |i: usize| old.origin[i] == u32::MAX && old.ops[i] == mapped;
+            expected.filter(|&i| matches(i as usize)).or_else(|| {
+                (0..old.ops.len()).find(|&i| matches(i)).map(|i| i as u32)
+            })?
         } else {
             old.at(node)?
         };
@@ -545,6 +554,16 @@ mod tests {
             let bad = WordSite::read(&text.replace("|N", &format!("|{extra}|N")));
             assert!(bad[0].declared.as_ref().unwrap().project(&graph, &bad[0]).is_none());
         }
+    }
+
+    #[test]
+    fn repeated_mask_differences_keep_their_own_product() {
+        let text = "W 0\nW 32\nW 64\nW 96\nS 0 1\nS 1 0\nT 4 2 3\nT 5 2 3\neffect Return - 6 7\nO 8\n";
+        let src = crate::graph::parse(text);
+        let low = crate::lower::lower_structured(&src.graph, &src.outputs, &[], &[]);
+        assert_eq!(low.ops.iter().filter(|op| matches!(op, LOp::WSub(..))).count(), 2);
+        let places = Places { node: (0..low.ops.len() as u32).collect(), ..Default::default() };
+        assert_eq!(positions(&low, &low, &places).unwrap().node, places.node);
     }
 
     #[test]
