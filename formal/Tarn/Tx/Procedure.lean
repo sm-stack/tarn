@@ -673,7 +673,8 @@ def finish (code : List Nat) (back cursor : Nat) (_ : List Nat) (last : Stop) (_
     The full body, including each loop turn, uses the buffer checker. -/
 def check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
     (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Bool :=
-  decide (l.data = some 0 ∧ l.image = 0 ∧ nodeAt g cursor = some (.num (home+32*count)) ∧
+  decide (l.data = some 0 ∧ l.image = 0 ∧ cursor < g.length ∧
+    nodeAt w.low (w.atN cursor) = some (.num (home+32*count)) ∧
     prologue code home count back params.length = some start) && epilogue code back home count &&
     g.all wordy && w.low.all wordy && body.still &&
     body.check g w code home (l.way w code home) (finish code back cursor)
@@ -689,8 +690,9 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
     Runs cd EVM.blank code
       (body.eval (value g cd) cd {} (fun a => output (contents a)) e EVM.blank) := by
   simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨data,image,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
-  have endAt : ∀ a, value g cd a cursor = home + 32 * count := fun _ => den_num _ _ _ _ _ top
+  obtain ⟨⟨⟨⟨⟨⟨data,image,lt,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
+  have endAt : ∀ a, Bounded a → value g cd a cursor = home + 32 * count := fun a ha =>
+    (v.refines cd a cursor ha lt).symm.trans (den_num _ _ _ _ _ top)
   have n : params.length = xs.length := by rw [resultStack _ args,List.length_map]
   rw [n] at entry
   refine enter slots entry ?_
@@ -698,7 +700,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
   have held : Held g cd (.first home) (cursor : Nat) e mem := by
     refine ⟨⟨?_,nofun⟩,?_,fun _ => nofun,nofun⟩
     · change value g cd e cursor = home + (contents e).length
-      rw [endAt,len]
+      rw [endAt _ bounded,len]
     rw [len]
     exact copy.trans input
   have run := Grow.check_ok (ex := {}) (B := home+32*count+1) (o := l.way w code home)
@@ -706,7 +708,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
     (e = ·) (fun a => output (contents a)) steps
     (by rintro _ rfl; exact ⟨Low.nil,by rw [len]; exact Nat.lt_succ_self _⟩)
     (by
-      intro d same fs stop size t z hf _ a own m _ _ at_ filled
+      intro d same fs stop size t z hf _ a own m _ ha at_ filled
       obtain ⟨rfl,tags,j⟩ := of_decide_eq_true hf
       rw [DAG.opcode_eq] at j
       have pc := at_.1
@@ -717,7 +719,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
       cases xs <;> try contradiction
       rw [hx] at eq
       have cursorEq : value g cd a cursor = home + (contents a).length := filled.1.1
-      rw [endAt,Nat.add_left_cancel_iff] at cursorEq
+      rw [endAt _ ha,Nat.add_left_cancel_iff] at cursorEq
       have bytes : bytesAt m.mem home (contents a).length = contents a := filled.2.1
       rw [← cursorEq] at bytes
       dsimp only

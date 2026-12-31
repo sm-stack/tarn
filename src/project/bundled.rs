@@ -486,6 +486,20 @@ fn two_array_updates_check_both_accounts() {
 ", mix(48), mix(46)));
 }
 
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn nested_hash_uses_the_returning_array_length() {
+    returning_updates("351", 1, &format!("{}    xs[1] := a
+    for i in [0:2] do
+      let mut image := Array.replicate 2 (0 : Nat)
+      image[0] := xs[i]
+      image[1] := xs[1]
+      let d ← Pure.keccakArray image 0 2 32
+      xs[i] := d
+    let a := xs[loadWord 64 &&& 3]
+{}", mix(29), mix(14)));
+}
+
 fn mix(n: usize) -> String {
     "    let a := a * b\n    let a := a + b\n".repeat(n)
 }

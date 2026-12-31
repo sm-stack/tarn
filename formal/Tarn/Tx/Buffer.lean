@@ -4206,7 +4206,8 @@ theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suffix}
     (copy : zeroCopy g w code suffix gr.lit stop h s = some t)
     (fit : ∀ e, z e → Inside g cd gr up fs stop B t0 u0 e)
     (next : Going g w gr {stop with top := at_} code cd ex t
-      (fun e => (∃ a, z a ∧ (contents e).length = (contents a).length + 32 * value g cd a h.count) ∧
+      (fun e => (∃ a, z a ∧ e.word h.i = value g cd a h.count ∧
+          (contents e).length = (contents a).length + 32 * value g cd a h.count) ∧
         ReachB h.ids z e ∧ Inside g cd gr up (filledFacts g h fs) {stop with top := at_}
         (B+32*atMost (bare g) fs h.count) t0 u0 e) k) :
     Going g w gr stop code cd ex s z (h.evalB (value g cd) (body.run (value g cd) cd ex) k) := by
@@ -4255,7 +4256,7 @@ theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suffix}
   have ts := filled_state (w := w) (pc := q+2) (mem' := mem') (bs := (lay u bs).arr) lw tid
     (rebind fr n hs) (rebind_mem fr n hm.2.2) (fun a ha => low a (by omega))
   refine zeroSteps d0 d1 d2 d3 d4 d5 d6 limit len <|
-    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨⟨e,hz,by
+    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨⟨e,hz,bound_at e h.i n,by
       change bs.length = _
       unfold bs
       rw [List.length_append,List.length_replicate]⟩,?_,?_⟩ bu ⟨rfl,⟨flat_ok lw rfl nd,ts.2.1⟩,stamp_ok _ ts.2.2⟩

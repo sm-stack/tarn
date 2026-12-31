@@ -993,13 +993,13 @@ private def scratch : Grow :=
 #guard (Procedure.ArrayCall.operands (.built 6 0 none scratch {} .ret (.done 6))).isNone
 
 private def selectNodes : Nodes := [.wvar 0,.num 1,.num 2,.ite 0 1 2]
-#guard Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,2,3] [3]
-#guard !Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,3] [3]
-#guard !Procedure.ArrayCall.projected selectNodes (selectNodes.set 3 (.ite 0 2 1)) false 32 [0,1,2,3] [3]
+#guard Procedure.ArrayCall.projected ⟨4,1⟩ selectNodes selectNodes false 32 [0,1,2,3] [3]
+#guard !Procedure.ArrayCall.projected ⟨4,1⟩ selectNodes selectNodes false 32 [0,1,3] [3]
+#guard !Procedure.ArrayCall.projected ⟨4,1⟩ selectNodes (selectNodes.set 3 (.ite 0 2 1)) false 32 [0,1,2,3] [3]
 
 private def hashNodes : Nodes := [.wvar 0,.keccak [0],.hash [1] [(0,16)]]
-#guard Procedure.ArrayCall.projected hashNodes hashNodes false 32 [0,1,2] [2]
-#guard !Procedure.ArrayCall.projected hashNodes (hashNodes.set 2 (.hash [1] [(0,32)])) false 32 [0,1,2] [2]
+#guard Procedure.ArrayCall.projected ⟨4,1⟩ hashNodes hashNodes false 32 [0,1,2] [2]
+#guard !Procedure.ArrayCall.projected ⟨4,1⟩ hashNodes (hashNodes.set 2 (.hash [1] [(0,32)])) false 32 [0,1,2] [2]
 private def child := "60205f6060376020356100125b90606052565b60206060f3"
 private def stub : List Nat := [0x5b,0x90,0x60,128,0x52,0x60,32,0x60,96,0x60,64,0x60,96,0x60,128,0x5f,0x19,0xfa,
     0x61,0,29,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,0x56]
@@ -1050,6 +1050,15 @@ example : accepts (proposal {site with params := [12]}) = false := by decide +ke
 -- The entry has only one store. A second call cannot reuse the same
 -- update, even with a valid child and a valid first jump.
 example : accepts {plan with calls := plan.calls ++ plan.calls} = false := by decide +kernel
+
+-- The allocated length can be substituted only in its own slot.
+private def countSlot : Procedure.ArrayCall.Length := ⟨3,1⟩
+#guard Procedure.ArrayCall.projected countSlot [.wvar 3] [.num 1] false 32 [0] [0]
+#guard !Procedure.ArrayCall.projected countSlot [.wvar 3] [.num 2] false 32 [0] [0]
+#guard !Procedure.ArrayCall.projected countSlot [.wvar 2] [.num 1] false 32 [0] [0]
+#guard !countSlot.safe (.loop zero 6 (.bytes 0) (.next [] []) (.done 6))
+#guard !countSlot.safe (.built 6 0 none (.peek 1 2 3 1 3 (.done 6)) {} .close (.done 6))
+#guard countSlot.safe (.built 6 0 none (.peek 1 2 3 1 11 (.done 6)) {} .close (.done 6))
 
 private def conditional := Returning.arrayWords selectNodes
 example : upper selectNodes conditional = true := by decide +kernel

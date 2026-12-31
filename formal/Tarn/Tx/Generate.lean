@@ -1653,7 +1653,6 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
   let header := 32 * (r.count + f.arity)
   let localNodes := a.nodes.zipIdx.map fun (node,i) =>
     if i == r.fill then Kernel.Node.num r.count
-    else if i == window.top then .num (r.home + 32*r.count)
     else match node with
     | .word off => .word (off+header)
     | n => n
@@ -1715,17 +1714,17 @@ private def prefixLength (fill : Nat) : Flow → Option Nat
 /-- The first prefix includes the fill. Later prefixes start at the
     preceding return PC, with only the facts that survived that call. -/
 private def followUpdates (a : Entry) (w : Witness) (code : List Nat) (l : Layout)
-    (base top : Nat) (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
+    (base top fill : Nat) (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
     List Procedure.ArrayCall.Interval → Grow → (Grow → Grow) → List Nat → Nat → CState → Except Fault Discovery
   | [],rest,pre,fs,start,s => grown [] a.nodes w code l base fin none (pre rest) fs start s none
   | c::cs,rest,pre,fs,start,s => do
     let some (before,mid) := rest.splitAt top c.skip | throw "invalid prefix"
     let some (body,after) := mid.splitAt top c.steps | throw "invalid continuation"
-    unless c.site.valid a.nodes code base top body do throw "invalid child projection"
+    unless c.site.valid a.nodes code base top fill body do throw "invalid child projection"
     grown [] a.nodes w code l base (fun facts _ _ t => do
       let (jump,v) ← reach w code l t
       let some u := c.site.after a.nodes w code body v | throw s!"invalid array call at {OrderedText.state v}"
-      let next ← followUpdates a w code l base top fin cs after id (kept a.nodes body.binds facts) top u
+      let next ← followUpdates a w code l base top fill fin cs after id (kept a.nodes body.binds facts) top u
       return {next with spans := jump ++ next.spans}) none (pre before) fs start s none
 
 def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List ArrayFrame)
@@ -1752,7 +1751,7 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
   let some entry := front.exit | throw "unreachable array opening"
   let some init := begin a.nodes base start entry | throw "cannot open caller buffer"
   let plan : Procedure.ArrayCall.Plan := ⟨first.count,n,entry,calls.reverse⟩
-  let follow ← (followUpdates a w code l base top (fun fs stop size end_ => do
+  let follow ← (followUpdates a w code l base top first.fill (fun fs stop size end_ => do
     let (out,tail) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o end_
     let some tail := tail | return {spans := out}
     let end_ ← discover a w code l none p tail none (fs := kept a.nodes o.binds fs)
