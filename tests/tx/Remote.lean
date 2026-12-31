@@ -366,4 +366,20 @@ example : crossing (stub false) echo 0 64 1 1 128 5 6 false = false := by decide
 
 /-- info: 'Tarn.Tx.Procedure.crossing_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.crossing_ok
+
+-- A satellite that adds the two incoming words. Only the local witness
+-- can justify the instruction and the result slot.
+private def arithmetic (op : Nat) := [0x60,32,0x35,0x5f,0x35,0x61,0,13,0x5b,0x91,op,0x90,
+  0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+private def localGraph (op : Tarn.Op) : DAG.Graph :=
+  ⟨DAG.index [.wvar 0,.wvar 1,.op op [0,1]],3⟩
+
+example : bodyCheck (localGraph .add) (arithmetic 1) 8 13 [0,1] [2] ⟨4,[2]⟩ = true := by decide +kernel
+example : bodyCheck (localGraph .mul) (arithmetic 2) 8 13 [0,1] [2] ⟨4,[2]⟩ = true := by decide +kernel
+example : bodyCheck (localGraph .add) (arithmetic 2) 8 13 [0,1] [2] ⟨4,[2]⟩ = false := by decide +kernel
+example : bodyCheck (localGraph .add) (arithmetic 1) 8 13 [0,1] [1] ⟨4,[2]⟩ = false := by decide +kernel
+
+/-- info: 'Tarn.Tx.Procedure.checkedCall' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.checkedCall
 end Returning

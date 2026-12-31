@@ -332,4 +332,70 @@ theorem crossing_ok {cd : TxCall} {code target : List Nat} {copy : Bool}
   exact prepare_ok room send (invoke call lt plain pin known safe
     (satellite small words enter leave body) words reply loads exit to_ k)
 
+section Body
+open Kernel DAG
+
+/-- Local numbering allows one arithmetic body proof for every invocation.
+    The wrapper's return PC must survive as the top word at the final jump. -/
+def bodyCheck (x : Graph) (target : List Nat) (start back : Nat)
+    (params outputs : List Nat) (span : DAG.Span) : Bool :=
+  (advance x target ⟨start,.lit back :: params.map Tag.is,[]⟩ span).any fun t =>
+    decide (t.tags = .lit back :: outputs.map Tag.is) &&
+    decide (EVM.fetch target t.pc = some (.jump,t.pc+1))
+
+private theorem resultStack {g : List Node} {cd : TxCall} {e : Env} {ys : List Nat}
+    (ids : List Nat) (ok : Rel (TagOk P cd.toCall noLoops e g) (ids.map Tag.is) ys) :
+    ys = ids.map (den P cd.toCall noLoops e g) := by
+  induction ids generalizing ys with
+  | nil => cases ys <;> first | rfl | contradiction
+  | cons i ids ih =>
+    cases ys with
+    | nil => contradiction
+    | cons y ys => rw [List.map_cons,ok.1.1,ih ok.2]
+
+theorem bodyCheck_ok {x : Graph} {target : List Nat} {start back : Nat}
+    {params outputs : List Nat} {span : DAG.Span} {cd : TxCall} {g : List Node} {e : Env}
+    {xs : List Nat} {out : Run}
+    (v : Graph.Valid g x) (h : bodyCheck x target start back params outputs span = true)
+    (args : Rel (TagOk P cd.toCall noLoops e g) (params.map Tag.is) xs)
+    (dest : EVM.isDest target back = true)
+    (k : ∀ mem, From cd target
+      (frame ⟨back,outputs.map (den P cd.toCall noLoops e g),mem⟩ EVM.blank []) out) :
+    From cd target (frame ⟨start,back::xs,fun _ => 0⟩ EVM.blank []) out := by
+  simp only [bodyCheck,Option.any_eq_true,Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨t,step,tags,exit⟩ := h
+  have go := advance_ok (m := ⟨start,back::xs,fun _ => 0⟩) (cd := cd) (e := e)
+    (own := EVM.blank) (ret := []) (out := out) v step [] ⟨rfl,⟨rfl,args⟩,memOk_nil' _⟩
+  rw [List.append_nil] at go
+  apply go
+  rintro ⟨pc,st,mem⟩ ⟨rfl',values,_⟩
+  change pc = t.pc at rfl'
+  subst pc
+  rw [tags] at values
+  obtain ⟨r,ys,eq,hr,ok⟩ := rel_cons values
+  change st = r::ys at eq
+  change r = back at hr
+  rw [eq,hr,resultStack outputs ok]
+  refine onward ?_ (k mem)
+  simp [EVM.step,frame,exit,EVM.execute,dest]
+
+/-- Arithmetic satellites are checked at their own entry and return
+    destinations. The parent proves just the bindings at each site. -/
+theorem checkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
+    {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
+    {x : Graph} {g : List Node} {e : Env} {params outputs : List Nat} {span : DAG.Span}
+    (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
+    (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
+    (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
+    (v : Graph.Valid g x) (h : bodyCheck x target start done_ params outputs span = true)
+    (args : Rel (TagOk P (child copy cd addr mem base xs).toCall noLoops e g) (params.map Tag.is) xs)
+    (results : outputs.map (den P (child copy cd addr mem base xs).toCall noLoops e g) = ys)
+    (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
+      (wordsBytes ys)) out) :
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
+  refine crossing_ok ok pin room small words to_ (fun valid next => ?_) k
+  exact bodyCheck_ok v h args valid fun m => by rw [results]; exact next m
+
+end Body
+
 end Tarn.Tx.Procedure
