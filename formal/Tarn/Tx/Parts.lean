@@ -106,7 +106,9 @@ def Match.Follows (m : Match) (a b : Entry) (js : Goal) (p : Flow) (st : Seen) (
   CtxOk a.nodes m.a → CtxOk b.nodes m.b → DAG.named 0 a.nodes = true → DAG.named 0 b.nodes = true →
     (p.buffered = true → a.nodes.all wordy = true ∧ b.nodes.all wordy = true) → ∀ cd, Matched a.nodes b.nodes m cd js p st q
 
-/-- The first `n` steps, up to an end or a `choose`. -/
+/-- The first `n` steps. A choice with a reverting false arm can be cut
+    like a guard. Keep the entire revert in the prefix and continue only
+    down the true arm, even when the other flow uses a `require`. -/
 def Flow.take : Flow → Nat → Flow
   | _,0 => .pass
   | .read q j p,n+1 => .read q j (p.take n)
@@ -114,6 +116,7 @@ def Flow.take : Flow → Nat → Flow
   | .log d ts p,n+1 => .log d ts (p.take n)
   | .branch i a b p,n+1 => .branch i a b (p.take n)
   | .require i d p,n+1 => .require i d (p.take n)
+  | .choose i p (.revert d),n+1 => .choose i (p.take n) (.revert d)
   | .method p,n+1 => .method (p.take n)
   | .arg i j p,n+1 => .arg i j (p.take n)
   | .closed pc xs j p,n+1 => .closed pc xs j (p.take n)
@@ -133,11 +136,13 @@ def Flow.drop : Flow → Nat → Flow
   | .read _ _ p,n+1 | .write _ _ _ p,n+1 | .log _ _ p,n+1 | .branch _ _ _ p,n+1 | .require _ _ p,n+1 | .method p,n+1
   | .arg _ _ p,n+1 | .closed _ _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
   | .reply _ _ p,n+1 | .loop _ _ p,n+1 | .alias _ _ p,n+1 | .built _ _ _ _ _ p,n+1 => p.drop n
+  | .choose _ p (.revert _),n+1 => p.drop n
   | p,_ => p
 
 /-- The plan of what `Flow.drop` leaves. -/
 def Plan.drop : Flow → Nat → Plan → Plan
   | _,0,pl => pl
+  | .choose _ p (.revert _),n+1,pl => drop p n pl.next
   | .branch _ _ _ p,n+1,pl => drop p n pl.other.other
   | .loop _ _ p,n+1,pl => drop p n pl.other
   | .read _ _ p,n+1,pl | .write _ _ _ p,n+1,pl | .log _ _ p,n+1,pl | .require _ _ p,n+1,pl | .method p,n+1,pl
@@ -157,6 +162,14 @@ theorem take_eval (v cd) : ∀ (p : Flow) (n : Nat) (ex : Extra) (k : Tail), ((p
     cases n with
     | zero => rfl
     | succ n => simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢; rw [ih n ex k h]
+  | choose i p q ih _ =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n =>
+      cases q <;> try rfl
+      simp only [Flow.take,Flow.drop,Flow.still,Bool.and_true] at h
+      simp only [Flow.take,Flow.drop,Flow.eval,ih n ex k h]
   | branch i a b p _ _ ih =>
     intro n ex k h
     cases n with
@@ -212,6 +225,13 @@ theorem drop_buffered : ∀ {p : Flow} {n : Nat}, (p.drop n).buffered = true →
     intro n h; cases n with
     | zero => exact h
     | succ n => simp only [Flow.buffered,ih (n := n) h,Bool.or_true]
+  | choose _ p q ih _ =>
+    intro n h
+    cases n with
+    | zero => exact h
+    | succ n =>
+      cases q <;> try exact h
+      simp only [Flow.buffered,ih (n := n) h,Bool.true_or]
   | built => intro n _; rfl
   | _ => intro n h; cases n <;> exact h
 
@@ -229,6 +249,14 @@ theorem take_buffered : ∀ {p : Flow} {n : Nat}, (p.take n).buffered = true →
     | succ n =>
       simp only [Flow.take,Flow.buffered,Bool.or_eq_true] at h ⊢
       exact h.imp id (ih (n := n))
+  | choose _ p q ih _ =>
+    intro n h
+    cases n with
+    | zero => cases h
+    | succ n =>
+      cases q <;> try cases h
+      simp only [Flow.take,Flow.buffered,Bool.or_false] at h ⊢
+      exact ih (n := n) h
   | built => intro n _; rfl
   | _ => intro n h; cases n <;> cases h
 
@@ -1391,7 +1419,7 @@ def past (pl : Plan) (st : Seen) (p q : Flow) : Option Seen :=
   | .read r j _ => bound r.width j
   | .write .. | .log .. => some st
   | .method _ => some was
-  | .require i _ _ => some (cond pl.skip st (m.know 16 true i st))
+  | .require i _ _ | .choose i _ (.revert _) => some (cond pl.skip st (m.know 16 true i st))
   | .arg _ j _ | .closed _ _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
   | .ask _ _ j _ => m.both st 1 j
   | .create _ _ _ j _ => m.both st (2^160-1) j
@@ -1422,7 +1450,6 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
     let separate := Obligation.visited < m.a.nodes && p'.buffered && (own > 1 || p' matches .built ..)
     if separate || limit < own || (limit < at_.steps + own && !found.isEmpty) then found else match p' with
     | .built _ _ _ _ _ (.finish _) | .built _ _ _ _ _ (.buffer ..) => found
-    | .choose .. => found
     | _ => match m.past pl' at_.on p' q' with
       | none => found
       | some on =>
