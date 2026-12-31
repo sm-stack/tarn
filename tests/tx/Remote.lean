@@ -1,6 +1,4 @@
-import Tarn.Tx.Prefix
-import Tarn.Tx.RemoteData
-import Tarn.Tx.Page
+import Tarn.Tx.PageWrites
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -244,3 +242,18 @@ example : PackedCall.straight [0x52] [0x52] 0 0 1 1 [.mstore] = false := by deci
 example : PackedCall.straight [0x53] [0x53] 0 0 1 1 [.mstore8] = false := by decide
 example : PackedCall.straight [0x5e] [0x5e] 0 0 1 1 [.mcopy] = false := by decide
 example : [Instr.dup 1,.swap 2,.push 7,.mulmod,.pop].foldl PackedCall.height 2 = 1 := by decide
+
+-- A word placed at the last full slot fits exactly. The length ceiling
+-- for a raw input copy belongs to slot three.
+private def writeCode (op : Nat) := [0x80,0x60,32,0x10,0x5f,0x57,op]
+example : PackedCall.storeAt (writeCode 0x52) [0x52] 0 0 7 1 64 32 = true := by decide
+example : PackedCall.storeAt (writeCode 0x52) [0x52] 0 0 7 1 63 32 = false := by decide
+example : PackedCall.storeAt (writeCode 0x52) [0x53] 0 0 7 1 64 32 = false := by decide
+private def copyCodeAt (slot : Nat) := writeCode slot ++ [0x60,32,0x10,0x5f,0x57,0x37]
+example : PackedCall.copyAt (copyCodeAt 0x82) [0x37] 0 0 13 1 0 64 32 32 = true := by decide
+example : PackedCall.copyAt (copyCodeAt 0x81) [0x37] 0 0 13 1 0 64 32 32 = false := by decide
+example : PackedCall.copyAt (copyCodeAt 0x82) [0x37] 0 0 13 1 0 63 32 32 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.storeAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.storeAt_ok
+/-- info: 'Tarn.Tx.PackedCall.copyAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.copyAt_ok
