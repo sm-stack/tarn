@@ -1091,6 +1091,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     -- bind repeatedly simplifies the same arithmetic with fresh binders.
     let rec scalar (t : Expr) : Bool :=
       if let .forallE _ a b _ := t then a.isConstOf ``Nat && scalar b else t.isConstOf ``Nat
+    let procedures ← decls.filterM fun n => do wordHelper (← getConstInfo n)
+    let decls := decls.filter (!procedures.contains ·)
     let (delayed,decls) := decls.partition fun n =>
       rulesABI.contains ``FromPure.start && (env.find? n).any fun info => info.type.isForall && scalar info.type
     for n in (accessors.getState (← getEnv)) ++ decls ++ replied ++
@@ -1103,7 +1105,16 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let scalarCtx ← Simp.mkContext config (simpTheorems := #[full])
     let base := Simp.mkDefaultMethodsCore #[]
     let effort ← IO.mkRef ({} : Effort)
+    let links ← IO.mkRef ({} : NameMap Name)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
+      if !procedures.isEmpty && (!lifted || e.isAppOfArity ``FromPure.action 2 ||
+          (e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5)) then
+        let call := (if !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
+        if let some h := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
+          unless (← getConstInfo h).type.getNumHeadForalls == call.getAppNumArgs do return .continue
+          let proof := mkAppN (mkConst h) call.getAppArgs
+          let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
+          return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.
       if steps / 180000 > (← effort.get).steps / 180000 then
@@ -1171,6 +1182,19 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
+    -- The traversal that finds helpers can encounter the same callee
+    -- through different parents. Link leaves first even for a diamond.
+    let mut pending := procedures.toList
+    while !pending.isEmpty do
+      let ready := (← links.get)
+      let (leaves,rest) := pending.partition fun n =>
+        (env.find? n).all fun info => info.value!.getUsedConstants.all fun c =>
+          !procedures.contains c || ready.contains c
+      if leaves.isEmpty then throwError "recursive action helpers {pending}"
+      for helper in leaves do
+        let link ← linkHelper name helper lifted closed {base with post}
+        links.modify (·.insert helper link)
+      pending := rest
     -- The same with joins, and whether there was one to make.
     let met ← IO.mkRef false
     let early ← IO.mkRef false

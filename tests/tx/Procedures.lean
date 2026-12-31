@@ -1,0 +1,54 @@
+/- Procedure links are abstracted over their arguments. A nested call and
+   a call in a loop both use the same checked action equation. -/
+import Tarn
+
+open Tarn.Surface Tarn.Surface.Pure
+open scoped Tarn.Surface.WordOps
+
+def fetchPair (x y : Nat) : Pure (Nat × Nat) := tarn_do
+  unchecked do
+    let a ← Pure.loadWord x
+    return (a+y,x)
+
+def twiceAt (x : Nat) : Pure (Nat × Nat) := tarn_do
+  let (a,b) ← fetchPair x 1
+  fetchPair b a
+
+def sumPairs (base : Nat) : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut a := 0
+    for i in [0:4] do
+      let (a',b) ← twiceAt (base+i)
+      a := a + a' + b
+    return [a]
+
+def pairEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM (sumPairs 0))
+plain_kernel pairEntry
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  for (caller,callee) in [(``pairEntry.procedures.sumPairs.link0,``pairEntry.procedures.twiceAt.link0),
+      (``pairEntry.procedures.twiceAt.link0,``pairEntry.procedures.fetchPair.link0)] do
+    let some (.thmInfo info) := env.find? caller | throwError "missing link for {caller}"
+    unless info.value.getUsedConstants.contains callee do throwError "{caller} omitted {callee}"
+
+example (x y : Nat) : Tarn.Tx.FromPure.action (fetchPair x y) =
+    pairEntry.procedures.fetchPair.body x y := by
+  fail_if_success with_reducible exact pairEntry.procedures.fetchPair.link0 y x
+  exact pairEntry.procedures.fetchPair.link0 x y
+
+/-- info: 'pairEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairEntry.stdCore
+
+def selected : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
+  let (x,y) ← twiceAt 0
+  return x == y
+
+contract dispatch [selected]
+
+/-- info: 'dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.stdCore
+
+example (x y : Nat) : fetchPair x y = dispatch.procedures.fetchPair.body x y :=
+  dispatch.procedures.fetchPair.link0 x y

@@ -948,4 +948,37 @@ partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr) (run :
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq lists s b run
   linkEffect go cd hash eq lists s src e run
 
+/-- A pure helper has a separate equation at the action boundary. Its
+    arguments are ordinary variables, independent of the state and of the
+    continuation at any particular call. -/
+def wordHelper (info : ConstantInfo) : MetaM Bool := do
+  unless info.levelParams.isEmpty && info.type.isForall &&
+      info.type.getForallBody.isAppOfArity ``Surface.Pure 1 &&
+      info.value?.any (·.getLambdaBody.isAppOfArity ``Surface.StdDo.run 2) do return false
+  forallTelescope info.type fun xs _ => xs.allM fun x => do
+    return (← whnf (← inferType x)).isConstOf ``Nat
+
+/-- Normalize the helper at symbolic arguments. The generated equation is
+    used at each call under bind, including calls within a loop turn. -/
+def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods) :
+    MetaM Name := do
+  let info ← getConstInfo helper
+  let space := entry ++ `procedures ++ helper
+  let link := space ++ `link0
+  if (← getEnv).contains link then return link
+  forallTelescope info.type fun xs type => do
+    -- Typed dispatch still has a Pure bind here. For an entry lifted
+    -- as a whole, FromPure.bind supplies a Tx action for each operand.
+    let atCall (e : Expr) := if lifted then mkApp2 (mkConst ``FromPure.action) type.appArg! e else e
+    let lhs := atCall (mkAppN (mkConst helper) xs)
+    let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
+    let body := space ++ `body
+    let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
+    let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
+    addDecl (.defnDecl {name := body, type := ← inferType value, value, hints, levelParams := [], safety := .safe})
+    let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst body) xs))
+    let value := ShareCommon.shareCommon' (← mkLambdaFVars xs (← r.getProof))
+    if let some e ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw e
+    return link
+
 end Tarn.Read
