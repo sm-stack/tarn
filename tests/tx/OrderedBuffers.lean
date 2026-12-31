@@ -398,3 +398,27 @@ def savedParent : Tx (List Nat) := Tarn.Tx.View.toTx (liftM savedParentBody)
 plain_kernel savedParent
 /-- info: 'savedParent.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms savedParent.stdCore
+
+-- A literal equal to a cell address can also be a value read from the
+-- same table. Moving the table to make room for spills moves only its addresses.
+def shiftedTableBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 8 (0 : Nat)
+    a[0] := 128
+    a[4] := loadWord 0
+    for i in [0:4] do a[i] := a[4] + a[0] + i
+    return [a[4],a[0]]
+
+def shiftedTable : Tx (List Nat) := Tarn.Tx.View.toTx (liftM shiftedTableBody)
+plain_kernel shiftedTable
+
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let some (a,g) := (lowerMany shiftedTable.ap).toOption | return false
+  let some (_,m,none) := (draw a g [928]).toOption | return false
+  let lines := m.nodes.toArray
+  let addresses := lines.filterMap fun line => do
+    let ["effect","Put",_,addr,_] := line.splitOn " " | none
+    let some a := lines[← addr.toNat?]? | none
+    if a.startsWith "U " then some a else none
+  return addresses == #["U 3a0","U 420"] && lines.contains "U 80"

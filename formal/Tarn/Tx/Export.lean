@@ -595,7 +595,9 @@ private partial def indexes (kind : Nat) : Ap → Bool
 private def cellAddress (ground fuel x : Nat) : Emit Nat := do
   let ns := (← get).nodes
   if let some (.num a) := ns[x]? then
-    if let some (.num b) := ns[ground]? then return ← scalarNode (.num (wadd (wshl 5 a) b))
+    -- The layout may raise this table after discovering spill slots.
+    -- An absolute address must move independently of equal scalar literals.
+    if let some (.num b) := ns[ground]? then return ← node (.num (wadd (wshl 5 a) b))
     return ← scalarNode (.op .add [← scalarNode (.num (wshl 5 a)),ground])
   if let fuel+1 := fuel then
     if let some (.op .add [j,d]) := ns[x]? then
