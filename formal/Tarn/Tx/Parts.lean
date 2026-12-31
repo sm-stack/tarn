@@ -881,6 +881,48 @@ def Grow.walks (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand
 
 variable {g w l code base} {fin : List Nat → Stop → Nat → CState → Bool} {up : Stand} {turn : Option Turn} {p : Grow} {x : Stage}
 
+/-- A cut in a buffered span carries the unconsumed witness and restores the
+    table only after checking every write against the base of the buffer. -/
+def heldPortion (w : Witness) (code : List Nat) (base : Nat) (u : Cursor) : Option Cursor := do
+  let (s,ids) := u
+  let (t,rest) ← portionAt w.graph code strideSize ({s with mem := tableScratch s.mem},ids)
+  if beneath base t.mem then some (withTable t (fixedTable s.mem),rest) else none
+
+theorem held_step {last n u v t}
+    (h : heldPortion w code base u = some v)
+    (rest : heldSeries w code base last n v = some t) :
+    heldSeries w code base last (n+1) u = some t := by
+  obtain ⟨s,ids⟩ := u
+  unfold heldPortion at h
+  obtain ⟨⟨a,b⟩,step,h⟩ := Option.bind_eq_some_iff.mp h
+  rw [heldSeries,step,Option.bind_some]
+  by_cases ok : beneath base a.mem
+  · simp [ok] at h
+    subst v
+    simpa only [ok,ite_true] using rest
+  · simp [ok] at h
+
+theorem held_next {s b t}
+    (hb : l.spans.get (l.key s) = some b)
+    (run : heldSeries w code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness) = some t)
+    (stop : l.sites.get t.pc ≠ some 0) : (l.way w code base).go s = some t := by
+  change l.below w code base (63+1) s = some t
+  rw [Layout.below,hb,Option.bind_some,heldReplay,run,Option.bind_some]
+  split <;> first | rfl | contradiction
+
+/-- Check a loop exit or back edge after a separately checked span. -/
+def Grow.endsAt (g : Nodes) (w : Witness) (code : List Nat) (turn : Option Turn) (p : Grow) (x : Stage) (t : CState) : Bool :=
+  match p with
+  | .next js ys => turn.any fun q => Nat.ble x.most q.most && endsB g w x.stop q.last code t q.head js ys
+  | .leave js ys => turn.any fun q => q.free && Nat.ble x.most q.most && endsB g w x.stop q.at_ code t q.past js ys
+  | _ => false
+
+theorem Grow.endsAt_ok {t} (step : (l.way w code base).go x.s = some t)
+    (end_ : p.endsAt g w code turn x t = true) :
+    grows g w l code base fin up turn p x = true := by
+  cases p <;> try cases end_
+  all_goals simpa only [grows,Grow.check,step,Option.any_some,Grow.endsAt] using end_
+
 theorem Grow.ways_ok {u : Stage × Stage} (h : p.ways g w l code base x = some u)
     (yes : grows g w l code base fin up turn (p.onto true) u.1 = true)
     (no : grows g w l code base fin up turn (p.onto false) u.2 = true) : grows g w l code base fin up turn p x = true := by
@@ -1021,6 +1063,7 @@ def most := 90
 /-- The parts of a check of the steps that fill a region. -/
 inductive Fill where
   | whole
+  | ending (b : Span) (cuts : List Cursor) (t : CState)
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
   | turn (x y : Stage) (up : Stand) (back : Turn) (turn rest : Fill)
@@ -1087,6 +1130,25 @@ def Layout.length (l : Layout) (w : Witness) (code : List Nat) : Nat → CState 
     | some b => b.steps + ((advance w.graph code s b).bind fun t =>
         if l.sites.get t.pc == some 0 then (hop code t).map (l.length w code n) else none).getD 0
 
+/-- Record intermediate states only for large spans without a shared-code jump.
+    Each state will be checked against its predecessor in a separate declaration. -/
+private def directCuts (l : Layout) (w : Witness) (code : List Nat) (s : CState) (held : Option Nat := none) :
+    Option (Span × List Cursor × CState) := do
+  let b ← l.spans.get (l.key s)
+  _root_.guard (b.steps ≥ 2 * strideSize)
+  let mut u := (s,b.witness)
+  let mut cuts := []
+  for _ in [:b.steps / strideSize] do
+    u ← match held with
+      | some base => heldPortion w code base u
+      | none => portionAt w.graph code strideSize u
+    cuts := u :: cuts
+  let t ← match held with
+    | some base => heldSeries w code base (b.steps % strideSize) 0 u
+    | none => series w.graph code (b.steps % strideSize) 0 u
+  _root_.guard (l.sites.get t.pc != some 0)
+  return (b,cuts.reverse,t)
+
 /-- `Found.of` for the steps that fill a region. One that `Grow.strides` does
     not take is in one part with all that follow it. -/
 partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
@@ -1116,22 +1178,11 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     let e ← Found.fill most g w l code base fin up turn rest y
     return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
   | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
-  | _ => if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
-
-/-- Record intermediate states only for large spans without a shared-code jump.
-    Each state will be checked against its predecessor in a separate declaration. -/
-private def directCuts (l : Layout) (w : Witness) (code : List Nat) (s : CState) :
-    Option (Span × List Cursor × CState) := do
-  let b ← l.spans.get (l.key s)
-  _root_.guard (b.steps ≥ 2 * strideSize)
-  let mut u := (s,b.witness)
-  let mut cuts := []
-  for _ in [:b.steps / strideSize] do
-    u ← portionAt w.graph code strideSize u
-    cuts := u :: cuts
-  let t ← series w.graph code (b.steps % strideSize) 0 u
-  _root_.guard (l.sites.get t.pc != some 0)
-  return (b,cuts.reverse,t)
+  | _ =>
+    if p matches .next .. | .leave .. then
+      if let some (b,cuts,t) := directCuts l w code x.s (some base) then
+        if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
+    if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
 
 /-- Find the parts of a check that holds, each of `most` instructions. `past`
     is as in `checkIn`. -/

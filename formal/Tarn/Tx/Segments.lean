@@ -367,8 +367,37 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
   let steps (ds : List Bool) : CommandElabM Term := do
     ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
   let (g,w,l,code) := (← `(($(a.entry)).nodes),a.witness,a.layout,a.code)
+  -- A long span is replayed in separate declarations. In an open buffer
+  -- each intermediate cursor also certifies that the table was preserved.
+  let replaySpan (s : Term) (b : Span) (cuts : List Cursor) (t : Kernel.CState) (held : Option Term) :
+      CommandElabM (Term × Term) := do
+    let span ← literal ``Span (toExpr b)
+    let stop ← literal ``Kernel.CState (toExpr t)
+    let found ← claim (← `(($l).spans.get (($l).key $s) = some $span))
+    let mut u ← `(($s,($span).witness))
+    let mut checks := []
+    for cut in cuts do
+      let id ← fresh "Cut"
+      discard <| addLiteral id (toTypeExpr Cursor) (toExpr cut)
+      let h ← match held with
+        | some base => claim (← `(heldPortion $w $code $base $u = some $id))
+        | none => claim (← `(portionAt ($w).graph $code strideSize $u = some $id))
+      checks := h :: checks
+      u := id
+    let mut run ← match held with
+      | some base => claim (← `(heldSeries $w $code $base (($span).steps % strideSize) 0 $u = some $stop))
+      | none => claim (← `(series ($w).graph $code (($span).steps % strideSize) 0 $u = some $stop))
+    for h in checks do
+      run ← if held.isSome then `(held_step $h $run) else `(series_step $h $run)
+    let ends ← claim (← `(($l).sites.get ($stop).pc ≠ some 0))
+    let proof ← if held.isSome then `(held_next $found $run $ends) else `(direct_next $found $run $ends)
+    return (stop,proof)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
+    | .ending b cuts t => do
+      let (stop,run) ← replaySpan (← `(($x).s)) b cuts t (some base)
+      let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
+      `(Grow.endsAt_ok $run $end_)
     | .walk ds y rest => do
       let (at_,way) := (← stage y,← steps ds)
       let first ← claim (← `(($p).walks $g $w $l $code $base $fin $up $turn $way $x = some $at_))
@@ -385,24 +414,11 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
     | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past))
     | .long d b cuts t x rest => do
-      let span ← literal ``Span (toExpr b)
-      let stop ← literal ``Kernel.CState (toExpr t)
+      let (stop,run) ← replaySpan s b cuts t none
       let at_ ← spot x
-      let found ← claim (← `(($l).spans.get (($l).key $s) = some $span))
-      let mut u ← `(($s,($span).witness))
-      let mut checks := []
-      for cut in cuts do
-        let id ← fresh "Cut"
-        discard <| addLiteral id (toTypeExpr Cursor) (toExpr cut)
-        let h ← claim (← `(portionAt ($w).graph $code strideSize $u = some $id))
-        checks := h :: checks
-        u := id
-      let mut run ← claim (← `(series ($w).graph $code (($span).steps % strideSize) 0 $u = some $stop))
-      for h in checks do run ← `(series_step $h $run)
-      let ends ← claim (← `(($l).sites.get ($stop).pc ≠ some 0))
       let step ← part (← `((stridesAt none $g $w $l $code (some $stop) $goal $past $(quote d) $p $fs $s).any (fun y => decide (y = $at_))))
       let next ← go (← `(($p).walkNext $(quote d))) (← `(($at_).1)) (← `(($at_).2)) goal past rest
-      `(stride_at (direct_next $found $run $ends) $step $next)
+      `(stride_at $run $step $next)
     | .walk ds x rest => do
       let at_ ← spot x
       let way ← steps ds
