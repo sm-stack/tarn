@@ -313,6 +313,7 @@ fn search_moves(
             } else {
                 opt.max_swap
             };
+            let (last_step, pushed) = nodes.previous(at);
             for j in 1..=max_swap.min(len.saturating_sub(1)) {
                 // Past the depth of the search as given, only to bring up
                 // what the operation reads.
@@ -321,12 +322,17 @@ fn search_moves(
                 }
                 if stack[len - 1] != stack[len - 1 - j] {
                     stack.swap(len - 1, len - 1 - j);
-                    nodes.visit(&stack, at, cost + 3, 0x8f + j, true);
+                    if last_step == 0x8f + j && !pushed {
+                        nodes.inverse(len);
+                    } else {
+                        nodes.visit(&stack, at, cost + 3, 0x8f + j, true);
+                    }
                     stack.swap(len - 1, len - 1 - j);
                 }
             }
             if droppable(&stack, need) {
-                nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true);
+                if pushed { nodes.inverse(len - 1); }
+                else { nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true); }
             }
             nodes.count();
         }

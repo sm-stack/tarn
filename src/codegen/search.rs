@@ -160,6 +160,26 @@ impl Search {
         (node[LEN] & STALE == 0).then(|| (stack_at(&self.words, offset), node[COST]))
     }
 
+    /// A second identical SWAP or undoing a push reaches the parent
+    /// at a strictly greater cost. Charge the visit without probing.
+    pub(super) fn inverse(&mut self, words: usize) {
+        self.reached += 1;
+        if let Some(c) = &mut self.stats {
+            c.visits += 1;
+            c.duplicates += 1;
+            c.lengths += words as u64;
+            c.inverse += 1;
+        }
+    }
+
+    pub(super) fn previous(&self, at: usize) -> (usize, bool) {
+        let node = &self.words[self.starts[at] as usize..];
+        let pushed = node[PARENT] != NONE
+            && self.words[self.starts[node[PARENT] as usize] as usize + LEN] & !STALE
+                < node[LEN] & !STALE;
+        (node[STEP] as usize, pushed)
+    }
+
     // A cheaper path supersedes a pending node, but any already recorded
     // goals and descendants still refer to the original path and cost.
     pub(super) fn visit(
@@ -174,16 +194,6 @@ impl Search {
         if let Some(c) = &mut self.stats {
             c.visits += 1;
             c.lengths += stack.len() as u64;
-            if let Some(last) = self
-                .starts
-                .get(parent)
-                .map(|&n| self.words[n as usize + STEP] as usize)
-            {
-                c.inverse += u64::from(
-                    (0x90..=0x9f).contains(&step) && step == last
-                        || step == 0x50 && ((0x80..=0x8f).contains(&last) || last >= 256),
-                );
-            }
         }
         let Self {
             words,
