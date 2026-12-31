@@ -694,6 +694,7 @@ impl Project {
     fn source(&self) -> Result<cache::Key> {
         let mut key = cache::Key::compiler()?;
         key.file(cache::manifest())?;
+        self.case_inputs(&mut key, &Path::new("..").canonicalize()?, facets::limit());
         for file in ["lakefile.toml", "lean-toolchain"] {
             key.file(file)?;
         }
