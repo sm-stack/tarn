@@ -1159,9 +1159,11 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let call := (if valueCall || !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
         if let some h := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
           unless (← getConstInfo h).type.getNumHeadForalls == call.getAppNumArgs do return .continue
-          let proof := mkAppN (mkConst h) call.getAppArgs
+          let site := h.getPrefix ++ `call_eq
+          let called := lifted && !valueCall && (← getEnv).contains site
+          let proof := mkAppN (mkConst (if called then site else h)) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
-          if valueCall then return .done {expr := rhs, proof? := some proof}
+          if valueCall || called then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.
@@ -1305,6 +1307,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           let r ← if some_ && (r.expr.find? (·.isAppOf ``Array.replicate)).isNone && Joining.copied r.expr > most || !some_ && !early then pure r else
             effort.set {again := true}
             pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+          let r ← if lifted then projectRegion name #[] (mkConst name) r ctx {base with post} else pure r
           let r ← stage `control e r
           if delayed.isEmpty then pure r else do
             let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})

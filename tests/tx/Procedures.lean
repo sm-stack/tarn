@@ -220,3 +220,48 @@ example (base : Nat) (h : WordsInRange [base]) (e cd s) :
 #guard_msgs in #print axioms pairEntry.procedures.twiceAt.link
 /-- info: 'pairEntry.procedures.sumPairs.link' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms pairEntry.procedures.sumPairs.link
+
+-- Region equations retain calls in both the caller and the loop turn.
+-- The inline projection used for layout is checked separately.
+open Lean in
+run_cmd do
+  let env ← getEnv
+  for (caller,callee) in [(``pairEntry.region,``pairEntry.procedures.sumPairs.call),
+      (``pairEntry.procedures.sumPairs.region,``pairEntry.procedures.twiceAt.call),
+      (``pairEntry.procedures.twiceAt.region,``pairEntry.procedures.fetchPair.call)] do
+    let some (.defnInfo info) := env.find? caller | throwError "missing region {caller}"
+    unless info.value.getUsedConstants.contains callee do throwError "missing call {callee}"
+    let some (.thmInfo eq) := env.find? (callee.getPrefix ++ `call_eq) | throwError "missing call equation"
+    unless eq.value.getUsedConstants.contains (callee.getPrefix ++ `link1) do
+      throwError "call did not use the program link"
+
+/-- info: 'pairEntry.region_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairEntry.region_eq
+
+def readMaybe (off len : Nat) : Pure (Nat × Nat) := tarn_do
+  require! off + 32 <= len, stringPayload "underflow"
+  let x ← Pure.loadWord off
+  return (x,off)
+
+def choosePair (off len : Nat) : Pure (Nat × Nat) := tarn_do
+  if off = 0 then return (off, len)
+  else readMaybe off len
+
+def checkedPair : Pure (List Nat) := tarn_do
+  let (x,y) ← choosePair 1 64
+  return [x,y]
+
+def guardedEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM checkedPair)
+plain_kernel guardedEntry
+
+example (off len : Nat) :
+    Tarn.Tx.FromPure.action (choosePair off len) = guardedEntry.procedures.choosePair.call off len := by
+  fail_if_success with_reducible exact guardedEntry.procedures.choosePair.call_eq len off
+  exact guardedEntry.procedures.choosePair.call_eq off len
+
+example (off len : Nat) :
+    guardedEntry.procedures.choosePair.region off len =
+    if off = 0 then pure (off,len) else guardedEntry.procedures.readMaybe.call off len := rfl
+
+/-- info: 'guardedEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms guardedEntry.stdCore

@@ -133,6 +133,55 @@ private def returnValues {α : Type} (f : α → List Nat) (x : Tx α) : Tx (Lis
   let v ← x
   return f v
 
+/-- A procedure returning a tuple can be called in its original type.
+    The decoder runs only on success. Failures and effects pass through
+    the same bind as in the surface action. -/
+private def invoke {α : Type} (program : DAG.Program) (xs : List Nat)
+    (decode : List Nat → α) : Tx α := do
+  let ys ← (fun cd s => program.enter xs Kernel.noEnv cd s : Tx (List Nat))
+  return decode ys
+
+private theorem invoke_eq {α : Type} (program : DAG.Program) (xs : List Nat)
+    (encode : α → List Nat) (decode : List Nat → α) (f : Tx α)
+    (inverse : ∀ a, decode (encode a) = a)
+    (link : ∀ e cd s, program.enter xs e cd s = returnValues encode f cd s) :
+    f = invoke program xs decode := by
+  have h : (fun cd s => program.enter xs Kernel.noEnv cd s) = returnValues encode f :=
+    funext fun cd => funext fun s => link _ cd s
+  unfold invoke
+  rw [h]
+  unfold returnValues
+  rw [Tx.bind_assoc]
+  simp only [Tx.pure_bind,inverse,Tx.bind_pure]
+
+private theorem invoke_list (program : DAG.Program) (xs : List Nat) (f : Tx (List Nat))
+    (link : ∀ e cd s, program.enter xs e cd s = f cd s) :
+    f = (fun cd s => program.enter xs Kernel.noEnv cd s) :=
+  funext fun cd => funext fun s => (link _ cd s).symm
+
+private def declareCall (name : Name) (xs : Array Expr) (type lhs words : Expr) (list : Bool) : MetaM Unit := do
+  let inputs := natList xs.toList
+  let entry := mkApp (mkConst ``DAG.Entry.program) (mkConst (name ++ `source))
+  let link := mkAppN (mkConst (name ++ `link1)) xs
+  let proof ← if list then
+      pure (mkApp4 (mkConst ``invoke_list) entry inputs lhs link)
+    else do
+      let decode ← withLocalDeclD `results (toTypeExpr (List Nat)) fun ys => do
+        let items ← (List.range (← stateSize type)).mapM fun i =>
+          mkAppM ``List.getD #[ys,mkRawNatLit i,mkRawNatLit 0]
+        mkLambdaFVars #[ys] (← stateFrom type items)
+      let inverse ← withLocalDeclD `value type fun x => do mkLambdaFVars #[x] (← mkEqRefl x)
+      pure (mkAppN (mkConst ``invoke_eq) #[type,entry,inputs,words,decode,lhs,inverse,link])
+  let some (_,_,call) := (← inferType proof).eq? | throwError "expected an action equation"
+  let value ← mkLambdaFVars xs call
+  let n := name ++ `call
+  addDecl (.defnDecl {name := n, levelParams := [], type := ← inferType value, value,
+                      hints := .regular 0, safety := .safe})
+  modifyEnv (addNoncomputable · n)
+  let t ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst n) xs))
+  let h ← mkLambdaFVars xs proof
+  if let some e ← addWithin (.thmDecl {name := name ++ `call_eq, type := t, value := h, levelParams := []}) then throw e
+
 private def reifyAction (name : Name) (fn : Expr) (arity : Nat) : MetaM DAG.Arms := do
   let fault ← IO.mkRef #[]
   let read : ReadM Expr := do
@@ -144,13 +193,15 @@ private def reifyAction (name : Name) (fn : Expr) (arity : Nat) : MetaM DAG.Arms
   addAndCompile (.defnDecl {name := ap, value, type := mkConst ``DAG.Arms, hints, levelParams := [], safety := .safe})
   unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)
 
-private partial def readChain (e : Expr) : Bool :=
+private partial def wordControl (e : Expr) : Bool :=
   let e := e.consumeMData
   if e.isAppOfArity ``Bind.bind 6 then
-    (e.getArg! 4).isAppOf ``argument && readChain e.appArg!.getLambdaBody
+    (e.getArg! 4).isAppOf ``argument && wordControl e.appArg!.getLambdaBody
   else if e.isAppOfArity ``Link.loop 5 then
-    (e.getArg! 0).isConstOf ``Nat && readChain (e.getArg! 3).getLambdaBody && readChain e.appArg!.getLambdaBody
-  else e.isAppOf ``Pure.pure || e.isAppOf ``Link.leave
+    (e.getArg! 0).isConstOf ``Nat && wordControl (e.getArg! 3).getLambdaBody && wordControl e.appArg!.getLambdaBody
+  else if e.isAppOfArity ``_root_.ite 5 then
+    wordControl (e.getArg! 3) && wordControl e.appArg!
+  else [``Pure.pure,``Link.leave,``throw,``MonadExceptOf.throw,``Link.abort].any e.isAppOf
 
 /-- A helper with a word interface has its own symbolic calldata and
     account. Arrays that the caller owns need an ordered region interface
@@ -170,12 +221,12 @@ private def localAction (name : Name) : MetaM Unit := do
     let wrap := if list then mkLambda `x .default t (.bvar 0) else mkApp2 (mkConst ``returnValues) type words
     let app := mkApp wrap (body.value!.beta xs)
     let mut rules : SimpTheorems := {}
-    for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind] do rules ← rules.addConst n
+    for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind,``Link.split,``Link.abort_bind] do rules ← rules.addConst n
     let ctx ← Simp.mkContext {} (simpTheorems := #[rules])
     let (r,_) ← Simp.main (← if list then pure app.headBeta else unfoldDefinition app) ctx (methods := Simp.mkDefaultMethodsCore #[])
-    -- Normalize only closed word and read chains. An unlowered bind
+    -- Normalize only word control with calldata reads. An unlowered bind
     -- or a buffer still needs the complete caller's memory pass.
-    unless readChain r.expr do return
+    unless wordControl r.expr do return
     let r ← r.mkEqTrans (← FromPure.wordLoops r.expr)
     let fn ← mkLambdaFVars xs r.expr
     let arms ← reifyAction name fn xs.size
@@ -200,7 +251,7 @@ private def localAction (name : Name) : MetaM Unit := do
     let equal ← mkEqTrans (← mkCongrArg wrap (mkAppN (mkConst (name ++ `link0)) xs)) (← r.getProof)
     let link := name ++ `link1
     let firstProgram := mkApp (mkConst ``DAG.Entry.program) (mkConst first)
-    let (type,value) ← withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+    let (claim,value) ← withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
       withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
       withLocalDeclD `s (mkConst ``Own) fun s => do
         let end_ := mkApp2 (mkApp wrap lhs) cd s
@@ -209,8 +260,9 @@ private def localAction (name : Name) : MetaM Unit := do
         let proof := eqTrans run (mkApp2 r.expr cd s) end_ (mkApp3 linked e cd s) back
         let args := xs ++ #[e,cd,s]
         return (← mkForallFVars args (← mkEq run end_),← mkLambdaFVars args proof)
-    if let some ex ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw ex
+    if let some ex ← addWithin (.thmDecl {name := link, type := claim, value, levelParams := []}) then throw ex
     finishBody name xs (fun cd s => mkApp2 (mkApp wrap lhs) cd s)
+    declareCall name xs type lhs words list
 
 /-- Prove each reified word body at symbolic inputs before lowering the
     caller. Its numbered parameters are local to this declaration. -/

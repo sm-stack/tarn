@@ -976,6 +976,38 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
     let t ← whnf (← inferType x)
     return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
 
+/-- Record the caller before making the inline projection used by the
+    graph backend. Calls here are applications of a checked local program,
+    including in the body of a turn. The inline proof uses the same actual
+    arguments on both sides of the callee's equation. -/
+def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)
+    (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Simp.Result := do
+  let env ← getEnv
+  let procedure? (e : Expr) : Option Name := do
+    let .str n "call" ← e.getAppFn.constName? | none
+    let h ← env.find? (n ++ `call_eq)
+    if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) && env.contains (n ++ `link0)
+      then some n else none
+  unless (r.expr.find? fun e => (procedure? e).isSome).isSome do return r
+  let region := space ++ `region
+  let checked := space ++ `region_eq
+  let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
+  addDecl (.defnDecl {name := region, type := ← inferType value, value, levelParams := [],
+                      hints := .regular 0, safety := .safe})
+  modifyEnv (addNoncomputable · region)
+  let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst region) xs))
+  let proof ← mkLambdaFVars xs (← r.getProof)
+  if let some e ← addWithin (.thmDecl {name := checked, type, value := proof, levelParams := []}) then throw e
+  let post (e : Expr) : Simp.SimpM Simp.Step := do
+    let some n := procedure? e | methods.post e
+    let args := e.getAppArgs
+    let site := mkAppN (mkConst (n ++ `call_eq)) args
+    let inline := mkAppN (mkConst (n ++ `link0)) args
+    let body := mkAppN (mkConst (n ++ `body)) args
+    return .visit {expr := (← delta? body).getD body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
+  let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with post})
+  return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
+
 /-- Normalize the helper at symbolic arguments. The generated equation is
     used at each call under bind, including calls within a loop turn. -/
 def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods) :
@@ -991,6 +1023,7 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let atCall (e : Expr) := if lifted && action then mkApp2 (mkConst ``FromPure.action) type.appArg! e else e
     let lhs := atCall (mkAppN (mkConst helper) xs)
     let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
+    let r ← if lifted && action then projectRegion space xs lhs r ctx methods else pure r
     let body := space ++ `body
     let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
     let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
