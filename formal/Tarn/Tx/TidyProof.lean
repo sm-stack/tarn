@@ -1038,7 +1038,7 @@ theorem want (l : c.Law A B rel P) {e e'} : ∀ n x y (st), rel st e e' → rel 
     · exact h
 
 theorem wants (l : c.Law A B rel P) {e e'} (xs ys : List Nat) {st} (h : rel st e e') : rel (c.wants xs ys st) e e' := by
-  exact folded (p := fun st => rel st e e') (fun z st h => l.want 64 _ _ _ h) _ _ h
+  exact folded (p := fun st => rel st e e') (fun z st h => l.want c.searchDepth _ _ _ h) _ _ h
 
 theorem all (l : c.Law A B rel P) {st e e'} (h : rel st e e') {xs : List Nat} (ok : xs.all (c.has st) = true) :
     ∀ x ∈ xs, A e x = B e' (c.at_ st x) := fun x mem => l.has h (List.all_eq_true.mp ok x mem)
@@ -1481,13 +1481,12 @@ private theorem Fits.prepareAux (g : Graphs cd m A B) : ∀ n i (s : Seen × Nat
   | 0,_,_,h => h
   | n+1,i,s,h => by
     rw [Match.prepareAux]
-    cases bit s.2 i
-    · simp only [Bool.cond_false]
-      split
+    split
+    · exact h
+    · split
       · apply Fits.visit g
         exact folded (p := fun t : Seen × Nat => Fits m t.1 A B) (fun x t h => Fits.prepareAux g n x t h) _ _ h
       · exact h
-    · exact h
 
 private theorem Fits.prepare (g : Graphs cd m A B) (n i) (h : Fits m st A B) : Fits m (m.prepare n i st) A B :=
   Fits.prepareAux g n i _ h
@@ -1561,7 +1560,7 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
   has h x := (h.done _ (Bool.and_eq_true_iff.mp x).1).2.2
   words lt := lt
   count h x le := Nat.lt_of_le_of_lt le (h.seen _ (Bool.and_eq_true_iff.mp x).2).2.1
-  learn x _ h := h.prepare (graphs ha hb cd _ _) 32 x
+  learn x _ h := h.prepare (graphs ha hb cd _ _) 96 x
   proved h ok := h.proved (graphs ha hb cd _ _) ok
   arm y h ok := h.know (graphs ha hb cd _ _) 16 y _ ok
   body {st e e' x ys a} h lt f := by

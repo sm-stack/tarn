@@ -375,6 +375,9 @@ structure Pairing (σ : Type) where
   has : σ → Nat → Bool
   at_ : σ → Nat → Nat
   learn : σ → Nat → Nat → σ
+  /-- How far to walk paired arguments before learning a node. A
+      pairing with a fixed map already visits the source DAG in learn. -/
+  searchDepth : Nat := 64
   both : σ → Nat → Nat → Option σ
   /-- Binds both words, which can differ. -/
   apart : σ → Nat → Nat → Option σ
@@ -395,7 +398,7 @@ def want : Nat → Nat → Nat → σ → σ
         | some p,some q => ((Tidying.args p).zip (Tidying.args q)).foldl (fun st z => want n z.1 z.2 st) st
         | _,_ => st) x y)
 
-def wants (xs ys : List Nat) (st : σ) : σ := (xs.zip ys).foldl (fun st z => c.want 64 z.1 z.2 st) st
+def wants (xs ys : List Nat) (st : σ) : σ := (xs.zip ys).foldl (fun st z => c.want c.searchDepth z.1 z.2 st) st
 
 def boths : List Nat → List Nat → σ → Option σ
   | [],[],st => some st
@@ -585,7 +588,7 @@ variable (m : Match)
     without claiming the equality that `Seen.done` would certify. -/
 def prepareAux : Nat → Nat → Seen × Nat → Seen × Nat
   | 0,_,s => s
-  | n+1,i,s => cond (bit s.2 i) s <|
+  | n+1,i,s => if bit s.2 i then s else
     match m.a.node i with
     | some a =>
       let r := (Tidying.args a).foldl (fun t x => prepareAux n x t) s
@@ -639,7 +642,10 @@ def Match.pairing (m : Match) : Pairing Seen where
   b := m.b
   has st x := bit st.done x && bit st.seen x
   at_ _ x := m.at_ x
-  learn st x _ := m.prepare 32 x st
+  -- The map is known. Follow the source once, including deleted
+  -- operands, using the same total depth as the two walks combined.
+  searchDepth := 1
+  learn st x _ := m.prepare 96 x st
   proved := m.proved
   arm st y i := m.know 16 y i st
   body := m.body
