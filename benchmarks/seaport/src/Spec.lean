@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: MIT
-/- What is proved of the basic-order path of Seaport beyond what its code
+/- What is proved of this part of Seaport beyond what its code
    computes. Main.lean is the subject. The theorems named `runtime_` are about
    the deployed bytes, for every calldata, state, sender and block, and the
    others are about `dispatch` or a part of it and serve them.
 
    `runtime_effects`: all that a call which commits can have done to the storage.
    `runtime_guarded`: while an order is being filled, no call changes anything.
-   `runtime_spent`: an order that is cancelled or filled stays as it is.
+   `runtime_spent`: of an order that is cancelled or filled in part or whole
+   nothing more is filled, and a cancelled one stays cancelled.
    `runtime_counter`: the counter of an account moves in a call of its own alone.
    `runtime_increment` and `runtime_increment_guarded`: what `incrementCounter`
    does, to the word, and that it reverts while an order is being filled.
@@ -17,10 +18,11 @@
 
    Not proved here: that whoever fills an order was allowed to, which is the
    check of a signature, what the tokens, the conduits and the zones do, that the
-   offerer and the recipients get their amounts, and anything of gas. `cancel`
-   and `validate` are not in this contract, so nothing is said of them. -/
+   offerer and the recipients get their amounts, and anything of gas. That who
+   cancels an order is its offerer or its zone is part of `runtime_effects`. -/
 import Statements
 import Tarn.Tx.Spec.Auto
+import Tarn.Tx.PackedProof
 
 set_option maxRecDepth 16000
 -- Methods of Seaport have more steps than the default lets instances go through.
@@ -64,6 +66,24 @@ def But (q : Nat) (s t : Own) : Prop := ∀ k, k < W → k ≠ q → t.slot k % 
 /-- Every word of transient storage is as it was. -/
 def Still (s t : Own) : Prop := ∀ k, k < W → t.temp k % W = s.temp k % W
 
+/-- A status after `cancel`: its low byte, `isValidated`, is 0 and the next one,
+    `isCancelled`, is 1. The parts that are filled stay. -/
+def dropped (status : Nat) : Nat := status - status % 2^16 + 2^8
+
+/-- A status after `validate`: its low byte is 1. -/
+def approved (status : Nat) : Nat := status - status % 2^8 + 1
+
+/-- `order` is the hash of an order whose offerer or zone is the sender. -/
+def Mine (cd : TxCall) (order : Nat) : Prop := ∃ offerer zone rest,
+  order = cd.chain.hash (wordsBytes (ORDER_TYPEHASH :: offerer :: zone :: rest)) % W ∧
+  (cd.sender = offerer ∨ cd.sender = zone)
+
+/-- Each word of the storage is as it was, or is the status of an order that
+    `P` is about and went through `f`. -/
+def Each (cd : TxCall) (P : Nat → Nat → Prop) (f : Nat → Nat) (s t : Own) : Prop := ∀ k, k < W →
+  t.slot k % W = s.slot k % W ∨
+  ∃ order, k = statusAt cd order ∧ P order (s.slot k % W) ∧ t.slot k % W = f (s.slot k % W)
+
 /-- What a call can have done to the storage, from `s` to `t`. -/
 inductive Effect (cd : TxCall) (s t : Own) : Prop where
   /-- Nothing. -/
@@ -73,6 +93,10 @@ inductive Effect (cd : TxCall) (s t : Own) : Prop where
   /-- One order that was open is filled. -/
   | filled (order : Nat) (before : Open (s.slot (statusAt cd order) % W)) (new : t.slot (statusAt cd order) % W = FILLED)
       (rest : But (statusAt cd order) s t)
+  /-- Orders of the sender are cancelled. -/
+  | cancelled (each : Each cd (fun order _ => Mine cd order) dropped s t)
+  /-- Orders that were not cancelled count as validated. -/
+  | validated (each : Each cd (fun _ status => OrderStatus.isCancelled.of status ≠ 1) approved s t)
 
 /-- The runtime and the four words that its constructor wrote after it. -/
 def Deployed (cd : TxCall) (words : List Nat) : Prop :=
@@ -152,6 +176,29 @@ private theorem Goes.tstore {q v : Nat} : Goes allowed cd s (tstore q v) fun _ t
   split
   · trivial
   · exact rfl
+/-- What holds of the state of a loop, of the one that a turn hands on. -/
+private def Turned {σ : Type} (I : σ → Own → Prop) : ForInStep σ → Own → Prop
+  | .done a, t | .yield a, t => I a t
+private theorem Goes.each_turn {σ : Type} {I : σ → Own → Prop} {g : Nat → σ → Tx (ForInStep σ)}
+    (each : ∀ i a u, I a u → Goes allowed cd u (g i a) (Turned I)) :
+    ∀ n a u, I a u → Goes allowed cd u (turns g n a) I := by
+  intro n
+  induction n with
+  | zero => exact fun a u h => .done h
+  | succ n ih =>
+    intro a u h
+    refine (each _ a u h).bind ?_
+    rintro (b | b) v h
+    · exact .done h
+    · exact ih b v h
+private theorem Goes.loop {σ : Type} {r : Std.Legacy.Range} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
+    (I : σ → Own → Prop) (start : I init s) (each : ∀ i a u, I a u → Goes allowed cd u (f i a) (Turned I)) :
+    Goes allowed cd s (forIn (m := Tx) r init f) I := by
+  show Goes _ _ _ (Core.forLoop ..) _
+  unfold Core.forLoop
+  refine Goes.each_turn (fun i a u h => ?_) _ _ _ start
+  refine Goes.bind (Q := fun | .brk b, t | .cont b, t => I b t) ((each _ _ _ h).bind ?_) ?_ <;>
+    rintro (_ | _) _ h <;> exact .done h
 private theorem Goes.leaves {x : Tx (List Nat)} {Q : List Nat → Own → Prop} {P : Own → Prop}
     (h : Goes allowed cd s x Q) (g : ∀ a t, Q a t → P t) : Run.wp allowed (x cd s) (Leaves P) := by
   unfold Goes at h
@@ -163,51 +210,60 @@ private theorem Goes.leaves {x : Tx (List Nat)} {Q : List Nat → Own → Prop} 
   | _ => trivial
 end
 
-/-! ### Steps that leave the storage while the guard is set -/
+/-! ### Steps that leave the storage -/
 
-/-- `x`, begun with the guard set, leaves both kinds of storage as they were. -/
-private class Quiet {α : Type} (x : Tx α) : Prop where
-  ends : ∀ cd s, Guarded s → Goes Held cd s x fun _ t => Own.Same s t
+/-- What a step may need for that: the guard set, and callees that `Held` allows.
+    One that makes no call but static ones needs nothing. -/
+private def Shut (guard : Bool) (allowed : Allowed) (s : Own) : Prop :=
+  guard = true → (∀ q s a, allowed q s a → Held q s a) ∧ Guarded s
+
+private theorem Shut.same {guard : Bool} {allowed : Allowed} {s t : Own} (h : Own.Same s t) (g : Shut guard allowed s) :
+    Shut guard allowed t := fun on => ⟨(g on).1,(g on).2.same h⟩
+private theorem Shut.held {s : Own} (g : Guarded s) : Shut true Held s := fun _ => ⟨fun _ _ _ h => h,g⟩
+
+/-- `x` leaves both kinds of storage as they were. -/
+private class Quiet {α : Type} (guard : Bool) (x : Tx α) : Prop where
+  ends : ∀ allowed cd s, Shut guard allowed s → Goes allowed cd s x fun _ t => Own.Same s t
 
 namespace Quiet
-variable {α β : Type} {x : Tx α}
+variable {α β : Type} {guard : Bool} {x : Tx α}
 
-private instance (priority := low) reads [h : OnlyReads x] : Quiet x :=
-  ⟨fun _ _ _ => (Goes.reads h).mono fun _ _ e => e ▸ .refl⟩
-private instance bind {f : α → Tx β} [h : Quiet x] [k : ∀ a, Quiet (f a)] : Quiet (x >>= f) :=
-  ⟨fun cd s g => (h.ends cd s g).bind fun a t e => ((k a).ends cd t (g.same e)).mono fun _ _ e' => e.trans e'⟩
-private instance branch {p : Prop} [Decidable p] {y : Tx α} [h : Quiet x] [k : Quiet y] : Quiet (if p then x else y) := by
+private instance (priority := low) reads [h : OnlyReads x] : Quiet guard x :=
+  ⟨fun _ _ _ _ => (Goes.reads h).mono fun _ _ e => e ▸ .refl⟩
+private instance bind {f : α → Tx β} [h : Quiet guard x] [k : ∀ a, Quiet guard (f a)] : Quiet guard (x >>= f) :=
+  ⟨fun allowed cd s g => (h.ends allowed cd s g).bind fun a t e => ((k a).ends allowed cd t (g.same e)).mono fun _ _ e' => e.trans e'⟩
+private instance branch {p : Prop} [Decidable p] {y : Tx α} [h : Quiet guard x] [k : Quiet guard y] : Quiet guard (if p then x else y) := by
   split <;> assumption
-private instance done {a : α} : Quiet (pure a : Tx α) := reads
-private instance call {a v g : Nat} {i : List Nat} : Quiet (Tx.call a v g i) := ⟨fun cd s on => by
+private instance done {a : α} : Quiet guard (pure a : Tx α) := reads
+private instance call {a v g : Nat} {i : List Nat} : Quiet true (Tx.call a v g i) := ⟨fun allowed cd s on => by
   unfold Goes Tx.call
   split
   · trivial
   · rintro (_ | _) ok
     · exact .refl
-    · exact ok on⟩
-private instance static {a g : Nat} {i : List Nat} : Quiet (Tx.static a g i) := ⟨fun _ _ _ _ _ => .refl⟩
-private instance gas : Quiet Tx.gas := ⟨fun _ _ _ _ _ => .refl⟩
-private instance codeSize {a : Nat} : Quiet (Tx.codeSize a) := ⟨fun _ _ _ _ _ => .refl⟩
-private instance log {ts bs : List Nat} : Quiet (Tx.logBytes ts bs) := ⟨fun cd s _ => by
+    · exact (on rfl).1 _ _ _ ok (on rfl).2⟩
+private instance static {a g : Nat} {i : List Nat} : Quiet guard (Tx.static a g i) := ⟨fun _ _ _ _ _ _ => .refl⟩
+private instance gas : Quiet guard Tx.gas := ⟨fun _ _ _ _ _ _ => .refl⟩
+private instance codeSize {a : Nat} : Quiet guard (Tx.codeSize a) := ⟨fun _ _ _ _ _ _ => .refl⟩
+private instance log {ts bs : List Nat} : Quiet guard (Tx.logBytes ts bs) := ⟨fun _ cd s _ => by
   unfold Goes Tx.logBytes Tx.emit Tx.write
   split
   · trivial
   · exact ⟨fun _ _ => rfl,fun _ _ => rfl⟩⟩
 private instance loop {σ : Type} {r : Std.Legacy.Range} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
-    [turn : ∀ i a, Quiet (f i a)] : Quiet (forIn (m := Tx) r init f) := by
-  suffices go : ∀ (g : Nat → σ → Tx (ForInStep σ)), (∀ i a, Quiet (g i a)) → ∀ n a, Quiet (turns g n a) by
-    show Quiet (Core.forLoop ..)
+    [turn : ∀ i a, Quiet guard (f i a)] : Quiet guard (forIn (m := Tx) r init f) := by
+  suffices go : ∀ (g : Nat → σ → Tx (ForInStep σ)), (∀ i a, Quiet guard (g i a)) → ∀ n a, Quiet guard (turns g n a) by
+    show Quiet guard (Core.forLoop ..)
     unfold Core.forLoop
     refine go _ (fun _ _ => bind (h := bind (k := ?_)) (k := ?_)) _ _ <;> rintro (_ | _) <;> infer_instance
   intro g each n
   induction n with
-  | zero => exact fun a => inferInstanceAs (Quiet (pure a : Tx σ))
+  | zero => exact fun a => inferInstanceAs (Quiet guard (pure a : Tx σ))
   | succ n ih =>
     intro a
     refine bind (h := each _ a) (k := ?_)
     rintro (b | b)
-    · exact inferInstanceAs (Quiet (pure b : Tx σ))
+    · exact inferInstanceAs (Quiet guard (pure b : Tx σ))
     · exact ih b
 end Quiet
 
@@ -227,50 +283,50 @@ private instance : OnlyReads assertValidBasicOrderParameters := by
   unfold assertValidBasicOrderParameters; infer_instance
 private instance {k p h l : Nat} : OnlyReads (bulkOrderRoot k p h l) := by unfold bulkOrderRoot; infer_instance
 
-private instance {a : Address} {d l v : Nat} {b : CallBytes} : Quiet (assertValidEIP1271Signature a d b l v) := by
+private instance {guard : Bool} {a : Address} {d l v : Nat} {b : CallBytes} : Quiet guard (assertValidEIP1271Signature a d b l v) := by
   unfold assertValidEIP1271Signature; try dsimp only
   repeat' first
     | with_reducible refine Quiet.branch (h := ?_) (k := ?_)
     | with_reducible refine Quiet.bind (h := ?_) (k := fun _ => ?_)
     | infer_instance
     | dsimp only
-private instance {a : Address} {h : Nat} {b : CallBytes} : Quiet (verifySignature a h b) := by
+private instance {guard : Bool} {a : Address} {h : Nat} {b : CallBytes} : Quiet guard (verifySignature a h b) := by
   unfold verifySignature; try dsimp only
   repeat' first
     | with_reducible refine Quiet.branch (h := ?_) (k := ?_)
     | with_reducible refine Quiet.bind (h := ?_) (k := fun _ => ?_)
     | infer_instance
     | dsimp only
-private instance {t a b : Address} {n : U256} : Quiet (performERC20Transfer t a b n) := by
+private instance {t a b : Address} {n : U256} : Quiet true (performERC20Transfer t a b n) := by
   unfold performERC20Transfer; try dsimp only
   infer_instance
-private instance {t a b : Address} {i : U256} : Quiet (performERC721Transfer t a b i) := by
+private instance {t a b : Address} {i : U256} : Quiet true (performERC721Transfer t a b i) := by
   unfold performERC721Transfer; try dsimp only
   infer_instance
-private instance {t a b : Address} {i n : U256} : Quiet (performERC1155Transfer t a b i n) := by
+private instance {t a b : Address} {i n : U256} : Quiet true (performERC1155Transfer t a b i n) := by
   unfold performERC1155Transfer; try dsimp only
   infer_instance
-private instance {a : Address} {n : U256} : Quiet (transferNativeTokens a n) := by
+private instance {a : Address} {n : U256} : Quiet true (transferNativeTokens a n) := by
   unfold transferNativeTokens; try dsimp only
   infer_instance
-private instance {k i : Nat} {t a b : Address} {d n : U256} : Quiet (execute k i t a b d n) := by
+private instance {k i : Nat} {t a b : Address} {d n : U256} : Quiet true (execute k i t a b d n) := by
   unfold execute; try dsimp only
   infer_instance
-private instance {s h o r a t : Nat} {l : List Nat} : Quiet (callZone s h o r a t l) := by
+private instance {s h o r a t : Nat} {l : List Nat} : Quiet true (callZone s h o r a t l) := by
   unfold callZone; try dsimp only
   repeat' first
     | with_reducible refine Quiet.branch (h := ?_) (k := ?_)
     | with_reducible refine Quiet.bind (h := ?_) (k := fun _ => ?_)
     | infer_instance
     | dsimp only
-private instance {i k : Nat} : Quiet (transferIndividual721Or1155Item i k) := by
+private instance {i k : Nat} : Quiet true (transferIndividual721Or1155Item i k) := by
   unfold transferIndividual721Or1155Item; try dsimp only
   infer_instance
-private instance : Quiet transferNativeTokensAndFinalize := by
+private instance : Quiet true transferNativeTokensAndFinalize := by
   unfold transferNativeTokensAndFinalize; try dsimp only
   infer_instance
 private instance {o : Bool} {k e : Nat} {t a b : Address} {w : U256} {l : List Nat} :
-    Quiet (accumulateAndTrigger o k t a b w e l) := by
+    Quiet true (accumulateAndTrigger o k t a b w e l) := by
   unfold accumulateAndTrigger; try dsimp only
   repeat' first
     | with_reducible refine Quiet.branch (h := ?_) (k := ?_)
@@ -278,7 +334,7 @@ private instance {o : Bool} {k e : Nat} {t a b : Address} {w : U256} {l : List N
     | infer_instance
     | dsimp only
 private instance {o : Bool} {k y : Nat} {n a b : Address} {i m : U256} :
-    Quiet (transferERC20AndFinalize o k y n a b i m) := by
+    Quiet true (transferERC20AndFinalize o k y n a b i m) := by
   unfold transferERC20AndFinalize; try dsimp only
   repeat' first
     | with_reducible refine Quiet.branch (h := ?_) (k := ?_)
@@ -304,8 +360,8 @@ private theorem guard_refuses {α : Type} {allowed : Allowed} {f : Unit → Tx �
     Goes allowed cd s (setReentrancyGuard >>= f) Q :=
   guard_sets.bind fun _ _ h => absurd (h.1.symm.trans g) (by decide)
 
-private theorem Goes.of_quiet {α : Type} {x : Tx α} {Q : α → Own → Prop} (h : Quiet x) (on : Guarded s)
-    (g : ∀ a t, Own.Same s t → Q a t) : Goes Held cd s x Q := (h.ends cd s on).mono g
+private theorem Goes.of_quiet {α : Type} {x : Tx α} {Q : α → Own → Prop} (h : Quiet true x) (on : Guarded s)
+    (g : ∀ a t, Own.Same s t → Q a t) : Goes Held cd s x Q := (h.ends Held cd s (.held on)).mono g
 
 private theorem prepare_goes {a b c d e : Nat} : Goes Held cd s (prepareBasicFulfillment a b c d e) fun _ t =>
     s.temp REENTRANCY_GUARD_SLOT % W = 0 ∧ Own.Same (s.tstore REENTRANCY_GUARD_SLOT 1) t := by
@@ -337,9 +393,9 @@ private theorem validate_goes {order : Bytes32} (g : Guarded s) : Goes Held cd s
   · exact .done ⟨rfl,is_open,.refl⟩
 
 /-- A step that is quiet, in the middle of a fill. -/
-private theorem Goes.quiet {α β : Type} {x : Tx α} [h : Quiet x] {f : α → Tx β} {T : β → Own → Prop} {u : Own}
+private theorem Goes.quiet {α β : Type} {x : Tx α} [h : Quiet true x] {f : α → Tx β} {T : β → Own → Prop} {u : Own}
     (e : Own.Same u s) (on : Guarded u) (g : ∀ a t, Own.Same u t → Goes Held cd t (f a) T) :
-    Goes Held cd s (x >>= f) T := (h.ends cd s (on.same e)).bind fun a t e' => g a t (e.trans e')
+    Goes Held cd s (x >>= f) T := (h.ends Held cd s (.held (on.same e))).bind fun a t e' => g a t (e.trans e')
 
 /-- What a fill leaves: `u` once the guard is set, `v` once the order has its
     status and everything is sent. -/
@@ -476,6 +532,237 @@ private theorem raised_effect {l : Log} : Effect cd s ((s.sstore (counterAt cd c
   · rw [Own.slot_emit, Own.slot_sstore, ite_eq_right ne]
 end
 
+/-! ### `cancel` and `validate` -/
+
+private theorem field_value (w s n : Nat) (lt : s < 256) :
+    fieldOf s (2^n-1) w = w / 2^s % 2^n := by
+  unfold fieldOf wshr
+  rw [ite_eq_left lt]
+  change w / 2^s &&& (2^n-1) = _
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and, Kernel.Simplify.bit_mask, Nat.testBit_mod_two_pow, Bool.and_comm]
+
+/-- The low byte of a word, and the one above it, replaced. -/
+private theorem low_byte {w v : Nat} (lt : w < W) (small : v < 2^8) :
+    withField 0 (W-1-(2^8-1)*2^0) w v = w - w % 2^8 + v := by
+  let x := withField 0 (W-1-(2^8-1)*2^0) w v
+  have fit : x < W := withField_lt (by decide)
+  have value : fieldOf 0 (2^8-1) x = v := field_same 8 (by decide) small
+  have high : fieldOf 8 (2^248-1) x = fieldOf 8 (2^248-1) w :=
+    field_other 8 248 (by decide) small
+  rw [field_value _ _ _ (by decide)] at value
+  rw [field_value _ _ _ (by decide), field_value _ _ _ (by decide)] at high
+  change x = _
+  unfold W at lt fit
+  omega
+private theorem next_byte {w v : Nat} (lt : w < W) (small : v < 2^8) :
+    withField 8 (W-1-(2^8-1)*2^8) w v = w - w % 2^16 + v * 2^8 + w % 2^8 := by
+  let x := withField 8 (W-1-(2^8-1)*2^8) w v
+  have fit : x < W := withField_lt (by decide)
+  have value : fieldOf 8 (2^8-1) x = v := field_same 8 (by decide) small
+  have high : fieldOf 16 (2^240-1) x = fieldOf 16 (2^240-1) w :=
+    field_other 8 240 (by decide) small
+  have low : fieldOf 0 (2^8-1) x = fieldOf 0 (2^8-1) w :=
+    field_other 8 8 (by decide) small
+  rw [field_value _ _ _ (by decide), field_value _ _ _ (by decide)] at low
+  rw [field_value _ _ _ (by decide)] at value
+  rw [field_value _ _ _ (by decide), field_value _ _ _ (by decide)] at high
+  change x = _
+  unfold W at lt fit
+  omega
+
+private theorem dropped_twice (w : Nat) : dropped (dropped w) = dropped w := by unfold dropped; omega
+private theorem approved_lt {w : Nat} (lt : w < W) : approved w < W := by
+  unfold approved W
+  unfold W at lt
+  omega
+private theorem approved_twice (w : Nat) : approved (approved w) = approved w := by unfold approved; omega
+private theorem cancelled_iff (w : Nat) : OrderStatus.isCancelled.of w = w / 2^8 % 2^8 := by
+  exact field_value w 8 8 (by decide)
+private theorem dropped_is (w : Nat) : OrderStatus.isCancelled.of (dropped w) = 1 := by
+  rw [cancelled_iff]; unfold dropped; omega
+private theorem approved_is (w : Nat) : OrderStatus.isCancelled.of (approved w) = OrderStatus.isCancelled.of w := by
+  rw [cancelled_iff, cancelled_iff]; unfold approved; omega
+private theorem dropped_parts (w : Nat) : dropped w / 2^16 = w / 2^16 := by unfold dropped; omega
+private theorem approved_parts (w : Nat) : approved w / 2^16 = w / 2^16 := by unfold approved; omega
+
+section
+variable {allowed : Allowed} {cd : TxCall} {s : Own}
+
+private theorem Each.refl {P : Nat → Nat → Prop} {f : Nat → Nat} : Each cd P f s s := fun _ _ => .inl rfl
+
+/-- One more status goes through `f`. -/
+private theorem Each.step {P : Nat → Nat → Prop} {f : Nat → Nat} {t u : Own} {order : Nat} (h : Each cd P f s t)
+    (twice : ∀ w, f (f w) = f w) (now : P order (t.slot (statusAt cd order) % W))
+    (back : ∀ w, P order (f w) → P order w)
+    (new : u.slot (statusAt cd order) % W = f (t.slot (statusAt cd order) % W)) (rest : But (statusAt cd order) t u) :
+    Each cd P f s u := by
+  intro k lt
+  by_cases at_ : k = statusAt cd order
+  · subst at_
+    refine .inr ⟨order,rfl,?_,?_⟩
+    · rcases h _ lt with e | ⟨_,_,_,e⟩
+      · exact e ▸ now
+      · exact back _ (e ▸ now)
+    · rcases h _ lt with e | ⟨_,_,_,e⟩
+      · rw [new, e]
+      · rw [new, e, twice]
+  · rcases h k lt with e | ⟨other,is,p,e⟩
+    · exact .inl ((rest k lt at_).trans e)
+    · exact .inr ⟨other,is,p,(rest k lt at_).trans e⟩
+
+private instance {n : Nat} : OnlyReads (arrayAt n) := by unfold arrayAt; infer_instance
+private instance {n : Nat} : OnlyReads (offerHash n) := by unfold offerHash; infer_instance
+private instance {p n : Nat} : OnlyReads (considerationHash p n) := by unfold considerationHash; infer_instance
+private instance {p n c : Nat} : OnlyReads (deriveOrderHash p n c) := by unfold deriveOrderHash; infer_instance
+private instance {p : Nat} : OnlyReads (assertConsiderationLengthAndGetOrderHash p) := by
+  unfold assertConsiderationLengthAndGetOrderHash; infer_instance
+private instance {n b : Nat} : OnlyReads (Seaport.enum n b) := by unfold Seaport.enum; infer_instance
+private instance {n p : Nat} : Quiet false (emitOrderValidated n p) := by
+  unfold emitOrderValidated; infer_instance
+
+/-- The word of the calldata at `at_`. -/
+private def given (cd : TxCall) (at_ : Nat) : Nat := cd.toCall at_
+
+/-- The hash of an order names its offerer and its zone. -/
+private theorem hash_goes {p total counter : Nat} : Goes allowed cd s (deriveOrderHash p total counter) fun h t => t = s ∧
+    ∃ rest, h = cd.chain.hash (wordsBytes (ORDER_TYPEHASH :: given cd p :: given cd (wadd p o_zone) :: rest)) % W := by
+  unfold deriveOrderHash
+  refine .read fun _ => .read fun _ => .read fun _ => .read fun _ => ?_
+  refine .look (v := given cd p) rfl (.look (v := given cd (wadd p o_zone)) rfl ?_)
+  repeat refine Goes.read fun _ => ?_
+  exact ⟨rfl,_,rfl⟩
+
+private theorem mine {from_ zone kind : Nat} (h : boolWord (decide (kind = 4 ∨ (cd.sender ≠ from_ ∧ cd.sender ≠ zone))) = 0) :
+    cd.sender = from_ ∨ cd.sender = zone := by
+  by_cases a : cd.sender = from_
+  · exact .inl a
+  by_cases b : cd.sender = zone
+  · exact .inr b
+  simp [boolWord,a,b] at h
+
+/-- OR-ing a failed authorization into the accumulator cannot be undone. -/
+private theorem valid_step {invalid : U256} {b : Bool}
+    (ok : (Word256.ofNat (wor invalid.val (boolWord b)) : U256).val = 0) :
+    invalid.val = 0 ∧ boolWord b = 0 := by
+  have small : boolWord b < W := by cases b <;> decide
+  change (invalid.val ||| boolWord b) % 2^256 = 0 at ok
+  rw [Nat.mod_eq_of_lt (Nat.or_lt_two_pow invalid.bound small)] at ok
+  exact Nat.or_eq_zero_iff.mp ok
+
+private theorem set_validated {q : Nat} {b : Bool} :
+    Goes allowed cd s (OrderStatus.isValidated.setAt ⟨q⟩ b) fun _ t =>
+      t = s.sstore q (s.slot q % W - s.slot q % W % 2^8 + boolWord b) := by
+  have small : boolWord b < 2^8 := by cases b <;> decide
+  rw [← low_byte (Nat.mod_lt _ (by decide)) small]
+  change Goes _ _ _ (Tx.readSlot q >>= fun w => Tx.sstore q (withField 0 _ w.val (boolWord b))) _
+  exact .look (v := ⟨s.slot q % W,Nat.mod_lt _ (by decide)⟩) rfl Goes.sstore
+
+private theorem set_cancelled {q : Nat} :
+    Goes allowed cd s (OrderStatus.isValidated.setAt ⟨q⟩ false >>= fun _ =>
+      OrderStatus.isCancelled.setAt ⟨q⟩ true) fun _ t =>
+      t.slot q % W = dropped (s.slot q % W) ∧ But q s t ∧ Still s t := by
+  refine set_validated.bind fun _ t e => ?_
+  subst t
+  change Goes _ _ _ (Tx.readSlot q >>= fun w => Tx.sstore q (withField 8 (W-1-(2^8-1)*2^8) w.val 1)) _
+  let w := s.slot q % W
+  have lt : w < W := Nat.mod_lt _ (by decide)
+  let a := w - w % 2^8 + boolWord false
+  refine .look (v := ⟨(s.sstore q a).slot q % W,Nat.mod_lt _ (by decide)⟩) rfl (Goes.sstore.mono ?_)
+  rintro _ _ rfl
+  refine ⟨?_,fun k _ ne => ?_,fun _ _ => rfl⟩
+  · rw [Own.slot_sstore, ite_eq_left rfl]
+    change withField 8 (W-1-(2^8-1)*2^8) ((s.sstore q a).slot q % W) 1 % W = dropped w
+    rw [Own.slot_sstore, ite_eq_left rfl, next_byte (Nat.mod_lt a (by decide)) (v := 1) (by decide)]
+    change ((a % W - a % W % 2^16 + 1 * 2^8 + a % W % 2^8) % W) = dropped w
+    dsimp [a,boolWord,dropped,W]
+    unfold W at lt
+    omega
+  · rw [Own.slot_sstore, ite_eq_right ne, Own.slot_sstore, ite_eq_right ne]
+
+private theorem cancel_goes : Goes allowed cd s cancel fun _ t =>
+    s.temp REENTRANCY_GUARD_SLOT % W = 0 ∧ Each cd (fun order _ => Mine cd order) dropped s t ∧ Still s t := by
+  unfold cancel assertNonReentrant
+  refine .read fun ⟨orders,count⟩ => ?_
+  dsimp only
+  refine .assoc (.look (v := s.temp REENTRANCY_GUARD_SLOT % W) rfl (.req fun free => ?_))
+  replace free := of_decide_eq_true free
+  refine Goes.bind (Goes.loop (fun (invalid : U256) t => Still s t ∧
+      (invalid.val = 0 → Each cd (fun order _ => Mine cd order) dropped s t)) ⟨fun _ _ => rfl,fun _ => .refl⟩ ?_) ?_
+  · intro i invalid t h
+    refine .read fun offset => .read fun _ => .read fun _ => ?_
+    let p := wadd orders offset
+    refine .look (v := given cd p) rfl (.look (v := given cd (wadd p o_zone)) rfl ?_)
+    refine .read fun kind => .read fun _ => ?_
+    let bad := decide (kind = 4 ∨ (cd.sender ≠ given cd p ∧ cd.sender ≠ given cd (wadd p o_zone)))
+    refine .look (v := boolWord bad) rfl ?_
+    refine .read fun _ => .read fun _ => .read fun _ => ?_
+    refine hash_goes.bind fun order _ horder => ?_
+    obtain ⟨rfl,rest,hash⟩ := horder
+    let key := (Word256.ofNat order : Bytes32).val
+    refine .look (v := ⟨statusAt cd key⟩) rfl ?_
+    rw [← Tx.bind_assoc]
+    refine set_cancelled.bind fun _ u hu => ?_
+    refine (Quiet.log (guard := false)).ends allowed cd u (by simp [Shut]) |>.bind fun _ v e => ?_
+    refine Goes.done ⟨fun k lt => (e.temp k lt).trans ((hu.2.2 k lt).trans (h.1 k lt)),fun ok => ?_⟩
+    obtain ⟨prev,auth⟩ := valid_step (invalid := invalid) (b := bad) ok
+    have own : Mine cd key := by
+      refine ⟨_,_,rest,?_,mine auth⟩
+      change order % W = _
+      rw [hash,Nat.mod_mod]
+    exact (h.2 prev).step dropped_twice own (fun _ a => a)
+      ((e.slot _ hashPair_lt).trans hu.1) fun k lt ne => (e.slot k lt).trans (hu.2.1 k lt ne)
+  · intro invalid t h
+    exact .req fun none => .done ⟨free,h.2 (congrArg Word256.val (of_decide_eq_true none)),h.1⟩
+
+private theorem live_status {order : Bytes32} :
+    Goes allowed cd s (verifyOrderStatus order) fun a t =>
+      a.base = statusAt cd order.val ∧ OrderStatus.isCancelled.of (s.slot a.base % W) ≠ 1 ∧ t = s := by
+  unfold verifyOrderStatus
+  refine .look (v := ⟨statusAt cd order.val⟩) rfl ?_
+  refine .look (v := decide (OrderStatus.isCancelled.of (s.slot (statusAt cd order.val) % W) = 1)) rfl (.req fun live => ?_)
+  refine .read fun _ => .read fun _ => .read fun _ => .done ⟨rfl,?_,rfl⟩
+  simpa using live
+
+private theorem Goes.unlocked {α β : Type} {x : Tx α} [h : Quiet false x] {f : α → Tx β} {T : β → Own → Prop}
+    (g : ∀ a t, Own.Same s t → Goes allowed cd t (f a) T) :
+    Goes allowed cd s (x >>= f) T := (h.ends allowed cd s (by simp [Shut])).bind g
+
+private theorem validate_all_goes : Goes allowed cd s validate fun _ t => s.temp REENTRANCY_GUARD_SLOT % W = 0 ∧
+    Each cd (fun _ status => OrderStatus.isCancelled.of status ≠ 1) approved s t ∧ Still s t := by
+  unfold validate assertNonReentrant
+  refine .read fun ⟨orders,length⟩ => ?_
+  dsimp only
+  refine .assoc (.look (v := s.temp REENTRANCY_GUARD_SLOT % W) rfl (.req fun free => ?_))
+  replace free := of_decide_eq_true free
+  refine Goes.bind (Goes.loop (fun _ t =>
+      Each cd (fun _ status => OrderStatus.isCancelled.of status ≠ 1) approved s t ∧ Still s t) ⟨.refl,fun _ _ => rfl⟩ ?_) ?_
+  · intro i _ t h
+    refine .read fun _ => .read fun _ => .read fun _ => .read fun _ => ?_
+    split
+    · refine .read fun order => live_status.bind fun status _ live => ?_
+      obtain ⟨base,open_,rfl⟩ := live
+      refine .read fun _ => ?_
+      split
+      · repeat refine Goes.read fun _ => ?_
+        refine Goes.unlocked fun _ u e => ?_
+        refine set_validated.bind fun _ v ev => ?_
+        subst v
+        refine Goes.unlocked fun _ z ez => ?_
+        refine Goes.done ⟨?_,fun k lt => (ez.temp k lt).trans ((e.temp k lt).trans (h.2 k lt))⟩
+        rw [base] at open_
+        refine h.1.step approved_twice open_ (fun w h => by rwa [approved_is] at h) ?_ ?_
+        · let key := statusAt cd (Word256.ofNat order : Bytes32).val
+          rw [ez.slot key hashPair_lt, Own.slot_sstore, base, ite_eq_left rfl, e.slot key hashPair_lt]
+          exact Nat.mod_eq_of_lt (approved_lt (Nat.mod_lt _ (by decide)))
+        · intro k lt ne
+          rw [ez.slot k lt, Own.slot_sstore, base, ite_eq_right ne, e.slot k lt]
+      · exact .done h
+    · exact .done h
+  · exact fun _ t h => .done ⟨free,h⟩
+end
+
 /-! ### Every call -/
 
 section
@@ -492,18 +779,22 @@ private instance {d c : Nat} : OnlyReads (returnBytes (encoded [.ofBytes (bytesO
   ⟨fun _ _ => .inl ⟨_,trivial,ite_eq_left (by
     simp [encoded,Arg.ofBytes,Arg.head,Arg.tails,wordsBytes_length,Kernel.bytesOf_length,Tx.padding])⟩⟩
 private instance : OnlyReads information := by unfold information; infer_instance
+private instance : OnlyReads getOrderHash := by unfold getOrderHash structAt; infer_instance
 
-/-- What a call of the table runs is a fill, `incrementCounter` or something that
-    only reads. -/
+/-- What a call of the table runs is a fill, one of three others that write, or
+    something that only reads. -/
 private theorem calls {P : Run → Prop} (fails : ∀ e, P (.reverts e)) (fills : P (validateAndFulfillBasicOrder cd s))
-    (counts : P (increments cd s)) (reads : ∀ x : Tx (List Nat), OnlyReads x → P (x cd s)) : P (dispatch cd s) := by
+    (counts : P (increments cd s)) (cancels : P (cancel cd s)) (validates : P (validate cd s))
+    (reads : ∀ x : Tx (List Nat), OnlyReads x → P (x cd s)) : P (dispatch cd s) := by
   refine External.route_all (P := P) fails ?_ ?_ (fails [])
   · simp only [dispatch.methods, List.forall_mem_cons]
-    refine ⟨fun _ => fills,fun _ => fills,fun _ => counts,?_,?_,?_,?_,?_,nofun⟩ <;> intro xs
+    refine ⟨fun _ => fills,fun _ => fills,fun _ => counts,?_,?_,?_,?_,fun _ => cancels,fun _ => validates,?_,?_,?_,nofun⟩ <;> intro xs
     · exact reads (getOrderStatus xs.1).toTx inferInstance
     · exact reads ((getCounter xs.1).toTx >>= fun x => pure [x.val]) inferInstance
     · exact reads information inferInstance
     · exact reads ((getContractOffererNonce xs.1).toTx >>= fun x => pure [x.val]) inferInstance
+    · exact reads getOrderHash inferInstance
+    · exact reads (__activateTstore >>= fun _ => pure []) (by unfold __activateTstore; infer_instance)
     · exact reads name.toTx inferInstance
   · intro f h
     cases h
@@ -512,6 +803,7 @@ private theorem calls {P : Run → Prop} (fails : ∀ e, P (.reverts e)) (fills 
 private theorem held_effects : Run.wp Held (dispatch cd s) (Leaves fun t => Effect cd s t ∧ Still s t) :=
   calls (P := (Run.wp Held · _)) (fun _ => trivial) (fill_goes.leaves fun _ _ h => h.effect)
     (increments_goes.leaves fun _ _ h => h.2 ▸ ⟨raised_effect,fun _ _ => rfl⟩)
+    (cancel_goes.leaves fun _ _ h => ⟨.cancelled h.2.1,h.2.2⟩) (validate_all_goes.leaves fun _ _ h => ⟨.validated h.2.1,h.2.2⟩)
     fun _ h => (Goes.reads h).leaves fun _ _ e => e ▸ ⟨.none fun _ _ => rfl,fun _ _ => rfl⟩
 end
 
@@ -521,6 +813,8 @@ theorem guarded (allowed : Allowed) (cd : TxCall) (s : Own) (on : Guarded s) :
     Run.wp allowed (dispatch cd s) (Leaves (· = s)) :=
   calls (P := (Run.wp allowed · _)) (fun _ => trivial) ((fill_refused on).leaves fun _ _ h => h.elim)
     (increments_goes.leaves fun _ _ h => absurd (h.1.symm.trans on) (by decide))
+    (cancel_goes.leaves fun _ _ h => absurd (h.1.symm.trans on) (by decide))
+    (validate_all_goes.leaves fun _ _ h => absurd (h.1.symm.trans on) (by decide))
     fun _ h => (Goes.reads h).leaves fun _ _ e => e
 
 /-- So a callee that changes the storage of Seaport only by calling Seaport does
@@ -537,14 +831,27 @@ theorem effects (cd : TxCall) (s : Own) :
 
 /-! ### What follows for one order and for one account -/
 
+/-- Of an order from status `a` to status `b`: as much of it is filled, and it is
+    cancelled if it was. -/
+def Settled (a b : Nat) : Prop := b / 2^16 = a / 2^16 ∧ (OrderStatus.isCancelled.of a = 1 → OrderStatus.isCancelled.of b = 1)
+
 /-- A status that is cancelled or filled in any part is not `Open`. -/
 theorem spent_stays {cd : TxCall} {s t : Own} {order : Nat} (h : Effect cd s t)
     (spent : ¬ Open (s.slot (statusAt cd order) % W)) (apart : statusAt cd order ≠ counterAt cd cd.sender) :
-    t.slot (statusAt cd order) % W = s.slot (statusAt cd order) % W := by
+    Settled (s.slot (statusAt cd order) % W) (t.slot (statusAt cd order) % W) := by
+  have same {a b : Nat} (e : b = a) : Settled a b := e ▸ ⟨rfl,fun h => h⟩
   cases h with
-  | none same => exact same _ hashPair_lt
-  | counter _ rest => exact rest _ hashPair_lt apart
-  | filled other before _ rest => exact rest _ hashPair_lt fun e => spent (e ▸ before)
+  | none all => exact same (all _ hashPair_lt)
+  | counter _ rest => exact same (rest _ hashPair_lt apart)
+  | filled other before _ rest => exact same (rest _ hashPair_lt fun e => spent (e ▸ before))
+  | cancelled each =>
+    rcases each _ hashPair_lt with e | ⟨_,_,_,e⟩
+    · exact same e
+    · exact e ▸ ⟨dropped_parts _,fun _ => dropped_is _⟩
+  | validated each =>
+    rcases each _ hashPair_lt with e | ⟨_,_,live,e⟩
+    · exact same e
+    · exact e ▸ ⟨approved_parts _,fun h => absurd h live⟩
 
 theorem others_stay {cd : TxCall} {s t : Own} {who : Nat} (h : Effect cd s t)
     (other : counterAt cd who ≠ counterAt cd cd.sender) (apart : ∀ order, counterAt cd who ≠ statusAt cd order) :
@@ -553,6 +860,10 @@ theorem others_stay {cd : TxCall} {s t : Own} {who : Nat} (h : Effect cd s t)
   | none same => exact same _ hashPair_lt
   | counter _ rest => exact rest _ hashPair_lt other
   | filled order _ _ rest => exact rest _ hashPair_lt (apart order)
+  | cancelled each | validated each =>
+    rcases each _ hashPair_lt with e | ⟨order,is,_⟩
+    · exact e
+    · exact absurd is (apart order)
 
 /-! ### The deployed bytes -/
 
@@ -574,11 +885,12 @@ theorem runtime_guarded (allowed : Allowed) (cd : TxCall) (s : Own) (words : Lis
     (on : Guarded s) : ∃ r, Runs cd s (Verified.code ++ words) r ∧ r.wp allowed (Leaves (· = s)) :=
   ⟨_,Verified.bytecode _ own.1 cd s own.2,guarded allowed cd s on⟩
 
-/-- An order that is cancelled or filled in any part keeps its status. -/
+/-- Of an order that is cancelled or filled in any part nothing more is filled,
+    and a cancelled one stays so. -/
 theorem runtime_spent (cd : TxCall) (s : Own) (words : List Nat) (own : Deployed cd words) (order : Nat)
     (spent : ¬ Open (s.slot (statusAt cd order) % W)) (apart : statusAt cd order ≠ counterAt cd cd.sender) :
     ∃ r, Runs cd s (Verified.code ++ words) r ∧ r.wp (Reentered dispatch)
-      (Leaves fun t => t.slot (statusAt cd order) % W = s.slot (statusAt cd order) % W) :=
+      (Leaves fun t => Settled (s.slot (statusAt cd order) % W) (t.slot (statusAt cd order) % W)) :=
   ⟨_,Verified.bytecode _ own.1 cd s own.2,(effects cd s).leaves fun _ h => spent_stays h.1 spent apart⟩
 
 /-- Nobody moves the counter of another account. -/
