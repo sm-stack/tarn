@@ -90,7 +90,7 @@ When reviewing a Tarn contract, keep three distinct concepts separate:
    theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
    `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
    and the `Tx/` definition modules used by stateful contracts).
-2. **Integrity pins** cover all 95 files. Two proved files and 68 hash-only
+2. **Integrity pins** cover all 105 files. Two proved files and 78 hash-only
    files have supply-chain checks. Review any definitions they contribute to
    the statement, including ABI and frontend helpers.
 3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode

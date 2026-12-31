@@ -1,4 +1,4 @@
-/- The claim, over what First and Second have checked of it. An audit replays
+/- The claim, over the data in First and the checks in Second. An audit replays
    each of the three by itself. -/
 import Second
 

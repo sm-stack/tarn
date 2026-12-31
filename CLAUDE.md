@@ -186,13 +186,13 @@ Use the statement closure to select the definitions to review.
    slice, pair and raw encodings. Read `Tx/{Answers,Claims,Ghost,Signed,Field,Place,Std}`
    and `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` when reached.
 3. **Supply-chain integrity** covers two proved modules (`Check` and
-   `Proof/WordBounds`) and 68 hash-only modules. The checker is proved sound.
+   `Proof/WordBounds`) and 78 hash-only modules. The checker is proved sound.
    Review any definitions in these files that the claim reaches, including
    ABI dispatch, the codec and frontend instances. Review pinned macros once
    per version and use `tarn audit --expanded` to inspect their use.
    At Level 1 the handlers in `src/Main.lean` are the specification.
 
-Full audit checks all 95 SHA-256 pins under `formal/Tarn/`. No definition of a
+Full audit checks all 105 SHA-256 pins under `formal/Tarn/`. No definition of a
 project may be or build an instance of a data class over types of the library
 alone, so that `a + b` of two `U256` means what the library says
 (`src/project/Instances.lean`). The one exception is a `CallCtx` or `ChainCtx`
@@ -235,12 +235,14 @@ and `Statements.lean` states `tx_deploys` of it. `Bundled.lean` imports both and
 has nothing else, so that each is replayed by itself. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation, `Bundled.lean` with `Bundled/` where the contract
-is split, and `Witness/` where the code has 8 KB or more: there `parts.rs` puts the
-witness (`Code.lean`) and the checks of `tx_segments` in modules of 300 theorems
-(`Part1.lean` and on), and `Witness.lean` only imports the last. A split contract
-has no such parts. `written` in `tx.rs` lists what a build wrote, and an audit
-refuses any other source under these names. `TARN_PARTS=0,3`
-does so in a test for any size, with three theorems each. With
+is split, and `Witness/` for generated proof modules. Lean assigns work in
+source order using the weights in `Tx/Obligation.lean`. Data checks one bin
+locally and reports zero siblings. For larger proofs `Part1.lean` and each
+sibling import only Data. The join imports all siblings and uses their
+declarations by name. The same protocol covers router, facet and page proofs.
+The audit checks the modules listed by `written` in `tx.rs` and refuses other
+sources there. `TARN_PARTS=0,3` lowers the bin weight to three for tests.
+The first field is ignored. With
 `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
@@ -344,7 +346,7 @@ The default runtime is `out/Witness.hex`.
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
    It refuses a router and its facets.
 
-Full audit checks **95 pins** (31 shared plus 64 additional). The
+Full audit checks **105 pins** (31 shared plus 74 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The 18 additional definition files under `Tx/` are scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory

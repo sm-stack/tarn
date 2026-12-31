@@ -45,8 +45,8 @@ listed by the claim, including ABI decoding in `Surface/Dispatch`, the
 
 ## Integrity and replay
 
-Full audit checks source origins and all **95 SHA-256 pins**. The build uses
-the same inventory. The 31 shared pins and 64 additional pins group imports
+Full audit checks source origins and all **105 SHA-256 pins**. The build uses
+the same inventory. The 31 shared pins and 74 additional pins group imports
 independently of the two tiers. The unified library root is checked separately.
 
 - Both tiers undergo token scanning. The six field, calldata and standard
@@ -57,7 +57,7 @@ independently of the two tiers. The unified library root is checked separately.
   proves checker soundness and [Proof/Machine](../formal/Tarn/Proof/Machine.lean)
   connects it to the execution model. `Proof/WordBounds` (64 lines) supplies
   lemmas. These 1,050 lines are outside the semantic totals.
-- The 68 `HashOnly` pins cover frontend code and proof production, including
+- The 78 `HashOnly` pins cover frontend code and proof production, including
   elaborators that can run during a build. These pins and the proved pins
   protect the supply chain. A hash cannot establish a theorem.
 - Full audit checks compiler axioms against `[propext, Quot.sound]` and

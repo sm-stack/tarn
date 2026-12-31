@@ -7,7 +7,7 @@ showAskAi: false
 # Auditing Deployed Bytecode [Verify the exact bytes on chain]
 
 `tarn audit` links on-chain bytecode to `Verified.code`, checks the SHA-256 pins of the library
-(95 files),
+(105 files),
 and replays the entire import closure from scratch with `leanchecker --fresh`.
 
 ## Three steps to audit a deployed contract
@@ -56,15 +56,15 @@ without replaying proofs; run `tarn audit` for full fresh kernel replay.
 
 ## Library pins
 
-Full audit checks all 95 SHA-256 pins and source origins. The two reading tiers
-are independent of the import groups (31 shared pins and 64 additional pins).
+Full audit checks all 105 SHA-256 pins and source origins. The two reading tiers
+are independent of the import groups (31 shared pins and 74 additional pins).
 
 - **Tier 1** includes 13 core compiler semantics files (1,863 lines).
 - **Tier 2** includes 12 optional spec and library files (908 lines).
   Both tiers undergo token scans. Six field, calldata and standard library
   files also prohibit instances and attributes.
 - **Supply-chain integrity** covers two scanned, proved files including
-  `Check.lean`, plus 68 hash-only files covering the frontend and proof
+  `Check.lean`, plus 78 hash-only files covering the frontend and proof
   production. Lean replays the imported proofs.
 
 Use `tarn audit --claim Statements.Verified.bytecode` to find which definitions
@@ -83,7 +83,7 @@ lists the files and the scan policy.
    with `leanchecker`, starting in a fresh kernel.
 3. **Strict axiom check** confirming `Verified.bytecode` (and `Verified.encodedCall`
    when generated) depend on exactly `[propext, Quot.sound]`.
-4. **Library integrity and source checks** covering all 95 pins,
+4. **Library integrity and source checks** covering all 105 pins,
    rejecting reserved module roots (`Init`, `Std`, `Lean`, `Tarn`),
    and scanning for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`,
    `tactic`, `delab`, `formatter`, `parenthesizer`).

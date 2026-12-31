@@ -29,8 +29,7 @@ private def seenExpr (st : Seen) : Expr :=
   mkAppN (mkConst ``Seen.mk) #[toExpr st.seen,toExpr st.done,toExpr st.top,toExpr st.tip,toExpr st.yes,toExpr st.no,
     toExpr st.caps,toExpr st.same]
 
-/-- About how many nodes a part has. -/
-private def visited := 1024
+open Obligation
 
 /-- How many steps a part has of an entry with so many steps and nodes: `limit`,
     or fewer where a step has many nodes. What fills a buffer is one step,
@@ -65,7 +64,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
   let stepEquation (lhs rhs : Term) : CommandElabM Term := do
     let i ← count.modifyGet fun (i,j) => (i,(i+1,j))
     let id := mkIdent (.mkSimple s!"tidyCheck{i}")
-    Resume.weighted 12 (← `(kernel_rfl $id : $lhs = $rhs))
+    Resume.obligation .buffer 1 (← `(kernel_rfl $id : $lhs = $rhs))
     return id
   let visits (on : Term) (state : Seen) (lo size : Nat) : CommandElabM (Term × Term) := do
     let mut proof : Option Term := none
@@ -73,7 +72,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
     let mut s := state
     let mut current := on
     repeat
-      let n := min 384 (size - pos)
+      let n := min bufferVisits (size - pos)
       s := m.visits n (lo+pos) s
       let next ← known s
       let h ← stepEquation (← `(($match_).visits $(quote n) $(quote (lo+pos)) $current)) next
@@ -119,14 +118,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
           let body ← pair n (← `(($left).child)) (← `(($right).child)) child (← `(none)) on
             a.child b.child v (⟨left,right,k,turn,a,b⟩::parents)
           return ← `(BufferMatch.child $h $body)
-        -- Stop at a jump or handoff. A single equality accounts for up
-        -- to sixteen local reads and writes with their exact Seen state.
-        let mut cursor := v
-        let mut count := 0
-        for i in [:16] do
-          let some w := BufferMatch.step m.pairing cursor (BufferMatch.past i a) (BufferMatch.past i b) | break
-          cursor := w
-          count := i+1
+        let (count,cursor) := BufferMatch.span m.pairing v a b
         if count != 0 then
           let z ← known cursor
           let h ← stepEquation (← `(BufferMatch.advance ($match_).pairing $(quote count) $on $left $right)) (← `(some $z))

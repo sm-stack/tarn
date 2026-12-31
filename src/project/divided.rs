@@ -4,7 +4,7 @@
 use super::{lake, LAKE};
 use std::{fs, path::Path, process::Command};
 
-/// `tarn` where every proof has parts, of three theorems each.
+/// `tarn` with a test budget of three weight units per bin.
 fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).args(args).env("TARN_PARTS", "0,3").output().unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

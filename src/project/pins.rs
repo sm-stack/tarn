@@ -442,13 +442,63 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
+        "Tx/Obligation",
+        "4adf957255a855ff2649bcf1b2887f85bb134d9bafea1317e6df5de43466d760",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Arms",
+        "03683534726a2b37b9d63737c5a741f2570d5e9063856d228a873918f92e0f16",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Base",
+        "97aff429e6168881ec07b3db8e693cf87ef86ceff2ad002e64bbefea9f214efe",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Bytes",
+        "ed76c70ff7f20206d8950a113779185cb8e6713babc17bfe13d723ba835926ca",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Entry",
+        "e1b379f1e4b32c414e06a425d3738d39e4ee8f53401bb7562f800b6f10a21992",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Link",
+        "86775e3c6d6eea4ca9dffa92aa75a908359ef54ceb0f47541a416d6ab35ab373",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Rules",
+        "09683553ee132fc23a506075908f2e30ca6d1b3366c5420052f906e85ebac8e5",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Specialize",
+        "455ed17387fe7c95a98c4c2aff98bacf36eb472137ec77a251eaff3d1e9a3177",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Staged",
+        "867d7810ed0c4f365b92e3448f8af89b7fe9495cadfc25183e6d75279d3dd3f6",
+        HashOnly,
+    ),
+    (
+        "Tx/Reader/Steps",
+        "736cd71f666ca3bacc6637cbd3c9ad445fc4e44e3c48d09ef197b429c98030d7",
+        HashOnly,
+    ),
+    (
         "Tx/Reader",
-        "4571387faf7dcca658ed7a4fb0825b3c6b14acff46faf75a3556acfbf8f4964c",
+        "247c582384a63517b69679f1a548d3548d5bed6abc5ab17fa855d6cf8d98331b",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "dc80e30c9a92e05eee3a99b2d24161a798c7f374958a3e77795b0603edfd3fd1",
+        "fab6918dacefb9ce93168d654254daef5a343761a7e0069ff3aac105fc3b4f4b",
         HashOnly,
     ),
     (

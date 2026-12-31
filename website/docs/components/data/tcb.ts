@@ -47,7 +47,7 @@ export const coreFiles: PinnedFile[] = [
   { file: 'Tx/Bundle.lean', role: 'Execution across facets', layer: 'core' },
 ]
 
-export const pinCount = 95
+export const pinCount = 105
 export const tiers =
   'Tier 1 covers 13 core compiler semantics files (1,863 lines). Tier 2 covers 12 optional specification and library files (908 lines).'
 

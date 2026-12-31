@@ -975,7 +975,7 @@ impl Project {
         let log = progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
         facets::remove(&self.module("Bundled"))?;
         parts::remove(&self.module("Witness"))?;
-        let staged = parts::prepare_source(&log, &self.module("Witness"), &self.entry)?;
+        let staged = staged::prepare_source(&log, &self.module("Witness"), &self.entry)?;
         let workload = !self.raw && (!self.test.is_empty() || !self.profiled.is_empty());
         let mut methods = if workload || !self.weights.is_empty() { self.methods()? } else { Vec::new() };
         let weights = self.method_weights(&methods)?;
@@ -1032,8 +1032,7 @@ impl Project {
             println!("{} built out/Witness.hex and {} packed accounts", self.name, layout.count()-1);
             return Ok(());
         }
-        let code = audit::input("../out/Witness.hex")?.len();
-        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code, staged.is_some())?;
+        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, staged.is_some())?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
         } else {

@@ -119,7 +119,7 @@ state and `Tx` to write it. List the public methods together in `contract`.
 ## Verification, Scope & Limits
 
 - **Translation validation** uses an untrusted Rust optimizer to propose bytecode
-  and a witness. Lean checks the proof. `tarn audit` verifies 95 library pins,
+  and a witness. Lean checks the proof. `tarn audit` verifies 105 library pins,
   enforces `[propext, Quot.sound]` for compiler proofs and replays them with
   `leanchecker` in a fresh kernel.
 - **Two reading tiers** separate core compiler semantics (1,863 lines) from

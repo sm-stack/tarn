@@ -238,6 +238,17 @@ def past : Nat → Grow → Grow
   | 0,p => p
   | n+1,p => past n (p.onto true)
 
+/-- Find a bounded span for one advance equation. The kernel checks
+    the selected span independently via advance_ok. -/
+def span (c : Pairing Seen) (v : Seen) (a b : Grow) : Nat × Seen := Id.run do
+  let mut cursor := v
+  let mut count := 0
+  for i in [:Obligation.bufferSteps] do
+    let some w := step c cursor (past i a) (past i b) | break
+    cursor := w
+    count := i+1
+  return (count,cursor)
+
 theorem advance_ok {n} (h : advance m.pairing n st p q = some u)
     (rest : agree m k t (past n p) (past n q) u = true) : agree m k t p q st = true := by
   induction n generalizing st p q with

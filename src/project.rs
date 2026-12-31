@@ -26,6 +26,7 @@ mod origin;
 pub(crate) use ask::{order, route, Shared};
 mod packed;
 mod parts;
+mod staged;
 mod pins;
 mod progress;
 mod remote;
