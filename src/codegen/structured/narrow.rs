@@ -250,6 +250,7 @@ pub(super) fn apply(built: &mut Structured, sites: &mut [(usize, usize)], cache:
     sites.iter_mut().for_each(|s| s.0 = moved(s.0));
     built.calls.iter_mut().for_each(|c| c.0 = moved(c.0));
     built.relocs.iter_mut().for_each(|r| r.at = moved(r.at));
+    built.heat.relocate(moved);
     built.loops_at.iter_mut().for_each(|l| l.0 = moved(l.0));
     built.loops_at.sort_unstable();
     built.marks.iter_mut().for_each(|m| m.0 = moved(m.0));

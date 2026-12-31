@@ -4,11 +4,68 @@ use std::sync::OnceLock;
 use crate::{effort, graph::Parts};
 use crate::codegen::{order_untried, repeats, slots, untried, worked};
 
+/// Shared by all copies of one entry. The key is the ordinal of the Head
+/// in the source graph. Both the lowered indices and PCs change by schedule.
+#[derive(Clone, Default)]
+pub struct HeatProfile {
+    samples: std::sync::Arc<OnceLock<BTreeMap<usize, u64>>>,
+    file: std::path::PathBuf,
+}
+
+impl HeatProfile {
+    pub fn new(file: std::path::PathBuf) -> Self { Self { file, ..Default::default() } }
+
+    fn measure(&self, built: &Structured, keys: &BTreeMap<usize, usize>) -> BTreeMap<usize, u64> {
+        let mut sites = HashMap::new();
+        for (&head, lp) in &built.heat.heads {
+            if lp.trips.is_some() { continue; }
+            let (Some(&key), Some(body)) = (keys.get(&head), lp.body) else { continue };
+            sites.insert(lp.header, (key, false));
+            sites.insert(body, (key, true));
+        }
+        if sites.is_empty() { return BTreeMap::new(); }
+        let Ok(file) = std::fs::File::open(&self.file) else { return BTreeMap::new() };
+        let Ok(cases) = serde_json::from_reader::<_, Vec<(u64, String, String)>>(file) else { return BTreeMap::new() };
+        let code = built.linked();
+        let mut counts = BTreeMap::<usize, [u128; 2]>::new();
+        for (weight, value, data) in cases {
+            if weight == 0 || !data.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+            let Ok(value) = value.parse::<U256>() else { continue };
+            if value > U256::MAX >> 1 { continue; }
+            let data = evmrun::from_hex(&data);
+            let world = evmrun::World::new(&code).sending(value);
+            if !world.affords(&data) { continue; }
+            let (out, trace) = world.profile(&data);
+            if out.error.is_some() || trace.starved { continue; }
+            let mut previous = None;
+            for (i, call) in trace.calls.iter().enumerate() {
+                if call.depth != trace.calls[0].depth || call.code != evmrun::TARGET { continue; }
+                let end = trace.calls.get(i+1).map_or(trace.steps.len(), |next| next.step);
+                for &(pc, op, _) in &trace.steps[call.step..end] {
+                    if let Some(&(key, body)) = sites.get(&pc) {
+                        // Only a Next jumps back to the dedicated head.
+                        // A foot test jumps to the body instead. Count both
+                        // kinds of body visit, but only fresh entries.
+                        if body || previous != Some(0x56) {
+                            counts.entry(key).or_default()[usize::from(body)] += u128::from(weight);
+                        }
+                    }
+                    previous = Some(op);
+                }
+            }
+        }
+        counts.into_iter().filter_map(|(key, [entries, turns])| {
+            (entries != 0).then(|| (key, ((turns + entries / 2) / entries) as u64))
+        }).collect()
+    }
+}
+
 /// Keep the source and its projection together. Only the projection gets
 /// cached regions. Turns, subfunctions and rewritten array graphs have their
 /// own inputs even when they have the same number of operations.
 pub struct Analysis {
     pub(super) low: Lowered,
+    profile: Option<(HeatProfile, BTreeMap<usize, usize>)>,
     pub(super) tree: OnceLock<Result<Lowered, LayoutError>>,
     pub(super) regions: [OnceLock<Result<layout::Regions, LayoutError>>; 2],
     pub(super) jumps: narrow::Placements,
@@ -24,13 +81,45 @@ impl Analysis {
     }
 
     pub fn new(low: Lowered) -> Self {
-        Self { low, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
+        Self { low, profile: None, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
+    }
+
+    pub fn with_profile(mut self, profile: &HeatProfile, source: &crate::graph::FGraph, copy: &crate::words::Shared) -> Self {
+        use crate::graph::{Effect::Head, FNode};
+        let heads = source.nodes.iter().enumerate().filter(|(_, op)| matches!(op, FNode::Effect(Head, ..)));
+        let mut keys = BTreeMap::new();
+        for (key, (id, _)) in heads.enumerate() {
+            let Some(&origin) = copy.to.get(id) else { continue };
+            let origin = copy.same.get(origin as usize).copied().unwrap_or(origin);
+            if let Some(head) = self.low.origin.iter().position(|&v| v == origin) {
+                keys.insert(head, key);
+            }
+        }
+        self.profile = Some((profile.clone(), keys));
+        self
+    }
+
+    pub(super) fn measured(&self, head: usize) -> Option<u64> {
+        let (profile, keys) = self.profile.as_ref()?;
+        profile.samples.get()?.get(keys.get(&head)?).copied()
     }
 
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        emit_frame(Frame { low: &self.low, analysis: Some(self) }, places, opt, base)
+        let mut built = emit_frame(Frame { low: &self.low, analysis: Some(self) }, places, opt, base)?;
+        if let Some((profile, keys)) = &self.profile {
+            if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
+                // Reuse the first feasible layout, before sharing or searching
+                // the other schedules. No extra layout or witness is built.
+                profile.samples.get_or_init(|| profile.measure(&built, keys));
+                for (&head, lp) in &mut built.heat.heads {
+                    lp.trips = lp.trips.or_else(|| self.measured(head));
+                }
+                built.price_turns();
+            }
+        }
+        Ok(built)
     }
 
     /// Only uniform schedules are independent. The caller compares them,

@@ -214,6 +214,15 @@ impl Case {
         Ok(prefix.try_into().ok().map(u32::from_be_bytes))
     }
 
+    pub(super) fn heat_input(&self, methods: &[(String, u32)]) -> Result<(u64, String, String)> {
+        let mut case = self.clone();
+        if case.function.is_some() {
+            case.selector = Some(format!("{:08x}", case.method(methods)?.ok_or("missing profile selector")?));
+        }
+        let value = case.value.as_ref().map(Word::value).transpose()?.unwrap_or_default();
+        Ok((case.weight(), value.to_string(), evmrun::to_hex(&case.input(&[])?.1)))
+    }
+
     pub(super) fn route(&self) -> Result<(Vec<u8>, usize)> {
         if let Some(data) = &self.calldata {
             let prefix = if data.len() % 32 == 4 { 4 } else { 0 };
