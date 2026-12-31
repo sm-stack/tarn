@@ -437,4 +437,34 @@ theorem mulViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2)
 
 /-- info: 'Returning.mulViaSatellite' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms mulViaSatellite
+
+private def parent : DAG.Witness :=
+  ⟨[.wvar 0,.wvar 1,.op .mul [0,1],.wvar 2],[],[],[],[],[]⟩
+
+private def signature : DAG.Info :=
+  { entry := ⟨0,[.is 3,.is 0,.is 1],[]⟩, goal := some ([.is 2],[]), link := 2 }
+
+-- The returned word is the parent's product. Every admissible caller
+-- gets it at its own return address, with the child's return buffer.
+theorem remoteBlock (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) :
+    DAG.Checked parent.low parent (DAG.layout [] (data := some 0)) caller
+      (DAG.index [signature]) cd [⟨.pass,.back⟩] := by
+  refine .procedure rfl ?_ .nil
+  intro i hi
+  have : signature = i := Option.some.inj hi
+  subst i
+  let g := mulEntry.procedures.Returning.product.tidied.nodes
+  refine remoteFollows (pc := 0) (slot := 3) (params := [0,1]) (results := [2]) (tail := [])
+    (copy := false) (base := 64) (start := 8) (done_ := 13) (outputs := [2]) (span := ⟨4,[2]⟩)
+    (x := ⟨DAG.index g,g.length⟩) (nodes := g) rfl rfl rfl rfl rfl rfl (by decide +kernel)
+    (by decide +kernel) pin (by change 64 < W; decide) (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
+    (by dsimp only [g]; decide +kernel) (by dsimp only [g]; decide +kernel) ?_
+  intro e he
+  exact mulEntry.procedures.Returning.product.link (e.word 0) (e.word 1)
+    (by simp [DAG.WordsInRange,he 0,he 1])
+
+/-- info: 'Returning.remoteBlock' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms remoteBlock
+/-- info: 'Tarn.Tx.DAG.Program.runs_checked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms DAG.Program.runs_checked
 end Returning

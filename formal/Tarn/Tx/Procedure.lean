@@ -455,6 +455,71 @@ theorem linkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
   refine checkedCall ok pin room small words to_ v h (arguments_ok _ inputs small) ?_ k
   exact (RunWith.pure.inj (link noEnv (child copy cd addr mem base xs) EVM.blank)).1
 
+private theorem takeWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
+    {stack : List Nat} (ids : List Nat)
+    (h : Rel (TagOk P cd.toCall noLoops e g) (ids.map Tag.is ++ tail) stack) :
+    ∃ st, stack = ids.map (value g cd e) ++ st ∧ Rel (TagOk P cd.toCall noLoops e g) tail st := by
+  induction ids generalizing stack with
+  | nil => exact ⟨_,rfl,h⟩
+  | cons i ids ih =>
+    obtain ⟨x,xs,rfl,hx,hs⟩ := rel_cons h
+    obtain ⟨st,rfl,ht⟩ := ih hs
+    exact ⟨st,congrArg (· :: _) hx.1,ht⟩
+
+private theorem giveWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
+    {st : List Nat} (ids : List Nat) (hw : g.all wordy = true) (he : Bounded e)
+    (h : Rel (TagOk P cd.toCall noLoops e g) tail st) :
+    Rel (TagOk P cd.toCall noLoops e g) (ids.map Tag.is ++ tail) (ids.map (value g cd e) ++ st) := by
+  induction ids with
+  | nil => exact h
+  | cons i _ ih => exact ⟨⟨rfl,value_lt hw he cd i⟩,ih⟩
+
+/-- A returning arithmetic block consumes just its arguments. The link
+    fixes the caller's result tags for every admitted environment. -/
+theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List Nat}
+    {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base addr start done_ slot : Nat}
+    {params results outputs : List Nat} {tail : List Tag}
+    {x : DAG.Graph} {nodes : Nodes} {span : DAG.Span}
+    (image : l.image = 0) (data : l.data = some 0)
+    (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),[]⟩)
+    (goal : i.goal = some (results.map Tag.is ++ tail,[])) (changes : i.still = false)
+    (ret : nodeAt w.low slot = some (.wvar i.link)) (hw : w.low.all wordy = true)
+    (ok : crossing code target pc base params.length results.length addr start done_ copy = true)
+    (pin : cd.chain.codeAt addr = target)
+    (room : 32 * params.length + (if copy then cd.size else 0) < W)
+    (v : Graph.Valid nodes x) (inputs : parameters nodes params.length = true)
+    (h : bodyCheck x target start done_ (List.range params.length) outputs span = true)
+    (link : ∀ e, Bounded e → ∀ env call s,
+      (Program.mk nodes [⟨.finish outputs,.stop⟩]).enter (params.map (value w.low cd e)) env call s =
+        Run.returns (results.map (value w.low cd e)) s) :
+    Follows g w l code cd (⟨.pass,.back⟩::bs) bs.length i := by
+  intro ex k r z hi hd _ hr hk e own m hz he hm
+  rw [entry] at hm
+  have empty : ex.full code = code := by
+    rw [data] at hd
+    have a : ex.args = [] := List.length_eq_zero_iff.mp (Eq.symm hd)
+    simp [Extra.full,List.length_eq_zero_iff.mp (hi.trans image),a]
+  obtain ⟨dest,is⟩ := hr (by rw [goal]; rfl)
+  rw [EVM.isDest_eq] at dest
+  obtain ⟨back,stack,eq,hb,hs⟩ := rel_cons hm.2.1
+  have addrEq : back = r := (hb.1.trans (den_wvar _ _ _ _ _ ret)).trans (is e hz)
+  obtain ⟨st,es,ht⟩ := takeWords params hs
+  have words (ids : List Nat) : ∀ x ∈ ids.map (value w.low cd e), x < W := by
+    intro x hx
+    obtain ⟨j,_,rfl⟩ := List.mem_map.mp hx
+    exact value_lt hw he cd j
+  have pcEq : m.pc = pc := hm.1
+  have next := hk (wordsBytes (results.map (value w.low cd e))) _ goal (by simp [changes])
+  rw [empty,DAG.evalFrom,ite_eq_left rfl]
+  change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (k e own)
+  rw [pcEq,eq,addrEq,es]
+  refine linkedCall (by simpa only [List.length_map] using ok) pin
+    (by simpa only [length,List.length_map] using room)
+    (words params) (words results) dest v (by simpa only [List.length_map] using inputs)
+    (by simpa only [List.length_map] using h) (link e he) ?_
+  rw [← empty]
+  exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,memOk_nil' _⟩
+
 end Body
 
 end Tarn.Tx.Procedure

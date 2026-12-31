@@ -297,21 +297,76 @@ private theorem all_mem {xs ys : List Nat} (h : xs.all (elem · ys) = true) : �
 private theorem all_low {cd e} {fs xs : List Nat} (h : xs.all (elem · fs) = true) (lo : Low g cd e fs) :
     Low g cd e xs := ⟨fun i m => lo.small i (all_mem h i m),fun i m => lo.tests i (all_mem h i m)⟩
 
+/-- The code does from label `n` on what the blocks say. In a region that
+    is said for every address `r` that word `link` may be, if the code does what
+    `k` says from there, whatever is in the return buffer unless `still`. -/
+def Follows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (cd : TxCall) (bs : List Block) (n : Nat)
+    (i : Info) : Prop :=
+  ∀ (ex : Extra) k r (z : Kernel.Env → Prop), ex.image.length = l.image → FitsData l.data ex.args.length → (∀ e, z e → Low g cd e i.low) →
+    (i.goal.isSome = true → isDest code r = true ∧ ∀ e, z e → e.word i.link = r) →
+    (∀ d t, i.goal = some t → (i.still = true → d = ex.ret) →
+      Resume w.low code cd {ex with ret := d} ⟨r,t.1,t.2⟩ (Reach i.binds z) k) →
+    Resume w.low code cd ex i.entry z (evalFrom (value g cd) cd ex bs n k)
+
+/-- Local blocks use the ordinary checker. A returning procedure may
+    instead supply its own proof at this label. Its proof must accept
+    every continuation allowed by the same stack and memory interface. -/
+inductive Checked (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (info : Trie Info) (cd : TxCall) : List Block → Prop where
+  | nil : Checked g w l code info cd []
+  | cons {b : Block} {bs : List Block} (head : blockOk g w l code info bs.length b = true)
+      (tail : Checked g w l code info cd bs) : Checked g w l code info cd (b::bs)
+  | procedure {p : Flow} {bs : List Block} (quiet : p.deaf = true)
+      (body : ∀ i, info.get bs.length = some i →
+        Follows g w l code cd (⟨p,.back⟩::bs) bs.length i)
+      (tail : Checked g w l code info cd bs) : Checked g w l code info cd (⟨p,.back⟩::bs)
+
+namespace Checked
+
+variable {cd : TxCall} {b : Block} {bs : List Block}
+
+theorem localBlocks (ok : stretchOk g w l code info bs bs.length = true) :
+    Checked g w l code info cd bs := by
+  induction bs with
+  | nil => exact .nil
+  | cons b bs ih =>
+    simp only [List.length_cons,stretchOk,Bool.and_eq_true] at ok
+    exact .cons ok.1 (ih ok.2)
+
+theorem tail (h : Checked g w l code info cd (b::bs)) : Checked g w l code info cd bs := by
+  cases h <;> assumption
+
+private theorem head (h : Checked g w l code info cd (b::bs)) {i : Info}
+    (hi : info.get bs.length = some i) :
+    blockOk g w l code info bs.length b = true ∨ Follows g w l code cd (b::bs) bs.length i := by
+  cases h with
+  | cons ok _ => exact .inl ok
+  | procedure _ proof _ => exact .inr (proof i hi)
+
+private theorem silent (h : Checked g w l code info cd (b::bs)) {i : Info}
+    (hi : info.get bs.length = some i) (quiet : i.deaf = true) :
+    b.body.deaf = true ∧ ∀ t ∈ b.exit.targets, ∃ j, info.get t = some j ∧ j.deaf = true := by
+  cases h with
+  | cons ok _ =>
+    simp only [blockOk,hi,Option.any_some,Bool.and_eq_true,quiet,Bool.not_true,Bool.false_or,List.all_eq_true,
+      Option.any_eq_true] at ok
+    exact ok.2.1
+  | procedure deaf _ _ => exact ⟨deaf,by simp [Exit.targets]⟩
+
+end Checked
+
 /-- From a label that is `deaf` the buffer at the start does not matter. -/
 theorem deaf_from (v cd) (ex : Extra) (d : List Nat) : ∀ (bs : List Block),
-    stretchOk g w l code info bs bs.length = true → ∀ n i k, info.get n = some i → i.deaf = true →
+    Checked g w l code info cd bs → ∀ n i k, info.get n = some i → i.deaf = true →
       evalFrom v cd {ex with ret := d} bs n k = evalFrom v cd ex bs n k
   | [],_,_,_,_,_,_ => rfl
   | b::bs,h,n,i,k,hi,quiet => by
-    simp only [List.length_cons,stretchOk,Bool.and_eq_true] at h
-    have rest := deaf_from v cd ex d bs h.2
+    have rest := deaf_from v cd ex d bs h.tail
     unfold evalFrom
     split
     · rename_i eq
       subst eq
-      simp only [blockOk,hi,Option.any_some,Bool.and_eq_true,quiet,Bool.not_true,Bool.false_or,List.all_eq_true,
-        Option.any_eq_true] at h
-      obtain ⟨⟨_,⟨body,all⟩,_⟩,_⟩ := h
+      obtain ⟨body,all⟩ := h.silent hi quiet
       have to (t) (m : t ∈ b.exit.targets) (k) : evalFrom v cd {ex with ret := d} bs t k = evalFrom v cd ex bs t k :=
         let ⟨j,hj,q⟩ := all t m; rest t j k hj q
       have same : b.exit.eval v (evalFrom v cd {ex with ret := d} bs) k = b.exit.eval v (evalFrom v cd ex bs) k := by
@@ -463,20 +518,9 @@ theorem backs_ok {cd} {ex : Extra} {link r s t} {z : Kernel.Env → Prop} {k} (v
   refine onward ?_ (next e own ⟨r,rest,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
   exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
 
-/-- The code does from label `n` on what the blocks say. In a region that
-    is said for every address `r` that word `link` may be, if the code does what
-    `k` says from there, whatever is in the return buffer unless `still`. -/
-def Follows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (cd : TxCall) (bs : List Block) (n : Nat)
-    (i : Info) : Prop :=
-  ∀ (ex : Extra) k r (z : Kernel.Env → Prop), ex.image.length = l.image → FitsData l.data ex.args.length → (∀ e, z e → Low g cd e i.low) →
-    (i.goal.isSome = true → isDest code r = true ∧ ∀ e, z e → e.word i.link = r) →
-    (∀ d t, i.goal = some t → (i.still = true → d = ex.ret) →
-      Resume w.low code cd {ex with ret := d} ⟨r,t.1,t.2⟩ (Reach i.binds z) k) →
-    Resume w.low code cd ex i.entry z (evalFrom (value g cd) cd ex bs n k)
-
 /-- On to label `t` of the same region. `ids` are bound on the way there, and
     `d` is in the return buffer. -/
-private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = true)
+private theorem leads_ok {cd bs} (ok : Checked g w l code info cd bs)
     (ih : ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i)
     {ex : Extra} (size : ex.image.length = l.image) (dataSize : FitsData l.data ex.args.length) {i : Info} {still s fs t d k r ids} {z z' : Kernel.Env → Prop}
     (h : leads info bs.length i still s fs t = true) (hd : still = true → d = ex.ret)
@@ -535,21 +579,22 @@ private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.len
       (next_ok v hv (reverts_ok v hf' cd ex _)))
   | _ => exact fun fs s goal z k h lo hk => rest _ fs s goal z k h lo hk
 
-theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = true →
-    stretchOk g w l code info bs bs.length = true →
+theorem checked_blocks (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = true →
+    Checked g w l code info cd bs →
     ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i
   | [],_,_,_,_,lt,_ => absurd lt (Nat.not_lt_zero _)
   | b::bs,sd,h,n,i,lt,hi => by
-    simp only [List.length_cons,stretchOk,Bool.and_eq_true] at h
+    have rest := h.tail
     simp only [sound,List.all_cons,Bool.or_eq_true,Bool.and_eq_true] at sd
-    have ih := blocks_ok v cd bs (Bool.or_eq_true_iff.mpr (sd.imp_left And.right)) h.2
-    intro ex k ρ z size dataSize low hr hk
-    unfold evalFrom
-    split
-    · rename_i eq
-      subst eq
-      simp only [blockOk,hi,Option.any_some,Bool.and_eq_true] at h
-      obtain ⟨⟨⟨body,exit⟩,_,holds⟩,rest⟩ := h
+    have ih := checked_blocks v cd bs (Bool.or_eq_true_iff.mpr (sd.imp_left And.right)) rest
+    by_cases eq : n = bs.length
+    · subst n
+      rcases h.head hi with localOk | direct
+      case inr => exact direct
+      intro ex k ρ z size dataSize low hr hk
+      rw [evalFrom,ite_eq_left rfl]
+      simp only [blockOk,hi,Option.any_some,Bool.and_eq_true] at localOk
+      obtain ⟨⟨body,exit⟩,_,holds⟩ := localOk
       have holds (h : i.goal.isSome = true) :
           i.link ∉ i.binds ∧ (∀ x ∈ b.body.binds, x ∈ i.binds) ∧ (i.still = true → b.body.still = true) := by
         rw [Info.holds,Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at holds
@@ -631,21 +676,33 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
         refine backs_ok v exit (hr some_).1 (fun e h => ?_) ((hk d t ht fun q => st (quiet q)).mono fun e h => reach_more all e h.1)
         obtain ⟨a,ha,s⟩ := h.1
         exact (s.word fun m => out (all _ m)).trans ((hr some_).2 a ha)
-    · rename_i ne
-      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k ρ z size dataSize low hr hk
+    · intro ex k ρ z size dataSize low hr hk
+      rw [evalFrom,ite_eq_right eq]
+      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) eq) hi ex k ρ z size dataSize low hr hk
+
+theorem blocks_ok (v : Valid g w) (cd) (bs : List Block) (sd : sound g bs = true)
+    (ok : stretchOk g w l code info bs bs.length = true) :
+    ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i :=
+  checked_blocks v cd bs sd (.localBlocks ok)
 
 /-- The code with the image and data lengths of its layout. -/
-theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
-    (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true)
-    (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre) :
+theorem Program.runs_checked {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
+    (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre)
+    (ok : Checked p.nodes w l code info cd p.blocks) :
     Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
   simp only [starts,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,Option.isNone_iff_eq_none,
     List.isEmpty_iff,Bool.not_eq_true',List.isEmpty_eq_false_iff] at start
   obtain ⟨⟨sd,some⟩,i,hi,⟨entry,goal⟩,low⟩ := start
-  exact blocks_ok v cd p.blocks sd ok _ i (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi ⟨[],image,args⟩
+  exact checked_blocks v cd p.blocks sd ok _ i (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi ⟨[],image,args⟩
     (fun _ _ => .halts) 0 (fun _ => True) size dataSize (fun _ _ => low ▸ .nil) (by simp [goal]) (by simp [goal])
     Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ trivial
     (fun _ => Nat.zero_lt_succ _) (entry ▸ ⟨rfl,trivial,memOk_nil' _⟩)
+
+theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
+    (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true)
+    (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre) :
+    Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
+  exact p.runs_checked v start image args size dataSize cd pre (.localBlocks ok)
 
 theorem Program.verifiedWith {p : Program} (h : p.acceptsWith w l info code = true)
     (image args : List Nat) (size : image.length = l.image) (dataSize : FitsData l.data args.length) (cd pre) :
