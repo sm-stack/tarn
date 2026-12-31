@@ -189,7 +189,7 @@ theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
   · rw [ite_eq_left hz.2]; exact hb e own m hz he hm
 
 def pass (code : List Nat) (s t : CState) :=
-  decide (cut s.pc s.tags = t) ||
+  decide (cut s.pc s.tags = t ∨ s = t) ||
     match s.tags with
     | .lit d :: ts => decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧
         isDest code d = true ∧ cut d ts = t)
@@ -199,8 +199,9 @@ theorem pass_ok {g code cd ex s t z k} (h : pass code s t = true)
     (next : Resume g code cd ex t z k) : Resume g code cd ex s z k := by
   intro e own m hz he hm
   simp only [pass,opcode_eq,Bool.or_eq_true,decide_eq_true_eq] at h
-  rcases h with rfl|h
+  rcases h with (rfl|rfl)|h
   · exact next e own m hz he ⟨hm.1,hm.2.1,memOk_nil' _⟩
+  · exact next e own m hz he hm
   split at h <;> try contradiction
   rename_i d ts tags
   obtain ⟨dec,dest,rfl⟩ := of_decide_eq_true h

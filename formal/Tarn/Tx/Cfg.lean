@@ -186,14 +186,21 @@ def unseats (g : Nodes) (w : Witness) (ids ps xs : List Nat) : List Tag → List
         | _ => false) && unseats g w ids ps xs as bs
   | _,_ => false
 
+/-- Memory tags that survive the simultaneous assignment of arguments.
+    A hidden write must still shadow every earlier store at that address. -/
+def acrossCall (g : Nodes) (ps : List Nat) : Tag → Bool
+  | .lit _ | .word _ => true
+  | .is i | .val i _ => lasts g ps i
+  | _ => false
+
 /-- The JUMP to the first label `f` of a region. The parameters are different
-    words, the region binds none of them again, and it knows nothing of
-    memory. `fs` are the nodes known to be below 2^160. -/
+    words, the region binds none of them again, and it may keep memory
+    independent of the new bindings. `fs` are the nodes known to be below 2^160. -/
 def enters (g : Nodes) (w : Witness) (code : List Nat) (f : Info) (ps xs fs : List Nat) (s : CState) : Bool :=
   match s.tags with
   | .lit d :: ts =>
     decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ f.entry.pc = d ∧
-      f.entry.mem = [] ∧ f.params = ps ∧ ps.Nodup ∧ ps.length = xs.length) &&
+      (f.entry.mem = [] ∨ f.entry.mem = remember (acrossCall w.low ps) s.mem) ∧ f.params = ps ∧ ps.Nodup ∧ ps.length = xs.length) &&
     ps.all (fun p => !elem p f.binds) &&
     seats g w ps xs ts f.entry.tags &&
     f.low.all fun i => elem i (kept g ps fs) || (ps.zip xs).any fun (p,x) => Nat.beq i p && elem x fs &&
@@ -381,6 +388,15 @@ private theorem lasts_ok {ids i cd e e'} (h : lasts g ids i = true) (s : Same id
   rw [lasts,below_words (q := avoids ids) (fun nd => by cases nd <;> rfl)] at h
   exact steady h (Nat.lt_succ_self i) s
 
+theorem acrossCall_ok {ids cd e e' ws mem} (same : Same ids e e')
+    (h : Holding g cd e ws mem) : Holding g cd e' (remember (acrossCall g ids) ws) mem := by
+  refine remember_ok (fun t x keep hx => ?_) h
+  cases t <;> try contradiction
+  · exact hx
+  · exact ⟨hx.1.trans (lasts_ok keep same).symm,hx.2⟩
+  · exact ⟨hx.1.trans (lasts_ok keep same).symm,hx.2⟩
+  · exact hx
+
 /-- The parameters in the slots of the region have the values of the arguments. -/
 private theorem seats_ok {ps xs cd e e'} (v : Valid g w) (he : Bounded e) (he' : Bounded e')
     (is : ∀ p ∈ ps.zip xs, e'.word p.1 = value g cd e p.2) :
@@ -494,9 +510,12 @@ theorem enters_ok {cd} {ex : Extra} {f : Info} {ps xs fs s z k} (v : Valid g w) 
   change x = d at hx
   subst x
   have lt : Bounded (assign e ps (handed (value g cd e) xs)) := args_lt he
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨pc.symm,?_,mem ▸ memOk_nil' _⟩)
+  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨pc.symm,?_,?_⟩)
   · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
   · exact seats_ok v he lt (bound_to sm he nd len) slots hs
+  · rcases mem with clean | kept
+    · rw [clean]; exact memOk_nil' _
+    · rw [kept]; exact acrossCall_ok (same_assign e ps _) hm.2.2
 
 /-- RETURN. The code of a region ends at a JUMP to word `link`, for every value
     of it that is a JUMPDEST. -/

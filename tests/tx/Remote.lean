@@ -471,33 +471,38 @@ theorem mulViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2)
 
 -- The entry passes two literals to the same ordinary call rule as a
 -- local procedure. The continuation returns the resulting stack word.
+private def saved : List Kernel.Seg := [.word 0 (.lit 11)]
+
 private def program : DAG.Program :=
-  ⟨[.num 9,.num 6,.num 7,.wvar 3,.wvar 4,.wvar 5,.op .mul [4,5]],
-   [⟨.pass,.call 0 1 [3,4,5] [0,1,2]⟩,⟨.finish [6],.stop⟩,⟨.pass,.back⟩]⟩
+  ⟨[.num 13,.num 6,.num 7,.wvar 3,.wvar 4,.wvar 5,.op .mul [4,5],.num 11],
+   [⟨.pass,.call 0 1 [3,4,5] [0,1,2]⟩,⟨.finish [6,7],.stop⟩,⟨.pass,.back⟩]⟩
 
 private def localCode : List Nat :=
-  [0x60,7,0x60,6,0x60,9,0x60,16,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3] ++
-    stubAt 16
+  [0x60,11,0x5f,0x52,0x60,7,0x60,6,0x60,13,0x60,25,0x56,
+   0x5b,0x5f,0x51,0x60,32,0x52,0x5f,0x52,0x60,64,0x5f,0xf3] ++
+    stubAt 25
 
 private def trace : DAG.Witness := ⟨program.nodes,List.range program.nodes.length,[],[],[],[]⟩
 
-private def cuts := DAG.layout [(0,⟨4,[]⟩),(9,⟨5,[]⟩)] (data := some 0)
+private def cuts := DAG.layout [(0,⟨7,[]⟩),(13,⟨9,[]⟩)] (data := some 0)
 private def labels := DAG.index (α := DAG.Info)
-  [{ entry := ⟨16,[.is 3,.is 4,.is 5],[]⟩, goal := some ([.is 6],[]), link := 3, params := [3,4,5] },
-   { entry := ⟨9,[.is 6],[]⟩, deaf := true },
-   { entry := ⟨0,[],[]⟩, out := some ⟨8,[.lit 16,.lit 9,.lit 6,.lit 7],[]⟩ }]
+  [{ entry := ⟨25,[.is 3,.is 4,.is 5],saved⟩, goal := some ([.is 6],saved), link := 3, params := [3,4,5] },
+   { entry := ⟨13,[.is 6],saved⟩, deaf := true },
+   { entry := ⟨0,[],[]⟩, out := some ⟨12,[.lit 25,.lit 13,.lit 6,.lit 7],saved⟩ }]
 
 private noncomputable def satelliteMul : Satellite :=
   let g := mulEntry.procedures.Returning.product.tidied.nodes
   ⟨arithmetic 2,128,false,2,8,13,g,⟨DAG.index g,g.length⟩,[2],⟨4,[2]⟩⟩
 
-private def mulSite : Site := ⟨16,64,3,[4,5],[6],[]⟩
+private def mulSite : Site := ⟨25,64,3,[4,5],[6],[]⟩
 private def discover (arity results : Nat) :=
   (labels.get 0).bind (Site.discover arity results 64)
 example : discover 2 1 = some mulSite := rfl
 example : discover 1 1 = none := rfl
 example : discover 2 2 = none := rfl
 example : discover 3 1 = none := rfl
+example : (labels.get 0).bind (Site.discover 2 1 31) = none := rfl
+example : (labels.get 0).bind (Site.discover 2 1 32) = some {mulSite with base := 32} := rfl
 
 private theorem childOk : satelliteMul.check = true := by decide +kernel
 private theorem siteOk : mulSite.check satelliteMul trace cuts localCode labels 0 = true := by decide +kernel
@@ -509,14 +514,14 @@ example : mulSite.check {satelliteMul with addr := 129} trace cuts localCode lab
 
 -- The logical caller has no remote stub or return frame.
 private def logical : List DAG.Block :=
-  [⟨.alias 0 3 (.alias 1 4 (.alias 2 5 (.finish [6]))),.stop⟩]
+  [⟨.alias 0 3 (.alias 1 4 (.alias 2 5 (.finish [6,7]))),.stop⟩]
 
 private def prefixBlocks := program.blocks.take 2
 private theorem prefixOk :
     DAG.stretchOk program.nodes trace cuts localCode labels prefixBlocks 3 = true := by decide +kernel
 
 theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s : Own) :
-    Runs cd s localCode (.pure [42] s) := by
+    Runs cd s localCode (.pure [42,11] s) := by
   have v : DAG.Valid program.nodes trace := by
     refine ⟨DAG.bare_ok _,DAG.bare_ok _,fun cd e i _ hi => ?_⟩
     have same : trace.atN i = i := by

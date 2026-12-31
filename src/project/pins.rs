@@ -291,7 +291,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Control",
-        "5907583a2c7726d472d9006d40f1d17333c43b9e8a36fc39560c5c9857649b86",
+        "ddcb82d19fe3d902780d78aae0b4ed6b7a55765c35b25401b86fbcfb7498490b",
         HashOnly,
     ),
     (

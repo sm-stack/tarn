@@ -483,8 +483,9 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List
     {params results outputs : List Nat} {tail : List Tag}
     {x : DAG.Graph} {nodes : Nodes} {span : DAG.Span}
     (image : l.image = 0) (data : l.data = some 0)
-    (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),[]⟩)
-    (goal : i.goal = some (results.map Tag.is ++ tail,[])) (changes : i.still = false)
+    (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),i.entry.mem⟩)
+    (below : beneath base i.entry.mem = true)
+    (goal : i.goal = some (results.map Tag.is ++ tail,i.entry.mem)) (changes : i.still = false)
     (ret : nodeAt w.low slot = some (.wvar i.link)) (hw : w.low.all wordy = true)
     (ok : crossing code target pc base params.length results.length addr start done_ copy = true)
     (pin : cd.chain.codeAt addr = target)
@@ -521,7 +522,8 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List
     (words params) (words results) dest v (by simpa only [List.length_map] using inputs)
     (by simpa only [List.length_map] using h) (fun env => link e he env m.mem) ?_
   rw [← empty]
-  exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,memOk_nil' _⟩
+  exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,
+    beneath_ok below (preserved copy cd m.mem base _ _) hm.2.2⟩
 
 /-- A child is checked once, in its own numbering. Neither the calling
     label nor the caller's stack depth occurs in this obligation. -/
@@ -555,7 +557,8 @@ structure Site where
     A result cannot consume stack words below the argument frame. -/
 def Site.discover (arity results base : Nat) (i : Info) : Option Site := do
   let .is slot :: args := i.entry.tags | none
-  let some (out,[]) := i.goal | none
+  let some (out,mem) := i.goal | none
+  unless decide (mem = i.entry.mem) && beneath base mem do none
   let word : Tag → Option Nat
     | .is j => some j
     | _ => none
@@ -569,8 +572,9 @@ def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
     (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
   (info.get label).any fun i =>
     decide (l.image = 0 ∧ l.data = some 0 ∧ s.params.length = p.arity ∧
-      s.results.length = p.outputs.length ∧ i.entry = ⟨s.pc,.is s.slot :: (s.params.map Tag.is ++ s.tail),[]⟩ ∧
-      i.goal = some (s.results.map Tag.is ++ s.tail,[]) ∧ i.still = false ∧
+      s.results.length = p.outputs.length ∧ i.entry = ⟨s.pc,.is s.slot :: (s.params.map Tag.is ++ s.tail),i.entry.mem⟩ ∧
+      beneath s.base i.entry.mem = true ∧
+      i.goal = some (s.results.map Tag.is ++ s.tail,i.entry.mem) ∧ i.still = false ∧
       nodeAt w.low s.slot = some (.wvar i.link)) &&
     crossing code p.code s.pc s.base p.arity s.results.length p.addr p.start p.done_ p.copy
 
@@ -590,8 +594,8 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
   intro i hi
   simp only [Satellite.check,Bool.and_eq_true] at body
   simp only [Site.check,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
-  obtain ⟨⟨image,data,n,_,entry,goal,changes,ret⟩,ok⟩ := site
-  exact remoteFollows image data entry goal changes ret words (n.symm ▸ ok) pin
+  obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
+  exact remoteFollows image data entry below goal changes ret words (n.symm ▸ ok) pin
     (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) link
 
 /-- Reuse a complete local stretch before a returning procedure.
