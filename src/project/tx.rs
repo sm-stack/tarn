@@ -513,6 +513,9 @@ impl Project {
         project.fast = o.fast;
         if matches!(cmd, "test" | "build") && !o.no_cache {
             project.cache = cache::Cache::open(&env::current_dir()?).ok();
+            if let Some(cache) = &mut project.cache {
+                cache.warm = !o.fast && !o.rebalance && (o.no_verify || cmd == "test" && !o.verified);
+            }
         }
         // Proof-only builds and audits compile missing artifacts. Load their
         // profile inputs relative to the project before entering src/.
@@ -1353,9 +1356,28 @@ impl Project {
         // TxSplit redraws the router from Main but reads the monolith's prices
         // before overwriting them. A scouted monolith gets a fresh export instead.
         let price = "../out/Witness.price";
+        let identity = format!("{:?}", (&self.entry, &self.namespace, self.objective(asked, weights, false),
+            self.max_regress, limit, self.immutables, self.constructor.is_some(), image != 0, methods));
+        let mut warm = self.cache.as_ref().and_then(|cache| facets::Warm::start(cache, &identity, &mut command));
+        let mut saved = warm.as_ref().is_some_and(facets::Warm::trying).then(|| fs::read(price)).transpose()?;
         let mut original = (search == Search::Scout && !skipped_search(trace)).then(|| fs::read(price)).transpose()?;
         let said = loop {
-            let why = match optimized(&mut command, self.strict_trials) {
+            let result = optimized(&mut command, self.strict_trials);
+            if let Some(prices) = saved.take() {
+                let attempt = warm.as_mut().expect("prices saved for a kept partition");
+                let retry = match &result {
+                    Ok(said) => !attempt.matches(&facets::Facet::read(std::str::from_utf8(said)?)?.1),
+                    Err(why) => split_refused(&**why),
+                };
+                if retry {
+                    attempt.retry(&mut command);
+                    write_new(price, prices)?;
+                    if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
+                    facets::discard_attempt(Path::new("../out"))?;
+                    continue;
+                }
+            }
+            let why = match result {
                 Ok(said) => break said,
                 Err(why) => why,
             };
@@ -1403,6 +1425,7 @@ impl Project {
         if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
             println!("The code is a router and facets now. src/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of src/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
         }
+        if let Some(warm) = warm { warm.finish(&facets); }
         Ok(Cut::Installed)
     }
 

@@ -496,3 +496,48 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     let log = tarn(dir,&["audit"],false);
     assert!(log.contains("wrong kernel type"), "{log}");
 }
+
+#[test]
+#[ignore = "requires the pinned Lean library"]
+fn a_kept_partition_is_laid_out_as_it_was() {
+    let _guard = super::lake_guard();
+    let tmp = project();
+    let root = tmp.path();
+    let build = |extra:&[&str]| tarn(root, &[&["build","--no-verify"][..], extra].concat(), true);
+    let output = || {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(root.join("out")).unwrap().flatten() {
+            let file = entry.file_name().into_string().unwrap();
+            if file.starts_with("Facet") || file.starts_with("Witness.") && !file.ends_with(".trace") {
+                files.insert(file,fs::read(entry.path()).unwrap());
+            }
+        }
+        files
+    };
+    let kept = "kept the partition of the last build";
+    let source = root.join("src/Main.lean");
+    let original = fs::read_to_string(&source).unwrap();
+    build(&[]);
+    let first = output();
+    let codes = || fs::read_dir(root.join(".tarn/cache")).unwrap().flatten()
+        .map(|e|e.path().join("codes")).find(|p|p.exists()).unwrap();
+    let count = || fs::read_dir(codes()).unwrap().count();
+    let n = count();
+    assert!(n > 2);
+    assert!(!build(&[]).contains(kept));
+    assert!(first == output());
+    assert_eq!(count(),n);
+
+    let changed = original.replace("W-2","W-3");
+    fs::write(&source,&changed).unwrap();
+    let log = build(&[]);
+    assert!(log.contains(kept),"{log}");
+    let edited = output();
+    assert!(!build(&["--no-cache"]).contains(kept));
+    assert!(edited == output());
+    fs::write(&source,&original).unwrap();
+    assert!(!build(&["--rebalance-facets"]).contains(kept));
+    assert!(first == output());
+    fs::write(&source,original.replace("peek(address)","look(address)")).unwrap();
+    assert!(!build(&[]).contains(kept));
+}

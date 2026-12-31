@@ -1939,7 +1939,10 @@ fn main() {
             let (whole, size, limit) = (count(2), count(4), count(5));
             let facets = if asked == "__refill" {
                 let gone: Vec<u32> = or_refuse(args[3].split(',').map(|s| s.parse()).collect::<Result<_, _>>().map_err(|e| format!("a selector: {e}")));
-                project::facets::refill(&methods, weight, whole, &gone, size, limit)
+                let cold = project::facets::refill(&methods, weight, whole, &gone, size, limit);
+                or_refuse(project::facets::partition(&methods, gone.len(), Some(&cold))).unwrap_or(cold)
+            } else if let Some(kept) = or_refuse(project::facets::partition(&methods, count(3), None)) {
+                kept
             } else {
                 or_refuse(project::facets::plan(&methods, weight, whole, project::facets::Tried { gone: count(3), size }, limit))
             };
@@ -1953,6 +1956,7 @@ fn main() {
             let opt = options(&args[3..at]);
             let by = codegen::Objective::gas(&opt);
             let methods: Vec<_> = or_refuse(args[at + 1..].iter().map(|said| project::Shared::read(said, |id| by.weight(Some(id)))).collect::<Result<_, _>>());
+            or_refuse(project::facets::route(args[2] != "true"));
             println!("{}", project::route(&methods, args[2] == "true", &opt));
         }
         // Where the proxy deploys a code, and the hash that the account has then.
@@ -1975,6 +1979,9 @@ fn main() {
             println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
         Some("lean") => {
+            // Private files of the partition planner never enter a layout.
+            std::env::remove_var("TARN_FACETS_WARM");
+            std::env::remove_var("TARN_FACETS_RECORD");
             whole::run(&args);
             struct Flush;
             impl Drop for Flush {

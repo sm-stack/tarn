@@ -107,11 +107,12 @@ mod tests {
 /// One shared lease for the whole build, including all Lake subprocesses.
 pub(super) struct Cache {
     pub epoch: PathBuf,
+    pub warm: bool,
     lock: fs::File,
 }
 
 pub(super) fn configure(command: &mut Command, cache: Option<&Cache>) {
-    for key in ["TARN_CACHE", "TARN_CACHE_RECORD", "TARN_BOUNDS", "TARN_FACETS_WARM"] {
+    for key in ["TARN_CACHE", "TARN_CACHE_RECORD", "TARN_BOUNDS", "TARN_FACETS_WARM", "TARN_FACETS_RECORD"] {
         command.env_remove(key);
     }
     if let Some(cache) = cache {
@@ -150,7 +151,7 @@ impl Cache {
         let epoch = root.join(&Key::compiler()?.digest()[..16]);
         fs::create_dir_all(&epoch)?;
         let _ = fs::File::open(&epoch).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-        Ok(Self { epoch, lock })
+        Ok(Self { epoch, lock, warm: false })
     }
 
     fn collect(&self, cap: u64) {

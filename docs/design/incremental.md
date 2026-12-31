@@ -25,3 +25,10 @@ the arm search. Limited trials and diagnostics containing raw missing value
 numbers bypass persistence. Segment indexes and blobs have independent
 checksums. Set `TARN_CACHE_VERIFY=1` to recompute hits and compare results.
 `TARN_TIME=1` bypasses whole-code replay and includes stretch counters.
+
+After an edit, the unproved loop can reuse the last successful facet groups.
+It still lays out the router and each facet. If the table changes, the router
+overflows or a facet needs a different split, the driver searches again.
+A fresh partition can have different gas costs. Use `tarn test --rebalance-facets`
+or `tarn build --no-verify --rebalance-facets` to search from scratch.
+Plain `tarn build` always chooses the partition from source alone.
