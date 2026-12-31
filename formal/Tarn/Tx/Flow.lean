@@ -970,7 +970,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
       rw [size,dataSize]
     refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t _ _ h ?_ (fun d0 hd fs' stop n t z' hf le => ?_) tail
     · rintro _ ⟨_,rfl,rfl⟩
-      exact ⟨low_fill gw (lo e hz),Nat.lt_succ_self _,rfl⟩
+      exact ⟨low_fill gw (lo e hz),Nat.lt_succ_self _⟩
     rw [← Out.eval_ret _ cd ex d0 _ o (fun d e2 => p.eval (value g cd) cd {ex with ret := d} k (refill e2 e.arr)) _ (fun st => ?_) fun _ => rfl]
     · intro e1 own1 m1 h1 he1 hm1 hh
       obtain ⟨⟨low,_⟩,_,bs,⟨_,rfl,rfl⟩,s'⟩ := le e1 h1

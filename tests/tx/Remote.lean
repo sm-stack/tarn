@@ -804,3 +804,88 @@ end OrderedChild
 
 /-- info: 'Tarn.Tx.Procedure.Site.attachOrdered' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.Site.attachOrdered
+
+-- Write in the helper and read back through the caller's live array.
+namespace BufferCall
+open Tarn Tarn.Tx Tarn.Tx.DAG
+
+private def nodes : Nodes := [.num 0,.num 1,.num 32,.wvar 3,.wvar 4]
+private def words := Procedure.localWitness nodes
+private def code : List Nat := [0x52,0x5f,0x51,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+private def path := layout [(0,⟨0,[]⟩),(1,⟨1,[]⟩)]
+private def entry := cut 0 [.lit 0,.is 3]
+private def left : Grow := .poke 0 0 1 0 3 (.done 2)
+private def right : Grow := .peek 0 0 1 0 4 (.done 2)
+private def whole : Grow := .poke 0 0 1 0 3 right
+private def exitAt (pc : Nat) := fun (fs : List Nat) (stop : Stop) (size : Nat) (s : Kernel.CState) =>
+  decide (fs = [] ∧ stop = (2 : Nat) ∧ size = 2 ∧ s = cut pc [])
+
+private def accepts (pc : Nat) := Grow.check nodes words code 0 (path.way words code 0)
+  left (exitAt pc) ⟨none,33,[]⟩ [] (2 : Nat) 33 entry none
+example : accepts 1 = true := by decide +kernel
+example : accepts 2 = false := by decide +kernel
+
+private def loop (rest : Grow) : Grow :=
+  .loop ⟨5,0,6,7,1,[],[],false⟩ 2 (.bytes 0) (.poke 0 0 1 0 3 (.next [] [])) rest
+example : (loop right).splitAt 2 1 = some (loop (.done 2),right) := by decide +kernel
+example : (loop right).splitAt 2 3 = none := by decide +kernel
+example : (Grow.fork 0 left right).splitAt 2 1 = none := by decide +kernel
+
+example (v cd ex k) : left.eval v cd ex (right.eval v cd ex k) = whole.eval v cd ex k :=
+  Grow.splitAt_eval (size := 2) (n := 1) rfl v cd ex k rfl
+
+
+private def readExit (id : Nat) := fun (_ : List Nat) (stop : Stop) (size : Nat) (s : Kernel.CState) =>
+  decide (stop.top = 2 ∧ size = 2 ∧ s = cut 3 [.is id])
+
+private def reads (id : Nat) := Grow.check nodes words code 0 (path.way words code 0)
+  right (readExit id)
+    ⟨none,33,[]⟩ [] (2 : Nat) 33 (cut 1 []) none
+example : reads 4 = true := by decide +kernel
+example : reads 3 = false := by decide +kernel
+
+private theorem room {cd : TxCall} {e : Kernel.Env} {mem}
+    (h : Held nodes cd (.first 0) (2 : Nat) e mem) : 0 + (contents e).length < 33 := by
+  have end_ : value nodes cd e 2 = 0 + (contents e).length := h.1.1
+  rw [← end_]
+  rw [show value nodes cd e 2 = 32 from Kernel.den_num _ _ _ _ _ rfl]
+  decide
+
+theorem liveArray (cd : TxCall) :
+    Going nodes words (.first 0) (2 : Nat) code cd {} entry (fun _ => True)
+      (whole.eval (value nodes cd) cd {} (fun e own => Run.returns [value nodes cd e 4] own)) := by
+  have v := Procedure.localValid nodes
+  have hw : nodes.all wordy = true := by decide +kernel
+  intro e own m _ he hm held
+  refine Grow.checkProcedure (body := left) (rest := right) (size := 2) (n := 1)
+    (fin := exitAt 1) (fs := []) (B := 33) (z := (e = ·)) (o := path.way words code 0)
+    v hw hw (way_ok v) _ _ _ rfl rfl (by decide +kernel) ?_ ?_ (by intros; contradiction)
+    e own m rfl he hm held
+  · rintro _ rfl
+    exact ⟨Low.nil,room held⟩
+  intro d eq fs stop size t z hx _
+  obtain ⟨_,rfl,_,rfl⟩ := of_decide_eq_true hx
+  rw [eq rfl]
+  intro e' own' m' _ he' hm' held'
+  have top := room held'
+  refine Grow.check_ok (B := 33) (z := (e' = ·)) (o := path.way words code 0)
+    (fin := readExit 4) v hw hw (way_ok v) right [] 2 _ _ (by decide +kernel)
+    (by rintro _ rfl; exact ⟨Low.nil,top⟩) ?_ (by intros; contradiction)
+    e' own' m' rfl he' hm' ?_
+  · intro ret _ _ _ _ _ _ hx _ a s u _ ha hu _
+    obtain ⟨_,_,rfl⟩ := of_decide_eq_true hx
+    obtain ⟨pc,st,mem⟩ := u
+    have pos : pc = 3 := hu.1
+    have tags : Stack words.low cd a [.is 4] st := hu.2.1
+    obtain ⟨x,xs,rfl,hx,rest⟩ := Kernel.rel_cons tags
+    have hx : x = value nodes cd a 4 ∧ x < W := hx
+    cases xs <;> try contradiction
+    subst pc
+    rw [hx.1]
+    exact Procedure.epilogue_ok [value nodes cd a 4] (by simpa [hx.1] using hx.2)
+      (by change Procedure.epilogue code 3 1 = true; decide +kernel) mem
+  · exact held'
+
+/-- info: 'BufferCall.liveArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms liveArray
+end BufferCall

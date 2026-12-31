@@ -4,6 +4,7 @@ import Tarn.Tx.Transfer
 import Tarn.Tx.Link
 import Tarn.Tx.Regions
 import Tarn.Tx.Parts
+import Tarn.Tx.ProcedureBuffer
 
 namespace Tarn.Tx.Procedure
 open EVM (From frame)

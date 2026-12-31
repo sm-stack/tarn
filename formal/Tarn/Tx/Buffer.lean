@@ -4836,17 +4836,19 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
         · exact (hh.2.2.1 k (Nat.lt_of_succ_lt_succ hk)).2.2 bs is
     · rfl
 
+/-- An open first region needs a bound on its current contents.
+    Inactive array depths may differ after an in-place update. -/
 theorem Grow.check_ok {g w code base o fin cd} {ex : Extra} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
     (way : Way.Ok o g w base code cd) (p : Grow) (fs) (stop : Nat) (B s) (z : Kernel.Env → Prop) (k)
     (h : Grow.check g w code base o p fin ⟨none,B,[]⟩ fs stop B s none = true)
-    (fit : ∀ e, z e → Low g cd e fs ∧ base + (contents e).length < B ∧ e.arr = fun _ => contents e)
+    (fit : ∀ e, z e → Low g cd e fs ∧ base + (contents e).length < B)
     (last : ∀ d, (p.still = true → d = ex.ret) → ∀ fs (stop : Stop) size t z', fin fs stop size t = true →
       (∀ e, z' e → (Low g cd e fs ∧ Roomy g cd (.first base) stop 0 e) ∧ ReachB p.binds z e) →
       Going g w (.first base) stop code cd {ex with ret := d} t z' k)
     (tail : ∀ n, o.suffix = some n → ex.image.length + ex.args.length = n := by intros; contradiction) :
     Going g w (.first base) stop code cd ex s z (p.eval (value g cd) cd ex k) :=
   p.run_ok v gw lw way ex tail fin (.first base) ⟨none,B,[]⟩ fs stop B 0 0 s none z _ k rfl h
-    (fun e hz => ⟨(fit e hz).1,(fit e hz).2.1,Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (fit e hz).2.1,⟨rfl,by simp⟩,nofun⟩)
+    (fun e hz => ⟨(fit e hz).1,(fit e hz).2,Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (fit e hz).2,⟨rfl,by simp⟩,nofun⟩)
     ⟨fun _ d hd _ _ _ _ _ hf le => last d hd _ _ _ _ _ hf fun e hz => ⟨⟨(le e hz).1.1,(le e hz).1.2.2⟩,(le e hz).2⟩,nofun,nofun⟩
 
 end Tarn.Tx.DAG
