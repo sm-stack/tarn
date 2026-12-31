@@ -622,13 +622,26 @@ structure Satellite where
   start : Nat
   done_ : Nat
   nodes : Nodes
-  graph : DAG.Graph
   outputs : List Nat
-  span : DAG.Span
+  spans : Spans
+  joins : Joins
 
-def Satellite.check (p : Satellite) : Bool :=
-  graphOk p.nodes p.graph.nodes p.graph.size && parameters p.nodes p.arity &&
-    bodyCheck p.graph p.code p.start p.done_ (List.range p.arity) p.outputs p.span
+/-- A locally numbered body needs no rewrite certificate. -/
+def localWitness (nodes : Nodes) : Witness :=
+  ⟨nodes,List.range nodes.length,[],[],[],[]⟩
+
+theorem localValid (nodes : Nodes) : Valid nodes (localWitness nodes) := by
+  refine ⟨bare_ok _,bare_ok _,?_⟩
+  intro cd e i _ hi
+  have lt : i < (List.range nodes.length).length := by simpa using hi
+  simp only [localWitness,Witness.atN,mw,index_get _ _ lt,List.getElem?_eq_getElem lt,List.getElem_range]
+
+def Satellite.checkBody (p : Satellite) (body : Flow) : Bool :=
+  orderedBodyCheck p.nodes (localWitness p.nodes) (layout p.spans p.joins)
+    p.code p.start p.done_ p.arity body p.outputs
+
+/-- An arithmetic projection contributes no caller effects. -/
+def Satellite.check (p : Satellite) : Bool := p.checkBody .pass
 
 /-- The return PC and any suspended stack words remain in the parent.
     Different parent labels can refer to the same checked child. -/
@@ -670,33 +683,6 @@ def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
     (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
   s.interface p.code p.addr p.arity p.outputs.length p.start p.done_ p.copy w l code info label
 
-theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
-    {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
-    (body : p.check = true) (site : s.check p w l code info bs.length = true)
-    (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
-    (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
-    (link : s.params.length = p.arity → ∀ e, Bounded e → ∀ env mem own,
-      (Program.mk p.nodes [⟨.finish p.outputs,.stop⟩]).enter
-        (s.params.map (value w.low cd e)) env
-          (child p.copy cd p.addr mem s.base (s.params.map (value w.low cd e))) own =
-        Run.returns (s.results.map (value w.low cd e)) own)
-    (rest : Checked g w l code info cd bs) :
-    Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
-  refine .procedure rfl ?_ rest
-  intro i hi
-  simp only [Satellite.check,Bool.and_eq_true] at body
-  simp only [Site.check,Site.interface,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
-  obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
-  refine remoteFollows (copy := p.copy) Handoff.pass image data entry below goal changes ret words ?_
-  intro e he mem own d back st out
-  dsimp only
-  intro small bounded dest k
-  exact linkedCall (start := p.start) (done_ := p.done_) (outputs := p.outputs) (span := p.span)
-    (by simpa only [List.length_map,n] using ok) pin
-    (by simpa only [length,List.length_map,n] using room) small bounded dest body.1.1
-    (by simpa only [List.length_map,n] using body.1.2)
-    (by simpa only [List.length_map,n] using body.2) (fun env => link n e he env mem) k
-
 /-- Attach an ordered child using the same caller interface as a span.
     The child has its own graph and local jumps. Only its word equation
     depends on the caller's numbering. -/
@@ -729,6 +715,28 @@ theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
     (by simpa only [List.length_map,n] using ok) pin
     (by simpa only [length,List.length_map,n] using room) small bounded dest valid
     (by simpa only [List.length_map,n] using body) (fun env => link n e he env mem) k
+
+/-- Each call discharges just the application of the local program
+    to its arguments. Share the child certificate across all sites. -/
+theorem Satellite.attach {p : Satellite} {s : Site} {w : Witness} {l : Layout}
+    {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
+    {source body : Flow} {post : Env → Env}
+    (quiet : source.deaf = true)
+    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post)
+    (checked : p.checkBody body = true)
+    (site : s.check p w l code info bs.length = true)
+    (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
+    (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
+    (link : s.params.length = p.arity → ∀ e, Bounded e → ∀ env mem own,
+      (Program.mk p.nodes [⟨body.splice (.finish p.outputs),.stop⟩]).enter
+        (s.params.map (value w.low cd e)) env
+          (child p.copy cd p.addr mem s.base (s.params.map (value w.low cd e))) own =
+        Run.returns (s.results.map (value w.low cd (post e))) own)
+    (rest : Checked g w l code info cd bs) :
+    Checked g w l code info cd (⟨source,.back⟩::bs) :=
+  Site.attachOrdered (s := s) (p := body) (pieces := layout p.spans p.joins)
+    (outputs := p.outputs) (start := p.start) (done_ := p.done_) (arity := p.arity)
+    (copy := p.copy) quiet effect (localValid p.nodes) checked site words pin room link rest
 
 /-- Reuse a complete local stretch before a returning procedure.
     Labels count every following block, including the already proved suffix. -/
@@ -892,8 +900,9 @@ theorem Binding.attach {b : Binding} {p : Satellite} {w : Witness} {l : Layout}
     (rest : Checked g w l code info cd bs) :
     Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
   obtain ⟨ok,link⟩ := Bool.and_eq_true_iff.mp site
-  refine Site.attach body ok words pin room (fun arity e _ env mem own =>
-    projected_link link cd _ e env own ?_) rest
+  refine Satellite.attach (body := .pass) (post := id) rfl (fun _ _ => Handoff.pass)
+    body ok words pin room (fun arity e _ env mem own =>
+      projected_link link cd _ e env own ?_) rest
   intro copy off lo hi
   rw [copy] at room ⊢
   simpa only [List.length_map,arity] using literalRead (xs := b.site.params.map (value w.low cd e)) (addr := p.addr) (mem := mem)

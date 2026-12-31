@@ -1556,7 +1556,16 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
     throw s!"invalid ordered procedure at PC {start}"
   return found
 
-private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Span) :
+/-- Resolve all local spans and joins before emitting a deployment.
+    The caller supplies the child program and its local result indices. -/
+def certificate (f : Frame) (a : Entry) (outputs : List Nat) :
+    Except String Procedure.Satellite := do
+  unless outputs.length == f.results do throw "wrong procedure result count"
+  let code := OrderedText.fromHex f.hex
+  let d ← discoverBody a (Procedure.localWitness a.nodes) code f.start f.done_ f.arity outputs
+  return ⟨code,f.addr,f.copy,f.arity,f.start,f.done_,a.nodes,outputs,d.spans,d.joins⟩
+
+private def extract (f : Frame) (w : Witness) (params ys : List Nat) :
     Except String Procedure.Satellite := do
   let low := w.low.toArray
   let mut needed := ys.foldl (fun (s : Std.HashSet Nat) i => s.insert i) {}
@@ -1573,17 +1582,18 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Spa
   let rename (i : Nat) := map.getD i low.size
   let nodes := (List.range params.length).map Kernel.Node.wvar ++
     used.map fun j => Tidying.rename rename (low.getD j (.num 0))
-  let p : Procedure.Satellite :=
-    ⟨OrderedText.fromHex f.hex,f.addr,f.copy,f.arity,f.start,f.done_,nodes,⟨index nodes,nodes.length⟩,
-     ys.map rename,⟨step.steps,step.witness.map rename⟩⟩
-  unless p.check do throw s!"procedure at {f.pc} has no local certificate"
-  return p
+  certificate f ⟨nodes,.pass⟩ (ys.map rename)
 
 private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
+  let (spanDefs,spans) := literalList s!"child{i}Spans" "(Nat × Tarn.Tx.DAG.Span)"
+    (p.spans.map fun (x : Nat × Span) => s!"({x.1},⟨{x.2.steps},{x.2.witness}⟩)")
+  let (joinDefs,joins) := literalList s!"child{i}Joins" "(Nat × Tarn.Kernel.CState)"
+    (p.joins.map fun (x : Nat × CState) => s!"({x.1},{OrderedText.state x.2})")
   s!"def runtime{i} : List Nat := Tarn.bytesOf {p.code.length} 0x{hex}\n" ++
   s!"def localNodes{i} : Nodes := {OrderedText.list (p.nodes.map OrderedText.node)}\n" ++
+  spanDefs ++ joinDefs ++
   s!"def child{i} : Tarn.Tx.Procedure.Satellite := ⟨runtime{i},{p.addr},{p.copy},{p.arity},{p.start},{p.done_}," ++
-  s!"localNodes{i},⟨index localNodes{i},{p.nodes.length}⟩,{p.outputs},⟨{p.span.steps},{p.span.witness}⟩⟩\n"
+  s!"localNodes{i},{p.outputs},{spans},{joins}⟩\n"
 
 private def siteText (k : Nat) (b : Procedure.Binding) :=
   let s := b.site
@@ -1637,11 +1647,11 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
     let localView := if !f.copy then w else {w with low := w.low.map fun
       | .word off => .word (32*f.arity + off)
       | n => n}
-    let (steps,out) ← span localView (OrderedText.fromHex f.hex) ⟨f.start,.lit f.done_ :: input,[]⟩ none
+    let (_,out) ← span localView (OrderedText.fromHex f.hex) ⟨f.start,.lit f.done_ :: input,[]⟩ none
     let .lit r :: results := out.tags | throw "lost procedure return address"
     let some ys := results.mapM (fun | .is j => some j | _ => none) | throw "unknown result"
     unless r == f.done_ && ys.length == f.results do throw "wrong procedure result count"
-    unless children.any (·.1 == i) do children := (i,← extract f localView params ys steps) :: children
+    unless children.any (·.1 == i) do children := (i,← extract f localView params ys) :: children
     let after := results ++ tail
     spans := found.spans.reverse ++ spans
     let exit := Exit.call (count-1-k) (2*count-1-k) [link] [source.nodes.length+k]
@@ -1666,7 +1676,7 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
   let mut accounts := []
   for f in frames, i in [:frames.length] do
     let some p := children.lookup i | throw "unreferenced satellite"
-    accounts := (p.addr,p.span.steps) :: accounts
+    accounts := (p.addr,p.spans.foldl (fun n x => n + x.2.steps) 0) :: accounts
     text := text ++ childText i f.hex p
   for i in calls.reverse, k in [:count] do
     let some p := children.lookup i | throw "unknown satellite"

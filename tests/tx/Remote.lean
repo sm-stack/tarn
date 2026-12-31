@@ -495,7 +495,7 @@ private def labels := DAG.index (α := DAG.Info)
 
 private noncomputable def satelliteMul : Satellite :=
   let g := mulEntry.procedures.Returning.product.tidied.nodes
-  ⟨arithmetic 2,128,false,2,8,13,g,⟨DAG.index g,g.length⟩,[2],⟨4,[2]⟩⟩
+  ⟨arithmetic 2,128,false,2,8,13,g,[2],[(8,⟨4,[2]⟩)],[]⟩
 
 private def mulSite : Site := ⟨25,64,5,[1,2],[3],[]⟩
 private def discover (arity results : Nat) :=
@@ -627,6 +627,18 @@ private def proposed (latch result : Nat) :=
 #guard (proposed 5 3).toOption.isNone
 #guard (proposed 8 0).toOption.isNone
 
+private def proposal (latch : String) (results : Nat) : Returning.Frame :=
+  ⟨0,64,128,1,results,5,28,
+    "5f3561001c5b905f5b81811061001457905090565b6001016100" ++ latch ++ "565b5f5260205ff3",false⟩
+
+private def certificate (latch : String) (results : Nat) :=
+  Returning.certificate (proposal latch results) ⟨nodes,counted⟩ [3]
+
+#guard ((certificate "08" 1).toOption.map fun c =>
+  (c.spans.length,c.joins.length,c.checkBody counted,c.check)) == some (4,1,true,false)
+#guard (certificate "05" 1).toOption.isNone
+#guard (certificate "08" 2).toOption.isNone
+
 private def pieces := layout [(5,⟨3,[]⟩),(8,⟨5,[4]⟩),(16,⟨3,[]⟩),(20,⟨4,[5]⟩)]
   [(8,cut 8 [.is 3,.is 0,.lit 28])]
 private theorem countedOk : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [3] = true := by decide +kernel
@@ -635,15 +647,9 @@ example : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [0] = fal
 
 private def entry : Program := ⟨nodes,[⟨counted.splice (.finish [3]),.stop⟩]⟩
 
-private theorem valid : DAG.Valid nodes w := by
-  refine ⟨bare_ok _,bare_ok _,fun _ _ i _ hi => ?_⟩
-  change i < 6 at hi
-  have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
-  rcases this with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
-
 theorem countedRuns (cd : TxCall) (n : Nat) (h : n < W) (input : loadWord cd.data 0 = n) :
     Runs cd EVM.blank (childCode 8) (entry.enter [n] Kernel.noEnv cd EVM.blank) := by
-  have go := orderedBodyCheck_ok (xs := [n]) (cd := cd) valid countedOk (by simpa using h)
+  have go := orderedBodyCheck_ok (xs := [n]) (cd := cd) (localValid nodes) countedOk (by simpa using h)
   have enter : prologue (childCode 8) 1 28 = some 5 := by decide +kernel
   unfold prologue at enter
   obtain ⟨pc,loads,push⟩ := Option.bind_eq_some_iff.mp enter
@@ -732,10 +738,14 @@ private theorem countedLink (n : Nat) (env : Kernel.Env) (cd : TxCall) (own : Ow
     rw [DAG.iterate,last]
   | succ _ ih => exact ih
 
+private def satellite : Satellite :=
+  ⟨childCode 8,128,false,1,5,28,nodes,[3],
+    [(5,⟨3,[]⟩),(8,⟨5,[4]⟩),(16,⟨3,[]⟩),(20,⟨4,[5]⟩)],[(8,cut 8 [.is 3,.is 0,.lit 28])]⟩
+
 theorem countedAttached (cd : TxCall) (pin : cd.chain.codeAt 128 = childCode 8) :
     Checked nodes caller cuts stub (index [label]) cd [⟨counted,.back⟩] := by
-  refine Site.attachOrdered (s := site) (post := post cd) (copy := false)
-    (arity := 1) (by decide +kernel) ?_ valid countedOk (by decide +kernel)
+  refine Satellite.attach (p := satellite) (s := site) (post := post cd) (body := counted)
+    (by decide +kernel) ?_ countedOk (by decide +kernel)
     (by decide +kernel) pin (by change 32 < W; decide) ?_ .nil
   · intro i hi
     change some label = some i at hi
