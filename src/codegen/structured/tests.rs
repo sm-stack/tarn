@@ -4902,6 +4902,20 @@ fn ordered_procedure_results_use_the_callers_word_numbers() {
     let result = |code: &Structured| evmrun::World::new(&code.linked()).profile(&input).0.output;
     assert_eq!(result(&inline).len(),128);
     assert_eq!(result(&built), result(&inline));
+    let trials = [
+        (ProcedureTrial::Substantial, Options::default()),
+        (ProcedureTrial::All, Options { project: true, ..Default::default() }),
+        (ProcedureTrial::Declared, Options::default()),
+        (ProcedureTrial::All, Options { read_schedule: true, project: true, ..Default::default() }),
+    ];
+    let layouts = |workers| {
+        let frame = Analysis::new(analysis.low().clone());
+        frame.procedure_trials_with(&shared, &sites, &words.places, &trials, workers)
+            .into_iter().map(|r| r.unwrap().map(|(b, p)| (b.linked(), b.gas, p.sites))).collect::<Vec<_>>()
+    };
+    let single = layouts(1);
+    assert_eq!(single.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, false, true]);
+    assert_eq!(layouts(2), single);
     let broken = WordSite::parse("PROC 3 1 2 18 19").unwrap();
     assert!(analysis.procedures(&shared, &[sites[0].clone(),broken], &words.places, &Options::default(), ProcedureTrial::All).is_none());
 }

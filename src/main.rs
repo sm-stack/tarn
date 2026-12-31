@@ -1100,10 +1100,18 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
         // as a group as well as trying the pressure-first layout.
         // Price both with the same heat, including the caller.
         let reads = codegen::Options { pressure: false, read_schedule: true, keep_spills: true, ..search };
-        let trials = [Cold, Substantial, Leaves, Declared, All].map(|mode| (mode, &search));
-        let extra = [Substantial, Leaves].into_iter().filter(|_| !opt.small).map(|mode| (mode, &reads));
-        for (mode, schedule) in trials.into_iter().chain(extra) {
-            let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, sites, &words.places, schedule, mode)).0 else { continue };
+        let mut trials = [Cold, Substantial, Leaves, Declared, All].map(|mode| (mode, search)).to_vec();
+        if !opt.small { trials.extend([(Substantial, reads), (Leaves, reads)]); }
+        let results = analysis.procedure_trials(shared, sites, &words.places, &trials);
+        for ((mode, _), result) in trials.into_iter().zip(results) {
+            let (new, mut done) = match result {
+                Ok(Some(layout)) => layout,
+                Ok(None) => continue,
+                Err(why) => {
+                    println!("  [procedures] {why}");
+                    continue;
+                }
+            };
             let bytes = new.linked().len();
             println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
             let incumbent = selected.as_ref().map(|(built, _, _)| built)

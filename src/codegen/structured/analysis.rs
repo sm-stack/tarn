@@ -153,15 +153,22 @@ impl Analysis {
     }
 
     pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize) -> Vec<Option<Structured>> {
+        self.ordered_trials(trials, workers, |opt| worked(|| self.emit(places, opt, base)).0.ok())
+    }
+
+    /// Only return finished layouts or diagnostics. Thread-local Parts
+    /// indices cannot escape with a trial's intermediate graph.
+    pub(super) fn ordered_trials<T: Sync, R: Send>(
+        &self, trials: &[T], workers: usize, emit: impl Fn(&T) -> R + Sync,
+    ) -> Vec<R> {
         let jobs = self.uniform_jobs(workers).min(trials.len());
-        let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
         if jobs < 2 { return trials.iter().map(emit).collect(); }
 
         let parts = Parts::since(0);
         let count = repeats::counting();
         let kept = repeats::Kept::snapshot();
-        // The widest forms are the last of the trials and take the longest, so
-        // they go first and no worker is left alone with one.
+        // Schedule from the end, where the wider forms usually occur.
+        // Results and interning still follow the caller's preference order.
         let left = slots::Trials::new(trials.len());
         let mut additions = Vec::with_capacity(jobs);
         let mut results = std::thread::scope(|scope| {

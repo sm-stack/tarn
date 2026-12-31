@@ -518,7 +518,18 @@ impl Structured {
     }
 }
 
+type Projection = Result<Option<(Structured, Outlined)>, String>;
+
 impl Analysis {
+    fn project_procedure(
+        &self, shared: &Shared, sites: &[WordSite], places: &Places, opt: &Options, mode: ProcedureTrial,
+    ) -> Projection {
+        let Some(trial) = self.procedures(shared, sites, places, opt, mode) else { return Ok(None) };
+        let Some(positions) = positions(self.low(), trial.low(), places) else { return Ok(None) };
+        let built = trial.emit(&positions, opt, 0)?;
+        Ok(built.procedure_sites(trial.low(), &positions).map(|outline| (built, outline)))
+    }
+
     pub fn emit_procedures(
         &self,
         shared: &Shared,
@@ -527,11 +538,34 @@ impl Analysis {
         opt: &Options,
         mode: ProcedureTrial,
     ) -> Option<(Structured, Outlined)> {
-        let trial = self.procedures(shared, sites, places, opt, mode)?;
-        let positions = positions(self.low(), trial.low(), places)?;
-        let built = trial.emit(&positions, opt, 0).map_err(|e| println!("  [procedures] {e}")).ok()?;
-        let outline = built.procedure_sites(trial.low(), &positions)?;
-        Some((built, outline))
+        self.project_procedure(shared, sites, places, opt, mode)
+            .map_err(|e| println!("  [procedures] {e}")).ok().flatten()
+    }
+
+    /// A trial has its own lowered graph, relocation map and witness.
+    /// Keep the first sampling emission on the caller, then use the
+    /// same bounded workers and move cache as the inline search.
+    pub fn procedure_trials(
+        &self, shared: &Shared, sites: &[WordSite], places: &Places,
+        trials: &[(ProcedureTrial, Options)],
+    ) -> Vec<Projection> {
+        self.procedure_trials_with(shared, sites, places, trials, Self::workers())
+    }
+
+    pub(super) fn procedure_trials_with(
+        &self, shared: &Shared, sites: &[WordSite], places: &Places,
+        mut trials: &[(ProcedureTrial, Options)], workers: usize,
+    ) -> Vec<Projection> {
+        let project = |&(mode, ref opt): &(ProcedureTrial, Options)| {
+            crate::codegen::worked(|| self.project_procedure(shared, sites, places, opt, mode)).0
+        };
+        let mut results = Vec::with_capacity(trials.len());
+        while !trials.is_empty() && self.uniform_jobs(workers) < 2 {
+            results.push(project(&trials[0]));
+            trials = &trials[1..];
+        }
+        results.extend(self.ordered_trials(trials, workers, project));
+        results
     }
 }
 
