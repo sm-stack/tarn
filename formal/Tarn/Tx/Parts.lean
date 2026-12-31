@@ -1245,6 +1245,11 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
   | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
   | .built _ _ none b f out rest =>
+    -- A terminal child has no continuation to recover with leads.
+    -- Check this arm in place so its siblings still admit cuts.
+    if out.ends then
+      _root_.guard (grows g w l code base fin up turn p x)
+      return ⟨own,own,.whole⟩
     let some (y,inner) := p.enter g up x
       | if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
     let o := l.way w code base
