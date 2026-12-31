@@ -201,17 +201,23 @@ theorem guardedLoad (a : Array U256) (i : Nat) (k : U256 → Entry) :
     rfl
 
 /-- Restoring the old cell implements a missing write without exposing
-    any memory outside the table. -/
+    any memory outside the table. Both operands are already evaluated
+    by the source write. Use arithmetic so a hash feeding the new word
+    does not become a conditional effect. -/
 theorem guardedStore (a : Array U256) (i : Nat) (x : U256) (k : Array U256 → Entry) :
     k (a.set! i x) = (peek a (wmod i a.size) >>= fun old =>
-      poke a (wmod i a.size) ⟨choose (wlt i a.size) x.val old.val,selected _ x old⟩ >>= k) := by
+      poke a (wmod i a.size) ⟨wadd (wmul (wlt i a.size) x.val)
+        (wmul (wiszero (wlt i a.size)) old.val),Nat.mod_lt _ (by decide)⟩ >>= k) := by
   let old := a[wmod i a.size]!
-  let y : U256 := ⟨choose (wlt i a.size) x.val old.val,selected _ x old⟩
+  let y : U256 := ⟨wadd (wmul (wlt i a.size) x.val)
+        (wmul (wiszero (wlt i a.size)) old.val),Nat.mod_lt _ (by decide)⟩
   change k _ = k (a.set! (wmod i a.size) y)
   by_cases h : i < a.size
-  · have eq : y = x := (Word256.eqVal _ _).mpr (by simp [y,choose,wlt,h])
+  · have eq : y = x := (Word256.eqVal _ _).mpr (by
+      simp [y,wadd,wmul,wiszero,wlt,h,Nat.mod_eq_of_lt x.bound])
     rw [eq,wmod,ite_eq_right (by omega : a.size ≠ 0),Nat.mod_eq_of_lt h]
-  · have eq : y = old := (Word256.eqVal _ _).mpr (by simp [y,choose,wlt,h])
+  · have eq : y = old := (Word256.eqVal _ _).mpr (by
+      simp [y,wadd,wmul,wiszero,wlt,h,Nat.mod_eq_of_lt old.bound])
     rw [eq]
     simp only [old,Array.set!_eq_setIfInBounds,Array.setIfInBounds,dite_eq_right h]
     split

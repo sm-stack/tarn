@@ -60,7 +60,7 @@ private def scalarNode (n : Kernel.Node) : Emit Nat := do
   let line ← liftM (exportKernelNode n)
   unless (← get).list.any (·.size.isSome) do return ← appendLine n line
   match n with
-  | .num _ | .op .. | .read _ | .word _ =>
+  | .num _ | .op .. | .ite .. | .read _ | .word _ =>
     if let some i := (← get).words[line]? then
       if (← get).nodes[i]? == some n then return i
     let i ← appendLine n line
