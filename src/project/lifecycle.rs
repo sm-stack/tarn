@@ -29,7 +29,7 @@ fn library_repository(dir: &Path) -> String {
     let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal");
     copy_tree(&formal.join("Tarn"), &dir.join("formal/Tarn"));
     for file in ["lakefile.toml", "lake-manifest.json", "lean-toolchain", "Tarn.lean"] {
-        fs::copy(formal.join(file), dir.join("src").join(file)).unwrap();
+        fs::copy(formal.join(file), dir.join("formal").join(file)).unwrap();
     }
     run(dir, "git", &["init", "-q", "-b", "main"]);
     run(dir, "git", &["add", "-f", "."]);
@@ -597,11 +597,20 @@ fn tx_sources_finds_a_git_dependency() {
     // again: `--no-build` fails if one does not fit the sources of the clone.
     // They are no links, since an audit refuses objects outside the clone.
     let clone = formal.join(".lake/packages/tarn/formal");
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/.lake/build");
-    for dir in ["lib/lean/Tarn", "ir/Tarn"] {
-        copy_tree(&built.join(dir), &clone.join(".lake/build").join(dir));
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/.lake/build");
+    for dir in ["lib/lean", "ir"] {
+        let from = built.join(dir);
+        let to = clone.join(".lake/build").join(dir);
+        copy_tree(&from.join("Tarn"), &to.join("Tarn"));
+        // The unified import root lives alongside the Tarn directory.
+        for entry in fs::read_dir(from).unwrap() {
+            let file = entry.unwrap();
+            if file.file_name().to_string_lossy().starts_with("Tarn.") && file.path().is_file() {
+                fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
     }
-    passes("lake", &formal, &["build", "--no-build", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
+    passes("lake", &formal, &["build", "--no-build", "+Tarn", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
     let tarn = env!("CARGO_BIN_EXE_tarn");
     passes(tarn, &project, &["build", "--proof-only"]);
 
