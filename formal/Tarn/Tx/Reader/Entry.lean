@@ -354,6 +354,18 @@ elab "tx_continue " f:ident : command => continuations.resumeEntry f
 
 elab "plain_kernel " f:ident : command => withRoom (readEntry f) (serial := true)
 
+/-- Typed dispatch re-exports the specialized reader through an abbreviation.
+    Follow that alias to the declarations owning the procedure numbers. -/
+elab "procedure_bodies% " entry:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo entry
+  let read := name ++ `read
+  let owner := match (← getEnv).find? read with
+    | some (.defnInfo d) => d.value.consumeMData.constName?.getD read
+    | _ => read
+  let bodies := owner ++ `procedureBodies
+  if (← getEnv).contains bodies then return mkConst bodies
+  return toExpr ([] : List String)
+
 /-- The bytes that have to follow the code of an entry, for the exporter. -/
 elab "embedded_image% " f:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f

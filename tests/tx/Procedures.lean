@@ -157,3 +157,17 @@ private def parameterOrder : Except String Bool := do
     !tidyBodyOk 3 a r.entry {r.tidy with to := [some 1,some 0,some 2,some 3]}
 
 #guard parameterOrder.toOption == some true
+
+#guard (procedure_bodies% mixEntry) == mixEntry.read.procedureBodies
+#guard (procedure_bodies% selectedEntry).length == 1
+#guard (procedure_bodies% pairEntry).isEmpty
+
+-- Looking through opaque projections must keep a shared argument shared.
+open Lean in
+run_cmd do
+  let mut x := mkRawNatLit 1
+  for _ in [:6] do
+    x := mkApp2 (mkConst `opaqueHelper) x x
+    for _ in [:6] do x := .proj ``Prod 1 x
+  let pair := mkApp4 (mkConst ``Prod.mk [0,0]) (mkConst ``Nat) (mkConst ``Nat) x (mkRawNatLit 0)
+  unless Tarn.Read.unpaired (.proj ``Prod 0 pair) == x do throwError "lost a shared argument"

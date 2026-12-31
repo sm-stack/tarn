@@ -207,13 +207,6 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
   return none
 
 open Lean Elab in
-elab "procedure_bodies% " entry:ident : term => do
-  let name ← realizeGlobalConstNoOverloadWithInfo entry
-  let bodies := name ++ `read.procedureBodies
-  if (← getEnv).contains bodies then return mkConst bodies
-  return toExpr ([] : List String)
-
-open Lean Elab in
 elab "packable% " entry:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo entry
   let some (.defnInfo d) := (← getEnv).find? name | return toExpr false

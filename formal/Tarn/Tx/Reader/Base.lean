@@ -140,18 +140,22 @@ partial def stateFrom (type : Expr) (xs : List Expr) : MetaM Expr := do
   let [x] := xs | throwError "expected one word of a loop state"
   return x
 
+/-- Resolve only the projection spine. Traversing the arguments of an
+    opaque product at each failed projection repeats the same work at
+    every use of a multi-result procedure. -/
+private partial def pairField? (e : Expr) : Option Expr := do
+  let (p,i) ← match e with
+    | .proj ``Prod i p => some (p,i)
+    | _ => if e.isAppOfArity ``Prod.fst 3 then some (e.appArg!,0)
+           else if e.isAppOfArity ``Prod.snd 3 then some (e.appArg!,1) else none
+  let mut p := p.consumeMData
+  while !p.isAppOfArity ``Prod.mk 4 do
+    p := (← pairField? p).consumeMData
+  return p.getArg! (2+i)
+
 /-- The parts of a pair that is written out. -/
 partial def unpaired (e : Expr) : Expr :=
-  e.replace fun e =>
-    let part (p : Expr) (i : Nat) :=
-      let p := match p.consumeMData with
-        | .proj .. => unpaired p
-        | p => if p.isAppOfArity ``Prod.fst 3 || p.isAppOfArity ``Prod.snd 3 then unpaired p else p
-      if p.isAppOfArity ``Prod.mk 4 then some (unpaired (p.getArg! (2+i))) else none
-    match e with
-    | .proj ``Prod i p => part p i
-    | _ => if e.isAppOfArity ``Prod.fst 3 then part e.appArg! 0
-      else if e.isAppOfArity ``Prod.snd 3 then part e.appArg! 1 else none
+  e.replace fun t => (pairField? t).map unpaired
 
 /-- `f` of a state that is written out, with its parts taken. -/
 def onState (f : Expr) (args : Array Expr) : Expr :=
