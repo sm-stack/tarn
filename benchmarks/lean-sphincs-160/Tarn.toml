@@ -1,9 +1,6 @@
 name = "sphincs160"
-entry = "verify"
+entry = "dispatch"
 optimizer_runs = 10000
-
-[build]
-frames = ["fors", "forest", "chainPair", "wotsLeaf", "layer5", "layer20", "accepts"]
 
 [[profile]]
 name = "key0_0"

@@ -8,4 +8,4 @@ out = ".tarn/forge-out"
 cache_path = ".tarn/forge-cache"
 isolate = false
 gas_limit = "18446744073709551615"
-fs_permissions = [{ access = "read", path = "./test" }]
+fs_permissions = [{ access = "read", path = "./test" }, { access = "read", path = "./out" }]
