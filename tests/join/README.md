@@ -28,8 +28,8 @@ storage. It runs `turns` on 400 calls in the same way.
 witness says of the join. [Parts.lean](Parts.lean) checks the same witness in
 parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
 
-The claim itself goes over three modules: First and Second make a part each and
-Statements the rest. That is a test of the library, and `tarn audit` replays the
+First records the jobs, Second checks the first bin and Statements checks
+the rest and states the claim. That is a test of the library, and `tarn audit` replays the
 three one by one. A contract has no such modules. [Resumed.lean](Resumed.lean)
 has what is refused of an earlier one.
 

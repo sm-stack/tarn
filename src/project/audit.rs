@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [6, 2, 22]), (pins::TX, [24, 2, 68])] {
+        for (extra, counts) in [(&[][..], [6, 2, 22]), (pins::TX, [24, 2, 69])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));

@@ -2161,40 +2161,24 @@ uses it for every kind of part but those of a loop and a list, which
 [tests/region/loop](../../../tests/region/loop/Parts.lean) has, and the steps that
 read and write an array, which [tests/memtable](../../../tests/memtable/Parts.lean) has.
 
-**Over several modules.** Lean keeps what each declaration of a module leaves, so
-a very large entry passes any limit in one module even where no check does.
-`set_option tarn.checks n in tx_segments ..` ends after `n` theorems and states no
-claim. A module that imports that one runs the same line and goes on, since
-`tx_segments` makes no declaration that is there already (`Resume`). `Statements`
-is the last, has the line without the option and states the claim.
+**Over several modules.** Each `tx_segments` command can run in three roles.
+[Obligation](Obligation.lean) assigns a weight to each independent declaration.
+Data (`tarn.shard 0`) records the jobs in source order. If they fit in one bin
+it checks them locally. Its single JSON plan reports zero siblings in that case,
+or the number of bins otherwise. The driver selects the plan by producer and
+phase so cached diagnostics of imports cannot change the count.
 
-An author of a contract writes no such module and no `tarn.checks`: how a proof is
-divided is no part of a source. `tarn build` writes the modules
-([parts.rs](../../../src/project/parts.rs)) for a code of 8 KB or more:
-
-- `Witness/Code.lean` has what is in `Witness.lean` otherwise.
-- `Witness/Part1.lean` and on have the line `tx_segments` of Statements under
-  `tarn.checks 300`, each over the one before it. Each is written and compiled in
-  turn. `Resume` says at the end of a module whether more than the claim is left,
-  and the first with no more is the last.
-- `Witness.lean` imports the last one and has nothing else. So `Statements`, a Spec
-  and every other module import `Witness` as ever.
-
-Where Statements has that line in another namespace or under an option, the build
-says so and the proof stays in one module. A contract that is a router and facets
-is divided by those already: it has `Bundled/` and no `Witness/Part1.lean`.
-
-This bounds what a Lean process keeps from one check to the next, and no single
-check. In the proof of [benchmarks/safe](../../../benchmarks/safe/README.md) a process
-has 1.5 GB when it starts, 2.6 GB after the first 15 checks and 3.1 GB at the end of
-one module. The largest check of all takes 1.8 GB by itself, so there the peak is
-that check's, 3.4 GB in one module and in three. It is a loop with its whole body: a
-loop is one step of a block, which no part divides yet.
+[parts.rs](../../../src/project/parts.rs) writes one sibling per bin.
+Each imports only Data and uses a positive `tarn.shard` to run its own checks.
+The join imports all siblings, or Data directly, and runs without that option
+to assemble the final claim. Small witnesses serve as Data themselves.
+`Statements` continues to import `Witness` in either layout. Routers, facets
+and pages use the same roles. A project with a custom command can still
+prove it in one module.
 
 A declaration of an earlier module is not trusted for its name. Each use states
 what it needs, so one of another type or value is refused
-([tests/join](../../../tests/join/Resumed.lean)). Each module finds the
-entry and its parts again, a fixed cost, but not those of a block that is there.
+([tests/join](../../../tests/join/Resumed.lean)). Only Data discovers the bins.
 An audit takes a part only with the very text that a build writes for the line of
 Statements: one with an axiom, another theorem, other code or another import is
 refused before Lean reads it, and so is a part that is missing. It

@@ -435,13 +435,18 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
+        "Tx/Obligation",
+        "4adf957255a855ff2649bcf1b2887f85bb134d9bafea1317e6df5de43466d760",
+        HashOnly,
+    ),
+    (
         "Tx/Reader",
-        "4571387faf7dcca658ed7a4fb0825b3c6b14acff46faf75a3556acfbf8f4964c",
+        "396619a7cfa7a64921e348a7bd9ea75abdc79455859e18b52fde1dd7787e881e",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "dc80e30c9a92e05eee3a99b2d24161a798c7f374958a3e77795b0603edfd3fd1",
+        "fab6918dacefb9ce93168d654254daef5a343761a7e0069ff3aac105fc3b4f4b",
         HashOnly,
     ),
     (

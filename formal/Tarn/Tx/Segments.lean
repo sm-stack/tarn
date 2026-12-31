@@ -84,20 +84,7 @@ register_option tarn.parts : Nat := {
   descr := "check an entry of any size as a large one, in parts of this many instructions and without code, to test that path"
 }
 
-register_option tarn.shardWeight : Nat := {
-  defValue := 0
-  descr := "weight per sibling module, zero to join or run in one module"
-}
-
-register_option tarn.shard : Nat := {
-  defValue := 0
-  descr := "with shardWeight, zero for the data module or the number of the check module"
-}
-
-register_option tarn.checks : Nat := {
-  defValue := 0
-  descr := "end `tx_segments` after this many theorems and without its claim, for a module that imports this one to go on. 0 is no end"
-}
+open Obligation
 
 /-- What `tarn.parts` asks for, if it is set. -/
 private def forced : CommandElabM (Option Nat) := do
@@ -130,26 +117,12 @@ private def Flow.split : Flow → List Flow
   | .choose _ p q => p :: q.split
   | p => [p]
 
-/-- How many steps the arms of one declaration have, unless one arm has more.
-    What a check builds of the whole entry (the tries, the code up to
-    a span) is built again for each declaration, and the kernel keeps
-    what it computes until one ends. -/
-private def portion := 80
-
 /-- Cut `sizes` into runs of about a `portion`: the length of each. -/
 private def portions (sizes : List Nat) (portion := portion) : List Nat :=
   let rec go : List Nat → Nat → Nat → List Nat
     | [],n,_ => cond (n == 0) [] [n]
     | x::xs,n,sum => if n != 0 && sum + x > portion then n :: go xs 1 x else go xs (n+1) (sum+x)
   go sizes 0 0
-
-/-- How many nodes or facts one declaration checks. -/
-private def stretch := 512
-
-/-- The same for the facts of a large entry. One is checked in a frame of
-    all words before it, and what the kernel keeps of a stretch grows faster
-    than its length: 96 facts can take 2.6 GB where four times 24 take 0.9. -/
-private def factStretch := 24
 
 /-- An entry of more nodes than a `stretch` is checked in smaller parts, so
     that no declaration holds much more than another. -/
@@ -172,10 +145,10 @@ structure CheckedEntry where
     Only the join needs to know how the slices fit together. -/
 private def checkWords (base : Name) (c : Term) (size : Nat) : CommandElabM Term := do
   let mut h : Term ← `((rfl : allWords $c 0 = true))
-  for lo in [0:size:512] do
-    let count := min 512 (size-lo)
+  for lo in [0:size:stretch] do
+    let count := min stretch (size-lo)
     let test := mkIdent (base.appendIndexAfter lo)
-    Resume.weighted (1 + count / 16) (← `(theorem $test :
+    Resume.obligation .words count (← `(theorem $test :
       BufferMatch.wordRange $c $(quote lo) $(quote count) = true := by decide +kernel))
     h ← `(BufferMatch.words_next (lo := $(quote lo)) (n := $(quote count)) $test $h)
   return h
@@ -207,7 +180,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
   if known then
     elabCommand (← `(theorem $names : named 0 ($read).nodes = true := by decide +kernel))
     let fuseCheck := mkIdent `fuseCheck
-    Resume.weighted (1 + a.nodes.length / 64) (← `(theorem $fuseCheck :
+    Resume.obligation .graph a.nodes.length (← `(theorem $fuseCheck :
       ($fused).body = fusedBody $(mkCIdent (origin ++ `graph)) ($read).body := by decide +kernel))
     Resume.glue (← `(theorem $fuses : ($fused).Same $read :=
       fused_with (p := ($fused).body) $valid $names $fuseCheck))
@@ -236,7 +209,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
     let fitCheck := mkIdent `fitCheck
     if body.buffered then
       let namedCheck := mkIdent `tidiedNamed
-      Resume.weighted (1 + nodes.length / 64) (← `(theorem $namedCheck :
+      Resume.obligation .graph nodes.length (← `(theorem $namedCheck :
         named 0 ($tidied).nodes = true := by decide +kernel))
       let left ← checkWords `fusedWords (← `(($both).a)) a.nodes.length
       let right ← checkWords `tidiedWords (← `(($both).b)) nodes.length
@@ -244,7 +217,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
         (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true :=
         Bool.and_eq_true_iff.mpr ⟨$namedCheck, BufferMatch.worded_of (m := $both) (a := ($fused).body) $left $right⟩))
     else
-      Resume.weighted (1 + nodes.length / 64) (← `(theorem $fitCheck :
+      Resume.obligation .graph nodes.length (← `(theorem $fitCheck :
         (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true := by decide +kernel))
     Resume.glue (← `(theorem $fits : ($both).fits $fused $tidied = true :=
       fits_of (a := $fused) (b := $tidied) $valid $valid' $names $fitCheck))
@@ -314,7 +287,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
       let name := mkIdent (.mkSimple s!"{kind}Check{i}")
       let lo := i*stretch
       let n := min stretch (size-lo)
-      Resume.weighted (if kind == `facts then n else 1 + n/128) (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
+      Resume.obligation (if kind == `facts then .facts else .nodes) n (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
       proof := some (← match proof with
         | none => `($name)
         | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
@@ -410,7 +383,7 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     let id ← fresh "Part"
     -- Each check reduces a path from the block root and its live buffer stack.
     -- Bound the number of these reductions retained by a single sibling.
-    Resume.weighted 9 (← `(theorem $id : $type := by decide +kernel))
+    Resume.obligation .path 1 (← `(theorem $id : $type := by decide +kernel))
     return id
   let part (type : Term) := do claim (← `($type = true))
   let literal (type : Name) (x : Expr) : CommandElabM Term := do
@@ -659,7 +632,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
       let proof := named k "Check"
       let parts : Part := ((found[k]?.bind (·.get)).map Found.parts).getD .whole
       match parts with
-      | .whole => Resume.weighted (1 + sum/30) (← `(theorem $proof : $(← check k) = true := by decide +kernel))
+      | .whole => Resume.obligation .block sum (← `(theorem $proof : $(← check k) = true := by decide +kernel))
       | x =>
         let (b,info,at_) := (named k "Block",named k "Info",named k "At")
         elabCommand (← `(kernel_rfl $at_ : ($infos).get $(quote (n-1-k)) = some $info))
@@ -674,7 +647,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
     else if let some last := ids.getLast? then
       let whole := mkIdent (.mkSimple s!"blocksCheck{k}")
       let all ← ids.dropLast.foldrM (fun k acc => do `($(← check k) && $acc)) (← check last)
-      Resume.weighted (1 + sum/30) (← `(theorem $whole : $all = true := by decide +kernel))
+      Resume.obligation .block sum (← `(theorem $whole : $all = true := by decide +kernel))
       let mut rest : Term := whole
       for j in ids do
         let part ← if j == last then pure rest else `((Bool.and_eq_true_iff.mp $rest).1)

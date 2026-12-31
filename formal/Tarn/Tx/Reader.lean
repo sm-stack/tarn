@@ -1,4 +1,5 @@
 /- Ordered entries share the scalar reader with the Pure frontend. -/
+import Tarn.Tx.Obligation
 import Tarn.Tx.ProbeLift
 import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
@@ -1463,7 +1464,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
 private def chunkArms (name : Name) (tree : Expr) : MetaM Expr := do
   let tree := ShareCommon.shareCommon' tree
   let size ← tree.numObjs
-  if size < 8192 then return tree
+  if size < DAG.Obligation.armThreshold then return tree
   -- The compiler visits a shared operand at each use. Count both
   -- edges, while computing the weight of each subterm only once.
   let costs ← IO.mkRef ({} : Std.HashMap Expr Nat)
@@ -1472,7 +1473,7 @@ private def chunkArms (name : Name) (tree : Expr) : MetaM Expr := do
     unless e.isApp do return .done e
     let seen ← costs.get
     let weight := e.getAppArgs.foldl (fun n x => n + seen.getD x 0) 1
-    if weight ≥ 512 && !e.hasFVar && !e.hasLooseBVars && !e.hasMVar then
+    if weight ≥ DAG.Obligation.armChunk && !e.hasFVar && !e.hasLooseBVars && !e.hasMVar then
       if let some ctor := e.getAppFn.constName? then
         if let some (.ctorInfo info) := (← getEnv).find? ctor then
           if e.getAppNumArgs == info.numParams + info.numFields then
@@ -4613,11 +4614,11 @@ private def sourceStage (env : Environment) (name : Name) : Option Name :=
 private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
 
 private def largeSource (e : Expr) : MetaM Bool := do
-  if (← (ShareCommon.shareCommon' e).numObjs) ≥ 65536 then return true
+  if (← (ShareCommon.shareCommon' e).numObjs) ≥ DAG.Obligation.sourceThreshold then return true
   let count ← IO.mkRef 0
   e.forEach fun t => do
     if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then count.modify (·+1)
-  return (← count.get) ≥ 32
+  return (← count.get) ≥ DAG.Obligation.sourceLoops
 
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
@@ -4945,7 +4946,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
   if ← paused.get then
-    if resume.isNone then logInfo m!"Tx staged source {name}"
+    if resume.isNone then DAG.Obligation.report "source" name DAG.Obligation.sourcePasses
     return
   let (value,proof) ← if !(value.find? fun t => t.isAppOfArity ``Link.loop 5 && ((t.getArg! 3).find? (·.isAppOf ``wmul)).isSome).isSome then pure (value,proof) else
     liftTermElabM <| withCurrHeartbeats do
@@ -5020,7 +5021,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
   liftTermElabM <| withCurrHeartbeats <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
 
 /-- How many nodes of a graph one declaration looks up in its trie. -/
-private def lookups := 1024
+private def lookups := DAG.Obligation.lookups
 
 /-- What follows the first `n` of the list `xs`, as it is written there. -/
 private def behind : Nat → Expr → MetaM Expr
@@ -5092,7 +5093,7 @@ def addRead (name ap : Name) : MetaM Nat := do
   let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
     | .ok (entry,_) => pure entry
     | .error msg => throwError msg
-  let staged := (sourceStage (← getEnv) name.getPrefix).isSome && entry.nodes.length > 8 * lookups
+  let staged := (sourceStage (← getEnv) name.getPrefix).isSome && entry.nodes.length > DAG.Obligation.stagedNodes
   if staged then modifyEnv fun env => proposals.addEntry env (name,entry)
   let add (name : Name) (type value : Expr) : MetaM Unit := do
     let value := ShareCommon.shareCommon' value
@@ -5220,8 +5221,7 @@ private partial def compareFrame (fresh : MetaM Name) (memo : IO.Ref (Std.HashMa
   let other ← rhs.numObjs
   -- Large shared terms need only the outer operators separated. Small
   -- words with costly environment projections benefit from finer cuts.
-  let scalar := type.isConstOf ``Nat && ((width > 1024 && depth < 8) ||
-    (width > 96 && width ≤ 1024 && other > 4096 && depth < 80))
+  let scalar := type.isConstOf ``Nat && DAG.Obligation.splitScalar width other depth
   -- Stop arithmetic reduction at the operator. A carried word can
   -- itself be a large expression over several table projections.
   let ops := [``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.mod, ``Nat.div, ``Nat.land, ``Nat.lor, ``Nat.xor]
@@ -5347,14 +5347,14 @@ private partial def compareTurns (slice : TurnSlice) (path : Nat) (lhs rhs : Exp
   let prove (h : Expr) := do
     let checked ← hoist name (← mkEq lhs rhs) h
     if slice.limit != 0 && path != 1 then
-      let cost := 1 + (← index.get) + (← h.numObjs) / 512
+      let cost := DAG.Obligation.turnWeight (← index.get) (← h.numObjs)
       slice.used.modify (· + cost)
       if (← slice.used.get) ≥ slice.limit then
         throw (.error .missing (.tagged `tarn.turns "more loop equations"))
     return checked
   -- Scalar loops and branches inside a table turn need the same
   -- treatment even if this particular continuation opens no table.
-  let wide := (← lhs.numObjs) ≥ 192
+  let wide := (← lhs.numObjs) ≥ DAG.Obligation.wideTurn
   unless wide || (lhs.find? fun t => t.isAppOf ``DAG.grow || t.isAppOf ``DAG.iterate ||
       t.isAppOf ``_root_.ite).isSome do return ← prove (← mkEqRefl lhs)
   let a ← view lhs
@@ -5497,11 +5497,14 @@ elab "tx_actions " f:ident : command => withRoom (serial := true) do
     can produce the equation for the entry itself. -/
 elab "tx_turns " f:ident : command => withRoom (serial := true) do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  withScope (fun s => {s with opts := s.opts.set `tarn.turnLimit 512}) do
-    try finishLink name catch
+  withScope (fun s => {s with opts := s.opts.set `tarn.turnLimit DAG.Obligation.turnBin}) do
+    try
+      finishLink name
+      DAG.Obligation.report "turns" name 0
+    catch
       | .error at_ m =>
         unless m.hasTag (· == `tarn.turns) do throw (.error at_ m)
-        logInfo m!"Tx more turns {← getMainModule}"
+        DAG.Obligation.report "turns" name 1
       | e => throw e
 
 elab "tx_link " f:ident : command => withRoom (serial := true) do
@@ -5556,8 +5559,9 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         throwError "a constructor cannot embed initcode, its image is the runtime"
       liftTermElabM <| linkCreate name source
       return
-    if (staged || size > 8 * lookups) && doors.isEmpty && link.isNone &&
+    if (staged || size > DAG.Obligation.stagedNodes) && doors.isEmpty && link.isNone &&
         liftedEntry info.value then
+      if !staged then DAG.Obligation.report "source" name 0
       modifyEnv fun env => pendingLinks.addEntry env name
       return
     finishEntry name source (link.getD (name ++ `link)) doors
@@ -5582,24 +5586,3 @@ elab "embedded_image% " f:ident : term => do
     | none => toExpr ([] : List Nat)
 
 end Tarn.Read
-
-namespace Tarn.Tx.DAG.Resume
-open Lean
-
-/-- Data records the checks while it traverses the program. A sibling
-    elaborates just its own declarations, without finding the split points
-    again. Every proof term goes through the usual kernel checks. -/
-inductive Job where
-  | command (c : Syntax)
-  | valid (name : Name) (nodes graph : Expr) (size : Nat)
-
-structure Scheduled where
-  space : Name
-  weight : Nat
-  index : Nat
-  job : Job
-
-initialize jobs : SimplePersistentEnvExtension Scheduled (Array Scheduled) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
-end Tarn.Tx.DAG.Resume

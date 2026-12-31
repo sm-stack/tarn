@@ -4,6 +4,7 @@
    checks are those of `Flow`, `Fuse` and `Tidy`: no rule is added and none
    is left out. A part names where it ends, and nothing trusts that. -/
 import Tarn.Tx.TidyProof
+import Tarn.Tx.Obligation
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -1114,7 +1115,7 @@ declaration goes with how many instructions it runs. -/
 
 /-- How many instructions one declaration of a large entry runs, unless a
     single step has more. -/
-def most := 90
+def most := Obligation.instructions
 
 /-- The parts of a check of the steps that fill a region. -/
 inductive Fill where
@@ -1408,7 +1409,7 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
     let next := p'.drop 1
     let own := p'.steps - next.steps
     -- Leave a large buffer for its own check, including one inside a turn.
-    let separate := 1024 < m.a.nodes && p'.buffered && (own > 1 || p' matches .built ..)
+    let separate := Obligation.visited < m.a.nodes && p'.buffered && (own > 1 || p' matches .built ..)
     if separate || limit < own || (limit < at_.steps + own && !found.isEmpty) then found else match p' with
     | .built _ _ _ _ _ (.finish _) | .built _ _ _ _ _ (.buffer ..) => found
     | .choose .. => found
@@ -1422,10 +1423,10 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
 
 /-- The parts of a check that holds, each of about `limit` steps. -/
 partial def split (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : Split :=
-  if pl.other.size > 512 && (match p,q with
+  if pl.other.size > Obligation.stretch && (match p,q with
       | .built _ _ _ ⟨none,[]⟩ .close _,.built _ _ _ ⟨none,[]⟩ .close _ => true
       | _,_ => false) then .buffer p q pl st
-  else if p.steps ≤ limit && !(1024 < m.a.nodes && p.buffered) then .whole else match p,q with
+  else if p.steps ≤ limit && !(Obligation.visited < m.a.nodes && p.buffered) then .whole else match p,q with
   | .built ..,.built .. => .buffer p q pl st
   | .choose _ x y,.choose _ x' y' =>
     .fork (split limit x (pl.side true) (m.side true p pl st) x') (split limit y (pl.side false) (m.side false p pl st) y')
