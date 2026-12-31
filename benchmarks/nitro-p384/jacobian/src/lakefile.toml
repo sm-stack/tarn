@@ -7,4 +7,4 @@ path = "../../../../formal"
 
 [[lean_lib]]
 name = "Main"
-roots = ["Artifact", "DryRun", "Export", "Field384", "Main", "Planned", "Refined", "Statements"]
+roots = ["Field384", "Main", "Statements", "Witness"]

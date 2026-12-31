@@ -23,7 +23,7 @@ def stepResult (a : Point) (pos : Nat) : Step := (a.x.hi, a.x.lo, a.y.hi, a.y.lo
 
 def absent (a : Point) := isZero a.x &&& isZero a.y
 
-@[internal] def finish (xh xl yh yl bxh bxl mh ml : Nat) : Nat × Nat × Nat × Nat :=
+def finish (xh xl yh yl bxh bxl mh ml : Nat) : Nat × Nat × Nat × Nat :=
   let ax : F := ⟨xh, xl⟩
   let m : F := ⟨mh, ml⟩
   let x := sub (sub (sq m) ax) ⟨bxh, bxl⟩
@@ -87,7 +87,7 @@ def window (u : F) (j : Nat) : Nat :=
   let bits := (u.lo >>> j) ||| (u.hi >>> (Tarn.wsub j 256))
   bits &&& Tarn.choose (Tarn.weq j 255) 1 7
 
-@[internal] def windowIndex (uh ul vh vl j : Nat) : Nat :=
+def windowIndex (uh ul vh vl j : Nat) : Nat :=
   let active := Tarn.weq (j % 3) (Tarn.wlt 255 j)
   active * (8 * window ⟨uh, ul⟩ j + window ⟨vh, vl⟩ j)
 
@@ -111,7 +111,7 @@ def doubleScalar (off len uh ul vh vl qx ql qy qt : Nat) : Pure (Nat × Nat) := 
   require! cursor == len, stringPayload "unused inverse hints"
   return (xh, xl)
 
-def verifyP384SignatureWithHints (hash signature pubKey inverseHints : CallBytes) : Pure Bool := tarn_do
+def verifyP384SignatureWithHints (hash signature pubKey inverseHints : CallBytes) : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
   let (r, s, q) ← inputs signature pubKey
   let off := inverseHints.off
   let len := inverseHints.len
@@ -128,4 +128,4 @@ def verifyP384SignatureWithHints (hash signature pubKey inverseHints : CallBytes
     let x : F := ⟨xh, xl⟩
     return (equal x r ||| equal x (plus r n)) == 1
 
-contract [verifyP384SignatureWithHints]
+contract dispatch [verifyP384SignatureWithHints]

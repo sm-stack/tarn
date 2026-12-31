@@ -1,5 +1,2 @@
 name = "layout"
-proof_split_segments = 8
-
-[build]
-frames = ["checkedWords", "makeTable", "readTable"]
+entry = "dispatch"
