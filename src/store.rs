@@ -11,6 +11,7 @@ use std::{
 
 pub(crate) type Key = [u8; 32];
 const ROW: usize = 44;
+const MAX_INDEX: usize = 64 << 20;
 const MAGIC: &[u8] = b"TARNSEG1";
 const BUFFER: usize = 8 << 20;
 type Batch = BTreeMap<Key, Vec<u8>>;
@@ -31,7 +32,7 @@ impl Segment {
         }
         let size = (u32::from_le_bytes(header[8..].try_into().ok()?) as usize).checked_mul(ROW)?;
         let mut next = 12 + size as u64;
-        if next > end || size > 64 << 20 {
+        if next > end || size > MAX_INDEX {
             return None;
         }
         let mut bytes = vec![0; size];
@@ -97,7 +98,11 @@ impl Segment {
     }
 }
 
-fn publish(dir: &Path, batch: &Batch) -> io::Result<PathBuf> {
+fn publish(dir: &Path, batch: &Batch, max_index: usize) -> io::Result<PathBuf> {
+    // Never retire readable inputs in favor of a segment the reader rejects.
+    if batch.len() > max_index.min(MAX_INDEX) / ROW {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     let mut index = Vec::with_capacity(ROW * batch.len());
@@ -141,6 +146,10 @@ fn paths(dir: &Path) -> impl Iterator<Item = PathBuf> {
 }
 
 pub fn collect(dir: &Path) {
+    collect_with_limit(dir, MAX_INDEX);
+}
+
+fn collect_with_limit(dir: &Path, max_index: usize) {
     let files: Vec<_> = paths(dir).collect();
     let merge = files.len() > 64;
     let mut batch = Batch::new();
@@ -150,7 +159,7 @@ pub fn collect(dir: &Path) {
             let _ = fs::remove_file(path);
         }
     }
-    if merge && publish(dir, &batch).is_ok() {
+    if merge && publish(dir, &batch, max_index).is_ok() {
         for path in files {
             let _ = fs::remove_file(path);
         }
@@ -171,7 +180,7 @@ impl Store {
         if self.pending.is_empty() {
             return;
         }
-        if let Some(seg) = publish(&self.dir, &self.pending)
+        if let Some(seg) = publish(&self.dir, &self.pending, MAX_INDEX)
             .ok()
             .and_then(|p| Segment::open(&p))
         {
@@ -238,13 +247,38 @@ pub fn flush() {
 mod tests {
     use super::*;
     #[test]
+    fn an_oversized_index_preserves_the_original_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut originals = Vec::new();
+        for i in 0..65 {
+            let batch = BTreeMap::from([([i; 32], vec![i])]);
+            originals.push(publish(dir, &batch, MAX_INDEX).unwrap());
+        }
+
+        collect_with_limit(dir, 65 * ROW - 1);
+        assert_eq!(paths(dir).count(), 65);
+        for (i, path) in originals.iter().enumerate() {
+            let i = i as u8;
+            assert_eq!(Segment::open(path).unwrap().get(&[i; 32]), Some(vec![i]));
+        }
+
+        collect_with_limit(dir, 65 * ROW);
+        assert_eq!(paths(dir).count(), 1);
+        let mut merged = Segment::open(&paths(dir).next().unwrap()).unwrap();
+        for i in 0..65 {
+            assert_eq!(merged.get(&[i; 32]), Some(vec![i]));
+        }
+    }
+
+    #[test]
     fn a_broken_segment_is_a_miss() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let key = [1; 32];
         let batch = BTreeMap::from([(key, vec![7, 9])]);
         for at in [0, 12, 56, 58, 67] {
-            let path = publish(dir, &batch).unwrap();
+            let path = publish(dir, &batch, MAX_INDEX).unwrap();
             assert_eq!(Segment::open(&path).unwrap().get(&key), Some(vec![7, 9]));
             let mut raw = fs::read(&path).unwrap();
             if at == 67 {
@@ -258,7 +292,7 @@ mod tests {
             assert!(!path.exists());
         }
         for _ in 0..65 {
-            publish(dir, &batch).unwrap();
+            publish(dir, &batch, MAX_INDEX).unwrap();
         }
         collect(dir);
         assert_eq!(paths(dir).count(), 1);
