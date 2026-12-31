@@ -1285,7 +1285,10 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
           if valueHelpers.contains helper then
             if let some r ← maskChoice e then return .done r
           post e
-        let link ← linkHelper name helper lifted closed {base with post := bodyPost}
+        -- Array handoffs stay named through the caller scalar pass.
+        -- Expose ROM and other delayed reads in the owning procedure.
+        let own := lifted && arrayInterface (← getConstInfo helper).type
+        let link ← linkHelper name helper lifted (if own then scalarCtx else closed) {base with post := bodyPost}
         if !valueHelpers.contains helper then
           if lifted then action link.getPrefix
           else

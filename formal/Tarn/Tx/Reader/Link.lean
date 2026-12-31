@@ -1010,6 +1010,48 @@ private def atContinuation (env : Environment) (methods : Simp.Methods) (e : Exp
   let some (_,_,to) := (← inferType proof).eq? | throwError "expected a procedure handoff"
   return .visit {expr := to, proof? := some proof}
 
+private def openCall (env : Environment) (methods : Simp.Methods) (e : Expr) : Simp.SimpM Simp.Step := do
+  let some n := actionCall? env e | methods.post e
+  let args := e.getAppArgs
+  if e.isAppOf (n ++ `body) then
+    return .visit {expr := (← delta? e).getD e}
+  let site := mkAppN (mkConst (n ++ `call_eq)) args
+  let inline := mkAppN (mkConst (n ++ `link0)) args
+  let body := mkAppN (mkConst (n ++ `body)) args
+  return .visit {expr := (← delta? body).getD body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
+
+/-- Check the conversion of each array procedure once at symbolic
+    bounded inputs. A helper requiring extra facts from its particular
+    caller keeps the original typed handoff. -/
+private def linkArrayWords (space : Name) (args : Array Expr) (body : Expr)
+    (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
+  let domains ← args.mapM fun x => do
+    let t ← inferType x
+    let words := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+    return (words, if words then mkApp (mkConst ``Array [0]) (mkConst ``U256) else t)
+  unless domains.any (·.1) do return
+  withLocalDeclsDND (domains.map fun (_,t) => (`arg,t)) fun params => do
+    let decoded := params.zipWith (fun x (words,_) =>
+      if words then mkApp (mkConst ``FromPure.values) x else x) domains
+    let start := body.replaceFVars args decoded
+    -- A returned tuple may supply the next bounded table write.
+    -- Use its checked equation before asking for the word bound.
+    let env ← getEnv
+    let (opened,_) ← Simp.main start ctx (methods := {methods with
+      pre := atContinuation env methods, post := openCall env methods})
+    let some words ← observing? (FromPure.wordLoops opened.expr) | return
+    let r ← opened.mkEqTrans words
+    let label := space ++ `words
+    let value := ShareCommon.shareCommon' (← mkLambdaFVars params r.expr)
+    addDecl (.defnDecl {name := label, type := ← inferType value, value, levelParams := [],
+                        hints := .regular 0, safety := .safe})
+    modifyEnv (addNoncomputable · label)
+    let lhs := mkAppN (mkConst (space ++ `continuation)) decoded
+    let type ← mkForallFVars params (← mkEq lhs (mkAppN (mkConst label) params))
+    let proof ← mkLambdaFVars params (← r.getProof)
+    if let some e ← addWithin (.thmDecl {name := space ++ `words_eq, type, value := proof,
+                                          levelParams := []}) then throw e
+
 /-- A value array belongs to the containing buffer. Normalize a helper
     once at a symbolic continuation, without assuming the caller's layout
     or the length of a table. Nested handoffs use earlier equations. -/
@@ -1030,6 +1072,7 @@ private def linkArray (space : Name) (xs : Array Expr) (type body : Expr)
     let proof ← mkLambdaFVars args (← r.getProof)
     if let some e ← addWithin (.thmDecl {name := space ++ `handoff, type := claim,
                                           value := proof, levelParams := []}) then throw e
+    linkArrayWords space args r.expr ctx methods
 
 /-- Record the caller before making the inline projection used by the
     graph backend. Calls use a checked local program or a typed array body,
@@ -1049,24 +1092,16 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
   let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst region) xs))
   let proof ← mkLambdaFVars xs (← r.getProof)
   if let some e ← addWithin (.thmDecl {name := checked, type, value := proof, levelParams := []}) then throw e
-  let post (e : Expr) : Simp.SimpM Simp.Step := do
-    let some n := procedure? e | methods.post e
-    let args := e.getAppArgs
-    if e.isAppOf (n ++ `body) then
-      return .visit {expr := (← delta? e).getD e}
-    let site := mkAppN (mkConst (n ++ `call_eq)) args
-    let inline := mkAppN (mkConst (n ++ `link0)) args
-    let body := mkAppN (mkConst (n ++ `body)) args
-    return .visit {expr := (← delta? body).getD body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
   -- Keep checked continuations in each parent definition. Only the
   -- projection into the shared memory layout opens them.
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
     if let some (.str n "continuation") := e.getAppFn.constName? then
       if let some h := env.find? (n ++ `handoff) then
         if e.getAppNumArgs == h.type.getNumHeadForalls then
+          if env.contains (n ++ `words_eq) then return .continue
           if let some body ← delta? e then return .visit {expr := body}
     atContinuation env methods e
-  let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with pre, post})
+  let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with pre, post := openCall env methods})
   return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
 
 private def recordHelper (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)

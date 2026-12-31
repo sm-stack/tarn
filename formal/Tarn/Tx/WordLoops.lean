@@ -236,9 +236,51 @@ private def Pending.cut (pending : IO.Ref Pending) (body : Expr) : MetaM Bool :=
   pending.set (if full then {} else ⟨turns,nodes⟩)
   return full
 
+/-- Preserve the caller's table as an array of bounded words. The
+    typed equation applies before lowering the continuation, including
+    calls reached through the result of a preceding loop. -/
+private def arrayCall (e : Expr) : MetaM (Option Simp.Result) := do
+  let some (.str n "continuation") := e.getAppFn.constName? | return none
+  let env ← getEnv
+  let some linked := env.find? (n ++ `words_eq) | return none
+  unless e.getAppNumArgs == linked.type.getNumHeadForalls do return none
+  let some f := env.find? (n ++ `words) | return none
+  let mut t := f.type
+  let mut args := #[]
+  let mut aligned ← mkEqRefl e.getAppFn
+  for x in e.getAppArgs do
+    let domain := t.bindingDomain!
+    if domain.isAppOfArity ``Array 1 && domain.appArg!.isConstOf ``U256 then
+      let some (b,h) ← observing? (encode (← inferType x) x) | return none
+      aligned ← mkCongr aligned (← mkEqSymm h)
+      args := args.push b
+    else
+      aligned ← mkCongrFun aligned x
+      args := args.push x
+    t := t.bindingBody!
+  let h ← mkEqTrans aligned (mkAppN (mkConst linked.name) args)
+  return some {expr := f.value!.beta args, proof? := some h}
+
+private theorem sameWord (x y : Nat) (a : x < W) (b : y < W) (eq : x = y) :
+    (⟨x,a⟩ : U256) = ⟨y,b⟩ := by subst y; rfl
+
 private partial def lower (check : Expr → MetaM Expr) (pending : IO.Ref Pending) (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
   let base := Simp.mkDefaultMethodsCore #[]
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
+    if let some (.str n "continuation") := e.getAppFn.constName? then
+      if let some r ← arrayCall e then return .visit r
+      if (← getEnv).contains (n ++ `handoff) then
+        if let some body ← delta? e then return .visit {expr := body}
+    -- Rebuild dependent bounds at the new value. Transporting the old
+    -- proof along a table read would retain that read after the memory
+    -- pass replaces its result by a fresh variable.
+    if e.isAppOfArity ``Word256.mk 3 && (e.getArg! 0).isConstOf ``Domain.uint then
+      let x := e.getArg! 1
+      let r ← lower check pending ctx #[] x
+      if r.expr == x then return .done {expr := e}
+      let h ← wordBound r.expr
+      let y := mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) r.expr h
+      return .done {expr := y,proof? := some (mkApp5 (mkConst ``sameWord) x r.expr e.appArg! h (← r.getProof))}
     -- A closed selector can discard a whole ROM read. Do this before
     -- binding either arm to a memory operation, including in a loop.
     if e.isAppOfArity ``Tarn.choose 3 then

@@ -70,11 +70,27 @@ private def sourceStage (env : Environment) (name : Name) : Option Name :=
 private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
 
 private def largeSource (e : Expr) : MetaM Bool := do
-  if (← (ShareCommon.shareCommon' e).numObjs) ≥ DAG.Obligation.sourceThreshold then return true
+  let env ← getEnv
+  let size ← IO.mkRef (← (ShareCommon.shareCommon' e).numObjs)
+  let loops (x : Expr) := x.isAppOfArity ``Link.loop 5 || x.isAppOfArity ``Link.filled 5
   let count ← IO.mkRef 0
+  -- A named procedure has one word proof, but the enclosing buffer
+  -- still visits the turns at each call until its layout is fixed.
+  let costs ← IO.mkRef ({} : NameMap (Nat × Nat))
   e.forEach fun t => do
-    if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then count.modify (·+1)
-  return (← count.get) ≥ DAG.Obligation.sourceLoops
+    if loops t then count.modify (·+1)
+    let some (.str n "continuation") := t.getAppFn.constName? | return
+    let some f := env.find? (n ++ `words) | return
+    unless f.type.getNumHeadForalls == t.getAppNumArgs do return
+    let (weight,turns) ← if let some c := (← costs.get).find? n then pure c else do
+      let turns ← IO.mkRef 0
+      f.value!.forEach fun x => do if loops x then turns.modify (·+1)
+      let c := (← f.value!.numObjs, ← turns.get)
+      costs.modify (·.insert n c)
+      pure c
+    size.modify (·+weight)
+    count.modify (·+turns)
+  return (← count.get) ≥ DAG.Obligation.sourceLoops || (← size.get) ≥ DAG.Obligation.sourceThreshold
 
 /-- Run a lifted source pass in the kernel before starting the next. -/
 def stage (name : Name) (lifted : Bool) (label : Name) (lhs : Expr)
@@ -107,7 +123,8 @@ def stagePasses (name : Name) (lifted : Bool) (paused : IO.Ref Bool)
   if lifted && resume.isNone && (← largeSource r.expr) then
     return ← save `scalars r
   let arrays := lifted && (r.expr.find? fun x => x.isAppOf ``Array.replicate ||
-      x.isAppOf ``Link.loop || x.isAppOf ``Link.filled).isSome
+      x.isAppOf ``Link.loop || x.isAppOf ``Link.filled ||
+      (x.getAppFn.constName? matches some (.str _ "continuation"))).isSome
   let check (pass : Name) (p : Expr) : MetaM Expr := do
     unless lifted do return p
     let n ← unused (name ++ `specialized ++ pass)

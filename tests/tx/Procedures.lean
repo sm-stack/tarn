@@ -366,3 +366,23 @@ example (a : Array Nat) (off : Nat) (k : Array Nat → Tarn.Tx.Link.Entry) :
 
 /-- info: 'blendEntry.procedures.repeatIteration.handoff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms blendEntry.procedures.repeatIteration.handoff
+
+-- Both calls use the same proof for arbitrary bounded input tables.
+-- The entry must also depend on the parent's word conversion.
+open Lean in
+run_cmd do
+  let env ← getEnv
+  for (n,h) in [(``blendEntry.procedures.repeatIteration.words_eq,``blendEntry.procedures.iteration.words_eq),
+                (``blendEntry.stdCore,``blendEntry.procedures.repeatIteration.words_eq)] do
+    let mut todo := [n]
+    let mut seen : NameSet := {}
+    while !todo.isEmpty do
+      let head := todo.head!
+      todo := todo.tail!
+      if seen.contains head then continue
+      seen := seen.insert head
+      if let some decl := env.find? head then
+        if let some val := decl.value? (allowOpaque := true) then
+          for c in val.getUsedConstants do
+            if (`blendEntry).isPrefixOf c then todo := c::todo
+    unless seen.contains h do throwError "expected {n} to use {h}"
