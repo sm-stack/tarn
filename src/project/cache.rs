@@ -115,7 +115,7 @@ pub(super) fn configure(command: &mut Command, cache: Option<&Cache>) {
         command.env_remove(key);
     }
     if let Some(cache) = cache {
-        command.env("TARN_CACHE", &cache.epoch);
+        command.env("TARN_CACHE", &cache.epoch).env("TARN_BOUNDS", cache.epoch.join("bounds"));
     }
 }
 
@@ -162,6 +162,7 @@ impl Cache {
         for tier in ["stretch", "arms", "bounds", "codes"] {
             let path = self.epoch.join(tier);
             if path.is_symlink() { continue; }
+            if tier == "stretch" { tarn::store::collect(&path); }
             for file in entries(&path) {
                 if file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".")) {
                     discard(&file);

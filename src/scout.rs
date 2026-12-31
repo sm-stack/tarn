@@ -72,7 +72,7 @@ impl Scout {
         if self.checked.set(()).is_err() || first.is_some_and(|bytes| bytes <= Cutoffs::of(opt).shared) { return; }
         let said = Parts::apart(|| run(kernel, &self.path, None, opt, self.share))
             .unwrap_or_else(|why| super::refuse(format!("cannot start a thread: {why}")));
-        if self.write(&said, opt) { std::process::exit(0); }
+        if self.write(&said, opt) { tarn::store::flush(); std::process::exit(0); }
     }
 
     /// `<name>.scout` of a code that is too large, for TxExport.lean and

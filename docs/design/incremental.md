@@ -17,3 +17,11 @@ epochs and trims the current epoch from 512 to 384 MiB when needed.
 Use `--no-cache` to bypass the store. Deleting `.tarn/` is safe. Discard it and
 `src/.lake/` before using an untrusted tree. An audit bypasses the optimizer
 store. Proof results are never stored there.
+
+The stretch store uses sorted ranks for live values, lowered witnesses, call
+targets and input sites. It preserves the lexical order of stack and memory
+ties. A hit restores the emitted chunks, work charge and options observed by
+the arm search. Limited trials and diagnostics containing raw missing value
+numbers bypass persistence. Segment indexes and blobs have independent
+checksums. Set `TARN_CACHE_VERIFY=1` to recompute hits and compare results.
+`TARN_TIME=1` bypasses whole-code replay and includes stretch counters.

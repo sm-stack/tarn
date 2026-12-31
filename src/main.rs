@@ -122,6 +122,7 @@ impl Drop for Phase {
 // process speaks the trial diagnostic protocol.
 fn refuse_layout(_rule: &str, detail: String) -> ! {
     eprintln!("{}", site::plain(&detail));
+    tarn::store::flush();
     std::process::exit(1)
 }
 
@@ -167,6 +168,7 @@ fn to_hex(bytes: &[u8]) -> String {
 /// End with what is wrong with the command line, or with a file it names.
 fn refuse(why: impl Display) -> ! {
     eprintln!("tarn: {why}\nRun 'tarn --help' for usage.");
+    tarn::store::flush();
     std::process::exit(2)
 }
 
@@ -233,6 +235,7 @@ fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
 /// layout less.
 fn fail(why: impl Display) -> ! {
     eprintln!("tarn: {why}");
+    tarn::store::flush();
     std::process::exit(101)
 }
 
@@ -1973,6 +1976,11 @@ fn main() {
         }
         Some("lean") => {
             whole::run(&args);
+            struct Flush;
+            impl Drop for Flush {
+                fn drop(&mut self) { if !std::thread::panicking() { tarn::store::flush(); } }
+            }
+            let _flush = Flush;
             let phase = Phase::start("Rust layout");
             if phase.is_some() { codegen::start_counting(); }
             or_refuse(codegen::slots::join());

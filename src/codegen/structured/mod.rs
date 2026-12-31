@@ -135,7 +135,7 @@ use super::objective::{Heat, LoopHeat, Objective, REVERT_ALLOWANCE, TURNS};
 use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum LayoutError {
     StackDepth(String),
     ScratchOverlap { needed: usize },

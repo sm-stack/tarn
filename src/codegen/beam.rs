@@ -276,7 +276,7 @@ thread_local! {
     static FOUND: RefCell<(FxHashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
-type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
+pub(super) type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
 /// How many operations, each of every state it ended in, `FOUND` holds before
 /// it is emptied.
@@ -321,14 +321,32 @@ pub(super) fn run_with(
         if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
         return found;
     }
+    let disk = (key.is_some() && ops.len() >= 4 && !crate::effort::limited() && crate::store::store().is_some())
+        .then(|| AHEAD.with_borrow(|ahead| super::canon::Canon::new(ops, &beam, need, p, opt, tidy, ahead)));
+    let hit = disk.as_ref().and_then(|d| d.lookup());
+    let verify = hit.is_some() && std::env::var("TARN_CACHE_VERIFY").as_deref() == Ok("1");
     let before = work_done();
+    let replay = if verify { None } else { hit.as_ref() };
+    if let Some((found, spent, used)) = replay {
+        used.merge();
+        WORK.with(|work| work.set(work.get() + spent));
+        if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
+    }
     let search = || if opt.sweep && !opt.pressure {
         run_swept(ops, beam, need, p, opt, tidy)
     } else {
         run_anew(ops, beam, need, p, opt, tidy)
     };
     if let Some(key) = key {
-        let (found, used) = Uses::record(search);
+        let (found, used) = match replay {
+            Some((found, _, used)) => (found.clone(), *used),
+            None => Uses::record(search),
+        };
+        let entry = (found.clone(), work_done() - before, used);
+        if let Some(disk) = disk {
+            if verify { disk.check(hit.as_ref().unwrap(), &entry); }
+            if hit.is_none() { disk.save(&entry); }
+        }
         FOUND.with(|runs| {
             let (runs, size) = &mut *runs.borrow_mut();
             if *size > FOUND_LIMIT {
@@ -336,7 +354,7 @@ pub(super) fn run_with(
                 *size = 0;
             }
             *size += ops.len() * found.as_ref().map_or(1, Vec::len);
-            runs.insert(key, (found.clone(), work_done() - before, used));
+            runs.insert(key, entry);
         });
         found
     } else {

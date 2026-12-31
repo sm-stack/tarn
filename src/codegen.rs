@@ -8,6 +8,7 @@
 //! graphs instead use the Lean segment checker and source equation.
 
 mod beam;
+mod canon;
 mod builder;
 mod emit;
 mod hashes;
