@@ -2878,6 +2878,21 @@ def stated (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
   | some (.num m) => m
   | _ => fs.foldl (limit c n) (cond (elem n fs) (2^160) W)
 
+/-- A raw copy can use a masked length even in a suffix, where
+    only its own bound is available, not bounds for every live word. -/
+def copyBound (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
+  let b := stated c fs n
+  match c.node n with
+  | some (.op .and [x,y]) =>
+    if x < n ∧ y < n then
+      match c.node x with
+      | some (.num m) => Bounds.least b m
+      | _ => match c.node y with
+        | some (.num m) => Bounds.least b m
+        | _ => b
+    else b
+  | _ => b
+
 /-- The same, and where that leaves more than 2^64 also what follows from how
     the word is made. A bound above 2^160 is of no use to a loop. -/
 def atMost (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
@@ -2951,6 +2966,32 @@ private theorem stated_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e
     cases is : elem n fs
     · rw [Bool.cond_false]; exact Nat.le_of_lt lt
     · rw [Bool.cond_true]; exact Nat.le_of_lt (l.small _ (mem_of is))
+
+private theorem copyBound_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e n < W) :
+    value g cd e n ≤ copyBound (bare g) fs n := by
+  have h := stated_ok n l lt
+  unfold copyBound
+  dsimp only
+  split
+  · rename_i x y nd
+    split
+    · rename_i below
+      have den : value g cd e n = wand (value g cd e x) (value g cd e y) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) nd)
+          (⟨below.1,below.2,trivial⟩ : allBelow _ [_,_])
+      split
+      · rename_i m hx
+        apply Bounds.le_least h
+        rw [den]
+        exact Nat.le_trans Nat.and_le_left (Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) hx)))
+      · split
+        · rename_i m hy
+          apply Bounds.le_least h
+          rw [den]
+          exact Nat.le_trans Nat.and_le_right (Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) hy)))
+        · exact h
+    · exact h
+  · exact h
 
 private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : ∀ i, value g cd e i < W) : value g cd e n ≤ atMost (bare g) fs n := by
   have h := stated_ok n l (lt n)
@@ -3525,8 +3566,8 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).any
         (check g w code base o p fin up fs {stop with top := stop'} (B+(2^160+32)) · turn)
   | .raw off len stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
-      ((o.go s).bind (putRaw g w code base stop.top stop' off len B (stated (bare g) fs len))).any
-        (check g w code base o p fin up fs {stop with top := stop'} (B+stated (bare g) fs len) · turn)
+      ((o.go s).bind (putRaw g w code base stop.top stop' off len B (copyBound (bare g) fs len))).any
+        (check g w code base o p fin up fs {stop with top := stop'} (B+copyBound (bare g) fs len) · turn)
   | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y B)).any
       (check g w code base o p fin up fs {stop with top := stop'} (B+32) · turn)
   | .reply full len last stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
@@ -4073,13 +4114,13 @@ private theorem Grow.suffix_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy
     have near := low _ (mem_of near)
     let ws := bytesAt cd.data (value g cd e off) (value g cd e len)
     refine way.go rfl ht (putRaw_ok v gw lw hu ?_ (by rintro _ rfl; omega)
-      (by rintro _ rfl; exact stated_ok _ low (Nat.lt_trans near (by decide : 2^160 < W))) ?_)
+      (by rintro _ rfl; exact copyBound_ok _ low (Nat.lt_trans near (by decide : 2^160 < W))) ?_)
     · rintro _ rfl
       have big : 2^241 + 2^160 < W := by decide
       omega
     refine (suffix_ok v gw lw way b _ _ _ (lay e (contents e ++ ws)) ok h ?_ (low_fill gw low) ?_).mono ?_
-    · show gr.at_ + (contents e ++ ws).length < B+stated (bare g) fs len
-      have lim := stated_ok _ low (Nat.lt_trans near (by decide : 2^160 < W))
+    · show gr.at_ + (contents e ++ ws).length < B+copyBound (bare g) fs len
+      have lim := copyBound_ok _ low (Nat.lt_trans near (by decide : 2^160 < W))
       unfold ws
       rw [List.length_append,bytesAt_length]
       omega
@@ -4365,14 +4406,14 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     have near := fun e hz => (fit e hz).1 _ (mem_of near)
     refine way.go hb ht (putRaw_ok v gw lw (hb ▸ hu) (fun e hz => ?_)
       (fun e hz => by have := (fit e hz).2.1; omega)
-      (fun e hz => stated_ok _ (fit e hz).1 (Nat.lt_trans (near e hz) (by decide : 2^160 < W)))
-      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (inside_grown (n := stated (bare g) fs len) gw fit fun e hz => ?_)
+      (fun e hz => copyBound_ok _ (fit e hz).1 (Nat.lt_trans (near e hz) (by decide : 2^160 < W)))
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (inside_grown (n := copyBound (bare g) fs len) gw fit fun e hz => ?_)
       (ends.mono reachB_grown fun _ h => h)))
     · have := (fit e hz).2.1
       have := near e hz
       have big : 2^241 + 2^160 < W := by decide
       omega
-    · have lim := stated_ok _ (fit e hz).1 (Nat.lt_trans (near e hz) (by decide : 2^160 < W))
+    · have lim := copyBound_ok _ (fit e hz).1 (Nat.lt_trans (near e hz) (by decide : 2^160 < W))
       rw [List.length_append,bytesAt_length]
       omega
   | .part n x y stop' p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by

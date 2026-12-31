@@ -45,7 +45,7 @@ private structure Emission where
   /-- The least base of each buffer, in order, and what each turned out to
       need: a hash computed while one is open writes below it. -/
   least : List Nat := []
-  needs : Array Nat := #[]
+  needs : Array (Nat × Nat × Nat) := #[]
 
 private abbrev Emit := StateT Emission (Except String)
 
@@ -58,7 +58,12 @@ private def appendLine (n : Kernel.Node) (line : String) : Emit Nat := do
     certificate. The source link checks the resulting graph against the entry. -/
 private def scalarNode (n : Kernel.Node) : Emit Nat := do
   let line ← liftM (exportKernelNode n)
-  unless (← get).list.any (·.size.isSome) do return ← appendLine n line
+  -- Long uninterrupted arithmetic runs can expand a shared source
+  -- expression into thousands of copies before the next effect. Keep
+  -- one node per operation there, just as inside a fixed table.
+  let g ← get
+  let first := g.last.elim 0 Nat.succ
+  unless g.list.any (·.size.isSome) || g.nodes.size - first ≥ 128 do return ← appendLine n line
   match n with
   | .num _ | .op .. | .ite .. | .read _ | .word _ =>
     if let some i := (← get).words[line]? then
@@ -250,6 +255,14 @@ rules compare them by their numbers. -/
 
 private def node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
 
+private def references (nodes : Array Kernel.Node) (lines : Array String) (i : Nat) : List Nat :=
+  match nodes[i]? with
+  | some (.op _ xs) | some (.keccak xs) | some (.hash xs _) => xs
+  | some (.hashOf ps) => ps.filterMap fun | .word x .. => some x | _ => none
+  | some (.read x) | some (.pick _ _ x) => [x]
+  | some (.wvar _) => ((lines.getD i "").splitOn " ").drop 3 |>.filterMap String.toNat?
+  | _ => []
+
 /-- Estimate spill room before fixing the addresses in an open buffer.
     A read of a mutable lane cannot be repeated past a write. Count the
     results still in use along with expressions captured on entry. These
@@ -260,11 +273,7 @@ private def spillRoom (nodes : Array Kernel.Node) (lines : Array String) (since 
   for k in [0:nodes.size - since] do
     let i := nodes.size - 1 - k
     live := live.erase i
-    let args := match nodes[i]? with
-      | some (.op _ xs) | some (.keccak xs) | some (.hash xs _) => xs
-      | some (.read x) => [x]
-      | some (.wvar _) => ((lines.getD i "").splitOn " ").drop 3 |>.filterMap String.toNat?
-      | _ => []
+    let args := references nodes lines i
     for x in args do
       if x ≥ i then continue
       if x < since then
@@ -316,7 +325,7 @@ private def openAt (below : Nat) : Emit (Nat × Nat) := do
   return (base,← node (.num base))
 
 private def closed (base : Nat) : Emit Unit :=
-  modify fun g => {g with list := none, needs := g.needs.push (max base (scratch g.nodes g.lines g.since))}
+  modify fun g => {g with list := none, needs := g.needs.push (g.since,g.nodes.size,max base (scratch g.nodes g.lines g.since))}
 
 /-- The end `n` bytes after `stop`: a number where that is one. -/
 private def further (stop n : Nat) : Emit Nat := do
@@ -850,7 +859,12 @@ private def Arms.handings : Arms → List Use
 /-- Whether an element of a table is read or written on some way. -/
 private def Arms.indexes (k : Nat) : Arms → Bool
   | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes k p
-  | .sel p a b | .loop p _ a b | .more p _ _ _ a b | .upon p _ _ a b | .grow p _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
+  | .sel p a b | .loop p _ a b | .more p _ _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
+  -- Like handings, indexes must respect the lifetime of a region.
+  -- A fresh top-level table reuses kind 3. Only the initializer can
+  -- still refer to its predecessor.
+  | .grow p .. => DAG.indexes k p
+  | .upon p slot _ a b => DAG.indexes k p || (k != onKind slot && (a.indexes k || b.indexes k))
   | .join p _ _ a b c => DAG.indexes k p || a.indexes k || b.indexes k || c.indexes k
 
 /-- Whether list `k`, or the table that is one, is needed on some way. -/
@@ -966,13 +980,18 @@ private structure Around where
   kind : Option Nat := none
 
 /-- A list that is open and that the turns leave alone is as they found it. -/
-private def Around.kept (t : Around) : Emit Unit := do
+private partial def Around.finish (t : Around) (rest : Emit (Nat × Flow)) : Emit (Nat × Flow) := do
   if let some r := (← get).list then
     unless t.kind == some r.kind do
+      -- A table local to this turn may still be on top because the
+      -- last read of a branch kept it live. No table escapes a back
+      -- edge. Close each local one before testing the parent cursor.
+      if r.size.isSome && !(← get).under.isEmpty then return ← unused (t.finish rest)
       throw "a list that a loop in a turn writes is handed over for the last time before the turn ends and before an `if` where a side goes on"
   if let some stop := t.beside then
     unless (← get).list.any (·.stop == stop) do
       throw "a turn that does not write a list hands it over with nothing behind it"
+  rest
 
 /-- Bring the lists to what a turn leaves, new words behind what each was or
     alone. Gives the words of the loop with the new ends before them. -/
@@ -1103,52 +1122,52 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       return (id,.destroys to)) env body
   | .next list body => graph apart (fun _ ys => do
       let some t := turn | throw "a turn ends outside a loop"
-      let mut all := ys
-      let mut ys := ys
-      let mut on := id
-      t.kept
-      match t.carries,list,(← get).list with
-        | none,_,_ => pure ()
-        | some true,_::_,_ =>
-          let (zs,steps) ← left list ys
-          on ← aside steps
-          (all,ys) := (zs,zs)
-        | some false,_,some r =>
-          let some x := ys.getLast? | throw "a turn adds no word"
-          discard <| effect "Put" [r.stop,x]
-          ys := ys.dropLast
-        | _,_,_ => throw "a turn has no list to add to"
-      if let some (stays,_) := t.quits then all := stays::all
-      unless (if t.quits.isSome then all else ys).length == t.js.length do throw "a turn ends with other words than it starts from"
-      -- Named again, so that the layout can hold old and new at once. The
-      -- word that says whether the turn leaves has a line, which nothing reads:
-      -- the code goes to another place for it.
-      let up ← effect "Carry" [t.up]
-      if let some (stays,_) := t.quits then discard <| effect "Carry" [stays]
-      let zs ← ys.mapM fun y => effect "Carry" [y]
-      let id ← effect "Next" (up::zs)
-      return (id,on (.next t.js all))) env body
+      t.finish do
+        let mut all := ys
+        let mut ys := ys
+        let mut on := id
+        match t.carries,list,(← get).list with
+          | none,_,_ => pure ()
+          | some true,_::_,_ =>
+            let (zs,steps) ← left list ys
+            on ← aside steps
+            (all,ys) := (zs,zs)
+          | some false,_,some r =>
+            let some x := ys.getLast? | throw "a turn adds no word"
+            discard <| effect "Put" [r.stop,x]
+            ys := ys.dropLast
+          | _,_,_ => throw "a turn has no list to add to"
+        if let some (stays,_) := t.quits then all := stays::all
+        unless (if t.quits.isSome then all else ys).length == t.js.length do throw "a turn ends with other words than it starts from"
+        -- Named again, so that the layout can hold old and new at once. The
+        -- word that says whether the turn leaves has a line, which nothing reads:
+        -- the code goes to another place for it.
+        let up ← effect "Carry" [t.up]
+        if let some (stays,_) := t.quits then discard <| effect "Carry" [stays]
+        let zs ← ys.mapM fun y => effect "Carry" [y]
+        let id ← effect "Next" (up::zs)
+        return (id,on (.next t.js all))) env body
   | .quit list body => graph apart (fun _ ys => do
       let some t := turn | throw "a turn leaves outside a loop"
       let ⟨js,_,carries,quits,beside,_⟩ := t
-      t.kept
-      if beside.isSome then
+      t.finish do
+        if beside.isSome then
+          unless ys.length == js.length do throw "a loop is left with other words than it carries"
+          let id ← effect "Quit" (← ys.mapM fun y => effect "Carry" [y])
+          return (id,(← aside fun _ => .leave js ys) .pass)
+        if let some (_,out) := quits then
+          unless ys.length + 1 == js.length do throw "a loop is left with other words than it carries"
+          -- As many lines as `next` has. The first two are read by nothing.
+          for _ in [0:2] do discard <| effect "Carry" [out]
+          let id ← effect "Quit" (← ys.mapM fun y => effect "Carry" [y])
+          return (id,.next js (out::ys))
+        let some carries := carries | throw "a turn leaves a loop that has no way out"
+        let (ys,steps) ← if carries then left list ys else pure (ys,id)
         unless ys.length == js.length do throw "a loop is left with other words than it carries"
-        let id ← effect "Quit" (← ys.mapM fun y => effect "Carry" [y])
-        return (id,(← aside fun _ => .leave js ys) .pass)
-      if let some (_,out) := quits then
-        unless ys.length + 1 == js.length do throw "a loop is left with other words than it carries"
-        -- As many lines as `next` has. The first two are read by nothing.
-        for _ in [0:2] do discard <| effect "Carry" [out]
-        let id ← effect "Quit" (← ys.mapM fun y => effect "Carry" [y])
-        return (id,.next js (out::ys))
-      let some carries := carries | throw "a turn leaves a loop that has no way out"
-      let (ys,steps) ← if carries then left list ys else pure (ys,id)
-      unless ys.length == js.length do throw "a loop is left with other words than it carries"
-      let zs ← ys.mapM fun y => effect "Carry" [y]
-      let id ← effect "Quit" zs
-      if carries then return (id,(← aside fun _ => steps (.leave js ys)) .pass)
-      return (id,.next js ys)) env body
+        let zs ← ys.mapM fun y => effect "Carry" [y]
+        let id ← effect "Quit" zs
+        if carries then return (id,(← aside fun _ => steps (.leave js ys)) .pass)
+        return (id,.next js ys)) env body
   | .loop pre slot body rest => graph (fun k => apart k || body.needs k || rest.needs k) (fun ctx xs => do
       let some n := xs.getLast? | throw "a loop has a count"
       let inits := xs.dropLast
@@ -1320,11 +1339,27 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
 
 where closes : Nat → Bool := fun _ => false
 
+/-- A burst of final reads can feed the *next* buffer. Their uses are
+    not visible when the first one closes. Count the words live across
+    each such boundary before assigning addresses in the second pass. -/
+private def Emission.bases (g : Emission) : List Nat := Id.run do
+  let mut last := Array.replicate g.nodes.size 0
+  for j in [:g.nodes.size] do
+    for i in references g.nodes g.lines j do
+      if i < j then last := last.setIfInBounds i j
+  let mut out := #[]
+  for (start,stop,base) in g.needs do
+    let mut count := 0
+    for i in [start:stop] do
+      if last[i]! ≥ stop && g.lines[i]!.startsWith "effect Peek " then count := count+1
+    out := out.push (if count > 16 then max base (32*count) else base)
+  return out.toList
+
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   let first ← (lowerArms none false (fun _ => false) .nil body).run {}
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
-    (lowerArms none false (fun _ => false) .nil body).run {least := first.2.needs.toList}
+    (lowerArms none false (fun _ => false) .nil body).run {least := first.2.bases}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 /-- The aliases in a forwarded flow, and for each write in the order of

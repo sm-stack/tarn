@@ -31,6 +31,7 @@ mod optimize;
 mod origin;
 pub(crate) use ask::{order, route, Shared};
 pub(crate) use optimize::{broken, exhausted, refusal, unfinished};
+mod packed;
 mod parts;
 mod pins;
 mod plan;

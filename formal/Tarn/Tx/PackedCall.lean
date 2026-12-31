@@ -20,7 +20,6 @@ theorem at_byte {cd : TxCall} {mem : Nat → Nat} {header offset : Nat}
   obtain ⟨_,bytes,pad⟩ := real
   by_cases fits : header + offset < W
   · have moved : shifted header offset = header + offset := by
-      unfold shifted wadd wlt wsub wor
       change (W + 0 - (if (header+offset)%W < header then 1 else 0)) % W ||| (header+offset)%W = _
       rw [Nat.mod_eq_of_lt fits,ite_eq_right (by omega),Nat.add_zero,Nat.sub_zero,Nat.mod_self,Nat.zero_or]
     simp only [EVM.callee,moved,Nat.add_assoc,Nat.zero_add,Nat.add_lt_add_iff_left]
@@ -33,7 +32,7 @@ theorem at_byte {cd : TxCall} {mem : Nat → Nat} {header offset : Nat}
       rw [Nat.mod_eq_sub_mod (by omega : W ≤ header+offset),Nat.mod_eq_of_lt (by omega : header+offset-W < W)]
       omega
     have beyond : W-1 ≤ shifted header offset := by
-      simp only [shifted,wsub,wlt,wor]
+      change W-1 ≤ (W + 0 - (if wadd header offset < header then 1 else 0)) % W ||| wadd header offset
       rw [ite_eq_left wrapped]
       change W-1 ≤ (W + 0 - 1)%W ||| _
       rw [Nat.add_zero,Nat.mod_eq_of_lt (by unfold W; omega : W-1 < W)]

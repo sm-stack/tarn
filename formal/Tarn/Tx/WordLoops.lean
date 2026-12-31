@@ -23,6 +23,11 @@ private def tableRead (v : Expr) : Bool :=
     (v.isAppOfArity ``getElem! 8 && v.getArg! 0 == mkApp (mkConst ``Array [0]) (mkConst ``Nat))) &&
     !v.appFn!.appArg!.hasFVar
 
+private theorem chooseBound (c a b : Nat) (ha : a < W) (hb : b < W) :
+    choose c a b < W := by
+  unfold choose
+  split <;> assumption
+
 partial def wordBound (v : Expr) : MetaM Expr := do
   let v := unpair v
   if let some n := v.getAppFn.constName? then
@@ -32,6 +37,9 @@ partial def wordBound (v : Expr) : MetaM Expr := do
   if v.isProj then
     if let some x ← reduceProj? v then return ← wordBound x
   if v.isAppOfArity ``Word256.val 2 then return mkApp2 (mkConst ``Word256.bound) v.appFn!.appArg! v.appArg!
+  if v.isAppOfArity ``choose 3 then
+    return mkApp5 (mkConst ``chooseBound) (v.getArg! 0) (v.getArg! 1) v.appArg!
+      (← wordBound (v.getArg! 1)) (← wordBound v.appArg!)
   let limit ← mkLt v (mkConst ``W)
   if !v.hasFVar && !v.hasMVar && (v.find? tableRead).isNone then
     if (← whnfD (← mkDecide limit)).isConstOf ``true then return ← mkDecideProof limit
@@ -369,7 +377,11 @@ private def access (e : Expr) : MetaM (Option Simp.Result) := do
     return some (← bind x (if indirect (x.getArg! 2) then ``guardedStore else ``store) #[x.getArg! 1,x.getArg! 2,x.appArg!])
   return none
 
-def memory (e : Expr) : MetaM Simp.Result := do
+/-- Keep the transformed turn out of the congruence proof for its
+    continuation. In particular the array stores of one turn must not
+    keep the simplifier cache of every later turn live. -/
+private partial def memoryPart (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
+    (ctx : Simp.Context) (e : Expr) : MetaM Simp.Result := do
   let pre (t : Expr) : Simp.SimpM Simp.Step := do
     -- A closed decision may become visible only after the loop state
     -- is specialized. Discard the dead arm before assigning live tables.
@@ -382,8 +394,22 @@ def memory (e : Expr) : MetaM Simp.Result := do
     if t.isAppOfArity ``getElem! 8 && t.appFn!.appArg!.isAppOfArity ``values 1 then
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access t then return .visit r
+    if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then
+      let visit := memoryPart check pending ctx
+      let fn ← visit t.appFn!.appFn!
+      let body ← visit t.appFn!.appArg!
+      let step ← if body.proof?.isSome then check (← body.getProof) else body.getProof
+      Meta.resetCache
+      let rest ← visit t.appArg!
+      let proof ← mkCongr (← mkCongr (← fn.getProof) step) (← rest.getProof)
+      let proof ← if ← Pending.cut pending body.expr then check proof else pure proof
+      return .done {expr := mkApp2 fn.expr body.expr rest.expr, proof? := some proof}
     return .continue
-  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false}) (methods := {pre})).1
+  return (← Simp.main e ctx (methods := {pre})).1
+
+def memory (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result := do
+  let ctx ← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false}
+  memoryPart check (← IO.mkRef {}) ctx e
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/
@@ -465,6 +491,12 @@ def shortSlice (e : Expr) : MetaM (Option Simp.Result) := do
   if !len.hasFVar then
     let lt ← mkLt len (mkNatLit (2^64))
     if (← whnfD (← mkDecide lt)).isConstOf ``true then return some (← prove (← mkDecideProof lt))
+  if len.isAppOfArity ``wand 2 then
+    for (mask,lemma) in [(len.appArg!,``maskedLength),(len.appFn!.appArg!,``maskedLengthLeft)] do
+      if mask.hasFVar || mask.hasMVar then continue
+      let lt ← mkLt mask (mkNatLit (2^64))
+      if (← whnfD (← mkDecide lt)).isConstOf ``true then
+        return some (← prove (mkApp3 (mkConst lemma) len.appFn!.appArg! len.appArg! (← mkDecideProof lt)))
   if len.getAppNumArgs < 2 then return none
   let base := len.appFn!.appArg!
   let count := len.appArg!

@@ -650,6 +650,14 @@ impl Ordered {
             let path = Path::new("../out").join(file);
             if path.try_exists()? { key.file(path)?; }
         }
+        if packed::built() {
+            key.file("../out/Witness.packed")?;
+            key.file("../out/bundle.json")?;
+            for i in 0..packed::Layout::read()?.count()-1 {
+                key.file(format!("../out/sat_{i}.hex"))?;
+                key.file(format!("../out/sat_{i}.creation.hex"))?;
+            }
+        }
         for (i, _) in facets::read()?.unwrap_or_default().iter().enumerate() {
             key.file(format!("../out/Facet{i}.hex"))?;
         }
@@ -797,6 +805,7 @@ impl Ordered {
 
     /// The facets of the last build, if it is a router with some.
     fn bundle(&self) -> Result<Option<audit::Bundle>> {
+        if packed::built() { return Ok(Some(packed::Layout::read()?.bundle()?)); }
         facets::read()?.map(|named| audit::Bundle::new(self.module("Bundled"), named, self.constructor.is_some())).transpose()
     }
 
@@ -901,7 +910,9 @@ impl Ordered {
             self.strict_trials,
         )?;
         let trace = String::from_utf8(trace)?;
-        let code = if scouted(&trace) {
+        let code = if packed::built() {
+            packed::Layout::read()?.root()?.len()
+        } else if scouted(&trace) {
             let said = fs::read_to_string(SCOUT)?;
             said.split_whitespace().nth(2).and_then(|n| n.parse().ok()).ok_or_else(|| format!("{SCOUT}: {said}"))?
         } else {
@@ -964,7 +975,9 @@ impl Ordered {
         let staged = parts::prepare_source(&log, &self.module("Witness"), &self.entry)?;
         let mut methods = if self.weights.is_empty() { Vec::new() } else { self.methods()? };
         let weights = weighted(&self.weights, &methods)?;
+        let pack = self.raw && self.constructor.is_none() && self.immutables == 0 && self.namespace.is_none() && !self.allow_oversize;
         let script = include_str!("TxExport.lean")
+            .replace("@PACK@", if pack { "true" } else { "false" })
             .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
@@ -998,6 +1011,13 @@ impl Ordered {
             return Err(e);
         }
         let tail = fs::read_to_string("../out/Embedded.hex")?;
+        if packed::built() {
+            let layout = packed::Layout::read()?;
+            layout.install(&self.name, &self.entry, staged.is_some())?;
+            fs::remove_file("../out/Embedded.hex")?;
+            println!("{} built out/Witness.hex and {} packed accounts", self.name, layout.count()-1);
+            return Ok(());
+        }
         let code = audit::input("../out/Witness.hex")?.len();
         parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code, staged.is_some())?;
         if tail.is_empty() {

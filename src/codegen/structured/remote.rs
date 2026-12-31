@@ -196,13 +196,29 @@ pub struct Page {
     pub input: usize,
     pub code: Vec<u8>,
     pub locations: BTreeMap<usize, usize>,
+    // Flat half-open ranges, local starts and entry heights. The checker
+    // derives the interior boundaries and validates each incoming edge.
+    blocks: Vec<(usize, usize, usize, Option<usize>)>,
 }
 
 #[derive(Debug)]
 pub struct Accounts {
+    pub base: usize,
     pub witness: Vec<u8>,
     pub pages: Vec<Page>,
     pub tables: Vec<Vec<u8>>,
+}
+
+impl Page {
+    pub fn boundaries(&self) -> String {
+        use std::fmt::Write;
+        let mut result = String::new();
+        for &(start, end, pos, height) in &self.blocks {
+            let h = height.map_or_else(|| "-".into(), |v| v.to_string());
+            writeln!(result, "{start} {end} {pos} {h}").unwrap();
+        }
+        result
+    }
 }
 
 fn address(code: &[u8]) -> Result<Address, String> {
@@ -261,6 +277,63 @@ fn transfer(code: &mut Vec<u8>, prefix: usize, mem: usize, height: usize, to: Ad
     code.extend([0xfd, 0x5b]);
     code.extend(copy);
     code.push(0xf3);
+}
+
+/// Recover the exact calldata premise from the deployed transfer sites.
+/// Skip PUSH data and STOP-prefixed ROM. Every executable successor must
+/// be the next CREATE2 account, and the last one must make no transfer.
+impl Accounts {
+    pub fn largest_prefix(root: &[u8], accounts: &[Vec<u8>]) -> Result<usize, String> {
+        let pages = accounts.partition_point(|code| code.first() != Some(&0));
+        if accounts[pages..].iter().any(|code| code.first() != Some(&0)) {
+            return Err("expected all ROM after the executable pages".into());
+        }
+        let mut largest = 0;
+        let mut prefix = 0;
+        for (index, code) in std::iter::once(root)
+            .chain(accounts[..pages].iter().map(Vec::as_slice)).enumerate()
+        {
+            let mut pc = 0;
+            let mut call = None;
+            let mut addend = None;
+            while pc < code.len() {
+                let end = next(code, pc)?;
+                if matches!(code[pc], 0x60..=0x64) && code[end..].starts_with(&[0x01, 0x5f, 0x73]) {
+                    let n = code[pc+1..end].iter().fold(0usize, |a, b| a * 256 + usize::from(*b));
+                    addend = Some((n, pc, end));
+                }
+                if code[pc] == 0xfa {
+                    let (n, start, end) = addend.ok_or("missing packed length")?;
+                    let Some(child) = accounts[..pages].get(index) else {
+                        return Err("missing packed successor".into());
+                    };
+                    // The copy destination and the length increment must
+                    // name exactly the same prefix. Both lengths subtract
+                    // the prefix already present on entry.
+                    let mut expected = Vec::new();
+                    size(&mut expected, prefix);
+                    push(&mut expected, prefix);
+                    push(&mut expected, n);
+                    expected.extend([0x37, 0x5f, 0x5f]);
+                    size(&mut expected, prefix);
+                    if call.is_some() || n == 0 || n % 32 != 0 || !code[..start].ends_with(&expected)
+                        || pc != end + 25 || code[end+3..end+23] != address(child)?[..]
+                        || code[end+23..pc] != [0x5f, 0x19]
+                    {
+                        return Err("unexpected packed transfer".into());
+                    }
+                    call = Some(n);
+                }
+                pc = end;
+            }
+            if call.is_some() != (index < pages) {
+                return Err("wrong number of packed successors".into());
+            }
+            prefix = call.unwrap_or(0);
+            largest = largest.max(prefix);
+        }
+        Ok(largest)
+    }
 }
 
 type Tables = BTreeMap<usize, (Address, usize)>;
@@ -365,6 +438,7 @@ impl Packing<'_> {
         let live = g.reach(entry, stop);
         let mut code = vec![];
         let mut locations = BTreeMap::new();
+        let mut blocks = vec![];
         let mut jumps = vec![];
         let height = g.heights[&entry];
         let input = if entry == 0 {
@@ -381,11 +455,16 @@ impl Packing<'_> {
             }
         }
         if live.first() != Some(&entry) {
+            // A fall-through entry has no destination in the flat
+            // program. It must follow the prologue directly.
+            if self.code[entry] != 0x5b { return Ok(None); }
             jumps.push((code.len() + 1, entry));
             code.extend([0x61, 0, 0, 0x56]);
         }
         for start in live {
             let block = &g.blocks[&start];
+            let height = (block.returns || block.edges().next().is_some()).then(|| g.heights[&start]);
+            blocks.push((start, block.end, code.len(), height));
             let mut pc = start;
             while pc < block.end {
                 if code.len() > limit {
@@ -394,9 +473,6 @@ impl Packing<'_> {
                 locations.insert(pc, code.len());
                 let op = self.code[pc];
                 let end = next(self.code, pc)?;
-                if pc == entry && op != 0x5b && start != 0 {
-                    code.push(0x5b);
-                }
                 if let Some((addr, off)) = self.tables.get(&pc) {
                     if self.code.get(end..end + 3) != Some(&[0x01, 0x5f, 0x39]) {
                         return Err("unexpected ordered table read".into());
@@ -445,6 +521,7 @@ impl Packing<'_> {
             }
         }
         if let Some(pc) = stop {
+            blocks.push((pc, pc, code.len(), Some(g.heights[&pc])));
             locations.insert(pc, code.len());
             code.push(0x5b);
             transfer(&mut code, input, self.mem, g.heights[&pc], to);
@@ -466,6 +543,7 @@ impl Packing<'_> {
             input,
             code,
             locations,
+            blocks,
         }))
     }
 }
@@ -486,6 +564,7 @@ fn witness(
     refs: &[(usize, usize)],
     pages: &mut [Page],
     mem: usize,
+    copy: usize,
 ) -> Result<Vec<u8>, String> {
     let mut guarded = !refs.is_empty();
     let starts: BTreeSet<_> = refs.iter().map(|&(_, off)| off).collect();
@@ -521,16 +600,16 @@ fn witness(
             } else {
                 // Literal stores can be checked directly on the page.
                 // A dynamic store or raw input window needs the region
-                // proof to bound its destination. Reserve one word for
-                // the copy, checking its actual length independently.
+                // proof to bound its destination. Reserve its maximum
+                // width, checking the actual length independently.
                 if code[pc] == 0x37 || code[pc] == 0x52 && literal.is_none() {
                     ceiling(
                         &mut flat,
                         1,
-                        mem.checked_sub(32).ok_or("empty write prefix")?,
+                        mem.checked_sub(if code[pc] == 0x37 { copy } else { 32 }).ok_or("short write prefix")?,
                     );
                     if code[pc] == 0x37 {
-                        ceiling(&mut flat, 3, 32);
+                        ceiling(&mut flat, 3, copy);
                     }
                     guarded = true;
                 } else if code[pc] == 0x52
@@ -557,6 +636,7 @@ fn witness(
     if !sites.is_empty() || flat.len() + data.len() >= 1 << 24 {
         return Err("unmapped table or oversized flat witness".into());
     }
+    moved.insert(code.len(), flat.len());
     let relocate = |pc: usize| moved.get(&pc).copied().ok_or("missing witness instruction");
     for (at, target) in patches {
         let to = if target >= code.len() {
@@ -569,6 +649,10 @@ fn witness(
     flat.extend_from_slice(data);
     for page in pages {
         page.entry = relocate(page.entry)?;
+        for (start, end, _, _) in &mut page.blocks {
+            *start = relocate(*start)?;
+            *end = relocate(*end)?;
+        }
         page.locations = std::mem::take(&mut page.locations)
             .into_iter()
             .map(|(pc, p)| Ok((relocate(pc)?, p)))
@@ -579,11 +663,12 @@ fn witness(
 
 /// Propose a chain of closed calls, with each account pinned by its creator.
 /// The memory bound is an input to the certificate, never a user option.
-pub fn propose(
+fn pack_frame(
     code: &[u8],
     data: &[u8],
     refs: &[(usize, usize)],
     mem: usize,
+    copy: usize,
     limit: usize,
 ) -> Result<Accounts, String> {
     if mem % 32 != 0 || mem > u32::MAX as usize {
@@ -637,8 +722,9 @@ pub fn propose(
         starts.truncate(i);
     }
     pages.reverse();
-    let witness = witness(&packing.graph, code, data, refs, &mut pages, mem)?;
+    let witness = witness(&packing.graph, code, data, refs, &mut pages, mem, copy)?;
     Ok(Accounts {
+        base: mem,
         witness,
         pages,
         tables: images,
@@ -646,7 +732,7 @@ pub fn propose(
 }
 
 impl Structured {
-    pub fn remote_regions(&self, mem: usize, limit: usize) -> Result<Accounts, String> {
+    pub fn remote_regions(&self, end: usize, copy: usize, limit: usize) -> Result<Accounts, String> {
         if self.objects
             || !self.calls.is_empty()
             || !self.rom.is_empty()
@@ -654,11 +740,14 @@ impl Structured {
         {
             return Err("expected a local ordered frame".into());
         }
-        propose(
+        let mem = end.max(self.memory_end).max(self.top).max(self.table_end)
+            .checked_add(31).ok_or("memory prefix overflow")? / 32 * 32;
+        pack_frame(
             &self.linked()[..self.code.len()],
             &self.data,
             &self.refs,
             mem,
+            copy,
             limit,
         )
     }
@@ -667,6 +756,25 @@ impl Structured {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn propose(code: &[u8], data: &[u8], refs: &[(usize, usize)], mem: usize, limit: usize) -> Result<Accounts, String> {
+        pack_frame(code, data, refs, mem, 32, limit)
+    }
+
+    #[test]
+    fn wide_copy_keeps_its_own_checked_ceiling() {
+        let code = [0x5f, 0x35, 0x5f, 0x60, 32, 0x37, 0x60, 64, 0x5f, 0xf3];
+        let pages = pack_frame(&code, &[], &[], 544, 511, 256).unwrap();
+        let flat = evmrun::World::new(&pages.witness);
+        for len in [31, 32, 33, 511, 512] {
+            let cd = U256::from(len).to_be_bytes::<32>();
+            let result = flat.call(&cd);
+            assert_eq!(result.error.is_none(), len <= 511);
+            if len <= 511 {
+                assert_eq!(result.output, world(&pages).call(&cd).output);
+            }
+        }
+    }
 
     fn world(accounts: &Accounts) -> evmrun::World {
         let mut world = evmrun::World::new(&accounts.pages[0].code);
@@ -781,6 +889,21 @@ mod tests {
     }
 
     #[test]
+    fn audit_uses_the_largest_prefix_even_when_the_next_frame_shrinks() {
+        let last = vec![0x60, 0xfa, 0x5f, 0xf3];
+        let mut middle = Vec::new();
+        transfer(&mut middle, 160, 64, 1, address(&last).unwrap());
+        let mut root = Vec::new();
+        transfer(&mut root, 0, 64, 3, address(&middle).unwrap());
+        let accounts = [middle, last, vec![0, 0xfa]];
+        assert_eq!(Accounts::largest_prefix(&root, &accounts).unwrap(), 160);
+        // Changing just the addend would report a different bound.
+        let add = root.windows(4).position(|w| w == [160, 0x01, 0x5f, 0x73]).unwrap();
+        root[add] = 128;
+        assert!(Accounts::largest_prefix(&root, &accounts).is_err());
+    }
+
+    #[test]
     fn stack_memory_and_calldata_cross_multiple_accounts() {
         let mut code = vec![0x5f, 0x35, 0x5f, 0x52, 0x36];
         for i in 0..96 {
@@ -791,6 +914,15 @@ mod tests {
         ]);
         let accounts = propose(&code, &[], &[], 32, 160).unwrap();
         assert!(accounts.pages.len() >= 3);
+        let mut children: Vec<_> = accounts.pages.iter().skip(1).map(|p| p.code.clone()).collect();
+        children.push(vec![0, 0xfa]); // STATICCALL in ROM is data.
+        let root = &accounts.pages[0].code;
+        assert_eq!(Accounts::largest_prefix(root, &children).unwrap(), 64);
+        assert_eq!(Accounts::largest_prefix(root, &children).unwrap(),
+            accounts.pages.iter().map(|p| p.input).max().unwrap());
+        children[0][0] ^= 1;
+        assert!(Accounts::largest_prefix(root, &children).is_err());
+        assert!(Accounts::largest_prefix(root, &[]).is_err());
         let w = world(&accounts);
         let flat = evmrun::World::new(&code);
         for input in [vec![], vec![3; 12], vec![5; 40], vec![8; 70]] {

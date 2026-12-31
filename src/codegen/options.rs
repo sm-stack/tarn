@@ -94,6 +94,10 @@ pub struct Options {
     pub scout: usize,
     /// Suppress the Lean code declaration for a discarded Tx runtime.
     pub witness_limit: usize,
+    /// Supplied by the ordered exporter for a closed view. Both ceilings
+    /// are checked on the flat witness before relocation.
+    pub remote_frame: Option<usize>,
+    pub remote_copy: usize,
     /// Over that limit copies that were laid out in different ways may get one
     /// body too (`unify.rs`). A build whose checker does not follow such a body
     /// starts again without.
@@ -260,6 +264,8 @@ impl Default for Options {
             fast: false,
             scout: 0,
             witness_limit: usize::MAX,
+            remote_frame: None,
+            remote_copy: 0,
             unify: true,
             marked: false,
             over: false,

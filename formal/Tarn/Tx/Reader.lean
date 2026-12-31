@@ -1007,13 +1007,16 @@ private def breaks (turn : Expr) : Bool := (turn.findExt? fun e =>
 /-- A counted loop that has a `break` and writes a list or is in another loop,
     in its own form: what follows it is there once, outside of its turns. The
     rest are `Link.range`'s. -/
-private def leaves (e : Expr) : MetaM (Option Simp.Result) := do
+private def leaves (e : Expr) (lifted := false) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``ForIn.forIn 8 && (← Joining.isEntry (← inferType e)) do return none
   let #[_,_,_,_,state,range,init,f] := (e.getArg! 4).getAppArgs | return none
   unless breaks f do return none
   -- A captured table stays open across the turn. Keep the exit outside
   -- the loop so both ways out release the table before returning words.
-  unless (← hasList state) || (← enclosed e) ||
+  -- In a lifted action, a break can lead to the entire remaining
+  -- computation. Keep a single exit even for a scalar top-level loop.
+  -- Otherwise successive breaks duplicate all subsequent turns.
+  unless lifted || (← hasList state) || (← enclosed e) ||
       (← (collectFVars {} f).fvarIds.anyM fun id => do hasList (← id.getType)) do return none
   unless range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 do return none
   let h := mkAppN (mkConst ``Link.range_filled) #[state,range.getArg! 1,range.appArg!,init,f,e.appArg!]
@@ -1385,6 +1388,41 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
   let xs ← items (← head #[] (if t.isAppOf ``deploy then t.appArg! else t))
   return mkApp (mkConst last) (← block xs.toArray)
 
+/-- Keep long chains of actions and their literal lists out of the
+    enclosing declaration. The named fragments are ordinary definitions,
+    so the action proof still reduces the exact tree returned by the reader. -/
+private def chunkArms (name : Name) (tree : Expr) : MetaM Expr := do
+  let tree := ShareCommon.shareCommon' tree
+  let size ← tree.numObjs
+  if size < 8192 then return tree
+  -- The compiler visits a shared operand at each use. Count both
+  -- edges, while computing the weight of each subterm only once.
+  let costs ← IO.mkRef ({} : Std.HashMap Expr Nat)
+  let index ← IO.mkRef 0
+  let result ← withAtLeastMaxRecDepth size <| Core.transform tree (post := fun e => do
+    unless e.isApp do return .done e
+    let seen ← costs.get
+    let weight := e.getAppArgs.foldl (fun n x => n + seen.getD x 0) 1
+    if weight ≥ 512 && !e.hasFVar && !e.hasLooseBVars && !e.hasMVar then
+      if let some ctor := e.getAppFn.constName? then
+        if let some (.ctorInfo info) := (← getEnv).find? ctor then
+          if e.getAppNumArgs == info.numParams + info.numFields then
+            let type ← inferType e
+            let i ← index.get
+            let part := name ++ `arms ++ Name.mkSimple s!"part{i}"
+            let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) e + 1)
+            addAndCompile (.defnDecl {name := part, levelParams := [], type, value := e, hints, safety := .safe})
+            index.set (i+1)
+            return .done (mkConst part)
+    costs.modify (·.insert e weight)
+    return .done e)
+  let root := name ++ `arms ++ `tree
+  let value := ShareCommon.shareCommon' result
+  let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
+  withAtLeastMaxRecDepth size <|
+    addAndCompile (.defnDecl {name := root, levelParams := [], type := mkConst ``DAG.Arms, value, hints, safety := .safe})
+  return mkConst root
+
 /-- The arms of `f`. An error in the arm of a selector stands at its method. -/
 elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => withCurrHeartbeats do
   let name ← realizeGlobalConstNoOverloadWithInfo f
@@ -1402,7 +1440,7 @@ elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => withCurrHeart
         throwErrorAt at_[1] e.toMessageData
     if tree.hasAnyFVar (fun x => xs.contains (.fvar x)) then
       throwError "the constructor uses its bytes other than through codeArg and deploy"
-    return tree
+    chunkArms name tree
 
 deriving instance ToExpr for Tarn.Kernel.Part
 deriving instance ToExpr for Tarn.Kernel.Out
@@ -1895,7 +1933,9 @@ private def Listed.used (l : Listed) (e : Expr) : Bool :=
 /-- The lists before `e`. One that nothing uses any more is closed. -/
 private def Lists.before (l : Lists) (e : Expr) : Lists :=
   let once := Thunk.mk fun _ => unpaired e
-  {l with now := l.now.filter fun x => x.apart || x.used e && x.used once.get}
+  -- Only the exposed prefix can be popped. A dead region below a
+  -- live one still occupies its slot in that region's saved stack.
+  {l with now := l.now.dropWhile fun x => !(x.apart || x.used e && x.used once.get)}
 
 /-- The lists in the two arms of an `if`, as the exporter has them: one arm
     hands the lists over for the last time. -/
@@ -1995,6 +2035,23 @@ private def grownTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
 
 private def oldTable : String := "an element of a table was written, and what follows uses the table from before that. Write `t ← Checked.set t i x`"
 
+/-- Project a child loop's stack equalities back to a suspended region.
+    Only transport through actual equalities, never through a write. -/
+private def restoreStack (us orig : Expr) : MetaM (Option Expr) := do
+  if ← isDefEqGuarded us orig then return some (← mkEqRefl us)
+  let mut tail := us
+  let mut eq ← mkEqRefl tail
+  for decl in (← getLCtx).decls.toArray.reverse do
+    let some d := decl | continue
+    let some (_,l,r) := d.type.eq? | continue
+    unless l.isFVar && tail.containsFVar l.fvarId! && !r.containsFVar l.fvarId! do continue
+    let f ← mkLambdaFVars #[l] tail
+    eq ← mkEqTrans eq (← mkCongrArg f d.toExpr)
+    tail := f.beta #[r]
+    if ← isDefEqGuarded tail orig then
+      return some eq
+  return none
+
 /-- The end of a turn that goes on with its table. -/
 private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
   let #[_,next,a] := e.getAppArgs | throwError "expected the end of a turn"
@@ -2023,22 +2080,11 @@ private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
   unless kind.isAppOf ``Link.Kept do return proof
   let orig := kind.getArg! 3
   if us == orig then return proof
-  -- A child loop names the suspended stack afresh. Project the equality
-  -- for each nested stack to its tail before returning to the parent.
-  let mut tail := us
-  let mut eq ← mkEqRefl tail
-  for decl in (← getLCtx).decls.toArray.reverse do
-    let some d := decl | continue
-    let some (_,l,r) := d.type.eq? | continue
-    unless l.isFVar && tail.containsFVar l.fvarId! && !r.containsFVar l.fvarId! do continue
-    let f ← mkLambdaFVars #[l] tail
-    eq ← mkEqTrans eq (← mkCongrArg f d.toExpr)
-    tail := f.beta #[r]
-    if ← isDefEqGuarded tail orig then
-      let body := (← inferType proof).appArg!
-      let resume ← withLocalDeclD `stack (← inferType us) fun v =>
-        mkLambdaFVars #[v] (mkApp2 body.appFn!.appFn! v s)
-      return ← mkEqTrans proof (← mkCongrArg resume (← mkEqSymm eq))
+  if let some eq ← restoreStack us orig then
+    let body := (← inferType proof).appArg!
+    let resume ← withLocalDeclD `stack (← inferType us) fun v =>
+      mkLambdaFVars #[v] (mkApp2 body.appFn!.appFn! v s)
+    return ← mkEqTrans proof (← mkCongrArg resume (← mkEqSymm eq))
   return proof
 
 /-- The end of a turn that leaves the lists alone while they lie open. -/
@@ -2048,9 +2094,17 @@ private def besideTurn? (now : List Listed) (e s : Expr) : MetaM (Option Expr) :
     let .forallE _ _ (.forallE _ _ to _) _ ← instantiateMVars d.type | return none
     let some (_,l,r) := to.eq? | return none
     unless l == mkApp2 next (.bvar 1) (.bvar 0) do return none
-    if let some {bs, table := some _, ..} := now.head? then
-      unless r.getAppArgs.contains bs do throwError oldTable
-    return some (mkApp2 d.toExpr a s)
+    let proof := mkApp2 d.toExpr a s
+    if let some {bs, us, table := some _, ..} := now.head? then
+      unless r.getAppArgs.contains bs do
+        let body := (← inferType proof).appArg!
+        let #[_,orig,tail,_] := body.getAppArgs | throwError oldTable
+        let some front ← restoreStack bs orig | throwError oldTable
+        let some back ← restoreStack us tail | throwError oldTable
+        let head ← mkCongrArg body.appFn!.appFn!.appFn! front
+        let stack ← mkCongr head back
+        return some (← mkEqTrans proof (← mkEqSymm (← mkCongrFun stack s)))
+    return some proof
 
 /-- What a linked end says without the list `ws` of the source. The bound of a
     word may still name it, as a proof does not say what it is about. -/
@@ -3774,7 +3828,7 @@ initialize sourceStages : SimplePersistentEnvExtension (Name × Name) (Array (Na
 
 private def sourceStage (env : Environment) (name : Name) : Option Name :=
   let stages := sourceStages.getState env
-  [`cells,`words,`scalars].find? fun pass => stages.contains (name,pass)
+  [`cells,`accesses,`words,`scalars].find? fun pass => stages.contains (name,pass)
 
 private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
 
@@ -3887,7 +3941,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← chosen e then return .visit r
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
-      if let some r ← leaves e then return .visit r
+      if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
@@ -3898,7 +3952,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       let some (e,proof?) ← keepsIn effort met joining e | base.pre e
       return .visit {expr := e,proof?}
     let joining (e : Expr) : Simp.SimpM Simp.Step := do
-      if let some r ← leaves e then return .visit r
+      if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r
       -- `Link.range` where a loop starts from an argument as the table has
       -- it, whose type is a word only once unfolded. The table's own pass
       -- comes to it too late.
@@ -3960,26 +4014,31 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         return ← save `scalars r
       let arrays := (r.expr.find? fun x => x.isAppOf ``Array.replicate ||
           (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome
-      let r ← if !arrays || resume == some `words then pure r else do
-        let check (p : Expr) : MetaM Expr := do
-          unless lifted do return p
-          let n ← unused (name ++ `specialized ++ `loop)
-          withCurrHeartbeats <| hoist n (← inferType p) p
-        r.mkEqTrans (← stage `words r.expr (← FromPure.wordLoops r.expr check))
+      let check (pass : Name) (p : Expr) : MetaM Expr := do
+        unless lifted do return p
+        let n ← unused (name ++ `specialized ++ pass)
+        withCurrHeartbeats <| hoist n (← inferType p) p
+      let r ← if !arrays || resume == some `words || resume == some `accesses then pure r else do
+        r.mkEqTrans (← stage `words r.expr (← FromPure.wordLoops r.expr (check `loop)))
       if resume == some `scalars then return ← save `words r
-      let r ← if !arrays then pure r else do
-        let memory ← stage `memory r.expr (← FromPure.memory r.expr)
+      let r ← if !arrays || resume == some `accesses then pure r else do
+        let memory ← stage `memory r.expr (← FromPure.memory r.expr (check `access))
         let passes ← stage `passes memory.expr (← FromPure.expandPasses memory.expr)
         r.mkEqTrans (← memory.mkEqTrans passes)
+      if resume == some `words then return ← save `accesses r
       -- Allocate before the first use, including the bounds check that
       -- precedes a read or write. Subsequent uses share the same table.
       let r ← if !(r.expr.find? (·.isAppOf ``Array.replicate)).isSome then pure r else do
         let pre (e : Expr) : Simp.SimpM Simp.Step := do
+          -- A pass that allocates repeated cells has nothing to do in
+          -- scalar expressions or turns without an initializer. Skipping
+          -- them also preserves the sharing proved by the memory pass.
+          if (e.find? (·.isAppOf ``Array.replicate)).isNone then return .done {expr := e}
           if let some r ← replicated e then return .visit r
           return .continue
         let (t,_) ← withCurrHeartbeats <| Simp.main r.expr (← Simp.mkContext config) (methods := {base with pre})
         r.mkEqTrans (← stage `cells r.expr t)
-      if resume == some `words then return ← save `cells r
+      if resume == some `accesses then return ← save `cells r
       if ← isTracingEnabledFor `Tarn.reader then
         let s ← effort.get
         let nodes ← (ShareCommon.shareCommon' r.expr).numObjs
@@ -4113,6 +4172,17 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
   let value := mkApp3 (mkConst ``DAG.graph_of) nodes graph all
   if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
 
+/-- For a large staged source the list of nodes is kernel data. Compiling
+    every cons into executable code in the same module as the source
+    retains all of those compiler artifacts. The cache supplies proposals
+    only. The graph proof and the source link refer to the declaration. -/
+initialize proposals : SimplePersistentEnvExtension (Name × DAG.Entry) (Array (Name × DAG.Entry)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+def entryValue (read : Name) : MetaM DAG.Entry := do
+  if let some (_,a) := (proposals.getState (← getEnv)).find? (·.1 == read) then return a
+  unsafe evalExpr DAG.Entry (mkConst ``DAG.Entry) (mkConst read)
+
 /-- Define `name` as the entry of the arms `ap`. More than `lookups` nodes are
     definitions of their own, each with the next behind it: Lean's compiler goes
     about six calls deeper for every element of a list that is written out. For
@@ -4121,11 +4191,17 @@ def addRead (name ap : Name) : MetaM Nat := do
   let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
     | .ok (entry,_) => pure entry
     | .error msg => throwError msg
+  let staged := (sourceStage (← getEnv) name.getPrefix).isSome && entry.nodes.length > 8 * lookups
+  if staged then modifyEnv fun env => proposals.addEntry env (name,entry)
   let add (name : Name) (type value : Expr) : MetaM Unit := do
     let value := ShareCommon.shareCommon' value
     let hints := .regular (getMaxHeight (← getEnv) value + 1)
-    withAtLeastMaxRecDepth (← value.numObjs) <|
-      addAndCompile (.defnDecl {name, levelParams := [], type, value, hints, safety := .safe})
+    let decl := Declaration.defnDecl {name, levelParams := [], type, value, hints, safety := .safe}
+    withAtLeastMaxRecDepth (← value.numObjs) do
+      if staged then
+        addDecl decl
+        modifyEnv (addNoncomputable · name)
+      else addAndCompile decl
   let node := toTypeExpr Kernel.Node
   let nodes := entry.nodes.toArray
   let mut rest := toExpr ([] : List Kernel.Node)
@@ -4140,7 +4216,7 @@ def addRead (name ap : Name) : MetaM Nat := do
 
 /-- The nodes of `read` as a trie, that it holds them, and its lists. -/
 private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
-  let entry ← unsafe evalExpr DAG.Entry (mkConst ``DAG.Entry) (mkConst read)
+  let entry ← entryValue read
   let name := read ++ `graph
   let value := mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index entry.nodes)) (mkRawNatLit entry.nodes.length)
   addDecl (.defnDecl {name, levelParams := [], type := mkConst ``DAG.Graph, value := ShareCommon.shareCommon value,
@@ -4208,6 +4284,31 @@ private def child (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra)
 private def appendPiece (e : Kernel.Env) (bs : List Nat) : Kernel.Env :=
   DAG.lay e (DAG.contents e ++ bs)
 
+/-- Cut a wide turn at the carried words and individual table writes.
+    The two sides use different environment projections. Reducing an
+    entire turn by reflexivity keeps all preceding writes and arithmetic
+    reductions alive for every word. Only unfold the list spine here. -/
+private partial def compareFrame (base : Name) (lhs rhs : Expr) : MetaM Expr := do
+  if lhs == rhs then return ← mkEqRefl lhs
+  let save (proof : Expr) := do hoist (← unused base) (← mkEq lhs rhs) proof
+  let list := toTypeExpr (List Nat)
+  let (a,b) ← if (← inferType lhs) == list then do
+      let expose (t : Expr) := withCanUnfoldPred (fun _ c =>
+        pure (![ ``DAG.splice, ``Tarn.bytesOf, ``Tarn.bytesAt ].contains c.name)) (whnf t)
+      pure (← expose lhs, ← expose rhs)
+    else pure (lhs,rhs)
+  let f := a.getAppFn
+  unless f == b.getAppFn && a.getAppNumArgs == b.getAppNumArgs &&
+      (f.isFVar || f.isConstOf ``DAG.splice || f.isConstOf ``List.cons) && a.isApp do
+    return ← save (← mkEqRefl lhs)
+  let skip := if f.isConstOf ``List.cons then 1 else 0
+  let xs := a.getAppArgs
+  let ys := b.getAppArgs
+  let mut proof ← mkEqRefl (mkAppN f xs[:skip])
+  for i in [skip:xs.size] do
+    proof ← mkCongr proof (← compareFrame base xs[i]! ys[i]!)
+  save proof
+
 /-- Compare the two runs down to one turn at a time. Reducing a concrete
     trip count while looking for a common head can execute the entire
     prefix of a table computation. Keep each iterator abstract until both
@@ -4223,6 +4324,14 @@ private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := 
     -- many reads otherwise duplicates the entire preceding memory state.
     if t.isAppOfArity ``DAG.Flow.eval 7 then
       let #[v,cd,ex,p,k,e,s] := t.getAppArgs | return t
+      -- An early exit applies the continuation to an updated frame.
+      -- Stop again at Flow.eval before unfolding that continuation:
+      -- its first step may already be the next loop.
+      if p.isAppOfArity ``DAG.Flow.next 2 then
+        let nat := mkConst ``Nat
+        let values := mkApp4 (mkConst ``List.map [0,0]) nat nat (mkApp v e).headBeta p.appArg!
+        let frame := mkApp3 (mkConst ``DAG.assign) e p.appFn!.appArg! values
+        return ← view (mkApp2 k frame s)
       return ← withLocalDeclD `env (mkConst ``Kernel.Env) fun z => do
         let u ← withCanUnfoldPred (fun _ c =>
           pure (![ ``DAG.iterate, ``DAG.grow, ``_root_.ite, ``DAG.Grow.run ].contains c.name))
@@ -4274,9 +4383,15 @@ private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := 
         return t
   let prove (h : Expr) := do
     hoist (← unused base) (← mkEq lhs rhs) h
-  unless (lhs.find? (·.isAppOf ``DAG.grow)).isSome do return ← prove (← mkEqRefl lhs)
+  -- Scalar loops and branches inside a table turn need the same
+  -- treatment even if this particular continuation opens no table.
+  let wide := (← lhs.numObjs) ≥ 1024
+  unless wide || (lhs.find? fun t => t.isAppOf ``DAG.grow || t.isAppOf ``DAG.iterate ||
+      t.isAppOf ``_root_.ite).isSome do return ← prove (← mkEqRefl lhs)
   let a ← view lhs
   let b := ShareCommon.shareCommon' (← view rhs)
+  if wide && a.getAppFn.isFVar && a.getAppFn == b.getAppFn then
+    return ← prove (← compareFrame base a b)
   let loop := a.isAppOf ``DAG.grow || a.isAppOf ``DAG.iterate
   unless (loop || a.isAppOfArity ``_root_.ite 5) && a.getAppFn == b.getAppFn && a.getAppNumArgs == b.getAppNumArgs do
     return ← prove (← mkEqRefl lhs)
@@ -4417,7 +4532,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
           ``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
           ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,
           ``FromPure.eq_nat,``FromPure.le_nat,``FromPure.lt_nat,``FromPure.ne_nat,
-          ``FromPure.load32,``FromPure.load16,``FromPure.received_eq,``FromPure.byteAt,``FromPure.size,``FromPure.range,``FromPure.argument_eq,``FromPure.packed]
+          ``FromPure.load32,``FromPure.load16,``FromPure.little32,``FromPure.little64,``FromPure.little128,``FromPure.received_eq,``FromPure.byteAt,``FromPure.size,``FromPure.range,``FromPure.argument_eq,``FromPure.packed]
       finally
         elabCommand (← `(end))
     else specializeTx name #[] #[]

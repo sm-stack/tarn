@@ -816,8 +816,8 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       (((o.go x.s).bind (putBytes g w code base x.stop.top stop' off len last)).map
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
   | .raw off len stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
-      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len x.most (stated (bare g) x.fs len))).map
-        ({x with stop := {x.stop with top := stop'}, most := x.most+stated (bare g) x.fs len, s := ·})) none
+      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len x.most (copyBound (bare g) x.fs len))).map
+        ({x with stop := {x.stop with top := stop'}, most := x.most+copyBound (bare g) x.fs len, s := ·})) none
   | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b x.most)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .reply full len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)

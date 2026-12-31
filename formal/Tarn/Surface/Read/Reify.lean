@@ -119,6 +119,16 @@ private def checkPrecompileCatch (action : Expr) : ReadM Unit := do
   if usesOp (← getEnv) action isPrecompileCall then
     refuse action precompileFailure
 
+private def wideScalar (e : Expr) : Bool := Id.run do
+  let mut pending := [e]
+  for _ in [:128] do
+    let x::tail := pending | return false
+    pending := tail
+    if x.isApp then
+      for arg in x.getAppArgs do
+        if arg.getAppFn.constName?.any (·.getPrefix == ``E) then pending := arg::pending
+  return true
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -962,6 +972,14 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     if let some r := (← get).scalars[e]? then return r
   let v ← head env e
   let r ← atHead v (natHead v)
+  -- ecomp visits an operand at every use. Bind a wide expression
+  -- before returning it to a caller that may use it on both sides
+  -- of another operation. Count occurrences only up to the budget.
+  let r ← if shared && wideScalar r.1 then do
+      let slot := (← get).depth
+      modify fun s => {s with items := s.items.push (.bind r.1), depth := slot + 1}
+      pure (mkApp (mkConst ``E.var) (mkRawNatLit slot),r.2)
+    else pure r
   if shared then modify fun s => {s with scalars := s.scalars.insert e r}
   return r
 

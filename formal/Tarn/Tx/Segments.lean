@@ -8,6 +8,7 @@ import Tarn.Tx.Follows
 import Tarn.Tx.Regional
 import Tarn.Tx.Following
 import Tarn.Tx.Resume
+import Tarn.Tx.OrderedText
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -177,11 +178,11 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
   let source ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo read
   let a ← match value with
     | some a => pure a
-    | none => liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) read
+    | none => liftTermElabM <| Read.entryValue source
   let body := a.fuse.body
   let runs ← addLiteral fused (mkConst ``Entry)
     (mkApp2 (mkConst ``Entry.mk) (mkApp (mkConst ``Entry.nodes) (mkConst source)) (toExpr body))
-    (run := value.isNone)
+    (run := value.isNone && !isNoncomputable (← getEnv) source)
   -- The reader has checked the trie of a large entry already.
   let env ← getEnv
   let origin := match env.find? source with
@@ -319,8 +320,38 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
     valid_of $tries (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) $given $middle $lower $ids
       $rewrite $ofFacts $paired))
 
+-- These bytes only guide discovery. Page.check always refers to
+-- the declared lists, so a stale proposal cannot certify other code.
+initialize images : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+/-- Materialize long images directly as lists. Reducing one large
+    bytesOf keeps every successive quotient in the kernel cache, even
+    when a shard checks only a single reference near the end. -/
+elab "tx_image " image:ident hex:str : command => Read.withRoom (serial := true) do
+  let text := hex.getString
+  unless text.length % 2 == 0 && text.toList.all (fun c =>
+      c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')) do
+    throwErrorAt hex "expected complete hexadecimal bytes"
+  let bytes := (Kernel.OrderedText.fromHex text.toLower).toArray
+  let name := (← getCurrNamespace) ++ image.getId
+  let type := toTypeExpr (List Nat)
+  let mut tail := toExpr ([] : List Nat)
+  for i in (List.range (max 1 ((bytes.size+255)/256))).reverse do
+    let part := if i == 0 then name else name ++ Name.mkSimple s!"chunk{i}"
+    let value := (bytes.extract (256*i) (256*i+256)).foldr (fun b t =>
+      mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) (mkRawNatLit b) t) tail
+    let decl := Declaration.defnDecl {name := part,levelParams := [],type,value,hints := .regular 0,safety := .safe}
+    liftTermElabM <| addDecl decl
+    modifyEnv (addNoncomputable · part)
+    tail := mkConst part
+  modifyEnv fun env => images.addEntry env (name,text.toLower)
+
 /-- The bytes of a code. -/
-private def evalBytes (code : Ident) : CommandElabM (List Nat) :=
+private def evalBytes (code : Ident) : CommandElabM (List Nat) := do
+  let resolved ← liftTermElabM <| realizeGlobalConstNoOverloadWithInfo code
+  if let some (_,hex) := (images.getState (← getEnv)).find? (·.1 == resolved) then
+    return Kernel.OrderedText.fromHex hex
   liftTermElabM do unsafe Term.evalTerm (List Nat) (toTypeExpr (List Nat)) code
 
 /-- `codeList`, the bytes of `code` written out, and `codeListed`, that they
@@ -657,7 +688,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   Read.finishLink src
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
   let read := src ++ `read
-  let value : CommandElabM Entry := liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) (mkCIdent read)
+  let value : CommandElabM Entry := liftTermElabM <| Read.entryValue read
   let asked : Option (Sharing.Known × Asking.Asks) ← if !(← getEnv).contains (beside ++ `asks) then pure none else do
     let t ← liftTermElabM do unsafe Term.evalTerm Asking.Asks (mkConst ``Asking.Asks) (mkCIdent (beside ++ `asks))
     let body ← liftTermElabM do unsafe Term.evalTerm Arms (mkConst ``Arms) (mkCIdent (src ++ `ap))

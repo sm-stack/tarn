@@ -50,15 +50,24 @@ private def Flow.zeroFills (g : Nodes) : Flow → List Nat → List ZeroFill
   | .write _ _ _ p,fs | .log _ _ p,fs => p.zeroFills g fs
   | _,_ => []
 
+private structure Footprint where
+  endAt : Nat
+  copy : Nat
+
+private instance : Max Footprint where
+  max a b := ⟨max a.endAt b.endAt,max a.copy b.copy⟩
+
 /-- The peak of the same byte budget that Grow.check carries over each
     turn. A nested buffer can borrow its parent's unused suffix. The
     proposed prefix is only a layout hint. The flat witness must still
     prove every write and each packed page checks its destination. -/
-private def Grow.peak (g : Nodes) (c : Ctx) : Grow → List Nat → Nat → Nat → Nat
+private def Grow.peak (g : Nodes) (c : Ctx) : Grow → List Nat → Nat → Nat → Footprint
   | .fork i a b,fs,start,n => max (a.peak g c (learnt g true i fs) start n) (b.peak g c (learnt g false i fs) start n)
   | .require i _ p,fs,start,n => p.peak g c (learnt g true i fs) start n
   | .put _ _ p,fs,start,n | .part _ _ _ _ p,fs,start,n => p.peak g c fs start (n+32)
-  | .raw _ len _ p,fs,start,n => p.peak g c fs start (n+stated c fs len)
+  | .raw _ len _ p,fs,start,n =>
+    let amount := copyBound c fs len
+    max ⟨n+amount,amount⟩ (p.peak g c fs start (n+amount))
   | .loop h _ pace body rest,fs,start,n =>
     let far := n + atMost c fs h.count * pace.room
     let facts := tallied g h (kept g h.ids fs)
@@ -66,16 +75,16 @@ private def Grow.peak (g : Nodes) (c : Ctx) : Grow → List Nat → Nat → Nat 
   | .built _ room none b f o p,fs,start,n =>
     let at_ := if f.across then n else n + 32*room
     max (b.peak g c fs at_ at_) (p.peak g c (kept g o.binds fs) start n)
-  | .clear _ p,fs,start,n => max n (p.peak g c fs start start)
+  | .clear _ p,fs,start,n => max ⟨n,0⟩ (p.peak g c fs start start)
   | .read q j p,fs,start,n => p.peak g c (readFacts g q j fs) start n
   | .look _ j p,fs,start,n | .said _ j p,fs,start,n | .peek _ _ _ _ j p,fs,start,n =>
     p.peak g c (kept g [j] fs) start n
   | .take _ _ o p,fs,start,n => p.peak g c (kept g o.binds fs) start n
   | .write _ _ _ p,fs,start,n | .poke _ _ _ _ _ p,fs,start,n | .under _ _ p,fs,start,n => p.peak g c fs start n
-  | .built _ _ (some _) ..,_,_,_ | .bytes ..,_,_,_ | .reply ..,_,_,_ => W
-  | _,_,_,n => n
+  | .built _ _ (some _) ..,_,_,_ | .bytes ..,_,_,_ | .reply ..,_,_,_ => ⟨W,0⟩
+  | _,_,_,n => ⟨n,0⟩
 
-private def Flow.peak (g : Nodes) (c : Ctx) : Flow → List Nat → Nat
+private def Flow.peak (g : Nodes) (c : Ctx) : Flow → List Nat → Footprint
   | .method p,_ => p.peak g c []
   | .require i _ p,fs => p.peak g c (learn c 16 true i fs)
   | .choose i a b,fs => max (a.peak g c (learn c 16 true i fs)) (b.peak g c (learn c 16 false i fs))
@@ -86,14 +95,20 @@ private def Flow.peak (g : Nodes) (c : Ctx) : Flow → List Nat → Nat
     max (b.peak g c fs (base+1) (base+1)) (p.peak g c (kept g (b.binds ++ o.binds) fs))
   | .loop h b p,fs => max (b.peak g c (kept g h.ids fs)) (p.peak g c (kept g h.ids fs))
   | .read _ j p,fs | .arg _ j p,fs | .alias _ j p,fs => p.peak g c (kept g [j] fs)
-  | .finish ..,_ | .revert ..,_ | .next ..,_ | .pass,_ => 0
-  | _,_ => W
+  | .finish ..,_ | .revert ..,_ | .next ..,_ | .pass,_ => ⟨0,0⟩
+  | _,_ => ⟨W,0⟩
 
-/-- Leave a full word for the physical MSTORE of a partial word. A
-    dynamically unbounded frame cannot use a fixed handoff prefix. -/
-def Entry.remotePrefix (a : Entry) : Option Nat :=
-  let n := a.body.peak a.nodes (bare a.nodes) []
-  if n + 63 < 2^32 then some ((n+63)/32*32) else none
+/-- The two ceilings checked on a raw copy are independent. Reserve
+    the largest possible copy after the largest destination, with at
+    least one word for a partial store. Never truncate a dynamic size. -/
+def Entry.remoteFrame (a : Entry) : Option (Nat × Nat) := do
+  let peak := a.body.peak a.nodes (bare a.nodes) []
+  let copy := max peak.copy 32
+  let n := (peak.endAt+copy+31)/32*32
+  unless n < 2^32 do return ← none
+  return (n,copy)
+
+def Entry.remotePrefix (a : Entry) : Option Nat := a.remoteFrame.map Prod.fst
 
 /-- Bypass Head, Put, Carry, Next and the fork of a zero loop. Its index
     becomes the result of ZeroWords. The exit follows the copy directly. -/
@@ -1328,23 +1343,43 @@ def renderBlock : Exit × Info → String
       given "deaf" deaf "true" ++
       some_ "joins" joins (fun t => s!"(layout [] {OrderedText.list ((entries id t).map fun (k,s) => s!"({k},{OrderedText.state s})")}).joins") ++ "})"
 
-/-- What Lean may use for a witness file. A list of nodes is one term, and its
-    depth grows with it: 4,589 nodes, for 20 KB of code, take under 70,000 and
-    300,000 heartbeats, and 8,000 pass within these. The largest code that
-    EIP-170 lets a contract have needs about 5,600. -/
+/-- A flat witness can describe many deployed accounts. Keep literal
+    lists shallow even when their aggregate exceeds one account. Each
+    chunk points at the next so kernel lookups see the original cons
+    spine without reducing a chain of appends. -/
+private def literalList (stem type : String) (xs : List String) : String × String := Id.run do
+  if xs.length ≤ 2048 then return ("",OrderedText.list xs)
+  let items := xs.toArray
+  let mut defs := ""
+  let mut rest := "[]"
+  for i in (List.range ((items.size+255)/256)).reverse do
+    let name := s!"{stem}Part{i}"
+    let terms := (items.extract (256*i) (256*i+256)).toList
+    defs := defs ++ s!"def {name} : List {type} := {" :: ".intercalate terms} :: {rest}\n"
+    rest := name
+  return (defs,rest)
+
 private def limits := "set_option maxRecDepth 131072\nset_option maxHeartbeats 1000000"
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := [])
     (more := "") (data : Option Nat := none) : String :=
-  let joins := OrderedText.list (d.joins.map fun (pc,j) =>
+  let (lowDefs,low) := literalList "low" "Tarn.Kernel.Node" (w.low.map OrderedText.node)
+  let (midDefs,mid) := literalList "mid" "Tarn.Kernel.Node" (w.mid.map OrderedText.node)
+  let (factsDefs,facts) := literalList "facts" "Tarn.Kernel.Entry" (w.facts.map OrderedText.entry)
+  let (idsDefs,ids) := literalList "ids" "Nat" (w.ids.map toString)
+  let (rewriteDefs,rewrites) := literalList "rewrite" "Nat" (w.rewrite.map toString)
+  let (linksDefs,links) := literalList "links" "Nat" (w.links.map toString)
+  let (joinDefs,joins) := literalList "joins" "(Nat × Tarn.Kernel.CState)" (d.joins.map fun (pc,j) =>
     if j.mem.isEmpty then s!"({pc},cut {j.pc} {OrderedText.list (j.tags.map OrderedText.tag)})" else s!"({pc},{OrderedText.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
-  let spans := OrderedText.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
+  let (spanDefs,spans) := literalList "spans" "(Nat × Tarn.Tx.DAG.Span)" (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let suffix := data.elim "" fun n => s!" (data := some {n})"
+  let lists := lowDefs ++ idsDefs ++ midDefs ++ rewriteDefs ++ factsDefs ++ linksDefs ++ joinDefs ++ spanDefs
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {OrderedText.list (d.methods.map OrderedText.state)}\n" ++
-    s!"def witness : Witness := ⟨{OrderedText.list (w.low.map OrderedText.node)},{w.ids},\n  {OrderedText.list (w.mid.map OrderedText.node)},{w.rewrite},\n  {OrderedText.list (w.facts.map OrderedText.entry)},{w.links}⟩\n" ++
+    (if lists.utf8ByteSize ≤ 147456 then lists else "/- Witness lists. -/\n" ++ lists ++ "/- End witness lists. -/\n") ++
+    s!"def witness : Witness := ⟨{low},{ids},\n  {mid},{rewrites},\n  {facts},{links}⟩\n" ++
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}{suffix}\n" ++
     (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {OrderedText.list (blocks.map renderBlock)}\n") ++ more ++ s!"end {name}\n"
 

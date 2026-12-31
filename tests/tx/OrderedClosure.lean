@@ -18,7 +18,11 @@ run_cmd do
       pending := t.value.getUsedConstants.toList ++ pending
     if let some (.defnInfo d) := env.find? n then
       if n matches .str _ "_f" then pending := d.value.getUsedConstants.toList ++ pending
-  for n in [`Verified.checked, `Verified.upperCheck, `dispatch.stdCore, `Tarn.Tx.DAG.segmented,
+  let space := if env.contains `Verified.Flat.bytecode then `Verified.Flat else `Verified
+  if space == `Verified.Flat then
+    for n in [`Tarn.Tx.PackedCall.root, `Tarn.Tx.PackedCall.Page.runs, `Verified.Flat.bytecode] do
+      unless seen.contains n do throwError "missing {n} in the packed proof graph"
+  for n in [space ++ `checked, space ++ `upperCheck, `dispatch.stdCore, `Tarn.Tx.DAG.segmented,
       `Tarn.Tx.DAG.checkFrom_ok, `Tarn.Tx.DAG.valid_of, `Tarn.Tx.DAG.block_of, `Tarn.Tx.DAG.Stretch.join] do
     unless seen.contains n do throwError "missing {n} in the proof graph"
   logInfo m!"ordered dependencies present, zero legacy modules in {env.header.moduleNames.size} imports"

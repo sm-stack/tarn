@@ -355,6 +355,33 @@ theorem lt_nat (x y : Nat) : (decide (x < y)).toNat = wlt x y := by
 theorem ne_nat (x y : Nat) : (!decide (x = y)).toNat = wiszero (weq x y) := by
   by_cases h : x = y <;> simp [weq,wiszero,h]
 
+theorem little32 (off : Nat) :
+    action (ByteSwap.le32 off) =
+      (Core.callWord off >>= fun x =>
+        pure (ByteSwap.reverse32 (wshr 224 x))) := by
+  unfold Core.callWord
+  rfl
+
+theorem little64 (off : Nat) :
+    action (ByteSwap.le64 off) =
+      (Core.callWord off >>= fun x =>
+        pure (ByteSwap.reverse64 (wshr 192 x))) := by
+  unfold Core.callWord
+  rfl
+
+theorem little128 (off : Nat) :
+    action (ByteSwap.le128 off) =
+      (Core.callWord off >>= fun x =>
+        pure (ByteSwap.reverse128 (wshr 128 x))) := by
+  unfold Core.callWord
+  rfl
+
+theorem maskedLength (x mask : Nat) (small : mask < 2^64) : wand x mask < 2^64 :=
+  Nat.and_lt_two_pow _ small
+
+theorem maskedLengthLeft (mask x : Nat) (small : mask < 2^64) : wand mask x < 2^64 :=
+  Nat.lt_of_le_of_lt Nat.and_le_left small
+
 theorem load32 (off : Nat) :
     action (Surface.readU32 off) = (Core.callWord off >>= fun x => pure (wshr 224 x)) := by
   unfold Core.callWord

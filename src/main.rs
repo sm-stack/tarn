@@ -1604,7 +1604,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
         let (before, mut limit) = (built.linked().len(), fit_limit(opt));
         let over = opt.over || ordered && limit > 0 && before > limit;
-        let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
+        // Remote boundaries are found on the direct CFG. Outlined return
+        // addresses would introduce indirect jumps across those boundaries.
+        let pack = ordered && before > opt.witness_limit && opt.remote_frame.is_some();
+        let mut outlined = match if ordered && !pack { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
             // A tentative layout cannot decide that a code needs splitting.
@@ -1663,7 +1666,19 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if !built.external_rom.is_empty() {
             write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
         }
-        let code = built.linked();
+        let code = if pack {
+            let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
+                .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
+            let pages: Vec<_> = accounts.pages.iter().map(|p| {
+                (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
+            }).collect();
+            let tables: Vec<_> = accounts.tables.iter().map(|b| to_hex(b)).collect();
+            write(format!("{outdir}/{name}.packed"), serde_json::to_vec(&(accounts.base, pages, tables)).unwrap());
+            accounts.witness
+        } else {
+            remove(&format!("{outdir}/{name}.packed"));
+            built.linked()
+        };
         if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
             let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
             write(format!("{outdir}/{name}.reloc"), reloc);
@@ -1684,7 +1699,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if share.save_cost {
             write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
         }
-        if ordered {
+        if pack {
+            write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.PageSegments\nnamespace Verified\ntx_image code \"{}\"\nend Verified\n", to_hex(&code)));
+        } else if ordered {
             write_code(outdir, name, &code, opt);
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
@@ -2213,6 +2230,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--fast" => opt.fast = value != 0,
             "--scout" => opt.scout = value,
             "--witness-limit" => opt.witness_limit = value,
+            "--frame-end" => opt.remote_frame = Some(value),
+            "--frame-copy" => opt.remote_copy = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,

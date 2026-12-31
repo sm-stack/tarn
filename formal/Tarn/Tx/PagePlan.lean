@@ -34,10 +34,8 @@ structure Plan where
 
 /-- A join can forget the height only if its own proof makes no
     assumption about it. Shared revert blocks use this case. -/
-def Point.accepts (p x : Point) : Prop :=
+abbrev Point.accepts (p x : Point) : Prop :=
   p.pc = x.pc ∧ p.pos = x.pos ∧ (p.depth = none ∨ p.depth = x.depth)
-
-instance (p x : Point) : Decidable (p.accepts x) := by unfold Point.accepts; infer_instance
 
 def Plan.find (p : Plan) (pc : Nat) : Option Line := do
   let i ← p.index.get pc

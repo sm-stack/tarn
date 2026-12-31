@@ -446,7 +446,7 @@ theorem shiftOps_ok {cd code own ret out header offset pc stop st mem}
   refine onward (m' := frame ⟨e,y::x::st,mem⟩ own ret) (step_next (i := .gt) t rfl) ?_
   refine onward (m' := frame ⟨f,0::y::x::st,mem⟩ own ret) (step_next (i := .push 0) u rfl) ?_
   refine onward (m' := frame ⟨g,wsub 0 y::x::st,mem⟩ own ret)
-    (step_next (i := .sub) v (by simp only [execI,Nat.zero_add,wsub,Nat.add_zero,W])) ?_
+    (step_next (i := .sub) v rfl) ?_
   exact onward (step_next (i := .or) w rfl) k
 
 def loadOps (header : Nat) := shiftOps header ++ [.cdload]
@@ -483,7 +483,6 @@ theorem Input.child {original cd header} (v : Input original cd header)
     · rename_i zero
       rw [show shifted (base+32*st.length) off = off by
         rw [zero]
-        unfold shifted wadd wsub wlt wor
         change (W + 0 - (if (0+off)%W < 0 then 1 else 0))%W ||| (0+off)%W = off
         rw [Nat.zero_add,Nat.mod_eq_of_lt small,ite_eq_right (Nat.not_lt_zero _),
           Nat.add_zero,Nat.sub_zero,Nat.mod_self,Nat.zero_or]] at h

@@ -1,4 +1,4 @@
-import Tarn.Tx.PageCheck
+import Tarn.Tx.PageSegments
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -288,3 +288,34 @@ theorem joined (cd : TxCall) : ∀ n, At (good.image cd) ⟨0,0,some 0⟩ n := b
 /-- info: 'PackedFixture.joined' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms joined
 end PackedFixture
+
+namespace PackedDiscovery
+open Tarn.Tx.PackedCall
+
+private def code := [0x60,7,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+private def accepted (blockMap : String) (dst : List Nat) : Bool :=
+  match discoverPlan code dst 0 blockMap with
+  | .error _ => false
+  | .ok p =>
+    let s : Page := ⟨code,dst,0,32,p,[],none⟩
+    p.member ⟨0,0,some 0⟩ && p.range s.check 0 p.count
+
+-- Discovery uses a string parser. Check its proposal separately from
+-- the kernel proof, which consumes only the decoded plan.
+#guard accepted "0 8 0 0" code
+#guard !accepted "0 8 0 1" code
+#guard !accepted "0 4 0 0" code
+#guard !accepted "0 8 0 0" [0x60,8,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+def longCode : List Nat := List.replicate 260 0x5f ++ [0xf3]
+def tables : List (Nat × List Nat) := []
+def target : Option Target := none
+tx_page first longCode longCode 0 32 "0 261 0 0" tables target
+
+theorem allRanges (cd : TxCall) : ∀ n, At (first.image cd) ⟨0,0,some 0⟩ n :=
+  Page.runs ⟨rfl,by simp [first,tables],by simp [first,target]⟩ firstPlanChecked (by decide +kernel)
+
+/-- info: 'PackedDiscovery.allRanges' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms allRanges
+end PackedDiscovery

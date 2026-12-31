@@ -329,3 +329,30 @@ fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
     assert!(failed.contains("Bundled/Facet0Runs.lean:") && failed.contains("missingFacetProof"), "{failed}");
     assert!(!failed.contains("fresh Tx replay passed"), "{failed}");
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
+    let _guard = super::lake_guard();
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'frame'\nentry = 'dispatch'\n").unwrap();
+    let mut main = String::from("import Tarn\nopen Tarn.Surface\nopen scoped Tarn.Surface.WordOps\n\ndef verify : Pure (List Nat) := tarn_do\n  unchecked do\n    let mut x ← Pure.loadWord 0\n");
+    for i in 1..=24 {
+        main.push_str(&format!("    for i in [0:{}] do x := x*{} + (← Pure.loadWord (32*i+{i}))\n",i+2,i+1));
+    }
+    main.push_str("    return [x]\n\ndef dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)\nplain_kernel dispatch\n");
+    fs::write(dir.join("src/Main.lean"), main).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
+    tarn(dir, &["build"], true);
+    let log = tarn(dir, &["audit"], true);
+    let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
+    assert!(bound > 0);
+    // A stricter premise is still sufficient for the kernel proof. The
+    // independent audit must reject it because it changes the claim.
+    let from = format!("cd.size + {bound} <");
+    let to = format!("cd.size + {} <",bound+32);
+    let _changed = Changed::of(dir,&[("src/Witness/Packed.lean",&from,&to)]);
+    let log = tarn(dir,&["audit"],false);
+    assert!(log.contains("wrong kernel type"), "{log}");
+}

@@ -312,7 +312,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "fe0d1bc3b69b61af64c480186d94d8905233fd7ec5fd9032f894ae73a20afef2",
+        "496378da7a785b89438dd518f1d041be872d3dfc306aa86dd368d28b3ee975ff",
         HashOnly,
     ),
     (
@@ -382,7 +382,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "b3793031bcac27a208640c9c652d9e460bb57af336f197e07b3d336c888ef5a8",
+        "a2c6f602ca4549601c94745f5d14edb34b5bdae871521b137e76bfbe4a0e6eae",
         HashOnly,
     ),
     (
@@ -437,12 +437,17 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "763efa83495cc1eb7e918ef14f6d66a2784507b882683a88df658070de9621e1",
+        "612f45c57df59153230a598da15987b27c90a3d40023b838ec6f733470798103",
+        HashOnly,
+    ),
+    (
+        "Tx/PageSegments",
+        "6f86af2d1f71e881494d4a1528971df92e46825afea4734ae5858ea0e7ab15da",
         HashOnly,
     ),
     (
         "Tx/Segments",
-        "709234fb34fd33c576136b26cee31cc514f2ad2547dc2dab207715039abb733f",
+        "29a6ad43c6212dce11a8323843ba0eeb5194a1b014565df418489f9d8a3c8afd",
         HashOnly,
     ),
     (
@@ -512,7 +517,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Surface/Read/Reify",
-        "3655debceea1b22fc78f96a9ff8ae1b3a8c6a7ff7cb0acacd0f82ad9f7e6bad4",
+        "570eeac29306f09f92de67f0ba10869d14ebcf29fbe49c48656e65027c659c6f",
         HashOnly,
     ),
     (
