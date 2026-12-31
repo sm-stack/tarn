@@ -1,14 +1,15 @@
 use super::*;
 
-pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
+pub(super) fn emit_arrays(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
+    let low = frame.low;
     // A new base may change PUSH widths, the winning schedule and thus
     // scratch demand. Only advance, including when shapes are disabled.
-    let probe = emit_whole(low.into(), places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?;
+    let probe = emit_whole(frame, places, &Options { array_base: 1 << 15, shapes: false, hot_frames: [None; 16], ..*opt }, base)?;
     let mut from = MemoryMap::array_base(&probe, opt);
     let mut attempts = 0;
     let mut built = loop {
         attempts += 1;
-        let built = emit_whole(low.into(), places, &Options { array_base: from, ..*opt }, base)?;
+        let built = emit_whole(frame, places, &Options { array_base: from, ..*opt }, base)?;
         match MemoryMap::check_array(&built, opt, from) {
             Ok(()) => break built,
             Err(LayoutError::ScratchOverlap { needed }) if needed > from && attempts < 4 => from = needed,

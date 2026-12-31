@@ -47,7 +47,7 @@ impl Heat {
                 LOp::Lt(index, count) if first.words().first() == Some(&index) => Heat::bounded(low, count, prev),
                 _ => None,
             };
-            let trips = known.or_else(|| frame.analysis?.measured(head));
+            let trips = known.or_else(|| frame.heat?.measured(head));
             let parents = turns.iter().filter_map(|(&other, t)| t.ops.contains(&head).then_some(other)).collect();
             heat.heads.insert(head, LoopHeat { trips, parents, fork, header: usize::MAX, body: None });
         }
@@ -65,7 +65,7 @@ impl Heat {
 pub(super) fn procedure_heat(analysis: &Analysis, places: &Places, opt: &Options) -> Option<Heat> {
     let low = analysis.tree.get_or_init(|| variants::ordered_tree(&analysis.low)).as_ref().ok()?;
     let r = regions_of(low, Variant::default()).ok()?;
-    Some(Heat::for_frame(Frame { low, analysis: Some(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
+    Some(Heat::for_frame(Frame { low, ..Frame::from(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
 }
 
 fn regions_of(low: &Lowered, variant: Variant) -> Result<Regions, LayoutError> {

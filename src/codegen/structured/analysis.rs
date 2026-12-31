@@ -99,6 +99,22 @@ impl Analysis {
         self
     }
 
+    /// Factoring removes operations before a loop. Carry the source ordinals
+    /// through the surviving graph nodes and reuse the original measurements.
+    pub(super) fn relowered(&self, low: Lowered) -> Self {
+        let mut next = Self::new(low);
+        if let Some((profile, keys)) = &self.profile {
+            let heads = keys.iter().filter_map(|(&head, &key)| {
+                let &node = self.low.origin.get(head)?;
+                if node == u32::MAX { return None; }
+                let id = next.low.at(node)? as usize;
+                (next.low.origin[id] == node).then_some((id, key))
+            }).collect();
+            next.profile = Some((profile.clone(), heads));
+        }
+        next
+    }
+
     pub(super) fn measured(&self, head: usize) -> Option<u64> {
         let (profile, keys) = self.profile.as_ref()?;
         profile.samples.get()?.get(keys.get(&head)?).copied()
@@ -107,7 +123,7 @@ impl Analysis {
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        let mut built = emit_frame(Frame { low: &self.low, analysis: Some(self) }, places, opt, base)?;
+        let mut built = emit_frame(Frame::from(self), places, opt, base)?;
         if let Some((profile, keys)) = &self.profile {
             if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
                 // Reuse the first feasible layout, before sharing or searching
@@ -188,8 +204,15 @@ impl Analysis {
 pub(super) struct Frame<'a> {
     pub low: &'a Lowered,
     pub analysis: Option<&'a Analysis>,
+    // Array projections can reuse loop samples, but have their own
+    // scratch placement and cannot reuse the cached ordered tree.
+    pub heat: Option<&'a Analysis>,
+}
+
+impl<'a> From<&'a Analysis> for Frame<'a> {
+    fn from(a: &'a Analysis) -> Self { Self { low: &a.low, analysis: Some(a), heat: Some(a) } }
 }
 
 impl<'a> From<&'a Lowered> for Frame<'a> {
-    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None } }
+    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, heat: None } }
 }

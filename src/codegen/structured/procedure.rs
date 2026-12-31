@@ -326,7 +326,7 @@ impl Analysis {
             crate::lower::Choices { jumps: false, regions: false },
         );
         shared.gather(&mut low);
-        Some(Self::new(low))
+        Some(self.relowered(low))
     }
 }
 

@@ -1599,7 +1599,7 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
     let build_one = |low: &Lowered, opt: &Options| {
-        let emit = |options: &Options| if arrays { emit_arrays(low, places, options, base) }
+        let emit = |options: &Options| if arrays { emit_arrays(Frame { low, analysis: None, ..frame }, places, options, base) }
             else { emit_whole(frame, places, options, base) };
         IN_ARM.set(None);
         emit(opt).or_else(|why| {

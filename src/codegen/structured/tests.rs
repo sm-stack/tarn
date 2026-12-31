@@ -4650,6 +4650,18 @@ fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
         let n = built.heat.trips(head);
         assert_eq!(built.whole.visits, [n, n]);
         assert_eq!(analysis.emit(&words.places, &opt, 0).unwrap().heat.trips(head), n);
+        let projected = analysis.emit(&words.places, &Options { array_base: 32, ..opt }, 0).unwrap();
+        assert_eq!(projected.heat.trips(head), n);
+        // Model a factored prefix by shifting the old head one slot.
+        // The shared graph node still identifies the measured loop.
+        let low = analysis.low().clone();
+        let mut shifted = analysis.relowered(low.clone());
+        shifted.low.origin.swap(head, head + 1);
+        let sample = analysis.measured(head);
+        if bound == "W 32" && !input.is_empty() { assert_eq!(sample, Some(6)); }
+        let rebased = shifted.relowered(low);
+        assert_eq!(rebased.measured(head), None);
+        assert_eq!(rebased.measured(head + 1), sample);
         n
     };
     // The turn that breaks also enters the body. Both head and foot
