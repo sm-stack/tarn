@@ -2,6 +2,7 @@
    span lengths and IDs cross into the kernel. -/
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
+import Tarn.Tx.Procedure
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
 import Tarn.Tx.OrderedText
@@ -1443,6 +1444,178 @@ private def proposal (nodes : Nodes) (source path : String) : IO Witness := do
   let graph ← if ← System.FilePath.pathExists rew then IO.FS.readFile rew else pure original
   IO.ofExcept (propose nodes graph (← IO.FS.readFile (path ++ ".ir")) (← IO.FS.readFile (path ++ ".facts")) gone)
 
+/-- The same where the nodes `rets` are numbers, with the nodes `more` after
+    the others and `extra` words that no node of the source reads. The callers
+    have `split` nodes in the code. -/
+private def Witness.placed (w : Witness) (split : Nat) (rets : List (Nat × Nat)) (more : Nodes) (extra : Nat) : Except String Witness := do
+  let mut (low,ids,mid) := (w.low.toArray,w.ids.toArray,w.mid.toArray)
+  let mut (rewrite,facts,links) := (w.rewrite.toArray,w.facts.toArray,w.links.toArray)
+  for (e,r) in rets do
+    let old := ids.getD e 0
+    mid := mid.set! (rewrite.getD e 0) (.num r)
+    facts := facts.set! (links.getD e 0) (.node ⟨old,.lit 0,[]⟩)
+    ids := ids.set! e low.size
+    links := links.set! e facts.size
+    facts := facts.push (.node ⟨low.size,.lit r,[]⟩)
+    low := (low.set! old (.num 0)).push (.num r)
+  for n in more do
+    let t ← match n with
+      | .num c => pure (Tag.lit c)
+      | .word o => pure (Tag.word o)
+      | _ => throw "a word on the stack of a caller is no node"
+    rewrite := rewrite.push mid.size
+    mid := mid.push n
+    ids := ids.push low.size
+    links := links.push facts.size
+    facts := facts.push (.node ⟨low.size,t,[]⟩)
+    low := low.push n
+  -- What is below the region is there before it and after the callers: a word
+  -- that is bound keeps those of the stack that come before its own, and a
+  -- caller has back what reads none of them.
+  let on (i : Nat) := if i < split then i else i+extra
+  let words := (Array.range extra).map fun k => Kernel.Node.wvar (rewrite.size+k)
+  low := low.map (Tidying.rename on)
+  low := low.extract 0 split ++ words ++ low.extract split low.size
+  facts := facts.map fun | .node f => .node {f with w := on f.w} | e => e
+  ids := ids.map on ++ words.mapIdx fun k _ => split+k
+  let (nodes,said,at_) := merge low facts ids
+  return ⟨nodes.toList,at_.toList,mid.toList,rewrite.toList,said.toList,links.toList⟩
+
+/-- What the callers have on the stack at a call, as nodes of the source. -/
+private def heldBy (a : Entry) (w : Witness) (t : Tag) : Option Nat :=
+  let is (p : Nat → Bool) := (List.range a.nodes.length).find? p
+  match t with
+  | .is r => is fun x => w.atN x == r
+  | .lit c => let g := a.nodes.toArray; is fun x => g[x]? == some (.num c)
+  | .word o => let g := a.nodes.toArray; is fun x => g[x]? == some (.word o)
+  | _ => none
+
+/-! Returning word procedures. The layout supplies byte offsets and
+    arities. Discover the instructions of a child in its first caller's
+    graph, then renumber only the nodes reachable from its outputs. -/
+namespace Returning
+
+structure Frame where
+  pc : Nat
+  base : Nat
+  addr : Nat
+  arity : Nat
+  results : Nat
+  start : Nat
+  done_ : Nat
+  hex : String
+
+def parse (row : String) : Except String Frame := do
+  let [pc,base,addr,args,results,start,back,hex] := OrderedText.words row | throw "invalid procedure frame"
+  let some [pc,base,args,results,start,back] := [pc,base,args,results,start,back].mapM String.toNat?
+    | throw "invalid procedure offset"
+  return ⟨pc,base,OrderedText.hexNat addr,args,results,start,back,hex⟩
+
+private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Span) :
+    Except String Procedure.Satellite := do
+  let low := w.low.toArray
+  let mut needed := ys.foldl (fun (s : Std.HashSet Nat) i => s.insert i) {}
+  let mut used := []
+  for i in (List.range low.size).reverse do
+    if !needed.contains i || params.contains i then continue
+    match low[i]? with
+    | some (.op _ xs) => for x in xs do needed := needed.insert x
+    | some (.num _) => pure ()
+    | _ => throw s!"procedure at {f.pc} depends on caller node {i}"
+    used := i :: used
+  let mut map : Std.HashMap Nat Nat := {}
+  for x in params ++ used, j in [:params.length+used.length] do map := map.insert x j
+  let rename (i : Nat) := map.getD i low.size
+  let nodes := (List.range params.length).map Kernel.Node.wvar ++
+    used.map fun j => Tidying.rename rename (low.getD j (.num 0))
+  let p : Procedure.Satellite :=
+    ⟨OrderedText.fromHex f.hex,f.addr,false,f.arity,f.start,f.done_,nodes,⟨index nodes,nodes.length⟩,
+     ys.map rename,⟨step.steps,step.witness.map rename⟩⟩
+  unless p.check do throw s!"procedure at {f.pc} has no local certificate"
+  return p
+
+private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
+  s!"def runtime{i} : List Nat := Tarn.bytesOf {p.code.length} 0x{hex}\n" ++
+  s!"def localNodes{i} : Nodes := {OrderedText.list (p.nodes.map OrderedText.node)}\n" ++
+  s!"def child{i} : Tarn.Tx.Procedure.Satellite := ⟨runtime{i},{p.addr},false,{p.arity},{p.start},{p.done_}," ++
+  s!"localNodes{i},⟨index localNodes{i},{p.nodes.length}⟩,{p.outputs},⟨{p.span.steps},{p.span.witness}⟩⟩\n"
+
+private def siteText (k : Nat) (b : Procedure.Binding) :=
+  let s := b.site
+  s!"def site{k} : Tarn.Tx.Procedure.Binding := ⟨⟨{s.pc},{s.base},{s.slot},{s.params},{s.results}," ++
+  s!"{OrderedText.list (s.tail.map OrderedText.tag)}⟩,{b.positions}⟩\n"
+
+def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frames : List Frame)
+    (rets : List Nat) (sites : List (Nat × Nat)) :
+    Except String (Witness × Discovery × List (Exit × Info) × String) := do
+  let extra := rets.map Kernel.Node.num
+  let a := {source with nodes := source.nodes ++ extra}
+  let link := a.nodes.length
+  let w ← initial.placed (initial.low.length + extra.length) [] extra 1
+  unless certified a.nodes w && w.low.all wordy do throw "invalid caller graph"
+  let slot := w.atN link
+  let count := rets.length
+  let mut spans := []
+  let mut s := cut 0 []
+  let mut callers := []
+  let mut labels := []
+  let mut calls := []
+  let mut children : List (Nat × Procedure.Satellite) := []
+  let l := layout [] [] 0 sites (some 0)
+  for back in rets, k in [:count] do
+    let (step,t) ← span w code s none
+    let .lit pc :: .lit to :: args := t.tags | throw s!"expected a procedure at PC {t.pc}"
+    let some i := frames.findIdx? (·.pc == pc) | throw s!"no satellite for PC {pc}"
+    let some f := frames[i]? | throw "missing procedure frame"
+    unless to == back do throw "procedure returns out of order"
+    let some params := (args.take f.arity).mapM fun tag => do
+        if let .is j := tag then return j
+        return w.atN (← heldBy a w tag)
+      | throw s!"unknown argument at PC {pc}"
+    let tail := args.drop f.arity
+    let input := params.map Tag.is
+    let (steps,out) ← span w (OrderedText.fromHex f.hex) ⟨f.start,.lit f.done_ :: input,[]⟩ none
+    let .lit r :: results := out.tags | throw "lost procedure return address"
+    let some ys := results.mapM (fun | .is j => some j | _ => none) | throw "unknown result"
+    unless r == f.done_ && ys.length == f.results do throw "wrong procedure result count"
+    unless children.any (·.1 == i) do children := (i,← extract f w params ys steps) :: children
+    let after := results ++ tail
+    spans := (l.key s,step) :: spans
+    let exit := Exit.call (count-1-k) (2*count-1-k) [link] [source.nodes.length+k]
+    callers := (exit,{entry := s, out := some t, deaf := k > 0 : Info}) :: callers
+    let label : Info := {
+      entry := ⟨pc,.is slot :: (input ++ tail),t.mem⟩,
+      goal := some (after,t.mem), link, params := [link], deaf := true}
+    labels := (Exit.back,label) :: labels
+    calls := i :: calls
+    s := ⟨back,after,t.mem⟩
+  let end_ ← discover a w code l none a.body s none
+  let d := {end_ with spans := spans.reverse ++ end_.spans}
+  let layout := layout d.spans d.joins 0 sites (some 0)
+  let xs := callers.reverse ++ [(.stop,{entry := s, deaf := true})] ++ labels.reverse
+  let info := index (xs.reverse.map (·.2))
+  let bs := (Procedure.bodies a.body count).zipWith (fun p x => Block.mk p x.1) xs
+  unless recalls bs a do throw "the returning blocks do not cover the source"
+  for b in bs.take (count+1), k in [:count+1] do
+    unless blockOk a.nodes w layout code info (2*count-k) b do throw s!"invalid caller block {k}"
+  let mut text := ""
+  let mut accounts := []
+  for f in frames, i in [:frames.length] do
+    let some p := children.lookup i | throw "unreferenced satellite"
+    accounts := (p.addr,p.span.steps) :: accounts
+    text := text ++ childText i f.hex p
+  for i in calls.reverse, k in [:count] do
+    let some p := children.lookup i | throw "unknown satellite"
+    let some f := frames[i]? | throw "unknown site"
+    let label := count-1-k
+    let some b := p.bind w info label f.base | throw s!"no projection at label {label}"
+    unless b.check p w layout code info label do throw s!"invalid binding at label {label}"
+    text := text ++ siteText k b
+  let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse}⟩\n"
+  return (w,d,xs,text ++ plan)
+
+end Returning
+
 -- Generate only data. Statements imports the compiler's actual runtime
 -- independently and certifies every block against that same constant. The
 -- certificate is of the entry that `tidied` gives, as the graph is. One with
@@ -1455,6 +1628,17 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
   let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← proposal a.nodes ("../out/" ++ graphName) path
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
+  if ← System.FilePath.pathExists (path ++ ".satellites") then
+    unless data == some 0 && image == 0 && a.body.methods.isEmpty do throw (IO.userError "expected a raw caller")
+    let rows := ((← IO.FS.readFile (path ++ ".satellites")).trimAscii.toString.splitOn "\n")
+    let row::children := rows | throw (IO.userError "missing return addresses")
+    let some rets := (OrderedText.words row).mapM String.toNat? | throw (IO.userError "invalid return address")
+    let frames ← IO.ofExcept (children.mapM Returning.parse)
+    let (w,d,blocks,plan) ← IO.ofExcept (Returning.discoverFrames a w code frames rets sites)
+    let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
+    let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
+    return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.Procedure\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
+      render ns code "" w d (data := data) (sites := sites) (blocks := blocks) (more := more ++ under ++ plan))
   let hints ← headHints (path ++ ".heads") w
   let found (w : Witness) := return (w,← discoverWith hints a w code (layout [] [] image sites data) none a.body (cut 0 []) none)
   -- The second order is for the few that need it: any other keeps its witness.
@@ -1504,52 +1688,6 @@ private def Witness.beside (a b : Witness) (base : Nat) : Except String Witness 
     | .lin _ => throw "a sum in a region"
   return ⟨a.low ++ b.low.map (node low),a.ids ++ b.ids.map (· + low),a.mid ++ b.mid.map (node mid),
     a.rewrite ++ b.rewrite.map (· + mid),a.facts ++ said,a.links ++ b.links.map (· + facts)⟩
-
-/-- The same where the nodes `rets` are numbers, with the nodes `more` after
-    the others and `extra` words that no node of the source reads. The callers
-    have `split` nodes in the code. -/
-private def Witness.placed (w : Witness) (split : Nat) (rets : List (Nat × Nat)) (more : Nodes) (extra : Nat) : Except String Witness := do
-  let mut (low,ids,mid) := (w.low.toArray,w.ids.toArray,w.mid.toArray)
-  let mut (rewrite,facts,links) := (w.rewrite.toArray,w.facts.toArray,w.links.toArray)
-  for (e,r) in rets do
-    let old := ids.getD e 0
-    mid := mid.set! (rewrite.getD e 0) (.num r)
-    facts := facts.set! (links.getD e 0) (.node ⟨old,.lit 0,[]⟩)
-    ids := ids.set! e low.size
-    links := links.set! e facts.size
-    facts := facts.push (.node ⟨low.size,.lit r,[]⟩)
-    low := (low.set! old (.num 0)).push (.num r)
-  for n in more do
-    let t ← match n with
-      | .num c => pure (Tag.lit c)
-      | .word o => pure (Tag.word o)
-      | _ => throw "a word on the stack of a caller is no node"
-    rewrite := rewrite.push mid.size
-    mid := mid.push n
-    ids := ids.push low.size
-    links := links.push facts.size
-    facts := facts.push (.node ⟨low.size,t,[]⟩)
-    low := low.push n
-  -- What is below the region is there before it and after the callers: a word
-  -- that is bound keeps those of the stack that come before its own, and a
-  -- caller has back what reads none of them.
-  let on (i : Nat) := if i < split then i else i+extra
-  let words := (Array.range extra).map fun k => Kernel.Node.wvar (rewrite.size+k)
-  low := low.map (Tidying.rename on)
-  low := low.extract 0 split ++ words ++ low.extract split low.size
-  facts := facts.map fun | .node f => .node {f with w := on f.w} | e => e
-  ids := ids.map on ++ words.mapIdx fun k _ => split+k
-  let (nodes,said,at_) := merge low facts ids
-  return ⟨nodes.toList,at_.toList,mid.toList,rewrite.toList,said.toList,links.toList⟩
-
-/-- What the callers have on the stack at a call, as nodes of the source. -/
-private def heldBy (a : Entry) (w : Witness) (t : Tag) : Option Nat :=
-  let is (p : Nat → Bool) := (List.range a.nodes.length).find? p
-  match t with
-  | .is r => is fun x => w.atN x == r
-  | .lit c => let g := a.nodes.toArray; is fun x => g[x]? == some (.num c)
-  | .word o => let g := a.nodes.toArray; is fun x => g[x]? == some (.word o)
-  | _ => none
 
 /-- What is there for each depth that the region is entered at. -/
 private structure Depth where

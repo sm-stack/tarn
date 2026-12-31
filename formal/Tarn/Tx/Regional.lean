@@ -209,4 +209,11 @@ def addShared (read : Name) (joined a : Known) (r : Regions) (limit : Nat) : Com
   let b := s.placed r.rets r.more
   return (← compare read a {name := ← declare `shared b, value := b} s.orig s.base limit,s)
 
+/-- Keep the source numbering intact. The machine can pass a return
+    label or a literal that had no occurrence in the source program. -/
+def addFrame (read : Name) (a : Known) (extra : Nodes) (limit : Nat) : CommandElabM Known := do
+  let b := {a.value with nodes := a.value.nodes ++ extra}
+  let orig := (Array.range a.value.nodes.length).map some ++ Array.replicate extra.length none
+  compare read a {name := ← declare `framed b, value := b} orig none limit
+
 end Tarn.Tx.DAG.Sharing

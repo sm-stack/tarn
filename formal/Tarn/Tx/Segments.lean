@@ -6,6 +6,7 @@ import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
+import Tarn.Tx.Procedure
 import Tarn.Tx.Following
 import Tarn.Tx.Resume
 import Tarn.Tx.OrderedText
@@ -592,6 +593,53 @@ elab "table_of% " f:ident : term => do
   let mine {α : Type} (xs : Array (Name × α)) := (xs.find? (·.1 == src)).map (·.2)
   return toExpr (((mine (External.tables.getState env)).map (·.size)).getD 0,((mine (External.doors.getState env)).map (·.1)).getD false)
 
+/-- Produce one standalone child body check and one binding check for
+    each call. Local blocks, including split straight stretches, keep
+    their ordinary checks. The join only connects named declarations. -/
+private def addDeployed (plan : Procedure.Plan) (entry : CheckedEntry)
+    (w l code infos : Ident) (named : Nat → String → Ident) : CommandElabM Term := do
+  let count := plan.calls.length
+  let program := mkIdent `program
+  let low := mkIdent `program.entry.lowWords
+  Resume.obligation .nodes entry.value.nodes.length (← `(theorem $low : ($w).low.all wordy = true := by decide +kernel))
+  let checked (i : Nat) (kind : String) := mkIdent (`program ++ .mkSimple s!"callee{i}" ++ .mkSimple kind)
+  for (_,weight) in plan.accounts, i in [:plan.accounts.length] do
+    let child := mkIdent (.mkSimple s!"child{i}")
+    Resume.obligation .block weight (← `(theorem $(checked i "body0") : ($child).check = true := by decide +kernel))
+  let mut proof ← `(Checked.nil)
+  for (i,k) in plan.calls.zipIdx.reverse do
+    let child := mkIdent (.mkSimple s!"child{i}")
+    let site := mkIdent (.mkSimple s!"site{k}")
+    let label := count-1-k
+    let valid := checked i s!"site{k}"
+    let some (_,weight) := plan.accounts[i]? | throwError "unknown account {i}"
+    Resume.obligation .block weight (← `(theorem $valid :
+      ($site).check $child $w $l $code $infos $(quote label) = true := by decide +kernel))
+    let pin := mkIdent (.mkSimple s!"pin{i}")
+    proof ← `(Procedure.Binding.attach (bs := ($program).drop $(quote (count+2+k)))
+      $(checked i "body0") $valid $low $pin (Procedure.fitsWords (p := $child) (by decide +kernel)) $proof)
+  for k in (List.range (count+1)).reverse do
+    proof ← `(Checked.cons (bs := ($program).drop $(quote (k+1))) $(named k "Check") $proof)
+  return proof
+
+private def addDeployedClaim (plan : Procedure.Plan) (src : Name) (source account : Ident)
+    (large : Bool) (proof : Term) : CommandElabM Unit := do
+  if ← Resume.partly then Resume.stop
+  let eq := mkIdent (`_root_ ++ src ++ `stdCore)
+  let (cd,pre) := (mkIdent `cd,mkIdent `pre)
+  let mut goal ← `(Runs $cd $pre $account ($source $cd $pre))
+  let mut value ← `($proof $eq $pre)
+  if large then
+    value ← `(at_code (P := fun c => Runs $cd $pre c ($source $cd $pre)) $(mkIdent `codeListed) $value)
+  for ((addr,_),i) in plan.accounts.zipIdx.reverse do
+    let child := mkIdent (.mkSimple s!"runtime{i}")
+    let pin := mkIdent (.mkSimple s!"pin{i}")
+    goal ← `(∀ ($pin : ($cd).chain.codeAt $(quote addr) = $child), $goal)
+    value ← `(fun $pin => $value)
+  elabCommand (← `(theorem $(mkIdent `bytecode) : ∀ ($cd : TxCall) ($pre : Own)
+      (_real : ($cd).Padded) (_room : ($cd).size + 0 < 2^256), $goal :=
+    fun $cd $pre _ _ => $value))
+
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
     proposes. Their bodies come from the entry, and `blocksFollow` is that they
     are all of it. A block that starts at an arm goes by its name, and one of
@@ -600,14 +648,16 @@ elab "table_of% " f:ident : term => do
     Several small blocks share a declaration, and the body of a large one is
     checked in parts. -/
 private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array Ident) (witness : Witness)
-    (bytes : List Nat) (xs : List (Exit × Info)) (split : Option Sharing.Split := none) : CommandElabM Term := do
+    (bytes : List Nat) (xs : List (Exit × Info)) (split : Option Sharing.Split := none)
+    (deployed : Option Procedure.Plan := none) : CommandElabM Term := do
   let large ← entry.value.large
   let most := (← forced).getD most
   let flow := entry.value.body
   let exits := xs.map (·.1)
-  let bodies : List Flow := match split with
-    | none => (flow.bodies exits).1
-    | some s => (s.blocks exits).map Block.body
+  let bodies : List Flow := match deployed,split with
+    | some plan,_ => Procedure.bodies flow plan.calls.length
+    | _,none => (flow.bodies exits).1
+    | _,some s => (s.blocks exits).map Block.body
   let blocks := (bodies.zip xs).map fun (p,x,i) => (Block.mk p x,i)
   let n := blocks.length
   let marks := (match split with | none => flow.marks exits | some s => s.marks flow exits).zip labels.toList
@@ -642,7 +692,9 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   let source := mkIdent `program.source
   let routing := mkIdent `program.entry.wiring0
   let expand := mkIdent `program.entry.expansion0
-  if let some s := split then
+  if deployed.isSome then
+    Resume.obligation .block n (← `(theorem $follow : recalls $names $(entry.name) = true := by decide +kernel))
+  else if let some s := split then
     discard <| addLiteral source type (toExpr s.program.blocks) (run := entry.runs)
     let len ← `(($g).length)
     let root ← `(($names).length - 1)
@@ -662,12 +714,13 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   let check (k : Nat) : CommandElabM Term :=
     `(blockOk $g $w $l $code $infos $(quote (n-1-k)) $(named k "Block"))
   let mut k := 0
-  while k < n do
+  let localCount := n - (deployed.map (·.calls.length)).getD 0
+  while k < localCount do
     unless ← Resume.missing (named k "Check").getId do
       k := k+1
       continue
     let mut (size,sum) := (1,cost k)
-    while k+size < n && procedure (k+size) == procedure k && sum + cost (k+size) ≤ (if large then most else portion) do
+    while k+size < localCount && procedure (k+size) == procedure k && sum + cost (k+size) ≤ (if large then most else portion) do
       (size,sum) := (size+1,sum+cost (k+size))
     let ids := (List.range size).map (k + ·)
     if size == 1 then
@@ -697,6 +750,12 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         Resume.glue (← `(theorem $(named j "Check") : $(← check j) = true := $part))
         rest ← `((Bool.and_eq_true_iff.mp $rest).2)
     k := k + size
+  if let some plan := deployed then
+    let stack ← addDeployed plan entry w l code infos named
+    let start := mkIdent `blocksStart
+    elabCommand (← `(theorem $start : (Program.mk $g $names).starts $infos = true := by decide +kernel))
+    return ← `(fun eq => Procedure.runsEntry (bs := $names) eq $(entry.same) $(mkIdent `upperCheck)
+      (by decide +kernel) $follow $start (by decide +kernel) (by decide +kernel) $stack)
   let checked := mkIdent `checked
   let proof ← (List.range n).foldrM (fun k t => `(stretch_cons $(named k "Check") $t)) (← `(rfl))
   Resume.glue (← `(theorem $checked : stretchOk $g $w $l $code $infos $names $(quote n) = true := $proof))
@@ -779,6 +838,16 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     else do
       let r ← liftTermElabM do unsafe Term.evalTerm Sharing.Regions (mkConst ``Sharing.Regions) (mkCIdent (beside ++ `regions))
       addRegion start (← match asked with | some (x,_) => pure x.value | none => value) r
+  let deployed : Option Procedure.Plan ← if !(← getEnv).contains (beside ++ `deployment) then pure none else
+    liftTermElabM do unsafe some <$> Term.evalTerm Procedure.Plan (mkConst ``Procedure.Plan) (mkCIdent (beside ++ `deployment))
+  let entry ← match deployed with
+    | none => pure entry
+    | some plan => do
+      unless split.isNone && asked.isNone && entry.value.body.methods.isEmpty && !plan.calls.isEmpty do
+        throwError "expected a raw procedure entry"
+      let here ← getCurrNamespace
+      let b ← Sharing.addFrame read ⟨here ++ entry.name.getId,entry.value,some entry.same⟩ plan.extra ((← forced).getD portion)
+      pure (⟨mkIdent b.name,mkIdent `framedSame,b.value,false,some (b.name ++ `graph,b.name ++ `valid)⟩ : CheckedEntry)
   let marks := entry.name
   -- The blocks go on from several places with a fallback that is there once.
   let entry ← if !entry.value.body.shut then pure entry else do
@@ -824,6 +893,8 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let xs ← if !(← getEnv).contains blocks then pure [(.stop,{entry := cut 0 []})] else liftTermElabM do
     let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
     unsafe Term.evalTerm (List (Exit × Info)) (mkApp (mkConst ``List [0]) type) (mkCIdent blocks)
-  addClaims src source account l large (← addBlocks entry w l runtime labels witness (← evalBytes account) xs split)
+  let proof ← addBlocks entry w l runtime labels witness (← evalBytes account) xs split deployed
+  if let some plan := deployed then addDeployedClaim plan src source account large proof
+  else addClaims src source account l large proof
 
 end Tarn.Tx.DAG

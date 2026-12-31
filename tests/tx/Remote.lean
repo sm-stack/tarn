@@ -1,5 +1,6 @@
 import Tarn.Tx.PageSegments
 import Tarn.Tx.Procedure
+import Tarn.Tx.Generate
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -553,4 +554,19 @@ theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s
 
 /-- info: 'Returning.pinnedResult' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms pinnedResult
+
+-- Reconstruct the labels, bindings and extra return node from the
+-- emitted bytes alone. Reject a different return PC or child operation.
+private def discovers (back : Nat) (op : String) : Except String Bool := do
+  let a : DAG.Entry := ⟨[.num 6,.num 7,.op .mul [0,1],.num 11],.finish [2,3]⟩
+  let w : DAG.Witness := ⟨a.nodes,List.range 4,a.nodes,List.range 4,
+    [.node ⟨0,.lit 6,[]⟩,.node ⟨1,.lit 7,[]⟩,.node ⟨2,.is 2,[0,1]⟩,.node ⟨3,.lit 11,[]⟩],List.range 4⟩
+  let child : DAG.Returning.Frame :=
+    ⟨25,64,128,2,1,8,13,"6020355f3561000d5b91" ++ op ++ "90565b5f5260205ff3"⟩
+  let (cert,_,blocks,_) ← DAG.Returning.discoverFrames a w localCode [child] [back] []
+  return cert.low.length == 6 && blocks.length == 3
+
+#guard (discovers 13 "02").toOption == some true
+#guard (discovers 12 "02").toOption.isNone
+#guard (discovers 13 "01").toOption.isNone
 end Returning

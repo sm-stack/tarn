@@ -739,6 +739,42 @@ theorem Binding.attach {b : Binding} {p : Satellite} {w : Witness} {l : Layout}
   obtain ⟨ok,link⟩ := Bool.and_eq_true_iff.mp site
   exact Site.attach body ok words pin room (fun e _ env _ => projected_link link cd _ e env) rest
 
+
+/-- A local proof of the caller and the checked bindings for its
+    satellites have already established the physical control graph.
+    Reconnect it to the helper links and the original transaction. -/
+theorem runsEntry {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
+    {code : List Nat} {info : Trie Info} {cd : TxCall} {bs : List Block}
+    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
+    (names : named 0 b.nodes = true) (matchesEntry : recalls bs b = true)
+    (start : (Program.mk b.nodes bs).starts info = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (checked : Checked b.nodes w l code info cd bs) (s : Own) :
+    Runs cd s code (source cd s) := by
+  have run := (Program.mk b.nodes bs).runs_checked v start [] []
+    image.symm (by rw [data]; rfl) cd s checked
+  rw [Program.same_calls names matchesEntry, same [] []] at run
+  subst source
+  simpa only [DAG.Entry.run,List.append_nil] using run
+
+/-- The caller has a chain of suspensions. Its final continuation
+    performs the source action, and every following label returns. -/
+def bodies (p : Flow) (calls : Nat) :=
+  List.replicate calls Flow.pass ++ [p] ++ List.replicate calls Flow.pass
+
+
+structure Plan where
+  extra : Nodes
+  accounts : List (Nat × Nat)
+  calls : List Nat
+
+theorem fitsWords {cd : TxCall} {p : Satellite}
+    (ok : (p.copy == false && Nat.blt (32*p.arity) W) = true) :
+    32 * p.arity + (if p.copy then cd.size else 0) < W := by
+  simp only [Bool.and_eq_true,beq_iff_eq,Nat.blt_eq] at ok
+  rw [ok.1]
+  exact ok.2
+
 end Body
 
 end Tarn.Tx.Procedure

@@ -174,6 +174,7 @@ def acrossCall (g : Nodes) (ps : List Nat) : Tag → Bool
 def retains (g : Nodes) (ps : List Nat) (a b : Tag) : Bool :=
   (decide (a = b) && acrossCall g ps a) || match a,b with
   | .lit c,.is i => decide (c < W ∧ (bare g).node i = some (.num c))
+  | .word o,.is i => decide ((bare g).node i = some (.word o))
   | _,_ => false
 
 /-- Every remaining slot receives its declared argument. -/
@@ -421,8 +422,10 @@ private theorem seats_ok {ps xs cd e e'} (v : Valid g w) (he : Bounded e) (he' :
         cases of_decide_eq_true eq
         exact stableTag (cd := cd) same keep hx
       split at lit <;> try contradiction
-      obtain ⟨small,node⟩ := of_decide_eq_true lit
-      exact ⟨hx.trans (den_num _ _ _ _ _ (ctx_node v.low node)).symm,hx ▸ small⟩
+      · obtain ⟨small,node⟩ := of_decide_eq_true lit
+        exact ⟨hx.trans (den_num _ _ _ _ _ (ctx_node v.low node)).symm,hx ▸ small⟩
+      · exact ⟨hx.trans (den_word _ _ _ _ _ (ctx_node v.low (of_decide_eq_true lit))).symm,
+          hx ▸ loadWord_lt _ _⟩
     obtain ⟨p,mem,h⟩ := List.any_eq_true.mp h1
     simp only [Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨⟨rfl,node⟩,ok⟩ := h
