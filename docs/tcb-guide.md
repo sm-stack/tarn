@@ -36,14 +36,20 @@ For a particular theorem, follow the reached definitions in the claim report.
 | 2. Word types, operations and checked arithmetic | `Surface/{Word,Types,CheckedDef}` | 323 |
 | 2. ABI reads, dispatch and codec | `Surface/{AbiRead,Dispatch}`, `SolidityABI` | 508 |
 | 2. Typed actions, ABI encoding and dispatch | `Tx/{Typed,Encode,External}` | 279 |
-| 2. Specifications and signed words | `Tx/{Answers,Claims,Ghost,Signed}` | 318 |
+| 2. Specifications and signed words | `Tx/{Answers,Claims,Ghost,Invariants,Signed}` | 389 |
 | 2. Fields, calldata and standard library | `Tx/{Field,Place,Std}`, `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` | 487 |
-| **Tier 2: typed surface, ABI, spec and library definitions** | **21 files** | **1,994** |
+| **Tier 2: typed surface, ABI, spec and library definitions** | **22 files** | **2,065** |
 
 Tier 1 defines execution and the meaning of source operations over plain words.
 Its transitive imports are the twelve files below and Lean's implicit `Init`.
 There are no typed words, Solidity ABI codecs, theorem declarations or tactic
 proofs in this tier. Term arguments such as `rfl` in `Tx/Query` are allowed.
+
+[Tx/Invariants](../formal/Tarn/Tx/Invariants.lean) defines finite storage
+spans, frame and lock predicates, backing, reentry and `Upholds`. It imports
+only `Tx/Answers`. Read those definitions when a statement reaches them.
+The proofs in `Tx/Reenter` have an integrity pin. The tactics under `Tx/Spec`
+are checked through the proof terms they produce.
 
 ## Auditor reading roadmap
 
@@ -146,8 +152,8 @@ A stuck step supplies no evidence for `Runs`. A halt is an explicit outcome.
 
 ## Integrity and replay
 
-Full audit checks source origins and all **114 SHA-256 pins**. The build uses
-the same inventory. The 36 shared pins and 78 additional pins group imports
+Full audit checks source origins and all **115 SHA-256 pins**. The build uses
+the same inventory. The 36 shared pins and 79 additional pins group imports
 independently of the two tiers. The unified library root is checked separately.
 
 - Both tiers reject `theorem`, `lemma` and tactic proofs. The sole Tier 2

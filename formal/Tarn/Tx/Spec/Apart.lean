@@ -6,6 +6,7 @@
 
    No statement of a contract reads this file and compilation does not use it. -/
 import Tarn.Tx.Frame
+import Tarn.Tx.Invariants
 
 namespace Tarn.Tx
 

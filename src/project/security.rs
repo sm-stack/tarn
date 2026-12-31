@@ -214,7 +214,7 @@ fn tier_two_import_closure_stays_within_the_tiers_bounds_and_init() {
         }
         allowed.insert(module);
     }
-    assert_eq!(roots.len(), 21);
+    assert_eq!(roots.len(), 22);
     let output = Command::new("lean").current_dir("formal")
         .args(["--run", "../src/project/PreludeImports.lean", "--all"]).args(&roots)
         .output().unwrap();

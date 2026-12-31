@@ -21,6 +21,19 @@ axioms_within [propext, Quot.sound] for visible extensional
 
 end SpecChecks
 
+-- The tactic's early warning must agree with the actual pin inventory.
+run_cmd do
+  let source := include_str "../../../src/project/pins.rs"
+  let mut names := #[]
+  for entry in (source.splitOn "    (\n").drop 1 do
+    let lines := entry.splitOn "\n"
+    let role := lines[2]!.trimAscii.toString
+    if ["Semantic,", "Optional,", "Plain,"].contains role then
+      let path := (lines[0]!.splitOn "\"")[1]!
+      names := names.push ("Tarn." ++ path.replace "/" ".")
+  unless names.toList.mergeSort == Tarn.Tx.Spec.tiers.mergeSort do
+    throwError "the tier warning and the pin inventory disagree"
+
 open Tarn Tarn.Tx
 
 example (a : Nat) (ha : a < W) : a ≠ wadd a 1 := by tx_apart

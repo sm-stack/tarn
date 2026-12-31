@@ -119,13 +119,13 @@ state and `Tx` to write it. List the public methods together in `contract`.
 ## Verification, Scope & Limits
 
 - **Translation validation** uses an untrusted Rust optimizer to propose bytecode
-  and a witness. Lean checks the proof. `tarn audit` verifies 114 library pins,
+  and a witness. Lean checks the proof. `tarn audit` verifies 115 library pins,
   enforces `[propext, Quot.sound]` for compiler proofs and replays them with
   `leanchecker` in a fresh kernel.
 - **Tier 1: core compiler semantics** covers 12 files (1,641 lines) whose
   imports stay within Tier 1 and Lean's implicit `Init`.
-- **Tier 2: typed surface, ABI, spec and library definitions** covers 21 files
-  (1,994 lines). Their imports stay within the two tiers, three bounds
+- **Tier 2: typed surface, ABI, spec and library definitions** covers 22 files
+  (2,065 lines). Their imports stay within the two tiers, three bounds
   modules and Lean's implicit `Init`. The proved checker and proof generators
   have supply-chain integrity pins. Use
   `tarn audit --claim Statements.Verified.bytecode` and the

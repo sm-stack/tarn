@@ -4,15 +4,6 @@ import Lean
 
 namespace Tarn.Tx
 
-structure Span where
-  base : Nat
-  width : Nat
-
-def Span.Apart (a b : Span) : Prop :=
-  ∀ i, i < a.width → ∀ j, j < b.width → wadd a.base i ≠ wadd b.base j
-
-def SlotsApart (spans : List Span) : Prop := spans.Pairwise Span.Apart
-
 theorem Span.Apart.symm {a b : Span} (h : a.Apart b) : b.Apart a :=
   fun i hi j hj => (h j hj i hi).symm
 

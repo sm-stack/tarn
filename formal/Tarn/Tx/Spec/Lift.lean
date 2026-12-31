@@ -30,6 +30,7 @@ def tiers : List String := [
   "Tarn.Surface.Dispatch",
   "Tarn.Tx.Run",
   "Tarn.Tx.Answers",
+  "Tarn.Tx.Invariants",
   "Tarn.Tx.Claims",
   "Tarn.Tx.Ghost",
   "Tarn.Tx.ImageDef",
