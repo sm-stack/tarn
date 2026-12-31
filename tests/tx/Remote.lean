@@ -238,3 +238,9 @@ example : PackedCall.boundedPc limits 6 2 32 = 6 := by decide
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.boundedPc_ok
 /-- info: 'Tarn.Tx.PackedCall.Within.cross' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.Within.cross
+
+-- A plain span leaves memory unchanged. Writers need a separate bound.
+example : PackedCall.straight [0x52] [0x52] 0 0 1 1 [.mstore] = false := by decide
+example : PackedCall.straight [0x53] [0x53] 0 0 1 1 [.mstore8] = false := by decide
+example : PackedCall.straight [0x5e] [0x5e] 0 0 1 1 [.mcopy] = false := by decide
+example : [Instr.dup 1,.swap 2,.push 7,.mulmod,.pop].foldl PackedCall.height 2 = 1 := by decide

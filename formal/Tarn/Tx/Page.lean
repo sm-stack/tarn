@@ -1,7 +1,7 @@
 /- Relocate a straight span between ordered control, table and calldata
    operations. Compare decoded instructions so that changing a PUSH width
    does not change which operation is proved. -/
-import Tarn.Tx.Transfer
+import Tarn.Tx.Prefix
 
 namespace Tarn.Tx.PackedCall
 open EVM (From frame)
@@ -10,7 +10,7 @@ open EVM (From frame)
     KECCAK uses the chain shared by the caller and all its satellites. -/
 def stationary : Instr → Bool
   | .staticcall | .extcodecopy | .codecopy | .cdload | .cdsize | .cdcopy
-  | .callvalue | .jump | .jumpi | .ret | .revert => false
+  | .mstore | .mstore8 | .mcopy | .callvalue | .jump | .jumpi | .ret | .revert => false
   | _ => true
 
 /-- The same fallthrough instructions occur in both images. A transfer
@@ -19,16 +19,34 @@ def straight (code page : List Nat) (pc p next dest : Nat) (ops : List Instr) : 
   ops.all stationary && decide (path code pc ops = some next) &&
     (path page p ops).any fun stop => edge page stop dest
 
+/-- Height after an instruction that the span checker accepts. A
+    terminating execution supplies the stack operands for each step. -/
+def height (n : Nat) : Instr → Nat
+  | .push _ | .dup _ => n+1
+  | .addmod | .mulmod => n-2
+  | .not | .iszero | .clz | .swap _ | .jumpdest | .mload => n
+  | _ => n-1
+
+private theorem set_length (xs : List Nat) (i a : Nat) : (setN xs i a).length = xs.length := by
+  induction xs generalizing i with
+  | nil => rfl
+  | cons x xs ih => cases i <;> simp [setN,ih]
+
 private theorem placed {original cd : TxCall} {i : Instr}
     (same : original.chain = cd.chain) (ok : stationary i = true)
     (code page : List Nat) (pc p next q : Nat) (st : List Nat) (mem : Nat → Nat) :
     execI original.toCall code i next ⟨pc,st,mem⟩ = .fail ∨
-    ∃ st' mem', execI original.toCall code i next ⟨pc,st,mem⟩ = .next ⟨next,st',mem'⟩ ∧
-      execI cd.toCall page i q ⟨p,st,mem⟩ = .next ⟨q,st',mem'⟩ := by
+    ∃ st', execI original.toCall code i next ⟨pc,st,mem⟩ = .next ⟨next,st',mem⟩ ∧
+      execI cd.toCall page i q ⟨p,st,mem⟩ = .next ⟨q,st',mem⟩ ∧
+      st'.length = height st.length i := by
   cases i <;> try contradiction
   all_goals
-    simp only [execI,same]
-    repeat' first | exact Or.inl rfl | exact Or.inr ⟨_,_,rfl,rfl⟩ | split
+    simp only [execI,same,dupN,swapN]
+    repeat' first | exact Or.inl rfl | exact Or.inr ⟨_,rfl,rfl,rfl⟩ | split
+  all_goals
+    rename_i h
+    repeat' split at h <;> try contradiction
+    all_goals cases h; exact Or.inr ⟨_,rfl,rfl,by simp [height,set_length]⟩
 
 /-- A span in the flat execution consumes exactly one unit of fuel for
     each instruction. Its continuation may have a different fuel, account,
@@ -37,15 +55,17 @@ theorem straight_ok {original cd : TxCall} {code page own ret out owner buffer r
     (same : original.chain = cd.chain) (ops : List Instr) {pc p st mem fuel}
     (ok : straight code page pc p next dest ops = true)
     (run : EVM.segment original code fuel (frame ⟨pc,st,mem⟩ owner buffer) = some (.done result))
-    (k : ∀ st' mem', EVM.segment original code (fuel-ops.length)
-      (frame ⟨next,st',mem'⟩ owner buffer) = some (.done result) →
-      From cd page (frame ⟨dest,st',mem'⟩ own ret) out) :
+    (words : ∀ x ∈ st, x < W)
+    (k : ∀ st', st'.length = ops.foldl height st.length → (∀ x ∈ st', x < W) →
+      EVM.segment original code (fuel-ops.length)
+      (frame ⟨next,st',mem⟩ owner buffer) = some (.done result) →
+      From cd page (frame ⟨dest,st',mem⟩ own ret) out) :
     From cd page (frame ⟨p,st,mem⟩ own ret) out := by
-  induction ops generalizing pc p st mem fuel with
+  induction ops generalizing pc p st fuel with
   | nil =>
     simp only [straight,path,Bool.and_eq_true,decide_eq_true_eq,Option.some.injEq,Option.any_some] at ok
     obtain ⟨⟨_,rfl⟩,go⟩ := ok
-    exact edge_ok go (k st mem run)
+    exact edge_ok go (k st rfl words run)
   | cons i ops ih =>
     simp only [straight,Bool.and_eq_true,List.all_cons,decide_eq_true_eq,Option.any_eq_true] at ok
     obtain ⟨⟨⟨plain,rest⟩,src⟩,stop,dst,go⟩ := ok
@@ -58,7 +78,7 @@ theorem straight_ok {original cd : TxCall} {code page own ret out owner buffer r
         constructor <;> intro eq <;> subst i <;> contradiction
       rw [EVM.segment,EVM.step,show EVM.fetch code (frame ⟨pc,st,mem⟩ owner buffer).pc = _ from here] at run
       dsimp only at run
-      rcases placed same plain code page pc p a b st mem with fail | ⟨st',mem',left,right⟩
+      rcases placed same plain code page pc p a b st mem with fail | ⟨st',left,right,len⟩
       · have stuck := EVM.base_step original code (frame ⟨pc,st,mem⟩ owner buffer) a i (by
           unfold EVM.Opens
           split
@@ -70,10 +90,12 @@ theorem straight_ok {original cd : TxCall} {code page own ret out owner buffer r
         rw [show EVM.execute _ _ _ _ _ = .stuck from stuck] at run
         contradiction
       · rw [stock_next left owner buffer closed] at run
-        refine onward (step_next there right closed) (ih ?_ run ?_)
+        have bounded := EVM.step_words original code (frame ⟨pc,st,mem⟩ owner buffer) words
+        rw [step_next here left closed] at bounded
+        refine onward (step_next there right closed) (ih ?_ run bounded ?_)
         · simp only [straight,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true]
           exact ⟨⟨rest,src⟩,stop,dst,go⟩
-        · simpa only [List.length_cons,Nat.succ_sub_succ_eq_sub] using k
+        · simpa only [List.length_cons,Nat.succ_sub_succ_eq_sub,List.foldl_cons,len] using k
 
 /-- Check the flat table guards, the entire copy on each side and the
     bytes of the remote image, including the final scratch window. -/
@@ -93,7 +115,9 @@ theorem packedRead_ok {original cd : TxCall} {code page data own ret out owner b
     (pin : cd.chain.codeAt addr = data)
     (ok : packedRead code page data pc p next dest base start upper addr = true)
     (run : EVM.segment original code fuel (frame ⟨pc,st,mem⟩ owner buffer) = some (.done result))
-    (k : ∀ st' mem', EVM.segment original code (fuel-14)
+    {limitBytes : Nat} (within : Within limitBytes mem) (fits : 32 ≤ limitBytes)
+    (k : ∀ st' mem', st' = st.drop 2 → Within limitBytes mem' →
+      EVM.segment original code (fuel-14)
       (frame ⟨next,st',mem'⟩ owner buffer) = some (.done result) →
       From cd page (frame ⟨dest,st',mem'⟩ own ret) out) :
     From cd page (frame ⟨p,st,mem⟩ own ret) out := by
@@ -124,6 +148,6 @@ theorem packedRead_ok {original cd : TxCall} {code page data own ret out owner b
     have r := advance (m' := frame ⟨next,rest,copyCode code (base+offset) 0 32 mem⟩ owner buffer)
       (step_next (i := .codecopy) copy rfl) r
     rw [show fuel-5-5-1-1-1-1 = fuel-14 by omega] at r
-    exact tableRead_ok read bytes (by omega) (by omega) small pin known (edge_ok go (k _ _ r))
+    exact tableRead_ok read bytes (by omega) (by omega) small pin known (edge_ok go (k _ _ rfl (within.table fits _ _) r))
 
 end Tarn.Tx.PackedCall
