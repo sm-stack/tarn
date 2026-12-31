@@ -4766,3 +4766,46 @@ fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
     assert_eq!(result(&inline).len(), 64);
     assert_eq!(result(&built), result(&inline));
 }
+
+#[test]
+fn a_complete_procedure_can_move_without_its_callers() {
+    use crate::words::{AtOnce, Shared};
+    let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
+    let mut sites = Vec::new();
+    let mut outputs = Vec::new();
+    let mut next = 4;
+    for (x, y) in [(0, 1), (2, 3), (1, 2), (3, 0)] {
+        let mut prev = x;
+        for _ in 0..54 {
+            let op = if next % 2 == 0 { "wmul" } else { "wadd" };
+            text += &format!("{op} {prev} {y}\n");
+            prev = next;
+            next += 1;
+        }
+        sites.push(WordSite::parse(&format!("PROC 0 2 {x} {y} {prev}")).unwrap());
+        outputs.push(prev.to_string());
+    }
+    text += &format!("effect Return - {}\nO {next}\n", outputs.join(" "));
+    let src = crate::graph::parse(&text);
+    let shared = Shared::of(&src.graph, &src.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
+    let (low, words, inline) = laid(&text);
+    let (built, _) = Analysis::new(low)
+        .emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
+    let ceiling = built.linked().len() - 1;
+    let plan = built.place_procedures(128, ceiling).unwrap();
+    assert_eq!(plan.procedures.len(), 1);
+    assert!(plan.root.len() <= ceiling);
+    let mut world = evmrun::World::new(&plan.root);
+    for p in plan.procedures.values() {
+        assert!(p.code.len() <= ceiling);
+        assert!(!p.calldata);
+        world.deploy(p.address().unwrap(), &p.code);
+    }
+    for values in [[11, 13, 17, 19], [0, 1, 2, 3]] {
+        let input = values.map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+        let expected = evmrun::World::new(&inline.linked()).call(&input).output;
+        assert_eq!(expected.len(), 128);
+        assert_eq!(world.call(&input).output, expected);
+    }
+    assert!(built.place_procedures(128, 16).is_err());
+}

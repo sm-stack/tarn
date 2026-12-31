@@ -249,6 +249,172 @@ impl Procedure {
     }
 }
 
+/// Complete procedure placements keyed by the entry PC in the original
+/// checked layout. All remaining instructions retain their original order.
+pub struct Placement {
+    pub root: Vec<u8>,
+    pub procedures: BTreeMap<usize, Procedure>,
+    pub scratch: usize,
+    pub locations: BTreeMap<usize, usize>,
+}
+
+impl super::Structured {
+    /// Outline whole procedures until the entry account fits. Rank the
+    /// saving per call site, charging a calldata copy only when required.
+    /// The resulting proposal still needs a proof of every account.
+    pub fn place_procedures(&self, floor: usize, limit: usize) -> Result<Placement, String> {
+        use super::super::{try_link, PlanLine};
+        if self.objects || self.wide_offsets || !self.external_rom.is_empty() {
+            return Err("expected linked local procedures".into());
+        }
+        let limit = limit.min(CODE_LIMIT);
+        let scratch = floor
+            .max(self.caller_end)
+            .max(self.memory_end)
+            .max(self.top)
+            .max(self.table_end)
+            .checked_add(31)
+            .ok_or("procedure scratch overflow")?
+            / 32
+            * 32;
+        let linked = try_link(self.code.clone(), &[(0, self)])?;
+        let mut frames: Vec<(usize, usize, usize, usize, bool)> = Vec::new();
+        for line in self.plan.lines() {
+            if let PlanLine::Numbered {
+                head: "FN",
+                id,
+                rest,
+            } = line
+            {
+                let mut fields = rest.split_whitespace();
+                let mut number = || {
+                    fields
+                        .next()
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .ok_or("invalid frame")
+                };
+                let (start, args, results) = (number()?, number()?, number()?);
+                if start >= self.code.len()
+                    || frames.last().is_some_and(|&(prev, ..)| prev >= start)
+                {
+                    return Err("unordered procedure entries".into());
+                }
+                let words = matches!(fields.next(), None | Some("ORDER"));
+                frames.push((start, *id, args, results, words));
+            }
+        }
+        let mut candidates = Vec::new();
+        for (i, &(start, id, args, results, words)) in frames.iter().enumerate() {
+            let end = frames.get(i + 1).map_or(self.code.len(), |f| f.0);
+            let range = start..end;
+            if !words || self.calls.iter().any(|&(at, _)| range.contains(&at)) {
+                continue;
+            }
+            let Ok(p) = Procedure::from_frame(&linked[range], start, args, results) else {
+                continue;
+            };
+            if p.code.len() > limit {
+                continue;
+            }
+            let bytes = p.stub(start, scratch)?.len();
+            if bytes >= end - start {
+                continue;
+            }
+            let calls = self
+                .calls
+                .iter()
+                .filter(|&&(_, callee)| callee == id)
+                .count();
+            if calls == 0 {
+                continue;
+            }
+            let saved = end - start - bytes;
+            candidates.push((saved, calls, start, end, p));
+        }
+        candidates.sort_by(|a, b| (a.4.calldata, b.0 * a.1).cmp(&(b.4.calldata, a.0 * b.1)));
+        let mut need = linked.len().saturating_sub(limit);
+        let mut chosen = BTreeMap::new();
+        for (saved, _, start, end, p) in candidates {
+            if need == 0 {
+                break;
+            }
+            chosen.insert(start, (end, p));
+            need = need.saturating_sub(saved);
+        }
+        if need > 0 {
+            return Err("no fitting procedure placement".into());
+        }
+        let mut root = Vec::new();
+        let mut locations = BTreeMap::new();
+        let mut procedures = BTreeMap::new();
+        let mut pc = 0;
+        while pc < self.code.len() {
+            locations.insert(pc, root.len());
+            if let Some((end, p)) = chosen.remove(&pc) {
+                root.extend(p.stub(root.len(), scratch)?);
+                procedures.insert(pc, p);
+                pc = end;
+            } else {
+                let stop = next(&self.code, pc)?;
+                root.extend(&linked[pc..stop]);
+                pc = stop;
+            }
+        }
+        let moved = |pc: usize| {
+            locations
+                .get(&pc)
+                .copied()
+                .ok_or("jump enters moved procedure")
+        };
+        let relocated = |at: usize| {
+            at.checked_sub(1)
+                .and_then(|pc| locations.get(&pc))
+                .map(|pc| pc + 1)
+        };
+        for at in self
+            .jumps
+            .iter()
+            .copied()
+            .chain(self.calls.iter().map(|c| c.0))
+        {
+            let Some(site) = relocated(at) else { continue };
+            let target = u16::from_be_bytes([linked[at], linked[at + 1]]) as usize;
+            patch(&mut root, site, moved(target)?)?;
+        }
+        for &at in &self.thin {
+            if let Some(site) = relocated(at) {
+                root[site] = u8::try_from(moved(linked[at] as usize)?)
+                    .map_err(|_| "short jump moved too far")?;
+            }
+        }
+        let shift = self.code.len() - root.len();
+        for at in self
+            .refs
+            .iter()
+            .map(|p| p.0)
+            .chain(self.rom.iter().flat_map(|p| p.1.iter().copied()))
+        {
+            let site = relocated(at).ok_or("procedure reads local data")?;
+            let target = u16::from_be_bytes([linked[at], linked[at + 1]]) as usize;
+            patch(
+                &mut root,
+                site,
+                target.checked_sub(shift).ok_or("invalid data target")?,
+            )?;
+        }
+        root.extend(&linked[self.code.len()..]);
+        if root.len() > limit {
+            return Err("procedure placement exceeds limit".into());
+        }
+        Ok(Placement {
+            root,
+            procedures,
+            scratch,
+            locations,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

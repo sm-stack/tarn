@@ -3,7 +3,7 @@
 //! the body of a loop can follow the entire continuation. Work on edges,
 //! and charge shared failure paths to each account that can reach them.
 mod procedure;
-pub use procedure::Procedure;
+pub use procedure::{Placement, Procedure};
 use super::{depth, Structured};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
