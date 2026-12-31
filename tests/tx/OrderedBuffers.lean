@@ -340,3 +340,30 @@ open Tarn.Tx.DAG in
   (draw a g []).toOption.any fun (b,h,_) =>
     (runtimeGraph b h).nodes.zipIdx.any fun (line,j) =>
       line.startsWith "effect Data(" && readFacts b.nodes (.data [2,1,0,3] 0) j [] == [j+2]
+
+-- A previous turn supplies both a ROM selector and a read/write index.
+def guardedBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 8 (0 : Nat)
+    a[0] := loadWord 0
+    let mut val := 0
+    for j in [0:4] do
+      let order : Array Nat := #[2, 1, 0, 3]
+      let i := a[j]
+      let x := order[i >>> 1]!
+      a[2*i] := x
+      val := val + a[i+1]
+    return [val,a[0]]
+def guardedTest : Tx (List Nat) := Tarn.Tx.View.toTx (liftM guardedBody)
+plain_kernel guardedTest
+/-- info: 'guardedTest.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms guardedTest.stdCore
+
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let c := bare [.wvar 0,.num 8,.op .mod [0,1],.num 0,.op .mod [0,3],.num 7]
+  return belowMod c [] 2 1 && !belowMod c [] 2 5 && !belowMod c [] 4 3 &&
+    !belowMod c [] 0 1 && !belowMod c [] 2 0
+
+/-- info: 'Tarn.Tx.DAG.belowMod_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.belowMod_ok

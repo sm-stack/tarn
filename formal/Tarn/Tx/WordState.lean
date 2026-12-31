@@ -178,6 +178,64 @@ theorem literal (a : Array Nat) (i : Nat)
   apply (Word256.eqVal _ _).mpr
   exact (Nat.mod_eq_of_lt (table_lt a i small)).symm.trans (congrArg (· % W) eq)
 
+private theorem selected (c : Nat) (x y : U256) : choose c x.val y.val < W := by
+  unfold choose
+  split
+  · exact y.bound
+  · exact x.bound
+
+/-- A dynamic index need not have a static bound. The remainder gives
+    a safe address and the comparison selects the default on a miss. -/
+theorem guardedLoad (a : Array U256) (i : Nat) (k : U256 → Entry) :
+    k a[i]! = (peek a (wmod i a.size) >>= fun x =>
+      k ⟨choose (wlt i a.size) x.val 0,selected _ x 0⟩) := by
+  change k _ = k ⟨choose (wlt i a.size) (a[wmod i a.size]!).val 0,_⟩
+  apply congrArg k
+  apply (Word256.eqVal _ _).mpr
+  show _ = choose _ _ _
+  by_cases h : i < a.size
+  · simp only [wmod,ite_eq_right (by omega : a.size ≠ 0),Nat.mod_eq_of_lt h,
+      wlt,ite_eq_left h,choose,ite_eq_right (by decide : (1 : Nat) ≠ 0)]
+  · rw [getElem!_def,getElem?_neg a i h]
+    simp only [wlt,ite_eq_right h,choose,ite_true]
+    rfl
+
+/-- Restoring the old cell implements a missing write without exposing
+    any memory outside the table. -/
+theorem guardedStore (a : Array U256) (i : Nat) (x : U256) (k : Array U256 → Entry) :
+    k (a.set! i x) = (peek a (wmod i a.size) >>= fun old =>
+      poke a (wmod i a.size) ⟨choose (wlt i a.size) x.val old.val,selected _ x old⟩ >>= k) := by
+  let old := a[wmod i a.size]!
+  let y : U256 := ⟨choose (wlt i a.size) x.val old.val,selected _ x old⟩
+  change k _ = k (a.set! (wmod i a.size) y)
+  by_cases h : i < a.size
+  · have eq : y = x := (Word256.eqVal _ _).mpr (by simp [y,choose,wlt,h])
+    rw [eq,wmod,ite_eq_right (by omega : a.size ≠ 0),Nat.mod_eq_of_lt h]
+  · have eq : y = old := (Word256.eqVal _ _).mpr (by simp [y,choose,wlt,h])
+    rw [eq]
+    simp only [old,Array.set!_eq_setIfInBounds,Array.setIfInBounds,dite_eq_right h]
+    split
+    · rename_i valid
+      rw [getElem!_pos a _ valid,Array.set_getElem_self valid]
+    · rfl
+
+/-- For a read with no inferred bound, append the specified zero default
+    and clamp the index to that last entry. -/
+theorem guardedLiteral (a : Array Nat) (i n : Nat) (len : a.toList.length = n)
+    (small : a.toList.all (Nat.blt · W) = true) (k : U256 → Entry) :
+    k ⟨StdDo.uncheckedRead a i, table_lt a i small⟩ =
+      (tableWord (a.toList ++ [0]) (choose (wlt i n) i n) >>= k) := by
+  refine (literal a i small k).trans ?_
+  subst n
+  change k (wordOf _) = k (wordOf _)
+  by_cases h : i < a.toList.length
+  · simp only [wlt,ite_eq_left h,choose,ite_eq_right (by decide : (1 : Nat) ≠ 0),
+      List.getD_eq_getElem?_getD,List.getElem?_append_left h]
+  · simp only [wlt,ite_eq_right h,choose,ite_true,List.getD_eq_getElem?_getD,
+      List.getElem?_eq_none (Nat.le_of_not_lt h),List.getElem?_append_right (Nat.le_refl _),
+      Nat.sub_self]
+    rfl
+
 theorem argument_eq {α : Type} (off : Nat) (k : Nat → Tx α) :
     (Core.callWord off >>= k) = (argument off >>= fun w => k w.val) := by
   unfold Core.callWord

@@ -3158,15 +3158,16 @@ private theorem directlyBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk
     · cases h
 
 def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
-  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowReverse c fs i n || belowByCases c fs i n
+  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowMod c fs i n || belowReverse c fs i n || belowByCases c fs i n
 
 private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (lt : ∀ j, value g cd e j < W)
     (h : isBelow (bare g) fs i n = true) : value g cd e i < value g cd e n := by
   simp only [isBelow,Bool.or_eq_true] at h
-  rcases h with (((h | h) | h) | h) | h
+  rcases h with ((((h | h) | h) | h) | h) | h
   · exact directlyBelow_ok l (bare_ok g) h
   · exact ordered_ok l lt h
   · exact belowBySub_ok l lt h
+  · exact belowMod_ok l lt h
   · exact belowReverse_ok l lt h
   · exact belowByCases_ok l lt h
 

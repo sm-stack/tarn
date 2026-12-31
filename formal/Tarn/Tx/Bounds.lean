@@ -597,6 +597,26 @@ theorem belowBySub_ok {i n} (h : belowBySub (bare g) fs i n = true) :
       omega
   · cases h
 
+/-- A remainder is strictly below its own positive divisor even when the
+    divisor is a loop result with a wide interval. -/
+def belowMod (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  match c.node i with
+  | some (.op .mod [x,y]) =>
+    decide (x < i ∧ y < i ∧ y = n ∧ 0 < (bounds c fs 1 n).lo)
+  | _ => false
+
+theorem belowMod_ok {i n} (h : belowMod (bare g) fs i n = true) :
+    value g cd e i < value g cd e n := by
+  unfold belowMod at h
+  split at h <;> try contradiction
+  rename_i x y node
+  obtain ⟨a,b,rfl,pos⟩ := of_decide_eq_true h
+  have hy := Nat.lt_of_lt_of_le pos (bounds_ok l lt 1 y).1
+  have den : value g cd e i = wmod (value g cd e x) (value g cd e y) :=
+    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) node) (⟨a,b,trivial⟩ : allBelow _ [_,_])
+  rw [den,wmod,ite_eq_right (Nat.ne_of_gt hy)]
+  exact Nat.mod_lt _ hy
+
 /-- A reverse traversal of the first m elements. The loop guard proves
     that both subtractions are exact, even when the count can be zero. -/
 def belowReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=

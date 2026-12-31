@@ -279,6 +279,11 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
   let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a word operation equation"
   return {expr := rhs.headBeta,proof? := some proof}
 
+/-- A word taken from a mutable table or carried by a previous turn
+    does not have the static bound of a range index. -/
+private def indirect (i : Expr) : Bool :=
+  (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8).isSome
+
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
 private def access (e : Expr) : MetaM (Option Simp.Result) := do
@@ -305,10 +310,17 @@ private def access (e : Expr) : MetaM (Option Simp.Result) := do
         else if z.isAppOfArity ``table_lt 3 && z.getArg! 0 == a && z.getArg! 1 == i then some bound
         else none
       mkLambdaFVars #[y] body
+    if indirect i then
+      let size := mkApp2 (mkConst ``Array.size [0]) (mkConst ``Nat) a
+      let some length ← getNatValue? (← withTransparency .all <| whnf size)
+        | throwError "a table has no literal length"
+      let n := mkRawNatLit length
+      let len ← mkEqRefl n
+      return some (← resultOf (mkApp6 (mkConst ``guardedLiteral) a i n len small k))
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
       z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then
-    return some (← bind x ``load #[x.appFn!.appArg!,x.appArg!])
+    return some (← bind x (if indirect x.appArg! then ``guardedLoad else ``load) #[x.appFn!.appArg!,x.appArg!])
   if use.isAppOfArity ``arrayDigest 2 && use.appFn!.appArg!.isAppOfArity ``values 1 then
     return some (← resultOf (mkApp3 (mkConst ``arrayLoop) use.appFn!.appArg!.appArg! use.appArg! e.appArg!))
   -- Writes in the continuation belong after the loop, even when the
@@ -320,16 +332,16 @@ private def access (e : Expr) : MetaM (Option Simp.Result) := do
     unless a.hasFVar do return none
     let some x := e.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
       z.appFn!.appArg! == a) | return none
-    return some (← bind x ``load #[a,x.appArg!])
+    return some (← bind x (if indirect x.appArg! then ``guardedLoad else ``load) #[a,x.appArg!])
   if loop then
     let init := e.getArg! 2
     if let some x := e.appArg!.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
         z.appFn!.appArg!.hasFVar && (init.find? (· == z.appFn!.appArg!)).isSome) then
-      return some (← bind x ``load #[x.appFn!.appArg!,x.appArg!])
+      return some (← bind x (if indirect x.appArg! then ``guardedLoad else ``load) #[x.appFn!.appArg!,x.appArg!])
   if let some x := stores.find? fun z => z.isAppOfArity ``Array.set! 4 && !z.hasLooseBVars &&
       !(z.getArg! 1).isAppOf ``Array.set! then
     if let some r ← beforeWrite (x.getArg! 1) then return some r
-    return some (← bind x ``store #[x.getArg! 1,x.getArg! 2,x.appArg!])
+    return some (← bind x (if indirect (x.getArg! 2) then ``guardedStore else ``store) #[x.getArg! 1,x.getArg! 2,x.appArg!])
   return none
 
 def memory (e : Expr) : MetaM Simp.Result := do
