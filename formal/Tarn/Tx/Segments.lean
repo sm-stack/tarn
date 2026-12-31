@@ -655,7 +655,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   let flow := entry.value.body
   let exits := xs.map (·.1)
   let bodies : List Flow := match deployed,split with
-    | some plan,_ => Procedure.bodies flow plan.calls.length
+    | some plan,_ => Procedure.bodies flow plan.cuts
     | _,none => (flow.bodies exits).1
     | _,some s => (s.blocks exits).map Block.body
   let blocks := (bodies.zip xs).map fun (p,x,i) => (Block.mk p x,i)
@@ -667,7 +667,9 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   -- Each continuation after a call belongs to the same caller. A
   -- shared body can have several layouts, one per caller stack depth.
   let procedure (k : Nat) : Name :=
-    if exits[k]? matches some .back then `program.shared else
+    if exits[k]? matches some .back then
+      `program ++ .mkSimple s!"region{(split.map (·.base)).getD k}"
+    else
     let method := marks.reverse.find? fun ((i,own),_) => own && i ≤ k
     (method.map fun m => `program ++ m.2.getId).getD `program.entry
   let obligation (k : Nat) (kind : String) := mkIdent (procedure k ++ .mkSimple s!"{kind}{k}")
@@ -843,7 +845,8 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let entry ← match deployed with
     | none => pure entry
     | some plan => do
-      unless split.isNone && asked.isNone && entry.value.body.methods.isEmpty && !plan.calls.isEmpty do
+      unless split.isNone && asked.isNone && entry.value.body.methods.isEmpty && !plan.calls.isEmpty &&
+          plan.cuts.length == plan.calls.length do
         throwError "expected a raw procedure entry"
       let here ← getCurrNamespace
       let b ← Sharing.addFrame read ⟨here ++ entry.name.getId,entry.value,some entry.same⟩ plan.extra ((← forced).getD portion)

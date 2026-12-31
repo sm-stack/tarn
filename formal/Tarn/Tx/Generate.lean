@@ -584,6 +584,9 @@ inductive Role where
   | caller (base params steps : Nat)
   /-- It goes back to the address in node `link` of the kernel of words. -/
   | region (link : Nat)
+  /-- The jump to a returning account. Only the outer continuation
+      may stop here. Arm exits and back edges retain their own goals. -/
+  | suspend (pc : Nat)
 
 structure Discovery where
   spans : Spans := []
@@ -597,6 +600,7 @@ structure Discovery where
   lost : List Seg := []
   /-- For each call of the region, the state at its JUMP and after it. -/
   calls : List (CState × CState) := []
+  remaining : Option Nat := none
 
 /-- The words a head may say that memory holds: no turn may bind what they
     are of. Whether every turn leaves them is found out after. -/
@@ -1048,10 +1052,20 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       unless Stand.starts ⟨over,0,parents⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
       on [] p fs {stop with top := stop'} {s with mem := remember flat s.mem}
 
+private partial def linearSteps (p : Flow) : Nat :=
+  match p.rest? with
+  | none => 0
+  | some t => 1 + linearSteps t
+
 private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
     Flow → CState → Option CState → (turn : Option (CState × Option (Nat × CState)) := none) → (fs : List Nat := []) → (entered : Bool := false) →
       Except Fault Discovery
   | p,s,goal,turn,fs,entered => do
+    if let some (.suspend pc) := role then
+      if goal.isNone && turn.isNone then
+        -- Follow any local helper calls before the proposed boundary.
+        if let .ok (xs,t) := reach w code l s then
+          if t.pc == pc then return {spans := xs, exit := some t, remaining := some (linearSteps p)}
     if let some (.caller base params steps) := role then
       if Sharing.begins base p then
         let rec past : Nat → Flow → Flow
@@ -1555,6 +1569,11 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
   unless certified a.nodes w && w.low.all wordy do throw "invalid caller graph"
   let slot := w.atN link
   let count := rets.length
+  let mut rest := a.body
+  let mut facts := []
+  let mut sizes := []
+  let mut left := linearSteps rest
+  let mut joins := []
   let mut spans := []
   let mut s := cut 0 []
   let mut callers := []
@@ -1563,7 +1582,15 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
   let mut children : List (Nat × Procedure.Satellite) := []
   let l := layout [] [] 0 sites (some 0)
   for back in rets, k in [:count] do
-    let (step,t) ← span w code s none
+    let found ← discover a w code l (some (.suspend (back-1))) rest s none (fs := facts)
+    let (some t,some remaining) := (found.exit,found.remaining)
+      | throw s!"no caller boundary for return PC {back}"
+    let n := left - remaining
+    let prefixBody := rest.take n
+    sizes := n :: sizes
+    rest := rest.drop n
+    left := remaining
+    joins := found.joins.reverse ++ joins
     let .lit pc :: .lit to :: args := t.tags | throw s!"expected a procedure at PC {t.pc}"
     let some i := frames.findIdx? (·.pc == pc) | throw s!"no satellite for PC {pc}"
     let some f := frames[i]? | throw "missing procedure frame"
@@ -1580,21 +1607,22 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
     unless r == f.done_ && ys.length == f.results do throw "wrong procedure result count"
     unless children.any (·.1 == i) do children := (i,← extract f w params ys steps) :: children
     let after := results ++ tail
-    spans := (l.key s,step) :: spans
+    spans := found.spans.reverse ++ spans
     let exit := Exit.call (count-1-k) (2*count-1-k) [link] [source.nodes.length+k]
-    callers := (exit,{entry := s, out := some t, deaf := k > 0 : Info}) :: callers
+    callers := (exit,{entry := s, out := some t, low := facts, deaf := k > 0 : Info}) :: callers
+    facts := kept a.nodes [link] (prefixBody.learnt a.nodes facts)
     let label : Info := {
       entry := ⟨pc,.is slot :: (input ++ tail),t.mem⟩,
       goal := some (after,t.mem), link, params := [link], deaf := true}
     labels := (Exit.back,label) :: labels
     calls := i :: calls
     s := ⟨back,after,t.mem⟩
-  let end_ ← discover a w code l none a.body s none
-  let d := {end_ with spans := spans.reverse ++ end_.spans}
+  let end_ ← discover a w code l none rest s none (fs := facts)
+  let d := {end_ with spans := spans.reverse ++ end_.spans, joins := joins.reverse ++ end_.joins}
   let layout := layout d.spans d.joins 0 sites (some 0)
-  let xs := callers.reverse ++ [(.stop,{entry := s, deaf := true})] ++ labels.reverse
+  let xs := callers.reverse ++ [(.stop,{entry := s, low := facts, deaf := true})] ++ labels.reverse
   let info := index (xs.reverse.map (·.2))
-  let bs := (Procedure.bodies a.body count).zipWith (fun p x => Block.mk p x.1) xs
+  let bs := (Procedure.bodies a.body sizes.reverse).zipWith (fun p x => Block.mk p x.1) xs
   unless recalls bs a do throw "the returning blocks do not cover the source"
   for b in bs.take (count+1), k in [:count+1] do
     unless blockOk a.nodes w layout code info (2*count-k) b do throw s!"invalid caller block {k}"
@@ -1611,7 +1639,7 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
     let some b := p.bind w info label f.base | throw s!"no projection at label {label}"
     unless b.check p w layout code info label do throw s!"invalid binding at label {label}"
     text := text ++ siteText k b
-  let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse}⟩\n"
+  let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse},{sizes.reverse}⟩\n"
   return (w,d,xs,text ++ plan)
 
 end Returning

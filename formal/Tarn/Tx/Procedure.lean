@@ -3,6 +3,7 @@
 import Tarn.Tx.Transfer
 import Tarn.Tx.Link
 import Tarn.Tx.Regions
+import Tarn.Tx.Parts
 
 namespace Tarn.Tx.Procedure
 open EVM (From frame)
@@ -757,16 +758,19 @@ theorem runsEntry {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : 
   subst source
   simpa only [DAG.Entry.run,List.append_nil] using run
 
-/-- The caller has a chain of suspensions. Its final continuation
-    performs the source action, and every following label returns. -/
-def bodies (p : Flow) (calls : Nat) :=
-  List.replicate calls Flow.pass ++ [p] ++ List.replicate calls Flow.pass
-
+/-- Each cut counts whole source steps up to one suspension.
+    A turn or a branch with its join stays in the same caller block.
+    The checker independently splices these blocks back into the entry. -/
+def bodies (p : Flow) (cuts : List Nat) : List Flow :=
+  let (rest,parts) := cuts.foldl (fun (rest,parts) n =>
+    (rest.drop n, rest.take n :: parts)) (p,[])
+  parts.reverse ++ [rest] ++ List.replicate cuts.length Flow.pass
 
 structure Plan where
   extra : Nodes
   accounts : List (Nat × Nat)
   calls : List Nat
+  cuts : List Nat
 
 theorem fitsWords {cd : TxCall} {p : Satellite}
     (ok : (p.copy == false && Nat.blt (32*p.arity) W) = true) :
