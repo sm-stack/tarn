@@ -8,8 +8,8 @@
    supply. The sum is over any finite set of accounts with slots of their own
    that has everyone whom the calls name. It is not over all 2^160 addresses: of
    so many some two share a slot, if a hash of 256 bits behaves as a random one. -/
+import Tarn.Tx.Spec.Patterns
 import Token
-import Tarn.Tx.Spec.Auto
 import Tarn.Tx.Spec.Backed
 
 namespace TokenSpec
@@ -413,6 +413,11 @@ def Books (cd : TxCall) (hs : List Nat) (s : Own) : Prop := supply s = (hs.map (
 /-- The same as the library says it, whose lemmas are used below. -/
 theorem Books.backed {cd hs s} (b : Books cd hs s) : BackedOn supply (balance cd) hs s := b
 
+instance booksFrame (cd : TxCall) (hs : List Nat) :
+    Framed (Books cd hs) (⟨SUPPLY,1⟩ :: hs.map fun a => ⟨held cd a,1⟩) :=
+  BackedOn.framed (q := SUPPLY) (key := held cd) (by decide)
+    fun _ _ => Nat.mod_lt _ (by decide)
+
 /-- What a call by `cd.sender` may do to the balance of another account: lower
     it by what that one allows the sender, or by any amount where the sender is
     Permit2. -/
@@ -596,7 +601,6 @@ theorem view_calm {α : Type} {x : View α} {f : α → List Nat} (b : Books cd 
   unfold View.toTx
   split <;> first | exact Calm.same b | trivial
 
-
 /-! What the read-only methods answer. They leave the state as it is. -/
 
 theorem balanceOf_result {who : Address} : Run.wp allowed (((balanceOf who).toTx >>= fun a => pure [a.val]) cd s)
@@ -669,30 +673,18 @@ theorem names_one (h : Prelude.selector cd.toCall ∈ [0xa9059cbb, 0x095ea7b3, 0
   exact named.2.1
 end
 
-/-! No other axiom in any of it. -/
-
-/-- info: 'TokenSpec.transfer_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.transfer_result
-
-/-- info: 'TokenSpec.transferFrom_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.transferFrom_result
-
-/-- info: 'TokenSpec.approve_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.approve_result
-
-/-- info: 'TokenSpec.permit_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.permit_result
-
-/-- info: 'TokenSpec.no_overflow' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.no_overflow
-
-/-- info: 'TokenSpec.balanceOf_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.balanceOf_result
-
-/-- info: 'TokenSpec.nonces_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.nonces_result
-
-/-- info: 'TokenSpec.allowance_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms TokenSpec.allowance_result
-
 end TokenSpec
+
+axioms_within [propext, Quot.sound] for
+  TokenSpec.booksFrame
+  TokenSpec.slot_wp TokenSpec.limit_wp TokenSpec.move_wp
+  TokenSpec.transfer_result TokenSpec.transferFrom_result TokenSpec.approve_result
+  TokenSpec.domain_wp TokenSpec.permit_result TokenSpec.mint_wp
+  TokenSpec.burn_wp TokenSpec.Apart.ne TokenSpec.Apart.distinct
+  TokenSpec.Books.backed TokenSpec.keep_clear TokenSpec.Approved.keeps
+  TokenSpec.no_overflow TokenSpec.Moved.keeps TokenSpec.mint_keeps
+  TokenSpec.burn_keeps TokenSpec.Calm.same TokenSpec.transfer_calm
+  TokenSpec.transferFrom_calm TokenSpec.approve_calm TokenSpec.permit_calm
+  TokenSpec.view_calm TokenSpec.balanceOf_result TokenSpec.nonces_result
+  TokenSpec.allowance_result TokenSpec.read_calm TokenSpec.names_sender
+  TokenSpec.names_two TokenSpec.names_one

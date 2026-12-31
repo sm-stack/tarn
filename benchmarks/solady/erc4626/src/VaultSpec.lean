@@ -5,6 +5,7 @@
 
    The asset is foreign code. Whether it moves the balances that it says it
    moved is not covered: its answer to `balanceOf` is a parameter here. -/
+import Tarn.Tx.Spec.Patterns
 import Main
 import TokenSpec
 import Nested
@@ -488,3 +489,13 @@ theorem assetsOfUp_result (n : U256) : (assetsOfUp n).toTx cd s |>.ends allowed
 end
 end
 end VaultSpec
+
+axioms_within [propext, Quot.sound] for
+  VaultSpec.toShares_mono VaultSpec.toAssets_mono VaultSpec.price_in
+  VaultSpec.price_out VaultSpec.no_gain VaultSpec.asset_wp
+  VaultSpec.held_wp VaultSpec.quotient_wp VaultSpec.quotientUp_wp
+  VaultSpec.sharesOf_wp VaultSpec.sharesOfUp_wp VaultSpec.assetsOf_wp
+  VaultSpec.assetsOfUp_wp VaultSpec.call_wp VaultSpec.enter_wp
+  VaultSpec.leave_wp VaultSpec.deposit_result VaultSpec.mint_result
+  VaultSpec.withdraw_result VaultSpec.redeem_result VaultSpec.sharesOf_result
+  VaultSpec.sharesOfUp_result VaultSpec.assetsOf_result VaultSpec.assetsOfUp_result

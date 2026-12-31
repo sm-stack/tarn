@@ -4,8 +4,8 @@
 
    The hash is a parameter of the model, so a claim that needs two slots apart
    says so. That nobody finds a collision of Keccak-256 is not proved here. -/
+import Tarn.Tx.Spec.Patterns
 import Owned
-import Tarn.Tx.Spec.Auto
 
 namespace OwnedSpec
 open Tarn hiding dispatch
@@ -96,3 +96,8 @@ theorem complete_late (allowed : Allowed) (next : Address) :
   tarn_spec [-slotOf, slot_wp, Query.lift_eq, ownerOf, expires, request]
 
 end OwnedSpec
+
+axioms_within [propext, Quot.sound] for
+  OwnedSpec.slot_wp OwnedSpec.owner_only OwnedSpec.transfer_result
+  OwnedSpec.transfer_zero OwnedSpec.renounce_result OwnedSpec.request_result
+  OwnedSpec.cancel_result OwnedSpec.complete_result OwnedSpec.complete_late

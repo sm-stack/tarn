@@ -3,6 +3,7 @@
    TokenSpec.lean has what each method does, and Statements.lean carries it to
    the bytecode: both speak of the same `dispatch`. The token calls nobody but
    ecrecover, so nothing is assumed of other contracts. -/
+import Tarn.Tx.Spec.Patterns
 import Statements
 import TokenSpec
 import Tarn.Tx.Spec.Methods
@@ -29,9 +30,7 @@ theorem every_call (allowed : Allowed) (cd : TxCall) (hs : List Nat) (s : Own) (
   have me := names_sender named
   have one := names_one named
   have two := names_two named
-  refine External.dispatch_all (P := (Run.wp _ · _)) (fun _ => trivial) ?_
-  simp only [dispatch.methods, List.forall_mem_cons]
-  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro sel xs dec
+  tx_methods raw using (Run.wp _ · _)
   · exact calm (view_calm (x := name) (f := id) b)
   · exact calm (view_calm (x := symbol) (f := id) b)
   · exact calm (view_calm (x := decimals) (f := id) b)
@@ -99,8 +98,9 @@ theorem runtime_every_call (cd : TxCall) (hs : List Nat) (s : Own) (apart : Apar
     (named : ∀ a ∈ names cd, a ∈ hs) (b : Books cd hs s) :
     ∃ r, Runs cd s Verified.code r ∧ r.wp (fun _ _ _ => True) (Leaves fun t => Books cd hs t ∧ Safe cd hs s t ∧
       (Prelude.selector cd.toCall ∉ [0x40c10f19, 0x42966c68] → supply t = supply s) ∧
-      t.store.balance = s.store.balance) :=
-  ⟨_,Verified.bytecode cd s,every_call _ cd hs s apart named b⟩
+      t.store.balance = s.store.balance) := by
+  tx_runtime
+  exact every_call _ cd hs s apart named b
 
 /-- A call of a method: its selector, no ether and at least the words of its
     arguments. Bytes after them are allowed. -/
@@ -118,7 +118,7 @@ theorem runtime_transfer (cd : TxCall) (s : Own) (h : CallOf cd 0xa9059cbb 2) (t
       | .halts => cd.static = true
       | .raw .. | .destroys .. => False := by
   have val := address_val to
-  refine ⟨_,Verified.bytecode cd s,?_⟩
+  tx_runtime
   rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[7]) dispatch.distinct
     (List.getElem_mem _) h.selected (.inr h.free) h.size
     (f := transfer (Address.ofWord (cd.toCall 4)) (Word256.read cd.toCall 36)) (by
@@ -144,7 +144,7 @@ theorem runtime_transferFrom (cd : TxCall) (s : Own) (h : CallOf cd 0x23b872dd 3
       | .raw .. | .destroys .. => False := by
   have x := address_val from_
   have y := address_val to
-  refine ⟨_,Verified.bytecode cd s,?_⟩
+  tx_runtime
   rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[8]) dispatch.distinct
     (List.getElem_mem _) h.selected (.inr h.free) h.size
     (f := transferFrom (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36)) (Word256.read cd.toCall 68)) (by
@@ -181,7 +181,7 @@ theorem runtime_permit (cd : TxCall) (s : Own) (h : CallOf cd 0xd505accf 7) (own
   have x := address_val owner
   have y := address_val spender
   have z : (External.small (Fp.ofWord (cd.toCall 132))).val = cd.toCall 132 := Nat.mod_eq_of_lt small
-  refine ⟨_,Verified.bytecode cd s,?_⟩
+  tx_runtime
   rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[10]) dispatch.distinct
     (List.getElem_mem _) h.selected (.inr h.free) h.size
     (f := External.quiet (permit (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36))
@@ -264,30 +264,9 @@ end Toy
 
 #guard hashed "Token" = NAME_HASH
 
-/-! No other axiom in any of it. -/
-
-/-- info: 'ERC20Spec.every_call' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.every_call
-
-/-- info: 'ERC20Spec.fresh_books' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.fresh_books
-
-/-- info: 'ERC20Spec.mint_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.mint_result
-
-/-- info: 'ERC20Spec.burn_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.burn_result
-
-/-- info: 'ERC20Spec.runtime_every_call' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.runtime_every_call
-
-/-- info: 'ERC20Spec.runtime_transfer' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.runtime_transfer
-
-/-- info: 'ERC20Spec.runtime_transferFrom' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.runtime_transferFrom
-
-/-- info: 'ERC20Spec.runtime_permit' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms ERC20Spec.runtime_permit
-
 end ERC20Spec
+
+axioms_within [propext, Quot.sound] for
+  ERC20Spec.every_call ERC20Spec.fresh_books ERC20Spec.mint_result
+  ERC20Spec.burn_result ERC20Spec.runtime_every_call ERC20Spec.runtime_transfer
+  ERC20Spec.runtime_transferFrom ERC20Spec.runtime_permit

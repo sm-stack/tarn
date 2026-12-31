@@ -3,6 +3,7 @@
    OwnedSpec.lean has what each method does, and Statements.lean carries it to
    the bytecode: both speak of the same `dispatch`. The contract calls nobody,
    so nothing is assumed of others. -/
+import Tarn.Tx.Spec.Patterns
 import Statements
 import OwnedSpec
 
@@ -50,8 +51,9 @@ theorem owner_stays (allowed : Allowed) (cd : TxCall) (s : Own) (other : cd.send
 /-- Whatever anyone but the owner sends to the runtime. -/
 theorem runtime_stranger (cd : TxCall) (s : Own) (other : cd.sender ≠ ownerOf s) :
     ∃ r, Runs cd s Verified.code r ∧
-      r.wp (fun _ _ _ => True) (Leaves fun t => ∀ k, k ≠ request cd cd.sender → t.slot k = s.slot k) :=
-  ⟨_,Verified.bytecode cd s,stranger _ cd s other⟩
+      r.wp (fun _ _ _ => True) (Leaves fun t => ∀ k, k ≠ request cd cd.sender → t.slot k = s.slot k) := by
+  tx_runtime
+  exact stranger _ cd s other
 
 /-- A call of a method: its selector and at least the words of its arguments.
     Ether and bytes after them are allowed. -/
@@ -108,45 +110,11 @@ theorem runtime_create (cd : TxCall) (s : Own) (first : Address) (rest : List Na
   · exact fun k ne => by simp only [ne, tx_frame]
   · simp only [tx_frame]
 
-/-! No other axiom in any of it. -/
-
-/-- info: 'OwnedSpec.owner_only' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.owner_only
-
-/-- info: 'OwnedSpec.transfer_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.transfer_result
-
-/-- info: 'OwnedSpec.transfer_zero' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.transfer_zero
-
-/-- info: 'OwnedSpec.renounce_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.renounce_result
-
-/-- info: 'OwnedSpec.request_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.request_result
-
-/-- info: 'OwnedSpec.cancel_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.cancel_result
-
-/-- info: 'OwnedSpec.complete_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.complete_result
-
-/-- info: 'OwnedSpec.complete_late' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnedSpec.complete_late
-
-/-- info: 'OwnableSpec.stranger' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnableSpec.stranger
-
-/-- info: 'OwnableSpec.owner_stays' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnableSpec.owner_stays
-
-/-- info: 'OwnableSpec.runtime_stranger' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnableSpec.runtime_stranger
-
-/-- info: 'OwnableSpec.runtime_transfer' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnableSpec.runtime_transfer
-
-/-- info: 'OwnableSpec.runtime_create' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms OwnableSpec.runtime_create
-
 end OwnableSpec
+
+axioms_within [propext, Quot.sound] for
+  OwnableSpec.stranger OwnableSpec.owner_stays OwnableSpec.runtime_stranger
+  OwnableSpec.runtime_transfer OwnableSpec.runtime_create OwnedSpec.owner_only
+  OwnedSpec.transfer_result OwnedSpec.transfer_zero OwnedSpec.renounce_result
+  OwnedSpec.request_result OwnedSpec.cancel_result OwnedSpec.complete_result
+  OwnedSpec.complete_late

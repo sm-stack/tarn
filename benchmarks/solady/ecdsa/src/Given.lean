@@ -8,7 +8,7 @@ import Tarn.Proof.AbiPlace
 import Tarn.Proof.AbiWords
 
 namespace Given
-open Tarn hiding dispatch
+open Tarn
 open Tarn.Tx SolidityABI
 
 /-! ### Arguments -/
