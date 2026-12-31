@@ -127,9 +127,15 @@ theorem ApartOn.of_spans {key : Nat → Nat} {width : Nat} {hs rest : List Nat}
 
 def tableHash (ps : List (List Nat)) (p : List Nat) : Nat := 2^128 * (ps.idxOf p + 1)
 
-macro "tx_premises_hold" : tactic =>
-  `(tactic| (simp only [SlotsApart, Span.Apart, List.pairwise_cons, List.forall_mem_cons,
-    List.not_mem_nil, forall_const, List.pairwise_nil, and_true, true_and]; decide +kernel))
+instance (a b : Span) : Decidable (a.Apart b) := by
+  unfold Span.Apart
+  infer_instance
+
+instance (xs : List Span) : Decidable (SlotsApart xs) := by
+  unfold SlotsApart
+  infer_instance
+
+macro "tx_premises_hold" : tactic => `(tactic| decide +kernel)
 
 end Tarn.Tx
 
@@ -142,6 +148,9 @@ theorem SlotsApart.lookup {l : List Span} (h : SlotsApart l) (i j u v : Nat)
     (hu : u < l[i].width) (hv : v < l[j].width) {q r : Nat}
     (left : wadd l[i].base u = q) (right : wadd l[j].base v = r) : q ≠ r :=
   left ▸ right ▸ h.at i j a b d u hu v hv
+
+theorem Span.separate {a b i j q r : Nat} (apart : wadd a i ≠ wadd b j)
+    (left : wadd a i = q) (right : wadd b j = r) : q ≠ r := left ▸ right ▸ apart
 
 private def offset (x : Expr) : MetaM (Expr × Expr) := do
   let mut y := x
@@ -169,7 +178,7 @@ private def indexSpans (l : Expr) : MetaM (Std.HashMap Expr Nat) := do
 /-- Index the literal list once, then take two entries by position. -/
 elab "tx_apart" : tactic => withMainContext do
   let goal ← getMainTarget
-  unless goal.isAppOfArity ``Ne 3 do throwError "expected two distinct slots"
+  unless goal.isAppOfArity ``Ne 3 do throwError "expected two distinct slots, found {goal}"
   let (a,u) ← offset goal.getAppArgs[1]!
   let (b,v) ← offset goal.getAppArgs[2]!
   let u ← PrettyPrinter.delab u
@@ -177,12 +186,20 @@ elab "tx_apart" : tactic => withMainContext do
   let eq ← `(by first | rfl | exact first_slot (by first | assumption | exact Nat.mod_lt _ (by decide : W > 0) | decide))
   if a == b then
     let base ← PrettyPrinter.delab a
-    return ← evalTactic (← `(tactic| exact show _ from
-      (show wadd $base $u = _ from $eq) ▸ (show wadd $base $v = _ from $eq) ▸
-        (Span.apart_self (b := $base) (i := $u) (j := $v) (by decide) (by decide) (by decide))))
+    return ← evalTactic (← `(tactic| exact Span.separate
+      (Span.apart_self (b := $base) (i := $u) (j := $v)
+        (by first | assumption | decide) (by first | assumption | decide) (by first | assumption | decide)) $eq $eq))
   if !goal.hasFVar then return ← evalTactic (← `(tactic| decide +kernel))
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
+    if d.type.isAppOf ``ApartOn && a.isApp && b.isApp && a.appFn! == b.appFn! then
+      let h := mkIdent d.userName
+      let x ← PrettyPrinter.delab a.appArg!
+      let y ← PrettyPrinter.delab b.appArg!
+      if ← tryTactic (evalTactic (← `(tactic| exact Span.separate
+           (ApartOn.ne $h (a := $x) (b := $y) (i := $u) (j := $v)
+             (by assumption) (by assumption) (by first | assumption | exact Ne.symm (by assumption))
+             (by first | assumption | decide) (by first | assumption | decide)) $eq $eq))) then return
     let mut type := d.type
     unless type.isAppOf ``SlotsApart do
       let some t ← unfoldDefinition? type | continue

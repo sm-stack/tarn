@@ -1,4 +1,5 @@
-import Tarn.Tx.Spec.Lift
+import Tarn
+import Tarn.Tx.Spec.Sweep
 
 namespace SpecChecks
 
@@ -19,3 +20,47 @@ axioms_within [Quot.sound] for visible extensional
 axioms_within [propext, Quot.sound] for visible extensional
 
 end SpecChecks
+
+open Tarn Tarn.Tx
+
+example (a : Nat) (ha : a < W) : a ≠ wadd a 1 := by tx_apart
+
+example (a b : Nat) (h : SlotsApart [⟨a,3⟩,⟨b,2⟩]) :
+    wadd b 1 ≠ wadd a 2 := by tx_apart
+
+example (key : Nat → Nat) (hs : List Nat) (a b : Nat) (h : ApartOn key 2 hs [])
+    (ha : a ∈ hs) (hb : b ∈ hs) (ne : a ≠ b) : wadd (key a) 0 ≠ wadd (key b) 1 := by tx_apart
+
+example : SlotsApart [⟨tableHash [[1],[2]] [1],3⟩,⟨tableHash [[1],[2]] [2],1⟩] := by
+  tx_premises_hold
+
+private def reader (s : Own) := s.slot (wadd 2 0) % W
+
+example : Framed (fun s => reader s ≤ 10) [⟨2,1⟩] := by tx_framed [reader]
+
+namespace SweepTest
+open Tarn.Surface
+
+def observe (a : U256) : Tx (List Nat) := pure [a.val]
+def update (a : U256) : Tx (List Nat) := do
+  sstore 3 a.val
+  pure []
+
+contract sample [observe "observe(uint256)(uint256)", update "update(uint256)()"]
+tx_derive Plain for sample
+tx_derive OnlyReads for observe
+
+example (cd : TxCall) (s : Own) (P : Run → Prop) (fails : ∀ e, P (.reverts e))
+    (h : ∀ x : Tx (List Nat), P (x cd s)) : P (sample cd s) := by
+  tx_methods
+  case observe => exact h _
+  case update => exact h _
+
+def bound (s : Own) := reader s ≤ 10
+instance : Framed bound [⟨2,1⟩] := by tx_framed [bound, reader]
+
+example (cd : TxCall) (s : Own) (i : bound s) :
+    Run.wp (Preserves bound) (sample cd s) (Leaves bound) := by
+  tarn_invariant
+
+end SweepTest

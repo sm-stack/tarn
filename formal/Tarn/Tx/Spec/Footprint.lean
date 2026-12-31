@@ -36,16 +36,16 @@ theorem Framed.written [h : Framed I l] {s : Own} {c : Cell} {v : Nat} (off : Ou
     I (c.written s v) :=
   h.same (fun a m i lt => by rw [Cell.written_slot _ _ _ (off a m i lt)]) p
 
+syntax frameReaders := " [" ident,* "]"
+
 /-- Open the given readers and specialize the frame hypothesis at each slot. -/
-macro "tx_framed" fs:(" [" ident,* "]")? : tactic => do
+macro "tx_framed" fs:(frameReaders)? : tactic => do
   let fs := fs.map (fun stx => stx.raw[1].getSepArgs.map (fun f => (⟨f⟩ : Lean.Ident))) |>.getD #[]
   let op ← if fs.isEmpty then `(tactic| skip) else `(tactic| unfold $fs* at *)
   `(tactic| (constructor; intro s t eq h; $op:tactic
-             simp only [List.forall_mem_cons, List.not_mem_nil, forall_const, true_implies,
+             simp only [List.forall_mem_cons, List.not_mem_nil, forall_const, false_implies, true_implies,
                and_true, Nat.lt_one_iff, forall_eq] at eq
-             repeat' cases ‹_ ∧ _›
-             simp only [Field.value, *] at h ⊢
-             exact h))
+             simpa only [Field.value, eq] using h))
 
 namespace Does
 variable {α β : Type} {cd : TxCall} {P : Own → Prop} {T : β → Own → Prop}

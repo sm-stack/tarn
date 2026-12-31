@@ -21,14 +21,14 @@ macro "tx_decode " d:ident : tactic =>
       | obtain ⟨arg,rest⟩ := ABI.Decodes.flag_eq rest
       | obtain ⟨arg,rest⟩ := ABI.Decodes.digest_eq rest
       | obtain ⟨arg,_,rest⟩ := ABI.Decodes.field_eq rest
-    try simp only [*]))
+    try dsimp only [External.run]))
 
 syntax methodPred := " using " term
 syntax sweepHints := " [" term,* "]"
 
 /-- Split the table. The raw form keeps the original decoder witness for
     projects with their own structured argument lemmas. -/
-elab "tx_methods" rawMode:(" raw")? pred:(methodPred)? : tactic => withMainContext do
+elab "tx_methods" rawMode:(&"raw")? pred:(methodPred)? : tactic => withMainContext do
   let env ← getEnv
   let goal ← getMainTarget
   let some (entry,ms) := (External.tables.getState env).find? (fun (e,_) => goal.getUsedConstants.contains e) |
@@ -36,7 +36,7 @@ elab "tx_methods" rawMode:(" raw")? pred:(methodPred)? : tactic => withMainConte
   let some run := goal.find? (fun e => e.isAppOfArity entry 2) | throwError "expected a call of {entry}"
   let p ← match pred with
     | some h => pure (⟨h.raw[1]⟩ : Term)
-    | none => PrettyPrinter.delab (mkLambda `r .default (mkConst ``Run) (goal.abstract #[run]))
+    | none => PrettyPrinter.delab (mkLambda `r .default (mkConst ``Run) (← kabstract goal run))
   let route := (External.doors.getState env).any fun (n,a,b) => n == entry && (a || b)
   let list := mkCIdent (entry ++ `methods)
   if route then
@@ -45,13 +45,14 @@ elab "tx_methods" rawMode:(" raw")? pred:(methodPred)? : tactic => withMainConte
     evalTactic (← `(tactic| refine External.dispatch_all (P := $p) (by first | assumption | intro; trivial) ?_))
   let rest := (← getGoals).tail
   setGoals [← getMainGoal]
-  evalTactic (← `(tactic| simp only [($list), List.forall_mem_cons]))
+  evalTactic (← `(tactic| simp only [$list:ident, List.forall_mem_cons]))
   let mut goals := #[]
   for n in ms do
     evalTactic (← `(tactic| refine And.intro ?_ ?_))
     let [g,tail] ← getGoals | throwError "unexpected method table"
     let (_,g) ← if route then g.introN 1 [`xs] else g.introN 3 [`sel,`xs,`dec]
     setGoals [g]
+    evalTactic (← `(tactic| try dsimp only [External.run]))
     if !route && rawMode.isNone then evalTactic (← `(tactic| tx_decode $(mkIdent `dec)))
     for g in ← getGoals do
       g.setTag (.mkSimple n.getString!)
@@ -71,7 +72,7 @@ private def deriveOne (prop : Term) (n : Name) (plain : Bool) (prior : NameSet) 
   let name := mkIdent (.mkSimple (n.getString! ++ "_plain"))
   let deps := body.getUsedConstants
   let usingArgs := (deps.filter prior.contains).map fun d => (⟨(mkIdent (.mkSimple (d.getString! ++ "_plain"))).raw⟩ : Term)
-  let opens := (deps.filter fun d => d.getString! == "emit" || d.getString! == "set").map mkCIdent
+  let opens := (deps.filter fun d => d matches .str _ "emit" | .str _ "set").map mkCIdent
   if plain then
     let uses := usingArgs.push (← `(True.intro))
     let fs := #[f] ++ opens
@@ -102,7 +103,7 @@ private partial def callees (n : Name) (seen : NameSet) : MetaM (NameSet × Arra
   return (visited,out.push n)
 
 open Command in
-elab "tx_derive " prop:term " for " fs:ident,+ : command => do
+elab "tx_derive " prop:term:max " for " fs:ident,+ : command => do
   let mut seen : NameSet := {}
   let plain := prop.raw.isIdent && prop.raw.getId.getString! == "Plain"
   for f in fs.getElems do
@@ -125,8 +126,8 @@ open Lean Meta Elab Tactic
 
 private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainContext do
   checkStatement
-  let given ← if hs.isEmpty then `(tactic| fail) else `(tactic| first $[| exact $hs]*)
-  if ← tryTactic (evalTactic given) then
+  let given ← if hs.isEmpty then `(tactic| fail) else `(tactic| first $[| refine $hs]*)
+  if ← tryTactic (withoutRecover <| evalTactic given) then
     if report then logInfo "entry: supplied proof"
     return
   if (← getMainTarget).isAppOf ``Upholds then
@@ -136,23 +137,37 @@ private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainCo
       (refine Tx.Asks.ofRun ?_ _ _; tx_plain [])))))
     evalTactic (← `(tactic| intro cd s ok i))
   else evalTactic (← `(tactic| intros))
-  if ← tryTactic (evalTactic given) then return
+  if ← tryTactic (withoutRecover <| evalTactic given) then return
   evalTactic (← `(tactic| tx_methods raw))
   let mut pending := #[]
   for g in ← getGoals do
     setGoals [g]
     let tag ← g.getTag
+    let method := (← g.getType).find? fun e => e.isConst && e.constName!.getString! == tag.getString!
+    let op ← match method with
+      | some e => `(tactic| unfold $(mkCIdent e.constName!))
+      | none => `(tactic| skip)
     let mut closed := false
     for (label,step) in #[("given",given),("read",← `(tactic| exact Does.reads (by assumption))),
-        ("frame",← `(tactic| (refine Does.run ?_ (by assumption);
-                                 tx_vc [Does.offWrite (by unfold Outside; simp only [List.forall_mem_cons]; intros; tx_apart) ?_];
-                                 all_goals first | assumption | exact fun _ p => p)))] do
-      if ← tryTactic (evalTactic (← `(tactic| solve | $step:tactic))) then
+        ("frame",← `(tactic| (
+            refine Does.run ?_ (by assumption)
+            $op:tactic
+            tx_vc [Does.offWrite (by
+              simp only [Outside, List.forall_mem_cons, List.not_mem_nil, false_implies,
+                forall_const, and_true, Nat.lt_one_iff, forall_eq]
+              repeat' first | apply And.intro | trivial | decide | tx_apart | intro) ?_]
+            all_goals first | assumption | exact fun _ p => p)))] do
+      if ← tryTactic (withoutRecover <| evalTactic (← `(tactic| solve | $step:tactic))) then
         if report then logInfo m!"{tag}: {label}"
         closed := true
         break
     unless closed do
-      if report then g.withContext do logInfo m!"{tag}: unresolved {← g.getType}"
+      if report then g.withContext do
+        if let some m := method then
+          if let some value := (← getConstInfo m.constName!).value? then
+            if let some w := value.find? (·.isAppOfArity ``sstore 2) then
+              logInfo m!"{tag}: check write at {w.getAppArgs[0]!}"
+        logInfo m!"{tag}: unresolved {← g.getType}"
       pending := pending.push g
   setGoals pending.toList
 

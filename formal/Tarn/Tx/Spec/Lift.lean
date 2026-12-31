@@ -170,7 +170,7 @@ syntax runtimeVia := " via " term
 
 /-- Lift a dispatch proof, or a scalar method claim. An explicit hit can
     discharge a custom decoder or a structured ABI argument. -/
-elab "tx_runtime" h:(ppSpace term)? via:(runtimeVia)? : tactic => withMainContext do
+elab "tx_runtime" h:(ppSpace colGt term)? via:(runtimeVia)? : tactic => withMainContext do
   checkStatement
   let model ← model
   let some h := h | return ← evalTactic (← `(tactic| refine ⟨_, $model, ?_⟩))
