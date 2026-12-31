@@ -1227,6 +1227,171 @@ theorem Grow.walks_ok : ∀ {ds : List Bool} {p : Grow} {x y : Stage}, p.walks g
 
 end grows
 
+/-! ### Buffer checks over literal tries
+
+The kernel checks one equality per index. List scans still use the original
+lists. Only lookups and the source length use the materialized graphs. -/
+section
+open EVM (ofStock)
+
+theorem Graph.size_of_valid {g : Nodes} {s : Graph} (v : s.Valid g) : g.length = s.size :=
+  of_decide_eq_true (Bool.and_eq_true_iff.mp v).2
+
+theorem bare_of_index {g : Nodes} {s : Graph} (v : s.Valid g) (h : index g = s.nodes) :
+    bare g = s.bare := by
+  rw [bare, h, Graph.size_of_valid v]
+  rfl
+
+theorem graph_of_index {w : Witness} {l : Graph} (v : l.Valid w.low) (h : index w.low = l.nodes) :
+    w.graph = l := by
+  rw [Witness.graph, h, Graph.size_of_valid v]
+
+/-- The only connection between the proposed tables and the original checks. -/
+structure Indexed (g : Nodes) (w : Witness) (src low : Graph) (ids : Trie Nat) : Prop where
+  source : bare g = src.bare
+  size : g.length = src.size
+  lower : w.graph = low
+  mapping : index w.ids = ids
+
+def Stand.startsIn (up : Stand) (c : Ctx) (base i : Nat) : Bool :=
+  match up.over with
+  | none => isNum c i base
+  | some (o,n) => beyond c i o (32*n)
+
+def Stand.cellIn (up : Stand) (c : Ctx) (base : Nat) (fs : List Nat) (stop : Stop) (depth a i n : Nat) : Bool :=
+  match depth with
+  | 0 => inTable c (up.startsIn c base) (up.literal base) fs stop.top a i n
+  | k+1 => up.parents[k]?.any fun (last,origin) =>
+    let start : Stand := {over := origin, most := 0}
+    inTable c (start.startsIn c base) (start.literal base) fs last a i n
+
+def Grow.cellGuardIn (c : Ctx) (g : Nodes) (base : Nat) (up : Stand) (x : Stage) : Grow → Bool
+  | .peek d i n a j _ => up.calm g [j] && up.cellIn c base x.fs x.stop d a i n
+  | .poke d i n a _ _ => up.cellIn c base x.fs x.stop d a i n
+  | _ => false
+
+def operandsIn (n : Nat) (c : Ctx) (ids : Trie Nat) (ts : List Tag) (xs : List Nat) :=
+  allBelowB n xs && exactAll P c ts (xs.map (mw ids))
+
+def peekAtIn (n : Nat) (c : Ctx) (ids : Trie Nat) (g : Nodes) (w : Witness) (stop : Stop)
+    (code : List Nat) (a j : Nat) (s : CState) : Option CState :=
+  let r := mw ids j
+  let ts := drop 1 s.tags
+  if stop.calm g [j] = true ∧ opcode code s.pc = some (ofStock .mload,s.pc+1) ∧
+      operandsIn n c ids s.tags [a] = true ∧ c.node r = some (.wvar j) ∧ fresh w.low j r ts = true then
+    some ⟨s.pc+1,.is r :: ts,stamp (remember (live r) s.mem) (fixedTable s.mem)⟩ else none
+
+def pokeAtIn (n : Nat) (c : Ctx) (ids : Trie Nat) (code : List Nat) (base a x cap : Nat)
+    (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
+  let ts := drop 2 s.tags
+  if opcode code pc = some (ofStock .mstore,pc+1) ∧ operandsIn n c ids s.tags [a,x] = true ∧
+      tidy base ts s.mem = true then
+    some ⟨pc+1,ts,stamp (remember flat s.mem) (fixedTable s.mem)⟩ else none
+
+def Grow.cellStepIn (n : Nat) (c : Ctx) (ids : Trie Nat) (g : Nodes) (w : Witness)
+    (code : List Nat) (base : Nat) (x : Stage) (t : CState) : Grow → Option Stage
+  | .peek _ _ _ a j _ => (peekAtIn n c ids g w x.stop code a j t).map ({x with fs := kept g [j] x.fs, s := ·})
+  | .poke _ _ _ a y _ => (pokeAtIn n c ids code base a y x.most t).map ({x with s := ·})
+  | _ => none
+
+def holdIn (x : Graph) (code : List Nat) (base : Nat) (s : CState) (b : Span) : Option CState :=
+  (advance x code {s with mem := tableScratch s.mem} b).bind fun t =>
+    cond (beneath base t.mem) (some (withTable t (fixedTable s.mem))) none
+
+def heldPortionIn (x : Graph) (code : List Nat) (base : Nat) (u : Cursor) : Option Cursor := do
+  let (s,ids) := u
+  let (t,rest) ← portionAt x code strideSize ({s with mem := tableScratch s.mem},ids)
+  if beneath base t.mem then some (withTable t (fixedTable s.mem),rest) else none
+
+def heldSeriesIn (x : Graph) (code : List Nat) (base last : Nat) : Nat → Cursor → Option CState
+  | 0,(s,ids) => holdIn x code base s ⟨last,ids⟩
+  | n+1,(s,ids) => (portionAt x code strideSize ({s with mem := tableScratch s.mem},ids)).bind fun (t,rest) =>
+      if beneath base t.mem then
+        heldSeriesIn x code base last n (withTable t (fixedTable s.mem),rest)
+      else none
+
+def heldReplayIn (x : Graph) (code : List Nat) (base : Nat) (s : CState) (b : Span) :=
+  heldSeriesIn x code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
+
+def Layout.belowIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) : Nat → CState → Option CState
+  | 0,_ => none
+  | n+1,s => ((l.spans.get (l.key s)).bind (heldReplayIn x code base s)).bind fun t =>
+    match l.sites.get t.pc with
+    | some 0 => match hop code t with
+      | none => some t
+      | some u => l.belowIn x code base n u
+    | _ => some t
+
+def Layout.headAtIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) (s : CState) :
+    Option (CState × CState) := do
+  let t ← l.belowIn x code base hops s
+  return (t,← l.join t)
+
+def heldHopIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
+  ((l.spans.get (l.key s)).bind (heldReplayIn x code base s)).bind fun t =>
+    if l.sites.get t.pc = some 0 then hop code t else none
+
+variable {g : Nodes} {w : Witness} {src low : Graph} {ids : Trie Nat} {l : Layout}
+  {code : List Nat} {base last : Nat}
+
+theorem heldSeriesIn_graph (n : Nat) (u : Cursor) :
+    heldSeriesIn w.graph code base last n u = heldSeries w code base last n u := by
+  induction n generalizing u with
+  | zero => cases u; rfl
+  | succ n ih =>
+    cases u
+    simp only [heldSeriesIn, heldSeries, ih]
+
+theorem heldReplayIn_graph (s : CState) :
+    heldReplayIn w.graph code base s = heldReplay w code base s := by
+  funext b
+  exact heldSeriesIn_graph _ _
+
+theorem Layout.belowIn_graph (n : Nat) (s : CState) :
+    l.belowIn w.graph code base n s = l.below w code base n s := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    simp only [Layout.belowIn, Layout.below, heldReplayIn_graph, ih]
+    rfl
+
+-- Return the original equations, so the existing consuming lemmas and
+-- the public Part declarations keep their types.
+theorem Indexed.guard {up x p} (v : Indexed g w src low ids)
+    (h : Grow.cellGuardIn src.bare g base up x p = true) : Grow.cellGuard g base up x p = true := by
+  rw [← v.source] at h
+  cases p <;> exact h
+
+theorem Indexed.step {x t p y} (v : Indexed g w src low ids)
+    (h : Grow.cellStepIn src.size low.bare ids g w code base x t p = some y) :
+    Grow.cellStep g w code base x t p = some y := by
+  rw [← v.size, ← v.lower, ← v.mapping] at h
+  cases p <;> exact h
+
+theorem Indexed.below {n s t} (v : Indexed g w src low ids)
+    (h : l.belowIn low code base n s = some t) : l.below w code base n s = some t := by
+  rwa [← v.lower, Layout.belowIn_graph] at h
+
+theorem Indexed.headAt {s t} (v : Indexed g w src low ids)
+    (h : l.headAtIn low code base s = some t) : l.headAt w code base s = some t := by
+  rwa [← v.lower, Layout.headAtIn, Layout.belowIn_graph] at h
+
+theorem Indexed.hop {s t} (v : Indexed g w src low ids)
+    (h : heldHopIn l low code base s = some t) : heldHop l w code base s = some t := by
+  rwa [← v.lower, heldHopIn, heldReplayIn_graph] at h
+
+theorem Indexed.portion {u t} (v : Indexed g w src low ids)
+    (h : heldPortionIn low code base u = some t) : heldPortion w code base u = some t := by
+  rw [← v.lower] at h
+  exact h
+
+theorem Indexed.series {u t n} (v : Indexed g w src low ids)
+    (h : heldSeriesIn low code base last n u = some t) : heldSeries w code base last n u = some t := by
+  rwa [← v.lower, heldSeriesIn_graph] at h
+
+end
+
 section
 variable (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
 
