@@ -603,6 +603,15 @@ private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
     return some (mkApp4 (mkConst ``Link.xor_lt) (x.getArg! 0) x.appArg! a b)
   bounded? x
 
+private def maskChoice (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``decision 3 do return none
+  let x := e.getArg! 1
+  let y := e.appArg!
+  let some hx ← carryBound x | return none
+  let some hy ← carryBound y | return none
+  let h := mkApp5 (mkConst ``maskDecision) (e.getArg! 0) x y hx hy
+  return some {expr := (← inferType h).appArg!, proof? := some h}
+
 private def tableWord (v : Expr) : MetaM (Option Expr) := do
   let some h ← carryBound v | return none
   return some (mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) v h)
@@ -1245,7 +1254,14 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       let (leaves,rest) := pending.partition fun (_,deps) => deps.all ready.contains
       if leaves.isEmpty then throwError "recursive action helpers {pending}"
       for (helper,_) in leaves do
-        let link ← linkHelper name helper lifted closed {base with post}
+        -- Arithmetic decisions belong to the helper. A later pass over
+        -- the caller could otherwise branch on a decision found only in
+        -- a dependent bound, leaving its value inside the named body.
+        let bodyPost (e : Expr) : Simp.SimpM Simp.Step := do
+          if valueHelpers.contains helper then
+            if let some r ← maskChoice e then return .done r
+          post e
+        let link ← linkHelper name helper lifted closed {base with post := bodyPost}
         links.modify (·.insert helper link)
       pending := rest
     -- The same with joins, and whether there was one to make.
@@ -1446,12 +1462,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     if (value.find? (·.isAppOf ``Link.poke)).isSome then
       let mask (e : Expr) : Simp.SimpM Simp.Step := do
         unless e.isAppOfArity ``decision 3 do return .continue
-        let x := e.getArg! 1
-        let y := e.appArg!
-        let some hx ← carryBound x | throwError "cannot mask an unbounded choice {x.getAppFn}"
-        let some hy ← carryBound y | throwError "cannot mask an unbounded choice {y.getAppFn}"
-        let h := mkApp5 (mkConst ``maskDecision) (e.getArg! 0) x y hx hy
-        return .done {expr := (← inferType h).appArg!, proof? := some h}
+        let some r ← maskChoice e | throwError "cannot mask an unbounded choice {e}"
+        return .done r
       let (r,_) ← Simp.main value (← Simp.mkContext {zeta := false, iota := false, maxSteps := 1000000}) (methods := {post := mask})
       return (r.expr,← mkEqTrans proof (← r.getProof))
     let pre (e : Expr) : Simp.SimpM Simp.Step := do
