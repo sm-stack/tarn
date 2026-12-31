@@ -387,17 +387,20 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     let mut run ← match held with
       | some base => claim (← `(heldSeries $w $code $base (($span).steps % strideSize) 0 $u = some $stop))
       | none => claim (← `(series ($w).graph $code (($span).steps % strideSize) 0 $u = some $stop))
-    for h in checks do
-      run ← if held.isSome then `(held_step $h $run) else `(series_step $h $run)
+    for h in checks, j in [:checks.length] do
+      run ← if held.isSome then `(held_step (n := $(quote j)) $h $run) else `(series_step (n := $(quote j)) $h $run)
     let ends ← claim (← `(($l).sites.get ($stop).pc ≠ some 0))
-    let proof ← if held.isSome then `(held_next $found $run $ends) else `(direct_next $found $run $ends)
+    let proof ← match held with
+      | some base => `(held_next (l := $l) (w := $w) (code := $code) (base := $base) (s := $s) (b := $span) (t := $stop) $found $run $ends)
+      | none => `(direct_next $found $run $ends)
     return (stop,proof)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
     | .ending b cuts t => do
       let (stop,run) ← replaySpan (← `(($x).s)) b cuts t (some base)
       let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
-      `(Grow.endsAt_ok $run $end_)
+      `(Grow.endsAt_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
+        (x := $x) (p := $p) (t := $stop) $run $end_)
     | .walk ds y rest => do
       let (at_,way) := (← stage y,← steps ds)
       let first ← claim (← `(($p).walks $g $w $l $code $base $fin $up $turn $way $x = some $at_))
