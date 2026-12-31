@@ -136,12 +136,17 @@ impl Asked {
 
 /// Query compiled declarations after the usual source and shadow checks.
 /// Never splice a returned name into the probe before validating it.
-fn public_claims(module: &str, strict: bool) -> Result<Vec<Asked>> {
+fn public_claims(module: &str, strict: bool, foreign: Option<&str>) -> Result<Vec<Asked>> {
     write_changed(".lake/Closure.lean", &format!(
         "{}\nrun_cmd liftTermElabM (Closure.publicClaims \"{module}\".toName)\n", include_str!("Closure.lean")))?;
     let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
     let line = text.lines().rev().find_map(|s| s.strip_prefix("PublicClaims ")).ok_or("missing theorem inventory")?;
-    let names: Vec<String> = serde_json::from_str(line)?;
+    expand_claims(module, serde_json::from_str(line)?, strict, foreign)
+}
+
+/// An ordinary module can contain compiler claims. Apply the same pin
+/// check after discovering their names as for an explicit request.
+fn expand_claims(module: &str, names: Vec<String>, strict: bool, foreign: Option<&str>) -> Result<Vec<Asked>> {
     if names.is_empty() {
         return Err(format!("{module} declares no public theorems").into());
     }
@@ -149,7 +154,12 @@ fn public_claims(module: &str, strict: bool) -> Result<Vec<Asked>> {
         if !valid_name(&n) {
             return Err(format!("cannot audit theorem name {n:?} in {module}").into());
         }
-        Ok(Asked { all: false, strict: strict || compiler(&n), name: format!("{module}.{n}") })
+        let name = format!("{module}.{n}");
+        let strict = strict || compiler(&name);
+        if let Some(error) = foreign.filter(|_| strict) {
+            return Err(error.to_owned().into());
+        }
+        Ok(Asked { all: false, strict, name })
     }).collect()
 }
 
@@ -696,9 +706,9 @@ impl Request {
         let version = String::from_utf8(run_command(Command::new("lean").arg("--version"))?)?;
         let (active, foreign) = toolchain(&version, file.as_deref());
         // Another Lean may fail on the probe, so say why first.
-        if let Some(e) = foreign.filter(|_| self.0.iter().any(|asked| asked.strict)) {
+        if let Some(e) = foreign.as_ref().filter(|_| self.0.iter().any(|asked| asked.strict)) {
             println!("{active}");
-            return Err(e.into());
+            return Err(e.clone().into());
         }
         let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
         let toolchain = String::from_utf8(run_command(Command::new("lean").arg("--print-prefix"))?)?;
@@ -728,7 +738,7 @@ impl Request {
         if let [one] = &placed[..] {
             if one.asked.all {
                 let module = &one.asked.name;
-                expanded = public_claims(module, one.asked.strict)?;
+                expanded = public_claims(module, one.asked.strict, foreign.as_deref())?;
                 placed = expanded.iter().map(|asked| Placed {
                     asked,
                     modules: vec![(module.clone(), asked.name[module.len() + 1..].to_string())],
@@ -933,6 +943,20 @@ mod tests {
         assert!(owner("Tarn.Tx.Rules", dir, dir, &text) == Owner::Library);
         assert!(owner("Run", dir, dir, &text) == Owner::Project);
         assert!(owner("Run", Path::new("elsewhere"), dir, &text) == Owner::Package);
+    }
+
+    #[test]
+    fn compiler_claims_discovered_after_expansion_require_the_pin() {
+        let (_, mismatch) = toolchain("Lean (version 4.35.0, other)", Some(PIN));
+        let other = mismatch.as_deref();
+        assert!(expand_claims("Spec", vec!["word".into()], false, other).is_ok());
+        for compiler in ["Verified", "Created", "Bundled"] {
+            let names = vec!["word".into(), format!("{compiler}.bytecode")];
+            let err = expand_claims("Spec", names.clone(), false, other).err().unwrap();
+            assert_eq!(err.to_string(), other.unwrap());
+            let claims = expand_claims("Spec", names, false, None).unwrap();
+            assert!(!claims[0].strict && claims[1].strict);
+        }
     }
 
     #[test]
