@@ -4,7 +4,7 @@
    other knowledge of memory is given up. No span holds this instruction
    (`localOp`). The bytes are bytes: nothing says that a call runs them. -/
 import Tarn.Tx.Loop
-import Tarn.Tx.Calls
+import Tarn.Tx.Typed
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -34,7 +34,7 @@ def codeCopy (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (a off : N
     else none
   | _ => none
 
-private theorem rebinds {g cd ts} : ∀ {e st} js xs, (∀ j ∈ js, ∃ r, fresh g j r ts = true) →
+theorem rebinds {g cd ts} : ∀ {e st} js xs, (∀ j ∈ js, ∃ r, fresh g j r ts = true) →
     Stack g cd e ts st → Stack g cd (assign e js xs) ts st
   | _, _, [], _, _, h => h
   | _, _, _::_, [], _, h => h
@@ -42,33 +42,39 @@ private theorem rebinds {g cd ts} : ∀ {e st} js xs, (∀ j ∈ js, ∃ r, fres
     obtain ⟨r,hr⟩ := fr j (List.mem_cons_self ..)
     exact rebinds js xs (fun k hk => fr k (List.mem_cons_of_mem _ hk)) (rebind hr x h)
 
-private theorem held {g cd e mem} : ∀ (rs : List Nat) (a : Nat),
+theorem heldOver {g cd e mem ws} (base : Holding g cd e ws mem) : ∀ (rs : List Nat) (a : Nat),
     (∀ i r, rs[i]? = some r → loadWord mem (a+32*i) = value g cd e r) →
-    MemOk P cd.toCall Kernel.noLoops e g (atWords a rs) mem
-  | [], _, _ => memOk_nil' _
+    MemOk P cd.toCall Kernel.noLoops e g (atWords a rs ++ ws) mem
+  | [], _, _ => base
   | r::rs, a, h => fun asm ha => by
     have lt := loadWord_lt mem a
     have eq := h 0 r rfl
     rw [Nat.mul_zero,Nat.add_zero] at eq
     refine holds_here (w := Seg.word a _) (a := a) rfl ⟨eq,lt⟩ (fun k h1 h2 => ?_) (fun _ _ => rfl) (fun _ _ => lt)
-      (held rs (a+32) (fun i q hq => ?_) asm ha)
+      (heldOver base rs (a+32) (fun i q hq => ?_) asm ha)
     · have h2 : k < a + 32 := h2
       rw [Nat.zero_add,getD_loadWord _ a (by omega : k - a < 32),Nat.add_sub_cancel' h1]
     · have := h (i+1) q hq
       rwa [show a+32*(i+1) = a+32+32*i by omega] at this
 
-private theorem picked (f : Nat → Nat) : ∀ n i k, k < n → (pick f n i)[k]? = some (f (i+k))
+private theorem held {g cd e mem} (rs : List Nat) (a : Nat)
+    (h : ∀ i r, rs[i]? = some r → loadWord mem (a+32*i) = value g cd e r) :
+    MemOk P cd.toCall Kernel.noLoops e g (atWords a rs) mem := by
+  rw [← List.append_nil (atWords _ _)]
+  exact heldOver (memOk_nil' _) rs a h
+
+theorem picked (f : Nat → Nat) : ∀ n i k, k < n → (pick f n i)[k]? = some (f (i+k))
   | 0, _, _, h => by omega
   | n+1, i, 0, _ => rfl
   | n+1, i, k+1, h => by
     rw [pick,List.getElem?_cons_succ,picked f n (i+1) k (by omega)]
     congr 2; omega
 
-private theorem pick_length (f : Nat → Nat) : ∀ n i, (pick f n i).length = n
+theorem pick_size (f : Nat → Nat) : ∀ n i, (pick f n i).length = n
   | 0, _ => rfl
-  | n+1, i => congrArg Nat.succ (pick_length f n (i+1))
+  | n+1, i => congrArg Nat.succ (pick_size f n (i+1))
 
-private theorem pick_mem {f : Nat → Nat} {x} : ∀ {n i}, x ∈ pick f n i → ∃ k, x = f k
+theorem pick_mem {f : Nat → Nat} {x} : ∀ {n i}, x ∈ pick f n i → ∃ k, x = f k
   | n+1, i, h => by
     rcases List.mem_cons.mp h with rfl | h
     · exact ⟨i,rfl⟩
@@ -83,7 +89,7 @@ private theorem copied (bs : List Nat) (off dst n i : Nat) (mem : Nat → Nat) (
   rw [ite_eq_left ⟨by omega,by omega⟩,Nat.mod_mod]
   congr 2; omega
 
-private theorem zipped {js ws : List Nat} {i j x : Nat} (h : js[i]? = some j) (k : ws[i]? = some x) :
+theorem zipped {js ws : List Nat} {i j x : Nat} (h : js[i]? = some j) (k : ws[i]? = some x) :
     (j,x) ∈ js.zip ws :=
   List.mem_of_getElem? (i := i) (by rw [List.getElem?_zip_eq_some]; exact ⟨h,k⟩)
 
@@ -125,7 +131,7 @@ theorem codeCopy_ok {z g w code cd} {ex : Extra} {s a off js t k} (v : Valid g w
     obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hq
     have small : i < js.length := (List.getElem?_eq_some_iff.mp hj).1
     rw [copied _ _ _ _ _ _ small]
-    have val := assigned e js _ nd (pick_length _ _ _).symm (j,codeWord bs (value g cd e off) i)
+    have val := assigned e js _ nd (pick_size _ _ _).symm (j,codeWord bs (value g cd e off) i)
       (zipped hj (by rw [picked _ _ _ _ small,Nat.zero_add]))
     rw [show value w.low cd _ (w.atN j) = _ from
       Kernel.den_wvar _ _ _ _ _ (ctx_node v.low (name (List.mem_of_getElem? hj)).1)]

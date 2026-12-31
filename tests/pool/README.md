@@ -1,6 +1,6 @@
 # A constant product pool
 
-[Main.lean](formal/Main.lean) is a pool of two tokens with shares, a fee on
+[Main.lean](src/Main.lean) is a pool of two tokens with shares, a fee on
 swaps of which the owner gets a sixth, and the two price sums that a
 time-weighted average is taken from. It is a held-out project: it was written
 to see what the optimizer makes of a method with many live words and of two
@@ -26,7 +26,7 @@ the first depositor against rounding. Do not deploy it.
 
 ## What is proved
 
-`Verified.bytecode` in [Statements](formal/Statements.lean) states that the
+`Verified.bytecode` in [Statements](src/Statements.lean) states that the
 runtime followed by any three words behaves as `dispatch` **if the account's
 code is exactly that**, for every answer of the tokens. `Created.bytecode`
 covers the creation frame for any argument bytes. Both depend on

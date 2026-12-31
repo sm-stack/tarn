@@ -35,7 +35,7 @@ fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
 
 /// A till that owes 50 of the first token and 70 of the second.
 fn world(one: &str, two: &str) -> World {
-    let mut world = World::new(&load_code("../tests/arms/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/arms/src/Witness.hex"));
     world.deploy(ONE, &from_hex(one));
     world.deploy(TWO, &from_hex(two));
     for (slot, value) in [(0, n(50) | n(70) << 128), (1, word(ONE)), (2, word(TWO)), (3, n(9) << 128 | n(5))] {

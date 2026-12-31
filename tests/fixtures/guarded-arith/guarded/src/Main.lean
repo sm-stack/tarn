@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open scoped Tarn.Surface.Unchecked
 open Tarn.Surface
 
@@ -11,7 +11,6 @@ def refineRoot (y seed : Nat) : May Nat := kernel_do
     z := x
   return z
 
-@[external "isqrt(uint256)(uint256)"]
 def isqrt [CallCtx] (y : U256) : May U256 := kernel_do
   if y <= 3 then return if y == 0 then 0 else 1
   -- Start at the next power of two above the root.
@@ -25,7 +24,6 @@ def checkedMul (a b : U256) : May U256 := kernel_do
   require! c / a == b, Tarn.wordBytes 0x11
   return c
 
-@[external "computeSwapOut(uint256,uint256,uint256)(uint256)"]
 def computeSwapOut [CallCtx] (amountIn reserveIn reserveOut : U256) : May U256 := kernel_do
   require! amountIn > 0, Tarn.wordBytes 0x30
   require! reserveIn > 0, Tarn.wordBytes 0x31
@@ -37,3 +35,5 @@ def computeSwapOut [CallCtx] (amountIn reserveIn reserveOut : U256) : May U256 :
   require! den >= scaled, Tarn.wordBytes 0x11
   require! den > 0, Tarn.wordBytes 0x13
   return num / den
+
+contract [isqrt "isqrt(uint256)(uint256)", computeSwapOut "computeSwapOut(uint256,uint256,uint256)(uint256)"]

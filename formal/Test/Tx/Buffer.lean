@@ -24,20 +24,22 @@ variable (g : Nodes) (w : Witness) (code : List Nat) (base stop : Nat) (s : CSta
 def rest (n : Nat) : Named :=
   [("flat",(drop n s.tags).all flat),("beneath",beneath base (remember flat s.mem))]
 
-def putParts (x stop' : Nat) : Named :=
-  [("opcode",decide (opcode code s.pc = some (ofStock .mstore,s.pc+1))),("operands",operands g w s.tags [stop,x]),
+def putParts (x stop' : Nat) (cap : Nat) : Named :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
+  [("opcode",decide (opcode code pc = some (ofStock .mstore,pc+1))),("operands",operands g w s.tags [stop,x]),
    ("plus",plus (bare g) stop' stop 32)] ++ rest base s 2
 
-theorem put_parts (x stop') : (putWord g w code base stop stop' x s).isSome = (putParts g w code base stop s x stop').holds := by
+theorem put_parts (x stop' cap) : (putWord g w code base stop stop' x cap s).isSome = (putParts g w code base stop s x stop' cap).holds := by
   unfold putWord putParts rest Named.holds tidy
   dsimp only
   split <;> simp_all
 
-def rawParts (off len stop' : Nat) : Named :=
-  [("opcode",decide (opcode code s.pc = some (ofStock .cdcopy,s.pc+1))),("operands",operands g w s.tags [stop,off,len]),
+def rawParts (off len stop' : Nat) (cap amount : Nat) : Named :=
+  let pc := PackedCall.boundedPc code (PackedCall.boundedPc code s.pc 1 cap) 3 amount
+  [("opcode",decide (opcode code pc = some (ofStock .cdcopy,pc+1))),("operands",operands g w s.tags [stop,off,len]),
    ("sumOf",sumOf (bare g) stop' stop len)] ++ rest base s 3
 
-theorem raw_parts (off len stop') : (putRaw g w code base stop stop' off len s).isSome = (rawParts g w code base stop s off len stop').holds := by
+theorem raw_parts (off len stop' cap amount) : (putRaw g w code base stop stop' off len cap amount s).isSome = (rawParts g w code base stop s off len stop' cap amount).holds := by
   unfold putRaw rawParts rest Named.holds tidy
   dsimp only
   split <;> simp_all
@@ -59,11 +61,12 @@ theorem bytes_parts (off len last stop') :
     · rename_i no _ _ _ _ _ _ _ h; exact absurd h (no _ _ _ _ _ _)
     · rfl
 
-def partParts (n x y stop' : Nat) : Named :=
-  [("some",decide (0 < n ∧ n < 32)),("opcode",decide (opcode code s.pc = some (ofStock .mstore,s.pc+1))),
+def partParts (n x y stop' : Nat) (cap : Nat) : Named :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
+  [("some",decide (0 < n ∧ n < 32)),("opcode",decide (opcode code pc = some (ofStock .mstore,pc+1))),
    ("operands",operands g w s.tags [stop,y]),("raised",raised (bare g) y x n),("plus",plus (bare g) stop' stop n)] ++ rest base s 2
 
-theorem part_parts (n x y stop') : (putPart g w code base stop stop' n x y s).isSome = (partParts g w code base stop s n x y stop').holds := by
+theorem part_parts (n x y stop' cap) : (putPart g w code base stop stop' n x y cap s).isSome = (partParts g w code base stop s n x y stop' cap).holds := by
   unfold putPart partParts rest Named.holds tidy
   dsimp only
   split <;> simp_all
@@ -107,11 +110,12 @@ theorem look_parts (q j) : (lookB g w stop code s q j).isSome = (boundParts g st
   cases (stop : Stop).calm g [j] <;> simp
 
 def holdParts (b : DAG.Span) : Named :=
-  [("span",(advance w.graph code s b).isSome),("beneath",(advance w.graph code s b).all fun t => beneath base t.mem)]
+  let span := advance w.graph code {s with mem := tableScratch s.mem} b
+  [("span",span.isSome),("beneath",span.all fun t => beneath base t.mem)]
 
 theorem hold_parts (b) : (hold w code base s b).isSome = (holdParts w code base s b).holds := by
   unfold hold holdParts Named.holds
-  cases e : advance w.graph code s b with
+  cases e : advance w.graph code {s with mem := tableScratch s.mem} b with
   | none => simp
   | some t => cases h : beneath base t.mem <;> simp [h]
 
@@ -121,7 +125,7 @@ def liesParts (size : Nat) (l : Lead) (off : Nat) (len : Tag) : Named :=
         ("lead",checkOuts P (bare w.low) s.mem off (l.xs.map w.atN))]
     | some sel => [("base",decide (28 ≤ off ∧ off - 28 + 32 * (l.xs.length+1) = base)),("nodes",allBelowB g.length (sel::l.xs)),
         ("lead",checkOuts P (bare w.low) s.mem (off-28) ((sel::l.xs).map w.atN))]) ++
-    [("less",less (bare g) size stop off),("length",operands g w [len] [size])]
+    [("less",less (bare g) size stop off),("length",wordOperand g w [len] size)]
 
 theorem lies_parts (size l off len) : Lead.lies g w base stop size s l off len = (liesParts g w base stop s size l off len).holds := by
   unfold Lead.lies liesParts Named.holds
@@ -231,12 +235,12 @@ def way (l : Layout) : Way := l.way c.w c.code c.base
 
 /-- A step, by the rules of the checker. -/
 def stride (l : Layout) (stop : Nat) (fs : List Nat) (s : CState) : Grow → Option (Grow × List Nat × Nat × CState)
-  | .put x stop' p => ((c.way l).go s).bind fun t => (putWord c.g c.w c.code c.base stop stop' x t).map (p,fs,stop',·)
+  | .put x stop' p => ((c.way l).go s).bind fun t => (putWord c.g c.w c.code c.base stop stop' x 0 t).map (p,fs,stop',·)
   | .bytes off len last stop' p => ((c.way l).go s).bind fun t =>
     (putBytes c.g c.w c.code c.base stop stop' off len last t).map (p,fs,stop',·)
-  | .raw off len stop' p => ((c.way l).go s).bind fun t => (putRaw c.g c.w c.code c.base stop stop' off len t).map (p,fs,stop',·)
-  | .part n x y stop' p => ((c.way l).go s).bind fun t => (putPart c.g c.w c.code c.base stop stop' n x y t).map (p,fs,stop',·)
-  | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code c.base fs t q j).map (p,kept c.g [j] fs,stop,·)
+  | .raw off len stop' p => ((c.way l).go s).bind fun t => (putRaw c.g c.w c.code c.base stop stop' off len 0 0 t).map (p,fs,stop',·)
+  | .part n x y stop' p => ((c.way l).go s).bind fun t => (putPart c.g c.w c.code c.base stop stop' n x y 0 t).map (p,fs,stop',·)
+  | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code c.base fs t q j).map (p,readFacts c.g q j fs,stop,·)
   | .look q j p => ((c.way l).go s).bind fun t => (lookB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
   | .take f size (.log ts) p => ((c.way l).go s).bind fun t =>
     ((DAG.Out.log ts).leads c.g c.w c.code (atLit (f.lead.lies c.g c.w c.base stop size t)) (elem · fs) t).bind fun u => (shut u).map (p,fs,stop,·)
@@ -262,10 +266,10 @@ def next : Grow → Grow
 def asks (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Named × Nat × Option CState :=
   let kept := remember flat s.mem
   match p with
-  | .put x stop' _ => (putParts c.g c.w c.code c.base stop s x stop',stop',some ⟨s.pc+1,drop 2 s.tags,kept⟩)
+  | .put x stop' _ => (putParts c.g c.w c.code c.base stop s x stop' 0,stop',some ⟨PackedCall.boundedPc c.code s.pc 1 0+1,drop 2 s.tags,kept⟩)
   | .bytes off len last stop' _ => (bytesParts c.g c.w c.code c.base stop s off len last stop',stop',some ⟨s.pc+2,drop 5 s.tags,kept⟩)
-  | .raw off len stop' _ => (rawParts c.g c.w c.code c.base stop s off len stop',stop',some ⟨s.pc+1,drop 3 s.tags,kept⟩)
-  | .part n x y stop' _ => (partParts c.g c.w c.code c.base stop s n x y stop',stop',some ⟨s.pc+1,drop 2 s.tags,kept⟩)
+  | .raw off len stop' _ => (rawParts c.g c.w c.code c.base stop s off len stop' 0 0,stop',some ⟨PackedCall.boundedPc c.code (PackedCall.boundedPc c.code s.pc 1 0) 3 0+1,drop 3 s.tags,kept⟩)
+  | .part n x y stop' _ => (partParts c.g c.w c.code c.base stop s n x y stop' 0,stop',some ⟨PackedCall.boundedPc c.code s.pc 1 0+1,drop 2 s.tags,kept⟩)
   | .read q j _ => (readParts c.g c.w c.code c.base stop s fs q j,stop,reads c.g c.w c.code s fs q j)
   | .look q j _ => let r := look c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
   | .done size => (outParts c.g c.w c.code c.base stop s size c.lead (elem · fs) c.out,stop,match c.out with
@@ -340,21 +344,21 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
     go (xs,stop,t) fs
   | .require i _ p =>
     let (b,t) ← span c.w c.code s none (some i)
-    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {OrderedText.state t}"
     let (d,_) ← span c.w c.code v none
     let e ← follow p (learn (bare c.g) 16 true i fs) stop u
     return {e with spans := (s.pc,b) :: (v.pc,d) :: e.spans}
   | .fork i a b =>
     let (r,t) ← span c.w c.code s none (some i)
-    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"condition {i} at PC {t.pc}, {OrderedText.state t}"
     let yes ← follow a (learn (bare c.g) 16 true i fs) stop u
     let no ← follow b (learn (bare c.g) 16 false i fs) stop v
     return {no with spans := (s.pc,r) :: yes.spans ++ no.spans}
   | .loop h at_ pace body rest =>
-    headed c.g c.w c.code l h body.binds true s (fun j => do
+    headed [] c.g c.w c.code l h body.binds true s (fun _ j => do
       let (b,u) ← span c.w c.code j none (some h.test)
-      let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-      let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") none body [] at_ x
+      let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {OrderedText.state u}"
+      let d ← grown [] c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") none body [] at_ x
         (some ⟨pace.last at_,0,turned c.w h j,at_,y,settles c.w h.js body.binds y⟩)
       return ({d with spans := (j.pc,b) :: d.spans},y)) fun y => follow rest (kept c.g h.ids fs) at_ y
 
@@ -371,7 +375,7 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
 
 def find : Except String (Spans × Joins) := do
   let (b,t) ← span c.w c.code (cut 0 []) none (some 3)
-  let some (u,v) := DAG.fork c.g c.w c.code t 3 | throw s!"no guard at PC {t.pc}, {Gen.state t}"
+  let some (u,v) := DAG.fork c.g c.w c.code t 3 | throw s!"no guard at PC {t.pc}, {OrderedText.state t}"
   let (d,_) ← span c.w c.code v none
   let some u := begin c.g c.base 4 u | throw "no buffer"
   let e ← c.follow c.steps (learn (bare c.g) 16 true 3 []) 4 u
@@ -1085,7 +1089,7 @@ private def flow (c : Turns) : Flow := .loop c.head c.body (.finish [])
 private def find (c : Turns) (fs : List Nat) : Except Fault (Spans × Joins) := do
   let search (p : Flow) (x : CState) (turn : Option CState) (fs : List Nat) :=
     discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none (turn.map (·,none)) fs
-  let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun j => do
+  let d ← headed [] turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun _ j => do
     let (b,u) ← span turnWitness c.code j none (some c.head.test)
     let some (x,y) := DAG.fork turnNodes turnWitness c.code u c.head.test | throw "no test"
     let d ← search c.body x (some (turned turnWitness c.head j)) fs

@@ -6,5 +6,5 @@ optimizer = true
 optimizer_runs = 10000
 out = ".tarn/forge-out"
 cache_path = ".tarn/forge-cache"
-fs_permissions = [{ access = "read", path = "./.tarn" }, { access = "read", path = "./fixtures" }]
+fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./fixtures" }]
 fuzz = { runs = 512 }

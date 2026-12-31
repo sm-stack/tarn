@@ -1,6 +1,6 @@
 # Tarn examples
 
-Start with [a sum over calldata](highlevel/src/Main.lean). The `@[external]`
+Start with [a sum over calldata](highlevel/src/Main.lean). The `contract`
 entry folds a Solidity `uint256[]` into one word. Its [manifest](highlevel/Tarn.toml)
 calls `sum` by name and checks both a three-element sum and a malformed offset.
 
@@ -30,7 +30,7 @@ The vault is the end of the
 and has commands of its own. For the others, run `tarn test` in any directory
 containing a `Tarn.toml` to compile the
 fast layout and run the example cases in revm. Run `tarn build` there for
-the optimized runtime in `.tarn/out/`.
+the optimized runtime in `out/`.
 
 ## More high-level contracts
 

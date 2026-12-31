@@ -1,4 +1,3 @@
-kind = "tx"
 name = "permit"
 entry = "dispatch"
 constructor = "create"

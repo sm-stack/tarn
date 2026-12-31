@@ -1,7 +1,7 @@
 use super::ops::pack_low;
 use super::structured::joined;
 use super::{
-    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, RECOVER,
+    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, closed_call,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 use crate::lower::{LOp, MemDomain};
@@ -530,12 +530,47 @@ impl<'a> Builder<'a> {
                         call.call = Some(TailSite::Call(u32::MAX));
                     }
                     Head => self.enter_turns(id, ops),
-                    Recover => {
-                        self.store_words(id, &args, 0, ops);
-                        self.emit(ops, &[], false, false, r, 0, 3151, None);
+                    ClosedSlice(address) => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, r, 0, 168, None);
                         let op = ops.last_mut().unwrap();
-                        op.tail = RECOVER.to_vec();
-                        op.relocate(RelocKind::Recover(0), 0, RECOVER.len());
+                        let [hi, lo] = address.to_be_bytes();
+                        // DAG.sliceCode. Input at 32, cleared output at zero.
+                        op.tail = vec![0x81,0x90,0x60,32,0x37,0x5f,0x5f,0x52,0x5f,0x60,32,0x91,0x60,32,
+                            0x61,hi,lo,0x5f,0x19,0xfa,0x61,0,0,0x57,0x5f,0x5f,0xfd,0x5b,0x5f,0x51];
+                        op.relocate(RelocKind::Closed { wide: true, room: 0 }, 0, op.tail.len());
+                    }
+                    Probe(address, len) => {
+                        self.store_words(id, &args, 128, ops);
+                        self.emit(ops, &[], false, false, r, 0, 152, None);
+                        let [ah, al] = address.to_be_bytes();
+                        let [hi, lo] = len.to_be_bytes();
+                        // DAG.probeCode clears the four output words before the call.
+                        ops.last_mut().unwrap().tail = vec![
+                            0x5f, 0x5f, 0x52, 0x5f, 0x60, 32, 0x52, 0x5f, 0x60, 64, 0x52, 0x5f, 0x60, 96, 0x52,
+                            0x60, 128, 0x5f, 0x61, hi, lo, 0x60, 128, 0x61, ah, al, 0x5f, 0x19, 0xfa,
+                        ];
+                    }
+                    Closed(address) => {
+                        self.store_words(id, &args, 0, ops);
+                        let (bytes, kind) = closed_call(address, args.len());
+                        // As for open calls, charge input-dependent work in the execution profile.
+                        let words = args.len() as u32;
+                        let work = match address {
+                            1 => 3000,
+                            2 => 60 + 12 * words,
+                            3 => 600 + 120 * words,
+                            4 => 15 + 3 * words,
+                            6 => 150,
+                            7 => 6000,
+                            8 => 45000 + 34000 * (words / 6),
+                            256 => 6900,
+                            _ => 0,
+                        };
+                        self.emit(ops, &[], false, false, r, 0, 151 + work, None);
+                        let op = ops.last_mut().unwrap();
+                        op.tail = bytes;
+                        op.relocate(kind, 0, op.tail.len());
                     }
                     Finish | Carry | Check | Panic(_) | Refuse(_) => {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
@@ -549,7 +584,7 @@ impl<'a> Builder<'a> {
                 if let (Data(_), Some(held)) = (op, self.held.get_mut(&region)) {
                     held.iter_mut().take(32).for_each(|byte| *byte = None);
                 }
-                if let Some(at) = op.result_at() {
+                if let Some(at) = op.result_at(xs.words().len()) {
                     let held = self.held.entry(region).or_default();
                     held.resize(held.len().max(at + 32), None);
                     (0..32).for_each(|j| held[at + j] = Some((id as u32, j as u8)));
@@ -1063,7 +1098,14 @@ impl<'a> Builder<'a> {
         }
         for instruction in &mut ops[before..] {
             if instruction.result == r || matches!(op, LOp::Effect(..)) {
-                instruction.traits = Some(op.traits());
+                let mut traits = op.traits();
+                // Only these stores target fixed whole words that checkClosed
+                // or checkProbe reads from memory when it reaches the call.
+                use crate::graph::Effect::{Closed, Probe};
+                if matches!(op, LOp::Effect(Closed(_) | Probe(..), ..)) && instruction.tail == [0x52] {
+                    traits.writes = traits.writes | MemDomain::PRECOMPILE_SCRATCH;
+                }
+                instruction.traits = Some(traits);
             }
         }
         // Between the start of a buffer and what takes it a word that is kept

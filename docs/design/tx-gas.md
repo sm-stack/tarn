@@ -36,6 +36,14 @@ that costs more is listed below the table, also one within the 16.
 `make check-tx` ends with it, and an optimization goes in only if it passes.
 Build the projects first.
 
+Consecutive checked arithmetic with the same panic bytes can share one
+jump. Successful calls pay for fewer tests of control flow. A call that
+would fail early can finish the straight-line arithmetic for the remaining
+checks before reverting with exactly the same bytes. This extra arithmetic
+is an approved exception to the 16-gas limit on failures. A different panic,
+a selector or length check, an effect, a hash or a loop boundary ends the
+run. The exception does not change the budget for successful calls.
+
 The order in which a table asks for its methods is outside that rule: the build
 [chooses it](../../formal/Tarn/Tx/DESIGN.md) for the whole table, and a method can
 [cost more](#what-the-order-of-the-table-costs) than in the order of the source.

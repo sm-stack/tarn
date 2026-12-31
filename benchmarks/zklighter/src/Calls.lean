@@ -1,5 +1,5 @@
 import Tarn.Precompiles
-import Tarn.Prelude
+import Tarn
 open Tarn.Core
 open Tarn.Surface
 

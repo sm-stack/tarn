@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.34;
 
-import {BroadcasterDeploy} from "../.tarn/out/BroadcasterDeploy.sol";
-import {IBroadcaster} from "../.tarn/out/IBroadcaster.sol";
+import {BroadcasterDeploy} from "../out/BroadcasterDeploy.sol";
+import {IBroadcaster} from "../out/IBroadcaster.sol";
 
 interface Vm {
     struct Gas {

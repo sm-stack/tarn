@@ -8,7 +8,7 @@ TARN := ../../target/release/tarn
 .PHONY: check regen carry audit
 
 check: regen carry
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test packed -- --ignored
 
 regen:
@@ -18,7 +18,7 @@ regen:
 
 carry:
 	cd carry && ../$(TARN) build --runs $(RUNS)
-	cd carry/formal && lake build +Negative
+	cd carry/src && lake build +Negative
 
 audit: check
 	$(TARN) audit --summary

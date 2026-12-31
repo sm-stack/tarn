@@ -10,7 +10,7 @@ run_cmd do
   let env ← getEnv
   let errors := (Tarn.Tx.errors.getState env).map fun (sig,name,_) => (name,sig)
   let file := ".lake/Witness.source"
-  Tarn.Project.writeSpans `@ENTRY@ 0 file "formal" errors
+  Tarn.Project.writeSpans `@ENTRY@ 0 file "src" errors
   let some (.defnInfo entry) := env.find? `@ENTRY@ | return
   let #[_,receive,miss] := entry.value.getAppArgs | return
   unless entry.value.isAppOf ``Tarn.Tx.External.route do return

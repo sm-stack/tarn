@@ -1,4 +1,4 @@
-//! What the Lake package of a stateful project may be configured to do.
+//! What the Lake package of a project may be configured to do.
 //! `lakefile.toml` is not Lean, so no scan of the sources reads it, and it can
 //! have Lake compile other files, or with other options, than were scanned.
 //! It may hold the keys listed here and no others.
@@ -42,21 +42,6 @@ pub(super) fn check(root: &Path) -> Result<()> {
     }
     // Last, since this may ask the network.
     for (url, rev) in walk.gits.into_iter().chain(clone) {
-        clone::official(&url, &rev)?;
-    }
-    Ok(())
-}
-
-/// Check the package that Tarn writes for a stateless project: that Lake reads
-/// its `lakefile.toml`, and that the library comes from its own history if
-/// `source`, the URL and the revision in Tarn.toml, has it come from git.
-pub(super) fn generated(root: &Path, source: Option<(&str, &str)>) -> Result<()> {
-    toml_only(root)?;
-    let (_, clone) = locked(root)?;
-    if let Some((url, rev)) = source {
-        cloned(root, "tarn", url, rev).map_err(|e| format!("Tarn.toml: {e}"))?;
-    }
-    for (url, rev) in source.map(|(url, rev)| (url.to_owned(), rev.to_owned())).into_iter().chain(clone) {
         clone::official(&url, &rev)?;
     }
     Ok(())
@@ -365,13 +350,12 @@ mod tests {
         let files = Command::new("git").args(["ls-files", "*Tarn.toml"]).output().unwrap();
         let mut count = 0;
         for file in String::from_utf8(files.stdout).unwrap().lines() {
-            let formal = Path::new(file).with_file_name("formal");
-            if fs::read_to_string(file).unwrap().contains("kind") && formal.is_dir() {
-                check(&formal).unwrap_or_else(|e| panic!("{file}: {e}"));
-                count += 1;
-            }
+            let src = Path::new(file).with_file_name("src");
+            check(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            Project::parse(&fs::read_to_string(file).unwrap()).unwrap_or_else(|e| panic!("{file}: {e}"));
+            count += 1;
         }
-        assert!(count > 30, "{count}");
+        assert!(count > 100, "{count}");
     }
 
     /// The package over the bridge, before Lake runs and after it has written

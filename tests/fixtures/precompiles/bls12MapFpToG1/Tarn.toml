@@ -1,5 +1,4 @@
 name = "bls12mapfptog1"
-tarn_path = "../../../.."
 
 [[test]]
 name = "bls12MapFpToG1 four words"

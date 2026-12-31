@@ -1,7 +1,7 @@
 # Flags as conditions
 
 What `Core.req` and `if` take beside comparisons of words
-([the design](../../formal/Tarn/Tx/DESIGN.md)). [Main.lean](formal/Main.lean) has a
+([the design](../../formal/Tarn/Tx/DESIGN.md)). [Main.lean](src/Main.lean) has a
 method for each kind:
 
 | Method | Conditions |
@@ -16,7 +16,7 @@ method for each kind:
 tick that changes the liquidity where it is reached. It has none of its prices. A unit
 of the price costs one of the amount.
 
-[Statements.lean](formal/Statements.lean) proves the runtime. `make check` also
+[Statements.lean](src/Statements.lean) proves the runtime. `make check` also
 runs each method in revm beside the same method in Rust
 ([test](../../evmrun/tests/flags.rs)): `same` and `either` with 400 inputs each, and
 `swap` from 1,800 states and arguments, among them calls that revert, that reach the limit,

@@ -266,6 +266,9 @@ structure Reading where
       in the terms the reader handles; here is the `E` it stands for,
       whether that is a field element, and the level it was made at. -/
   atoms : Std.HashMap MVarId (Expr × Bool × Nat) := {}
+  /-- Scalar expressions already lowered in this ordered block. A repeated
+      use can share a word binding, even across inlined helper calls. -/
+  scalars : Std.HashMap Expr (Expr × Bool) := {}
   /-- What is read only when it is used: a function, or the rest of a body
       that may revert. Each is a metavariable too; here is the term and
       what the variables around it are. -/
@@ -545,7 +548,7 @@ def frameRecord (env : Environment) (t : Name) : Bool :=
   recordType env t || t == ``U256 || t == ``Word256
 
 def recordFields? (t : Expr) : MetaM (Option (Name × Array Expr)) := do
-  if t.isAppOf ``CallArray || t.isConstOf `Tarn.Prelude.BytesSlice || t.isConstOf `Tarn.Surface.BytesSlice then
+  if t.isAppOf ``CallArray then
     return some (t.getAppFn.constName! ++ `mk, #[mkConst ``Nat, mkConst ``Nat])
   let .const c [] := t | return none
   unless recordType (← getEnv) c do return none

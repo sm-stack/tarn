@@ -13,7 +13,7 @@ KoalaBear with quartic extension X⁴ − 3.
 [osaka.json](osaka.json) contains per-opcode counts and gas, runtime hashes,
 route counts and mutation names.
 
-## Osaka results
+## Previous stateless Osaka results
 
 These measurements use **one valid CompactShrink proof**. Raw and Mode 3
 encode that same proof. The optimizer used the raw call for layout selection
@@ -27,8 +27,8 @@ Mode 3 totals. The satellite count excludes the wrapper.
 
 The verifier uses `tarn_do` with literal loop bounds and named
 [workspace layouts](src/Params.lean).
-The [manifest](Tarn.toml) selects which functions share a frame.
-The build accepted all 49 trials.
+The compiler discovers frame boundaries and prices the linked contracts
+with the CompactShrink profile in the [manifest](Tarn.toml).
 
 Compared with the [previous single-satellite measurement](https://github.com/sm-stack/tarn/blob/5dc8aa9/benchmarks/ziren/osaka.json),
 the two-satellite bundle adds 1,644 runtime bytes and 408,394 deployment gas
@@ -115,15 +115,13 @@ Foundry 1.7.1 and solc 0.8.30. Run from the repository root.
 
 ```sh
 export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)"
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
-tarn test
-tarn build --strict-trials -j 2 --opt-jobs 2
+tarn build
 tarn audit --summary
-tarn audit -j 2
-tarn test --profile
+tarn audit
 forge test -j 2 -vv
 cargo run --release -p bench -- ziren-measure > .tarn/osaka.json
 ```
@@ -133,7 +131,7 @@ The measurement checks both ABI hashes and copies the raw call to
 after measurement. The native Lean executable imports Main directly.
 Run `cargo run --release -p bench -- check-integrity ziren` to check the bundle.
 Verification, audit and the 24 EVM mutation checks use the release bundle
-in `.tarn/out`. Forge deploys the generated
+in `out`. Forge deploys the generated
 creation code via the deterministic deployer and checks every Tarn runtime.
 The separate Mode 3 wrapper expands the packet and calls Main.
 Use the named gas logs for this fixture. Forge's test totals include file
@@ -158,6 +156,7 @@ transaction receipts with the release revm opcode trace.
   checks paired byte reversal, chip transcript serialization, field products,
   tensor sums, WHIR rows and monomial evaluations against simpler computations.
 - The Lean theorem relates the deployed raw runtime to the source for
-  every modeled call with the required satellite code. Protocol soundness,
+  padded calldata whose size plus the largest forwarded prefix is below
+  2²⁵⁶, given the required satellite and ROM code. Protocol soundness,
   transport decoding, deployment and physical gas bounds are outside that
   statement.

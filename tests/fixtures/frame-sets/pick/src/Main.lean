@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def tagged (a b : U256) : Pure Bytes32 := tarn_do
@@ -8,7 +8,9 @@ def tagged (a b : U256) : Pure Bytes32 := tarn_do
   let w ← z + 11
   return ⟨w.val, w.2⟩
 
-@[external] def pick (a b : U256) : Pure Bytes32 := tarn_do
+def pick (a b : U256) : Pure Bytes32 := tarn_do
   if a > b then
     return ← tagged a b
   return ← tagged b a
+
+contract [pick]

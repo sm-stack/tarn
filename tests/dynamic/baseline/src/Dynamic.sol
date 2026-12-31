@@ -5,7 +5,7 @@ interface Guard {
     function check(address who, bytes calldata a, bytes calldata b) external;
 }
 
-/// What tests/dynamic/formal/Main.lean says, as one would write it here.
+/// What tests/dynamic/src/Main.lean says, as one would write it here.
 contract Dynamic {
     address internal constant SENTINEL = address(1);
     mapping(address => address) internal owners;

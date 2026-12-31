@@ -1,5 +1,5 @@
 /- An entry that returns 40 bytes: a word and the first eight bytes of another. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 /-- The type that the entry returns, by another name. -/

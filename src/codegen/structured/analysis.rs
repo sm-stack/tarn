@@ -4,17 +4,101 @@ use std::sync::OnceLock;
 use crate::{effort, graph::Parts};
 use crate::codegen::{order_untried, repeats, slots, untried, worked};
 
+/// Shared by all copies of one entry. The key is the ordinal of the Head
+/// in the source graph. Both the lowered indices and PCs change by schedule.
+#[derive(Clone, Default)]
+pub struct HeatProfile {
+    samples: std::sync::Arc<OnceLock<BTreeMap<usize, u64>>>,
+    file: std::path::PathBuf,
+}
+
+impl HeatProfile {
+    pub fn new(file: std::path::PathBuf) -> Self { Self { file, ..Default::default() } }
+
+    fn measure(&self, built: &Structured, keys: &BTreeMap<usize, usize>) -> BTreeMap<usize, u64> {
+        let mut sites = HashMap::new();
+        for (&head, lp) in &built.heat.heads {
+            if lp.trips.is_some() { continue; }
+            let (Some(&key), Some(body)) = (keys.get(&head), lp.body) else { continue };
+            sites.insert(lp.header, (key, false));
+            sites.insert(body, (key, true));
+        }
+        if sites.is_empty() { return BTreeMap::new(); }
+        let Ok(file) = std::fs::File::open(&self.file) else { return BTreeMap::new() };
+        let Ok(cases) = serde_json::from_reader::<_, Vec<(u64, String, String)>>(file) else { return BTreeMap::new() };
+        let code = built.linked();
+        let mut counts = BTreeMap::<usize, [u128; 2]>::new();
+        for (weight, value, data) in cases {
+            if weight == 0 || !data.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+            let Ok(value) = value.parse::<U256>() else { continue };
+            if value > U256::MAX >> 1 { continue; }
+            let data = evmrun::from_hex(&data);
+            let world = evmrun::World::new(&code).sending(value);
+            if !world.affords(&data) { continue; }
+            let (out, trace) = world.profile(&data);
+            if out.error.is_some() || trace.starved { continue; }
+            let mut previous = None;
+            for (i, call) in trace.calls.iter().enumerate() {
+                if call.depth != trace.calls[0].depth || call.code != evmrun::TARGET { continue; }
+                let end = trace.calls.get(i+1).map_or(trace.steps.len(), |next| next.step);
+                for &(pc, op, _) in &trace.steps[call.step..end] {
+                    if let Some(&(key, body)) = sites.get(&pc) {
+                        // Only a Next jumps back to the dedicated head.
+                        // A foot test jumps to the body instead. Count both
+                        // kinds of body visit, but only fresh entries.
+                        if body || previous != Some(0x56) {
+                            counts.entry(key).or_default()[usize::from(body)] += u128::from(weight);
+                        }
+                    }
+                    previous = Some(op);
+                }
+            }
+        }
+        counts.into_iter().filter_map(|(key, [entries, turns])| {
+            (entries != 0).then(|| (key, ((turns + entries / 2) / entries) as u64))
+        }).collect()
+    }
+}
+
 /// Keep the source and its projection together. Only the projection gets
 /// cached regions. Turns, subfunctions and rewritten array graphs have their
 /// own inputs even when they have the same number of operations.
 pub struct Analysis {
     pub(super) low: Lowered,
+    profile: Option<(HeatProfile, BTreeMap<usize, usize>)>,
     pub(super) tree: OnceLock<Result<Lowered, LayoutError>>,
     pub(super) regions: [OnceLock<Result<layout::Regions, LayoutError>>; 2],
     pub(super) jumps: narrow::Placements,
 }
 
+/// All dispatches and mixes of one search use the same ordered projection,
+/// witness numbering and base. Nothing cached escapes this borrow.
+pub struct MethodSearch<'a> {
+    analysis: &'a Analysis,
+    places: &'a Places,
+    base: usize,
+    pub(super) cache: arm_cache::Cache,
+}
+
+impl MethodSearch<'_> {
+    pub fn low(&self) -> &Lowered { self.analysis.low() }
+
+    pub fn uniform(&self, trials: &[Options]) -> Vec<Option<Structured>> {
+        self.analysis.uniform_with(self.places, trials, self.base, Analysis::workers(), Some(&self.cache))
+    }
+
+    pub fn emit(&self, opt: &Options) -> Result<Structured, String> {
+        self.analysis.emit_cached(self.places, opt, self.base, Some(&self.cache))
+    }
+
+    pub fn counts(&self) -> (usize, usize) { self.cache.counts() }
+}
+
 impl Analysis {
+    pub fn methods<'a>(&'a self, places: &'a Places, base: usize) -> MethodSearch<'a> {
+        MethodSearch { analysis: self, places, base, cache: Default::default() }
+    }
+
     /// The most layouts at once, in all processes of a build together
     /// (`slots`).
     pub fn workers() -> usize {
@@ -24,25 +108,74 @@ impl Analysis {
     }
 
     pub fn new(low: Lowered) -> Self {
-        Self { low, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
+        Self { low, profile: None, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
+    }
+
+    pub fn with_profile(mut self, profile: &HeatProfile, source: &crate::graph::FGraph, copy: &crate::words::Shared) -> Self {
+        use crate::graph::{Effect::Head, FNode};
+        let heads = source.nodes.iter().enumerate().filter(|(_, op)| matches!(op, FNode::Effect(Head, ..)));
+        let mut keys = BTreeMap::new();
+        for (key, (id, _)) in heads.enumerate() {
+            let Some(&origin) = copy.to.get(id) else { continue };
+            let origin = copy.same.get(origin as usize).copied().unwrap_or(origin);
+            if let Some(head) = self.low.origin.iter().position(|&v| v == origin) {
+                keys.insert(head, key);
+            }
+        }
+        self.profile = Some((profile.clone(), keys));
+        self
+    }
+
+    pub(super) fn measured(&self, head: usize) -> Option<u64> {
+        let (profile, keys) = self.profile.as_ref()?;
+        profile.samples.get()?.get(keys.get(&head)?).copied()
     }
 
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        emit_frame(Frame { low: &self.low, analysis: Some(self) }, places, opt, base)
+        self.emit_cached(places, opt, base, None)
+    }
+
+    fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, String> {
+        let cache = cache.filter(|_| self.ready() && opt.limit == u64::MAX);
+        let mut built = emit_frame(Frame { low: &self.low, analysis: Some(self), cache }, places, opt, base)?;
+        if let Some((profile, keys)) = &self.profile {
+            if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
+                // Reuse the first feasible layout, before sharing or searching
+                // the other schedules. No extra layout or witness is built.
+                profile.samples.get_or_init(|| profile.measure(&built, keys));
+                for (&head, lp) in &mut built.heat.heads {
+                    lp.trips = lp.trips.or_else(|| self.measured(head));
+                }
+                built.price_turns();
+            }
+        }
+        Ok(built)
     }
 
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        let jobs = Self::workers().min(trials.len());
-        let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
-        // Keep a process-wide budget on its original thread. The ordered
-        // tree must already have interned its parts before taking a snapshot.
-        if jobs < 2 || effort::limited() || self.tree.get().is_none() || trials.iter().any(|o| o.project) {
-            return trials.iter().map(emit).collect();
-        }
+        self.uniform_with(places, trials, base, Self::workers(), None)
+    }
+
+    // Project frames and relocations belong to each emission. The ordered
+    // tree must have interned its parts before workers take their snapshots.
+    // Keep budgets on the caller and sample loop heat in form order.
+    fn ready(&self) -> bool {
+        let sampling = self.profile.as_ref().is_some_and(|(profile, keys)| !keys.is_empty() && profile.samples.get().is_none());
+        !effort::limited() && self.tree.get().is_some() && !sampling
+    }
+
+    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+        if self.ready() { workers } else { 1 }
+    }
+
+    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize, cache: Option<&arm_cache::Cache>) -> Vec<Option<Structured>> {
+        let jobs = self.uniform_jobs(workers).min(trials.len());
+        let emit = |opt| worked(|| self.emit_cached(places, opt, base, cache)).0.ok();
+        if jobs < 2 { return trials.iter().map(emit).collect(); }
 
         let parts = Parts::since(0);
         let count = repeats::counting();
@@ -75,7 +208,7 @@ impl Analysis {
             }).collect();
             let mut all = Vec::with_capacity(trials.len());
             for handle in handles {
-                let (batch, done, retry, counts, added) = handle.join().unwrap();
+                let (batch, done, retry, counts, added) = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 additions.push(added);
                 effort::layouts(done.layouts);
                 effort::sums(done.sums);
@@ -99,8 +232,9 @@ impl Analysis {
 pub(super) struct Frame<'a> {
     pub low: &'a Lowered,
     pub analysis: Option<&'a Analysis>,
+    pub cache: Option<&'a arm_cache::Cache>,
 }
 
 impl<'a> From<&'a Lowered> for Frame<'a> {
-    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None } }
+    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, cache: None } }
 }

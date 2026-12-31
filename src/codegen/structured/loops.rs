@@ -140,10 +140,7 @@ impl<'a> Emitter<'a> {
             let work = super::WORK.with(|w| w.get());
             let untried = super::UNTRIED.with(|f| f.get());
             let mut best = current.clone();
-            let turns = match self.low.ops[count as usize] {
-                LOp::Num(k) => u64::try_from(k).unwrap_or(u64::MAX),
-                _ => self.opt.turns,
-            };
+            let turns = self.heat.counted.get(&self.numbers[l]).copied().unwrap_or(self.opt.turns);
             let price = |shape: &Shape| -> Option<u128> {
                 let body = self.turn_of(&at, l, shape, &[], need).ok()?;
                 if !self.opt.entry_cost { return Some(body.into()); }
@@ -381,16 +378,9 @@ impl<'a> Emitter<'a> {
 
     fn turn_options(&self, l: usize) -> Options {
         let mut opt = self.body_opt;
-        // For a loop with a break the literal count is only a ceiling.
-        // In project search also price literals at the expected trip count.
-        // push_const can then use PUSH0 NOT for W-1. The checker recognizes
-        // pred via ADD with that literal, never via SUB with one.
-        if opt.project && !opt.objects && self.low.loops[l].body.stop_at.is_some() {
-            opt.runs = self.opt.runs.saturating_mul(opt.turns.max(1));
-        } else if !opt.objects && opt.runs != u64::MAX {
-            if let Some(LOp::Num(n)) = self.low.loops[l].count.map(|i| self.low.ops[i as usize]) {
-                opt.runs = self.opt.runs.saturating_mul(u64::try_from(n).unwrap_or(u64::MAX));
-            }
+        if !opt.objects && (opt.runs != u64::MAX || opt.project && self.low.loops[l].body.stop_at.is_some()) {
+            let trips = self.heat.counted.get(&self.numbers[l]).copied().unwrap_or(opt.turns);
+            opt.runs = self.opt.runs.saturating_mul(trips);
         }
         opt
     }

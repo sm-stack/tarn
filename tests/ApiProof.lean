@@ -1,3 +1,4 @@
+import Tarn
 import Api
 import ApiWitness
 
@@ -27,7 +28,8 @@ theorem viewCall (cd : TxCall) (pre : Own) :
 
 /-- error: @[payable] requires a Tx, View or Query method -/
 #guard_msgs in
-@[external, payable] def invalidPayment : Tarn.Surface.Pure Tarn.U256 := pure 1
+@[payable]
+def invalidPayment : Tarn.Surface.Pure Tarn.U256 := pure 1
 
 /-- info: 'Verified.encodedCall' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Verified.encodedCall

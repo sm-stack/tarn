@@ -82,7 +82,7 @@ fn call(name: &str, types: &str, words: &[U256]) -> Vec<u8> {
 }
 
 fn world() -> World {
-    World::new(&load_code("../tests/places/formal/Witness.hex"))
+    World::new(&load_code("../tests/places/src/Witness.hex"))
 }
 
 /// The words that a call returns, or the bytes that it reverts with.

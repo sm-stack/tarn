@@ -1,3 +1,4 @@
+import Tarn
 import Whir
 open Tarn.Surface Airbender
 open scoped Tarn.Surface.WordOps
@@ -23,3 +24,8 @@ def verify : Pure (List Nat) := Pure.withCall <| tarn_do
     require! (← terminal result) == 1
     -- The registry expects the public input first, then the chain hash.
     return [loadWord 40, loadWord 72]
+
+/-- The ordered entry verifies the packed calldata without changing storage. -/
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)
+
+plain_kernel dispatch

@@ -138,11 +138,28 @@ def route (signature : String) : Except String (Nat × Nat × Array Nat) := do
 
 open Lean
 
-/-- Keep declared order within each module, including imported project sources. -/
+/-- Imported siblings can register the same handler without seeing one another.
+    Check them at import time, even when the importing module declares no table. -/
+def mergeRoutes (groups : Array (Array (Name × String))) : IO (Array (Name × String)) := do
+  let mut seen : NameMap String := {}
+  let mut methods := #[]
+  for group in groups do
+    for (handler, sig) in group do
+      if let some previous := seen.find? handler then
+        unless previous == sig do
+          throw <| IO.userError s!"conflicting ABI signature for {handler}: already registered as {previous}, requested {sig}"
+      else
+        seen := seen.insert handler sig
+        methods := methods.push (handler, sig)
+  return methods
+
+-- Keep the simple extension's per-module rows for probes that read them as data.
 initialize routes : SimplePersistentEnvExtension (Name × String) (Array (Name × String)) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := Array.flatten
+  registerPersistentEnvExtension {
+    mkInitial := pure ([], #[])
+    addEntryFn := fun (localRows, all) row => (row :: localRows, all.push row)
+    addImportedFn := fun groups => do return ([], ← mergeRoutes groups)
+    exportEntriesFn := fun s => s.1.reverse.toArray
   }
 
 end Tarn.ABI

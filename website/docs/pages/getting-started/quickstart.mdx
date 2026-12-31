@@ -12,165 +12,32 @@ It assumes `tarn` is on your `PATH` ([Installation](/getting-started/installatio
 ## Create a project
 
 ```sh
-tarn init sum
-cd sum
-```
-
-With a `tarn` that you built from source, run `tarn init sum --local`: the project
-then takes the Lean library from your checkout.
-
-`tarn init` writes `src/Main.lean` and `Tarn.toml`. You commit these two paths;
-everything under `.tarn/` is generated.
-
-:::code-group
-
-```lean [src/Main.lean]
-import Tarn.Prelude
-open Tarn.Surface
-
-@[external]
-def add (a b : U256) : Pure U256 := tarn_do
-  require! b != 0, stringPayload "zero increment"
-  let sum ← a + b
-  return sum
-```
-
-```toml [Tarn.toml]
-name = "sum"
-entry = "add"
-optimizer_runs = 200
-tarn_git = "https://github.com/sm-stack/tarn"
-tarn_rev = "<commit of your release>"
-
-[[test]]
-name = "two plus three"
-fn = "add"
-args = [2, 3]
-returns = [5]
-
-[[test]]
-name = "short call"
-fn = "add"
-revert = ""
-```
-
-:::
-
-`tarn init` writes the commit of your release binary, or with `--local` an absolute
-`tarn_path` of your checkout in place of `tarn_git` and `tarn_rev`, and two starter
-`[[test]]` smoke checks so `tarn test` works immediately. For
-production contracts, add `[[profile]]` fixtures (`calldata_file = "fixtures/..."`)
-for profile-guided layout optimization and write full contract test suites in
-Foundry (`forge test`) below.
-
-`Pure U256` means the function can read calldata, return one unsigned word, or
-revert. Bind checked actions with `←` and pure values with `:=`.
-
-## Build and audit it
-
-```sh
-tarn test
+tarn init counter --local
+cd counter
+tarn check
 tarn build
+tarn audit --claim Statements.Verified.bytecode
 tarn audit
+tarn test
 ```
 
-Each command stops at its first failure:
+Use `--local` with a source build. A release binary uses its own commit by default.
+The counter includes a Foundry test, so install Forge to run `tarn test`.
 
-| Command | What it checks |
-| --- | --- |
-| `tarn test` | Runs the `[[test]]` cases in revm on a fast build. |
-| `tarn build` | Searches layouts against your `[[profile]]` fixtures, selects the cheapest runtime, checks `Verified.bytecode`, confirms that two altered runtimes are rejected and writes the ABI and Solidity files. |
-| `tarn audit` | Compares bytes against `Verified.code` and replays all modules with `leanchecker --fresh`. |
+## Read the entry
 
-While iterating, `tarn check` only elaborates the source, and `tarn build --fast`
-makes a smaller layout search and leaves the proof out. `tarn audit --summary`
-prints the ABI table, the entry, safety notes and axioms.
+Open `src/Main.lean`. It imports `Tarn`, defines a storage field and declares
+`contract dispatch [count, increment]`. The name `dispatch` matches `entry` in
+`Tarn.toml`. The getter has grade `View`, while `increment` writes storage and
+has grade `Tx`. A calldata-only method can use `Pure` in the same list.
 
-```console
-  Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed
-```
+The Lake package lives in `src/`. Its `lakefile.toml` specifies the Tarn library.
+Review the generated code in `out/` and the theorem in `src/Statements.lean`.
+The claim report identifies the premises, definitions and library pins to read.
+The separate audit replays the proof.
 
-The generated theorem lives in `.tarn/Statements.lean`:
+## Check a property
 
-```lean
-∀ (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own),
-  Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))
-```
-
-## Test with Foundry (Forge)
-
-Real Tarn projects write their contract test suites and differential fuzz tests
-in Foundry (`forge test`). `tarn build` writes two files under
-`.tarn/out/`: the interface (`ISum.sol`) and the deployment library
-(`SumDeploy.sol`). No `forge-std` install is required:
-
-:::code-group
-
-```toml [foundry.toml]
-[profile.default]
-solc_version = "0.8.34"
-evm_version = "osaka"
-out = ".tarn/forge/out"
-cache_path = ".tarn/forge/cache"
-```
-
-```solidity [test/Sum.t.sol]
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
-
-import {ISum} from "../.tarn/out/ISum.sol";
-import {SumDeploy} from "../.tarn/out/SumDeploy.sol";
-
-contract SumTest {
-    ISum private sum;
-
-    function setUp() public {
-        sum = SumDeploy.deploy();
-    }
-
-    function testAdd() external view {
-        require(sum.add(2, 3) == 5);
-    }
-
-    function testOverflowPanics() external view {
-        (bool ok, bytes memory data) = address(sum).staticcall(
-            abi.encodeCall(ISum.add, (type(uint256).max, 1))
-        );
-        require(!ok);
-        require(
-            keccak256(data) ==
-                keccak256(abi.encodeWithSignature("Panic(uint256)", 0x11))
-        );
-    }
-}
-```
-
-:::
-
-```sh
-tarn build
-forge test -vv
-```
-
-You can also run built-in differential fuzzing against the Lean evaluator with
-`tarn test --fuzz 128`, and measure execution gas by opcode class and loop with
-`tarn test --profile`.
-
-## Deploy and audit on chain
-
-Fetch the deployed runtime bytes and hand them to `tarn audit`:
-
-```sh
-cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
-tarn audit deployed.hex
-```
-
-A single differing byte fails the audit with its exact offset. See
-[Auditing Deployed Bytecode](/verification/auditing).
-
-## Next
-
-- [Benchmarks](/benchmarks/overview): all 11 stateless runtimes, whole contracts and upstream baselines
-- [tarn_do Imperative DSL](/guide/tarn-do): loops, branches, and early exits
-- [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with Lean proofs
-- [CLI Commands](/reference/cli): every command and flag
+Read `src/Spec.lean` to see how `tarn_spec` proves that the getter returns the
+stored count. Run `tarn audit --claim Spec.count_value` to inspect that proof.
+Continue with the [counter tutorial](/getting-started/stateful).

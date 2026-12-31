@@ -12,8 +12,8 @@ name = "osakaBridge"
 path = "../../../bridges/ethlib"
 
 [[require]]
-name = "contract"
-path = "../.tarn"
+name = "airbender"
+path = "../src"
 
 [[lean_lib]]
 name = "Composition"

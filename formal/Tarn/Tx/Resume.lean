@@ -1,33 +1,37 @@
-/- How the proof of a large entry goes over several modules. A command that makes
-   one declaration after another leaves out those that a module imported has
-   made, and stops after so many of its own. The module that imports this one
-   runs the same command and goes on there. Nothing is taken on trust: what
-   uses a declaration states it again, and the kernel compares the two.
-   `Segments` has the option `tarn.checks`. -/
+/- Run the same generator in a data module, sibling checks and a join.
+   Each check sees only data. The join uses the proofs by name and the
+   kernel checks their types. -/
+import Tarn.Tx.Reader
 import Lean
 
 namespace Tarn.Tx.DAG.Resume
 open Lean Elab Command
 
-/-- After how many theorems this module ends, or 0. -/
-private def limit : CommandElabM Nat := return (← getOptions).get `tarn.checks 0
+open Obligation
 
-/-- Whether another module goes on after this one. -/
-def partly : CommandElabM Bool := return (← limit) != 0
+private def budget : CommandElabM Nat := do
+  let opts ← getOptions
+  let limit := if opts.get `tarn.pageChecks false then pageBin else Obligation.bin
+  let n := opts.get `tarn.shardWeight 0
+  return if n == 0 then limit else min n limit
 
-/-- The end of what this module proves, with what it leaves. A build reads that
-    and writes one more module, or none where the claim is all that is left. -/
-def stop {α : Type} (left := "the claim is for another module") : CommandElabM α :=
-  throw (.error .missing (.tagged `tarn.checks left))
+private def shard : CommandElabM Nat := return (← getOptions).get `tarn.shard 0
 
-/-- Run `x` up to its end or to where `tarn.checks` ends it, and say why. -/
-def upTo (x : CommandElabM Unit) : CommandElabM Unit := do
-  try x catch
-    | .error at_ m => if m.hasTag (· == `tarn.checks) then logInfo m else throw (.error at_ m)
-    | e => throw e
+def fanout : CommandElabM Bool := return (← getOptions).contains `tarn.shard
+def partly := fanout
 
-/-- Whether `name` is still to be made here. The claim is what a command makes
-    last, so one of this module is of a command before this one. -/
+/-- The cursor belongs to this invocation of tx_segments, including the
+    commands issued by Regional. It is discarded when the command ends. -/
+private def cursor : CommandElabM (Nat × Nat) := do
+  let opts ← getOptions
+  return (opts.get `tarn.currentShard 1,opts.get `tarn.usedWeight 0)
+
+private def selectShard (weight : Nat) : CommandElabM Nat := do
+  let (index,used) ← cursor
+  let (i,w) := if used > 0 && used + weight > (← budget) then (index+1,weight) else (index,used+weight)
+  modifyScope fun s => {s with opts := (s.opts.set `tarn.currentShard i).set `tarn.usedWeight w}
+  return i
+
 def missing (name : Name) : CommandElabM Bool := do
   let env ← getEnv
   let full := (← getCurrNamespace) ++ name
@@ -35,26 +39,69 @@ def missing (name : Name) : CommandElabM Bool := do
     throwError "this module has stated {full} already"
   return !env.contains full
 
-/-- How many theorems this module has in the namespace. -/
-private def made : CommandElabM Nat := do
+private def Job.run : Job → CommandElabM Unit
+  | .command c => elabCommand c
+  | .valid name nodes graph n => liftTermElabM <| Read.addValid name nodes graph n
+
+def checkShard : CommandElabM Bool := do
+  unless ← fanout do return false
+  let i ← shard
+  if i == 0 then return false
   let space ← getCurrNamespace
-  return (← getEnv).constants.foldStage2 (fun n name c => if c.isTheorem && space.isPrefixOf name then n+1 else n) 0
+  let weight ← budget
+  let tasks := (jobs.getState (← getEnv)).filter fun j => j.space == space && j.budget == weight && j.index == i
+  if tasks.isEmpty then throwError "no checks for shard {i} of {space} at weight {weight}"
+  for t in tasks do t.job.run
+  return true
 
-/-- Make the theorem `name` by `x`, unless it is there. -/
-def once (name : Name) (x : CommandElabM Unit) : CommandElabM Unit := do
+/-- Data can discharge one bin locally. The join sees exactly the same
+    checked declarations whether they came from Data or its siblings. -/
+def stop {α : Type} : CommandElabM α :=
+  throw (.error .missing (.tagged `tarn.endData "end of data"))
+
+def upTo (x : CommandElabM Unit) : CommandElabM Unit := withScope id do
+  try x catch
+    | .error at_ m =>
+      unless m.hasTag (· == `tarn.endData) do throw (.error at_ m)
+      let (bins,used) ← cursor
+      let fits := bins == 1 && used ≤ (← budget)
+      let space ← getCurrNamespace
+      if fits then
+        for t in jobs.getState (← getEnv) do
+          if t.space == space && t.budget == (← budget) then t.job.run
+      report "checks" .anonymous (if fits then 0 else bins)
+    | e => throw e
+
+private def schedule (name : Name) (job : Job) (kind : Kind) (n : Nat) : CommandElabM Unit := do
   unless ← missing name do return
-  if (← partly) && (← limit) ≤ (← made) then stop "the rest is for another module"
-  x
+  if ← fanout then
+    let weight := kind.weight n
+    let task : Scheduled := ⟨← getCurrNamespace,name,kind,weight,← budget,← selectShard weight,job⟩
+    modifyEnv fun env => jobs.addEntry env task
+    return
+  job.run
 
-/-- The name that `c` declares. -/
+def valid (name : Name) (nodes graph : Expr) (size : Nat) : CommandElabM Unit := do
+  schedule name (.valid ((← getCurrNamespace) ++ name) nodes graph size) .graph size
+
 private def declares (c : Syntax) : Option Name :=
   if c[0].isToken "kernel_rfl" then some c[1].getId
   else (c.find? (·.isOfKind ``Parser.Command.declId)).map (·[0].getId)
 
-/-- `elabCommand`, by `once` where `c` has a name. -/
-def run (c : Syntax) : CommandElabM Unit :=
+def obligation (kind : Kind) (size : Nat) (c : Syntax) : CommandElabM Unit := do
   match declares c with
-  | some name => once name (elabCommand c)
-  | none => elabCommand c
+  | some name =>
+    if (c.find? (·.isToken "def")).isSome then
+      if ← missing name then elabCommand c
+    else schedule name (.command c) kind size
+  | none => unless ← fanout do elabCommand c
+
+def weighted (weight : Nat) := obligation .page weight
+
+def run (c : Syntax) : CommandElabM Unit := obligation .basic 1 c
+
+/-- Glue terms can mention sibling proofs, so only the join elaborates them. -/
+def glue (c : Syntax) : CommandElabM Unit := do
+  unless ← fanout do run c
 
 end Tarn.Tx.DAG.Resume

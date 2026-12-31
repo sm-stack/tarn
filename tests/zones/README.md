@@ -1,6 +1,6 @@
 # Structs and lists in each other, written
 
-What the contract of [Main.lean](formal/Main.lean) sends, logs and returns has
+What the contract of [Main.lean](src/Main.lean) sends, logs and returns has
 structs and lists inside each other, laid out as Solidity encodes them. The types
 are those that Seaport sends to a zone and to a conduit. The contract is made for
 the writer and is of no use otherwise.
@@ -19,7 +19,7 @@ An argument of the first five lies in the calldata. Each word with a type of its
 own is tested, the rest is copied, and every place is a new one: nothing depends on
 where a list lies in the calldata.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for every calldata.
+[Statements.lean](src/Statements.lean) proves the runtime for every calldata.
 What a call sends is in that theorem as `encoded` of the arguments. That `encoded`
 gives the bytes of Solidity's encoding is `encoded_eq` in
 [AbiArgs](../../formal/Tarn/Proof/AbiArgs.lean), for values of every type.

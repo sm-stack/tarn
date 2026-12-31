@@ -17,9 +17,9 @@ toolchains.
    proving that the runtime bytes match your source on every call. Compose
    `Verified.bytecode` with protocol proofs (such as the `leanSPHINCS-160`
    soundness bridge), prove stateless invariants with
-   [`Tarn.Spec` and `vcgen`](/verification/tarn-spec), or prove stateful
+   [`tarn_spec`](/verification/tarn-spec), or prove stateful
    invariants across reentrancy with
-   [`Tarn.Tx.Claims` and `tx_spec`](/verification/stateful-specs).
+   [`Tarn.Tx.Claims` and `tarn_spec`](/verification/stateful-specs).
 2. **Measured gas across real contracts, verifiers, and kernels.**
    - **[Stateful contracts & libraries](/benchmarks/contracts)**: full
      [Morpho Blue](/benchmarks/contracts#morpho-blue) cuts `supply` gas by 6.1%
@@ -68,5 +68,5 @@ zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 - [Benchmarks](/benchmarks/overview): all 11 stateless runtimes plus full stateful contracts and libraries against Solidity, generated Yul, and hand-written assembly
 - [Installation](/getting-started/installation): build `tarn` and install the agent skill
 - [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn audit` and Foundry tests
-- [Stateful Contracts](/getting-started/stateful): `tarn init --tx`, storage, events, and Foundry tests
-- [Proving Contract Specs](/verification/tarn-spec): prove stateless specs with `Tarn.Spec` and stateful specs with [`Tarn.Tx.Claims`](/verification/stateful-specs)
+- [Stateful Contracts](/getting-started/stateful): `tarn init`, storage, events, and Foundry tests
+- [Proving Contract Specs](/verification/tarn-spec): use `tarn_spec` for pure functions and [methods that update storage](/verification/stateful-specs)

@@ -1,5 +1,5 @@
 name = "CurveStableSwap"
-tarn_path = "../.."
+entry = "dispatch"
 optimizer_runs = 10000
 
 [[profile]]

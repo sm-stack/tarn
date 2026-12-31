@@ -1,3 +1,4 @@
+use super::structured::arm_cache::Uses;
 use super::stack::{arrangements, droppable, legal, matches, swapped_up};
 use super::{
     cleared, push_bytes, schedule, work_done, LayoutError, MemoryMap, Op, Options, TailSite, IMM,
@@ -129,7 +130,8 @@ impl State {
 /// Before `op`, a stack longer than `Options::places` sends away what it
 /// can of the slots a SWAP reaches that `op` does not read, until it is
 /// not: a copy nothing reads is dropped, and else the value whose next
-/// read (`next`) is furthest ahead is stored at the lowest place free.
+/// read (`next`) is furthest ahead goes to the lowest free place. The
+/// release-first trial discounts distance by the price of the spill.
 /// So what the operations soon read stays within a DUP's reach. `kept` says
 /// where a value can lie, by what runs before its last read.
 fn evict(
@@ -153,9 +155,18 @@ fn evict(
             .map(|depth| len - 1 - depth)
             .filter(|&at| free(at));
         let gone = reach.clone().find(|&at| dead(at));
-        let Some(at) = gone.or_else(|| reach.filter(|&at| state.free_place(kept(state.stack[at])).is_some()).max_by_key(|&at| (next(state.stack[at]), at))) else {
-            break;
+        let victim = |at: usize| {
+            let v = state.stack[at];
+            let slot = state.free_place(kept(v))?;
+            // A distant read gives the slot on the stack to more intervening
+            // instructions. Charge repeated reloads against that benefit.
+            let distance = next(v);
+            let penalty = if opt.price_spills {
+                super::objective::Residency(opt).spill(MemoryMap::slot(opt.kept_from, slot.into()), need[v as usize])
+            } else { 1 };
+            Some(((distance as u128 * u128::from(u64::MAX)) / penalty.max(1), std::cmp::Reverse(penalty), distance, at))
         };
+        let Some(at) = gone.or_else(|| reach.filter_map(victim).max().map(|key| key.3)) else { break };
         if at < len - 1 {
             state.stack.swap(at, len - 1);
             bytes.push(0x8f + (len - 1 - at) as u8);
@@ -265,7 +276,7 @@ thread_local! {
     static FOUND: RefCell<(FxHashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
-type Found = (Result<Vec<State>, LayoutError>, u64);
+type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
 /// How many operations, each of every state it ended in, `FOUND` holds before
 /// it is emptied.
@@ -304,14 +315,20 @@ pub(super) fn run_with(
     // A limit counts from the work done before, which is no part of the question.
     let key = (ops.len() > 1 && opt.limit == u64::MAX && beam.iter().all(|s| s.code.is_none()))
         .then(|| asked(ops, &beam, need, p, opt, tidy));
-    if let Some((found, spent)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+    if let Some((found, spent, used)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+        used.merge();
         WORK.with(|work| work.set(work.get() + spent));
         if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
         return found;
     }
     let before = work_done();
-    let found = if opt.sweep && !opt.pressure { run_swept(ops, beam, need, p, opt, tidy) } else { run_anew(ops, beam, need, p, opt, tidy) };
+    let search = || if opt.sweep && !opt.pressure {
+        run_swept(ops, beam, need, p, opt, tidy)
+    } else {
+        run_anew(ops, beam, need, p, opt, tidy)
+    };
     if let Some(key) = key {
+        let (found, used) = Uses::record(search);
         FOUND.with(|runs| {
             let (runs, size) = &mut *runs.borrow_mut();
             if *size > FOUND_LIMIT {
@@ -319,10 +336,12 @@ pub(super) fn run_with(
                 *size = 0;
             }
             *size += ops.len() * found.as_ref().map_or(1, Vec::len);
-            runs.insert(key, (found.clone(), work_done() - before));
+            runs.insert(key, (found.clone(), work_done() - before, used));
         });
+        found
+    } else {
+        search()
     }
-    found
 }
 
 /// How many words of a stretch that has no layout may change places first.
@@ -458,7 +477,9 @@ fn run_past(
         // last time come first, then those of the search as given. Not for
         // a call of many arguments, whose search without a copy goes as
         // deep as a call's may.
-        let strict = (opt.strict && !tidy && !(op.is_call() && op.req.len() > 4)).then(|| {
+        let may_copy = !tidy && !(op.is_call() && op.req.len() > 4);
+        if may_copy { Uses::strict(); }
+        let strict = (opt.strict && may_copy).then(|| {
             let mut strict = dup_ok.clone();
             for v in op.values().filter(|&v| v != p) {
                 let used = op.req.iter().filter(|&&r| r == v).count() as u32;
@@ -468,13 +489,12 @@ fn run_past(
         });
         let strict = strict.filter(|strict| *strict != dup_ok);
 
+        let next = |v: u32| {
+            reads.get(&v)
+                .and_then(|at| at.get(at.partition_point(|&x| x <= i)).copied())
+                .map_or(usize::MAX, |at| at - i)
+        };
         if opt.places > 0 {
-            let next = |v: u32| {
-                reads
-                    .get(&v)
-                    .and_then(|at| at.iter().copied().find(|&at| at > i))
-                    .unwrap_or(usize::MAX)
-            };
             beam = beam
                 .into_iter()
                 .map(|state| evict(state, op, need, &next, &kept, opt))
@@ -581,12 +601,6 @@ fn run_past(
                 places: opt.places.min(17 - op.req.len()),
                 ..*opt
             };
-            let next = |v: u32| {
-                reads
-                    .get(&v)
-                    .and_then(|at| at.iter().copied().find(|&at| at > i))
-                    .unwrap_or(usize::MAX)
-            };
             for from in &beam {
                 let state = evict(from.clone(), op, need, &next, &kept, &room)?;
                 if let Some((mut stack, gas, mut bytes)) =
@@ -663,7 +677,7 @@ fn run_past(
             }
         }
         if best.is_empty() {
-            // Preserve evicted values in their slots. Use the free suffix
+            // Preserve evicted values in their slots. Use the free slots
             // for a deterministic permutation when even the operand set
             // alone exceeds DUP16 (e.g. a wide internal call). Over a buffer
             // with bytes the slots are those below it.
@@ -695,17 +709,11 @@ fn run_past(
                             target.push(v);
                         }
                     }
-                    let first = state.mem.iter().map(|&(_, i)| i as usize + 1).max().unwrap_or(0);
-                    let end = first + state.stack.len();
-                    if over.is_some_and(|buffer| end > usize::from(buffer.places)) { continue; }
-                    let base = MemoryMap::slot(opt.kept_from, first);
-                    let Some((cost, mut bytes)) =
-                        MemoryMap::restack(base, &state.stack, &target, &imms, &places)
-                    else {
-                        continue;
-                    };
+                    let Some((cost, mut bytes, end)) = MemoryMap::restack_in(
+                        opt.kept_from, &state.stack, &target, &imms, &places, &state.mem,
+                    ) else { continue };
+                    if over.is_some_and(|buffer| end > buffer.places) { continue; }
                     let mut from = state.clone();
-                    let end = u16::try_from(end).map_err(|_| "restack exceeds spill slot limit")?;
                     from.top = from.top.max(end);
                     if over.is_some() { from.below = from.below.max(end); }
                     stack.extend(op.result);
@@ -752,6 +760,8 @@ fn run_past(
             need[v as usize] -= 1;
         }
         let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
+        // Debt can affect only the order, never a lone candidate.
+        if best.len() > 1 { Uses::idle(); }
         let mut ranked: Vec<(u32, State)> = best
             .into_values()
             .map(|s| {

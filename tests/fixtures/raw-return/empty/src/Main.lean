@@ -1,5 +1,5 @@
 /- An entry that returns no bytes: a call of it returns or reverts. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 /-- More than 64 reverts with one byte. -/

@@ -87,12 +87,12 @@ pub fn measure(up: Option<&Path>) -> Result {
     let chain = Chain::new(None)?;
     let addr = deploy(
         &chain,
-        &hex(&read(".tarn/out/falcon512.creation.hex")?),
+        &evmrun::init_code(&hex(&read("out/Witness.hex")?)),
         "CREATE2",
     )?;
     println!("Verifier {addr}");
     let mut code = chain.code(&addr)?;
-    assert!(code == hex(&read(".tarn/out/falcon512.hex")?));
+    assert!(code == hex(&read("out/Witness.hex")?));
     fs::write(".tarn/deployed.hex", to_hex(&code))?;
     fs::write(".tarn/short.hex", to_hex(&code[..code.len() - 1]))?;
     *code.last_mut().unwrap() ^= 1;

@@ -181,7 +181,7 @@ impl Chain {
         );
         let mut deployed = Vec::new();
         for (label, part) in modules.into_iter().rev() {
-            let path = format!(".tarn/out/{label}");
+            let path = format!("out/{label}");
             let receipt = self.create2(&hex(&read(format!("{path}.creation.hex"))?))?;
             assert_eq!(receipt.address, format!("0x{}", string(&part["address"])));
             let code = self.code(&receipt.address)?;

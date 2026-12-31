@@ -11,7 +11,7 @@
 `Child.code` is behind the runtime and CODECOPY brings it to memory before
 each creation. The build writes both to `out/Witness.hex`, and the theorem is
 about both: `Verified.bytecode` says that they do what `dispatch` in
-[Main.lean](formal/Main.lean) does for every answer. The answer to a creation
+[Main.lean](src/Main.lean) does for every answer. The answer to a creation
 is an address, the storage after it and the balance it added, or a failure
 with its data. Initcode may have called back, so nothing read before a
 creation is taken to hold after it.

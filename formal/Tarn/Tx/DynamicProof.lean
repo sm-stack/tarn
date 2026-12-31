@@ -1,6 +1,6 @@
 /- What the definitions of bytes in `Calls` have in common, for a Spec. It is
    no part of a statement. -/
-import Tarn.Tx.Calls
+import Tarn.Tx.Typed
 import Tarn.Proof.Sound
 
 namespace Tarn.Tx

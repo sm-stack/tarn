@@ -2,8 +2,8 @@
 
 `*`, `/` and `%` on `U256`, the six comparisons of `U256` and `Address`, and
 helpers of the same file, in a `Tx`, a `View` and a `Query`.
-[Main.lean](formal/Main.lean) is written as a first contract is: no
-`set_option` and no `tx_inline`. [Statements.lean](formal/Statements.lean) has
+[Main.lean](src/Main.lean) is written as a first contract is: no
+`set_option` and no `tx_inline`. [Statements.lean](src/Statements.lean) has
 no list of names.
 
 `Verified.bytecode` says that the runtime does what `dispatch` does. That

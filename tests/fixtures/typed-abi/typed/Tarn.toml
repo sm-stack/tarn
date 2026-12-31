@@ -1,5 +1,5 @@
 name = "typed"
-tarn_path = "../../../.."
+entry = "dispatch"
 
 [[test]]
 name = "wrap"

@@ -1,27 +1,27 @@
-import Tarn.Prelude
+import Tarn
 
 namespace Tarn.SignedArrayTest
 open Tarn.Surface
 
-set_option maxRecDepth 4096
+private def call (a b : Nat) : Call :=
+  let bytes := [a,b].flatMap wordBytes
+  ⟨fun i => bytes[i]?.getD 0, bytes.length, 0, { hash := fun _ => 0 }⟩
 
-@[external] def first (xs : Array I128) : I128 := xs[0]?.getD 0
-@[external] def firstWide (xs : CallArray I256) : Pure I256 :=
+set_option maxRecDepth 65536
+set_option maxHeartbeats 4000000
+
+-- Canonicality checks cover the entire sequence, including unread elements.
+example : Prelude.checkedSignedElements (call (W-7) 1) 0 2 128 = .ok 2 := by rfl
+example : Prelude.checkedSignedElements (call 1 (2^127)) 0 2 128 = .error [] := by rfl
+example : Prelude.checkedSignedElements (call (W-1) (2^127)) 0 2 256 = .ok 2 := by rfl
+
+def first (xs : CallArray I128) : Pure I128 :=
   if xs.len = 0 then pure 0 else xs.get 0
 
-run_cmd do
-  let entry ← Prelude.exportContract `Tarn.SignedArrayTest.router
-  unless ← Prelude.lowerInputs entry do throwError "expected a lowered signed array"
-
-private def call (selector a b : Nat) : Bool × List Nat :=
-  let bytes := selectorBytes selector ++ [32,2,a,b].flatMap wordBytes
-  match router.entry ⟨fun i => bytes[i]?.getD 0, bytes.length, 0, { hash := fun _ => 0 }⟩ with
-  | .ok ws => (true, ws)
-  | .error e => (false, e)
-
-example : call 0x4b18695b (W-7) 1 = (true, [W-7]) := by decide +kernel
--- The second element must be canonical even if the handler never reads it.
-example : call 0x4b18695b 1 (2^127) = (false, []) := by decide +kernel
-example : call 0xa5ebe002 (W-1) (2^127) = (true, [W-1]) := by decide +kernel
+-- Until the ordered reader supports this decoder, reject the signature
+-- instead of treating a narrow signed array as raw words.
+/-- error: unsupported Tx argument int128[] -/
+#guard_msgs in
+contract router [first]
 
 end Tarn.SignedArrayTest

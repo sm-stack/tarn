@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 -- Build each word from its index and reduce the result in increasing order.

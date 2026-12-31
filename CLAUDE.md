@@ -113,14 +113,14 @@ Use `docs/user-guide.md#starting-an-example` for dedicated Lake packages.
 The project CLI reads Lean projects via `Tarn.toml` and exports graphs.
 The low-level `tarn lean` command accepts graph text directly.
 
-Start contracts with `import Tarn.Prelude` and `open Tarn.Surface`.
-Mark Solidity methods `@[external]` for inference or give a signature
-such as `@[external "add(uint256,uint256)(uint256)"]`. Mark shared
-helpers `@[internal]`. These are the two public function attributes.
+Start contracts with `import Tarn` and `open Tarn.Surface`.
+List Solidity methods in `contract` for inference or give a signature
+such as `contract [add "add(uint256,uint256)(uint256)"]`. Mark shared
+helpers `@[internal]`.
 Tarn checks and inlines ordinary pure Lean helpers automatically. Declare
 custom errors with `error!`. Closed frames are enabled by default.
 
-Keep `Tarn.Spec` in separate user proof files. On Lean 4.36, enable
+Keep `Tarn.Tx.Spec.Auto` in separate user proof files. On Lean 4.36, enable
 `set_option experimental.vcgen true` to use `vcgen`. For calls satisfying
 `P`, `OnSuccess P x Q` and `Refines P x spec` allow even an unconditional
 revert. `Succeeds P x Q` requires a return satisfying `Q`, and
@@ -167,63 +167,39 @@ of the project are compiled again once for all of them:
   neither Lean's nor in a file whose hash is its pin.
 - `axioms` enters every proof. An axiom other than `propext`, `Quot.sound` and
   `Classical.choice` is an error with exit code 1. `Classical.choice` is one
-  too under `--strict-axioms`, which claims in `Verified` and `Created` always
+  too under `--strict-axioms`, which claims in `Verified`, `Created` and `Bundled` always
   have, and there an edited pinned module among the imports, a module of Tarn
   in the closure that no pin covers and a toolchain other than the library's
   are errors as well.
   The `#guard_msgs` pins stay beside it.
 
-It replays no proof: `tarn audit` and `leanchecker --fresh` do. The current
-output goes before the lists below, which say what the files are for. For a
-high-level project, divide the reading list into three categories:
+A claim audit reports dependencies. Full `tarn audit` replays proofs.
+The [reading guide](docs/tcb-guide.md) lists exact physical line counts.
+Use the statement closure to select the definitions to review.
 
-1. **Definitions reachable from the theorem statement**:
-   - `Machine.lean` (487 lines: the EVM, with `Runs`, and `ended`, the end of
-     a frame that does what a pure function says) over `Tx/Tree.lean` (111
-     lines: `TxCall`, `Own`, `Run`), `Lang.lean` (193 lines: `Call`, `Chain`,
-     `Precompile`, signed word ops, `maskFor`, `bytesOf`, `wordsBytes`,
-     `readWords` and `Outcome`), `Plain.lean` (256 lines: pure primitives and
-     `Kernel.preAt`), and `Core.lean` (113 lines; imports `Plain.lean`, not
-     `Kernel.lean` or `IR.lean`). Stateful projects read the same machine.
-     `Evm.lean` is in no statement: `Check.lean` is proved against that
-     stock machine, `Verified.stock` states its result, and
-     `Proof/Machine.lean` takes it over (`runs_of_pins`).
-   - `DynamicReturnDef.lean` (58 lines at `formal/Tarn/DynamicReturnDef.lean`:
-     `count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
-     `Pair.result`, where slice length wraps by `n % 2^248`, and
-     `RawReturn` with its `result`): only for dynamic-slice and raw returns.
-   - `IR.lean` (552 lines: internal graph IR `Op`, `Node`, `Loops`, `evalNode`,
-     `Compiled`, `outcomeOf`, and helper lemmas) — only for low-level `Build`
-     kernels, never in high-level `Verified.bytecode`.
-   - For standard `@[external]` contracts, `Surface/Dispatch.lean` and
-     `SolidityABI.AbiType` enter the `Verified.bytecode` dependency closure.
-     `Verified.encodedCall` also depends on the codec in `SolidityABI.lean`
-     and the input, validity and decoding definitions in `Surface/Dispatch.lean`.
-     The proofs live in `Proof/Abi*.lean`.
-   - `src/Main.lean`, its imports, the configured entry, and whichever of
-     `Pure.lean`, `Types.lean`, `Checked.lean`, `PreludeSpec.lean`,
-     `For.lean` (the turns of a `for`), `Proof/WordBounds.lean`
-     (`Call.word_lt`, a bound that `Word256.read` carries), `Cursor.lean`,
-     `ByteSwap.lean`, `Precompiles.lean` (including every `Precompiles.tryWord`,
-     where EIP-150 can leave gas for a failure arm), and `StdDo.lean` lines
-     1–151 (`Action` and arithmetic/loop instances) the contract actually uses.
-   - `Precompile.ofAddr` covers 0x01–0x0a, seven BLS12-381 operations, and
-     P256Verify at 0x100; default failure (`none`) must REVERT unless
-     `Precompiles.tryWord` opts into local fallback.
-2. **Pinned library macros (audited once)**:
-   - Review ABI layout and wrappers in `PreludeABI`, `SurfaceAbi` and `Prelude`,
-     checked arithmetic and indexing in `StdDo`, `tarn_do` and `kernel_do` in
-     `Forward`, helper registration in `Helpers`, and `Packed`, `Buffer` and
-     `Table` macros once per pinned version.
-     Use `tarn audit --expanded` to follow a particular project.
-     Of a stateful one it prints what each macro defined, with
-     `pp.explicit`, and `--expanded <name>` starts from that definition.
-3. **Proofs and syntax-only linters (outside the semantic TCB)**:
-   - `Evm.lean`, `Check.lean`, `Proof/Sound.lean`, `Proof/Machine.lean`, `DynamicReturn.lean` (exit bytecode &
-     proofs, 372 lines), `StdDo.lean` and `Forward.lean` lint checks, `Read/`
-     normalizer, `Gen/`, and the Rust optimizer.
+1. **Tier 1: core compiler semantics** spans 1,641 lines in 12 files.
+   `Lang`, `Plain`, `Core`, `Machine` and `Tx/Tree` define calls, primitives,
+   state and execution. `Tx/{Run,Actions,Calls,Query,Precompiles,ImageDef,Bundle}`
+   cover actions, precompiles including `recover`, deployment and bundles.
+   Imports stay within Tier 1 and Lean's implicit `Init`. The audit rejects
+   theorem and lemma declarations, tactic proofs and frontend extensions.
+2. **Tier 2: typed surface, ABI, spec and library definitions** spans
+   1,994 lines in 21 files. Read `Surface/{Word,Types,CheckedDef}` for typed
+   arithmetic, `Surface/{AbiRead,Dispatch,Return}` and `SolidityABI` for ABI
+   semantics, and `Bn254` for default field operations. Read
+   `Tx/{Typed,Encode,External,Answers,Claims,Ghost,Signed,Field,Place,Std}`
+   and `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` when reached. Imports
+   stay within both tiers, three bounds modules and implicit `Init`.
+   The proof restrictions of Tier 1 apply, with one exception for binder
+   defaults of the form `:= by decide)` checked at the call site.
+3. **Supply-chain integrity** covers four proved modules (`Check` and
+   `Proof/{WordBounds,TypedBounds,TxBounds}`) and 77 hash-only modules.
+   Review any definitions the claim report lists in hash-only modules.
+   Review pinned macros once per version and use `tarn audit --expanded`
+   to inspect their use.
+   At Level 1 the handlers in `src/Main.lean` are the specification.
 
-`tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. No definition of a
+Full audit checks all 114 SHA-256 pins under `formal/Tarn/`. No definition of a
 project may be or build an instance of a data class over types of the library
 alone, so that `a + b` of two `U256` means what the library says
 (`src/project/Instances.lean`). The one exception is a `CallCtx` or `ChainCtx`
@@ -233,27 +209,12 @@ whose type does not reduce far enough to tell is refused too. Turning on an
 instance that the library has, by `open` of a namespace with `scoped` ones or
 by `let _ : C := <library instance>`, defines nothing new: it is visible in the
 source and outside this check. The
-audit also scans project sources and the nine core, IR and checker files (`Lang`, `Plain`,
-`Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
-`Check`) for prohibited tokens. The audit of a stateful project scans
-`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}` as well,
-and none of them runs a command. `Tx/Field`, `Tx/Place`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
-as an unpinned module: they may define no syntax, instance or attribute.
-Only a Spec imports `Claims` and `Ghost`. But for `Schema`, which those
-of `Std/` import, none of these files imports a module of `Tx/` that is hash-pinned only. `Tx/Immutable` and `Tx/Constructor` are, because they
-contain `elab`, and no statement names a definition of theirs. So are the rules and
-lemmas in `Tx/{Run,Answers,Ghost,Recover}Proof`, and `Tx/ActionTypes`, which registers
-`Tx`, `View` and `Query` as the types of an action.
-The remaining files use exact hashes alone because the library defines
-elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
-`Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
-`SurfaceAbi`, `Cursor`, `StdDo`, `Dispatch`, `Forward`, `Packed`, `Buffer`, `Table`,
-`Helpers` and `ByteSwap`.
-
-The security suite follows transitive imports of `Tarn.Prelude` and requires
-pins for syntax, macros, elaborators and initializers. Only proof production
-in `Surface/Read/`, `Proof/` and `Gen/` is exempt. Imports through those
-directories are still checked. These hashes cannot
+audit scans project sources, both tiers and all four proved files for prohibited
+tokens. `SolidityABI`, `Surface/{Word,AbiRead}`, `Tx/Encode`, `Tx/Field`, `Tx/Place`, `Tx/Std`
+and the modules under `Tx/Std/` also have the stricter unpinned-module restrictions on syntax,
+instances and attributes.
+The security suite walks the transitive imports of `Tarn.Tx.Dispatch` and
+checks every unpinned source there. These hashes cannot
 establish that the entry, its wrappers or its dependencies express the
 intended specification. `lean-toolchain` is held to the pin (`doctor::PIN`), but
 not the installed files behind that name. Use a trusted toolchain and Tarn
@@ -262,7 +223,7 @@ project code.
 
 #### Stateful projects
 
-Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
+Set `name`, `entry` and optionally `constructor`,
 `immutables` (words after the deployed runtime), `optimizer_runs`, `fork`
 (`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs), `opt`
 (`"gas"` by default or `"size"`: the fewest bytes, where repeated code becomes
@@ -282,16 +243,18 @@ and `Statements.lean` states `tx_deploys` of it. `Bundled.lean` imports both and
 has nothing else, so that each is replayed by itself. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation, `Bundled.lean` with `Bundled/` where the contract
-is split, and `Witness/` where the code has 8 KB or more: there `parts.rs` puts the
-witness (`Code.lean`) and the checks of `tx_segments` in modules of 300 theorems
-(`Part1.lean` and on), and `Witness.lean` only imports the last. A split contract
-has no such parts. `written` in `tx.rs` lists what a build wrote, and an audit
-refuses any other source under these names. `TARN_PARTS=0,3`
-does so in a test for any size, with three theorems each. With
+is split, and `Witness/` for generated proof modules. Lean assigns work in
+source order using the weights in `Tx/Obligation.lean`. Data checks one bin
+locally and reports zero siblings. For larger proofs `Part1.lean` and each
+sibling import only Data. The join imports all siblings and uses their
+declarations by name. The same protocol covers router, facet and page proofs.
+The audit checks the modules listed by `written` in `tx.rs` and refuses other
+sources there. `TARN_PARTS=0,3` lowers the bin weight to three for tests.
+The first field is ignored. With
 `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
-`tarn init --tx <dir>` writes such a project with a Foundry test, whose output
+`tarn init <dir>` writes such a project with a Foundry test, whose output
 goes to `forge-out/` and not to Tarn's `out/`. `tarn init` names the library at
 the commit that a release binary was built from (`TARN_RELEASE_REV`) and, built
 from source, at the tag `v<version of Cargo.toml>`. `--rev <rev>` names another and
@@ -309,11 +272,12 @@ The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`,
-   `Machine.lean` (the EVM, with `Runs`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
-   (`errorPayload`, `argWord` and selectors), the ABI definitions
+   `Machine.lean` (the EVM, with `Runs`),
+   `Surface/{Word,Types,CheckedDef}.lean`, `Surface/AbiRead.lean`
+   (`argWord` and selectors), the ABI definitions
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
    `Tree`, `Run`, `Actions` (including `boolWord`, and
-   `fieldOf` and `withField` for fields that share a slot, and `Element` and
+   `fieldOf` and `withField` for fields that share a slot), `Typed` (`Element` and
    `CallArray.item` for arrays), `Field` (what a getter or a setter of a
    declared field does, and where an element of a `Vector` lies) and `External`.
    A source with a struct that has a list, `bytes` or a struct in it also uses
@@ -321,24 +285,27 @@ The default runtime is `out/Witness.hex`.
    does one that calls a method whose answer is no word, for `ReplyPlace`.
    A source that uses `Tarn.Tx.Std` also reads those of its modules that it
    calls. A source that compares two `Address` also uses the `DecidableEq` of
-   `Schema`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
-   `Surface/Checked`. One that indexes an array in memory uses `Checked.get` and
-   `Checked.set` there. With signed words also read `Signed`: the casts, `ofInt`,
+   `Typed`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
+   `Surface/CheckedDef`. One that indexes an array in memory uses `Checked.get` and
+   `Checked.set` in `Core`, which also defines `errorPayload` and `panicPayload`.
+   With signed words also read `Signed` for the casts, `ofInt`,
    `neg` and the field of a storage word. A theorem about a router and its
    facets (`RunsBundle`) also reads `Bundle`: the closed DELEGATECALL, and
    `TxCall.Padded`, what it assumes of the calldata. For ecrecover also read
-   `Tx.recover` in `Recover`: its answer is a parameter of the model. With
-   immutables also read `ownData` and `View.immutable` in `ImageDef`: the
-   theorem assumes that the account's code is the runtime and then the words. For a constructor also read there
-   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`, and in its namespace
-   `Constructor` what refuses value and reads the arguments. `Actions` imports `Proof/WordBounds` (64 lines over `Lang`): bounds of words, no definition. The gasless model begins after message setup. For
-   calls of unknown code also read `delegate`, `callcode`, `codeSize`,
-   `callData`, `forward` (with `packed` and `padding`), `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
-   `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For bytes and
-   arrays of any length also read `View.need` in `Actions` and, in `Calls`,
-   `CallArray.bytes`, `slice` and `wordAt`, `encoded` with `Arg`, `returnBytes`,
-   `logBytes` and `hashBytes`. For what is read of accounts and for
-   SELFDESTRUCT also read `withCode`, `codeWord`, `codeWords` and `destroy`
+   `Tx.recover` in `Tx/Precompiles`: its answer is a parameter of the model. With
+   immutables also read `ownData` in `ImageDef` and `View.immutable` in `Typed`.
+   The theorem assumes that the account's code is the runtime and then the
+   words. For a constructor read `deploy`, `output`, `wordAt` and `returnedBytes`
+   in `ImageDef`, then `codeArg` and the namespace `Constructor` in `Typed`.
+   `Typed` reaches `Proof/{WordBounds,TypedBounds,TxBounds}` for bounds.
+   The gasless model begins after message setup. For calls of unknown code
+   read `delegate`, `callcode`, `codeSize`, `replyBytes`, `replyAt`, `relay` and
+   `succeed` in `Calls`, `received` and `forward` in `Typed`, `callData`, `packed`
+   and `padding` in `Encode`, `Query` in `Query` and `output` in `ImageDef`.
+   For bytes and arrays also read `View.need`, `logBytes` and `hashBytes` in
+   `Actions`, `CallArray.bytes`, `slice` and `wordAt` in `Typed`, `encoded` and
+   `Arg` in `Encode`, and `returnBytes` in `Calls`. For account reads and
+   SELFDESTRUCT read `codeWords` in `Typed` and `withCode`, `codeWord` and `destroy`
    in `Calls`. For creations also read `create` and `installed` there, `initLimit`
    in `Machine.lean` and `embed` in `ImageDef`: the bytes of an
    embedded child follow the runtime in the theorem. A Spec about replies uses `Allowed`, `Run.wp`, `Locked`,
@@ -360,13 +327,13 @@ The default runtime is `out/Witness.hex`.
    calls) in `Interface` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
    `struct!` and `storage!` say where a field lies, as a `Field`, and `Field.lean`
-   says what is done with it. `raw f` in the list of `tx_dispatch` is a method
+   says what is done with it. `raw f` in the list of `contract` is a method
    with no parameters in the table: it reads its calldata itself.
    Rust recomputes the selectors of methods, of each `error!`, of each stub of
    `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
    signatures.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`, `Buffer`, `Written`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `RunProof`, `RecoverProof`, `Open`, `Code`, `Create`, `Narrow`, `Bounds`, `Data`, `Flow`, `Fuse`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `RunProof`, `Open`, `Code`, `Create`, `Narrow`, `Bounds`, `Data`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`, `Follows`,
    `Regions`, `Mirror`, `Sharing`, `Asking`, `Regional`, `Following`, `Resume`, `Facet`,
    `Marking`, `Moved`, `Split`, `Splitting`,
@@ -377,8 +344,8 @@ The default runtime is `out/Witness.hex`.
    encodes), `Proof/AbiArgs` (`encoded` gives what the codec of `SolidityABI` does),
    `FieldProof`, `AnswersProof`, `GhostProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
    `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
-   accounts, and in `Auto` the tactic `tx_spec` and the lemmas `.runs`). State what a method
-   does with the claims of `Claims` and prove it `by tx_spec [..]`, with the
+   accounts, and in `Auto` the tactic `tarn_spec` and the lemmas `.runs`). State what a method
+   does with the claims of `Claims` and prove it `by tarn_spec [..]`, with the
    definitions of the Spec in brackets. Keep a `Pairwise` condition over mapping slots in the statement. A claim of
    another shape is `Run.wp allowed ..`, never a `Triple`. The
    public claim names the source directly. `Token`, `Vault` and `Deploy` of
@@ -391,11 +358,11 @@ The default runtime is `out/Witness.hex`.
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
    It refuses a router and its facets.
 
-Tx audit checks **97 pins** (29 stateless plus 68 additional). The
+Full audit checks **114 pins** (36 shared plus 78 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. Eighteen files of `Tx/` are also scanned for prohibited tokens, as
-said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
-exception. Audit scans all project Lean sources under `formal/` outside
+instances. The 20 additional definition files under `Tx/` are scanned for
+prohibited tokens as described [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
+exception. Audit scans all project Lean sources under `src/` outside
 Lake's build directory, enforces reserved module roots, compares the
 runtime to the kernel theorem and replays every proof below Statements
 (`replay.rs`): `leanchecker --fresh Main`, then each module that Main does not
@@ -422,13 +389,12 @@ the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
 With `--ethlib` it checks those of the module it writes and of the Spec that
 `--invariant` names, where the bridge and its EthLib are allowed as well.
 Unpinned Tarn imports must pass the frontend token scan. Other packages
-are rejected. The manifest entry must have a nonempty `tx_dispatch` table.
-Use `raw_entry = true` only for low-level entries that do not use either
-ABI dispatcher. Audit reports when selector checks are unavailable.
-Every command of a stateful project holds its `lakefile.toml` to a list of
+are rejected. The compiler reads the entry grade from the elaborated declaration.
+A direct entry must use neither ABI dispatcher. Audit reports when selector checks are unavailable.
+Every project command using Lake holds its `lakefile.toml` to a list of
 keys (`src/project/lakefile.rs`): `name`, `defaultTargets`, `[[require]]` with
 `name`, `path`, `git`, `rev` and `subDir`, and `[[lean_lib]]` with `name`,
-`roots` and a `srcDir` inside `formal/`. A `lakefile.lean` is refused, and
+`roots` and a `srcDir` inside `src/`. A `lakefile.lean` is refused, and
 required packages are held to the same, the library to the `lakefile.toml` of
 the checkout that this `tarn` was built from. Only `tarn` may be a git
 dependency, of its own repository. Before the first call of Lake or Lean,
@@ -475,7 +441,7 @@ What an audit still trusts:
   lakefile too: it checks the toolchain alone. Use it on a package of your own.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
-For standard `@[external]` methods the generated entry calls
+For standard `contract` methods the generated entry calls
 `Tarn.ABI.dispatch` on `contract.entry.methods`. The table records selectors,
 parameter layouts and typed handlers. The contract selects a single return
 encoding for the table. The reader uses a
@@ -537,21 +503,17 @@ handler output. The EthLib layer retains its own assumptions.
   digest as a word, big end first) is checked empirically by running
   each artifact against its baseline in revm.
 
-- What a call of a function means is part of what is read of a kernel
-  written with `Build`: `applied`, `callEnv` and `loopsBelow` in
-  `IR.lean`. A function read from an ordinary Lean function adds
-  nothing to read: `@[internal]` is the reader's, and the theorem states
-  the function that calls, as written.
+- The ordered entry theorem states the function as written. The reader
+  checks the equations for any helpers it expands.
 - An ordinary function that uses a signed operation adds to what is read
   `sdivW`, `smodW`, `sltW` and `sarW` with `signed`, `isNeg` and `mag` in
   `Lang.lean`: its `Statements.lean` names them.
-- A kernel's modulus is part of what is read: `Compiled.modulus` in
-  `IR.lean` and its default `P` in `Lang.lean`, the `Mod` operations in
-  `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
-  pins it.
+- Read the default field modulus `P` in `Bn254.lean` and the `Mod`
+  operations in `Plain.lean` when a contract uses field arithmetic.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
-  `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}.lean`,
+  `Core.lean`, `Bn254.lean`, `SolidityABI.lean`,
+  `Surface/{Word,Types,CheckedDef,AbiRead,Dispatch,Return}.lean`,
+  `Tx/{Actions,Typed,Encode,External,Calls,Answers,Run,ImageDef,Precompiles,Query,Signed,Claims,Ghost,Bundle}.lean`,
   `Tx/{Field,Place,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
@@ -559,7 +521,7 @@ handler output. The EthLib layer retains its own assumptions.
   the witness.
 - No `sorry`, no `native_decide`, no new axioms. Compiler proofs, including
   `Verified.bytecode`, depend only on `[propext, Quot.sound]`. User proofs
-  in `Tarn.Spec`, including lifted theorems, inherit `Classical.choice`
+  in `Tarn.Tx.Spec.Auto`, including lifted theorems, inherit `Classical.choice`
   from `Std.WP`. Pin each final theorem with `#guard_msgs` over `#print axioms`.
 - Lean core only: no Mathlib and no other dependency in `formal/`.
 - Nothing in `src/` is trusted, so it needs no proof, but `lift.rs` shares no
@@ -591,10 +553,9 @@ two close. They hold for every change to what a contract can be written with:
    | `Surface/Forward.lean` | 140 |
 
 4. **`Tarn.Tx.Std` has no macros and is pinned.** Its modules are definitions
-   over a `Field`, a slot or an address that the contract passes. The lemmas
-   for a Spec are beside them in `Std/*Proof`, unpinned. Neither adds syntax, an
-   instance, an attribute or a method: the contract lists each method in its
-   own `tx_dispatch`.
+   over a `Field`, a slot or an address that the contract passes. The 16
+   `tx_inline` registrations live in `Tx/StdInline` and the Spec lemmas in
+   unpinned `Std/*Proof` modules. The contract lists its own methods.
 5. **No syntax with a hidden meaning.** What may revert, call, write or take a
    lock is visible where it is written. No modifier runs code around a
    method and no declaration adds a check that the method does not show.
@@ -608,7 +569,7 @@ two close. They hold for every change to what a contract can be written with:
    or of a struct that is no value of its type. An answer with several values, or
    with one that is no word, reverts so right after the call if it is too short or
    if a word among the values is none of its type. What a list, a struct or `bytes`
-   in it asks is where the source reads it. The table of tx_dispatch shows the
+   in it asks is where the source reads it. The table of contract shows the
    tests of a parameter and a result, and `tarn audit --expanded` all of them.
 
 ### Checking in the Kernel
@@ -639,7 +600,7 @@ measured: `docs/design/kernel-check.md`.
 
 Never hand-edit a file that says "Generated ... Do not edit": the example's
 `Consts.lean`, `Artifact.lean`, `LoopArtifact.lean`, `consts.rs` and the
-`*Tamper.lean` files. Change the generator (`Tarn.Gen`, or the example
+`*Tamper.lean` files. Change the generator (`Tarn.Tx.Generate`, or the example
 crate's `consts`) and rerun `make regen`, `make tamper` or `make consts`. Commit a derived file only when `make check` reads it and rebuilding it is
 slow: the bytecode, the witness and what the cost model says of the code
 (`<name>.gas`) under `examples/*/artifacts/` (three minutes of

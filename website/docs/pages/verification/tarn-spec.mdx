@@ -1,15 +1,17 @@
 ---
-title: Proving Contract Specs with Tarn.Spec
-description: Why attaching a spec eliminates frontend TCB, how to write a Tarn.Spec proof step by step, and how Level 1 encodedCall and Level 3 EthLib composition fit together.
+title: Proving Contract Specs with tarn_spec
+description: Why attaching a spec eliminates frontend TCB, how to write a Tarn.Tx.Spec.Auto proof step by step, and how Level 1 encodedCall and Level 3 EthLib composition fit together.
 showAskAi: false
 ---
 
-# Proving Contract Specs with `Tarn.Spec` [Drop the implementation out of the TCB]
+# Proving Contract Specs with `tarn_spec` [Drop the implementation out of the TCB]
 
-At **Level 1** (`tarn build`), Tarn proves two theorems automatically on `[propext, Quot.sound]`:
+For pure tables, **Level 1** (`tarn build`) proves these theorems on `[propext, Quot.sound]`.
 
 1. `Verified.bytecode`: the deployed EVM bytes match your Lean `entry` on every call.
-2. `Verified.encodedCall` (for `@[external]` contracts): any zero-value canonical `SolidityABI.encodeCall` call executes your `handler` directly.
+2. `Verified.encodedCall` (for pure method tables): any zero-value canonical `SolidityABI.encodeCall` call executes your `handler` directly.
+
+3. `Verified.perMethod` proves the same result as `Verified.bytecode` when each method checks payment individually. It covers short calldata, unknown selectors and calls that send value.
 
 Because `Verified.bytecode` and `Verified.encodedCall` still mention your Lean `handler`, an auditor at Level 1 must still read your `Main.lean` body and the pinned `tarn_do` library definitions (`U256`, checked arithmetic, `Cursor`) that it uses.
 
@@ -17,38 +19,39 @@ Because `Verified.bytecode` and `Verified.encodedCall` still mention your Lean `
 
 - **0 lines of `tarn_do` Surface library in the final theorem.**
 - **0 lines of `Main.lean` implementation in the final theorem.**
-- **0 lines of hand-written ABI glue** for canonical `@[external]` calls, because `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler.
+- **0 lines of hand-written ABI glue** for canonical `contract` calls, because `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler.
 
 This page is about stateless contracts. For storage, events and calls see
 [Specs of Stateful Contracts](/verification/stateful-specs).
 
 ## Step-by-step: writing your first spec
 
-Keep your contract and its specification in **separate files** so `Verified.bytecode` and `Verified.encodedCall` never pull `Tarn.Spec` (`Classical.choice`) into their axioms.
+Keep your contract and its specification in **separate files** so `Verified.bytecode` and `Verified.encodedCall` never pull `Tarn.Tx.Spec.Auto` (`Classical.choice`) into their axioms.
 
 ### 1. Write the contract (`src/Main.lean`)
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external "safeAdd(uint256,uint256)(uint256)"]
 def safeAdd (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b      -- checked addition: reverts with Panic(0x11) on overflow
   return sum
+
+contract [safeAdd "safeAdd(uint256,uint256)(uint256)"]
 ```
 
-Build and verify the contract (`tarn build`). For standard `@[external]` contracts, Tarn generates both `Verified.bytecode` and `Verified.encodedCall` in `.tarn/Statements.lean`, and `tarn audit --summary` prints the ABI routing table.
+Build and verify the contract (`tarn build`). For pure method tables, Tarn generates both `Verified.bytecode` and `Verified.encodedCall` in `src/Statements.lean`, and `tarn audit --summary` prints the ABI routing table.
 
 ### 2. Write the pure mathematical spec (`src/Spec.lean`)
 
 In `src/Spec.lean`, state the contract behavior using ordinary Lean types (`Nat`), with **no `tarn_do` or `U256` in the spec function**:
 
 ```lean
-import «mycontract».src.Main
-import Tarn.Spec
+import Main
+import Tarn.Tx.Spec.Auto
 
-open Tarn Tarn.Surface Tarn.Spec Std.WP
+open Tarn Tarn.Surface Std.WP
 set_option experimental.vcgen true
 
 -- Pure mathematical specification (Lean core only, no Tarn frontend types)
@@ -60,22 +63,22 @@ plain_kernel safeAdd
 
 ### 3. Prove your handler matches the spec
 
-Use `Tarn.Spec` predicates (`Succeeds`, `OnSuccess`, `Refines`, `RefinesTotal`, `RevertsWhen`) and `vcgen`:
+Use `Tarn.Tx.Spec.Auto` predicates (`Succeeds`, `OnSuccess`, `Refines`, `RefinesTotal`, `RevertsWhen`) and `tarn_spec`.
 
 ```lean
 -- When a + b fits in 256 bits, safeAdd must succeed and return a + b.
 theorem safeAdd_succeeds (a b : U256) (hfit : a.val + b.val < 2^256) :
     Succeeds (fun _ => True) (safeAdd a b) (fun out _ => out.val = addSpec a.val b.val) := by
   rw [safeAdd.stdCore]
-  vcgen
-  -- `vcgen` exposes the checked-addition bound obligation; `hfit` discharges it.
+  tarn_spec
+  -- Use hfit for the checked-addition bound.
   simp_all [addSpec]
 
 -- On overflow (a + b >= 2^256), safeAdd must revert with Solidity Panic(0x11).
 theorem safeAdd_reverts (a b : U256) (hov : 2^256 ≤ a.val + b.val) :
     RevertsWhen (fun _ => True) (safeAdd a b) (fun err => err = Tarn.Panic.overflow) := by
   rw [safeAdd.stdCore]
-  vcgen
+  tarn_spec
   simp_all
 ```
 
@@ -98,7 +101,7 @@ Compose your source-level proof with `Verified.bytecode` (via the three one-line
   --   ∃ e, Tarn.EVM.Runs cd own Verified.code (.reverts e) ∧ E e
   ```
 
-- **Option B: Compose with auto-generated `Verified.encodedCall`** (zero ABI glue for `@[external]` contracts):
+- **Option B: Compose with auto-generated `Verified.encodedCall`** (zero ABI glue for pure method tables):
 
   `Verified.encodedCall` gives, for every `cd` with `cd.toCall = m.input cd.chain vs`, `Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (ReturnEncoding.apply ... (m.handler ... (decodeArgs m.params vs)) .words))` for any method `m ∈ contract.entry.methods` and `ok : Canonical m vs` (for concrete values, `by decide +kernel` proves `Canonical`). Rewrite the handler result using your `safeAdd_succeeds` / `safeAdd_reverts` proof, and the final theorem states directly:
 
@@ -116,7 +119,7 @@ theorems = ["safeAdd_succeeds", "safeAdd_reverts"]
 
 `tarn audit` replays every listed theorem in a fresh Lean kernel (`leanchecker --fresh`) and prints its exact transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`, while `Verified.bytecode` and `Verified.encodedCall` stay strictly on `[propext, Quot.sound]`).
 
-## `Tarn.Spec` reference
+## `Tarn.Tx.Spec.Auto` reference
 
 ### Five predicates
 
@@ -170,9 +173,9 @@ On Lean 4.36, `vcgen` requires `set_option experimental.vcgen true` and may need
 
 ## Canonical calls at Level 1
 
-For standard `@[external]` contracts, Tarn compiles the entrypoint to a fixed interpreter `Tarn.ABI.dispatch contract.entry.methods cd` (custom packed parsers keep their own wire format). The reader specializes it to first-order form only after the kernel checks `Eq.refl` against `entry`, keeping generated bytecode identical.
+For pure method tables, Tarn compiles the entrypoint to a fixed interpreter `Tarn.ABI.dispatch contract.entry.methods cd` (custom packed parsers keep their own wire format). The reader specializes it to first-order form only after the kernel checks `Eq.refl` against `entry`, keeping generated bytecode identical.
 
-`tarn build` emits two automatic checks plus `Verified.encodedCall` in `.tarn/Statements.lean`:
+`tarn build` emits two automatic checks plus `Verified.encodedCall` in `src/Statements.lean`:
 
 1. **`layoutsOK contract.entry.methods = true` (`decide +kernel`)**: verifies every parameter has a matching `SolidityABI.codec` (same `dynamic` flag, byte width equal to `32 * headWords`, positive width). Any layout mismatch fails verification instead of making `Canonical` vacuous.
 2. **Selector uniqueness (`Nodup`, `decide +kernel`)**: proves all method selectors in the dispatch table are distinct.
@@ -182,7 +185,7 @@ For arbitrary (possibly non-canonical) successful calls, `Tarn.ABI.dispatch_soun
 
 ## Going to Level 3: EthLib + shared `SolidityABI`
 
-Level 2 removes the frontend and `Main.lean` from the TCB, leaving `Machine.lean`. To remove `Machine.lean`, `Lang.lean`, and `Verified.*` too, compose your source-level proof and `Verified.stock` (the same result over a bare `Tarn.Call`) with [`bridges/ethlib/Bridge/ABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean) (`Osaka.callFree_dispatch_agrees` for `@[external]` tables, or `Osaka.callFree_abi_agrees` / `callFree_returns_abi` for custom entry points) and the shared 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean).
+Level 2 removes the frontend and `Main.lean` from the TCB, leaving `Machine.lean`. To remove `Machine.lean`, `Lang.lean`, and `Verified.*` too, compose your source-level proof and `Verified.stock` (the same result over a bare `Tarn.Call`) with [`bridges/ethlib/Bridge/ABI.lean`](https://github.com/sm-stack/tarn/blob/main/bridges/ethlib/Bridge/ABI.lean) (`Osaka.callFree_dispatch_agrees` for `contract` tables, or `Osaka.callFree_abi_agrees` / `callFree_returns_abi` for custom entry points) and the shared 148-line [`formal/Tarn/SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean).
 
 Both post-quantum hash-based verifiers in this repository are proved end-to-end at Level 3 with a build-time `run_meta` guard confirming **0 `Tarn.*` or `Verified.*` constants** in the final statement closure:
 

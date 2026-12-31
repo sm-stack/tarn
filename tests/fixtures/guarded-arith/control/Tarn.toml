@@ -1,5 +1,4 @@
 name = "benchmath"
-tarn_path = "../../../.."
 
 [[test]]
 name = "0"

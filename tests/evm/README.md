@@ -12,7 +12,7 @@ One method for each instruction. The contract does nothing useful.
 | `close` | SELFDESTRUCT | nothing |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does for every answer. A question is asked
+[Main.lean](src/Main.lean) does for every answer. A question is asked
 once for each instruction that runs. EXTCODECOPY of an account that `codeAt`
 has code for asks nothing, and the theorem covers both cases. It does not say
 which answers a chain can give, how much gas is left, or whether the account

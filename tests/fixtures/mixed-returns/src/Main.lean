@@ -1,24 +1,24 @@
-import Tarn.Prelude
-open scoped Tarn.Surface.Unchecked
-open Tarn
-open Tarn.Prelude (BytesSlice)
+import Tarn
 
-@[external "next(uint256)(uint256)"]
-def next (x : U256) : U256 := x + 1
+open Tarn Tarn.Tx
 
-@[external "pair(uint256,uint256)(uint256,uint256)"]
-def pair (x y : U256) : May (U256 × U256) := kernel_do
-  return (x + y, x * y)
+def next (x : U256) : Surface.Pure U256 := pure (Word256.ofNat (wadd x.val 1))
 
-@[external "ping()()"]
-def ping : Unit := ()
+def pair (x y : U256) : Tx (List Nat) := pure [wadd x.val y.val, wmul x.val y.val]
 
-@[external "equal(bytes32,bytes32)(bool)"]
-def equal (a b : Bytes32) : Bool := a == b
+def ping : Tx Unit := pure ()
 
-@[external "words(uint256[])(uint256[])"]
-def words (xs : CallArray U256) : CallArray U256 := xs
+def equal (a b : Bytes32) : Surface.Pure Bool := pure (a == b)
 
-@[external "echo(bytes)(bytes)"]
-def echo (data : BytesSlice) : May BytesSlice := kernel_do
-  return data
+def words (xs : CallArray U256) : Tx (List Nat) := do
+  let mut out : List Nat := []
+  for i in [0:xs.len] do
+    let x ← xs.item i
+    out := out ++ [x.val]
+  returnBytes (encoded [.ofWords out])
+
+def echo (data : CallBytes) : Tx (List Nat) := do
+  returnBytes (encoded [.ofBytes (← data.bytes)])
+
+contract Mixed [next, pair "pair(uint256,uint256)(uint256,uint256)", ping, equal,
+  words "words(uint256[])(uint256[])", echo "echo(bytes)(bytes)"]

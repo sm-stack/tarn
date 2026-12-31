@@ -31,13 +31,13 @@ private theorem fits {a b : Nat} (ha : a < W) (hb : b < W) (h : a ≤ b) : a % W
 private theorem falls {a b : Nat} : fell b a cd s = if a ≤ b then .pure [b - a] s else .reverts [1] := by
   unfold fell Core.req
   by_cases h : a ≤ b
-  · rw [if_pos h,decide_eq_true h]; rfl
-  · rw [if_neg h,decide_eq_false h]; rfl
+  · rw [ite_eq_left h,decide_eq_true h]; rfl
+  · rw [ite_eq_right h,decide_eq_false h]; rfl
 
 theorem used_returns : Run.wpAlong GasBound none (used cd s) Returns := by
   intro first ok _ _ last bound
   change Run.wpAlong _ _ (fell (first % W) (last % W) cd s) _
-  rw [falls,if_pos (fits bound.1 ok.1 (bound.2 first rfl))]
+  rw [falls,ite_eq_left (fits bound.1 ok.1 (bound.2 first rfl))]
   trivial
 
 /-- On Osaka's own tracker, beside an assumption without a history. -/
@@ -66,7 +66,7 @@ def later : Tx (List Nat) := do
 theorem later_returns : Run.wpAlong GasFalls none (later cd s) Returns := by
   intro _ _ second ok third bound
   change Run.wpAlong _ _ (fell (second % W) (third % W) cd s) _
-  rw [falls,if_pos (fits bound.1 ok.1 (bound.2 second rfl))]
+  rw [falls,ite_eq_left (fits bound.1 ok.1 (bound.2 second rfl))]
   trivial
 
 /-- The readings 9, 3 and 5 pass the bound, as a refill allows. -/

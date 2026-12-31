@@ -4,7 +4,6 @@
 import Tarn.Tx.Calls
 
 namespace Tarn.Tx
-open Surface
 
 /-- The questions that leave the account as it is. -/
 def Question.reads : Question → Bool
@@ -73,13 +72,7 @@ def Query.gas : Query Nat := fun _ _ => .ask .gas rfl fun g => .ok (g % W)
 def Query.balance (addr : Nat) : Query Nat := fun _ _ => .ask (.balance (addr % 2^160)) rfl fun n => .ok (n % W)
 def Query.codeSize (addr : Nat) : Query Nat := fun _ _ => .ask (.codeSize (addr % 2^160)) rfl fun n => .ok (n % W)
 def Query.codeHash (addr : Nat) : Query Nat := fun _ _ => .ask (.codeHash (addr % 2^160)) rfl fun n => .ok (n % W)
-def Query.codeWords (addr off n : Nat) : Query (Nat → U256) := fun cd _ =>
-  let words bs := .ok fun i => if i < n then ⟨codeWord bs off i,codeWord_lt _ _ _⟩ else 0
-  if (cd.chain.codeAt (addr % 2^160)).isEmpty then .ask (.code (addr % 2^160)) rfl words
-  else words (cd.chain.codeAt (addr % 2^160))
 def Query.replySize (data : List Nat) : Query Nat := fun _ _ => .ok (data.length % W)
-def Query.replyWord (data : List Nat) (off : Nat) : Query U256 := fun _ _ =>
-  if off + 32 ≤ data.length then .ok ⟨replyAt data off, replyAt_lt _ _⟩ else .halts
 def Query.bubble {α : Type} (data : List Nat) : Query α := fun _ _ => .error (replyBytes data)
 def Query.succeed (r : Bool × List Nat) : Query Unit := if r.1 then pure () else Query.bubble r.2
 

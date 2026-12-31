@@ -26,7 +26,7 @@ fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
 
 /// The sender owns the contract and has 100 in it.
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/errors/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/errors/src/Witness.hex"));
     world.fund(SENDER, n(1_000));
     world.set_storage(TARGET, U256::ZERO, word(SENDER));
     assert_eq!(send(&mut world, 100, &encode("deposit()", &[])).0, Ok(vec![n(100)]));

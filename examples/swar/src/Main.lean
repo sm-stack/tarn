@@ -1,3 +1,3 @@
-import Tarn.Prelude
+import Tarn
 import BinaryPacked
 open Tarn.Surface

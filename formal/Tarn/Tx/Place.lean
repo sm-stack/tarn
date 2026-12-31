@@ -7,7 +7,7 @@
    a whole one: all heads of the struct or array lie in the calldata. The type
    does not say so. An offset is a multiple of 32 past the head that it is in.
    What is no such place, or no value of its type, reverts with no data. -/
-import Tarn.Tx.Calls
+import Tarn.Tx.Typed
 import Tarn.Tx.Signed
 import Tarn.Surface.Dispatch
 

@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 def affine (cd : Call) : May (List Word) := kernel_do
   let a := zeros 512

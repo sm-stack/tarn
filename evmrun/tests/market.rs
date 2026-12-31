@@ -69,7 +69,7 @@ fn words(bytes: &[u8]) -> Vec<U256> {
 }
 
 fn market() -> World {
-    World::new(&load_code("../tests/market/formal/Witness.hex"))
+    World::new(&load_code("../tests/market/src/Witness.hex"))
 }
 
 fn send(world: &mut World, data: &[u8]) -> Answer {

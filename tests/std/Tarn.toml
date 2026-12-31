@@ -1,4 +1,3 @@
-kind = "tx"
 name = "std"
 entry = "dispatch"
 constructor = "create"

@@ -54,7 +54,7 @@
 #         beside the full search: about a minute for those up to 1,300 nodes.
 #         SCOUT_NODES=5000 takes the large ones in, for half an hour more.
 # check-queue  check without running the Rust tests: it only builds them.
-# check-shard-tx-a1, -tx-a2, -tx-b1, -tx-b2, -stateless, -fixtures  a part of
+# check-shard-tx-a1, -tx-a2, -tx-b1, -tx-b2, -runtime, -fixtures  a part of
 #         that queue each, for the jobs of CI. With test-units and test-project
 #         they are what check runs. -tx-a and -tx-b are two of them each, for the
 #         release.
@@ -88,7 +88,7 @@ TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc7
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
-TESTS    := $(filter-out tests/fixtures tests/desk $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
+TESTS    := $(filter-out tests/desk $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 # The one benchmark that `check` builds and proves.
 BENCHES  := benchmarks/erc20
 ALL      := $(TESTS) $(WIDE) $(EXAMPLES) $(BENCHES)
@@ -97,7 +97,7 @@ GOALS    := check-abi check-tutorial
 # The longest first, by the times of three runs of CI, so that none is left to
 # run alone at the end. The order decides only the time: what is not listed runs
 # last.
-LONGEST  := test examples/highlevel check-tutorial tests/zones tests/lists tests/memtable tests/replies \
+LONGEST  := test tests/fixtures examples/highlevel check-tutorial tests/zones tests/lists tests/memtable tests/replies \
   tests/stacked tests/pieces tests/region examples/vault tests/array tests/outline tests/join tests/hybrid \
   tests/pool tests/encode tests/ticks tests/nested tests/erc20 tests/signed tests/control tests/dynamic \
   tests/do tests/wide tests/places tests/pair tests/flags tests/tables tests/counts tests/vault tests/factory tests/payouts \
@@ -120,17 +120,17 @@ SHARD_TX_B1     := tests/memtable tests/zero-fill tests/region tests/join tests/
   tests/phaseb tests/std tests/raw tests/weights tests/create tests/unread
 SHARD_TX_B2     := tests/stacked tests/pieces tests/hybrid tests/encode tests/flags tests/witness tests/names \
   tests/checked tests/counts tests/vector tests/permit tests/erc721 tests/packed
-SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
+SHARD_RUNTIME := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
-SHARD_FIXTURES  := examples/highlevel check-tutorial
-SHARDED         := $(SHARD_TX_A1) $(SHARD_TX_A2) $(SHARD_TX_B1) $(SHARD_TX_B2) $(SHARD_STATELESS) $(SHARD_FIXTURES)
+SHARD_FIXTURES  := tests/fixtures examples/highlevel check-tutorial
+SHARDED         := $(SHARD_TX_A1) $(SHARD_TX_A2) $(SHARD_TX_B1) $(SHARD_TX_B2) $(SHARD_RUNTIME) $(SHARD_FIXTURES)
 
 # Every integration test of the workspace: those that Cargo.toml names and
 # those that Cargo finds in the other packages.
 ROOT_TESTS   := $(shell sed -n '/^\[\[test\]\]/{n;s/^name = "\(.*\)"$$/\1/p;}' Cargo.toml)
 MEMBER_TESTS := $(notdir $(basename $(wildcard $(addsuffix /tests/*.rs,evmrun tools/bench tests/*/rust tests/fixtures/legacy/*/rust))))
 
-SHARD_GOALS   := $(addprefix check-shard-,tx-a1 tx-a2 tx-b1 tx-b2 stateless fixtures)
+SHARD_GOALS   := $(addprefix check-shard-,tx-a1 tx-a2 tx-b1 tx-b2 runtime fixtures)
 PROJECT_PARTS := $(addprefix test-project-,a1 a2 b1 b2)
 
 CHECK_JOBS ?= 2
@@ -179,10 +179,10 @@ test-project-b: test-project-b1 test-project-b2
 test-programs:
 	cargo test --release --workspace --no-run
 
-# Prebuild shared imports. The example Makefiles run the three full suites by
-# name, and check-tutorial the fourth.
+# Prebuild shared imports. check-tutorial and check-ethlib have separate targets.
 check-smoke: lean
-	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
+	cargo test --release --bin tarn -- --ignored --exact project::tx::tests::native_exporter_relinks_after_source_or_library_changes
+	TARN_STRICT_TRIALS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=$(CHECK_JOBS) --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
 
 check-abi:
 	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
@@ -272,7 +272,7 @@ check-ethlib-morpho-glamsterdam: build
 
 # The modules by name are those that no root of the two libraries imports.
 lean:
-	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor \
+	cd formal && lake build Tarn Test +Tarn.Tx.Generate +Tarn.Tx.Constructor \
 	  +Tarn.Tx.Build +Tarn.Tx.Std +Tarn.Tx.Countdown +Tarn.Tx.Timer +Test.Tx.Measure
 
 # The opcodes `tarn pack` reads a code by are the model's.
@@ -283,11 +283,8 @@ opcodes: build lean
 rules: build test lean opcodes
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
-# Build first what several of the queue use, so that no two write it at
-# once: the binaries, the library, the test programs, and the packages
-# under tests/fixtures/legacy that both tests/do and tests/fixtures require.
+# Each fixture owns its Lake package. Build shared tools before the queue.
 prepare: build test lean opcodes
-	cd tests/fixtures && lake build
 
 check: prepare
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
@@ -295,7 +292,6 @@ check: prepare
 # `prepare` and `check` where the Rust tests run elsewhere. The test programs
 # are still built first, since several of the queue run them.
 prepare-queue: build test-programs lean opcodes
-	cd tests/fixtures && lake build
 
 check-queue: prepare-queue
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
@@ -323,7 +319,7 @@ list-shards:
 	@printf 'tx_a2 %s\n' $(SHARD_TX_A2)
 	@printf 'tx_b1 %s\n' $(SHARD_TX_B1)
 	@printf 'tx_b2 %s\n' $(SHARD_TX_B2)
-	@printf 'stateless %s\n' $(SHARD_STATELESS)
+	@printf 'runtime %s\n' $(SHARD_RUNTIME)
 	@printf 'fixtures %s\n' $(SHARD_FIXTURES)
 
 check-tx: build lean
@@ -346,12 +342,12 @@ check-morpho-code: build lean
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --no-verify
 	test ! -f benchmarks/morpho-blue/out/facets.json
 	! grep -q '^  .split. scout' benchmarks/morpho-blue/out/Witness.trace
-	cd benchmarks/morpho-blue/formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd benchmarks/morpho-blue/src && lake env lean --run Export.lean > ../out/storage.lock.json
 	cd benchmarks/morpho-blue && diff -u storage.lock.json out/storage.lock.json
 
 check-morpho-proof:
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --proof-only
-	cd benchmarks/morpho-blue/formal && lake build +Spec
+	cd benchmarks/morpho-blue/src && lake build +Spec
 
 check-safe: build lean
 	$(MAKE) -C benchmarks/safe check
@@ -373,7 +369,7 @@ check-univ3-code: build lean
 
 check-univ3-proof:
 	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --proof-only
-	cd benchmarks/uniswap-v3/formal && lake build +Spec
+	cd benchmarks/uniswap-v3/src && lake build +Spec
 
 check-solady: build lean
 	$(MAKE) -C benchmarks/solady check
@@ -396,11 +392,7 @@ report = echo "failed in $(1), the errors in $(2):"; \
   grep -nE "FAILED|timed out|did not finish|error(\\[|:)|No such file|[Kk]illed|\\*\\*\\* " $(2) | cut -c1-400 | tail -40; \
   echo "the end of $(2):"; tail -80 $(2)
 
-# What `tarn build` says where the proof of the cheapest layout was refused and
-# a dearer one is taken. No project of the queue may do so unseen: the
-# source that is meant to, handed in tests/fixtures/control-arrays, is built by a
-# test of src/regression.rs. A strict build ends on a refusal that
-# no rule expects.
+# Fail the queue if a proof refusal made a project choose a costlier layout.
 not_cheapest := Not the cheapest layout
 
 # One directory's check, or one goal of this file, into its log. Its make
@@ -423,7 +415,7 @@ endif
 
 # A directory whose Lake package requires another's by a path is checked
 # after that one: two builds of one package at once may each write its files.
-requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
+requires = $(patsubst $(CURDIR)/%/src,%,$(abspath $(addprefix $(1)/src/,$(if $(wildcard $(1)/src/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/src/lakefile.toml)))))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
 # This one exports what the checks of ten others built.

@@ -1,5 +1,4 @@
 name = "unread"
-tarn_path = "../../../.."
 
 [[test]]
 name = "a word above the modulus"

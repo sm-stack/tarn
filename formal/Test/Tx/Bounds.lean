@@ -1,6 +1,7 @@
 /- What the checker works out of the least and the most that a word can be, on
    small graphs. tests/counts has loops that need it. -/
 import Tarn.Tx.Buffer
+import Tarn.Tx.Stride
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -40,9 +41,29 @@ example : (of (two .shr 200) [] 3,of (two .shr 200) [] 2,of (two .shr 256) [] 3,
 example : (of (two .shl 5) [0] 3,of (two .shl 96) [0] 3,of (two .shl 97) [0] 3,of (two .shl 256) [0] 3,of (two .shl 1) [0] 2) =
   ((0,32*(2^160-1)),(0,2^96*(2^160-1)),all,all,all) := by decide +kernel
 
--- A test is zero or one, and of any other operation nothing is known.
+-- A test is zero or one. XOR keeps the larger bit width.
 example : (of (two .lt 5) [] 2,of (two .eq 5) [] 2,of [.wvar 0,.op .iszero [0]] [] 1) = ((0,1),(0,1),(0,1)) := by decide +kernel
-example : (of (two .xor 5) [0] 2,of (two .exp 1) [0] 2,of [.wvar 0,.op .not [0]] [0] 1) = (all,all,all) := by decide +kernel
+example : (of (two .xor 5) [0] 2,of (two .exp 1) [0] 2,of [.wvar 0,.op .not [0]] [0] 1) = ((0,2^160-1),all,all) := by decide +kernel
+
+-- Four words per record. The previous record is one or eight records
+-- back. Selecting three instead of one could wrap at the second record.
+private def indexBy (delta : Nat) : Nodes :=
+  [.wvar 0,.num 62,.op .lt [0,1],.num 2,.op .add [0,3],.num 8,.op .lt [4,5],.num delta,
+   .op .mul [6,7],.num 8,.op .xor [9,8],.op .sub [4,10],.num 4,.op .mul [12,11],.num 3,.op .add [13,14]]
+example : (bounds (bare (indexBy 9)) [2] 8 15).hi = 255 := by decide +kernel
+example : (bounds (bare (indexBy 11)) [2] 8 15).hi = W-1 := by decide +kernel
+
+-- The loop filled 256 cells. A pair of three-bit digits selects the
+-- record and only the first four offsets fit, even with a masked digit.
+private def windowAt (offset : Nat) : Nodes :=
+  [.wvar 0,.num 256,.op .lt [0,1],.op .iszero [2],.wvar 4,.wvar 5,.num 1,.num 6,
+   .op .eq [4,5],.op .mul [8,7],.op .xor [6,9],.op .and [4,10],.op .and [5,10],
+   .num 8,.op .mul [13,11],.op .add [14,12],.op .mul [8,15],.num 4,.op .mul [17,16],
+   .num offset,.op .add [18,19]]
+
+example : isBelow (bare (windowAt 3)) [3] 20 0 = true ∧
+    isBelow (bare (windowAt 4)) [3] 20 0 = false ∧
+    isBelow (bare (windowAt 3)) [] 20 0 = false := by decide +kernel
 
 /-! ### A power of two that holds a length
 
@@ -156,7 +177,47 @@ example : (few (bare (power (2^64))) [2,0] 9,few (bare (power (2^64))) [] 9,few 
 example : (few (bare chain) (before chain true 6) 1,few (bare chain) [] 1,few (bare chain) (before chain true 12) 1) =
   (true,false,false) := by decide +kernel
 
+-- A count rounded up after subtracting padding. The two copies of the
+-- unpadded length are equal by their structure. Neither an insufficient
+-- addend nor a non-Boolean multiplier justifies the bound.
+private def paddedCount (bias bit : Nat) : Nodes :=
+  [.wvar 0,.num 63,.op .and [0,1],.num 2,.op .sub [2,3],.op .and [0,1],
+   .op .xor [5,4],.num bit,.op .mul [7,6],.op .xor [2,8],.num bias,
+   .op .add [9,10],.num 3,.op .div [11,12]]
+
+example : (most (paddedCount 2 1) [] 13,most (paddedCount 1 1) [] 13,most (paddedCount 2 2) [] 13) =
+    (65,W,W) := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.Bounds.rounded_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Bounds.rounded_ok
+
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bounds_ok
+
+-- place - gap*k stays inside the outer length only if the difference is safe.
+private def holes : Nodes :=
+  [.wvar 0,.wvar 1,.wvar 2,.wvar 3,.op .mul [2,3],.op .sub [1,4],
+   .op .lt [1,0],.op .lt [1,4],.op .iszero [7],.num 16,.op .mod [2,9],
+   .op .lt [4,1],.op .lt [0,1],.op .iszero [12],.num 0,.op .lt [14,4]]
+
+example : isBelow (bare holes) [6,8] 5 0 = true ∧ isBelow (bare holes) [6] 5 0 = false ∧
+    isBelow (bare holes) [8] 5 0 = false := by decide +kernel
+example : isBelow (bare holes) [] 10 9 = true ∧ isBelow (bare holes) [6,11] 4 0 = true ∧
+    isBelow (bare holes) [8,13,15] 5 0 = true ∧ isBelow (bare holes) [8,13] 5 0 = false := by decide +kernel
+
+private def strideGraph : Nodes := [.num 64,.num 2,.num 3,.num (W-64),.word 4,.op .lt [4,2]]
+
+-- From 64 backwards, two words end at zero. Three would wrap.
+-- From W-64 forwards, even an unused endpoint at W would wrap.
+example : (Stride.mk true 32).fits (bare strideGraph) [] 0 1 = true ∧
+    (Stride.mk true 32).fits (bare strideGraph) [] 0 2 = false ∧
+    (Stride.mk false 32).fits (bare strideGraph) [] 3 1 = false := by decide +kernel
+
+example : (Stride.mk false 32).fits (bare strideGraph) [5] 0 4 = true ∧
+    (Stride.mk false 32).fits (bare strideGraph) [] 0 4 = false ∧
+    (Stride.mk false 0).fits (bare strideGraph) [5] 0 4 = false := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.Stride.step_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Stride.step_ok
 
 end Tarn.Tx.DAG

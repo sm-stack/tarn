@@ -4,4 +4,4 @@ evm_version = "osaka"
 optimizer = true
 out = ".tarn/forge-out"
 cache_path = ".tarn/forge-cache"
-fs_permissions = [{ access = "read", path = "./fixtures" }, { access = "read", path = "./.tarn" }]
+fs_permissions = [{ access = "read", path = "./out" }, { access = "read", path = "./fixtures" }, { access = "read", path = "./.tarn" }]

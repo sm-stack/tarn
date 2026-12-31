@@ -10,6 +10,7 @@ import Tarn.Tx.RuleSets
 import Tarn.Tx.Schema
 import Tarn.Tx.PackedProof
 import Tarn.Tx.Normalize
+import Tarn.Surface.PlainProps
 
 namespace Tarn.Tx
 open Kernel

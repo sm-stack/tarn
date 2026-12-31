@@ -12,12 +12,12 @@ stands here as the smallest contract that has all of it, and
 
 | Contract | Methods | What it adds to the original |
 | --- | --- | --- |
-| [ownable](ownable/formal/Main.lean) | All 7 | A constructor that names the first owner |
-| [ownable-roles](ownable-roles/formal/Main.lean) | The 7 of Ownable and all 6 of its own | The constructor, and `checkRoles`, `checkOwnerOrRoles` and `checkRolesOrOwner`: empty methods behind the modifiers `onlyRoles`, `onlyOwnerOrRoles` and `onlyRolesOrOwner` |
-| [erc20](erc20/formal/Main.lean) | All 12, EIP-2612 included | The name "Token", the symbol "TKN", and `mint` and `burn`, which anyone may call: a token to test with and none to deploy |
-| [weth](weth/formal/Main.lean) | All 14 and `receive` | Nothing |
-| [erc721](erc721/formal/Main.lean) | All 13 | The name "Token", the symbol "TKN", one URI for every token, `mint` and `safeMint`, which anyone may call, and `burn` for whoever may move the token: to test with and not to deploy |
-| [erc4626](erc4626/formal/Main.lean) | All 28, those of its shares included | A constructor that names the asset, which is an immutable, the name "Vault Token" and the symbol "vTKN" |
+| [ownable](ownable/src/Main.lean) | All 7 | A constructor that names the first owner |
+| [ownable-roles](ownable-roles/src/Main.lean) | The 7 of Ownable and all 6 of its own | The constructor, and `checkRoles`, `checkOwnerOrRoles` and `checkRolesOrOwner`: empty methods behind the modifiers `onlyRoles`, `onlyOwnerOrRoles` and `onlyRolesOrOwner` |
+| [erc20](erc20/src/Main.lean) | All 12, EIP-2612 included | The name "Token", the symbol "TKN", and `mint` and `burn`, which anyone may call: a token to test with and none to deploy |
+| [weth](weth/src/Main.lean) | All 14 and `receive` | Nothing |
+| [erc721](erc721/src/Main.lean) | All 13 | The name "Token", the symbol "TKN", one URI for every token, `mint` and `safeMint`, which anyone may call, and `burn` for whoever may move the token: to test with and not to deploy |
+| [erc4626](erc4626/src/Main.lean) | All 28, those of its shares included | A constructor that names the asset, which is an immutable, the name "Vault Token" and the symbol "vTKN" |
 
 The slots are the original's, computed the same way, so either code can read what
 the other one wrote. The tests rely on that.
@@ -469,7 +469,7 @@ the source:
    own directory. So Owned.lean and Token.lean are copies in two and three projects,
    and Words.lean, WideProof.lean and Nested.lean are in the vault again.
    `make copies` compares them.
-6. The rules of `tx_spec` have none for a `Query` with a packed hash. Each Spec has
+6. The rules of `tarn_spec` have none for a `Query` with a packed hash. Each Spec has
    its own (`slot_wp`), of a few lines.
 7. A parameter cannot be a `bytes4`. `supportsInterface` is `raw` in the table: it reads
    its calldata itself and has the test of the size and of the bits below the four
@@ -481,5 +481,5 @@ the source:
    passed on in a branch of its own.
 10. A build for gas has no limit on how often it writes a shared step again but the
    size of a contract. What that costs is [above](#size-and-deployment).
-11. The rules of `tx_spec` have none for `Tx.gas`, and one in each Spec is of three
+11. The rules of `tarn_spec` have none for `Tx.gas`, and one in each Spec is of three
    lines.

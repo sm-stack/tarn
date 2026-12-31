@@ -1,6 +1,7 @@
-import Tarn.Precompiles
+import Tarn
 open Tarn.Surface
 
-@[external "run(bytes)(uint256,uint256)"]
-def run [CallCtx] (input : BytesSlice) : May G1 :=
+def run [CallCtx] (input : CallBytes) : May G1 :=
   modexp512 input
+
+contract [run "run(bytes)(uint256,uint256)"]

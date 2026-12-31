@@ -32,7 +32,7 @@ fn encode(selector: u32, args: &[U256]) -> Vec<u8> {
 
 /// Ann owns the desk, whose cap is 1000.
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/hybrid/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/hybrid/src/Witness.hex"));
     world.set_storage(TARGET, n(0), word(ANN));
     world.set_storage(TARGET, n(2), n(1000));
     for who in [ANN, BOB] {
@@ -155,8 +155,8 @@ const TEST: u64 = 22;
 #[ignore = "requires the generated witness, run make -C tests/hybrid check"]
 fn the_model_of_the_table_is_what_a_call_pays() {
     // Arrange
-    let code = load_code("../tests/hybrid/formal/Witness.hex");
-    let witness = std::fs::read_to_string("../tests/hybrid/formal/Witness.lean").unwrap();
+    let code = load_code("../tests/hybrid/src/Witness.hex");
+    let witness = std::fs::read_to_string("../tests/hybrid/src/Witness.lean").unwrap();
     let asks = witness.lines().find_map(|line| line.strip_prefix("def asks : Asking.Asks := ")).expect("the build chose an order");
     let all = instructions(&code);
     for (place, signature) in METHODS.iter().enumerate() {
@@ -210,7 +210,7 @@ fn words(xs: &[U256]) -> Vec<u8> {
 /// The runtime of tests/hybrid/ends, with a handler that returns what it is sent
 /// and one that reverts with it.
 fn ends() -> (World, Address, Address) {
-    let mut world = World::new(&load_code("../tests/hybrid/ends/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/hybrid/ends/src/Witness.hex"));
     world.fund(ANN, n(1000));
     let (echoes, refuses) = (Address::repeat_byte(0xaa), Address::repeat_byte(0xbb));
     world.deploy(echoes, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
@@ -284,7 +284,7 @@ fn what_no_method_with_bytes_takes_goes_to_the_handler() {
 #[ignore = "requires the generated witness, run make -C tests/hybrid check"]
 fn a_last_method_of_several_ways_is_found_by_halves() {
     // Arrange
-    let mut world = World::new(&load_code("../tests/hybrid/last/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/hybrid/last/src/Witness.hex"));
     let known = ["base()", "setBase(uint256)", "note(uint256)", "put(uint256,uint256)", "either(uint256)", "twice(uint256)", "power(uint256,uint256)"].map(selector);
     let power = |x: U256, k: U256| (known[6], vec![x, k], Ok(words(&[x.wrapping_pow(k)])));
     let one = |x: U256| Ok(words(&[x]));
@@ -324,7 +324,7 @@ const ZERO: [&str; 11] = [
 #[ignore = "requires the generated witness, run make -C tests/hybrid check"]
 fn the_selector_0_is_a_method_like_any_other() {
     // Arrange
-    let mut world = World::new(&load_code("../tests/hybrid/zero/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/hybrid/zero/src/Witness.hex"));
     world.fund(ANN, n(1000));
     let known = ZERO.map(selector);
     assert_eq!(known[5], 0);

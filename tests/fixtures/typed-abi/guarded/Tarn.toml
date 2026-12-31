@@ -1,15 +1,14 @@
 name = "guarded"
-entry = "target"
-tarn_path = "../../../.."
+entry = "dispatch"
 
 [[test]]
 name = "canonical"
-selector = "00000000"
+selector = "9811c7c1"
 args = [42]
 returns = [42]
 
 [[test]]
 name = "noncanonical"
-selector = "00000000"
+selector = "9811c7c1"
 args = [101]
 revert = ""

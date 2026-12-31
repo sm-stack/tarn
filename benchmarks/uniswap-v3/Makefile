@@ -34,7 +34,7 @@ RUNS := 200 625 800
 check:
 	$(TARN) build
 	grep -q '^def asks' out/Witness.lean
-	cd formal && lake build +Spec
+	cd src && lake build +Spec
 
 fetch:
 	@mkdir -p $(UP)/b0 $(UP)/b1 $(OUT)

@@ -5,6 +5,154 @@
 use super::{lake, lake_guard, tarn};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+/// Stand in for Lake and select the native exporter with a large Main.
+fn fake_exporter(script: &str) -> (tempfile::TempDir, std::process::Command) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let src = root.join("src");
+    fs::create_dir_all(src.join(".lake/build/lib/lean")).unwrap();
+    fs::File::create(src.join(".lake/build/lib/lean/Main.olean")).unwrap().set_len(16 << 20).unwrap();
+    fs::write(root.join("Tarn.toml"), "name = 'sample'\nentry = 'dispatch'\n").unwrap();
+    fs::write(src.join("lakefile.toml"), "name = 'sample'\n").unwrap();
+    fs::write(src.join("lean-toolchain"), include_str!("../../formal/lean-toolchain")).unwrap();
+    let lake = root.join("lake");
+    fs::write(&lake, script).unwrap();
+    fs::set_permissions(lake, fs::Permissions::from_mode(0o755)).unwrap();
+    let paths = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tarn"));
+    command.current_dir(root).env("PATH", path);
+    (tmp, command)
+}
+
+#[test]
+fn refused_scout_split_retries_the_monolith_once() {
+    // Force an overestimate. A failed router leaves bytes that the
+    // unscouted export must replace before installing a witness.
+    let run = |mode: &str, failure: &str, success: bool| {
+        let (tmp, mut command) = fake_exporter(r#"#!/bin/sh
+case "$*" in
+  *Entry.lean) echo 'Tarn entry table' ;;
+  *'build +Main'*|*'build TxExport'|*'build +Tarn.Tx.Splitting'*) ;;
+  *'env .lake/build/bin/TxExport '*)
+    : > ../out/Embedded.hex
+    echo graph > ../out/Witness.graph
+    : > ../out/Witness.lean
+    case "$*" in
+      *'--small 1'*)
+        echo "size ${TARN_FULL_SEARCH:-0}" >> ../exports
+        echo 000000000000000000 > ../out/Witness.hex
+        echo 'size layout'
+        echo 'blocks 1' ;;
+      *'--scout '*)
+        echo scout >> ../exports
+        if test "$MODE" = region; then
+          echo 000000000000000000000000 > ../out/Witness.hex
+          echo '  [region] not kept: scout 12 B over 10 B'
+        else
+          echo '12 10 12' > ../out/Witness.scout
+          echo '  [split] scout 12 B over 10 B'
+        fi ;;
+      *)
+        test "$TARN_FULL_SEARCH" = 1 && test ! -e ../out/Witness.scout || exit 2
+        test "$MODE" = size || test ! -e ../out/Witness.hex || exit 2
+        echo full >> ../exports
+        if test "$MODE" = over; then echo 000000000000000000000000; else echo 00; fi > ../out/Witness.hex
+        echo recovered
+        echo 'blocks 1' ;;
+    esac ;;
+  *'--run .lake/TxSplit.lean '*)
+    echo "split ${TARN_FULL_SEARCH:-0}" >> ../exports
+    echo ff > ../out/Witness.hex
+    echo "uncaught exception: $FAILURE" >&2
+    exit 1 ;;
+  *) echo "unexpected Lake command $*" >&2; exit 2 ;;
+esac
+"#);
+        command.env_remove("TARN_FULL_SEARCH").env("TARN_SPLIT_LIMIT", "8").env("MODE", mode).env("FAILURE", failure)
+            .args(["build", "--no-verify"]);
+        if mode == "size" { command.args(["--opt", "size"]); }
+        let output = command.output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), success, "{mode}: {log}");
+        let bytes = tmp.path().join("out/Witness.hex");
+        if success {
+            assert_eq!(fs::read_to_string(bytes).unwrap().trim(), "00");
+            let trace = fs::read_to_string(tmp.path().join("out/Witness.trace")).unwrap();
+            assert!(trace.ends_with("recovered\nblocks 1\n") && !trace.contains("scout"), "{trace}");
+            assert!(!tmp.path().join("out/facets.json").exists());
+        } else {
+            assert!(!bytes.exists() && log.contains(failure), "{log}");
+        }
+        fs::read_to_string(tmp.path().join("exports")).unwrap()
+    };
+
+    // Both early exits get a second chance. A real failure gets none.
+    assert_eq!(run("witness", "tarn: the router has 12 B with no method left to move, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    assert_eq!(run("region", "a facet of one method has 15 B, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    // Size misses by one byte both times. Gas only fits after the refused split.
+    assert_eq!(run("size", "no router within the limit", true), "size 0\nscout\nsplit 0\nsize 1\nfull\n");
+    assert_eq!(run("over", "no router within the limit", false), "scout\nsplit 0\nfull\nsplit 1\n");
+    for why in ["the optimizer exited with 2, asked for Witness", "the optimizer exited with 101, asked for Facet0",
+            "the optimizer exited with 137, asked for Witness", "cannot open Witness.price"] {
+        assert_eq!(run("witness", why, false), "scout\nsplit 0\n");
+    }
+}
+
+#[test]
+fn bounded_turns_only_retry_a_layout_refusal() {
+    // Stand in for Lake so the failure occurs only on the second export.
+    let run = |failure: &str, strict: bool, success: bool| {
+        let (tmp, mut command) = fake_exporter(r#"#!/bin/sh
+case "$*" in
+  *Entry.lean) echo 'Tarn entry table' ;;
+  *'build +Main'*) echo '[turns] linked dispatch' ;;
+  *'build TxExport')
+    if test -s .lake/turns && test "$FAILURE" = build; then
+      echo trial >> ../exports
+      echo 'native build failed' >&2
+      exit 1
+    fi ;;
+  *'env .lake/build/bin/TxExport '*)
+    if test -s .lake/turns; then
+      echo trial >> ../exports
+      case "$FAILURE" in
+        missing) rm ../out/Witness.hex; exit 0 ;;
+        exporter) echo 'native exporter failed' >&2; exit 1 ;;
+        signal) kill -9 $$ ;;
+        *) echo "uncaught exception: the optimizer exited with $FAILURE" >&2; exit 1 ;;
+      esac
+    fi
+    echo original >> ../exports
+    echo 'effect Head loop' > ../out/Witness.graph
+    : > ../out/Witness.lean
+    : > ../out/Embedded.hex
+    echo 00 > ../out/Witness.hex
+    echo layout
+    echo 'blocks 1' ;;
+  *) echo "unexpected Lake command $*" >&2; exit 2 ;;
+esac
+"#);
+        let root = tmp.path();
+        let out = command.env("FAILURE", failure).env("TARN_STRICT_TRIALS", if strict { "1" } else { "0" })
+            .args(["build", "--no-verify"]).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), success, "{failure}: {log}");
+        let exports = fs::read_to_string(root.join("exports")).expect(&log);
+        assert_eq!(exports, if success { "original\ntrial\noriginal\n" } else { "original\ntrial\n" }, "{log}");
+        log.into_owned()
+    };
+    run("1", false, true);
+    assert!(run("1", true, false).contains("optimizer exited with 1"));
+    for code in ["2", "101", "130", "137", "143", "1, asked for the order of the methods"] {
+        assert!(run(code, false, false).contains(&format!("optimizer exited with {code}")));
+    }
+    assert!(run("missing", false, false).contains("cannot read runtime"));
+    assert!(run("build", false, false).contains("native build failed"));
+    assert!(run("exporter", false, false).contains("native exporter failed"));
+    assert!(run("signal", false, false).contains("was ended by signal"));
+}
+
 /// `FAILS` runs before the call `AT`, and `SPOILS` after it. The calls are
 /// `order`, `lean1`, `lean2` and so on, and `region`.
 const OPTIMIZER: &str = r#"#!/bin/sh
@@ -25,7 +173,7 @@ exec "$TARN" "$@"
 
 /// Three methods that begin alike, which makes a region, and one that the
 /// weight puts first in the dispatch.
-const MAIN: &str = r#"import Tarn.Tx.Dispatch
+const MAIN: &str = r#"import Tarn
 
 open Tarn hiding dispatch
 open Tarn.Tx
@@ -44,30 +192,25 @@ def touch (id : U256) : Tx Unit := tarn_do
     Book.stamp.set id time
     Book.by_.set id (Address.ofWord who)
 
-@[external "sync(uint256)"]
 def sync (id : U256) : Tx Unit := tarn_do
   touch id
 
-@[external "save(uint256)"]
 def save (id : U256) : Tx Unit := tarn_do
   touch id
   Book.total.set id
 
-@[external "take(uint256)(uint256)"]
 def take (id : U256) : Tx U256 := tarn_do
   touch id
   return id
 
-@[external "total()(uint256)"]
 def total : Tx U256 := tarn_do
   let all ← Book.total.get
   return all
 
-tx_dispatch dispatch [sync, save, take, total]
+contract dispatch [sync "sync(uint256)", save "save(uint256)", take "take(uint256)(uint256)", total "total()(uint256)"]
 "#;
 
 const MANIFEST: &str = r#"
-kind = "tx"
 name = "small"
 entry = "dispatch"
 opt = "size"
@@ -81,10 +224,10 @@ const WEIGHT: &str = "0x2ddbd13a=20";
 
 /// The project, built once so that the script and the objects are there.
 fn built(tmp: &Path) -> std::path::PathBuf {
-    tarn(tmp, &["init", "--tx", "small", "--local"], true);
+    tarn(tmp, &["init", "small", "--local"], true);
     let project = tmp.join("small");
-    fs::write(project.join("formal/Main.lean"), MAIN).unwrap();
-    fs::remove_file(project.join("formal/Statements.lean")).unwrap();
+    fs::write(project.join("src/Main.lean"), MAIN).unwrap();
+    fs::remove_file(project.join("src/Statements.lean")).unwrap();
     fs::write(project.join("Tarn.toml"), MANIFEST).unwrap();
     let log = tarn(&project, &["build", "--no-verify", "--strict-trials"], true);
     assert!(log.contains("[dispatch] 4 methods by weight") && log.contains("[region] kept"), "{log}");
@@ -99,7 +242,7 @@ fn built(tmp: &Path) -> std::path::PathBuf {
 fn export(project: &Path, goal: &[&str], vars: &[(&str, &str)]) -> (bool, String) {
     let calls = project.join("calls");
     fs::write(&calls, "").unwrap();
-    let out = lake(&project.join("formal"))
+    let out = lake(&project.join("src"))
         .args(["env", "lean", "--run", ".lake/TxExport.lean"])
         .arg(project.join("optimizer"))
         .args(["lean", "../out/Witness.graph", "../out", "Witness", "--runs", "200", "--byte-gas", "1530"])
@@ -185,7 +328,7 @@ fn a_region_that_was_not_looked_for_to_the_end_leaves_the_code_to_the_full_searc
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
     let project = built(tmp.path());
-    let script = project.join("formal/.lake/TxExport.lean");
+    let script = project.join("src/.lake/TxExport.lean");
     let found = fs::read_to_string(&script).unwrap();
     let find = "pure (Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under)";
     assert_eq!(found.matches(find).count(), 1);

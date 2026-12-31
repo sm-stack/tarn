@@ -87,7 +87,7 @@ pub fn measure(fixtures_only: bool) -> Result {
         return Ok(());
     }
     let chain = Chain::new(None)?;
-    let bundle = load(".tarn/out/bundle.json")?;
+    let bundle = load("out/bundle.json")?;
     let modules = chain.bundle("ziren", &bundle)?;
     let main = &modules[0].1.address;
     let mut report = json!({"node":chain.rpc("web3_clientVersion",json!([]))?,

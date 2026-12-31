@@ -13,9 +13,10 @@ A precompile call in Tarn is a typed Lean function. The compiler emits the
 import Tarn.Precompiles
 open Tarn.Surface
 
-@[external]
 def power [ChainCtx] (a b m : U256) : May U256 :=
   modexp a b m
+
+contract [power]
 ```
 
 `[ChainCtx]` supplies the chain oracle. Helpers that consume calldata slices

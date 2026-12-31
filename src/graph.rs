@@ -40,7 +40,7 @@ pub enum Form {
 /// Join is a Select whose arms can both lead to what follows it: an arm that
 /// does ends in Pass, with a word for each Joined right after the Join. The
 /// number in Pass is the layout's too (`structured/meets.rs`).
-/// Recover calls ecrecover and reverts where the call fails.
+/// Closed calls a known precompile and reverts on failure.
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
 /// and Bubble end an arm with the bytes of the last reply, and Revert with
@@ -66,7 +66,9 @@ pub enum Form {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
-    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Recover,
+    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Closed(u16), ClosedSlice(u16),
+    /// Byte prefix, returning status and four padded CodeWord projections.
+    Probe(u16, u16),
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -117,7 +119,7 @@ impl Effect {
         use Effect::*;
         match self {
             Call(_) | CallCode(_) => 3,
-            Delegate(_) | Static(_) | Create2(_) => 2,
+            Delegate(_) | Static(_) | Create2(_) | ClosedSlice(_) => 2,
             Create(_) => 1,
             Built(Taker::Call | Taker::CallCode, _) | Over(Taker::Call | Taker::CallCode) => 3,
             Built(Taker::Delegate | Taker::Static, _) | Over(Taker::Delegate | Taker::Static) => 2,
@@ -134,16 +136,16 @@ impl Effect {
         match self {
             Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
                 !matches!(form, Form::Words | Form::Typed),
-            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | ClosedSlice(_) | Probe(..) | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
         }
     }
 
     /// Where its own result lies in memory after it: the word it copies
     /// there and reads back.
-    pub fn result_at(self) -> Option<usize> {
+    pub fn result_at(self, inputs: usize) -> Option<usize> {
         match self {
-            Effect::Recover => Some(128),
-            Effect::ReplyWord | Effect::CodeArg(_) => Some(0),
+            Effect::Closed(_) => Some(32 * inputs),
+            Effect::ReplyWord | Effect::CodeArg(_) | Effect::ClosedSlice(_) => Some(0),
             _ => None,
         }
     }
@@ -157,6 +159,7 @@ impl Effect {
     /// How a line of a graph names it.
     pub fn line(self, tables: &[Vec<U256>]) -> String {
         match self {
+            Effect::Probe(addr, len) => format!("Probe({addr},{len})"),
             Effect::Data(t) => format!("Data({})", tables[t as usize].iter().map(U256::to_string).collect::<Vec<_>>().join(",")),
             _ => format!("{self:?}"),
         }
@@ -164,6 +167,23 @@ impl Effect {
 
     fn parse(s: &str, arity: usize) -> Self {
         use Effect::*;
+        if let Some(address) = s.strip_prefix("ClosedSlice(").and_then(|n| n.strip_suffix(')')) {
+            let address = address.parse().expect("precompile address");
+            assert!(matches!(address, 1..=17 | 256) && arity == 2, "invalid closed slice");
+            return ClosedSlice(address);
+        }
+        if let Some(args) = s.strip_prefix("Probe(").and_then(|n| n.strip_suffix(')')) {
+            let (addr, len) = args.split_once(',').expect("precompile address and byte count");
+            let addr = addr.parse().expect("precompile address");
+            let len = len.parse().expect("precompile byte count");
+            assert!(matches!(addr, 1..=17 | 256) && usize::from(len) <= 32 * arity, "invalid precompile prefix");
+            return Probe(addr, len);
+        }
+        if let Some(address) = s.strip_prefix("Closed(").and_then(|n| n.strip_suffix(')')) {
+            let address = address.parse().expect("precompile address");
+            assert!(matches!(address, 1..=17 | 256) && arity <= 2047, "invalid closed call");
+            return Closed(address);
+        }
         if let Some(count) = s.strip_prefix("LogWords(").and_then(|n| n.strip_suffix(')')) {
             let n: u8 = count.parse().expect("LOG data words");
             assert!(n <= 7 && (n as usize..=n as usize + 4).contains(&arity));
@@ -264,7 +284,7 @@ impl Effect {
             ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0), ("Quit", _) => Quit(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
-            ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
+            ("Recover", 4) => Closed(1), ("Enter", _) => Enter, ("Back", 0) => Back,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }
     }
@@ -1452,13 +1472,27 @@ impl FirstUse<'_> {
 
     /// Computes here, where the loop of `fork` starts with the word `carry`, what it
     /// reads and no turn changes, if every call that returns computes that anyway:
-    /// for the test at the head, or behind the loop as well. After the head it would
-    /// be made in each turn (`turns::plan`), and here a loop of no turn costs no more.
+    /// for the test at the head, behind the loop, or on every path of a guaranteed
+    /// first turn. A loop that can run zero times pays nothing extra.
     fn steady(&mut self, carry: u32, fork: u32, prev: Option<u32>) {
         let source = self.source;
         let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
         let reads = Reads::of(source);
-        let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
+        let always = reads.always(fork, prev, Some(&reads.none()), false).unwrap_or_else(|| reads.none());
+        // A hash written before a fixed loop belongs to its enclosing turn.
+        // Sinking it to a conditional first use can repeat it on every lane.
+        let repeated = matches!(source.nodes[args.words()[0] as usize], FNode::Lt(i, n)
+            if i == carry && matches!(source.nodes[n as usize], FNode::Num(n) if n > U256::ONE));
+        // A positive literal bound and a zero initial index force the body.
+        // Count Next and Quit as ends here, so only common work moves
+        // above the head, never the work of just one branch.
+        let first = match (source.nodes[args.words()[0] as usize], source.nodes[carry as usize]) {
+            (FNode::Lt(i, n), FNode::Effect(Effect::Carry, init, _))
+                if i == carry && matches!(source.nodes[n as usize], FNode::Num(v) if !v.is_zero())
+                    && matches!(init.words()[..], [x] if source.nodes[x as usize] == FNode::Num(U256::ZERO)) =>
+                reads.always(args.words()[1], start, Some(&reads.none()), false),
+            _ => None,
+        };
         // The nodes that this loop reads, and not the first that is the same word:
         // that may be another method's.
         let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
@@ -1471,11 +1505,22 @@ impl FirstUse<'_> {
         for id in 0..fork {
             let node = &source.nodes[id as usize];
             varies[id as usize] = if let FNode::Effect(..) = node { id >= carry } else { node.reads().iter().any(|&x| varies[x as usize]) };
-            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) || !always.has(reads.alike[id as usize]) { continue; }
+            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) { continue; }
             // An operation of three gas on words that are kept saves too little
             // for one more of them.
             let at_hand = |x: &u32| source.nodes[*x as usize].leaf() || hand.contains(&reads.alike[*x as usize]);
-            if !node.cheap() || !node.reads().iter().all(at_hand) { here.push(id); }
+            let ready = node.reads().iter().all(at_hand);
+            // Keep arithmetic already before the loop in the source there
+            // when its operands are available. Do not pull in a read or hash.
+            let key = reads.alike[id as usize];
+            let digest = repeated && id < carry && matches!(node, FNode::Hash(..) | FNode::HashOf(..));
+            if digest || always.has(key) {
+                if !node.cheap() || !ready { here.push(id); }
+            } else if id < carry && ready && matches!(node, FNode::WDiv(..) | FNode::WMod(..) | FNode::WMul(..))
+                && first.as_ref().is_some_and(|words| words.has(key))
+            {
+                here.push(id);
+            }
         }
         here.retain(|&id| hand.insert(reads.alike[id as usize]));
         self.words(here);
@@ -2232,6 +2277,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn precompile_preserves_the_exact_prefix() {
+        let probe = Effect::Probe(2, 45);
+        assert_eq!(Effect::parse(&probe.line(&[]), 2), probe);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid precompile prefix")]
+    fn precompile_rejects_missing_input_words() {
+        Effect::parse("Probe(2,45)", 1);
+    }
+
+    #[test]
     fn worker_parts_are_interned_in_caller_order() {
         // Arrange
         let source = Parts::new(&[4], &[(2, 8)]);
@@ -2498,6 +2555,31 @@ mod tests {
         assert_eq!(ahead("Return 10 0", "effect Return 10 4"), [true, false, false, false]);
         assert_eq!(ahead("Return 10 3", "effect Return 10 4"), [true, true, false, false]);
         assert_eq!(ahead("Return 10 4", "effect Revert 10 0"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn only_a_guaranteed_turn_can_lift_a_guard_operand() {
+        let ahead = |bound: &str, initial: &str| {
+            let text = format!("W 4\n{bound}\nwdiv 0 1\nU {initial}\neffect Carry - 3\nU 1\nwadd 4 5\neffect Head 4 4\nS 4 1\n\
+                effect Panic(18) 7 2\neffect Carry 9 6\neffect Quit 10 10\neffect Return 7 0\neffect Select 7 8 11 12\nO\n");
+            let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
+            to[2] < to[7] && matches!(copy.nodes[to[2] as usize], FNode::WDiv(..))
+        };
+        assert!(ahead("U 3", "0"));
+        assert!(!ahead("U 0", "0"));
+        assert!(!ahead("W 36", "0"));
+        assert!(!ahead("U 3", "3"));
+    }
+
+    #[test]
+    fn a_packed_hash_before_a_fixed_loop_is_not_sunk_into_its_turns() {
+        let text = "W 4\nW 36\nhash 0:0:32 1:24:8\nU 10\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 3\n\
+            effect SStore 8 5 2\neffect Carry 10 7\neffect Next 11 11\neffect Return 8 0\neffect Select 8 9 12 13\nO\n";
+        let g = parse(text).graph;
+        // The only move in the alternative schedule is sinking this hash.
+        let (_, to, _) = g.first_use(false).unwrap();
+        assert!(to[2] > to[8]);
+        assert!(g.first_use(true).is_none());
     }
 
     #[test]

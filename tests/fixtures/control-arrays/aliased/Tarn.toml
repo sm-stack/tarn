@@ -1,5 +1,4 @@
 name = "aliased"
-tarn_path = "../../../.."
 
 [[test]]
 name = "the entry both hold"

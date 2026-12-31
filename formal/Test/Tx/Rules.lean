@@ -6,7 +6,7 @@
 import Tarn.Tx.Triples
 import Tarn.Tx.Frame
 import Tarn.Tx.Reenter
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Surface.StdDo
 
 set_option experimental.vcgen true

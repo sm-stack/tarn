@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 -- Two lookup tables cross EIP-170 together, so the linker moves a sum to a

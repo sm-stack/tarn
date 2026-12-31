@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
@@ -6,7 +6,6 @@ open scoped Tarn.Surface.WordOps
    join after it leaves its region with no name. `d` and `e` are of the two arms
    of the next test. The code reserves for `d` before that test, so the arm of
    `e` has a second region, which the join drops again. -/
-@[external "arms(uint256,uint256)(uint256)"]
 def arms (x y : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut acc := y
@@ -26,3 +25,5 @@ def arms (x y : Nat) : Pure Nat := tarn_do
         e[x &&& 3] := acc
         acc := e[acc &&& 3] + 7
     return acc
+
+contract arms [arms "arms(uint256,uint256)(uint256)"]

@@ -10,12 +10,12 @@ TIME := /usr/bin/time $(if $(filter Darwin,$(shell uname)),-l,-v)
 .PHONY: check layout regen audit scale scale@%
 
 check: regen
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 
 layout:
 	mkdir -p out
-	cd formal && lake build +Main +Tarn.Tx.Generate
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake build +Main +Tarn.Tx.Generate
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 regen: layout
@@ -33,16 +33,16 @@ scale:
 # A row of the table is a line of 8 methods, so its first lines are a smaller
 # table. The last line kept closes the list.
 scale@%:
-	rm -rf out/scale/$* && mkdir -p out/scale/$*/formal
+	rm -rf out/scale/$* && mkdir -p out/scale/$*/src
 	cp Tarn.toml storage.lock.json out/scale/$*/
-	cp formal/Export.lean formal/Statements.lean formal/lean-toolchain out/scale/$*/formal/
-	awk -v rows=$$(($*/8)) '/^tx_dispatch/ {on=1; print; next} \
+	cp src/Export.lean src/Statements.lean src/lean-toolchain out/scale/$*/src/
+	awk -v rows=$$(($*/8)) '/^contract/ {on=1; print; next} \
 	  on && n<rows {n++; if (n==rows) {sub(/[],]*$$/,"]"); on=0; cut=1} print; next} \
-	  cut && /^  / {next} {cut=0; print}' formal/Main.lean > out/scale/$*/formal/Main.lean
+	  cut && /^  / {next} {cut=0; print}' src/Main.lean > out/scale/$*/src/Main.lean
 	for f in lakefile.toml lake-manifest.json; do \
-	  sed 's#"\.\./\.\./\.\./formal"#"$(abspath ../../formal)"#' formal/$$f > out/scale/$*/formal/$$f; done
-	cd out/scale/$*/formal && $(TIME) lake build +Main
+	  sed 's#"\.\./\.\./\.\./src"#"$(abspath ../../formal)"#' src/$$f > out/scale/$*/src/$$f; done
+	cd out/scale/$*/src && $(TIME) lake build +Main
 	cd out/scale/$* && $(TIME) $(TARN) build --no-verify --runs $(RUNS)
-	cd out/scale/$*/formal && $(TIME) lake build +Witness
-	cd out/scale/$*/formal && $(TIME) lake build +Statements
+	cd out/scale/$*/src && $(TIME) lake build +Witness
+	cd out/scale/$*/src && $(TIME) lake build +Statements
 	cd out/scale/$* && $(TIME) $(TARN) build --proof-only

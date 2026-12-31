@@ -1,7 +1,7 @@
 /- The search for the witness of a join in codes written by hand, for each
    place where the join can lie: after both arms or between them. What a
    source gives is in tests/join. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Generate
 
 namespace Test.Tx.Join
@@ -119,7 +119,7 @@ end Test.Tx.Join
 
 namespace Test.Tx.Joined
 open Tarn hiding dispatch
-open Tarn.Tx Tarn.Surface
+open Tarn.Tx
 
 storage! Kept {
   tick : I24,
@@ -127,14 +127,12 @@ storage! Kept {
 }
 
 /-- A signed word leaves both sides. -/
-@[external "turn(bool)"]
 def turn (back : Bool) : Tx Unit := do
   let net ← Kept.net.get
   let net ← if back then net.neg else pure net
   Kept.net.set net
 
 /-- A loop from an argument, in a method that returns nothing. -/
-@[external "walk(bool,int24)"]
 def walk (back : Bool) (start : I24) : Tx Unit := do
   let mut tick := start
   for _ in [0:16] do
@@ -142,20 +140,18 @@ def walk (back : Bool) (start : I24) : Tx Unit := do
     tick ← tick + (if back then .ofInt (-60) else 60 : I24)
   Kept.tick.set tick
 
-tx_dispatch apart [Joined.turn, Joined.walk]
+contract apart [Joined.turn "turn(bool)", Joined.walk "walk(bool,int24)"]
 set_option tarn.joins 0 in
-tx_dispatch met [Joined.turn, Joined.walk]
+contract met [Joined.turn "turn(bool)", Joined.walk "walk(bool,int24)"]
 
 /-! ### Which methods have a join -/
 
 /-- One word more after the `if`. -/
-@[external "little(uint256)"]
 def little (x : U256) : Tx Unit := do
   if x < 9 then sstore 0 1 else sstore 1 1
   sstore 2 x.val
   sstore 3 x.val
 
-@[external "much(uint256)"]
 def much (x : U256) : Tx Unit := do
   if x < 9 then sstore 0 1 else sstore 1 1
   sstore 2 x.val
@@ -176,13 +172,13 @@ private def joins : DAG.Flow → Nat
 /-! The limit is of a method and not of the table: `much` alone repeats more
     than four steps. -/
 
-tx_dispatch neither [little, much]
+contract neither [little "little(uint256)", much "much(uint256)"]
 set_option tarn.joins 4 in
-tx_dispatch one [little, much]
+contract one [little "little(uint256)", much "much(uint256)"]
 set_option tarn.joins 4 in
-tx_dispatch alone [little]
+contract alone [little "little(uint256)"]
 set_option tarn.joins 0 in
-tx_dispatch both [little, much]
+contract both [little "little(uint256)", much "much(uint256)"]
 #guard joins neither.specialized.read.body == 0
 #guard joins one.specialized.read.body == 1 && joins alone.specialized.read.body == 0
 #guard joins both.specialized.read.body == 2
@@ -202,17 +198,14 @@ def loose (x : U256) : Tx Nat := do
   if x < 3 then if x = 1 then return 11 else return 22
   else if x = 3 then return (← readSlot 9).val else gas
 
-@[external "numbers(uint256)"]
 def numbers (x : U256) : Tx Unit := do
   let n ← number x
   sstore 0 n
   sstore n x.val
-@[external "values(uint256)"]
 def values (x : U256) : Tx Unit := do
   let n ← value x
   sstore 0 n.val
   sstore n.val x.val
-@[external "looses(uint256)"]
 def looses (x : U256) : Tx Unit := do
   let n ← loose x
   sstore 0 n
@@ -227,11 +220,11 @@ private def writes : DAG.Flow → Nat
   | .method p | .require _ _ p | .read _ _ p | .look _ _ p | .arg _ _ p | .alias _ _ p => writes p
   | _ => 0
 set_option tarn.joins 0 in
-tx_dispatch natural [numbers]
+contract natural [numbers "numbers(uint256)"]
 set_option tarn.joins 0 in
-tx_dispatch valued [values]
+contract valued [values "values(uint256)"]
 set_option tarn.joins 0 in
-tx_dispatch mixed [looses]
+contract mixed [looses "looses(uint256)"]
 #guard writes natural.specialized.read.body == 2 && joins natural.specialized.read.body == joins valued.specialized.read.body
 #guard writes valued.specialized.read.body == 2
 #guard writes mixed.specialized.read.body == 4
@@ -245,12 +238,10 @@ tx_dispatch mixed [looses]
 def unknown (x : U256) : Tx Nat := do
   if x < 3 then if x = 1 then gas else hashBytes (wordsBytes [x.val])
   else if x = 3 then hashBytes (wordsBytes [7,x.val]) else gas
-@[external "unknowns(uint256)"]
 def unknowns (x : U256) : Tx Unit := do
   let n ← unknown x
   sstore 0 n
   sstore 1 x.val
-@[external "unknowns(uint256)"]
 def writtenOut (x : U256) : Tx Unit := do
   let rest (n : Nat) : Tx Unit := do
     sstore 0 n
@@ -258,24 +249,22 @@ def writtenOut (x : U256) : Tx Unit := do
   if x < 3 then if x = 1 then rest (← gas) else rest (← hashBytes (wordsBytes [x.val]))
   else if x = 3 then rest (← hashBytes (wordsBytes [7,x.val])) else rest (← gas)
 set_option tarn.joins 0 in
-tx_dispatch unknowing [unknowns]
+contract unknowing [unknowns "unknowns(uint256)"]
 set_option tarn.joins 0 in
-tx_dispatch writtenTable [writtenOut]
+contract writtenTable [writtenOut "unknowns(uint256)"]
 #guard joins unknowing.specialized.read.body == 0 && writes unknowing.specialized.read.body == 8
 #guard unknowing.specialized.read.nodes == writtenTable.specialized.read.nodes
 #guard unknowing.specialized.read.body == writtenTable.specialized.read.body
 
 /-- One side hashes bytes of any length. -/
-@[external "marks(bytes,uint256)"]
 def marks (data : CallBytes) (x : U256) : Tx Unit := do
   if x < 9 then sstore 1 (← hashBytes (← data.bytes))
   sstore 0 x.val
 set_option tarn.joins 0 in
-tx_dispatch marked [marks]
+contract marked [marks "marks(bytes,uint256)"]
 #guard joins marked.specialized.read.body == 1
 
 /-- What both sides of an `if` give is tested against a word of the loop. -/
-@[external "climb(uint256[])(uint256)"]
 def climb (xs : CallArray U256) : Tx U256 := do
   let mut last : U256 := 0
   for i in [0:xs.len] do
@@ -285,7 +274,7 @@ def climb (xs : CallArray U256) : Tx U256 := do
     last := next
   return last
 set_option tarn.joins 0 in
-tx_dispatch climbs [climb]
+contract climbs [climb "climb(uint256[])(uint256)"]
 #guard joins climbs.specialized.read.body == 1
 
 /-- What the search makes of the entry `a`, taken for it with node `n` more. A
@@ -303,7 +292,6 @@ private def with_ (a : DAG.Entry) (n : Kernel.Node) : Bool := match DAG.Tidying.
 
 /-- The gas and a guard come between the loop and the hash. The side may also
     end the method. -/
-@[external "listed(uint256[],uint256)(uint256)"]
 def listed (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
   let mut a := x
   if x < 9 then
@@ -322,7 +310,6 @@ def listed (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
   return [a.val]
 
 /-- The list comes before the `if`. -/
-@[external "ahead(uint256[],uint256)(uint256)"]
 def ahead (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
   let mut out : List Nat := []
   for i in [0:xs.len] do
@@ -335,9 +322,9 @@ def ahead (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
   sstore 1 x.val
   return [a.val]
 
-tx_dispatch twice [listed, ahead]
+contract twice [listed "listed(uint256[],uint256)(uint256)", ahead "ahead(uint256[],uint256)(uint256)"]
 set_option tarn.joins 0 in
-tx_dispatch lists [listed, ahead]
+contract lists [listed "listed(uint256[],uint256)(uint256)", ahead "ahead(uint256[],uint256)(uint256)"]
 #guard joins twice.specialized.read.body == 0
 #guard joins lists.specialized.read.body == 2
 
@@ -347,7 +334,6 @@ tx_dispatch lists [listed, ahead]
 /-! ### A reply from before a side that calls -/
 
 /-- Only the side without a call reads it, so what follows is repeated. -/
-@[external "first(address,uint256)(uint256)"]
 def first (to : Address) (x : U256) : Tx (List Nat) := do
   let r ← Tx.call to.val 0 (W - 1) []
   succeed r
@@ -359,10 +345,9 @@ def first (to : Address) (x : U256) : Tx (List Nat) := do
   if called then return [0]
   return [(← replyWord r.2 0).val]
 set_option tarn.joins 0 in
-tx_dispatch reads [first]
+contract reads [first "first(address,uint256)(uint256)"]
 #guard joins reads.specialized.read.body == 0
 
-@[external "late(address,uint256)(uint256)"]
 def late (to : Address) (x : U256) : Tx (List Nat) := do
   let r ← Tx.call to.val 0 (W - 1) []
   succeed r
@@ -370,9 +355,9 @@ def late (to : Address) (x : U256) : Tx (List Nat) := do
   sstore 0 x.val
   return [(← replyWord r.2 0).val]
 /-- error: a reply is read after another call replaced it -/
-#guard_msgs in tx_dispatch lates [late]
+#guard_msgs in contract lates [late "late(address,uint256)(uint256)"]
 set_option tarn.joins 0 in
 /-- error: a reply is read after another call replaced it -/
-#guard_msgs in tx_dispatch later [late]
+#guard_msgs in contract later [late "late(address,uint256)(uint256)"]
 
 end Test.Tx.Joined

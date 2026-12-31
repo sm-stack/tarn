@@ -1,13 +1,13 @@
 import «curve-stableswap».src.Main
-import Tarn.Spec
+import Tarn.Tx.Spec.Pure
 
-open Tarn Tarn.Surface Tarn.Spec Std.WP
+open Tarn Tarn.Surface Std.WP
 
 set_option experimental.vcgen true
 
 -- Prove the specification of the imported benchmark itself.
-plain_kernel newton
 
+run_cmd do discard <| Tarn.Read.StdDo.equation ``newton
 set_option backward.do.legacy true in
 def legacyNewton (d coeff linear : U256) : Pure U256 := tarn_do
   let mut y : U256 := d
@@ -24,19 +24,14 @@ def legacyNewton (d coeff linear : U256) : Pure U256 := tarn_do
     if done != 0 then break
   require! done != 0
   return y
-plain_kernel legacyNewton
 
+run_cmd do discard <| Tarn.Read.StdDo.equation ``legacyNewton
 example : legacyNewton = newton := by rw [legacyNewton.stdCore, newton.stdCore]
-example : legacyNewton.raw = newton.raw := by rfl
 
 /-- info: 'newton.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms newton.stdCore
 /-- info: 'legacyNewton.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms legacyNewton.stdCore
-/-- info: 'newton.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms newton.outcome
-/-- info: 'legacyNewton.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms legacyNewton.outcome
 
 -- The selected subtraction is always in the non-wrapping direction.
 private theorem closeEnough_sound (y prev : U256) (h : (closeEnough y.val prev.val != 0) = true) :

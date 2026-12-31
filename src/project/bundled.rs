@@ -20,15 +20,15 @@ fn project() -> tempfile::TempDir {
 fn copy(from: &str) -> tempfile::TempDir {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(from);
     let tmp = tempfile::tempdir().unwrap();
-    fs::create_dir(tmp.path().join("formal")).unwrap();
-    for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain"] {
+    fs::create_dir(tmp.path().join("src")).unwrap();
+    for file in ["Tarn.toml", "src/Main.lean", "src/Statements.lean", "src/lean-toolchain"] {
         fs::copy(from.join(file), tmp.path().join(file)).unwrap();
     }
-    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    let lakefile = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
     let (before, path) = lakefile.split_once("path = \"").unwrap();
     let (_, after) = path.split_once('"').unwrap();
     let moved = format!("{before}path = {:?}{after}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
-    fs::write(tmp.path().join("formal/lakefile.toml"), moved).unwrap();
+    fs::write(tmp.path().join("src/lakefile.toml"), moved).unwrap();
     tmp
 }
 
@@ -99,39 +99,39 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     refused(&[("out/Facet1.hex", &hex("Facet1.hex"), &facet), ("out/facets.json", &second, &at)], &format!("two facets at {at}"));
 
     // A premise more. The proof passes, and Statements does not say it again.
-    let theorem = fs::read_to_string(root.join("formal/Bundled/Theorem.lean")).unwrap();
+    let theorem = fs::read_to_string(root.join("src/Bundled/Theorem.lean")).unwrap();
     let from = theorem.find("theorem bytecode ").unwrap();
     let premise = theorem[from..].replacen("(real : cd.Padded)", "(real : cd.Padded) (_free : cd.value = 0)", 1);
-    let split = fs::read_to_string(root.join("formal/Statements.lean")).unwrap();
+    let split = fs::read_to_string(root.join("src/Statements.lean")).unwrap();
     let hand = &split[split.find("theorem split ").unwrap()..split.find("/-- No two of the premises").unwrap()];
     let printed = &split[split.find("/-- info: 'split'").unwrap()..split.find("namespace Created").unwrap()];
-    refused(&[("formal/Bundled/Theorem.lean", &theorem[from..], &premise), ("formal/Statements.lean", hand, "def unread := 0 "), ("formal/Statements.lean", printed, "")],
+    refused(&[("src/Bundled/Theorem.lean", &theorem[from..], &premise), ("src/Statements.lean", hand, "def unread := 0 "), ("src/Statements.lean", printed, "")],
         "compiled theorem of the router and its facets has the wrong kernel type");
 
     // A constructor that takes other code at the address of a facet, with a
     // prologue that is proved to do so.
     let hash = evmrun::to_hex(&evmrun::keccak(&evmrun::from_hex(&facet)));
     let wrong = flipped(&hash, 31);
-    refused(&[("formal/Bundled/Constructor.lean", &hash, &wrong), ("formal/Creation.lean", &hash, &wrong), ("out/Creation.hex", &hash, &wrong), ("formal/Statements.lean", &hash, &wrong)],
+    refused(&[("src/Bundled/Constructor.lean", &hash, &wrong), ("src/Creation.lean", &hash, &wrong), ("out/Creation.hex", &hash, &wrong), ("src/Statements.lean", &hash, &wrong)],
         "Bundled.create is not the constructor of Main after a test of each facet");
 
     // The names of that test, where nothing says that they are the library's.
-    let main = fs::read_to_string(root.join("formal/Main.lean")).unwrap();
+    let main = fs::read_to_string(root.join("src/Main.lean")).unwrap();
     let made = main.lines().find(|l| l.starts_with("tx_constructor create ")).unwrap();
-    refused(&[("formal/Main.lean", "import Tarn.Tx.Constructor\n", ""), ("formal/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
-        ("formal/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("formal/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
-        ("formal/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
+    refused(&[("src/Main.lean", "import Tarn.Tx.Constructor\n", ""), ("src/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
+        ("src/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("src/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
+        ("src/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
         "Statements must import Tarn.Tx.Constructor");
 
     // A module that no build writes, however deep, with its object.
-    let formal = root.join("formal");
+    let formal = root.join("src");
     let object = formal.join(".lake/build/lib/lean/Bundled/Sub/Extra.olean");
     fs::create_dir(formal.join("Bundled/Sub")).unwrap();
     fs::write(formal.join("Bundled/Sub/Extra.lean"), "def extra := 1\n").unwrap();
     let out = lake(&formal).args(["build", "+Bundled.Sub.Extra"]).output().unwrap();
     assert!(out.status.success() && object.exists(), "{}", String::from_utf8_lossy(&out.stdout));
     let log = tarn(root, &["audit"], false);
-    assert!(log.contains("formal/Bundled/Sub/Extra.lean is no module of the last build") && !log.contains("fresh Tx replay passed"), "{log}");
+    assert!(log.contains("src/Bundled/Sub/Extra.lean is no module of the last build") && !log.contains("fresh Tx replay passed"), "{log}");
     assert!(!object.exists(), "the audit kept its object");
     fs::remove_dir_all(formal.join("Bundled/Sub")).unwrap();
 
@@ -140,7 +140,66 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     let log = tarn(root, &["audit", "--ethlib"], false);
     assert!(log.contains("--ethlib does not take a contract that is a router and facets"), "{log}");
     tarn_command(root, &["build", "--no-verify"], true);
-    assert!(!root.join("out/facets.json").exists() && !root.join("formal/Bundled.lean").exists(), "one code again");
+    assert!(!root.join("out/facets.json").exists() && !root.join("src/Bundled.lean").exists(), "one code again");
+}
+
+#[test]
+fn a_router_scout_alone_retries_the_split_without_rebuilding_the_monolith() {
+    // Arrange: keep both Lake and the planner real. Only the router scout
+    // overestimates, by more than moving every method could save.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copy("tests/facets/refill");
+    let root = tmp.path();
+    let wrapper = root.join("lake");
+    fs::write(&wrapper, r#"#!/bin/sh
+set -eu
+export PATH="$REAL_PATH"
+if [ "$1" = --keep-toolchain ]; then
+  case "$*" in
+    *'--run .lake/TxExport.lean '*|*'env .lake/build/bin/TxExport '*) echo export >> ../calls ;;
+    *'--run .lake/TxSplit.lean '*)
+      echo "split ${TARN_FULL_SEARCH:-0}" >> ../calls
+      if [ "${TARN_FULL_SEARCH:-0}" = 1 ]; then
+        cmp ../original.price ../out/Witness.price
+        test ! -e ../out/Witness.hex
+      else
+        cp ../out/Witness.price ../original.price
+      fi
+      export TARN="$6"
+      shift 6
+      exec lake --keep-toolchain env lean --run .lake/TxSplit.lean "$0" "$@" ;;
+  esac
+  exec lake "$@"
+fi
+case " $* " in
+  *' --router 1 '*)
+    case " $* " in
+      *' --scout '*)
+        echo scout >> ../calls
+        echo '99999 400 99999' > ../out/Witness.scout
+        echo router > ../out/Witness.price
+        exit 0 ;;
+      *) echo full >> ../calls ;;
+    esac ;;
+esac
+exec "$TARN" "$@"
+"#).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(&wrapper).status().unwrap().success());
+    let paths = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
+
+    // Act: the monolith is just over the limit and gets a complete search.
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root).args(["build", "--no-verify"])
+        .env("PATH", path).env("REAL_PATH", paths).env_remove("TARN_FULL_SEARCH")
+        .env("TARN_SPLIT_LIMIT", "352").output().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // Assert: one export, one refused split, then only full router layouts.
+    assert!(out.status.success() && log.contains("[facets] the router, "), "{log}");
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    let full = calls.strip_prefix("export\nsplit 0\nscout\nsplit 1\n").expect(&calls);
+    assert!(!full.is_empty() && full.lines().all(|line| line == "full"), "{calls}");
+    assert!(root.join("out/facets.json").is_file() && root.join("out/Witness.hex").is_file());
 }
 
 /// Stands between TxSplit.lean and the optimizer. Once a first layout of the
@@ -153,6 +212,9 @@ case " $* " in *" --fast 1 "*) kind=fast;; *" --replay 1 "*) kind=replay;; *) ki
 refuse() { echo refused >&2; exit 1; }
 once() { [ ! -e "$LOG.once" ] && touch "$LOG.once"; }
 schedule=../out/Witness.schedule
+if [ "$4 $kind" = "Witness full" ]; then
+  case " $* " in *" --scout "*) echo scout;; *) echo full;; esac >> "$LOG.router"
+fi
 if [ "$4 $kind" = "Witness replay" ]; then echo "replay $(cat $schedule)" >> "$LOG"; fi
 if [ "$MODE $4 $kind" = "back Witness full" ] && [ -e "$LOG.fits" ]; then refuse; fi
 if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
@@ -160,7 +222,7 @@ if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
 if [ -e "../out/$4.scout" ]; then exit 0; fi
 if [ "$4 $kind" = "Witness full" ]; then
   if [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"
-  elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then
+  elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le "$((ROOM * 2))" ]; then
     touch "$LOG.fits"; echo "fits $(cat $schedule)" >> "$LOG"
   fi
 fi
@@ -185,7 +247,10 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
         String::from_utf8(out.stdout).unwrap()
     };
     // The split writes its script, and the one code has the price that it reads.
-    let log = build(&["build", "--no-verify"], "400");
+    let room = 320;
+    let limit = (room + 32).to_string(); // One immutable word follows the router.
+    let room = room.to_string();
+    let log = build(&["build", "--no-verify"], &limit);
     assert!(log.contains("[facets] the router, ") && log.contains("3 of 4 methods"), "{log}");
     build(&["build", "--no-verify"], "24576");
     let whole = fs::read(root.join("out/Witness.price")).unwrap();
@@ -197,9 +262,11 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     let split = |mode: &str| {
         fs::write(root.join("out/Witness.price"), &whole).unwrap();
         let log = root.join(format!("{mode}.log"));
-        let out = lake(&root.join("formal")).args(["env", "lean", "--run", ".lake/TxSplit.lean"]).arg(&between)
-            .args([&size.to_string(), "368", "400", "2", "--runs", "200", "--byte-gas", "1530", "--fit", "368"])
+        let out = lake(&root.join("src")).args(["env", "lean", "--run", ".lake/TxSplit.lean"]).arg(&between)
+            .args([&size.to_string(), &room, &limit, "2", "--runs", "200", "--byte-gas", "1530", "--fit", &room])
+            .env("ROOM", &room)
             .args(["--weight", "0xbff7a00b=100", "--weight", "0xb4bb58fb=2"])
+            .env("TARN_FULL_SEARCH", if mode == "recovery" { "1" } else { "0" })
             .env("TARN", env!("CARGO_BIN_EXE_tarn")).env("MODE", mode).env("LOG", &log).output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{mode}: {said}");
@@ -214,11 +281,19 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
 
     // Act
     let (kept, back, _) = split("none");
+    let (_, recovered, _) = split("recovery");
     let (refused, plain, _) = split("back");
     fs::write(&stale, "00").unwrap();
     let (facet, after_facet, facet_log) = split("facet");
     assert!(!stale.exists(), "a file of a refused facet stayed");
     let (shared, after_shared, shared_log) = split("shared");
+
+    // The first cut may scout. Every router on recovery needs a real layout.
+    let normal = fs::read_to_string(root.join("none.log.router")).unwrap();
+    let recovery = fs::read_to_string(root.join("recovery.log.router")).unwrap();
+    assert!(normal.starts_with("scout\n"), "{normal}");
+    assert!(!recovery.is_empty() && recovery.lines().all(|line| line == "full"), "{recovery}");
+    assert_eq!(back, recovered);
 
     // Assert: the views are in the router, or all three methods in the facet.
     let views = ["0x2c4e722e", "0x47799da8"];
@@ -238,7 +313,9 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     // refused router left.
     for (log, refused_first) in [(facet_log, false), (shared_log, true)] {
         let of = |key: &str| log.lines().filter_map(|line| line.strip_prefix(key)).collect::<Vec<_>>();
-        let (fits, back, replayed) = (of("fits ")[0], of("back ")[0], of("replay "));
+        // The two views can return in separate rounds. Settlement starts
+        // with the schedule after the last successful refill.
+        let (fits, back, replayed) = (of("fits ")[0], *of("back ").last().unwrap(), of("replay "));
         assert_ne!(fits, back, "{log}");
         assert_eq!(replayed[0], if refused_first { back } else { fits }, "{log}");
         assert!(replayed.contains(&fits) && *replayed.last().unwrap() != back, "{log}");
@@ -322,10 +399,100 @@ fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
     }
 
     // The failed target must be identifiable among the other proof modules.
-    let file = root.join("formal/Bundled/Facet0Runs.lean");
+    let file = root.join("src/Bundled/Facet0Runs.lean");
     let source = fs::read_to_string(&file).unwrap();
     fs::write(file, format!("{source}\nexample : Nat := missingFacetProof\n")).unwrap();
     let failed = tarn_command(root, &["audit"], false);
     assert!(failed.contains("Bundled/Facet0Runs.lean:") && failed.contains("missingFacetProof"), "{failed}");
     assert!(!failed.contains("fresh Tx replay passed"), "{failed}");
+}
+
+/// A claim travels with its Lean sources. Even without a deployable bundle,
+/// no final Lake target may be the first to build the proof siblings.
+#[test]
+fn claim_builds_reachable_siblings_without_deployment_artifacts() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    let src = dir.join("src");
+    let bundle = src.join("Bundled");
+    fs::create_dir(&bundle).unwrap();
+    fs::write(src.join("Statements.lean"), "import Bundled.RouterRuns\nimport Bundled.Facet0Runs\ntheorem Bundled.bytecode : True := trivial\n").unwrap();
+    for run in ["RouterRuns", "Facet0Runs", "Facet1Runs"] {
+        fs::write(bundle.join(format!("{run}Data.lean")), "import Init\n").unwrap();
+        let mut imports = String::new();
+        for i in 1..=3 {
+            fs::write(bundle.join(format!("{run}Part{i}.lean")), format!("import Bundled.{run}Data\n")).unwrap();
+            imports.push_str(&format!("import Bundled.{run}Part{i}\n"));
+        }
+        fs::write(bundle.join(format!("{run}.lean")), imports).unwrap();
+    }
+    let wrapper = dir.join("lake");
+    fs::write(&wrapper, "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nPATH=$ORIGINAL_PATH exec lake \"$@\"\n").unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let log = dir.join("targets");
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::env::join_paths([dir].into_iter().map(Path::to_path_buf).chain(std::env::split_paths(&path))).unwrap();
+    for missing_hex in [false, true] {
+        if missing_hex {
+            fs::create_dir(dir.join("out")).unwrap();
+            fs::write(dir.join("out/facets.json"), r#"[{"address":"0x0","selectors":[],"code":"Facet0.hex"}]"#).unwrap();
+        }
+        fs::write(&log, "").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("PATH", &paths).env("ORIGINAL_PATH", &path).env("LOG", &log).env("LEAN_NUM_THREADS", "1")
+            .args(["audit", "--claim", "Statements.Bundled.bytecode"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let commands = fs::read_to_string(&log).unwrap();
+        let (before, _) = commands.split_once("build +Statements").expect("claim target");
+        for run in ["RouterRuns", "Facet0Runs"] {
+            for i in 1..=3 {
+                assert!(before.lines().any(|line| line.ends_with(&format!("build +Bundled.{run}Part{i}"))), "{commands}");
+            }
+        }
+        assert!(!commands.contains("Facet1Runs"), "{commands}");
+    }
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'frame'\nentry = 'dispatch'\n").unwrap();
+    let mut main = String::from("import Tarn\nopen Tarn.Surface\nopen scoped Tarn.Surface.WordOps\n\ndef verify : Pure (List Nat) := tarn_do\n  unchecked do\n    let mut x ← Pure.loadWord 0\n");
+    for i in 1..=24 {
+        main.push_str(&format!("    for i in [0:{}] do x := x*{} + (← Pure.loadWord (32*i+{i}))\n",i+2,i+1));
+    }
+    main.push_str("    return [x]\n\ndef dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)\nplain_kernel dispatch\n");
+    fs::write(dir.join("src/Main.lean"), main).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
+    tarn(dir, &["build"], true);
+    let log = tarn(dir, &["audit"], true);
+    let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
+    assert!(bound > 0);
+    // The standalone constructor and the deployment library must both
+    // check the accounts that the packed theorem assumes.
+    let read = |file: &str| evmrun::from_hex(&fs::read_to_string(dir.join("out").join(file)).unwrap());
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("out/bundle.json")).unwrap()).unwrap();
+    let init = read("frame.creation.hex");
+    let mut world = evmrun::World::new(&[]);
+    let salt = [0; 32];
+    assert!(matches!(world.create(&salt, &init), Err(e) if e.contains("reverted")));
+    for (i, page) in manifest["satellites"].as_array().unwrap().iter().enumerate() {
+        let deployed = world.create(&salt, &read(&format!("sat_{i}.creation.hex"))).unwrap();
+        assert_eq!(evmrun::to_hex(deployed.at.as_slice()), page["address"]);
+    }
+    let root = world.create(&salt, &init).unwrap();
+    assert_eq!(evmrun::to_hex(root.at.as_slice()), manifest["main"]["address"]);
+    assert_eq!(root.code, read("frame.hex"));
+    // A stricter premise is still sufficient for the kernel proof. The
+    // independent audit must reject it because it changes the claim.
+    let from = format!("cd.size + {bound} <");
+    let to = format!("cd.size + {} <",bound+32);
+    let _changed = Changed::of(dir,&[("src/Witness/Packed.lean",&from,&to)]);
+    let log = tarn(dir,&["audit"],false);
+    assert!(log.contains("wrong kernel type"), "{log}");
 }

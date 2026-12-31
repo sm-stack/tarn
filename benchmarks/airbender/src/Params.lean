@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
 open Tarn (choose wlt weq wmod)

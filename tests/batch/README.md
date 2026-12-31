@@ -1,16 +1,16 @@
 # Batch transfer: two arrays and a loop that carries a sum
 
-[Main.lean](formal/Main.lean) pays `amounts[i]` to `to[i]` for every `i` and
+[Main.lean](src/Main.lean) pays `amounts[i]` to `to[i]` for every `i` and
 takes the sum from the caller at the end. The fixture exists for the decoder
 of dynamic arrays and for the rule of a loop whose turns pass a word on.
 Deploy `out/Creation.hex` followed by two ABI words, `owner` and `amount`.
 
 ## What is proved
 
-`Verified.bytecode` in [Statements](formal/Statements.lean) states that the
+`Verified.bytecode` in [Statements](src/Statements.lean) states that the
 460-byte runtime behaves as `dispatch` for every call and storage, whatever
 the arrays hold and however long they are. `Created.bytecode` covers the
-creation frame. [Spec](formal/Spec.lean) derives `batch_result`: a batch that
+creation frame. [Spec](src/Spec.lean) derives `batch_result`: a batch that
 returned had two arrays of one length, returned the sum of the amounts
 without a wrap, and wrote the caller's balance less that sum last.
 

@@ -2,9 +2,7 @@
 //! `TARN_SITE unit=<u> node=<n> pc=<p>: <why>`, with `?` for what is unknown.
 //!
 //! Unit 0 is the entry and unit b+1 is body b. A `pc` is an offset in the
-//! runtime. The generators in Lean write the same marker (`atSite` in
-//! `Gen.lean`). Nothing here knows the source: `project/spans.rs` turns a
-//! marker into a frame and a line, and is the only place that does.
+//! runtime. The marker is independent of the source location.
 
 use std::collections::HashMap;
 

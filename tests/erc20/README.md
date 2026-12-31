@@ -1,6 +1,6 @@
 # Ten-entry ERC-20 runtime
 
-[Main.lean](formal/Main.lean) is the source of the entire runtime.
+[Main.lean](src/Main.lean) is the source of the entire runtime.
 `dispatch` accepts only the ten selectors below, zero message value,
 canonical addresses and at least the ABI head length. A successful mutation
 returns the ABI word 1. Name and symbol return three ABI words each. The other getters return one. Bad ABI, unknown
@@ -38,7 +38,7 @@ make -C tests/erc20 check audit measure
   structured optimizer with IR checks and compiles the runtime theorem,
   specs and negative tests.
   It then runs the [Rust differential harness](../../evmrun/examples/erc20.rs)
-  against the newly generated `formal/Witness.hex` with Cargo offline.
+  against the newly generated `src/Witness.hex` with Cargo offline.
   The repository's `make check` includes this target. It needs no RPC,
   Solady source or Solidity compiler for this fixture.
 - `audit` runs `tarn audit` using [Tarn.toml](Tarn.toml), including
@@ -107,7 +107,7 @@ receipt, including mint, self-transfers and zero transfers.
 
 The checked `tarn_do` reader derives `dispatch.stdCore`. The executable
 exporter sends the ordered graph to the ordinary Rust optimizer. The
-[certificate](formal/Statements.lean) checks the emitted bytes against
+[certificate](src/Statements.lean) checks the emitted bytes against
 that source for every TxCall and Own. The upper refinement has a kernel
 decision of its own. The table, each method and both ways of transferFrom are
 blocks, and `follows` decides that together they are the entry. A block starts
@@ -115,7 +115,7 @@ from the same machine tags at its PC for every frame. The finite transferFrom
 arm has an allowance write before both balance updates. Substituting the infinite
 body or omitting any block fails in [Negative.lean](formal/Negative.lean).
 
-[Spec.lean](formal/Spec.lean) proves `transfer_result` with the exact
+[Spec.lean](src/Spec.lean) proves `transfer_result` with the exact
 poststate, event and return value. For the transfer selector,
 `dispatch_succeeds` characterizes success by zero payment, ABI validity,
 a nonstatic frame, sufficient funds and a credit that fits after the
@@ -128,7 +128,7 @@ assumption. No global Keccak property enters compilation.
 The claims about `transfer` itself read without the machine: `transfer_moves` says
 what one that returns has done, `transfer_succeeds` when it does return,
 `transfer_short` and `transfer_overflow` with which bytes it reverts, and
-`transfer_keeps` that the supply stays. Each is proved `by tx_spec`.
+`transfer_keeps` that the supply stays. Each is proved `by tarn_spec`.
 `runtime_transfer_encoded` carries `transfer_succeeds` to the bytecode.
 
 `approve_succeeds` characterizes the nonpayable ABI and static guard.

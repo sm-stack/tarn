@@ -2,8 +2,8 @@
 
 These projects share the checkout's Tarn library. Their paths have the same
 depth as the public [high-level examples](../../examples/highlevel/).
-The Lake package here imports those examples and the calldata and Merkle
-packages for equivalence proofs.
+Each active fixture has its own Lake package under `src/`. The comparison
+uses the calldata and Merkle reference bytecode in `legacy/`.
 
 | Directory | Coverage |
 | --- | --- |
@@ -35,9 +35,9 @@ mutually exclusive because the loop runs over indices 0–3 and the revert
 requires 5. The [array variant](control-arrays/heaplive/src/Main.lean) checks the
 revert first.
 
-From the root, `make check` runs the kernel suites, examples and shared
-harness. Then `make -C tests/fixtures bench` compares graphs, runtime bytes,
-outputs and gas. Run `make -C tests/fixtures/precompiles check` separately for the
+Run `make -C tests/fixtures check` for the typed ABI and mixed-return
+projects. The `bench` target compares outputs and reports runtime sizes
+and gas for lengths 0 through 32. Run `make -C tests/fixtures/precompiles check` separately for the
 precompile suite. Rust integration tests live in [smoke.rs](../../src/project/smoke.rs)
 and [regression.rs](../../src/regression.rs).
 

@@ -4,7 +4,7 @@
    Any other error it calls broken, and the test fails.
    It proves nothing: `tarn build` does, for the cases that the ledger gives a
    peak of memory. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Generate
 open Tarn hiding dispatch
 open Tarn.Tx Tarn.Surface

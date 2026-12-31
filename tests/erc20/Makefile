@@ -7,8 +7,8 @@ SOLADY_SHA := 0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d
 .PHONY: check layout regen tamper blocks audit osaka measure
 
 check: tamper
-	cd formal && lake build +Spec +Negative
-	cd formal && lake env lean ../Dependencies.lean
+	cd src && lake build +Spec +Negative
+	cd src && lake env lean ../Dependencies.lean
 	$(TARN) audit --claim Spec.TokenSpec.move_result --claim Statements.Verified.bytecode --strict-axioms
 	$(RUN)
 	$(MAKE) blocks
@@ -27,7 +27,7 @@ tamper: regen
 # A witness whose first branch has its ways in each other's place, and one
 # whose second block starts a byte further on. However this ends, the witness
 # that `regen` wrote is put back.
-WITNESS := formal/Witness.lean
+WITNESS := src/Witness.lean
 blocks: regen
 	cp $(WITNESS) out/Witness.kept
 	@set -eu; \
@@ -46,8 +46,8 @@ blocks: regen
 
 layout:
 	mkdir -p out
-	cd formal && lake build +Main +Tarn.Tx.Generate
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake build +Main +Tarn.Tx.Generate
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 regen: layout
@@ -56,7 +56,7 @@ regen: layout
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
-	cd formal && lake env leanchecker --fresh Spec
+	cd src && lake env leanchecker --fresh Spec
 
 # Optional only. Supply Solady v0.1.26 locally. Neither target fetches it.
 osaka: regen
@@ -70,6 +70,6 @@ osaka: regen
 
 # Run the timed commands directly, bypassing Lake's cached log replay.
 measure: regen
-	cd formal && time lake env lean Main.lean
-	cd formal && lake env lean ../Measure.lean
-	cd formal && lake env lean "$$PWD/Statements.lean"
+	cd src && time lake env lean Main.lean
+	cd src && lake env lean ../Measure.lean
+	cd src && lake env lean "$$PWD/Statements.lean"

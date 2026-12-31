@@ -1,6 +1,4 @@
-import Test.ApPassTest
 import Test.DocSnippets
-import Test.FrameLengthTest
 import Test.KernelLimit
 import Test.ForwardTest
 import Test.CoreTest
@@ -10,16 +8,8 @@ import Test.NewtonSpecTest
 import Test.SpecTest
 import Test.StdDoTest
 import Test.StdlibTest
-import Test.AlgebraTest
-import Test.FactsTest
-import Test.GenTreeTest
 import Test.PrecompileTest
 import Test.PreludeTest
-import Test.ReadTest
-import Test.RefineArrTest
-import Test.RegionTest
-import Test.RelationsTest
-import Test.SatelliteTest
 import Test.SurfaceAbiTest
 import Test.SurfaceSafetyTest
 import Test.SwarTest
@@ -42,12 +32,15 @@ import Test.Tx.Heads
 import Test.Tx.Interface
 import Test.Tx.Join
 import Test.Tx.Loops
+import Test.Tx.Specialize
 import Test.Tx.Memory
 import Test.Tx.Mirror
 import Test.Tx.Nested
 import Test.Tx.Order
 import Test.Tx.Parts
 import Test.Tx.Places
+import Test.Tx.PureLift
+import Test.Tx.RawCopy
 import Test.Tx.Questions
 import Test.Tx.Raw
 import Test.Tx.Rules
@@ -65,4 +58,3 @@ import Test.Tx.Vector
 import Test.Tx.Words
 import Test.Tx.Written
 import Test.TypesTest
-import Test.WordCopyTest

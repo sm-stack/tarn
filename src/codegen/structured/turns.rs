@@ -12,9 +12,9 @@ use crate::graph::Parts;
 use crate::codegen::builder::Turns;
 
 /// Where a turn starts, and the stack there.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Turn {
-    label: usize,
+    pub(super) label: usize,
     stack: Vec<u32>,
     foot: Option<Foot>,
     /// What the way to it costs.
@@ -22,11 +22,31 @@ pub(super) struct Turn {
 }
 
 impl Turn {
+    pub(super) fn moved(&self, label: impl Fn(usize) -> usize, cost: impl Fn(u32) -> u32) -> Self {
+        let mut turn = self.clone();
+        turn.label = label(turn.label);
+        turn.cost = cost(turn.cost);
+        if let Some(foot) = &mut turn.foot {
+            foot.body = label(foot.body);
+            foot.exit = label(foot.exit);
+        }
+        turn
+    }
+
+    /// Use the index as key so moving code cannot invalidate a hint.
+    pub(super) fn hint(&self, head: &LOp, position: &[u32]) -> Option<Vec<u32>> {
+        let LOp::Effect(Head, first, _) = head else { return None };
+        std::iter::once(first.words().first().copied()?).chain(self.stack.iter().rev().copied())
+            .map(|v| position.get(v as usize).copied()).collect()
+    }
+
     pub(super) fn tests_at_foot(&self) -> bool { self.foot.is_some() }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Foot {
+    index: u32,
+    dynamic: bool,
     test: Vec<u8>,
     word: u32,
     positive: bool,
@@ -34,13 +54,35 @@ struct Foot {
     exit: usize,
 }
 
+/// A branch selected once per period of the loop index cannot amortize
+/// a second copy of the guard when the period exceeds the estimated turns.
+/// Keep its ordinary jump to the head. Other arms can still skip that jump.
+fn infrequent(ops: &[LOp], index: u32, path: &[(u32, bool)], trips: u64) -> bool {
+    let periodic = |v: u32| {
+        let Some(&LOp::WMod(i, m)) = ops.get(v as usize) else { return false };
+        index == i && matches!(ops[m as usize], LOp::Num(n) if n > U256::from(trips))
+    };
+    path.iter().any(|&(test, taken)| taken && match ops.get(test as usize) {
+        Some(&LOp::Eq(x, y)) => (periodic(x) && matches!(ops[y as usize], LOp::Num(_)))
+            || (periodic(y) && matches!(ops[x as usize], LOp::Num(_))),
+        Some(&LOp::IsZero(x)) => periodic(x),
+        _ => false,
+    })
+}
+
 /// Where the code after a loop starts, for the turns that leave it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Exit {
-    label: usize,
+    pub(super) label: usize,
     stack: Vec<u32>,
     /// What the way to it costs, before its JUMPDEST.
     cost: u32,
+}
+
+impl Exit {
+    pub(super) fn moved(&self, label: impl Fn(usize) -> usize, cost: impl Fn(u32) -> u32) -> Self {
+        Self { label: label(self.label), cost: cost(self.cost), stack: self.stack.clone() }
+    }
 }
 
 /// The index of the loop of `Head` and the words it carries, of those that `plan`
@@ -370,6 +412,7 @@ impl Emitter<'_> {
         self.steps += 1;
         self.cut("SEG");
         // A call that leaves here pays for this beside what follows the loop.
+        self.heat.latches.push(head as usize);
         self.whole.turns.push(at.cost + 11 - exit.cost);
         Ok(at.cost + 11)
     }
@@ -417,7 +460,11 @@ impl Emitter<'_> {
             LOp::Effect(Head, first, _) => own(self.low, &first),
             _ => Vec::new(),
         };
-        let reads = |v: u32| self.read_at.get(v as usize).map_or(0, |at| at.iter().filter(|&&by| by as usize > head).count());
+        // A read in a nested turn pays for a reload on every visit. Keep
+        // these words above cold ones when a deep stack needs spill slots.
+        let reads = |v: u32| self.read_at.get(v as usize).map_or(0, |at| {
+            at.iter().filter(|&&by| by as usize > head).fold(0u64, |n, &by| n.saturating_add(self.heat.at(by as usize)))
+        });
         let mut order = stack.to_vec();
         order.sort_by_key(|&v| (carried.contains(&v), reads(v)));
         order
@@ -469,6 +516,33 @@ impl Emitter<'_> {
             };
             at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
         } else if self.sweeps { at = self.lift_read(id, at); }
+        // A test on a buried count would spill on every turn. A break
+        // reaches the same exit without executing those spill stores.
+        if at.stack.len() > 16 && self.quits.keys().any(|&k| matches!(self.low.ops[k], LOp::Effect(Quit(h), ..) if h as usize == id)) {
+            // Select has already become an Ite. The loop test still
+            // names its head in the placement map.
+            if let Some(limit) = self.feet.iter().find_map(|(&test, &(head, _, _))| match self.low.ops[test as usize] {
+                LOp::Lt(_, limit) if head == id => Some(limit),
+                _ => None,
+            }) {
+                if at.stack[..at.stack.len() - 15].contains(&limit) {
+                    let mut target = at.stack.clone();
+                    target.sort_by_key(|&v| v == limit);
+                    at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
+                }
+            }
+        }
+        if let Some(&rom::Cache { table, dst, len }) = self.caches.get(&id) {
+            self.code.extend(push2(len)?);
+            self.relocs.push(RelocSite { at: self.code.len(), len: 3, kind: RelocKind::RomTable(table), frame: 0 });
+            self.code.extend([0x61, 0, 0]);
+            self.code.extend(push2(dst)?);
+            self.code.push(0x39);
+            self.steps += 4;
+            at.cost += 12 + 3 * len.div_ceil(32) as u32;
+            // The last packed MLOAD may extend beyond the last byte.
+            self.inner_end = self.inner_end.max(dst + len + 32 - rom_width(&self.low.tables[table]));
+        }
         let label = self.label();
         self.cut("SEG");
         self.place(label);
@@ -477,8 +551,8 @@ impl Emitter<'_> {
         Ok(at)
     }
 
-    /// A break already needs a landing pad. Add one only where the
-    /// first test always succeeds, so zero turns never cost more.
+    /// A break already needs a landing pad. Without a break, charge for
+    /// the extra JUMPDEST on exit, including the zero-turn path.
     pub(super) fn repeat_test(&mut self, test: u32, body: usize, exit: Option<(usize, usize)>, at: &LiveState) -> Option<usize> {
         let &(head, up, word) = self.feet.get(&test)?;
         if exit.is_some_and(|(h, _)| h != head) { return None; }
@@ -500,14 +574,7 @@ impl Emitter<'_> {
         // Each turn skips PUSH, JUMP and the head JUMPDEST. Exhaustion
         // takes one jump. Charge for all copies and full-width labels.
         let positive = matches!(self.low.ops[count as usize], LOp::Num(n) if !n.is_zero());
-        let turns = match self.low.ops[count as usize] {
-            LOp::Num(n) => u64::try_from(n).unwrap_or(u64::MAX),
-            _ if exit.is_some() => TURNS,
-            _ => return None,
-        };
-        // With a break the count is only a ceiling. Use the same
-        // estimate as other passes and never exceed that ceiling.
-        let turns = if exit.is_some() { turns.min(TURNS) } else { turns };
+        let turns = self.heat.trips(head);
         let mut ends = 0;
         for op in &self.low.ops {
             let LOp::Effect(Next(h), next, _) = *op else { continue };
@@ -519,10 +586,15 @@ impl Emitter<'_> {
         let bytes = ends * (test.len() + 4) + usize::from(exit.is_none());
         let saved = (12 * u128::from(turns)).saturating_sub(11 + u128::from(exit.is_none()));
         let by = Objective::gas(self.opt).at(self.opt.deployment_byte_gas.unwrap_or(self.opt.byte_gas).into());
-        if ends == 0 || by.total(bytes, 1, 0) >= by.total(0, 1, saved) { return None; }
+        let entries = self.heat.visits(head) / turns.max(1);
+        let saved = saved.saturating_mul(entries.into());
+        if ends == 0 || self.heat.price(&by, bytes, 0) >= self.heat.price(&by, 0, saved) { return None; }
         let test = test.to_vec();
         let label = exit.map_or_else(|| self.label(), |(_, label)| label);
-        self.heads.get_mut(&head)?.foot = Some(Foot { test, word, positive, body, exit: label });
+        self.heads.get_mut(&head)?.foot = Some(Foot {
+            index, dynamic: !matches!(self.low.ops[count as usize], LOp::Num(_)),
+            test, word, positive, body, exit: label,
+        });
         Some(label)
     }
 
@@ -582,7 +654,8 @@ impl Emitter<'_> {
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
         let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
-        if let Some(foot) = turn.foot {
+        self.heat.latches.push(head as usize);
+        if let Some(foot) = turn.foot.filter(|f| !f.dynamic || !infrequent(&self.low.ops, f.index, &at.path, self.heat.trips(head as usize))) {
             self.code.extend(foot.test);
             self.steps += 3;
             self.wit.push(self.position.len() as u32);
@@ -608,5 +681,23 @@ impl Emitter<'_> {
         // The turn begins at its head's JUMPDEST.
         self.whole.turns.push(at.cost + 12 - turn.cost);
         Ok(at.cost + 11)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_periodic_arm_reuses_the_head() {
+        use LOp::*;
+        let ops = [Num(U256::from(TURNS + 1)), Num(U256::from(1)), WMod(7, 0),
+            Eq(2, 1), Eq(1, 2), IsZero(2), WMod(7, 1), Eq(6, 1)];
+        for test in [3, 4, 5] {
+            assert!(infrequent(&ops, 7, &[(test, true)], TURNS));
+            assert!(!infrequent(&ops, 7, &[(test, false)], TURNS));
+            assert!(!infrequent(&ops, 8, &[(test, true)], TURNS));
+        }
+        assert!(!infrequent(&ops, 7, &[(7, true)], TURNS));
     }
 }

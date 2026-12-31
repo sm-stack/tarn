@@ -1,3 +1,4 @@
+import Tarn
 -- SPDX-License-Identifier: MIT
 import Field384
 open Tarn.Core hiding call
@@ -16,7 +17,7 @@ abbrev XYZ := Nat × Nat × Nat × Nat × Nat × Nat
 
 def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.lo)
 
-@[internal] def dbl (xh xl yh yl zh zl : Nat) : XYZ :=
+def dbl (xh xl yh yl zh zl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let d := sq a.z
   let gamma := sq a.y
@@ -29,7 +30,7 @@ def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.
   coords ⟨x, y, z⟩
 
 -- Finish a mixed addition with nonzero horizontal difference.
-@[internal] def secant (xh xl yh yl zh zl zzh zzl hh' hl rh rl : Nat) : XYZ :=
+def secant (xh xl yh yl zh zl zzh zzl hh' hl rh rl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let zz : F := ⟨zzh, zzl⟩
   let h : F := ⟨hh', hl⟩
@@ -43,7 +44,7 @@ def coords (a : Jacobian) : XYZ := (a.x.hi, a.x.lo, a.y.hi, a.y.lo, a.z.hi, a.z.
   let z := sub (sub (sq (add a.z h)) zz) hh
   coords ⟨x, y, z⟩
 
-@[internal] def differences (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : XYZ :=
+def differences (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : XYZ :=
   let a : Jacobian := ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩
   let q : Point := ⟨⟨qxh, qxl⟩, ⟨qyh, qyl⟩⟩
   let zz := sq a.z
@@ -70,7 +71,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : Pure XYZ := tarn_do
 
 -- Compute the slope inputs separately from the inverse. At Q = -G
 -- the affine sum is infinity, represented by the empty table entry.
-@[internal] def slopeInputs (xh xl yh yl : Nat) : Nat × Nat × Nat × Nat × Nat :=
+def slopeInputs (xh xl yh yl : Nat) : Nat × Nat × Nat × Nat × Nat :=
   let q : Point := ⟨⟨xh, xl⟩, ⟨yh, yl⟩⟩
   let same := equal q.x g.x
   let opposite := same &&& Tarn.wiszero (equal q.y g.y)
@@ -78,7 +79,7 @@ def mixed (xh xl yh yl zh zl qxh qxl qyh qyl : Nat) : Pure XYZ := tarn_do
   let den := selectF same (twice q.y) (sub q.x g.x)
   (opposite, num.hi, num.lo, den.hi, den.lo)
 
-@[internal] def jointPoint (xh xl nh nl ih il : Nat) : Nat × Nat × Nat × Nat :=
+def jointPoint (xh xl nh nl ih il : Nat) : Nat × Nat × Nat × Nat :=
   let slope := mul ⟨nh, nl⟩ ⟨ih, il⟩
   let x := sub (sub (sq slope) ⟨xh, xl⟩) g.x
   let y := sub (mul slope (sub g.x x)) g.y
@@ -91,7 +92,7 @@ def joint (xh xl yh yl : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   let sum := selectPoint opposite infinity ⟨⟨x, y⟩, ⟨z, t⟩⟩
   return (sum.x.hi, sum.x.lo, sum.y.hi, sum.y.lo)
 
-@[internal] def bitAt (a : F) (i : Nat) : Limb :=
+def bitAt (a : F) (i : Nat) : Limb :=
   ((a.lo >>> i) ||| (a.hi >>> (Tarn.wsub i 256))) &&& 1
 
 def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : Pure XYZ := tarn_do
@@ -110,13 +111,12 @@ def shamir (uh ul vh vl qxh qxl qyh qyl bxh bxl byh byl : Nat) : Pure XYZ := tar
         table[k] table[k+1] table[k+2] table[k+3]
     return acc
 
-@[internal] def matchesX (a : Jacobian) (r : F) : Nat :=
+def matchesX (a : Jacobian) (r : F) : Nat :=
   let zz := sq a.z
   let alt := plus r n
   Tarn.wiszero (isZero a.z) &&& (equal a.x (mul r zz) ||| (below alt p &&& equal a.x (mul alt zz)))
 
-@[external]
-def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSlice) : Pure Bool := tarn_do
+def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : CallBytes) : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
   let (r, s, q) ← inputs signature pubKey
   if valid r s q = 0 then return false
   else
@@ -127,3 +127,5 @@ def verifyP384SignatureWithHints (hash signature pubKey _inverseHints : BytesSli
     let (xh, xl, yh, yl) ← joint q.x.hi q.x.lo q.y.hi q.y.lo
     let (xh, xl, yh, yl, zh, zl) ← shamir u.1 u.2 v.1 v.2 q.x.hi q.x.lo q.y.hi q.y.lo xh xl yh yl
     return matchesX ⟨⟨xh, xl⟩, ⟨yh, yl⟩, ⟨zh, zl⟩⟩ r == 1
+
+contract dispatch [verifyP384SignatureWithHints]

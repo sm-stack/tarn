@@ -1,7 +1,7 @@
 /- What the reader makes of the turns of a loop that tests a lot. It reads both
    here with the kernel, and nothing is compiled: tests/ticks and tests/lists
    have loops with a witness. -/
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace Test.Tx.Turns
 open Tarn hiding dispatch
@@ -38,7 +38,6 @@ def ladder (n x : U256) : Tx U256 := do
   return r
 
 /-- A guard and a way out come before the `if`s of a turn. -/
-@[external "climb(uint256,uint256)(uint256)"]
 def climb (turns n : U256) : Tx U256 := do
   let mut x := n
   for _ in [0:turns.val] do
@@ -47,7 +46,7 @@ def climb (turns n : U256) : Tx U256 := do
     x ← ladder n x
   return x
 
-tx_dispatch many [climb]
+contract many [climb "climb(uint256,uint256)(uint256)"]
 /-- info: 'Test.Tx.Turns.many.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms many.stdCore
 
@@ -59,7 +58,6 @@ tests of its turn, and no code has one of these. -/
 struct! Seen { time : U32, on : Bool }
 storage! S { seen : Vector Seen 65535 }
 
-@[external "times(uint256)(uint256[])"]
 def times (n : U256) : Tx (List Nat) := do
   Core.req (decide (n.val < 2^64)) []
   let mut out : List Nat := []
@@ -69,7 +67,7 @@ def times (n : U256) : Tx (List Nat) := do
     out := out ++ [(← Seen.time.getAt o).val]
   returnBytes (wordsBytes [0x20,n.val] ++ wordsBytes out)
 
-tx_dispatch dispatch [times]
+contract dispatch [times "times(uint256)(uint256[])"]
 
 /-- The nodes that compare two numbers. -/
 private def settled (g : Nodes) : List Kernel.Node := g.filter fun

@@ -29,8 +29,10 @@ contract NitroP384Test {
     address jacobian;
 
     function initCode(string memory name) internal view returns (bytes memory) {
-        string memory path = string.concat(name, "/.tarn/out/", name, ".creation.hex");
-        return vm.parseBytes(string.concat("0x", vm.readFile(path)));
+        string memory path = string.concat(name, "/out/Witness.hex");
+        bytes memory code = vm.parseBytes(string.concat("0x", vm.readFile(path)));
+        require(code.length < 24576, "runtime too large");
+        return abi.encodePacked(hex"61", uint16(code.length), hex"80600a5f395ff3", code);
     }
 
     function deploy(bytes memory init) internal returns (address target, uint256 cost) {

@@ -1,16 +1,17 @@
 /- Proves the claims of `Claims` and carries them to the bytecode.
 
-   `tx_spec` proves that a method has such a claim. It takes the hypotheses
+   `tarn_spec` proves that a method has such a claim. It takes the hypotheses
    apart, opens the names of the source, goes through the method by the rules of
    `Rules` and `Frame` and leaves what it cannot close: arithmetic, or how a
-   definition of the Spec reads. `tx_spec [f, h]` gives it more to rewrite with
-   and `tx_spec?` prints the steps to put in its place.
+   definition of the Spec reads. `tarn_spec [f, h]` gives it more to rewrite with
+   and `tarn_spec?` prints the steps to put in its place.
 
    `OnSuccess.runs` and the like turn a claim about a method into one about the
    runtime: `Runs .. ∧ Run.wp ..`, in which no name of this file is left.
 
    No statement of a contract reads this file and compilation does not use it. -/
 import Tarn.Tx.Claims
+import Tarn.Tx.Spec.Pure
 import Tarn.Tx.Spec.Encoded
 import Tarn.Tx.Spec.Invariant
 import Tarn.Tx.Spec.Methods
@@ -406,7 +407,7 @@ macro "tx_close" : tactic => `(tactic| (
 private abbrev Item := TSyntax [``simpStar,``simpErase,``simpLemma]
 private abbrev Items := Array Item
 
-/-- What `tx_spec` runs, step by step. -/
+/-- What `tarn_spec` runs, step by step. -/
 private def script (extra : Array (TSyntax [``simpErase,``simpLemma])) : TacticM (Array (TSyntax `tactic)) := do
   let mut steps := #[]
   let run (t : TSyntax `tactic) : TacticM (Array (TSyntax `tactic)) := do
@@ -419,6 +420,15 @@ private def script (extra : Array (TSyntax [``simpErase,``simpLemma])) : TacticM
       unless ((← e.toMessageData.toString).splitOn "made no progress").length > 1 do throw e
       before.restore
       return #[]
+  let original ← withMainContext do instantiateMVars (← getMainTarget)
+  if [``Surface.Refines, ``Surface.RefinesTotal, ``Surface.Succeeds, ``Surface.OnSuccess,
+      ``Surface.RevertsWhen, ``Std.WP.Triple].any original.isAppOf then
+    if !extra.isEmpty then
+      let rules : Items := extra.map fun e => ⟨e.raw⟩
+      steps := steps ++ (← tidy (← `(tactic| simp only [$rules,*])))
+    return steps ++ (← run (← `(tactic| set_option experimental.vcgen true in vcgen)))
+  if original.isAppOf ``Tx.RefinesTotal then steps := steps ++ (← run (← `(tactic| unfold Tx.RefinesTotal)))
+  if original.isAppOf ``Tx.Refines then steps := steps ++ (← run (← `(tactic| unfold Tx.Refines)))
   -- A part of the method that the caller has a rule for stays closed.
   let mut skip := #[]
   let mut more : Items := #[]
@@ -481,19 +491,19 @@ private def script (extra : Array (TSyntax [``simpErase,``simpLemma])) : TacticM
   return steps ++ (← run (← `(tactic| tx_close)))
 
 /-- Proves a claim of `Claims` about a method of a source, or leaves what it takes
-    more to know. `tx_spec [f, h]` also rewrites with these: definitions of the
+    more to know. `tarn_spec [f, h]` also rewrites with these: definitions of the
     Spec and rules for parts of the method. `-g` keeps the part `g` closed, for a
-    rule about it. `tx_spec?` prints the steps to put in its place.
+    rule about it. `tarn_spec?` prints the steps to put in its place.
 
     It also proves `Run.wp`, `Does` and `Tx.Plain` of a method. An invariant of a
     method that calls others goes by the steps of `tx_vc`. -/
-syntax "tx_spec" (" [" (simpErase <|> simpLemma),* "]")? : tactic
-/-- `tx_spec`, and prints the steps to put in its place. -/
-syntax "tx_spec?" (" [" (simpErase <|> simpLemma),* "]")? : tactic
+syntax "tarn_spec" (" [" (simpErase <|> simpLemma),* "]")? : tactic
+/-- `tarn_spec`, and prints the steps to put in its place. -/
+syntax "tarn_spec?" (" [" (simpErase <|> simpLemma),* "]")? : tactic
 
 elab_rules : tactic
-  | `(tactic| tx_spec $[[$args,*]]?) => discard <| script ((args.map (·.getElems)).getD #[])
-  | `(tactic| tx_spec?%$tk $[[$args,*]]?) => do
+  | `(tactic| tarn_spec $[[$args,*]]?) => discard <| script ((args.map (·.getElems)).getD #[])
+  | `(tactic| tarn_spec?%$tk $[[$args,*]]?) => do
     let steps ← script ((args.map (·.getElems)).getD #[])
     let text ← steps.mapM fun t => return (← PrettyPrinter.ppTactic t).pretty 100
     TryThis.addSuggestion tk { suggestion := .string (("\n  ".intercalate text.toList).replace "✝" "") }

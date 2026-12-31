@@ -20,7 +20,7 @@ fn moved(x: U256, y: U256) -> Option<[U256; 2]> {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/unread check"]
 fn both_results_come_without_the_third() {
-    let mut world = World::new(&load_code("../tests/unread/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/unread/src/Witness.hex"));
     let half = U256::ONE << 255;
     let words = [U256::ZERO, n(1), n(2), n(9), U256::MAX / n(3), U256::MAX / n(3) + n(1), half - n(1), half, half + n(1), U256::MAX];
     // The amount that is asked for is less than what moved, or is not.

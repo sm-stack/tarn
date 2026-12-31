@@ -3,7 +3,7 @@
    it, and entries that differ in the fact alone: for those the same proposal
    is wrong, and the check has to refuse it. The last part does the same for
    a CALL whose address no mask cuts. -/
-import Tarn.Tx.TidyProof
+import Tarn.Tx.Parts
 import Tarn.Tx.Tidying
 import Tarn.Tx.Patch
 
@@ -43,6 +43,13 @@ private def needed (g : Nodes) (p : Flow) : Bool :=
 
 private def checks (g : Nodes) (p : Flow) : Option Nat := (tidied ⟨g,p⟩).map (requires ·.1.body)
 
+-- Only the first two reply words are consumed, but the checked probe step
+-- binds all four positions together.
+private def shortReply : Flow :=
+  .closed (.probe .modexp 32) [0] 1
+    (.read (.padded 0) 2 (.read (.padded 1) 3 (.read (.padded 2) 4 (.read (.padded 3) 5 (.finish [2,3])))))
+
+#guard becomes [.word 0,.wvar 1,.wvar 2,.wvar 3,.wvar 4,.wvar 5,.wvar 6] shortReply shortReply
 -- A read at the same offset as a direct word shares its name. The same
 -- proposal must fail for a different offset or one taken from the call.
 private def atFour (offset : Node) : Nodes := [.word 4,offset,.read 1,.wvar 3]
@@ -145,7 +152,7 @@ private def creates (salt : Option Nat) (p : Flow) : Flow := .create 0 salt (.pl
 #guard [none,some 0].all fun salt => becomes child (creates salt (.finish [3])) (creates salt (.finish [1])) &&
   only ⟨child,creates salt (.finish [3])⟩ [⟨child.set 2 (.num (addr-1)),creates salt (.finish [3])⟩,
     ⟨child.set 2 (.num (2^159-1)),creates salt (.finish [3])⟩]
-#guard ([.look .gas 1,.look (.codeHash 0) 1,.reply 0 1,.arg 0 1,.recover [0,0,0,0] 1,.read .origin 1] : List (Flow → Flow)).all
+#guard ([.look .gas 1,.look (.codeHash 0) 1,.reply 0 1,.arg 0 1,.closed (.words .ecRecover) [0,0,0,0] 1,.read .origin 1] : List (Flow → Flow)).all
   fun f => bareWord child (f (.finish [3])) 3 1 (f (.finish [1]))
 -- That it has one bit less is no proposal that passes.
 #guard (tidied ⟨child,creates none (.finish [3])⟩).any fun (b,t) =>
@@ -326,7 +333,7 @@ private def met : DAG.Entry := ⟨meets,meet 0 1 (.finish [8])⟩
   | _ => none
 -- The plan leaves out the join's word, or says that the arms bind it later.
 #guard spoilt met fun b t => match t.plan with
-  | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step h h s' q o)})
+  | .step lo hi s p (.step _ h s' q o) => some (b,{t with plan := .step lo hi s p (.step h h s' q o)})
   | _ => none
 #guard spoilt met fun b t => match t.plan with
   | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step l (h-1) s' q o)})
@@ -339,7 +346,7 @@ private def pair (p : Flow) : DAG.Entry :=
 private def unread : DAG.Entry := ⟨meets,meet 0 1 (.finish [0])⟩
 #guard (tidied unread).any (·.1.body matches .branch _ .pass .pass (.finish [0]))
 #guard [8,9].all fun x => (tidied (pair (.finish [x]))).any (·.1.body matches
-  .branch _ (.alias _ j .pass) (.alias _ k .pass) (.finish [_]))
+  .branch _ (.alias _ _ .pass) (.alias _ _ .pass) (.finish [_]))
 #guard (tidied (pair (.finish [8,9]))).any (·.1.body matches .branch _ (.alias _ _ (.alias ..)) (.alias _ _ (.alias ..)) _)
 -- The same proposal is wrong where the word is read. It has no node then, and
 -- `at_` says 0 for it, which is what the second entry returns here.
@@ -566,5 +573,88 @@ example : (diamond.prepare 32 31 {}).done = 0 := by decide +kernel
 
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tidy_eval
+
+-- Checked additions and a subtraction. The second test refers to the
+-- result of arithmetic that used to run only after the first check.
+private def sums (d := panicBytes 17) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .add [0,1],.op .lt [2,0],.op .iszero [3],.wvar 5,
+    .op .add [2,1],.op .lt [6,2],.op .iszero [7],.wvar 9,
+    .op .lt [6,0],.op .iszero [10],.wvar 12,.wvar 13],
+   .require 4 (panicBytes 17) (.require 8 d (.require 11 (panicBytes 17) (.finish [6])))⟩
+
+-- The product check is a choice whose false arm names the selector
+-- and code separately. The subtraction has a literal payload.
+private def checkedProduct (code := 17) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .mul [0,1],.op .div [2,0],.op .eq [3,1],
+    .op .iszero [0],.op .or [5,4],.op .lt [2,1],.op .iszero [7],.wvar 9,
+    .wvar 10,.num 0x4e487b71,.num code,.wvar 13,.wvar 14],
+   .choose 6 (.require 8 (panicBytes 17) (.finish [2])) (.revert (.typed 11 [12]))⟩
+
+private def oneCheck (a : DAG.Entry) : Bool :=
+  (tidied a).any fun (b,_) => match b.body with
+    | .require _ d (.finish _) => d == panicBytes 17
+    | _ => false
+
+#guard oneCheck sums
+#guard oneCheck checkedProduct
+#guard only sums [sums (panicBytes 18),
+  {sums with body := .require 4 (panicBytes 17) (.write false 0 2 (.require 8 (panicBytes 17)
+    (.require 11 (panicBytes 17) (.finish [6]))))}]
+#guard only checkedProduct [checkedProduct 18]
+
+-- When a checked product becomes a require, the cut must still check
+-- the false arm's panic code before proving the continuation separately.
+private def productGuard (code := 17) : DAG.Entry :=
+  {checkedProduct code with body := .choose 6 (.finish [2]) (.revert (.typed 11 [12]))}
+
+#guard (tidied productGuard).any fun (b,t) =>
+  let m := t.paired productGuard b
+  let changed := t.paired (productGuard 18) b
+  match m.split 2 productGuard.body t.plan {} b.body with
+  | .cut (1,1) on _ =>
+    m.cuts (1,1) productGuard.body t.plan {} b.body on &&
+    !changed.cuts (1,1) productGuard.body t.plan {} b.body on
+  | _ => false
+
+#guard checks sums.nodes (sums (panicBytes 18)).body == some 3
+
+-- A hash between two guards cannot be charged to the first failure,
+-- even if the result turns out to be dead on the successful path.
+private def spaced (gap : Tarn.Kernel.Node) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [0,1],.op .iszero [2],.wvar 4,gap,
+    .op .lt [1,0],.op .iszero [6],.wvar 8,.wvar 9],
+   .require 3 (panicBytes 17) (.require 7 (panicBytes 17) (.finish [0]))⟩
+
+#guard only (spaced (.num 1)) [spaced (.keccak [0]),spaced (.op .exp [0,1]),spaced .size]
+#guard (tidied (spaced (.keccak [0]))).any fun (b,_) => requires b.body == 2
+
+-- A checked square bounds the word tightly enough to double it.
+private def doubling (shift : Nat) : DAG.Entry :=
+  ⟨[.word 4,.num shift,.op .shr [1,0],.op .iszero [2],.wvar 4,
+    .op .add [0,0],.op .lt [5,0],.op .iszero [6],.wvar 8,.wvar 9],
+   .require 3 (panicBytes 17) (.require 7 (panicBytes 17) (.finish [5]))⟩
+
+#guard only (doubling 128) [doubling 256]
+#guard only (doubling 255) [doubling 256]
+
+private def factor (op : Tarn.Op) (x : Nat) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op op [0,1],.wvar 3,.wvar 4,.wvar 5],
+   .require 2 (panicBytes 18) (.require x (panicBytes 18) (.finish [2]))⟩
+
+#guard only (factor .mul 0) [factor .add 0]
+#guard only (factor .mul 1) [factor .add 1]
+
+-- The unit distance test may replace either direction of the comparison,
+-- but cannot stand for the distance itself or a test with a larger radius.
+private def adjacent (x y radius : Nat) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [x,y],.num 0,.op .eq [2,3],.op .iszero [4],
+    .op .sub [y,x],.wvar 7,.op .sub [x,y],.wvar 9,.wvar 10,.wvar 11,
+    .num radius,.op .lt [11,12],.wvar 14],
+   .branch 5 (.alias 6 11 .pass) (.alias 8 11 .pass) (.finish [13])⟩
+
+#guard (tidied (adjacent 0 1 2)).any (·.1.body matches .finish [_])
+#guard (tidied (adjacent 1 0 2)).any (·.1.body matches .finish [_])
+#guard only (adjacent 0 1 2) [adjacent 0 1 3,
+  {(adjacent 0 1 2) with body := .branch 5 (.alias 6 11 .pass) (.alias 8 11 .pass) (.finish [11])}]
 
 end Test.Tx.Tidy

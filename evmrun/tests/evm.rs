@@ -29,7 +29,7 @@ fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
 }
 
 fn runtime() -> Vec<u8> {
-    load_code("../tests/evm/formal/Witness.hex")
+    load_code("../tests/evm/src/Witness.hex")
 }
 
 fn world() -> World {

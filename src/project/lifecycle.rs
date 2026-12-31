@@ -1,4 +1,4 @@
-//! The life of a stateful project outside this repository: `init --tx`,
+//! The life of a stateful project outside this repository: `init`,
 //! `check`, `build`, `audit`, `test` and `deploy`, with the library as a path
 //! and as a git dependency, and the hints for a first contract's mistakes.
 use super::{tarn_command as tarn, LAKE};
@@ -39,12 +39,47 @@ fn library_repository(dir: &Path) -> String {
 }
 
 #[test]
+#[ignore = "requires make lean"]
+fn cold_proof_only_loads_file_profiles_without_declared_answers() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    super::fixture::package(root, "fixed", "dispatch", include_str!("../../tests/tx/fixed/src/Main.lean"));
+    // Keep the loop trial enabled even though only mix has a profile.
+    fs::write(root.join("Tarn.toml"), r#"name = "fixed"
+entry = "dispatch"
+optimizer_runs = 10000
+[weights]
+mix = 1
+[[profile]]
+name = "mix"
+calldata_file = "mix.bin"
+"#).unwrap();
+    let proof = ["build", "--proof-only"];
+    let missing = tarn(root, &proof, false);
+    assert!(missing.contains("calldata_file mix.bin"), "{missing}");
+
+    // The selector and argument must reach both layouts. Empty calldata
+    // would revert, and this profile requires a successful return.
+    let mut data = [0u8; 36];
+    data[..4].copy_from_slice(&evmrun::keccak(b"mix(uint256)")[..4]);
+    data[35] = 7;
+    fs::write(root.join("mix.bin"), data).unwrap();
+    let log = tarn(root, &proof, true);
+    assert!(log.contains("Verified fixed") && root.join("out/Witness.turns").is_file(), "{log}");
+
+    // Rechecking an existing proof needs no optimizer inputs.
+    fs::remove_file(root.join("mix.bin")).unwrap();
+    tarn(root, &proof, true);
+}
+
+#[test]
 fn a_fast_tx_export_is_for_testing_only() {
     // Arrange: an earlier build already has a deployable stamp.
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
+    tarn(tmp.path(), &["init", "mycounter", "--local"], true);
     tarn(&project, &["build"], true);
     let refused = || {
         let log = tarn(&project, &["deploy", "41"], false);
@@ -55,10 +90,10 @@ fn a_fast_tx_export_is_for_testing_only() {
     // promotes a development layout to a deployable one.
     tarn(&project, &["build", "--fast"], true);
     refused();
-    fs::remove_dir_all(project.join("formal/.lake")).unwrap();
+    fs::remove_dir_all(project.join("src/.lake")).unwrap();
     tarn(&project, &["build", "--proof-only"], true);
     refused();
-    assert!(!project.join("formal/.lake/exported").exists());
+    assert!(!project.join("src/.lake/exported").exists());
     let log = tarn(&project, &["test", "--fast"], true);
     assert!(log.contains("[PASS] testIncrement()"), "{log}");
     refused();
@@ -66,13 +101,13 @@ fn a_fast_tx_export_is_for_testing_only() {
     // A proof cannot establish how an unmarked layout was built.
     fs::remove_file(project.join("out/Witness.mode")).unwrap();
     tarn(&project, &["build", "--proof-only"], true);
-    assert!(!project.join("formal/.lake/exported").exists());
+    assert!(!project.join("src/.lake/exported").exists());
     let log = tarn(&project, &["deploy", "41"], false);
     assert!(log.contains("Run 'tarn build'"), "{log}");
 
     // A regular search followed by its proof restores deployment.
     tarn(&project, &["build", "--no-verify"], true);
-    fs::remove_dir_all(project.join("formal/.lake")).unwrap();
+    fs::remove_dir_all(project.join("src/.lake")).unwrap();
     tarn(&project, &["build", "--proof-only"], true);
     let log = tarn(&project, &["deploy", "41"], true);
     assert!(log.contains("Script ran successfully"), "{log}");
@@ -84,7 +119,7 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
 
-    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
+    tarn(tmp.path(), &["init", "mycounter", "--local"], true);
     let log = tarn(&project, &["doctor"], true);
     assert!(log.contains("OK  Tarn library ") && !log.contains("FAIL"), "{log}");
     let log = tarn(&project, &["check"], true);
@@ -105,7 +140,7 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
         assert!(project.join("out").join(file).is_file(), "forge clean removed {file}");
     }
     // A Spec is no part of what was built.
-    let spec = project.join("formal/Spec.lean");
+    let spec = project.join("src/Spec.lean");
     fs::write(&spec, "import Statements\n").unwrap();
     let log = tarn(&project, &["test"], true);
     assert!(log.contains("[PASS] testLimit()") && !log.contains("Building mycounter first"), "{log}");
@@ -115,21 +150,21 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     assert!(log.contains("the constructor of Mycounter takes uint256, and 0 were given"), "{log}");
     let log = tarn(&project, &["deploy", "41"], true);
     assert!(log.contains("Wrote out/Deploy.s.sol") && log.contains("Script ran successfully"), "{log}");
-    let log = tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], false);
+    let log = tarn(tmp.path(), &["init", "mycounter", "--local"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
     // The commands above have built all of the library that a project needs.
-    let log = tarn(tmp.path(), &["init", "--tx", "second", "--local"], true);
+    let log = tarn(tmp.path(), &["init", "second", "--local"], true);
     assert!(log.contains("The Tarn library is built already") && !log.contains("minutes"), "{log}");
 
     // What Lean refuses is not compiled, and the error says what to write.
-    let main = project.join("formal/Main.lean");
+    let main = project.join("src/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let untyped = counter.replace("old + (1 : U256)", "old * 2");
     assert_ne!(untyped, counter);
     fs::write(&main, untyped).unwrap();
     let log = tarn(&project, &["build"], false);
     assert!(!log.contains("built out/Witness.hex") && !exported(), "{log}");
-    assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
+    assert!(log.contains("[E019] src/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
 /// `increment` at the limit, called by a test that does not expect the revert.
@@ -144,7 +179,7 @@ fn a_failed_forge_test_names_the_lean_line(project: &Path) {
     for line in [
         "  testOver() of test/Bad.t.sol:BadTest",
         "    increment() → revert with LimitReached(value=100)",
-        "    at increment (formal/Main.lean:26:24)",
+        "    at increment (src/Main.lean:26:24)",
         "       | Core.req (old < 100) (LimitReached old)",
     ] {
         assert!(log.lines().any(|l| l == line), "{line}\n{log}");
@@ -160,9 +195,9 @@ fn a_narrow_answer_is_tested_and_has_its_type() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("narrow");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/narrow-answers");
-    tarn(tmp.path(), &["init", "--tx", "narrow", "--local"], true);
+    tarn(tmp.path(), &["init", "narrow", "--local"], true);
     fs::remove_file(project.join("test/Narrow.t.sol")).unwrap();
-    fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
+    fs::copy(fixture.join("Main.lean"), project.join("src/Main.lean")).unwrap();
     fs::copy(fixture.join("Narrow.t.sol"), project.join("test/Narrow.t.sol")).unwrap();
 
     let log = tarn(&project, &["test"], true);
@@ -182,8 +217,8 @@ fn each_failed_forge_test_names_its_line() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("lines");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forge-lines");
-    tarn(tmp.path(), &["init", "--tx", "lines", "--local"], true);
-    fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
+    tarn(tmp.path(), &["init", "lines", "--local"], true);
+    fs::copy(fixture.join("Main.lean"), project.join("src/Main.lean")).unwrap();
     fs::copy(fixture.join("Lines.t.sol"), project.join("test/Lines.t.sol")).unwrap();
 
     let log = tarn(&project, &["test"], false);
@@ -198,11 +233,11 @@ fn each_failed_forge_test_names_its_line() {
     for call in &calls {
         let name = call.split_once("()").unwrap().0;
         let line = name.trim_start_matches(char::is_alphabetic);
-        let at = format!("formal/Main.lean:{line}:");
+        let at = format!("src/Main.lean:{line}:");
         // An early return leaves the order of three alike open.
         let wanted = match name {
             "FallbackValue" => "fallback() takes no ether, and the call sends 1 wei.".into(),
-            "PassedOn" => "at passed (somewhere in formal/Main.lean:66:4)".into(),
+            "PassedOn" => "at passed (somewhere in src/Main.lean:66:4)".into(),
             _ if name.starts_with("Early") => at,
             _ if name.starts_with("Answer") => format!("(signature at {at}"),
             _ => format!("({at}"),
@@ -211,7 +246,7 @@ fn each_failed_forge_test_names_its_line() {
         assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{call}");
         assert!(!call.contains("likely"), "{call}");
     }
-    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at formal/Main.lean:90:11)\n"), "{log}");
+    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at src/Main.lean:90:11)\n"), "{log}");
     assert!(said(&one).len() == 1 && !one.contains("Building lines first"), "{one}");
 }
 
@@ -223,8 +258,8 @@ fn a_change_of_join_after_asks_for_a_build() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("joined");
-    tarn(tmp.path(), &["init", "--tx", "joined", "--local"], true);
-    let main = project.join("formal/Main.lean");
+    tarn(tmp.path(), &["init", "joined", "--local"], true);
+    let main = project.join("src/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let step = counter.replace("← caller\n", "← caller\n  if sender < 9 then sstore 7 1 else sstore 8 1\n");
     assert_ne!(step, counter);
@@ -242,11 +277,11 @@ fn a_change_of_join_after_asks_for_a_build() {
     let code = || fs::read_to_string(project.join("out/Witness.hex")).unwrap();
     let joined = code();
     // The same from nothing, and then with the option beside the key.
-    fs::remove_dir_all(project.join("formal/.lake")).unwrap();
+    fs::remove_dir_all(project.join("src/.lake")).unwrap();
     tarn(&project, &["build", "--no-verify"], true);
     let clean = code();
     let text = fs::read_to_string(&main).unwrap();
-    fs::write(&main, text.replace("\ntx_dispatch ", "\nset_option tarn.joins 256 in\ntx_dispatch ")).unwrap();
+    fs::write(&main, text.replace("\ncontract ", "\nset_option tarn.joins 256 in\ncontract ")).unwrap();
     tarn(&project, &["build", "--no-verify"], true);
 
     assert!(refused.contains("another `join_after` than at the last build. Run `tarn build` again."), "{refused}");
@@ -266,18 +301,18 @@ fn the_style_guide_says_what_tarn_does() {
     let [before, after, pure, storage, main, spec] = blocks[..] else { panic!("{blocks:#?}") };
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("till");
-    tarn(tmp.path(), &["init", "--tx", "till", "--local"], true);
-    let source = project.join("formal/Main.lean");
-    let (rest, table) = main.split_once("\ntx_dispatch ").unwrap();
+    tarn(tmp.path(), &["init", "till", "--local"], true);
+    let source = project.join("src/Main.lean");
+    let (rest, table) = main.split_once("\ncontract ").unwrap();
     let upto = |text: &str, start: &str| text.split_once(start).unwrap().0.to_owned();
-    let withdraw = "@[external \"withdraw(uint256)\"]";
+    let withdraw = "def withdraw";
 
     // Act and assert: the pieces are those of the whole, and the one before
     // compiles as well.
-    for piece in after.split("\n\n").chain(storage.split("\n\n")) {
+    for piece in after.split_once("\ncontract ").unwrap().0.split("\n\n").chain(storage.split("\n\n")) {
         assert!(main.contains(piece.trim_end()), "not in the contract:\n{piece}");
     }
-    fs::write(&source, format!("{}{before}\ntx_dispatch {table}", upto(rest, withdraw))).unwrap();
+    fs::write(&source, format!("{}{}\ncontract {table}", upto(rest, withdraw), before.split_once("\ncontract ").unwrap().0)).unwrap();
     tarn(&project, &["check"], true);
 
     // Each row of the table, in place of the body of `feeBps`.
@@ -298,16 +333,16 @@ fn the_style_guide_says_what_tarn_does() {
     ];
     assert_eq!(rows.len(), refused.len(), "{rows:?}");
     for (says, (helper, body)) in rows.into_iter().zip(refused) {
-        fs::write(&source, format!("{}{helper}@[external \"probe()(uint256)\"]\ndef probe : Tx U256 := tarn_do\n  \
-            let old ← Till.feeBps.get\n  {body}\n  return new\n\ntx_dispatch dispatch [probe]\n", upto(rest, "/-! ### The shell -/"))).unwrap();
+        fs::write(&source, format!("{}{helper}def probe : Tx U256 := tarn_do\n  \
+            let old ← Till.feeBps.get\n  {body}\n  return new\n\ncontract dispatch [probe \"probe()(uint256)\"]\n", upto(rest, "/-! ### The shell -/"))).unwrap();
         let log = tarn(&project, &["check"], false);
         assert!(log.contains(says), "{says}\n{log}");
     }
 
     // The contract, its proof and its Spec.
     fs::write(&source, main).unwrap();
-    fs::write(project.join("formal/Spec.lean"), spec).unwrap();
-    let lakefile = project.join("formal/lakefile.toml");
+    fs::write(project.join("src/Spec.lean"), spec).unwrap();
+    let lakefile = project.join("src/lakefile.toml");
     let text = fs::read_to_string(&lakefile).unwrap();
     fs::write(&lakefile, text.replace("\"Creation\"]", "\"Creation\", \"Spec\"]")).unwrap();
     tarn(&project, &["build"], true);
@@ -315,6 +350,7 @@ fn the_style_guide_says_what_tarn_does() {
     assert!(log.contains("  Tarn.EVM.Runs  Tarn/Machine.lean:") && log.contains("Classical.choice is not used"), "{log}");
 
     tarn(tmp.path(), &["init", "plain", "--local"], true);
+    fs::write(tmp.path().join("plain/Tarn.toml"), "name = 'plain'\n").unwrap();
     fs::write(tmp.path().join("plain/src/Main.lean"), pure).unwrap();
     tarn(&tmp.path().join("plain"), &["check"], true);
 }
@@ -359,41 +395,41 @@ fn the_tutorial_works_to_the_letter() {
 
     // 3. Add a method.
     let project = tmp.path().join("mycounter");
-    edit(&project.join("formal/Main.lean"), &line("tx_dispatch", method.to_owned()));
+    edit(&project.join("src/Main.lean"), &line("contract", method.to_owned()));
     edit(&project.join("test/Mycounter.t.sol"), &|text| Some(format!("{}\n{test}\n}}\n", text.trim_end().strip_suffix('}')?)));
     let log = shell(&project, again);
     assert!(log.contains("Verified mycounter") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
 
     // 4. Prove something about it.
-    fs::write(project.join("formal/Spec.lean"), format!("{spec}\n")).unwrap();
-    edit(&project.join("formal/lakefile.toml"), &line("roots", roots.to_owned()));
+    fs::write(project.join("src/Spec.lean"), format!("{spec}\n")).unwrap();
+    edit(&project.join("src/lakefile.toml"), &line("roots", roots.to_owned()));
     let log = shell(&project, claim);
     assert!(log.contains("Classical.choice is not used"), "{log}");
 
-    // 5. Read a vault. The copy names the library as `init --tx` does.
+    // 5. Read a vault. The copy names the library as `init` does.
     let (enter, rest) = vault.split_once("\ntarn check\n").unwrap();
     let makefile = fs::read_to_string(root.join("examples/vault/Makefile")).unwrap();
     let recipe = format!("commands:\n\ttarn check\n\t{}\n", rest.replace('\n', "\n\t"));
     assert!(makefile.contains(&recipe), "{recipe}\n{makefile}");
     let copy = tmp.path().join("examples/vault");
-    fs::create_dir_all(copy.join("formal")).unwrap();
-    for file in ["Tarn.toml", "formal/lean-toolchain", "formal/lakefile.toml", "formal/Main.lean"] {
+    fs::create_dir_all(copy.join("src")).unwrap();
+    for file in ["Tarn.toml", "src/lean-toolchain", "src/lakefile.toml", "src/Main.lean"] {
         fs::copy(root.join("examples/vault").join(file), copy.join(file)).unwrap();
     }
-    edit(&copy.join("formal/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("formal").display())));
+    edit(&copy.join("src/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("formal").display())));
     let log = shell(tmp.path(), &format!("{enter}\ntarn check"));
     assert!(log.contains("Checked vault"), "{log}");
 }
 
-/// Each is a mistake in the Main.lean that `init --tx` wrote, with the code
+/// Each is a mistake in the Main.lean that `init` wrote, with the code
 /// that the hint asks for in its place where that is short.
 #[test]
 fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
-    let main = project.join("formal/Main.lean");
+    tarn(tmp.path(), &["init", "mycounter", "--local"], true);
+    let main = project.join("src/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let edit = |from: &str, to: &str| {
         assert_eq!(counter.matches(from).count(), 1, "{from}");
@@ -401,7 +437,7 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     };
     let refused = |hint: &str| {
         let log = tarn(&project, &["check"], false);
-        assert!(log.contains("[E019] formal/Main.lean:") && log.contains(hint), "{hint}\n{log}");
+        assert!(log.contains("[E019] src/Main.lean:") && log.contains(hint), "{hint}\n{log}");
         assert!(!log.contains("LEAN_PATH=") && !log.contains("cannot evaluate code"), "{hint}\n{log}");
         log
     };
@@ -423,20 +459,19 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     owned("owner = Address.ofWord sender");
     tarn(&project, &["check"], true);
 
-    // A helper of the file is opened by itself, and one of another file is not.
+    // Check local and imported helpers, including explicit inlining.
     let helper = "def next (old : U256) : Tx U256 := tarn_do\n  let new ← old + (1 : U256)\n  return new\n";
     let called = counter.replace(sum, "  let new ← next old\n");
     fs::write(&main, called.replace(method, &format!("{helper}\n{method}"))).unwrap();
     tarn(&project, &["check"], true);
-    let head = "import Tarn.Tx.Dispatch\n";
-    fs::create_dir(project.join("formal/Main")).unwrap();
-    fs::write(project.join("formal/Main/Helpers.lean"), format!("{head}open Tarn Tarn.Tx\n{helper}")).unwrap();
+    let head = "import Tarn\n";
+    fs::create_dir(project.join("src/Main")).unwrap();
+    fs::write(project.join("src/Main/Helpers.lean"), format!("{head}open Tarn Tarn.Tx\n{helper}")).unwrap();
     let imported = called.replace(head, &format!("{head}import Main.Helpers\n"));
     assert_ne!(imported, called);
     fs::write(&main, &imported).unwrap();
-    let log = refused("write `tx_inline <helper>` before tx_dispatch");
-    assert!(log.contains("next (") && log.contains("tx_dispatch reads `increment` here"), "{log}");
-    fs::write(&main, imported.replace("tx_dispatch dispatch", "tx_inline next\ntx_dispatch dispatch")).unwrap();
+    tarn(&project, &["check"], true);
+    fs::write(&main, imported.replace("contract dispatch", "tx_inline next\ncontract dispatch")).unwrap();
     tarn(&project, &["check"], true);
     let again = "def again : Nat → U256 → Tx U256\n  | 0, x => pure x\n  | n+1, x => again n x\n";
     fs::write(&main, counter.replace(sum, "  let new ← again 3 old\n").replace(method, &format!("{again}\n{method}"))).unwrap();
@@ -494,7 +529,7 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     assert!(!log.contains("sorry"), "{log}");
 
     // Ten thousand allocations are too few for the equations of this entry.
-    edit("tx_dispatch dispatch", "set_option tarn.kernelHeartbeats 10\ntx_dispatch dispatch");
+    edit("contract dispatch", "set_option tarn.kernelHeartbeats 10\ncontract dispatch");
     refused("set_option tarn.kernelHeartbeats 2000000");
 }
 
@@ -503,30 +538,30 @@ fn a_proof_of_another_source_is_refused() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
+    tarn(tmp.path(), &["init", "mycounter", "--local"], true);
     let log = tarn(&project, &["build", "--no-verify"], true);
     assert!(!log.contains("states"), "{log}");
 
-    let main = project.join("formal/Main.lean");
+    let main = project.join("src/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let edited = counter.replace("(1 : U256)", "(2 : U256)");
     assert_ne!(edited, counter);
     fs::write(&main, edited).unwrap();
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build."), "{log}");
+    assert!(log.contains("[E016] src/Statements.lean:") && log.contains("Run tarn build."), "{log}");
     assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
     // A list of names is allowed, and one with another number is refused.
-    let statements = project.join("formal/Statements.lean");
+    let statements = project.join("src/Statements.lean");
     let unnamed = fs::read_to_string(&statements).unwrap();
     let named = |names: &str| fs::write(&statements, unnamed.replace("cuts states\n", &format!("cuts states [{names}]\n"))).unwrap();
     named("one");
     let log = tarn(&project, &["build", "--no-verify"], true);
     // Below the traces of both builds, where it is seen.
-    let said = log.find("\nThe code has 2 blocks to name, and formal/Statements.lean names 1 after `states`.");
+    let said = log.find("\nThe code has 2 blocks to name, and src/Statements.lean names 1 after `states`.");
     assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E019] formal/Statements.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
+    assert!(log.contains("[E019] src/Statements.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
     named("one, two");
     tarn(&project, &["build", "--proof-only"], true);
 }
@@ -539,14 +574,14 @@ fn the_price_of_a_byte_under_either_fork_gives_one_code() {
     let tmp = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (from, project) = (root.join("tests/erc20"), tmp.path().join("erc20"));
-    fs::create_dir_all(project.join("formal")).unwrap();
-    for file in ["formal/lean-toolchain", "formal/Main.lean"] {
+    fs::create_dir_all(project.join("src")).unwrap();
+    for file in ["src/lean-toolchain", "src/Main.lean"] {
         fs::copy(from.join(file), project.join(file)).unwrap();
     }
-    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    let lakefile = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
     let library = format!("path = \"{}\"", root.join("formal").display());
     assert!(lakefile.contains("path = \"../../../formal\""), "{lakefile}");
-    fs::write(project.join("formal/lakefile.toml"), lakefile.replace("path = \"../../../formal\"", &library)).unwrap();
+    fs::write(project.join("src/lakefile.toml"), lakefile.replace("path = \"../../../formal\"", &library)).unwrap();
     let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap();
 
     let [osaka, glamsterdam] = ["osaka", "glamsterdam"].map(|fork| {
@@ -569,8 +604,8 @@ fn tx_sources_finds_a_git_dependency() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    let formal = project.join("formal");
-    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
+    let formal = project.join("src");
+    tarn(tmp.path(), &["init", "mycounter", "--local"], true);
     let library = tmp.path().join("library");
     let rev = library_repository(&library);
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
@@ -598,10 +633,19 @@ fn tx_sources_finds_a_git_dependency() {
     // They are no links, since an audit refuses objects outside the clone.
     let clone = formal.join(".lake/packages/tarn/formal");
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/.lake/build");
-    for dir in ["lib/lean/Tarn", "ir/Tarn"] {
-        copy_tree(&built.join(dir), &clone.join(".lake/build").join(dir));
+    for dir in ["lib/lean", "ir"] {
+        let from = built.join(dir);
+        let to = clone.join(".lake/build").join(dir);
+        copy_tree(&from.join("Tarn"), &to.join("Tarn"));
+        // The unified import root lives alongside the Tarn directory.
+        for entry in fs::read_dir(from).unwrap() {
+            let file = entry.unwrap();
+            if file.file_name().to_string_lossy().starts_with("Tarn.") && file.path().is_file() {
+                fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
     }
-    passes("lake", &formal, &["build", "--no-build", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
+    passes("lake", &formal, &["build", "--no-build", "+Tarn", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
     let tarn = env!("CARGO_BIN_EXE_tarn");
     passes(tarn, &project, &["build", "--proof-only"]);
 

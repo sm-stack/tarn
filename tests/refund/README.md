@@ -1,7 +1,7 @@
 # What a relayer is paid back
 
 Four methods whose names and order are of no contract. `refund` in
-[Main.lean](formal/Main.lean) has the sums of the payment in Safe's
+[Main.lean](src/Main.lean) has the sums of the payment in Safe's
 `execTransaction`: the gas used since the start and a base, at the price of the
 transaction or a limit, whichever is less. The others have bytes and lists
 beside a loop or an `if`:
@@ -20,7 +20,7 @@ beside a loop or an `if`:
 `join_after = 0` in [Tarn.toml](Tarn.toml) makes a join of each `if`, however
 little follows it.
 
-[Statements.lean](formal/Statements.lean) proves the runtime.
+[Statements.lean](src/Statements.lean) proves the runtime.
 [Negative.lean](formal/Negative.lean) has changes of one place in it that the
 check refuses. `make check` also runs it in revm, where the payment is compared
 with the gas that the trace counts between the two GAS

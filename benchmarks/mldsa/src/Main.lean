@@ -1,3 +1,4 @@
+import Tarn
 import Decode
 import Shake
 open Tarn.Surface Tarn.Surface.Pure
@@ -29,3 +30,8 @@ def verify : Pure (List Nat) := tarn_do
   let digest ← finalHash preimage
   let expected := commitment digest.a0 digest.a1 digest.a2 digest.a3
   return [(expected == (← Pure.loadWord keyBytes)).toNat]
+
+/-- The ordered entry verifies the packed calldata without changing storage. -/
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)
+
+plain_kernel dispatch

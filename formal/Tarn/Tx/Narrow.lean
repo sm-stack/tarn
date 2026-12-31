@@ -54,9 +54,34 @@ def learn (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
           | _,_ => fs) fs
     | _ => fs
 
-/-- The nodes that keep their values when words `ids` are bound. -/
+/-- The first read of any rebound word invalidates facts at and beyond
+    that node. Scan the graph once per binding, even in a nested loop. -/
+private def firstRead (ids : List Nat) : List (Nat × Nat) → Option Nat
+  | [] => none
+  | (i,k) :: xs => if elem k ids then some i else firstRead ids xs
+
 def kept (g : Nodes) (ids fs : List Nat) : List Nat :=
-  fs.filter fun i => below (fun k => !elem k ids) (i+1) (words g 0)
+  if fs.isEmpty then [] else
+  let limit := firstRead ids (words g 0)
+  fs.filter fun i => limit.all (Nat.blt i)
+
+private theorem before_read {ids : List Nat} {i : Nat} : ∀ xs,
+    (firstRead ids xs).all (Nat.blt i) = true →
+    below (fun k => !elem k ids) (i+1) xs = true
+  | [],_ => rfl
+  | (j,k)::xs,h => by
+    rw [below]
+    cases lt : Nat.blt j (i+1)
+    · rfl
+    rw [firstRead] at h
+    cases present : elem k ids
+    · rw [ite_eq_right (by rw [present]; decide)] at h
+      simp only [Bool.cond_true,Bool.not_false,Bool.true_and]
+      exact before_read xs h
+    · rw [ite_eq_left present] at h
+      have := Nat.blt_eq.mp lt
+      have := Nat.blt_eq.mp (show Nat.blt i j = true from h)
+      omega
 
 /-- Word `j` is an address. -/
 def address (c : Ctx) (j : Nat) (fs : List Nat) : List Nat :=
@@ -209,7 +234,11 @@ theorem learn_ok (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low g cd e fs →
 
 theorem kept_ok {ids fs a} (l : Low g cd a fs) (s : Same ids a e) : Low g cd e (kept g ids fs) := by
   have same {i} (m : i ∈ kept g ids fs) : i ∈ fs ∧ value g cd e i = value g cd a i := by
-    obtain ⟨m,free⟩ := List.mem_filter.mp m
+    unfold kept at m
+    split at m
+    · cases m
+    obtain ⟨m,early⟩ := List.mem_filter.mp m
+    have free := before_read _ early
     rw [below_words (q := avoids ids) (fun nd => by cases nd <;> rfl)] at free
     exact ⟨m,steady free (Nat.lt_succ_self i) s⟩
   exact ⟨fun i m => by rw [(same m).2]; exact l.small i (same m).1,fun i m t => by rw [(same m).2]; exact l.tests i (same m).1 t⟩

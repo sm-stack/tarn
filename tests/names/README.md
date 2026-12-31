@@ -1,7 +1,7 @@
 # Words with a name, computed slots and throws
 
 What the reader takes as it is written, in
-[Main.lean](formal/Main.lean):
+[Main.lean](src/Main.lean):
 
 - A row of `let`s that each use the one before twice is computed once: in
   straight-line code, on one side of an `if`, after both sides and in the body
@@ -19,7 +19,7 @@ What the reader takes as it is written, in
 - `throw []` and `throw` of an `error!` stand on either side of an `if`, as a
   term or as an early exit of a `do`.
 
-[Statements.lean](formal/Statements.lean) proves the runtime. `make check` also
+[Statements.lean](src/Statements.lean) proves the runtime. `make check` also
 runs it in revm against the same methods in Rust, with the storage after each
 call and each revert byte for byte ([test](../../evmrun/tests/names.rs)).
 

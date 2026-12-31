@@ -1,9 +1,5 @@
 name = "broadcaster"
-tarn_path = "../.."
-
-# No layout is found without these frames.
-[build]
-frames = ["item", "fields", "compact"]
+entry = "dispatch"
 
 [[profile]]
 name = "mainnet-slot-2"

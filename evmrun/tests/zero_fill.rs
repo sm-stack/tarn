@@ -9,7 +9,7 @@ fn words(xs: &[u64]) -> Vec<u8> {
 #[test]
 #[ignore = "requires make -C tests/zero-fill check"]
 fn zero_fill_keeps_the_lower_list_and_writes_exactly_the_count() {
-    let world = World::new(&load_code("../tests/zero-fill/formal/Witness.hex"));
+    let world = World::new(&load_code("../tests/zero-fill/src/Witness.hex"));
     for count in [0, 1, 2, 3, 31, 32, 33, 1024] {
         for kept in [&[][..], &[7], &[u64::MAX, 42, 3, 1]] {
             let len = kept.len() as u64;
@@ -38,7 +38,7 @@ fn zero_fill_keeps_the_lower_list_and_writes_exactly_the_count() {
 #[test]
 #[ignore = "requires make -C tests/zero-fill check"]
 fn consecutive_fills_reach_the_return_with_both_tables_live() {
-    let world = World::new(&load_code("../tests/zero-fill/formal/Witness.hex"));
+    let world = World::new(&load_code("../tests/zero-fill/src/Witness.hex"));
     for (n, m) in [(0, 0), (0, 2), (1, 0), (1, 1), (2, 31), (33, 2), (1024, 257)] {
         let input = [&keccak(b"pair(uint256,uint256)")[..4], &words(&[n, m])].concat();
         let (out, trace) = world.profile(&input);

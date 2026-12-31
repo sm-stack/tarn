@@ -1,5 +1,5 @@
 name = "sum"
-tarn_path = "../../../.."
+entry = "SumTable"
 
 [[test]]
 name = "three elements"

@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 -- Derived from KVE2 [28679,33026).
 def bucketSizes : Array Nat := #[
   0xd,

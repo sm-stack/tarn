@@ -1,5 +1,5 @@
 # Lean and Foundry
-formal/.lake/
+src/.lake/
 forge-out/
 forge-cache/
 # What Forge sent for tarn deploy, and what its fuzzing found.
@@ -8,7 +8,7 @@ cache/
 
 # Written by tarn. Leave these lines out to commit the proved bytecode.
 out/
-formal/Witness.lean
-formal/Witness/
-formal/Witness.hex
-formal/Creation.lean
+src/Witness.lean
+src/Witness/
+src/Witness.hex
+src/Creation.lean

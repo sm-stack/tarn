@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 def checkedStep (x : Word) : May Word := kernel_do

@@ -207,7 +207,7 @@ theorem steady {g : Nodes} {n i ids cd e e'} (h : (g.take n).all (avoids ids) = 
 def wordy : Kernel.Node → Bool
   | .num x => Nat.blt x W
   | .op o xs => Nat.beq xs.length o.arity
-  | .word _ | .read _ | .wvar _ | .size | .value | .keccak _ | .hash _ _ | .hashOf _ => true
+  | .ite .. | .word _ | .read _ | .wvar _ | .size | .value | .keccak _ | .hash _ _ | .hashOf _ => true
   | _ => false
 
 private theorem nth_lt : ∀ {l : List Nat}, (∀ x ∈ l, x < W) → ∀ i, nth l i < W
@@ -228,6 +228,8 @@ private theorem eval_lt {e : Kernel.Env} (he : Bounded e) (cd : Call) : ∀ (g :
     · rw [List.mem_singleton.mp hx]
       have pos : 0 < W := by decide
       cases nd <;> simp only [wordy] at h1 <;> try contradiction
+      · simp only [Kernel.evalNode]
+        split <;> exact nth_lt hv _
       · exact cd.word_lt _
       · exact cd.word_lt _
       · exact Nat.mod_lt _ pos
@@ -247,15 +249,23 @@ theorem value_lt {g : Nodes} {e : Kernel.Env} (h : g.all wordy = true) (he : Bou
 
 /-! ### Stack slots -/
 
+/-- A residue may keep a looser upper bound at the next head. The graph
+    names the residue, while the stack keeps the unreduced representative. -/
+def residue (g : Nodes) (w : Witness) (p : Nat × Nat) : Tag → Tag → Bool
+  | .val i bound, .val j limit =>
+    decide (p.2 < g.length ∧ i = w.atN p.2 ∧ j = w.atN p.1 ∧ bound ≤ limit ∧
+      (bare w.low).node j = some (.wvar p.1))
+  | _,_ => false
+
 /-- Slot `b` after `js` take the values of nodes `ys`, from slot `a`. The
     nodes below `n` read none of the words bound in between. -/
 def slot (g : Nodes) (w : Witness) (n : Nat) (js ys : List Nat) (a b : Tag) : Bool :=
   (match a with
     | .lit _ | .word _ => decide (b = a)
-    | .is r => decide (b = a) && Nat.blt r n
+    | .is r | .val r _ => decide (b = a) && Nat.blt r n
     | _ => false) ||
-  (js.zip ys).any fun p => decide (b = .is (w.atN p.1)) &&
-    decide ((bare w.low).node (w.atN p.1) = some (.wvar p.1)) && operands g w [a] [p.2]
+  (js.zip ys).any fun p => residue g w p a b || (decide (b = .is (w.atN p.1)) &&
+    decide ((bare w.low).node (w.atN p.1) = some (.wvar p.1)) && operands g w [a] [p.2])
 
 def slots (g : Nodes) (w : Witness) (n : Nat) (js ys : List Nat) : List Tag → List Tag → Bool
   | [], [] => true
@@ -282,8 +292,18 @@ theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he'
       · obtain ⟨eq,lt⟩ := Bool.and_eq_true_iff.mp h
         cases of_decide_eq_true eq
         exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp lt) s).symm,hx.2⟩
+      · obtain ⟨eq,lt⟩ := Bool.and_eq_true_iff.mp h
+        cases of_decide_eq_true eq
+        exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp lt) s).symm,hx.2⟩
       · contradiction
     · obtain ⟨p,mem,h⟩ := List.any_eq_true.mp h
+      rcases Bool.or_eq_true_iff.mp h with h | h
+      · unfold residue at h
+        split at h <;> try contradiction
+        obtain ⟨lt,rfl,rfl,le,node⟩ := of_decide_eq_true h
+        refine ⟨hx.1.trans ?_,Nat.le_trans hx.2 le⟩
+        rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node),named p mem]
+        exact v.refines cd e p.2 he lt
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨rfl,node⟩,ok⟩ := h
       have one : Stack w.low cd e [a] [x] := ⟨hx,trivial⟩
@@ -301,7 +321,7 @@ theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he'
 /-- `t` is a word that no turn changes: it is made of nodes below `n`. -/
 def lasting (n : Nat) : Tag → Bool
   | .lit _ | .word _ => true
-  | .is r => Nat.blt r n
+  | .is r | .val r _ => Nat.blt r n
   | _ => false
 
 /-- What a head knows of memory, `new`: each way there has it, as `old`, and
@@ -332,6 +352,7 @@ theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old
   refine remember_ok (fun t x ok hx => ?_) hm
   cases t <;> simp only [lasting] at ok <;> try contradiction
   · exact hx
+  · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
   · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
   · exact hx
 
@@ -403,6 +424,7 @@ private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all
     cases t <;> simp only [lasting] at a <;> try contradiction
     · exact hx
     · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
+    · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
     · exact hx
 
 private theorem unbound_ok {w : Witness} {js ids b cd e e' m} (h : unbound w js ids b = true)
@@ -414,21 +436,21 @@ private theorem unbound_ok {w : Witness} {js ids b cd e e' m} (h : unbound w js 
     what the check from the head to the branch gives. `R` is what is known of
     the return buffer at the head: a turn may leave another one. A turn goes
     back to the head or, where it leaves, on to `b`. -/
-theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
+theorem loop_framed {inv} {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
     {R : List Nat → Prop} (v : Valid g w) (ok : headOk g w h ids s t = true) (eq : back = turned w h t)
     (test : ∀ d (z : Kernel.Env → Prop) k,
-      Resume w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
-      Resume w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
-      Resume w.low code cd {ex with ret := d} t z k)
-    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (fun e => Reach ids z' e ∧ h.left e = false) k) →
-      (unbound w h.js ids b = true → ∀ d, R d → Resume w.low code cd {ex with ret := d} b (fun e => Reach ids z' e ∧ h.left e = true) k) →
-      Resume w.low code cd {ex with ret := d} a z' (body k))
-    (last : ∀ d, R d → Resume w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
-    Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
+      Framed inv w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
+      Framed inv w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
+      Framed inv w.low code cd {ex with ret := d} t z k)
+    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Framed inv w.low code cd {ex with ret := d} back (fun e => Reach ids z' e ∧ h.left e = false) k) →
+      (unbound w h.js ids b = true → ∀ d, R d → Framed inv w.low code cd {ex with ret := d} b (fun e => Reach ids z' e ∧ h.left e = true) k) →
+      Framed inv w.low code cd {ex with ret := d} a z' (body k))
+    (last : ∀ d, R d → Framed inv w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
+    Framed inv w.low code cd ex s z (h.eval (value g cd) body rest) := by
   subst eq
   simp only [headOk,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨tt,nd,len⟩,known⟩,vars⟩,out⟩,nstart,none',nup,ntest⟩,bup⟩,btest⟩,_⟩,sm⟩,free⟩,enter⟩,again⟩ := ok
-  intro e own m hz he hm
+  intro e own m hz he hm hi
   obtain ⟨ni,njs⟩ := List.nodup_cons.mp nd
   have low := taken (avoids (h.ids ++ ids)) w.low
   have node {j} (hj : j ∈ h.ids) (e') : value g cd e' j = e'.word j :=
@@ -452,27 +474,27 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
   let T : Nat → List Nat → (List Nat → Own → Run) → Own → Run :=
     fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys)
   let F : List Nat → Own → Run := fun ys => rest (h.env e N ys)
-  have main : ∀ r, r ≤ N → ∀ ys d, R d → Resume w.low code cd {ex with ret := d} t
+  have main : ∀ r, r ≤ N → ∀ ys d, R d → Framed inv w.low code cd {ex with ret := d} t
       (fun e' => e' = h.env e (N - min r N) ys) (fun _ => iterate T F N r ys) := by
     intro r
     induction r with
     | zero =>
       intro _ ys d hd
       refine test d _ _ ?_ ?_
-      · rintro e' s' m' ⟨rfl,ne⟩ he' hm'
+      · rintro e' s' m' ⟨rfl,ne⟩ he' hm' hi'
         exact absurd (by rw [testAt]; simp) ne
-      · rintro e' s' m' ⟨rfl,_⟩ he' hm'
+      · rintro e' s' m' ⟨rfl,_⟩ he' hm' hi'
         rw [Nat.zero_min,Nat.sub_zero] at he' hm' ⊢
-        exact last d hd _ _ _ ⟨e,hz,envSame N ys⟩ he' hm'
+        exact last d hd _ _ _ ⟨e,hz,envSame N ys⟩ he' hm' hi'
     | succ r ih =>
       intro le ys d hd
       have cur : N - min (r+1) N = N - (r+1) := by rw [Nat.min_eq_left le]
       have nxt : N - min r N = N - (r+1) + 1 := by rw [Nat.min_eq_left (by omega)]; omega
       refine test d _ _ ?_ ?_
-      · rintro e' s' m' ⟨rfl,_⟩ he' hm'
-        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) (fun _ hx => ⟨e,hz,hx ▸ envSame _ ys⟩) _ ?_ ?_ _ _ _ rfl he' hm'
+      · rintro e' s' m' ⟨rfl,_⟩ he' hm' hi'
+        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) (fun _ hx => ⟨e,hz,hx ▸ envSame _ ys⟩) _ ?_ ?_ _ _ _ rfl he' hm' hi'
         rotate_left
-        · rintro free' d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,gone⟩ h1 hm1
+        · rintro free' d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,gone⟩ h1 hm1 hi1
           show From _ _ _ ((cond (h.left e1) _ _ : Own → Run) s1)
           rw [gone]
           generalize N - min (r+1) N = M at same cur ⊢
@@ -495,11 +517,11 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
                 · rfl
                 · exact absurd (elem_in k) js⟩)
               exact ((envSame _ _).word no).trans (((same.word no').trans ((envSame _ ys).word no)).symm)
-          exact last d1 hd1 _ s1 m1 ⟨e,hz,envSame _ _⟩ (envLt (by omega) _) (unbound_ok free' there hm1)
-        rintro d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,stays⟩ h1 hm1
+          exact last d1 hd1 _ s1 m1 ⟨e,hz,envSame _ _⟩ (envLt (by omega) _) (unbound_ok free' there hm1) hi1
+        rintro d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,stays⟩ h1 hm1 hi1
         show From _ _ _ ((cond (h.left e1) _ _ : Own → Run) s1)
         rw [stays]
-        refine ih (by omega) (h.js.map e1.word) d1 hd1 _ _ m1 rfl (envLt (by omega) _) ?_
+        refine ih (by omega) (h.js.map e1.word) d1 hd1 _ _ m1 rfl (envLt (by omega) _) ?_ hi1
         have all : Same (h.ids ++ ids) e1 (h.env e (N - min r N) (h.js.map e1.word)) := by
           refine (same.symm.trans (envSame _ ys).symm (zs := h.ids ++ ids) ?_ ?_).trans (envSame _ _) ?_ ?_
           all_goals intro j hj
@@ -521,13 +543,13 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
             rw [← eq,node (List.mem_cons_of_mem _ mem)]
             exact this.trans (Nat.mod_eq_of_lt (h1 _))
         · exact keeps_again known low all hm1.2.2
-      · rintro e' s' m' ⟨rfl,eq⟩ he' hm'
+      · rintro e' s' m' ⟨rfl,eq⟩ he' hm' hi'
         rw [testAt,ite_eq_left (by omega)] at eq
         contradiction
   have start := main N (Nat.le_refl _) (h.xs.map (value g cd e)) ex.ret first
 
   rw [Nat.min_self,Nat.sub_self] at start
-  refine start _ _ m rfl (envLt (by decide) _) ⟨?_,?_,?_⟩
+  refine start _ _ m rfl (envLt (by decide) _) ⟨?_,?_,?_⟩ hi
   · exact hm.1.trans tt.symm
   · refine slots_ok v he (envLt (by decide) _) low
       ((envSame 0 _).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)) ?_ enter hm.2.1
@@ -539,6 +561,26 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
         exact List.mem_map.mpr ⟨p,hp,rfl⟩
       refine (carried _ h.js _ njs (by simpa using len) _ mem).trans (Nat.mod_eq_of_lt (value_lt sm he cd _))
   · exact keeps_ok known low ((envSame 0 _).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)) hm.2.2
+
+theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
+    {R : List Nat → Prop} (v : Valid g w) (ok : headOk g w h ids s t = true) (eq : back = turned w h t)
+    (test : ∀ d (z : Kernel.Env → Prop) k,
+      Resume w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
+      Resume w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
+      Resume w.low code cd {ex with ret := d} t z k)
+    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (fun e => Reach ids z' e ∧ h.left e = false) k) →
+      (unbound w h.js ids b = true → ∀ d, R d → Resume w.low code cd {ex with ret := d} b (fun e => Reach ids z' e ∧ h.left e = true) k) →
+      Resume w.low code cd {ex with ret := d} a z' (body k))
+    (last : ∀ d, R d → Resume w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
+    Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
+  intro e own m hz he hm
+  refine loop_framed (a := a) (inv := fun _ => True) (R := R) v ok eq ?_ ?_
+    (fun d hd => (last d hd).framed _) first e own m hz he hm trivial
+  · exact fun d y k a b => (test d y k (fun e o m h l s => a e o m h l s trivial)
+      (fun e o m h l s => b e o m h l s trivial)).framed _
+  · exact fun d hd y hy k back off => (turn d hd y hy k
+      (fun d h e o m z l s => back d h e o m z l s trivial)
+      (fun u d h e o m z l s => off u d h e o m z l s trivial)).framed _
 
 /-! ### A copy of the head test at the foot of a turn
 
@@ -582,16 +624,23 @@ theorem loopExit_ok {code pc st mem cd own out} {ex : Extra} :
 def loopFork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) : Option (CState × CState) :=
   (fork g w code s i).map fun (a,b) => (a,{b with pc := loopExit code b.pc})
 
+theorem loopFork_framed {inv} {g w code cd ex s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : loopFork g w code s i = some (a,b))
+    (ha : Framed inv w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Framed inv w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Framed inv w.low code cd ex s z k := by
+  obtain ⟨⟨a',b'⟩,hf,eq⟩ := Option.map_eq_some_iff.mp h
+  cases eq
+  refine fork_framed v hf ha ?_
+  rintro e own ⟨pc,st,mem⟩ hz he ⟨rfl,hs,hm⟩ hi
+  exact loopExit_ok.mpr (hb e own ⟨_,st,mem⟩ hz he ⟨rfl,hs,hm⟩ hi)
+
 theorem loopFork_to {g w code cd ex s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
     (h : loopFork g w code s i = some (a,b))
     (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
     (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
-    Resume w.low code cd ex s z k := by
-  obtain ⟨⟨a',b'⟩,hf,eq⟩ := Option.map_eq_some_iff.mp h
-  cases eq
-  refine fork_to v hf ha ?_
-  rintro e own ⟨pc,st,mem⟩ hz he ⟨rfl,hs,hm⟩
-  exact loopExit_ok.mpr (hb e own ⟨_,st,mem⟩ hz he ⟨rfl,hs,hm⟩)
+    Resume w.low code cd ex s z k :=
+  fun e o m hz he hm => loopFork_framed v h (ha.framed (fun _ => True)) (hb.framed _) e o m hz he hm True.intro
 
 /-- A test reads a literal or a stack word, keeping the frame intact. -/
 private def testArg (c : Ctx) (ts : List Tag) (x : Nat) : EVM.Instr → Bool
@@ -712,10 +761,10 @@ theorem ends_names {g w code s t js ys} (h : ends g w code s t js ys = true) : j
   of_decide_eq_true (Bool.and_eq_true_iff.mp h).1
 
 /-- What follows starts from the words that the turn ends with. -/
-theorem ends_at {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
-    (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e js (ys.map (value g cd e))) k) :
-    Resume w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
-  intro e own m hz he hm
+theorem ends_framed {inv} {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
+    (h : ends g w code s t js ys = true) (next : Framed inv w.low code cd ex t (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e js (ys.map (value g cd e))) k) :
+    Framed inv w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
+  intro e own m hz he hm hi
   simp only [ends,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
   obtain ⟨⟨nd,len⟩,ts,back,⟨words,known⟩,ok⟩ := h
   refine backStack_ok v back hm (fun r hs => ?_)
@@ -723,11 +772,16 @@ theorem ends_at {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt words he cd y
-  refine next _ own ⟨t.pc,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨rfl,?_,keeps_ok known (taken _ _) same hm.2.2⟩
+  refine next _ own ⟨t.pc,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨rfl,?_,keeps_ok known (taken _ _) same hm.2.2⟩ hi
   refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
   refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
   rw [List.zip_map_right]
   exact List.mem_map.mpr ⟨p,hp,rfl⟩
+
+theorem ends_at {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
+    (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e js (ys.map (value g cd e))) k) :
+    Resume w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) :=
+  fun e o m hz he hm => ends_framed v h (next.framed (fun _ => True)) e o m hz he hm True.intro
 
 theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
     (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (Reach js z) k) :

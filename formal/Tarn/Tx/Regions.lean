@@ -48,7 +48,7 @@ def Flow.apart (ids : List Nat) : Flow → Bool
   | .loop h a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .branch _ a b p => a.apart ids && b.apart ids && p.apart ids
   | .choose _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.apart ids
   | .built _ _ b _ _ p => b.apart ids && p.apart ids
   | _ => true
@@ -228,7 +228,7 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
     split
     · exact quiet_eval hv b ex _ _ h.1.2 next _ _ _ he
     · exact quiet_eval hv a ex _ _ h.1.1 next _ _ _ he
-  | .recover _ _ p,ex,k,k',h,hk,e,e',s,he | .ask _ _ _ p,ex,k,k',h,hk,e,e',s,he
+  | .closed _ _ _ p,ex,k,k',h,hk,e,e',s,he | .ask _ _ _ p,ex,k,k',h,hk,e,e',s,he
   | .create _ _ _ _ p,ex,k,k',h,hk,e,e',s,he => by
     simp only [Flow.eval,hv he]
     congr 1

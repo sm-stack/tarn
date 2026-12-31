@@ -30,7 +30,7 @@ The source counts them in a variable:
 returnBytes (wordsBytes [32, count.val] ++ wordsBytes out)
 ```
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length and every answer of the accounts called. It says nothing of gas.
 [Negative.lean](formal/Negative.lean) has changes of one place in the runtime,
 which the check refuses. `make check` also runs the runtime in revm

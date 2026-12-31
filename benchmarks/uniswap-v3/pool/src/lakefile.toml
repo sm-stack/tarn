@@ -1,0 +1,10 @@
+name = "univ3pool"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Spec", "Statements", "Witness", "Creation", "Bundled", "V3", "FullMath"]

@@ -1,0 +1,10 @@
+name = "xmss160"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Main", "Statements", "Witness"]

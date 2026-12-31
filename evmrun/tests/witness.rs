@@ -32,7 +32,7 @@ fn expects(want: &[u8]) -> Vec<u8> {
 }
 
 fn world(code: &[u8]) -> World {
-    let mut world = World::new(&load_code("../tests/witness/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/witness/src/Witness.hex"));
     world.deploy(ONE, code);
     world.fund(SENDER, U256::MAX >> 1);
     world

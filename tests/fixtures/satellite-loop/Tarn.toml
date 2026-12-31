@@ -1,9 +1,5 @@
 name = "tableSums"
 entry = "tableSums"
-tarn_path = "../../.."
-
-[build]
-split = "auto"
 
 [[test]]
 name = "three"
@@ -14,4 +10,3 @@ returns = [126, 748]
 name = "masked"
 args = [261]
 returns = [230, 1800]
-

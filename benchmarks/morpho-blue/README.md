@@ -4,10 +4,10 @@ All 28 selectors of [Morpho Blue](https://github.com/morpho-org/morpho-blue)
 (Morpho Labs), under GPL-2.0-or-later. The licence is that of the original and
 not of this repository: see [LICENSE](LICENSE).
 
-[Main.lean](formal/Main.lean) is the contract in Lean, with the checks, their
+[Main.lean](src/Main.lean) is the contract in Lean, with the checks, their
 order, the arithmetic, the calls, the events and the revert strings of the
 original. The compiler proves that the bytecode computes that source, and
-[Spec.lean](formal/Spec.lean) proves what the source keeps: a market never owes
+[Spec.lean](src/Spec.lean) proves what the source keeps: a market never owes
 more than it was supplied with, its shares are those of its accounts, and
 others, whom an account has not authorized, take no supply shares from it, make
 it owe no more shares, and take no collateral unless they liquidate it. The
@@ -585,7 +585,7 @@ that does.
   with those arguments.
 - `Created.bytecode`: the same of the constructor.
 
-[Spec.lean](formal/Spec.lean) adds what the source means, with the same two
+[Spec.lean](src/Spec.lean) adds what the source means, with the same two
 axioms:
 
 | Theorem | Says |

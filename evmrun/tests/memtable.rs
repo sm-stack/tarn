@@ -35,7 +35,7 @@ fn account(i: u64) -> Address {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/memtable/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/memtable/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     world
 }
@@ -261,7 +261,7 @@ fn a_temporary_suffix_preserves_both_children_and_the_original_extent() {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/memtable check"]
 fn tidy_keeps_the_store_on_the_arm_that_returns_the_list() {
-    let code = load_code("../tests/memtable/tidy/formal/Witness.hex");
+    let code = load_code("../tests/memtable/tidy/src/Witness.hex");
     let xs = [n(4), n(7)];
     for (signature, left) in [("left(uint256[],uint256)", true), ("right(uint256[],uint256)", false)] {
         for k in [7, 8] {
@@ -279,7 +279,7 @@ fn tidy_keeps_the_store_on_the_arm_that_returns_the_list() {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/memtable check"]
 fn equal_indices_keep_the_table_check_and_address_together() {
-    let mut world = World::new(&load_code("../tests/memtable/tidy/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/memtable/tidy/src/Witness.hex"));
     world.fund(SENDER, U256::MAX >> 1);
     let xs = [n(4), n(7)];
     let mut replace = |x, y| call(&mut world, "replace(uint256[],uint256,uint256)",

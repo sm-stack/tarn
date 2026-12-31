@@ -1,7 +1,8 @@
 /- Executable ABI semantics. The reader may specialize a closed table,
    provided the kernel checks equality with this interpreter. -/
-import Tarn.Surface.PreludeSpec
-import Tarn.DynamicReturnDef
+import Tarn.Surface.AbiRead
+import Tarn.Surface.Types
+import Tarn.Surface.Return
 import Tarn.SolidityABI
 
 namespace Tarn.ABI
@@ -209,7 +210,7 @@ def AbiParam.value (i off : Nat) (v : AbiValue) : (p : AbiParam) → p.Value
   | p@(.nat _) => number (p.body v)
   | p@(.bool) => decide (number (p.body v) = 1)
   | p@(.address) => Address.ofWord (number (p.body v))
-  | p@(.int _) => ⟨number (p.body v) % W, Nat.mod_lt _ (by decide)⟩
+  | p@(.int _) => ⟨number (p.body v) % W, Kernel.mod_W_lt _⟩
   | p@(@AbiParam.field _ _) => Fp.ofWord (number (p.body v))
 
 def AbiParam.tailSize (p : AbiParam) (v : AbiValue) :=

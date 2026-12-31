@@ -1,3 +1,4 @@
+import Tarn
 /- What a first contract writes without being told: checked `*`, `/` and `%`
    in each kind of method, helpers of the same file without `tx_inline`, and
    no `set_option`. Below that what the frontend refuses, by its message and
@@ -23,7 +24,6 @@ def capped (count : U256) : Tx U256 := tarn_do
   Core.req (all ≤ LIMIT) []
   return all
 
-@[external "buy(uint256)(uint256)"]
 def buy (count : U256) : Tx U256 := tarn_do
   let all ← capped count
   let fee ← all / (100 : U256)
@@ -31,13 +31,11 @@ def buy (count : U256) : Tx U256 := tarn_do
   let sum ← fee + rest
   return sum
 
-@[external "each(uint256)(uint256)"]
 def each (count : U256) : View U256 := tarn_do
   let price ← Shop.price.get
   let one ← price / count
   return one
 
-@[external "left(uint256)(uint256)"]
 def left (count : U256) : Query U256 := tarn_do
   let price ← Shop.price.get
   let rest ← price % count
@@ -45,7 +43,7 @@ def left (count : U256) : Query U256 := tarn_do
   let twice ← (2 : U256) * rest
   return twice
 
-tx_dispatch dispatch [buy, each, left]
+contract dispatch [buy "buy(uint256)(uint256)", each "each(uint256)(uint256)", left "left(uint256)(uint256)"]
 
 /-- info: 'Frontend.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
@@ -57,7 +55,7 @@ open Lean Elab Command in
 private def limits : CommandElabM (Nat × Nat) :=
   return (maxRecDepth.get (← getOptions),Lean.maxHeartbeats.get (← getOptions))
 
--- `tx_dispatch` above left the file as it was.
+-- `contract` above left the file as it was.
 #eval show Lean.Elab.Command.CommandElabM Unit from do
   unless (← limits) == (512,200000) do throwError "the limits of the file are {← limits}"
 
@@ -75,29 +73,23 @@ def again : Nat → U256 → Tx U256
   | 0, x => pure x
   | n+1, x => again n x
 
-@[external "loop()(uint256)"]
 def loop : Tx U256 := again 3 5
 
 -- The error stands at the method in the table.
 /--
-@ +1:27...31
-error: again (this file:74) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.
+@ +1:49...53
+error: again (this file:72) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.
 -/
 #guard_msgs (positions := true) in
-tx_dispatch looping [each, loop]
+contract looping [each "each(uint256)(uint256)", loop "loop()(uint256)"]
 
-@[external "bump(uint256)(uint256)"]
 def bump (x : U256) : Tx U256 := Conditions.next x
 
-/--
-@ +1:26...30
-error: unsupported Tx primitive Conditions.next (Test.Tx.Conditions
--/
-#guard_msgs (substring := true, positions := true) in
-tx_dispatch closed [each, bump]
+-- Imported methods elaborate both directly and after an explicit inline request.
+contract closed [each "each(uint256)(uint256)", bump "bump(uint256)(uint256)"]
 
 tx_inline Conditions.next
-tx_dispatch opened [each, bump]
+contract opened [each "each(uint256)(uint256)", bump "bump(uint256)(uint256)"]
 
 /-- error: two parameters are called who -/
 #guard_msgs in event! Paid (indexed who : Address) (who : U256)
@@ -129,45 +121,40 @@ abi_struct! Order { maker : Address, amount : U256, id : Bytes32, open_ : Bool }
 #guard_msgs in event! Placed (indexed order : Order)
 
 -- The signature is inferred, and a member is used as any argument is.
-@[external]
 def fill (order : Order) (amount : U256) : Tx U256 := do
   Core.req order.open_ []
   Core.req (order.maker == Address.ofWord (← caller)) []
   order.amount - amount
 
-@[external "price((address,uint256,bytes32,bool))(uint256)"]
 def quote_ (order : Order) : View U256 := pure order.amount
 
-tx_dispatch orders [fill, quote_]
+contract orders [fill, quote_ "price((address,uint256,bytes32,bool))(uint256)"]
 
 /-- info: 'Frontend.orders.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms orders.stdCore
 
 -- A signature with other members names another method.
-@[external "swapped((uint256,address,bytes32,bool))(uint256)"]
 def swapped (order : Order) : View U256 := pure order.amount
 
 /--
-@ +1:19...26
+@ +1:16...23
 error: the signature has (uint256,address,bytes32,bool) where Order is (address,uint256,bytes32,bool)
 -/
 #guard_msgs (positions := true) in
-tx_dispatch wrong [swapped]
+contract wrong [swapped "swapped((uint256,address,bytes32,bool))(uint256)"]
 
 structure Plain where
   amount : U256
 
-@[external "plain((uint256))(uint256)"]
 def plain (x : Plain) : View U256 := pure x.amount
 
 /-- error: the argument of ABI type (uint256) is a struct of `abi_struct!`, not Plain -/
 #guard_msgs in
-tx_dispatch unknown [plain]
+contract unknown [plain "plain((uint256))(uint256)"]
 
 /-! ### Bytes -/
 
 -- Two of them, a word between, and each sent on with other words before it.
-@[external "both(bytes,address,bytes)(uint256)"]
 def both (x : CallBytes) (who : Address) (y : CallBytes) : Tx (List Nat) := do
   let first ← Tx.forward 1 [] x
   succeed (← Tx.call who.val 0 (← gas) first)
@@ -175,7 +162,7 @@ def both (x : CallBytes) (who : Address) (y : CallBytes) : Tx (List Nat) := do
   succeed (← Tx.static who.val (← gas) second)
   return [wadd x.len y.len]
 
-tx_dispatch bytesTable [both]
+contract bytesTable [both "both(bytes,address,bytes)(uint256)"]
 
 /-- info: 'Frontend.bytesTable.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bytesTable.stdCore
@@ -186,10 +173,9 @@ example {α : Type} (x : Nat × Nat) (cd : TxCall) (s : Own) :
   unfold External.sized View.need
   by_cases h : x.2 < 2^64 <;> simp only [h,decide_true,decide_false,ite_true,ite_false] <;> rfl
 
-@[external "size(bytes,address[])(uint256)"]
 def size (x : CallBytes) (who : CallArray Address) : View (List Nat) := pure [wadd x.len who.len]
 
-tx_dispatch sizes [size]
+contract sizes [size "size(bytes,address[])(uint256)"]
 
 example : sizes.methods = [External.method 0xc33ed81c false [.bytes,.addrs] fun xs =>
     (External.sized xs.1).toTx >>= fun x => (External.sized xs.2.1).toTx >>= fun who => (size x who).toTx] := rfl
@@ -214,7 +200,6 @@ def noItem (x : CallBytes) : Tx Unit := do
 def notLast (x : CallBytes) (n : U256) : Tx (List Nat) := Tx.forward 1 [x] n
 
 -- Nothing comes after the bytes.
-@[external "more(address,bytes)()"]
 def more (who : Address) (x : CallBytes) : Tx (List Nat) := do
   let input ← Tx.forward 1 [] x
   succeed (← Tx.call who.val 0 (← gas) (input ++ wordsBytes [1]))
@@ -223,15 +208,14 @@ def more (who : Address) (x : CallBytes) : Tx (List Nat) := do
 /--
 error: what `Tx.forward` gives is the whole input of a call. `encoded` lays out any number of `bytes`
 -/
-#guard_msgs in tx_dispatch after [more]
+#guard_msgs in contract after [more "more(address,bytes)()"]
 
-@[external "born(bytes)(uint256)"]
 def born (x : CallBytes) : Tx (List Nat) := do
   let input ← Tx.forward 1 [] x
   return [(← Tx.create 0 none input).1]
 
 /-- error: what Tx.forward gives is the input of a call and no initcode -/
-#guard_msgs in tx_dispatch births [born]
+#guard_msgs in contract births [born "born(bytes)(uint256)"]
 
 /-! ### Structs in storage -/
 
@@ -240,7 +224,6 @@ storage! Desk { owner : Address, loan : Mapping Bytes32 Loan, held : Mapping Byt
 
 -- Each field by its path, with a literal of seven digits on the right of a
 -- checked sum. The proof of the read must not go through its units.
-@[external "lend(bytes32,uint256)(uint256)"]
 def lend (id : Bytes32) (x : U256) : Tx U256 := do
   let loan ← Desk.loan.at id
   let shares ← Loan.shares.getAt loan
@@ -250,10 +233,9 @@ def lend (id : Bytes32) (x : U256) : Tx U256 := do
   Desk.held.borrower.set id (Address.ofWord (← caller)) (← Loan.borrower.getAt loan)
   return more
 
-@[external "rate(bytes32,address)(uint256)"]
 def rate (id : Bytes32) (who : Address) : View U256 := Desk.held.rate.get id who
 
-tx_dispatch desk [lend, rate]
+contract desk [lend "lend(bytes32,uint256)(uint256)", rate "rate(bytes32,address)(uint256)"]
 
 /-- info: 'Frontend.desk.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms desk.stdCore
@@ -323,7 +305,6 @@ interface! IToken {
 }
 #guard IToken.transfer.selector == 0xa9059cbb && IToken.transferFrom.selector == 0x23b872dd
 
-@[external "drive(address,(address,uint256,bytes32,bool),bytes)(uint256)"]
 def drive (desk : Address) (order : Order) (data : CallBytes) : Tx U256 := do
   let price ← IDesk.price desk order.id
   Core.req (← IDesk.move desk order.maker price) []
@@ -331,12 +312,11 @@ def drive (desk : Address) (order : Order) (data : CallBytes) : Tx U256 := do
   IDesk.poke who
   IDesk.move.tryCall desk who price (fun ok => do Core.req ok []; return price) (fun _ => return 0)
 
-@[external "ask(address)(uint256)"]
 def ask (desk : Address) : Query U256 := do
   let keeper ← IDesk.keeper desk
   IDesk.price keeper ⟨7,by decide⟩
 
-tx_dispatch driver [drive, ask]
+contract driver [drive "drive(address,(address,uint256,bytes32,bool),bytes)(uint256)", ask "ask(address)(uint256)"]
 
 /-- info: 'Frontend.driver.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms driver.stdCore
@@ -377,22 +357,20 @@ example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
 
 interface! IShelf { "order(uint256)((address,uint256,bytes32,bool))" view (id : U256) : Order }
 
-@[external "stale(address)(uint256)"]
 def stale (shelf : Address) : Tx U256 := do
   let first ← IShelf.order shelf ⟨1,by decide⟩
   let _ ← IShelf.order shelf ⟨2,by decide⟩
   Order.amount.ofReply first
 /-- error: a reply is read after another call replaced it -/
-#guard_msgs in tx_dispatch stales [stale]
+#guard_msgs in contract stales [stale "stale(address)(uint256)"]
 
 /-! ### A struct in a call that Solidity encodes -/
 
-@[external "both((address,uint256,bytes32,bool),bool,(address,uint256,bytes32,bool))(uint256)"]
 def twice (first : Order) (sell : Bool) (second : Order) : Tx U256 := do
   Core.req sell []
   first.amount - second.amount
 
-tx_dispatch pairs [quote_, twice]
+contract pairs [quote_ "price((address,uint256,bytes32,bool))(uint256)", twice "both((address,uint256,bytes32,bool),bool,(address,uint256,bytes32,bool))(uint256)"]
 -- There is no code here, so its theorem stands on what is never given.
 class Never : Prop where
   no : False
@@ -421,35 +399,51 @@ end
 abi_struct! Tick { index : I24, net : I128, gross : U128, open_ : Bool }
 storage! Pool { tick : I24, net : I128, gross : U128, count : U256 }
 
-@[external]
 def tickOf (shift : I24) : View I24 := do (← Pool.tick.get) + shift
 
-@[external "setTick((int24,int128,uint128,bool))()"]
 def setTick (tick : Tick) : Tx Unit := do
   Core.req tick.open_ []
   Pool.tick.set tick.index
   Pool.net.set (← (← Pool.net.get) + tick.net)
   Pool.gross.set tick.gross
 
-@[external "tell(address,(int24,int128,uint128,bool),uint64,bytes)"]
 def tell (who : Address) (tick : Tick) (size : U256) (data : CallBytes) : Tx Unit := do
   let input ← Tx.forward 1 [tick.gross.val,size.val] data
   succeed (← Tx.call who.val 0 (← gas) input)
 
-@[external "scale(int256,uint8)(int256)"]
 def scale (x : I256) (more : U256) : Query I256 := do
   Core.req (x < (0 : I256)) []
   x + (← more.toI256)
 
-@[external]
 def grossOf : View U256 := do return (← Pool.gross.get)
 
-@[external]
 def clear : Tx Unit := Pool.count.set 0
 
-tx_dispatch combined [tickOf, setTick, tell, scale, grossOf, clear]
+contract combined [tickOf, setTick "setTick((int24,int128,uint128,bool))()", tell "tell(address,(int24,int128,uint128,bool),uint64,bytes)", scale "scale(int256,uint8)(int256)", grossOf, clear]
 
 /-- info: 'Frontend.combined.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms combined.stdCore
+
+-- A calldata length is a Nat. Either argument of min may supply its word bound.
+def hashPrefix (b : CallBytes) (limit : U256) : Tx Bytes32 := do
+  let n := min b.len limit.val
+  return Word256.ofNat (← Tx.precompileSlice .sha256 b.off (min limit.val n))
+
+contract clipped [hashPrefix]
+
+/-- info: 'Frontend.clipped.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms clipped.stdCore
+
+-- A constructor has no method table to supply the custom error rule.
+error! InvalidOwner (who : Address)
+
+def construct (who : Address) : Tx Unit := do
+  Core.req (who.val ≠ 0) (InvalidOwner who)
+  Shop.owner.set who
+
+tx_constructor deployShop := construct
+
+/-- info: 'Frontend.deployShop.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms deployShop.stdCore
 
 end Frontend

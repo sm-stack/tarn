@@ -354,7 +354,7 @@ impl<'a> Emitter<'a> {
         self.methods[k] = Method {
             size: self.code.len() - start, returns: costs[from..].to_vec(),
             reverts: self.whole.reverts.iter().filter(|&&way| way >= from).map(|way| way - from).collect(),
-            turns: self.whole.turns[turned..].to_vec(),
+            turns: self.whole.turns[turned..].to_vec(), visits: Vec::new(),
             selector, entry: Some(entry), from: (from, turned), paid: 0,
         };
     }
@@ -406,6 +406,9 @@ impl<'a> Emitter<'a> {
         let left_by = self.left_by(id);
         let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
         let to_taken = self.label();
+        if let Some(lp) = self.heat.heads.values_mut().find(|lp| lp.fork == id) {
+            lp.body = Some(to_taken);
+        }
         let reverse = reverse && !xor && !flip && inside.is_empty()
             && self.relocs.last().is_none_or(|r| r.at + r.len < self.code.len())
             && self.wit.last() == Some(&c) && self.code.last() == Some(&0x15);
@@ -533,11 +536,16 @@ impl<'a> Emitter<'a> {
             }
         }
         let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), (self.opt, self.sweeps));
-        if last.is_some() { super::IN_ARM.set(last); }
+        let active = self.heat.active;
+        if last.is_some() {
+            super::IN_ARM.set(last);
+            self.heat.active = self.selector(c, Some(other));
+        }
         let clock = last.and_then(|_| repeats::clock());
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
-        self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        self.method_side(last, other, start, &mut need_other, ends(self, false), join, apart && falls)?;
         (self.opt, self.sweeps) = opt;
+        self.heat.active = active;
         if last.is_some() { super::IN_ARM.set(None); }
         if let Some(k) = last {
             // It has no JUMPDEST. The code before it is not moved any more.
@@ -637,12 +645,16 @@ impl<'a> Emitter<'a> {
             }
             // An arm of the dispatch may have a schedule of its own.
             let opt = (self.opt, self.sweeps);
-            if arm.is_some() { super::IN_ARM.set(arm); }
+            if arm.is_some() {
+                super::IN_ARM.set(arm);
+                self.heat.active = self.selector(c, None);
+            }
             let clock = arm.and_then(|_| repeats::clock());
             if let Some(k) = arm { start = self.own_form(k, start, &need_taken)?; }
             let (start_at, turned) = (self.code.len(), self.whole.turns.len());
-            self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            self.method_side(arm, taken, start, &mut need_taken, ends(self, true), join, !apart && falls)?;
             (self.opt, self.sweeps) = opt;
+            self.heat.active = active;
             if arm.is_some() { super::IN_ARM.set(None); }
             if self.direct_returns { self.share_revert(to_taken); }
             if let Some(k) = arm {
@@ -822,12 +834,18 @@ impl<'a> Emitter<'a> {
         let mut found = scaled.ok().and_then(|(ops, mut left)| cheapest(&ops, &mut left).ok().map(|s| (s,left)));
         let stride = found.is_some();
         let orders = if stride { Vec::new() } else { switch.table_orders(&pending, need, opt.cascade)? };
+        let price = |s: &State| {
+            let visits = self.heat.at(switch.links[0].0);
+            let gas = u128::from(s.cost) * u128::from(visits);
+            let objective = if opt.small { Objective::size(opt) } else { Objective::gas(opt) };
+            self.heat.price(&objective, s.byte_len(), gas)
+        };
         let mut failed = None;
         for (i, order) in orders.iter().enumerate() {
             let mut left = need.clone();
             left[switch.table as usize] += (i > 0) as u32;
             match cheapest(order, &mut left) {
-                Ok(state) if found.as_ref().is_none_or(|(best, _)| state.cost < best.cost) => found = Some((state, left)),
+                Ok(state) if found.as_ref().is_none_or(|(best, _)| state.cost <= best.cost && price(&state) < price(best)) => found = Some((state, left)),
                 Ok(_) => {}
                 Err(why) => failed = failed.or(Some(why)),
             }

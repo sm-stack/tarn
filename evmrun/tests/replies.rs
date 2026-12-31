@@ -203,7 +203,7 @@ fn of_one(name: &str) -> Vec<u8> {
 }
 
 fn send(code: &str, reply: &[u8], data: &[u8]) -> (Given, Vec<revm::primitives::Log>) {
-    let mut world = World::new(&load_code("../tests/replies/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/replies/src/Witness.hex"));
     world.deploy(ONE, &[&from_hex(code), reply].concat());
     world.fund(SENDER, U256::MAX >> 1);
     match world.transact(SENDER, U256::ZERO, data).0 {

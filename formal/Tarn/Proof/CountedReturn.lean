@@ -2,7 +2,7 @@
 The first word counts the payload and is never part of the response.
 An oversized count cannot expose memory past the end of the buffer. -/
 import Tarn.Proof.Rom
-import Tarn.DynamicReturnDef
+import Tarn.Surface.Return
 
 namespace Tarn.Kernel.CountedReturn
 
@@ -41,18 +41,5 @@ theorem takeWords (m : Nat → Nat) (o l n : Nat) (h : n ≤ l) :
     cases l with
     | zero => omega
     | succ l => simp only [readWords,List.take_succ_cons,ih (o+32) l (by omega)]
-
-theorem finish {g : List Node} {c : Ctx} {pc last slots : Nat}
-    (hc : CtxOk g c) (cd : Call) (s : List Nat) (m : Nat → Nat)
-    (fit : 32 * (slots+1) < W)
-    (h : Rom.trace c (program (slots+1)) pc = some last)
-    (ret : c.instr last = some (.ret,1)) :
-    Reaches cd c.code ⟨pc,s,m⟩ (.returns
-      ((readWords m 32 slots).take (count (slots+1) (loadWord m 0)))) := by
-  have le : count (slots+1) (loadWord m 0) ≤ slots := by unfold count; split <;> omega
-  rw [takeWords _ _ _ _ le]
-  apply Rom.Block.back hc (back_reaches cd c.code _) (setup cd _ s m _ fit) h
-  apply reaches_done
-  simp [step, instr_decode hc ret, execI]
 
 end Tarn.Kernel.CountedReturn

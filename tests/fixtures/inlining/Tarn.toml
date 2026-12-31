@@ -1,9 +1,5 @@
 name = "tablePair"
 entry = "tablePair"
-tarn_path = "../../.."
-
-[build]
-split = "auto"
 
 [[test]]
 name = "three"

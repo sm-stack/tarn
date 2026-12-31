@@ -7,7 +7,7 @@ Verified.code ++ Child.code ++ data        data.length = 32
 ```
 
 `Verified.bytecode` says that these bytes do what `dispatch` in
-[Main.lean](formal/Main.lean) does, wherever the account's own code is these
+[Main.lean](src/Main.lean) does, wherever the account's own code is these
 bytes. `Created.bytecode` says that the constructor returns them.
 
 `make` runs `Child.code` with CREATE2. The operator may call it, and anyone

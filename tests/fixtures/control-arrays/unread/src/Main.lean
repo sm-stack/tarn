@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 /-- Entry `i` becomes the sum of all entries and `i`. It takes `mode`
@@ -12,7 +12,6 @@ and does not read it. -/
   return a
 
 /-- The loop returns an array alone and takes a word from outside. -/
-@[external "unread(uint256,uint256)(uint256,uint256)"]
 def unread (n mode : Word) : May (Word × Word) := kernel_do
   let n := wand n 15
   let mut out := zeros 16
@@ -20,3 +19,5 @@ def unread (n mode : Word) : May (Word × Word) := kernel_do
   for i in [1:n] do
     out := (← step out mode i)
   return (out[2]!, mode)
+
+contract [unread "unread(uint256,uint256)(uint256,uint256)"]

@@ -7,7 +7,7 @@ TARN := ../../target/release/tarn
 .PHONY: check regen audit
 
 check: regen
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	test "$$($(TARN) audit --summary | grep -c ", no argument decoded")" = 2
 	$(TARN) audit --claim Statements.Verified.encodedCall > out/claim.txt
 	test "$$(grep -c "none decoded" out/claim.txt)" = 1

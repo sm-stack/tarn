@@ -1,6 +1,6 @@
 ---
 title: Attributes & Strict ABI
-description: When to use @[external] and @[internal], and what the generated ABI wrapper checks.
+description: How to list methods, share helpers and check the generated ABI wrapper.
 showAskAi: false
 ---
 
@@ -10,40 +10,30 @@ Tarn derives the Solidity interface from your Lean declarations. The same
 signature supplies the dispatcher, the JSON ABI, test routing, fuzz inputs
 and the Solidity interface, so they cannot drift apart.
 
-## Function attributes
-
-Tarn has two public function attributes. Ordinary pure Lean helpers need
-neither. Tarn checks their dependencies and inlines them automatically.
-
-| Attribute | When to use it |
-| --- | --- |
-| `@[external]` | Expose a method through the Solidity dispatcher. Tarn infers its signature from the Lean types. |
-| `@[internal]` | Keep a helper as a separate function that callers can share. |
-
 ## Several methods in one runtime
 
-Omit `entry` in `Tarn.toml` and keep one `@[external]` declaration per
-method. The CLI names the generated dispatcher `contract.entry`.
+List the methods in one `contract` declaration. A helper is private to the ABI
+unless listed. Use `@[internal]` to keep a helper as a separate function.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
-@[external]
 def add (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b
   return sum
 
-@[external]
 def less (a b : I128) : Pure Bool := tarn_do
   return decide (a < b)
+
+contract [add, less]
 ```
 
 By default the unqualified Lean names give the Solidity names. To state the
-wire signature yourself, pass it to the attribute.
+wire signature yourself, give it after the method name.
 
 ```lean
-@[external "add(uint256 a, uint256 b)(uint256 result)"]
+contract [add "add(uint256 a, uint256 b)(uint256 result)", less]
 ```
 
 ## What the dispatcher enforces
@@ -104,7 +94,7 @@ def combineHere (x : U256) : Pure Bytes32 := Pure.withChain (combine x)
 ## Returning dynamic data
 
 Methods returning fixed words can share a runtime with methods returning
-calldata slices. A single `BytesSlice` or `CallArray U256` result can refer
+calldata slices. A single `CallBytes` or `CallArray U256` result can refer
 to the original calldata, and the encoder supplies the ABI offset, length
 and padding.
 

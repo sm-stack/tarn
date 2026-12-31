@@ -20,6 +20,14 @@ structure Raise where
   to : Nat
   counts : List (Nat × Nat) := []
 
+/-- A replacement panic at source line `line`. Where that line was a
+    revert, the success arm occupies [start,line) in the original text. -/
+structure CheckLine where
+  line : Nat
+  start : Nat
+  test : Nat
+  code : Nat
+
 /-- The second entry so far. `lines` has the source node of each effect. -/
 private structure Work where
   m : Match
@@ -50,6 +58,7 @@ private structure Work where
   /-- The least base of each buffer that is still to come. -/
   under : List Nat := []
   raised : Array Raise := #[]
+  checks : List CheckLine := []
 
 /-- What a path knows, and the nodes it can use again. -/
 private structure Path where
@@ -98,6 +107,7 @@ private def image (m : Match) (st : Seen) (x : Nat) : Nat :=
 
 def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
   | .op o xs => .op o (xs.map f)
+  | .ite c x y => .ite (f c) (f x) (f y)
   | .read x => .read (f x)
   | .keccak xs => .keccak (xs.map f)
   | .hash xs cs => .hash (xs.map f) cs
@@ -264,7 +274,7 @@ def Flow.map (f : Nat → Nat) : Flow → Flow
   | .finish xs => .finish (xs.map f)
   | .arg i j p => .arg i (f j) (Flow.map f p)
   | .deploy xs => .deploy (xs.map f)
-  | .recover xs j p => .recover (xs.map f) (f j) (Flow.map f p)
+  | .closed pc xs j p => .closed pc (xs.map f) (f j) (Flow.map f p)
   | .ask q x j p => .ask (q.map f) (x.map f) (f j) (Flow.map f p)
   | .look q j p => .look (q.map f) (f j) (Flow.map f p)
   | .code a off js p => .code (f a) (f off) (js.map f) (Flow.map f p)
@@ -454,6 +464,9 @@ def _root_.Tarn.Tx.DAG.Pairing.past {σ : Type} (c : Pairing σ) (s s' : Grow) (
 
 /-- The nodes that a flow names, and the words only a read binds. -/
 def named : Flow → List Nat × List Nat
+  -- The probe binds a fixed group of reply words. Even unused projections
+  -- keep their graph positions when the live nodes are renumbered.
+  | .read (.padded _) j p => on [j] p
   | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
   | .write _ x y p => on [x,y] p
   | .log d ts p => on (d ++ ts) p
@@ -465,7 +478,7 @@ def named : Flow → List Nat × List Nat
   | .pass | .relay _ => ([],[])
   | .buffer _ xs | .finish xs | .deploy xs => (xs,[])
   | .arg _ j p => on [j] p
-  | .recover xs j p => on (j::xs) p
+  | .closed _ xs j p => on (j::xs) p
   | .ask q x j p => on (j::q.args ++ x.args) p
   | .look q j p => on (j::q.args) p
   | .code a off js p => on (a::off::js) p
@@ -576,6 +589,69 @@ where
     let (p,path) ← simplify words copy p (← copy 1 path)
     return (f p,path)
 
+/-- The same arithmetic error occurs as a check or as a branch to a
+    typed Panic. Other failures, including ABI checks, end a run. -/
+private def arithmetic (m : Match) : Flow → Option (Nat × Nat × Flow × Bool)
+  | .require i d p =>
+    if d == panicBytes 17 then some (i,17,p,false)
+    else if d == panicBytes 18 then some (i,18,p,false) else none
+  | .choose i p q => (m.panic q).map fun code => (i,code,p,true)
+  | _ => none
+
+private def failure (i : Nat) : Walk Nat := do
+  if let some (.op .iszero [x]) := (← get).nodes[i]? then return x
+  push (.op .iszero [i])
+
+/-- Collect just the straight arithmetic before the next effect. Each
+    source step keeps its own interval and its own success facts. -/
+private def checks (code : Nat) (f : Flow) (p : Path) :
+    Walk (Flow × Path × Nat × Option Nat × Option Nat × (Plan → Plan)) := do
+  let mut rest := f
+  let mut path := p
+  let mut arms := 0
+  let mut last := none
+  let mut tests := []
+  repeat
+    let w ← get
+    let some (i,n,r,arm) := arithmetic w.m rest | break
+    if n != code then break
+    let hi ← if arm then pure (max w.pos (i+1)) else ahead
+    if !tests.isEmpty && (!w.m.straight (hi-w.pos) w.pos || w.form.contains i) then break
+    path ← upTo hi [] path
+    if arm then
+      arms := arms + 1
+      last := none
+    else
+      modify fun w => {w with pos := hi+1, run := hi}
+      last := some hi
+    let m := (← get).m
+    let low := learn m.a 16 true i path.low
+    let needed := w.sized.any fun x => low.any (twin m.a 16 x) && !path.low.any (twin m.a 16 x)
+    if m.nonzero path.st i && !needed then
+      told i path.st
+      tests := (w.pos,hi,none)::tests
+    else
+      tests := (w.pos,hi,some (m.at_ i))::tests
+      path := {path with st := m.know 16 true i path.st, low}
+    rest := r
+  let mut build := fun (pl : Plan) => pl
+  let mut test := none
+  for (lo,hi,x) in tests do
+    let tail := build
+    match x,test with
+    | none,_ => build := fun pl => .step lo hi true (tail pl) .done
+    | some t,none =>
+      test := some t
+      build := fun pl => .step lo hi false (tail pl) .done
+    | some t,some suffix =>
+      let bad ← push (.op .or [← failure t,← failure suffix])
+      test := some (← push (.op .iszero [bad]))
+      -- Both original polarities remain available to the checker, even
+      -- when the runtime needs only their opposite.
+      modify fun w => {w with held := t :: suffix :: w.held}
+      build := fun pl => .step lo hi true (tail pl) (.step suffix suffix false .done .done)
+  return (rest,path,arms,last,test,build)
+
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
     let lo := (← get).pos
@@ -595,10 +671,35 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     let writes (g : (Nat → Nat) → Flow → Flow) (rest : Flow) := one (fun j p => do
       discard <| line j
       return (p,g (← get).m.at_,false)) rest true
+    if let some (_,code,_,_) := arithmetic (← get).m f then
+      let (rest,path,arms,last,test,plan) ← checks code f p
+      let start := (← get).pos
+      let slot := (← get).nodes.size
+      if test.isSome then
+        discard <| push (.wvar slot) last
+        if let some j := last then send j slot
+      let (b,pl) ← walk c n rest path
+      -- A typed failure and its Select follow the entire success arm in
+      -- the source. The new guard precedes the arm and its result is the
+      -- result of that arm. Use the old revert line to identify the guard.
+      let mut line := last
+      for _ in [0:arms] do
+        let j ← ahead
+        modify fun w => {w with pos := j+1}
+        if test.isSome && line.isNone then
+          line := some j
+          modify fun w => {w with lines := w.lines.set! slot (some j)}
+        let k ← ahead
+        send k ((← get).nodes.size-1)
+        modify fun w => {w with pos := k+1}
+      let some test := test | return (b,plan pl)
+      let some j := line | throw "arithmetic guard has no line"
+      modify fun w => {w with checks := {line := j, start, test, code} :: w.checks}
+      return (.require test (panicBytes code) b,plan pl)
     match f with
     | .read q _ r => reads q.width (fun f => .read (q.map f)) r
     | .arg i _ r => reads (W-1) (fun _ => .arg i) r
-    | .recover xs _ r => reads (W-1) (fun f => .recover (xs.map f)) r
+    | .closed pc xs _ r => reads (W-1) (fun f => .closed pc (xs.map f)) r
     | .ask q x _ r => reads 1 (fun f => .ask (q.map f) (x.map f)) r
     | .look q _ r => reads (W-1) (fun f => .look (q.map f)) r
     | .create a salt x _ r => reads (2^160-1) (fun f => .create (f a) (salt.map f) (x.map f)) r
@@ -658,7 +759,14 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         let w ← get
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
-          if !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
+          -- The checker recognizes fill exits and ROM bounds by their
+          -- position. Keep these comparisons even without runtime users.
+          let keepFact := match n with
+            | .op .iszero [test] => k == test+1 && (w.src[test]? matches some (.op .lt _))
+            | .op .lt [read,limit] => limit == read+1 && k == limit+1 &&
+                (w.src[limit]? matches some (.num _)) && w.src[read]? == some (.wvar read)
+            | _ => false
+          if !keepFact && !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
             path ← pure_ k (structural n) path
             continue
           let at_ := (← get).m.at_
@@ -670,6 +778,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           let (t,q) ← if w.lengths.contains k && !(moved && n matches .num _) then node n' path else pure (← push n',path)
           path := q
           send k t
+          if keepFact then modify fun w => {w with held := t :: w.held}
           let m := (← get).m
           if let some v := m.own path.st k then bound k v
           path := {path with st := (← get).m.visit k path.st}
@@ -791,6 +900,22 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let p ← upTo (before (← get).src (← get).pos (← ahead) [b,r]) [] p
       let m := (← get).m
       let hi := (← get).pos
+      -- The join can disappear only when its sole reader is this
+      -- comparison. Its result, not the distance, gets an image.
+      let w ← get
+      if let some (x,y,j) := m.adjacent i a b then
+        if w.uses.getD j 0 == 1 && bit p.st.seen x && bit p.st.done x && bit p.st.done y then
+          let d ← push (.op .sub [m.at_ y,m.at_ x])
+          let bias ← push (.op .lt [m.at_ y,m.at_ x])
+          let sum ← push (.op .add [d,bias])
+          let two ← push (.num 2)
+          let t ← push (.op .lt [sum,two])
+          send (j+1) two
+          send (j+2) t
+          let some st := (← get).m.distance p.st i a b | throw "distance test cannot replace the join"
+          modify fun w => {w with pos := j+3, held := t :: w.held}
+          let (r,pr) ← walk c n r {p with st}
+          return (r,.step lo hi true pr .done)
       let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st, low := learn c 16 true i p.low}
       let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st, low := learn c 16 false i p.low}
       let j ← ahead
@@ -807,30 +932,33 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
 
 /-- Leaves out the reads whose word nothing uses, and the names of such a
     word of a join. -/
-private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
-  | b,.step lo hi true p q => let (b,p) := drop dead b p; (b,.step lo hi true p q)
+private partial def drop (move : Nat → Nat) (dead : Nat → Bool) : Flow → Plan → Flow × Plan
+  | b,.step lo hi true p (.step t _ false .done .done) =>
+    let (b,p) := drop move dead b p
+    (b,.step lo hi true p (.step (move t) (move t) false .done .done))
+  | b,.step lo hi true p q => let (b,p) := drop move dead b p; (b,.step lo hi true p q)
   | .read q j r,.step lo hi false p o =>
-    let (r,p) := drop dead r p
-    if dead j then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
+    let (r,p) := drop move dead r p
+    if dead j && !(q matches .padded _) then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
   | .alias y j r,.step lo hi false p o =>
-    let (r,p) := drop dead r p
+    let (r,p) := drop move dead r p
     if dead j then (r,.step lo hi true p o) else (.alias y j r,.step lo hi false p o)
   | .choose i a b,.step lo hi s p q =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.choose i a b,.step lo hi s p q)
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; (.choose i a b,.step lo hi s p q)
   | .loop h a b,.step lo hi s p q =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.loop h a b,.step lo hi s p q)
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; (.loop h a b,.step lo hi s p q)
   | .branch i a b r,.step lo hi s p (.step from_ to t q o) =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; let (r,o) := drop dead r o
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; let (r,o) := drop move dead r o
     (.branch i a b r,.step lo hi s p (.step from_ to t q o))
   | b,.step lo hi s p q =>
-    let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop dead r p; (g r,Plan.step lo hi s p q)
+    let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop move dead r p; (g r,Plan.step lo hi s p q)
     match b with
     | .write t x y r => on r (.write t x y)
     | .log d ts r => on r (.log d ts)
     | .require i d r => on r (.require i d)
     | .method r => on r .method
     | .arg i j r => on r (.arg i j)
-    | .recover xs j r => on r (.recover xs j)
+    | .closed pc xs j r => on r (.closed pc xs j)
     | .ask x y j r => on r (.ask x y j)
     | .look x j r => on r (.look x j)
     | .code a off js r => on r (.code a off js)
@@ -845,7 +973,7 @@ private def aliases : Flow → List (Nat × Nat)
   | .alias y j p => (j,y) :: aliases p
   | .choose _ a b | .loop _ a b => aliases a ++ aliases b
   | .branch _ a b p => aliases a ++ aliases b ++ aliases p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .built _ _ _ _ _ p => aliases p
   | _ => []
 
@@ -877,6 +1005,7 @@ structure Result where
   /-- The nodes that a fact was found by, with what they read. -/
   asked : List Nat
   raised : Array Raise
+  checks : List CheckLine
 
 /-- What the effect of each line follows now, where `old` is the text of the
     source and `p` what it followed there. What followed an effect that is gone
@@ -899,14 +1028,22 @@ def Result.follows (r : Result) (old : Array (List String)) : String → String 
 def Result.tell (r : Result) (old : Array (List String)) (before : String → String) (move : String → Except String String)
     (j : Nat) : Except String String := do
   let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
-  let some b := (r.raised.filter (·.line ≤ j)).back? | return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
-  if j == b.line then return " ".intercalate ("effect"::s!"Open({b.to})"::before prev::(← xs.mapM move))
+  -- Redirect each entry edge of a former success arm through the
+  -- guard. The innermost such arm has the last matching start.
+  let prior := before prev
+  let prev := (r.checks.foldl (fun edge check =>
+    if check.start ≤ j && j < check.line && before ((old.getD check.line []).getD 2 "") == prior then
+      before (toString check.line) else edge) prior)
+  if let some check := r.checks.find? (·.line == j) then
+    return s!"effect Panic({check.code}) {prev} {check.test}"
+  let some b := (r.raised.filter (·.line ≤ j)).back? | return " ".intercalate ("effect"::op::prev::(← xs.mapM move))
+  if j == b.line then return " ".intercalate ("effect"::s!"Open({b.to})"::prev::(← xs.mapM move))
   let (was,is) := (s!"Bytes({b.base},",s!"Bytes({b.to},")
-  if (op.splitOn was).length == 1 then return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+  if (op.splitOn was).length == 1 then return " ".intercalate ("effect"::op::prev::(← xs.mapM move))
   let xs ← xs.mapM fun x => match b.counts.find? (toString ·.1 == x) with
     | some (_,t) => pure (toString t)
     | none => move x
-  return " ".intercalate ("effect"::op.replace was is::before prev::xs)
+  return " ".intercalate ("effect"::op.replace was is::prev::xs)
 
 /-- Nodes `xs` and what they read. -/
 private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.run do
@@ -963,10 +1100,11 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
     if live.getD i false then
       nodes := nodes.push (match w.nodes.getD i (.num 0) with | .wvar j => .wvar (f j) | n => rename f n)
       lines := lines.push (w.lines.getD i none)
-  let (b,plan) := drop (fun j => !live.getD j false) b plan
+  let (b,plan) := drop f (fun j => !live.getD j false) b plan
   let to := (List.range n).map fun i => (w.m.to.get i).bind fun t => moved.getD t none
   return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked,
-    w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)}⟩
+    w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)},
+    w.checks.map fun check => {check with test := f check.test}⟩
 
 def _root_.Tarn.Tx.DAG.Out.near (c : Ctx) (fs : List Nat) : Out → List Bool
   | .ask q _ => [narrow c q.addr || fs.contains q.addr]
@@ -1015,7 +1153,7 @@ def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
   | .create _ _ _ j p => near g p (address c j (kept g [j] fs))
   | .code _ _ js p => near g p (kept g js fs)
   | .loop h a b => near g a [] ++ near g b (kept g h.ids fs)
-  | .arg _ j p | .recover _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
+  | .arg _ j p | .closed _ _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
   | _ => []
 
 def calls : Flow → List Nat
@@ -1023,7 +1161,7 @@ def calls : Flow → List Nat
   | .built _ _ s _ o p => s.calls ++ o.calls ++ calls p
   | .choose _ a b | .loop _ a b => calls a ++ calls b
   | .branch _ a b p => calls a ++ calls b ++ calls p
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => calls p
   | _ => []
 
@@ -1053,7 +1191,7 @@ def lengths (g : Nodes) (same : Nat → Nat → Bool) : Flow → List Nat → Li
   | .loop h a b,fs => lengths g same a (kept g h.ids fs) ++ lengths g same b (kept g h.ids fs)
   | .method p,fs | .write _ _ _ p,fs | .log _ _ p,fs => lengths g same p fs
   | .code _ _ js p,fs => lengths g same p (kept g js fs)
-  | .read _ j p,fs | .create _ _ _ j p,fs | .arg _ j p,fs | .recover _ j p,fs | .look _ j p,fs | .reply _ j p,fs
+  | .read _ j p,fs | .create _ _ _ j p,fs | .arg _ j p,fs | .closed _ _ j p,fs | .look _ j p,fs | .reply _ j p,fs
   | .alias _ j p,fs => lengths g same p (kept g [j] fs)
   | _,_ => []
 
@@ -1087,7 +1225,7 @@ def Flow.buffers : Flow → Nat
   | .built _ _ _ _ _ p => p.buffers + 1
   | .choose _ a b | .loop _ a b => a.buffers + b.buffers
   | .branch _ a b p => a.buffers + b.buffers + p.buffers
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffers
   | _ => 0
 

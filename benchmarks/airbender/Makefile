@@ -1,6 +1,6 @@
 # check-composition  what a frame of EthLib that runs the raw verifier returns,
 #                    and a replay of the modules in ethlib/ by the kernel. Needs
-#                    the proof that `tarn build` leaves in .tarn and the sources
+#                    the proof that `tarn build` leaves in src/ and the sources
 #                    that bridges/ethlib/fetch.sh gets. One Lean at a time, below
 #                    3 GB. Neither `make check` nor CI runs it.
 export LEAN_NUM_THREADS := 1

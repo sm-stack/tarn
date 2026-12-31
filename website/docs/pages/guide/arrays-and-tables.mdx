@@ -12,7 +12,7 @@ Allocate with `Array.replicate`, read with `let x ← a[i]` and update with
 `a[i] := x`. In a `Pure` block, `tarn_do` checks both indexing operations.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def fill (seed : Nat) : Pure Nat := tarn_do
@@ -43,9 +43,10 @@ the building loop are rejected.
 ## Calldata arrays
 
 ```lean
-@[external]
 def readAt (xs : Array U256) (i : U256) : Pure U256 :=
   Checked.get xs i.val
+
+contract [readAt]
 ```
 
 An immutable `Array U256` or `Array Bytes32` parameter exposes a dynamic ABI
@@ -63,7 +64,7 @@ checked `Pure β` (where `β` is the element reader's result type). Bind it in
 Solidity `Panic(0x32)`, even when more calldata follows the array.
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
@@ -80,11 +81,12 @@ or zeros.
 ## Hashing
 
 ```lean
-@[external]
-def commitment (owner : Address) (data : BytesSlice) : Pure Bytes32 := tarn_do
+def commitment (owner : Address) (data : CallBytes) : Pure Bytes32 := tarn_do
   require! data.len >= 18
   let tag ← data.readBytes18 0
   keccak (owner, tag)
+
+contract [commitment]
 ```
 
 This hashes 20 address bytes followed by 18 payload bytes. A `U256` or

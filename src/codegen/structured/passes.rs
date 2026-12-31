@@ -25,7 +25,7 @@ impl Passes {
         self.arms.extend(&other.arms);
         self.arms.sort_unstable();
         self.arms.dedup();
-        Passes { arms: self.arms, turns: self.turns || other.turns, returns: self.returns || other.returns, heat: self.heat + other.heat }
+        Passes { arms: self.arms, turns: self.turns || other.turns, returns: self.returns || other.returns, heat: self.heat.saturating_add(other.heat) }
     }
 }
 
@@ -38,7 +38,7 @@ pub(super) fn weights(built: &Structured, objective: &Objective) -> Vec<u64> {
 impl Program {
     /// For each instruction the place in the second list of what passes it.
     /// `entries` are the arms of the dispatch, each with where it starts.
-    pub(super) fn passes(&self, entries: &[(usize, usize)], weights: &[u64]) -> (Vec<usize>, Vec<Passes>) {
+    pub(super) fn passes(&self, entries: &[(usize, usize)], weights: &[u64], counts: &HashMap<usize, (usize, u64)>) -> (Vec<usize>, Vec<Passes>) {
         let starts: Vec<usize> = entries.iter().map(|e| e.1).collect();
         let last = weights.len() - 1;
         let mut arms = vec![Vec::new(); self.steps.len()];
@@ -54,13 +54,15 @@ impl Program {
         }
         let ends: Vec<usize> = (0..self.steps.len()).filter(|&at| matches!(self.steps[at].item.op(), 0x00 | 0xf3 | 0xff)).collect();
         let (returns, turns) = (self.leading(&ends), self.turning());
+        let visits = self.nesting(&turns, counts);
         let mut kinds: Vec<Passes> = Vec::new();
         let mut known: HashMap<Passes, usize> = HashMap::new();
         let by = arms.into_iter().enumerate().map(|(at, mut arms)| {
             arms.sort_unstable();
             arms.dedup();
             let each = arms.iter().map(|&arm| weights[arm]).sum::<u64>();
-            let heat = if returns[at] { each * if turns[at] { TURNS } else { 1 } } else { 0 };
+            let turns_here = if turns[at] { visits[at].unwrap_or(TURNS) } else { 1 };
+            let heat = if returns[at] { each.saturating_mul(turns_here) } else { 0 };
             let passes = Passes { arms, turns: turns[at], returns: returns[at], heat };
             *known.entry(passes).or_insert_with_key(|passes| { kinds.push(passes.clone()); kinds.len() - 1 })
         }).collect();
@@ -97,6 +99,35 @@ impl Program {
             if let Item::Dest(label) = self.steps[at].item { todo.extend(&self.pushes[label]); }
         }
         seen
+    }
+
+    /// Walk backwards from all latches of each natural loop together.
+    /// The header cuts off the walk. A path from entry avoiding the
+    /// header means it is not a natural loop. A foot test can make both
+    /// the head and the body jump targets. Charge each source loop once.
+    fn nesting(&self, turns: &[bool], counts: &HashMap<usize, (usize, u64)>) -> Vec<Option<u64>> {
+        let mut visits = vec![None; turns.len()];
+        let mut charged = HashSet::new();
+        for (label, &head) in self.dest.iter().enumerate() {
+            if !turns.get(head).copied().unwrap_or(false) { continue; }
+            let mut todo: Vec<_> = self.pushes[label].iter().copied().filter(|&p| p > head && turns[p]).collect();
+            if todo.is_empty() { continue; }
+            let mut members = HashSet::from([head]);
+            while let Some(at) = todo.pop() {
+                if !members.insert(at) { continue; }
+                if at > 0 && !self.steps[at - 1].item.ends() { todo.push(at - 1); }
+                if let Item::Dest(l) = self.steps[at].item { todo.extend(&self.pushes[l]); }
+            }
+            if !members.contains(&0) {
+                let source = counts.get(&head).copied();
+                let trips = source.map_or(TURNS, |(_, n)| n);
+                for at in members {
+                    if source.is_some_and(|(id, _)| !charged.insert((id, at))) { continue; }
+                    visits[at] = Some(trips.saturating_mul(visits[at].unwrap_or(1)));
+                }
+            }
+        }
+        visits
     }
 
     /// What a call can come to again: the turns of a loop.

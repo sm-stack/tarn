@@ -8,7 +8,7 @@ const IMPLEMENTED_BY: &str = concat!("implemented", "_by");
 // This is an extra source hygiene check, independent of Lean's transitive
 // axiom check. Ignore ordinary string literals, line and nested block comments.
 pub fn scan(file: &Path, source: &str) -> Result<(), String> {
-    check(file, source, false)
+    check(file, source, Policy::Standard)
 }
 
 /// Scan a pinned file of the library that a statement reads. It may have an
@@ -20,12 +20,46 @@ pub fn library(name: &str, source: &str) -> Result<(), String> {
 /// Unpinned Tarn imports must also be free of frontend extensions.
 /// Share the lexer and token policy between the CLI and the closure test.
 pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
-    check(file, source, true)
+    check(file, source, Policy::Unpinned)
 }
 
-fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
+/// Tier 1 permits instances and term arguments such as `rfl`, but no
+/// separate lemmas or tactic proofs, including inside a definition.
+pub fn semantic(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Semantic)
+}
+
+/// Tier 2 may supply a caller-side decision as a binder default. Plain
+/// definitions also have the extension restrictions of unpinned imports.
+pub fn optional(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Optional)
+}
+
+pub fn plain(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Plain)
+}
+
+/// Check declaration tokens at any depth, including after modifiers and
+/// comments. The bounds modules can contain proofs but no definitions.
+#[cfg(test)]
+pub(super) fn bounds(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Bounds)
+}
+
+#[derive(PartialEq)]
+enum Policy {
+    Standard,
+    Unpinned,
+    Semantic,
+    Optional,
+    Plain,
+    #[cfg(test)]
+    Bounds,
+}
+
+fn check(file: &Path, source: &str, policy: Policy) -> Result<(), String> {
     let text = source.chars().collect();
-    Lexer { file, text, at: 0, library, last: Last::Start, list: 0, attribute: false, message: false }.code(false)
+    Lexer { file, text, at: 0, policy, last: Last::Start, binders: vec![], list: 0, attribute: false, message: false }.code(false)
 }
 
 /// The tokens of Lean, Std and the library with more than one character that no
@@ -90,6 +124,9 @@ enum Last {
     Start,
     Dot,
     Attribute,
+    OpenParen,
+    BinderName,
+    BinderDefault,
     /// `s!`, `m!` or `f!`: a string after it is interpolated.
     Interpolates,
     /// Another word with `!`: a string after it may be.
@@ -104,8 +141,11 @@ struct Lexer<'a> {
     file: &'a Path,
     text: Vec<char>,
     at: usize,
-    library: bool,
+    policy: Policy,
     last: Last,
+    /// For each open parenthesis, whether it began with `(name :` and
+    /// has yet to see a default at that depth.
+    binders: Vec<bool>,
     /// The open brackets of `@[..]` or `attribute [..]`.
     list: usize,
     /// It is the list of `attribute`.
@@ -220,6 +260,19 @@ impl Lexer<'_> {
         let start = self.at;
         self.at += symbol.chars().count();
         self.last = match symbol {
+            "(" => {
+                self.binders.push(false);
+                Last::OpenParen
+            }
+            ")" => {
+                self.binders.pop();
+                Last::Other
+            }
+            ":" if last == Last::BinderName => {
+                if let Some(binder) = self.binders.last_mut() { *binder = true; }
+                Last::Other
+            }
+            ":=" if self.binders.last_mut().is_some_and(std::mem::take) => Last::BinderDefault,
             _ if symbol.ends_with('.') => Last::Dot,
             _ => Last::Other,
         };
@@ -410,6 +463,7 @@ impl Lexer<'_> {
             "module" if last == Last::Start => Last::Start,
             "s!" | "m!" | "f!" if !name && last != Last::Dot => Last::Interpolates,
             _ if word.ends_with('!') => Last::Bang,
+            _ if last == Last::OpenParen && !name => Last::BinderName,
             _ => Last::Other,
         };
         Ok(true)
@@ -427,9 +481,23 @@ impl Lexer<'_> {
         // make code of comments (`doc.verso`).
         let reads = token.ends_with("_parser")
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
-        let extends = self.library
-            && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        if bare || operator || enabled || reads || extends || PROHIBITED.contains(&token) || RUNS.contains(&token) {
+        #[cfg(test)]
+        if self.policy == Policy::Bounds && matches!(token,
+            "def" | "abbrev" | "structure" | "inductive" | "coinductive" | "class" | "instance" | "deriving" | "example"
+        ) {
+            return self.refuse(at, &format!("prohibited Lean token {token}"));
+        }
+        // A deriving clause also creates instances.
+        let extends = (matches!(self.policy, Policy::Unpinned | Policy::Plain)
+            && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance"))
+            || (self.policy == Policy::Plain && token == "deriving");
+        // Only the complete default `:= by decide)` is elaborated at the
+        // call site. A proof in a definition or a named argument is not.
+        let auto = matches!(self.policy, Policy::Optional | Policy::Plain)
+            && last == Last::BinderDefault && token == "by" && self.at == at + 2 && self.follows(" decide)");
+        let proof = matches!(self.policy, Policy::Semantic | Policy::Optional | Policy::Plain)
+            && matches!(token, "theorem" | "lemma" | "by" | "decreasing_by") && !auto;
+        if bare || operator || enabled || reads || extends || proof || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
         Ok(())

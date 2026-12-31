@@ -7,12 +7,12 @@
 | `makeAll` | `count` children by CREATE2, with consecutive salts | none is made, with the data of the one that failed |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does for every answer of every payee and every
+[Main.lean](src/Main.lean) does for every answer of every payee and every
 number of turns. A payee may call back in the middle of a batch: the theorem
 allows any change of the storage then. The theorem says nothing of gas, so a
 long batch may run out of it and is then taken back whole.
 
-[Spec.lean](formal/Spec.lean) says what the loops have done when they return:
+[Spec.lean](src/Spec.lean) says what the loops have done when they return:
 
 | Theorem | Claim | Assumed of each answer |
 | --- | --- | --- |

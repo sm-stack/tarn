@@ -33,7 +33,7 @@ fn hash(bytes: &[u8]) -> U256 {
 }
 
 fn world(callee: &str) -> World {
-    let mut world = World::new(&load_code("../tests/refund/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/refund/src/Witness.hex"));
     world.deploy(TO, &from_hex(callee));
     world.fund(SENDER, U256::MAX >> 1);
     world.fund(TARGET, U256::from(10).pow(n(24)));

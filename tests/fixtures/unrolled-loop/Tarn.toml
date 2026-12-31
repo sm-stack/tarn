@@ -1,5 +1,4 @@
 name = "UnrolledLoop"
-tarn_path = "../../.."
 
 [[test]]
 name = "three to the fifth"

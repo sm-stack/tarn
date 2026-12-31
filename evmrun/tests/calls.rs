@@ -48,7 +48,7 @@ fn calls_back(data: &[u8]) -> Vec<u8> {
 }
 
 fn world(them: &[u8]) -> World {
-    let mut world = World::new(&load_code("../tests/calls/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/calls/src/Witness.hex"));
     world.fund(SENDER, n(1_000_000));
     world.fund(TARGET, n(1_000));
     world.deploy(THEM, them);

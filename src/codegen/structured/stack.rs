@@ -184,7 +184,12 @@ impl<'a> Emitter<'a> {
                 size = wit.map(|id| (id, 1));
             }
             let Some(TailSite::Call(site)) = call else {
-                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes, self.opt.trim); }
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 {
+                    if matches!(bytes.as_slice(), [.., 0x90, 0x01 | 0x02 | 0x08 | 0x09 | 0x14 | 0x16..=0x18]) {
+                        arm_cache::Uses::trim();
+                    }
+                    saved += Op::orient(&mut bytes, self.opt.trim);
+                }
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
@@ -342,6 +347,11 @@ impl<'a> Emitter<'a> {
             crate::codegen::beam::look_ahead(at.stack.iter().filter_map(|&v| Some((v, next(v)?))).collect());
         }
         let opt = &Options { sweep: self.sweeps, ..if self.in_body { self.body_opt } else { *self.opt } };
+        let mut local = *opt;
+        if opt.pressure && !opt.objects {
+            local.runs = self.heat.runs(opt.runs, self.here);
+        }
+        let opt = &local;
         let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
         let ops = if self.pool.is_empty() && (at.parked.is_empty() || self.in_body) { ops } else {
@@ -349,8 +359,11 @@ impl<'a> Emitter<'a> {
             for op in &mut loaded {
                 for (j, c) in op.imms.iter().enumerate() {
                     if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
-                        op.places.resize(op.imms.len(), None);
-                        op.places[j].get_or_insert(addr);
+                        let price = super::super::objective::Residency(opt);
+                        if price.memory(addr) < price.immediate(*c) {
+                            op.places.resize(op.imms.len(), None);
+                            op.places[j].get_or_insert(addr);
+                        }
                     }
                 }
                 if self.in_body { continue; }
@@ -487,6 +500,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            if !tidy && start.mem.is_empty() && ops.iter().any(|op| matches!(op.tail[..], [0x55 | 0x5d])) {
+                arm_cache::Uses::ahead();
+            }
             if opt.ahead && !tidy && start.mem.is_empty() {
                 if let Some((trial, names)) = crate::codegen::stores::values_first(ops, need) {
                     let first = need.len();
@@ -498,14 +514,40 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            let mut beam = schedule_segment(ops, vec![start], need, self.p, opt, tidy)?;
+            // A direct input store can end a live range before DUP16
+            // overflows. Try it even on layouts without pressure scheduling.
+            // Compare the two complete schedules at the normal frame price.
+            let mut staged = None;
+            if self.ordered && !opt.pressure && ops.iter().any(|o| crate::codegen::schedule::input_word(o).is_some()) {
+                let mut direct = ops.to_vec();
+                if crate::codegen::schedule::stage_inputs(&mut direct) {
+                    let mut counts = need.clone();
+                    if let Ok(states) = schedule_segment(&direct, vec![start.clone()], &mut counts, self.p, opt, tidy) {
+                        staged = Some((states, counts));
+                    }
+                }
+            }
+            let mut beam = match schedule_segment(ops, vec![start], need, self.p, opt, tidy) {
+                Ok(states) => {
+                    if let Some((direct, counts)) = staged {
+                        debug_assert_eq!(counts, *need);
+                        candidates.extend(direct);
+                    }
+                    states
+                }
+                Err(e) => {
+                    let Some((states, counts)) = staged else { return Err(e) };
+                    *need = counts;
+                    states
+                }
+            };
             beam.extend(candidates);
             if opt.pin {
                 beam.sort_by_cached_key(|s| (s.cost, s.byte_len()));
             }
             beam
         };
-        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.leads.is_empty()) {
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.buffers.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
@@ -513,7 +555,7 @@ impl<'a> Emitter<'a> {
             let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
             for state in &mut beam {
                 // Nothing reads the words that an exit leaves behind.
-                let over = self.opt.small && !self.in_body && !tidy && state.stack.iter().all(|&v| v & IMM != 0 || need[v as usize] == 0);
+                let over = (self.opt.small || self.ordered) && !self.in_body && !tidy && state.stack.iter().all(|&v| v & IMM != 0 || need[v as usize] == 0);
                 let (mut stack, cost, mut bytes) = if branch || over {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
@@ -540,6 +582,9 @@ impl<'a> Emitter<'a> {
             return Ok(at);
         }
         let as_written: Vec<Op>;
+        if self.ordered && ops.iter().any(|op| op.commutes && matches!(op.tail[..], [0x01 | 0x14])) {
+            arm_cache::Uses::either();
+        }
         let ops = if self.ordered && !self.opt.either {
             as_written = ops.iter().cloned().map(|op| if matches!(op.tail[..], [0x01 | 0x14]) { Op { commutes: false, ..op } } else { op }).collect();
             &as_written
@@ -661,7 +706,7 @@ impl<'a> Emitter<'a> {
         if below == 0 { return; }
         for (buffer, opens) in ops.iter().filter_map(|op| op.traits).flat_map(|t| [(t.buffer, false), (t.opens, true)]) {
             let Some(start) = buffer.map(|buffer| buffer.start as usize) else { continue };
-            let lead = self.leads.get(&start).map_or(0, |lead| lead.1);
+            let lead = self.buffers.get(&start).map_or(0, |buffer| buffer.lead);
             let places = if opens { self.crossed.insert(start); self.mem_top } else { below };
             self.raise(start, MemoryMap::slot(self.opt.kept_from, usize::from(places)) + lead);
         }
@@ -751,7 +796,7 @@ impl<'a> Emitter<'a> {
                 let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
                 let end = free[..slots].last().map_or(0, |last| last + 32);
                 self.inner_end = self.inner_end.max(end);
-                if let Some(&(start, _)) = self.leads.get(&self.here) { self.raise(start, end); }
+                if let Some(buffer) = self.buffers.get(&self.here) { self.raise(buffer.start, end); }
                 return Some((target, cost, bytes));
             }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));
@@ -781,7 +826,15 @@ impl<'a> Emitter<'a> {
         if self.local || bounded {
             let (clean, spent, mut code) = cleared(start, need);
             if done(&clean) { return Some((clean, spent, code)); }
-            if let Some((stack, cost, bytes)) = toward.and_then(|t| restore_order(&clean, t)).filter(|(s, ..)| done(s)) {
+            if let Some((stack, cost, bytes)) = toward.and_then(|t| {
+                let usual = restore_order(&clean, t);
+                if self.ordered {
+                    if let Some(cycle) = cycle_order(&clean, t) {
+                        if usual.as_ref().is_none_or(|x| cycle.1 < x.1) { return Some(cycle); }
+                    }
+                }
+                usual
+            }).filter(|(s, ..)| done(s)) {
                 code.extend(bytes);
                 return Some((stack, spent + cost, code));
             }

@@ -2,7 +2,7 @@
    effects of their own, and a reply that is read on each. What another call
    replaced is refused. The bytes of such a call are checked in
    tests/payouts. -/
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace Try
 open Tarn hiding dispatch
@@ -13,7 +13,6 @@ storage! Book { paid : U256, failed : U256 }
 def Child.code : List Nat := [0x5f,0x5f,0xf3]
 
 /-- The word that `to` answers, or the size of what it reverted with. -/
-@[external "ask(address)(uint256)"]
 def ask (to : Address) : Tx (List Nat) := tarn_do
   Tx.tryCall (Tx.call to.val 0 (W - 1) (callData 0x01020304 []))
     (fun data => do
@@ -30,7 +29,6 @@ def ask (to : Address) : Tx (List Nat) := tarn_do
       return [0, n]
 
 /-- The new address, or zero after a second try. -/
-@[external "make(uint256)(address)"]
 def make (salt : U256) : Tx (List Nat) := tarn_do
   Tx.tryCreate (Tx.create 0 (some salt.val) (embed Child.code [])) (fun a => pure [a]) fun _ => do
     let r ← Tx.create 0 none (embed Child.code [])
@@ -38,7 +36,7 @@ def make (salt : U256) : Tx (List Nat) := tarn_do
 
 set_option maxRecDepth 16000
 
-tx_dispatch dispatch [ask, make]
+contract dispatch [ask "ask(address)(uint256)", make "make(uint256)(address)"]
 
 /-- info: 'Try.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
@@ -48,12 +46,11 @@ def stale (to : Address) : Tx (List Nat) := tarn_do
     let _ ← Tx.call to.val 0 0 []
     Tx.relay data
 
-@[external "stale(address)()"]
 def stale_ (to : Address) : Tx (List Nat) := stale to
 tx_inline stale
 
 /-- error: a reply is read after another call replaced it -/
 #guard_msgs (substring := true) in
-tx_dispatch readsStale [stale_]
+contract readsStale [stale_ "stale(address)()"]
 
 end Try

@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 @[internal] def combine (a b : Array Word) (scale : Word) : Word :=

@@ -1,4 +1,3 @@
-kind = "tx"
 name = "ownable-roles"
 entry = "dispatch"
 constructor = "create"

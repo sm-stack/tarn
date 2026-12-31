@@ -106,7 +106,7 @@ reads again. No benchmark has it.
 
 ### leanSPHINCS-144
 
-One process passes the limit: `lean .tarn/Export.lean`, which `tarn build` starts
+One process passes the limit: `lean src/Export.lean`, which `tarn build` starts
 through `lake build +Export`. It reads the source into the graph, before any layout
 search or proof. Logged once a second, it held 1.4 GB after 2 s, 2.0 GB after 13 s,
 3.0 GB after 27 s and 4,427 MB at 32 s, when it was stopped. Lake and `tarn`

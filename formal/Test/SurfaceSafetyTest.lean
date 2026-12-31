@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 
 open Tarn.Surface
 namespace SurfaceSafetyTest
@@ -11,11 +11,9 @@ private def call : Call := ⟨fun _ => 0, 0, 0, {hash := fun _ => 7}⟩
 def digest : Pure Bytes32 := tarn_do
   let x ← Pure.wordAt 4
   Pure.withChain (combine x)
-plain_kernel digest
 example : digest call = .ok 7 := by rfl'
 
 def chained (a b c : U256) : Pure U256 := checked! (a + b) * c
-plain_kernel chained
 example : chained 2 3 4 call = .ok 20 := rfl
 example : chained U256.max 1 0 call = .error (panicPayload 0x11) := rfl
 example : chained U256.max 0 2 call = .error (panicPayload 0x11) := rfl
@@ -31,12 +29,10 @@ example : ((Tarn.IntN.ofWord (2^255) : I256) / (Tarn.IntN.ofWord (Tarn.W - 1) : 
 example : ((Tarn.IntN.ofWord (Tarn.W - 1) : I256) * Tarn.IntN.ofWord (2^255) : May I256) = .error (panicPayload 0x11) := rfl
 
 def wrap (x y : U256) : Pure U256 := unchecked do return (x + 1) / y
-plain_kernel wrap
 example : wrap U256.max 1 call = .ok 0 := rfl
 example : wrap 9 0 call = .ok 0 := rfl
 
 def mix (x y : Word) : Word := (((x + y - 2) * x / y % x &&& y) ||| x) ^^^ (x <<< 2 >>> 1)
-plain_kernel mix
 example : ((0 : Word) - 1 + 1).val = 0 := rfl
 example : ((7 : Word) / 0).val = 0 := rfl
 example : (0 : Nat) - 1 = 0 := rfl
@@ -57,12 +53,10 @@ def converge (x : Nat) : May (List Nat) := kernel_do
     if next = p then break
     p := next
   return [p]
-plain_kernel converge
 
 packedLayout! Packet [a : u16, b : u8] exact
-@[external] def verify (p : Packet) : Pure Bool := tarn_do return p.a == p.b
-run_cmd do discard <| Tarn.Prelude.exportContract `SurfaceSafetyTest.router
-plain_kernel router.entry
-example : router.entry call = .error [] := rfl
+def verify (p : Packet) : Pure Bool := tarn_do return p.a == p.b
+
+example : Packet.read call = .error [] := by rfl'
 
 end SurfaceSafetyTest

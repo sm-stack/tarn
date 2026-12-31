@@ -35,7 +35,7 @@ fn tell(world: &mut World, to: Address, data: &[u8], x: u64) -> ExecutionResult 
 }
 
 fn world(callee: &str) -> World {
-    let mut world = World::new(&load_code("../tests/sides/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/sides/src/Witness.hex"));
     world.deploy(TO, &from_hex(callee));
     world.set_storage(TARGET, n(2), n(77));
     world

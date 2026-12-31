@@ -3,7 +3,8 @@
 //! from: a helper that was inlined at several places is found where its copies
 //! were laid out alike.
 //!
-//! `opt = "size"` shares all of it (`outline`). A build for gas shares none,
+//! First, `factor_loops` recovers common helpers in nested loops.
+//! `opt = "size"` shares all the rest (`outline`). A build for gas shares no more,
 //! unless it may cost a call more (`max_regress`) or is over the limit of a
 //! deployed code (`fit`). Then a copy is shared where its bytes are worth
 //! more than the gas of the calls that pass it (`Objective::gain`), and one
@@ -52,7 +53,7 @@ const SEED: usize = 5;
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Item {
-    /// An instruction, or a sequence that stays whole (`RECOVER`).
+    /// An instruction, or a sequence that stays whole (a closed call).
     Code(Vec<u8>),
     /// The push of a label. `narrow` finds how many bytes it takes.
     Push(usize),
@@ -90,15 +91,15 @@ impl Item {
         }
     }
 
-    /// `RECOVER`, which leaves one word and has a jump of its own. With room
+    /// a closed call, which leaves one word and has a jump of its own. With room
     /// after its REVERT it is longer.
     pub(super) fn whole(&self) -> bool {
-        self.size() >= RECOVER.len() && self.op() == RECOVER[0]
+        self.size() >= 27 && matches!(self.op(), 0x5f | 0x81)
     }
 
     /// How many words it takes from the stack and leaves there.
     pub(super) fn words(&self) -> Option<(usize, usize)> {
-        if self.whole() { Some((0, 1)) } else { depth::words(self.op()) }
+        if self.whole() { Some((if self.op() == 0x81 { 2 } else { 0 }, 1)) } else { depth::words(self.op()) }
     }
 
     /// The call ends here or goes elsewhere.
@@ -163,6 +164,7 @@ struct Sharing<'a> {
     /// What each arm of the dispatch may still pay. None is no limit.
     left: Option<Vec<u32>>,
     paid: Vec<Paid>,
+    work: u128,
     /// The computations of the code that were laid out in different ways, where
     /// those get a body too. That is done before anything else.
     unify: Option<&'a Shapes>,
@@ -171,7 +173,7 @@ struct Sharing<'a> {
 impl Sharing<'_> {
     /// All that repeats, whoever pays.
     fn all(opt: &Objective) -> Self {
-        Sharing { objective: opt.at(Objective::PRICELESS), calls: 1, left: None, paid: Vec::new(), unify: None }
+        Sharing { objective: opt.at(Objective::PRICELESS), calls: 1, left: None, work: 0, paid: Vec::new(), unify: None }
     }
 
     /// Whether the calls of `by` can pay `gas` out of `left`. A turn has no
@@ -185,6 +187,7 @@ impl Sharing<'_> {
 
     fn spend(&mut self, by: &Passes, gas: u32) {
         Self::pays(by, gas, &mut self.left);
+        self.work = self.work.saturating_add(u128::from(by.heat) * u128::from(gas));
         for &arm in by.arms.iter().filter(|_| by.returns) {
             let Some(paid) = self.paid.get_mut(arm) else { continue };
             paid.calls += 1;
@@ -309,12 +312,59 @@ impl Structured {
     fn program(&self, region: Option<Entered>) -> Result<Program, Unshared> {
         let mut program = Program::read(self)?;
         if let Some((region, callee)) = region {
-            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| !matches!(r.kind, RelocKind::Recover(_))) {
+            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| !matches!(r.kind, RelocKind::Closed { .. })) {
                 return Err(Unshared::Region("a region has a call or data of its own"));
             }
             program.enter(Program::read(region)?, callee.args)?;
         }
         Ok(program)
+    }
+
+    /// Recover inlined helpers in a nested loop before exploring layouts.
+    /// Scheduling every copy independently can obscure the common body.
+    /// Only keep a frame with a real unification, and only at a net saving
+    /// under the deployment price and the estimated number of loop turns.
+    /// An unavailable stack layout leaves the original frame intact.
+    pub fn factor_loops(&mut self, objective: &Objective) -> Option<Outlined> {
+        if self.fixed(None) || self.whole.turns.is_empty() { return None; }
+        let mut program = self.program(None).ok()?;
+        let weights = weights(self, objective);
+        program.passed(self, &weights);
+        // A failed selector lookup never reaches the loop.
+        let calls = weights[..self.methods.len()].iter().sum::<u64>().max(1);
+        // Only nested loops have repeated helpers to recover here. A
+        // single long loop is not evidence of nesting.
+        if !self.heat.heads.values().any(|lp| !lp.parents.is_empty())
+            || !program.kinds.iter().any(|p| p.turns && p.heat > calls) { return None; }
+        let shapes = Shapes::of(&program);
+        let done = program.share(&mut Sharing {
+            objective: *objective, calls, left: None,
+            work: 0, paid: vec![Paid::default(); self.methods.len()], unify: Some(&shapes),
+        });
+        if done.unified == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
+        self.take(&program, done, None).ok().flatten()
+    }
+
+    /// The two size probes from `fit`, without searching prices or building
+    /// a witness. A scout only needs one layout inside its margin, so skip
+    /// unification when sharing identical copies already gets there.
+    pub fn scout_sizes(&self, objective: &Objective, cutoff: usize, unify: bool, region: Option<Entered>) -> Result<(usize, usize), Unshared> {
+        let alone = self.linked().len();
+        if self.fixed(region) { return Ok((alone, alone)); }
+        let mut whole = self.program(region)?;
+        let before = self.linked_as(&whole);
+        if before <= cutoff { return Ok((before, before)); }
+        let weights = weights(self, objective);
+        whole.passed(self, &weights);
+        let calls = weights.iter().sum::<u64>().max(1);
+        let measure = |unify| {
+            let mut program = whole.clone();
+            program.share(&mut Sharing { calls, unify, ..Sharing::all(objective) });
+            self.linked_as(&program)
+        };
+        let alike = measure(None);
+        let least = if unify && alike > cutoff { alike.min(measure(Some(&Shapes::of(&whole)))) } else { alike };
+        Ok((alike, least))
     }
 
     /// Share no more than it takes for the linked code to have at most `limit`
@@ -336,23 +386,22 @@ impl Structured {
         let calls = weights.iter().sum::<u64>().max(1);
         let share = |byte_gas: u128, left: Option<Vec<u32>>, unify: Option<&Shapes>| {
             let mut program = whole.clone();
-            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, paid: vec![Paid::default(); self.methods.len()], unify };
+            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, work: 0, paid: vec![Paid::default(); self.methods.len()], unify };
             let done = program.share(&mut sharing);
-            (program, done)
+            (program, done, sharing.work)
         };
         if !over {
             let left = self.methods.iter().map(|m| objective.max_regress.saturating_sub(m.paid)).chain([objective.max_regress]).collect();
-            let (program, done) = share(objective.byte_gas, Some(left), None);
+            let (program, done, _) = share(objective.byte_gas, Some(left), None);
             return Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared));
         }
         // What the calls pay for a price, if the code then fits.
         let fits = |byte_gas: u128, unify: Option<&Shapes>| {
-            let (program, done) = share(byte_gas, None, unify);
-            (self.linked_as(&program) <= limit).then(|| (weights.iter().zip(&done.paid)
-                .map(|(&weight, paid)| u128::from(weight) * (u128::from(paid.gas) + u128::from(TURNS) * u128::from(paid.turn))).sum::<u128>(), byte_gas))
+            let (program, _, work) = share(byte_gas, None, unify);
+            (self.linked_as(&program) <= limit).then_some((work, byte_gas))
         };
         let least = |unify: Option<&Shapes>| {
-            let (all, done) = share(Objective::PRICELESS, None, unify);
+            let (all, done, _) = share(Objective::PRICELESS, None, unify);
             Least { bytes: self.linked_as(&all), bodies: done.bodies, calls: done.calls }
         };
         let cheapest = |unify: Option<&Shapes>| {
@@ -376,7 +425,7 @@ impl Structured {
         let alike = least(None);
         if others == Unify::Never || others == Unify::Cheaper && alike.bytes > limit {
             if alike.bytes > limit { return Ok(Fitted::TooLarge(alike)); }
-            let (program, done) = share(cheapest(None).1, None, None);
+            let (program, done, _) = share(cheapest(None).1, None, None);
             return Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared));
         }
         let shapes = Shapes::of(&whole);
@@ -384,7 +433,7 @@ impl Structured {
         // The cheapest first, and of those that pay the same the one without.
         let mut found: Vec<_> = all.iter().filter(|(least, _)| least.bytes <= limit).map(|&(_, unify)| (cheapest(unify), unify)).collect();
         found.sort_by_key(|((paid, _), _)| *paid);
-        let made: Vec<_> = found.into_iter().map(|((_, byte_gas), unify)| share(byte_gas, None, unify)).collect();
+        let made: Vec<_> = found.into_iter().map(|((_, byte_gas), unify)| share(byte_gas, None, unify)).map(|(p,d,_)| (p,d)).collect();
         // Without a code to try, the fewest bytes say how far it is off. With
         // one that cannot be used, those without its bodies do.
         let least = if made.is_empty() { all.iter().map(|(least, _)| *least).min_by_key(|least| least.bytes).expect("two") } else { alike };
@@ -410,7 +459,7 @@ impl Structured {
 
     /// Nothing in it can move: a table of jump targets would have to as well.
     fn fixed(&self, region: Option<Entered>) -> bool {
-        self.objects || self.calls.is_empty() != region.is_none() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
+        self.objects || self.wide_offsets || self.calls.is_empty() != region.is_none() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
     }
 
     /// Take `program` in place of the code, where it shares anything.
@@ -463,7 +512,7 @@ fn short(target: usize) -> Result<[u8; 2], &'static str> {
 
 impl Program {
     pub(super) fn read(built: &Structured) -> Result<Self, String> {
-        let whole = built.relocs.iter().filter(|r| matches!(r.kind, RelocKind::Recover(_))).map(|r| (r.at, r.len)).collect();
+        let whole = built.relocs.iter().filter(|r| matches!(r.kind, RelocKind::Closed { .. })).map(|r| (r.at, r.len)).collect();
         let data = built.refs.iter().map(|&(at, offset)| (at, Site::Ref(offset)))
             .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k)))))
             .chain(built.calls.iter().map(|&(at, _)| (at, Site::Region))).collect();
@@ -516,7 +565,13 @@ impl Program {
             at += size.remove(&at).unwrap_or(step.item.size());
         }
         let entries: Vec<_> = built.methods.iter().enumerate().filter_map(|(arm, m)| Some((arm, *starts.get(&m.entry?)?))).collect();
-        (self.by, self.kinds) = self.passes(&entries, weights);
+        let mut counts = HashMap::new();
+        for (&head, lp) in &built.heat.heads {
+            let trips = built.heat.trips(head);
+            if let Some(&at) = starts.get(&lp.header) { counts.insert(at, (head, trips)); }
+            if let Some(&at) = lp.body.and_then(|pc| starts.get(&pc)) { counts.insert(at, (head, trips)); }
+        }
+        (self.by, self.kinds) = self.passes(&entries, weights, &counts);
     }
 
     /// Put the code in place of what it was read from. Returns the sites.
@@ -524,6 +579,10 @@ impl Program {
         let bytes = self.bytecode()?;
         // The model and the relocations name places of the code before.
         (built.marks, built.loops_at, built.thin) = Default::default();
+        // Method costs keep their frequencies. Head and body PCs only
+        // describe the inline layout, never the newly shared code.
+        built.heat.heads.clear();
+        built.heat.latches.clear();
         built.calls.clear();
         built.rom.iter_mut().for_each(|(_, sites)| sites.clear());
         built.refs.clear();
@@ -648,7 +707,11 @@ impl Program {
                 Item::Code(bytes) => {
                     out.code.extend(bytes);
                     if step.item.whole() {
-                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind: RelocKind::Recover(bytes.len() - RECOVER.len()), frame: 0 });
+                        let slice = bytes[0] == 0x81;
+                        let wide = slice || bytes[1] == 0x61;
+                        let room = bytes.len() - if slice { 30 } else if wide { 32 } else { 27 };
+                        let kind = RelocKind::Closed { wide, room };
+                        out.relocs.push(RelocSite { at: from, len: bytes.len(), kind, frame: 0 });
                     }
                 }
                 &Item::Push(label) => {
@@ -807,12 +870,12 @@ impl Program {
         let by = |k: usize| &self.kinds[self.by[from[k]]];
         let mut order: Vec<usize> = (0..from.len()).collect();
         order.sort_by_key(|&k| by(k).heat);
-        let (mut left, mut paid, mut saved, mut taken) = (sharing.left.clone(), 0, -body, Vec::new());
+        let (mut left, mut paid, mut saved, mut taken) = (sharing.left.clone(), 0u64, -body, Vec::new());
         let mut best: Option<(i128, isize, usize)> = None;
         for k in order {
             let (bytes, gas) = costs[k];
             if !Sharing::pays(by(k), gas, &mut left) { continue; }
-            paid += by(k).heat * u64::from(gas);
+            paid = paid.saturating_add(by(k).heat.saturating_mul(u64::from(gas)));
             saved += bytes;
             taken.push(k);
             let gain = sharing.objective.gain(saved, sharing.calls, paid, 1);
@@ -1433,6 +1496,41 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn writing_shared_code_retires_the_inline_loop_offsets_before_narrowing() {
+        let (low, words) = super::super::tests::alike(3, 4);
+        let mut built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+        built.heat.heads.insert(1, LoopHeat {
+            trips: Some(7), parents: vec![], fork: 1, header: built.code.len() - 1, body: None,
+        });
+        built.heat.latches.push(1);
+        built.whole.visits = vec![7];
+
+        let mut sites = program("@end 56 end: 00").write(&mut built).unwrap();
+        narrow::apply(&mut built, &mut sites, None);
+
+        assert!(built.heat.heads.is_empty() && built.heat.latches.is_empty());
+        assert_eq!(built.whole.visits, [7]);
+    }
+
+    #[test]
+    fn nested_turns_are_priced_once_per_enclosing_loop() {
+        let p = program("5f outer: 6001 inner: 6002 @inner 57 @outer 57 6003 00");
+        let (by, kinds) = p.passes(&[], &[1], &HashMap::new());
+        let heat = |n| {
+            let at = p.steps.iter().position(|s| s.item == Item::Code(vec![0x60, n])).unwrap();
+            kinds[by[at]].heat
+        };
+        assert_eq!((heat(1), heat(2), heat(3)), (TURNS, TURNS * TURNS, 1));
+        let (by, kinds) = p.passes(&[], &[5], &HashMap::from([(1, (1, 3)), (3, (3, 7))]));
+        assert_eq!(kinds[by[2]].heat, 5 * 3);
+        assert_eq!(kinds[by[4]].heat, 5 * 3 * 7);
+        // When one latch still jumps to the head and another tests at
+        // the foot, both destinations charge the same logical loop.
+        let (by, kinds) = p.passes(&[], &[5], &HashMap::from([(1, (1, 3)), (3, (1, 3))]));
+        assert_eq!(kinds[by[4]].heat, 5 * 3);
+    }
+
+    #[test]
     fn what_passes_an_instruction_is_read_off_the_jumps() {
         // Arrange: a dispatch to `a`, which has a loop and a test that
         // reverts, and to `b`. What names neither returns.
@@ -1443,7 +1541,7 @@ pub(super) mod tests {
         let entries = [(0, program.dest[pushed(&program, 0)]), (1, program.dest[pushed(&program, 1)])];
 
         // Act: `a` weighs 10 and `b` 3.
-        let (by, kinds) = program.passes(&entries, &[10, 3, 1]);
+        let (by, kinds) = program.passes(&entries, &[10, 3, 1], &HashMap::new());
 
         // Assert
         let of = |bytes: &[u8]| { let by = &kinds[by[at(bytes)]]; (by.arms.clone(), by.turns, by.returns, by.heat) };

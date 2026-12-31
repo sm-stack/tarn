@@ -1,5 +1,5 @@
 [profile.default]
 solc_version = "0.8.34"
 evm_version = "osaka"
-out = ".tarn/forge/out"
-cache_path = ".tarn/forge/cache"
+out = "forge-out"
+cache_path = "forge-cache"

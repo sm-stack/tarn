@@ -24,7 +24,7 @@ fn total(items: &[U256]) -> Vec<u8> {
 }
 
 fn world(slots: &[(U256, U256)]) -> World {
-    let mut world = World::new(&load_code("../tests/dynamic/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/dynamic/src/Witness.hex"));
     slots.iter().for_each(|(k, v)| world.set_storage(TARGET, *k, *v));
     world
 }

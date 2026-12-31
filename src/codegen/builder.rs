@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// p, the loop's table pointer, and that pointer after its increment.
 pub(super) struct Builder<'a> {
     pub(super) ordered: bool,
+    pub(super) hot_heads: HashSet<usize>,
     pub(super) low: &'a Lowered,
     pub(super) uses: Vec<u32>,
     pub(super) p: u32,
@@ -132,19 +133,28 @@ pub(super) struct Buffer {
 /// All operations between an `Open` and what takes its bytes after it. They are
 /// in the order of their effects.
 fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
-    use crate::graph::Effect::{Built, Open, Over};
+    use crate::graph::Effect::{Built, Finish, Next, Open, Over, Peek, Quit, ZeroWords};
+    let tables = low.ops.iter().any(|op| matches!(op, LOp::Effect(ZeroWords | Peek, ..)));
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(taken @ (Built(..) | Over(_)), _, mut before) = *op else { continue };
+        let LOp::Effect(taken, _, mut before) = *op else { continue };
+        // An indexed table need never be handed to a Built. Its words
+        // must survive every turn, including spills after the last Peek.
+        let consumer = matches!(taken, Built(..) | Over(_));
+        if !consumer && !(tables && (matches!(taken, Next(_) | Quit(_) | Finish) || taken.exits())) { continue; }
+        let mut takes = consumer;
         let lead = if let Built(_, span) = taken { 32 * span.stored() } else { 0 };
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
+            if matches!(op, Built(..) | Over(_)) { break; }
             if let Open(base) = op {
+                if !takes { break; }
                 let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
                 open.extend((id as usize..=end).map(|id| (id, buffer)));
                 break;
             }
+            takes |= matches!(op, ZeroWords | Peek);
             first = id as usize;
             before = prev;
         }
@@ -207,6 +217,7 @@ impl<'a> Builder<'a> {
             fetched: HashSet::new(),
             table_base: Vec::new(),
             stored: HashMap::new(),
+            hot_heads: HashSet::new(),
             spilled: HashMap::new(),
             pairs: HashMap::new(),
             ahead,
@@ -803,7 +814,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>
                 Some((0, xs.words()[op.operands()..].to_vec())),
             // The answer lies right after the input.
-            LOp::Effect(Recover, xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
+            LOp::Effect(Closed(_), xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
             LOp::Effect(ReplyWord | CodeArg(_) | Data(_), ..) => Some((0, vec![id as u32])),
             LOp::Effect(..) => Some((0, Vec::new())),
             LOp::Ite(..) if self.joins.contains(&id) => None,
@@ -847,7 +858,10 @@ impl<'a> Builder<'a> {
         let Some(turn) = self.turns.get(&head).cloned() else { return };
         let Some(writes) = turn.ops.iter().map(|&id| self.stored_words(id)).collect::<Option<Vec<_>>>() else { return };
         let writes: Vec<(usize, u32)> = writes.iter().flat_map(|(from, words)| words.iter().enumerate().map(move |(i, &w)| (from + 32 * i, w))).collect();
-        let steady = |v: u32| v < turn.steady || matches!(self.low.ops[v as usize], LOp::Num(_));
+        // The head also reads immutable calldata words first mentioned
+        // inside the turn. Their node number need not precede the carries.
+        let steady = |v: u32| v < turn.steady || matches!(self.low.ops[v as usize],
+            LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
         // One word, and nothing else, at a place where the turns store.
         let alone = |at: usize, w: u32| steady(w) && writes.iter().all(|&(to, v)| to + 32 <= at || at + 32 <= to || to == at && self.same_word(v, w));
         for (k, byte) in held.iter_mut().enumerate() {
@@ -863,6 +877,19 @@ impl<'a> Builder<'a> {
                     ahead.push((at, w));
                 }
                 seen.push(at);
+            }
+        }
+        // On a repeated turn a stable hash prefix repays its single store
+        // even when the exit never hashes. The all-writes check includes
+        // overlapping buffers and every path back to the head.
+        if self.hot_heads.contains(&head) {
+            for &id in &turn.ops {
+                let LOp::Hash(count, words) = self.low.ops[id] else { continue };
+                for (i, &w) in words[..count as usize].iter().enumerate() {
+                    let at = MemoryMap::hash_start(self.array_base) + 32 * i;
+                    if !alone(at, w) { break; }
+                    if !ahead.iter().any(|&(a, _)| a == at) { ahead.push((at, w)); }
+                }
             }
         }
         self.held.insert(region, held);

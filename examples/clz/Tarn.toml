@@ -1,8 +1,5 @@
 name = "length"
-entry = "bitLengthEntry"
-theorems = ["scan_correct", "same_length"]
-tarn_path = "../.."
-signatures = ["bitLength(uint256)(uint256)"]
+entry = "Length"
 
 [[test]]
 name = "zero"

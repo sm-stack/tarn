@@ -19,7 +19,7 @@ fn n(x: u64) -> U256 {
 }
 
 fn world() -> World {
-    World::new(&load_code("../tests/names/formal/Witness.hex"))
+    World::new(&load_code("../tests/names/src/Witness.hex"))
 }
 
 fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
@@ -141,7 +141,7 @@ fn after_dispatch(code: &[u8], signature: &str, args: &[U256]) -> (Answer, u64) 
 #[ignore = "requires the generated witness, run make -C tests/names check"]
 fn a_name_costs_no_gas_on_any_path() {
     // Arrange: below `least`, neither, and refused.
-    let code = load_code("../tests/names/formal/Witness.hex");
+    let code = load_code("../tests/names/src/Witness.hex");
     let square = |x: u64| n(x * x);
     let paths = [
         (3, 9, Ok(vec![(square(3) + n(9)) * (square(3) + n(9))])),

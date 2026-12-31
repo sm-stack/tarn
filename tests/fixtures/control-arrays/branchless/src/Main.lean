@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 def branchless (cd : Call) : May (List Word) := kernel_do
   let mut acc := cd 0

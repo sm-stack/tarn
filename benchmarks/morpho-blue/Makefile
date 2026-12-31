@@ -33,8 +33,8 @@ check:
 	test ! -f out/facets.json
 	grep -q '^def asks' out/Witness.lean
 	test $$(($$(tr -d '[:space:]' < out/Witness.hex | wc -c) / 2)) -le $(MOST)
-	cd formal && lake build +Spec
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake build +Spec
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 fetch:

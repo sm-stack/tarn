@@ -1,5 +1,5 @@
 name = "rlp"
-tarn_path = "../../../.."
+entry = "RlpTable"
 
 [[test]]
 name = "empty list"

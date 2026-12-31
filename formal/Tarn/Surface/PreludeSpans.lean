@@ -2,6 +2,7 @@
    the kernel and its graph format. Only look inside reachable declarations
    from the user's source tree. Read parsed syntax so comments and strings are skipped. -/
 import Tarn.Prelude
+import Tarn.Tx.Tables
 
 namespace Tarn.Project
 open Lean Elab Command
@@ -24,12 +25,13 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
+  let handlers := ((Tx.External.tables.getState env).find? (·.1 == entry)).map Prod.snd |>.getD #[]
+  let routes := handlers.filterMap fun n => (ABI.routes.getState env).find? (·.1 == n)
+  if !routes.isEmpty then rows.modify (·.push s!"{entry} wrapper\n")
   for (target, _) in Library.implementations.getState env do
     if all.contains target then rows.modify (·.push s!"{entry} impl {target}\n")
-  let routes := ABI.routes.getState env
   let errors := ABI.errors.getState env ++ errors
   if !routes.isEmpty then
-    rows.modify (·.push s!"{entry} wrapper\n")
     for (f,sig) in routes do
       let .ok (id, arity, _) := ABI.route sig | continue
       let r ← findDeclarationRanges? f
@@ -114,16 +116,6 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
       if s.isOfKind ``Prelude.zeroArray then
         site "anew"
         record scope "anew" line
-      if s.getNumArgs > 0 && ["dispatch!", "dispatchMay!"].contains s[0].getAtomVal then
-        for item in s.getArgs do
-          for route in item.getArgs do
-            if let `(($abi:str, $_)) := route then
-              if let .ok (sig, arity, _) := ABI.route abi.getString then
-                let routeLine := (map.toPosition (route.getPos?.getD p)).line
-                record scope "abi" routeLine s!"{sig} {arity} {abi.getString}"
-            if let `(($sig:num, $arity:num, $_, $abi:str)) := route then
-              let routeLine := (map.toPosition (route.getPos?.getD p)).line
-              record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
       if s.getNumArgs == 2 && s[0].getAtomVal == "require!" then site "require"
       -- A requirement with bytes of its own, or a revert.
       if s.getNumArgs > 2 && s[0].getAtomVal == "require!" || s.getNumArgs == 2 && s[0].getAtomVal == "revert!" then
@@ -177,8 +169,6 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
     record f.toString "def" start.line (if Read.plainFn.hasTag env f then "frame" else "-")
     let (s, _, _) := Parser.parseCommand ctx {env, options := ← getOptions}
       {pos := map.ofPosition start} {}
-    if s.isOfKind ``Prelude.errorDecl then
-      if let some code := info.value.nat? then record f.toString "errorDecl" start.line (toString code)
     visit f.toString s
   IO.FS.writeFile file (String.join (← rows.get).toList)
 

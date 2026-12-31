@@ -1,6 +1,6 @@
-import Tarn.Spec
+import Tarn.Tx.Spec.Pure
 
-open Tarn Tarn.Tx Tarn.Surface Tarn.Spec Std.WP
+open Tarn Tarn.Tx Tarn.Surface Std.WP
 set_option experimental.vcgen true
 
 namespace SpecTest

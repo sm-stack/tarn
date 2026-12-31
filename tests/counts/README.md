@@ -22,7 +22,7 @@ came out true, before the list as in a turn.
 [count.rs](../../src/project/count.rs) has the same loops without such a test, or
 with one that says nothing of the count, which `tarn build` refuses.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of any
 length. It says nothing of gas, and nothing of what the source computes: that
 `twice` finds a word that is there twice is tested and not proved.
 [Negative.lean](formal/Negative.lean) has changes of one place in the runtime,

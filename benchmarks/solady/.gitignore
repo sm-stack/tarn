@@ -1,9 +1,9 @@
-*/formal/.lake/
+*/src/.lake/
 */out/
-*/formal/Witness.lean
-*/formal/Witness/
-*/formal/Witness.hex
-*/formal/Creation.lean
+*/src/Witness.lean
+*/src/Witness/
+*/src/Witness.hex
+*/src/Creation.lean
 forge-out/
 forge-cache/
 cache/

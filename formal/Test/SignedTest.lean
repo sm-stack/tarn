@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 -- Negation must require an explicit opt-in outside checked syntax.
 open Lean Elab Command in
 run_cmd liftTermElabM do
@@ -19,37 +19,33 @@ run_cmd do
   for name in ["int0", "int7", "int12", "int264", "int08", "uint128"] do
     unless (ABI.signedBits? name).isNone do throwError "unexpected signed type {name}"
 
-error! Negative(int128 small, int256 large)
+error! Negative (small : I128) (large : I256)
 
-@[external] def signedPair (x : I128) (y : I256) : May (I128 × I256) := kernel_do
+def signedPair (x : I128) (y : I256) : Tx (List Nat) := do
   if y < 0 then throw (Negative x y)
-  return (x / 2, y >>> 1)
+  return [(x / 2).val, (y >>> 1).val]
 
-@[external] def smaller (x : I128) (y : I256) : I256 :=
+def smaller (x : I128) (y : I256) : Pure I256 :=
   let a : I256 := ⟨x.val, x.bound⟩
-  if a ≤ y then a else y
+  pure (if a ≤ y then a else y)
 
 def lanes (a b : IntN 8) := (a % b, decide (a > b))
-plain_kernel lanes
 
-run_cmd do discard <| Prelude.exportContract `Tarn.SignedTest.router
-plain_kernel router.entry
-
-/-- info: 'Tarn.SignedTest.router.entry.specialized.same' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms router.entry.specialized.same
+contract router [signedPair "signedPair(int128,int256)(int128,int256)", smaller]
 
 private def response (cd : Call) : Bool × List Nat :=
-  match router.entry cd with
-  | .ok words => (true, words)
-  | .error bytes => (false, bytes)
+  match router ⟨cd,0,false,0,⟨0,0,1,0,0,0,0,0,0,0,fun _ => 0,fun _ => 0,0⟩⟩
+      ⟨⟨fun _ => 0,fun _ => 0,0⟩,[]⟩ with
+  | .pure words _ => (true, words)
+  | .reverts bytes => (false, bytes)
+  | _ => (false, [1])
 
 private def input (selector : Nat) (args : List Nat) : Call :=
   let bytes := selectorBytes selector ++ args.flatMap wordBytes
   ⟨fun i => bytes[i]?.getD 0, bytes.length, 0, { hash := fun _ => 0 }⟩
 
-example : response (input 0xe39bd805 [W-7,6]) = (true, [2,0,0,W-3,3]) := by decide +kernel
-example : response (input 0xa5b1610b [W-7,W-6]) = (true, [1,0,0,W-7,0]) := by decide +kernel
+example : response (input 0xe39bd805 [W-7,6]) = (true, [W-3,3]) := by decide +kernel
+example : response (input 0xa5b1610b [W-7,W-6]) = (true, [W-7]) := by decide +kernel
 example : response (input 0xa5b1610b [2^127,0]) = (false, []) := by decide +kernel
 example : response (input 0xe39bd805 [W-2^127-1,0]) = (false, []) := by decide +kernel
 example : response (input 0xe39bd805 [1,W-1]) = (false, (Negative 1 (-1))) := by decide +kernel
@@ -66,8 +62,9 @@ example : ((-7 : I128) >>> 1).val = W-4 := rfl
 example : ((-128 : IntN 8) / -1).val = W-128 := by decide +kernel
 example : ((127 : IntN 8) + 1).val = W-128 := by decide +kernel
 
+def bad (x : IntN 12) := x
 /-- error: IntN width must be a multiple of 8 from 8 to 256 -/
 #guard_msgs in
-@[external] def bad (x : IntN 12) := x
+contract badEntry [bad]
 
 end Tarn.SignedTest

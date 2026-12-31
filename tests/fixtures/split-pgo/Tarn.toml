@@ -1,10 +1,5 @@
 name = "splitLoop"
 entry = "splitLoop"
-tarn_path = "../../.."
-
-[build]
-max_module_bytes = 425
-max_contracts = 2
 
 [[test]]
 name = "rounds"

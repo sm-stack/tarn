@@ -10,11 +10,11 @@ against actual `tarn check` output.
 
 | | Stateless | Stateful |
 | --- | --- | --- |
-| Create | `tarn init` | `tarn init --tx` |
+| Create | `tarn init` | `tarn init` |
 | Method type | `Pure α` | `View α`, `Query α`, or `Tx α` |
 | Capabilities | Calldata, hashes, precompiles | Also storage, events, `msg.sender`, and external calls |
-| Source file | `src/Main.lean` | `formal/Main.lean` |
-| Specifications | [`Tarn.Spec`](user-guide.md#prove-a-property-of-a-contract) | [`Tarn.Tx.Claims`](user-guide.md#say-what-a-method-does) |
+| Source file | `src/Main.lean` | `src/Main.lean` |
+| Specifications | [`Tarn.Tx.Spec.Auto`](user-guide.md#prove-a-property-of-a-contract) | [`Tarn.Tx.Claims`](user-guide.md#say-what-a-method-does) |
 
 Stateful projects were added after `v0.1.0-beta.1` and require a `tarn` binary
 built from source.
@@ -42,18 +42,14 @@ Separate computation from state effects. Pure helpers have concise one-line
 specifications, leaving each external method to read cleanly as a sequence of
 checks, storage updates, events, and calls.
 
-Choose the pure helper type for your project kind:
-
-- In a stateless project, use a `Pure` helper in `tarn_do`, or a plain function
-  when nothing can revert.
-- In a stateful project, use a `View` helper that reads no storage, or a plain
-  function over words such as `U256 → U256`. A stateless `Pure` function reads
-  calldata only and does not typecheck inside `Tx`.
+Choose the narrowest grade a helper needs. Use a plain function for total
+arithmetic, `Pure` for calldata and checked operations, `View` to read state,
+and `Tx` for writes, events and calls. A `tarn_do` block can lift a `Pure`
+action into `View` and a `View` action into `Tx`.
 
 **Before.** This compiles, but obscures intent:
 
 ```lean
-@[external "withdraw(uint256)"]
 def withdraw (amount : U256) : Tx Unit := tarn_do
   let taken ← tload 0
   Core.req (taken = 0) []
@@ -69,6 +65,8 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
   let left ← credit - amount
   Till.accounts.credit.set (Address.ofWord sender) left
   tstore 0 0
+
+contract [withdraw "withdraw(uint256)"]
 ```
 
 The fee rounding is hidden inside the method, storage is updated after the
@@ -85,7 +83,6 @@ def feeOn (amount feeBps : U256) : View U256 := tarn_do
   let fee ← scaled / (10000 : U256)
   return fee
 
-@[external "withdraw(uint256)"]
 def withdraw (amount : U256) : Tx Unit := tarn_do
   ReentrancyGuard.guarded lock do
     -- Checks
@@ -103,13 +100,15 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
     Withdrawn.emit who amount fee
     -- Interactions
     SafeERC20.transfer (← Till.token.get) who sent
+
+contract [withdraw "withdraw(uint256)"]
 ```
 
 A stateless contract has no state effects beyond reverts. Apply the same split
 between a validating entry method and a focused computation helper:
 
 ```lean
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 /-- What `amount` is worth in shares, rounded down. -/
@@ -118,18 +117,19 @@ def sharesFor (amount supply assets : U256) : Pure U256 := tarn_do
   let shares ← scaled / assets
   return shares
 
-@[external]
 def quote (amount fee supply assets : U256) : Pure U256 := tarn_do
   require! assets != 0, stringPayload "no assets"
   let net ← amount - fee
   let shares ← sharesFor net supply assets
   return shares
+
+contract [quote]
 ```
 
 Document rounding direction in a doc comment and prove it in your spec. Helpers
 in the same file need no annotation: Tarn automatically inlines helper
 definitions in the same file. In a stateful project, a helper imported from
-another module needs `tx_inline <helper>` before `tx_dispatch`.
+another module needs `tx_inline <helper>` before `contract`.
 
 ## Use the standard modules
 
@@ -261,7 +261,7 @@ chose, and emits the same theorem regardless of optimization choices. Avoid
 manual micro-optimizations in source:
 
 - splitting or duplicating helpers to influence code placement,
-- reordering methods in `tx_dispatch` by call frequency,
+- reordering methods in `contract` by call frequency,
 - inverting conditions to save a jump,
 - manually splitting a contract because it exceeds the size cap.
 
@@ -292,7 +292,7 @@ for size savings (`max_regress`). Tune these only after measuring.
 `tarn build` proves that the bytecode matches `Main.lean`. A `Spec.lean` proves
 that `Main.lean` matches your intended protocol properties. See
 [Say what a method does](user-guide.md#say-what-a-method-does) for the claim
-predicates and `tx_spec` tactic. Follow five habits:
+predicates and `tarn_spec` tactic. Follow five habits:
 
 1. **Pair partial and total claims.** `Tx.OnSuccess` holds vacuously for a
    method that always reverts. Pair it with `Tx.Succeeds` (stating when calls
@@ -311,10 +311,10 @@ predicates and `tx_spec` tactic. Follow five habits:
 ## A whole contract
 
 A till contract holding an ERC-20 token for multiple accounts and charging a
-withdrawal fee. Here is `formal/Main.lean`:
+withdrawal fee. Here is `src/Main.lean`:
 
 ```lean
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Constructor
 import Tarn.Tx.Std
 
@@ -346,20 +346,16 @@ def feeOn (amount feeBps : U256) : View U256 := tarn_do
 /-- The transient slot of the lock. -/
 abbrev lock : Nat := 0
 
-@[external "feeBps()(uint16)"]
 def feeBps : View U256 := Till.feeBps.get
 
-@[external "creditOf(address)(uint256)"]
 def creditOf (who : Address) : View U256 := Till.accounts.credit.get who
 
-@[external "setFee(uint256)"]
 def setFee (bps : U256) : Tx Unit := tarn_do
   Ownable.only Till.owner.field
   Core.req (bps ≤ 1000) (FeeTooHigh bps)
   Till.feeBps.set bps
   FeeSet.emit bps
 
-@[external "deposit(uint256)"]
 def deposit (amount : U256) : Tx Unit := tarn_do
   ReentrancyGuard.guarded lock do
     let who := Address.ofWord (← caller)
@@ -368,7 +364,6 @@ def deposit (amount : U256) : Tx Unit := tarn_do
     Account.credit.setAt account credit
     SafeERC20.transferFrom (← Till.token.get) who (Address.ofWord (← address)) amount
 
-@[external "withdraw(uint256)"]
 def withdraw (amount : U256) : Tx Unit := tarn_do
   ReentrancyGuard.guarded lock do
     -- Checks
@@ -387,7 +382,7 @@ def withdraw (amount : U256) : Tx Unit := tarn_do
     -- Interactions
     SafeERC20.transfer (← Till.token.get) who sent
 
-tx_dispatch dispatch [feeBps, creditOf, setFee, deposit, withdraw]
+contract dispatch [feeBps "feeBps()(uint16)", creditOf "creditOf(address)(uint256)", setFee "setFee(uint256)", deposit "deposit(uint256)", withdraw "withdraw(uint256)"]
 
 def construct (owner token : Address) : Tx Unit := tarn_do
   Till.owner.set owner
@@ -396,7 +391,7 @@ def construct (owner token : Address) : Tx Unit := tarn_do
 tx_constructor create := construct
 ```
 
-And this is `formal/Spec.lean`, with `"Spec"` added to `roots` in
+And this is `src/Spec.lean`, with `"Spec"` added to `roots` in
 `formal/lakefile.toml`:
 
 ```lean
@@ -414,30 +409,30 @@ def owner (s : Own) : Nat := (Till.owner.field.value s).val
 theorem feeOn_value (amount bps : U256) :
     Tx.OnSuccess .any (fun _ _ => True) (liftM (feeOn amount bps)) fun _ s out t =>
       out.val = amount.val * bps.val / 10000 ∧ t = s := by
-  tx_spec
+  tarn_spec
 
 /-- It returns for every amount whose product fits. -/
 theorem feeOn_returns (amount bps : U256) :
     Tx.Succeeds .any (fun _ _ => amount.val * bps.val < W) (liftM (feeOn amount bps)) fun _ _ _ _ => True := by
-  tx_spec
+  tarn_spec
 
 /-- A call of `setFee` that returned was the owner's, and set the fee alone. -/
 theorem setFee_result (bps : U256) :
     Tx.OnSuccess .any (fun _ _ => True) (setFee bps) fun cd s _ t =>
       cd.sender = owner s ∧ bps.val ≤ 1000 ∧ fee t = bps.val ∧ owner t = owner s := by
-  tx_spec [fee, owner]
+  tarn_spec [fee, owner]
 
 /-- The owner can set any fee of up to a tenth. -/
 theorem setFee_succeeds (bps : U256) :
     Tx.Succeeds .any (fun cd s => cd.static = false ∧ cd.sender = owner s ∧ bps.val ≤ 1000) (setFee bps)
       fun _ _ _ t => fee t = bps.val := by
-  tx_spec [fee, owner]
+  tarn_spec [fee, owner]
 
 /-- Anyone else is refused, with their address in the error. -/
 theorem setFee_refused (bps : U256) :
     Tx.RevertsWith .any (fun cd s => cd.sender ≠ owner s) (setFee bps)
       fun cd _ => Ownable.unauthorized (Address.ofWord cd.sender) := by
-  tx_spec [owner]
+  tarn_spec [owner]
 
 /-- The deployed code, called with `setFee(uint256)` as Solidity encodes it. -/
 theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value = 0) (writes : cd.static = false)
@@ -459,6 +454,6 @@ theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value 
 
 To keep the example concise, fee withdrawal is omitted, and `Spec.lean` omits
 `deposit` and `withdraw` (whose specs state assumptions on external token
-responses). See [tests/std](../tests/std/formal/Spec.lean) for proofs under
-`Locked lock` and [examples/vault](../examples/vault/formal/Spec.lean) for
+responses). See [tests/std](../tests/std/src/Spec.lean) for proofs under
+`Locked lock` and [examples/vault](../examples/vault/src/Spec.lean) for
 proofs under `Reentered dispatch`.

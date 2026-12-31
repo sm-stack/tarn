@@ -23,115 +23,24 @@ Each WOTS+C signature starts with a four-byte counter followed by 40 nodes.
 The checksum adds nibbles in parallel, first within bytes and then in
 16-bit lanes. A valid layer advances its chains exactly 225 times.
 
-## Osaka measurements
+## Ordered execution
 
-The current verifier uses **79,193 gas on `key0_0`**. All 17 FORS openings
-and all 40 WOTS+C chains fit in one 24,558-byte runtime. That leaves
-**18 bytes** under EIP-170. The WOTS+C code runs once per layer.
+The entry checks offsets against the remaining calldata size. It accepts
+unaligned offsets and omitted final padding as the Solidity implementation
+does. The compiler checks every packed byte append and the hash of the
+resulting buffer. Each WOTS+C endpoint runs a loop for the remaining steps
+of its digit. This keeps the code small at the cost of more loop control
+and address arithmetic than the former inlined verifier.
 
-| Build | Runtime bytes | EIP-170 headroom | `key0_0` gas | Valid range (10) | Valid mean |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Tarn, jump table | 14,916 | 9,660 | 87,422 | 87,381–87,566 | 87,470.5 |
-| Tarn, split guard | 24,272 | 304 | 85,001 | 84,956–85,265 | 85,099.3 |
-| **Tarn, fully inlined chains (current)** | **24,558** | **18** | **79,193** | **79,163–79,241** | **79,203.9** |
-| Upstream Solidity | 11,918 | 12,658 | 89,958 | 89,954–90,091 | 90,019.8 |
-
-On `key0_0`, the current build saves 8,229 gas over the jump table build,
-5,808 over the split guard build and 10,765 over Solidity. Across ten
-valid signatures, Tarn saves 10,758–10,879 gas per call over Solidity,
-averaging 10,815.9 gas (12.0%).
-
-| Rejection case | Current Tarn | Solidity |
-| --- | ---: | ---: |
-| Wrong sum (6) | 79,147–79,276 | 25,049–67,257 |
-| Wrong root (21) | 79,159–79,241 | 89,787–90,223 |
-
-Foundry's `lastCallGas` measures callee execution on identical calls,
-excluding transaction and calldata charges. The split guard comparison uses
-`evmrun prof` on the same fixtures. Solidity can exit early on a bad checksum.
-Tarn computes all three layers before checking the sums. The Solidity build
-uses 0.8.39 via IR with 1,000,000 optimizer runs. Tarn uses 10,000 runs.
-
-A second build also used 79,193 gas on `key0_0` and produced the same
-24,558 bytes. The ten valid signatures again averaged 79,203.9 gas.
-The decoded runtime and the fresh audit both yielded the same SHA-256 digest
-`0ccee0611cfa2055fa9599bc57f6a44dee9a7975cb5aaf8723dc33980126916e`.
-
-### How the 16-byte dispatch works
-
-The planner inlines 17 FORS calls with 170 `PrefixMul` fusions and all
-20 `chainPair` calls. The five remaining frames are `forest`, `wotsLeaf`,
-`layer5`, `layer20` and `accepts`.
-
-Each layer complements its digest once. Nibble `i` of the complemented
-word is the remaining step count, `15 - digit`. A single switch covers
-counts 0 through 15. Count 0 returns the input unchanged. The other
-15 cases share the seed and address stores and fall through successive
-hash steps. The compiler can stage those stores before dispatch because
-the zero-step case does not read or write scratch memory.
-
-For shift `b = 252 - 4*i`, the destination is
-`base - ((counts >> (b - 4)) & 0xf0)`. Each next shift supplies the
-witness for the preceding dispatch. For the last chain, the high eight
-bytes of `counts >> 92` supply the zero suffix of the public-key address.
-The bridge proves these bytes are zero. Keeping each private shift and
-mask with its switch lets the checker recognize both dispatches in a pair.
-
-The plan has 40 `WAYS` records. Each corresponding `ways` row in the gas
-file has 16 destinations spaced 16 bytes apart. The first destination
-is the zero-step join. The last starts the 15-hash chain, 240 bytes earlier.
-
-| Executed opcode on `key0_0` | Split guard | Fully inlined chains |
-| --- | ---: | ---: |
-| `BYTE` | 104 | 0 |
-| `PUSH32` | 106 | 2 |
-| `LT` | 123 | 3 |
-| `JUMPI` | 328 | 208 |
-| `JUMP` | 154 | 136 |
-| `MSTORE` | 1,696 | 1,611 |
-| `KECCAK256` | 900 | 900 |
-
-The two remaining `PUSH32` instructions load constants. There are no jump
-tables. The 120 removed comparisons and conditional jumps correspond to
-40 chains across three layers. The hashes still cost 39,540 gas.
-
-### Verification results
-
-Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
-matched the pinned upstream fixtures, and all 552,000 single-bit mutations
-were rejected by both verifiers.
-
-`tarn build --proof-only -j 2` checked 190 proof modules and both tamper tests.
-`tarn audit -j 2` matched all 24,558 bytes to `Verified.code` and ran
-`leanchecker --fresh AuditReplay` with only `[propext, Quot.sound]`.
-
-The [Mathlib bridge](#optional-lean-bridge) rebuilt successfully against
-the Tarn library on `main`. Its graph and frame list matched the exports
-in `.tarn/` byte for byte. All six `#guard_msgs` axiom checks passed for
-the three upstream theorems, `Verified.bytecode` and the two bytecode
-theorems in [Functional.lean](bridge/Functional.lean).
+On Osaka, the first valid vector (`key0_0`) uses 178,169 execution gas
+with 1,910 runtime bytes. The previous build used 79,193 gas and 24,558 bytes.
 
 ## Reproduce
 
-From this directory, use Lean 4.36.0 and Foundry with the repository's
-`tarn` and `evmrun` on PATH.
-
-```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
-tarn test
-tarn build -j 2 --opt-jobs 2
-tarn audit --summary
-tarn audit -j 2
-RAYON_NUM_THREADS=2 forge test -vv
-evmrun prof .tarn/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
-```
-
-The optimizer profiles two [calls](fixtures/) from `test/vectors.bin`,
-the valid `key0_0` signature and the invalid `sum_below_layer0` signature.
-Foundry deploys the generated `.tarn/out/Sphincs160Deploy.sol` and the
-unmodified upstream Solidity source side by side. Tarn's audit checks the
-compiled statement, two negative proof tests and a fresh kernel replay.
-The contract package has no dependency on the optional bridge.
+Run `make build` and `make lean` at the repository root, then `make gate`
+here. The gate compiles the first fitting ordered layout, checks the full
+`Statements.Verified.bytecode` proof, audits the claim with strict axiom
+checks and runs the Forge comparison on Osaka.
 
 ## Differential tests
 
@@ -152,7 +61,12 @@ The suite distinguishes a returned false from an empty revert. For a quick
 comparison run
 `forge test -vv --match-test 'testVectors|testEncodings'`.
 
-## Optional Lean bridge
+## Historical Lean bridge
+
+The following bridge results describe the previous stateless runtime.
+The ordered proof checks the new verifier against its bytecode. The
+upstream and EthLib bridges still require the earlier helper equations
+and stock theorem.
 
 Run these commands after `tarn build` with the same environment as above.
 The build imports upstream's `Statements.Correctness` and `Statements.Security`.
@@ -170,7 +84,7 @@ The Lake package imports Tarn from `../../../formal` and the pinned upstream
 relative to the bridge directory. It lists exact module names so Lake leaves
 `Statements.Correctness` and `Statements.Security` to upstream. If regenerating
 a different runtime changes the proof part count, match the wrapper's
-`ArtifactPart` entries to the names in `.tarn/Artifact.modules` before rebuilding.
+`ArtifactPart` entries to the names in `src/Artifact.modules` before rebuilding.
 
 ### What the bridge proves
 
@@ -260,7 +174,7 @@ probability by q × 2⁻¹⁵⁹, counting direct and final verification queries
 The bridge proves functional equivalence under concrete Keccak. It does
 not establish a random permutation security bound for a fixed permutation.
 
-## Level 3 EthLib execution
+## Historical Level 3 EthLib execution
 
 [Composition.lean](bridge/Composition.lean) relates the 24,558-byte runtime
 to upstream `leanSphincs.Spec.verify` evaluated with concrete Keccak.
@@ -333,7 +247,7 @@ above, run from the repository root. This optional target is outside CI,
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 bridges/ethlib/fetch.sh
 make -C benchmarks/lean-sphincs-160 check-composition
-cast keccak "0x$(cat benchmarks/lean-sphincs-160/.tarn/out/sphincs160.hex)"
+cast keccak "0x$(cat benchmarks/lean-sphincs-160/out/sphincs160.hex)"
 cast sig 'verify(bytes32,bytes32,bytes32,bytes32,bytes)'
 ```
 

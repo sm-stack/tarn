@@ -31,6 +31,7 @@ pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: u
     if built.objects {
         for (_, id) in &mut built.calls { *id = *source.get(id).ok_or("missing source call")?; }
     }
+    built.heat.counted = built.heat.counted.iter().filter_map(|(id, &n)| Some((*source.get(id)?, n))).collect();
     for line in built.plan.lines_mut() {
         if let PlanLine::Numbered { id, .. } = line {
             *id = *source.get(id).ok_or("missing source frame")?;
@@ -206,7 +207,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         peaks.insert(number, summary);
     }
     depth::frame(&main, base, own.map_or(0, |args| args + 1), 0, &peaks).map_err(LayoutError::StackDepth)?;
-    if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
+    if base == 0 && !main.wide_offsets && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
         narrow::apply(&mut main, &mut [], frame.analysis.map(|a| &a.jumps));
     }
     main.notes.extend(notes);
@@ -216,7 +217,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
     let data = main.data.len() + functions.values().map(|f| f.built.data.len()).sum::<usize>();
     main.objects = opt.project && (opt.objects
         || !opt.allow_oversize && (size > crate::pack::CODE_LIMIT || size + data > 65536));
-    if !main.objects && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
+    if !main.objects && !main.wide_offsets && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         main.caller_end = main.caller_end.max(function.built.caller_end);

@@ -6,7 +6,7 @@ use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
 
 const SENDER: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
-/// `Child.code` in tests/create/formal/Main.lean.
+/// `Child.code` in tests/create/src/Main.lean.
 const CHILD: [u8; 26] = [
     0x60, 0x20, 0x60, 0x1a, 0x5f, 0x39, 0x5f, 0x51, 0x5f, 0x55, 0x67, 0x5f, 0x54, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3,
     0x5f, 0x52, 0x60, 0x08, 0x60, 0x18, 0xf3,
@@ -43,7 +43,7 @@ fn left(bytes: &[u8]) -> U256 {
 }
 
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/create/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/create/src/Witness.hex"));
     world.fund(SENDER, n(1_000_000));
     world
 }
@@ -63,7 +63,7 @@ fn salt(x: u64) -> [u8; 32] {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/create check"]
 fn the_runtime_ends_in_the_initcode_of_the_child() {
-    assert!(load_code("../tests/create/formal/Witness.hex").ends_with(&CHILD));
+    assert!(load_code("../tests/create/src/Witness.hex").ends_with(&CHILD));
 }
 
 #[test]

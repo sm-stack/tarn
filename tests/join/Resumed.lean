@@ -1,4 +1,4 @@
-/- `tx_segments` over three modules: First and Second make a part each, and this
+/- `tx_segments` over three modules: First schedules checks and Second checks a bin, and this
    file states the claim as Statements does. What an earlier module has is
    compared, so a theorem of another statement, or another entry, code or cut
    under a name, is refused. `make check` runs this file. -/
@@ -7,18 +7,17 @@ import Wrong
 
 open Lean Elab Command
 
-/-- The theorems of `Verified` that `m` has. -/
-def count (env : Environment) (m : Name) : Nat :=
-  match env.getModuleIdx? m with
-  | none => 0
-  | some i => (env.header.moduleData[i.toNat]!.constants.filter fun
-      | .thmInfo c => `Verified |>.isPrefixOf c.name
-      | _ => false).size
-
 run_cmd do
   let env ← getEnv
-  let (a,b) := (count env `First,count env `Second)
-  unless 10 ≤ a && 10 ≤ b do throwError "{a} and {b} theorems"
+  let jobs := (Tarn.Tx.DAG.Resume.jobs.getState env).filter fun j => j.space == `Verified
+  let first := jobs.filter fun j => j.index == 1
+  unless !first.isEmpty && jobs.size > first.size do throwError "expected multiple bins"
+  for job in jobs do
+    let name := job.space ++ job.name
+    if job.index == 1 then
+      unless env.contains name && env.getModuleIdxFor? name == env.getModuleIdx? `Second do
+        throwError "missing sibling proof {name}"
+    else if env.contains name then throwError "unexpected sibling proof {name}"
   if env.contains `Verified.bytecode then throwError "the claim is there"
 
 namespace Verified

@@ -1,6 +1,5 @@
 name = "stress"
 entry = "stress"
-tarn_path = "../../../.."
 
 [[test]]
 name = "full"

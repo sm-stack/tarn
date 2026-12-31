@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 open Tarn.Surface.Pure hiding foldRange mapRange
 

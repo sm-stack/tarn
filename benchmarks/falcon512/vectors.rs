@@ -259,8 +259,8 @@ fn measure(name: &str, data: &[u8], gas: u64) {
 fn main() {
     check_transform();
     let cases = kats(&std::env::args().nth(1).expect("KAT file"));
-    let code = load_code(".tarn/out/falcon512.hex");
-    let init = load_code(".tarn/out/falcon512.creation.hex");
+    let code = load_code("out/Witness.hex");
+    let init = evmrun::init_code(&code);
     assert!(code.len() <= 24576);
     let mut world = World::new(&code);
     let deployed = world.create(&[0; 32], &init).unwrap();

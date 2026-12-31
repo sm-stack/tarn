@@ -1,13 +1,12 @@
 name = "standalone"
-entry = "next"
-tarn_path = "../../../.."
+entry = "dispatch"
 [[test]]
 name = "some"
-selector = "00000000"
+selector = "edd004e5"
 args = [3]
 returns = [1, 4]
 [[test]]
 name = "none"
-selector = "00000000"
+selector = "edd004e5"
 args = [8]
 returns = [0, 0]

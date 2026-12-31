@@ -470,7 +470,7 @@ def lowerValue (rhs : Expr) (inline : NameSet) (links : Array Name := #[]) (shar
         let v ← withCanUnfoldPred (fun _ c => pure (c.name.getPrefix != `Tarn)) (boundedHead e)
         if v != e then return .visit {expr := v}
       if inline.contains n || n == ``CallArray.get || n == ``CallArray.Reader.read || ((`Tarn.Surface).isPrefixOf n && !plainFn.hasTag env n) || n == ``currentCall || n == ``hashTwo || n == ``Word256.read || n == ``IntN.read || n == `Tarn.Bytes32.high18 ||
-          n == `Tarn.Prelude.BytesSlice.hash || n == `Tarn.Prelude.BytesSlice.readByte then
+          n == `Tarn.CallArray.hash || n == `Tarn.CallArray.readByte || n == `Tarn.CallArray.keccak || n == `Tarn.CallArray.byteAt || n == `Tarn.CallArray.wordAtCtx || n == `Tarn.CallArray.sliceCtx || n == `Tarn.CallArray.readBytes18 || n == `Tarn.CallArray.readBytes4 then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
           return .visit {expr := ← if share then exposeFlags b else pure b}
     methods.pre e

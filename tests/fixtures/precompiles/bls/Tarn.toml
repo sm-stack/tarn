@@ -1,5 +1,4 @@
 name = "bls"
-tarn_path = "../../../.."
 
 [[test]]
 name = "bls_pairing_e(2*G1,3*G2)=e(6*G1,G2)"

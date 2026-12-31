@@ -65,6 +65,12 @@ private def lookup (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Na
       match Nat.blt j i with
       | true => cd.toCall (lookup x g cd hash e n j)
       | false => value g cd e i
+    -- Keep conditional selections on the same trie path as arithmetic.
+    -- Falling back to den here forces the entire preceding graph.
+    | some (.ite t a b) =>
+      match allBelowB i [t,a,b] with
+      | true => choose (lookup x g cd hash e n t) (lookup x g cd hash e n a) (lookup x g cd hash e n b)
+      | false => value g cd e i
     | some (.hashOf ps) =>
       match cutsOf ps with
       | some (xs,cuts) =>
@@ -87,6 +93,47 @@ private def lookup (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Na
       | true => scalar op (xs.map (lookup x g cd hash e n))
       | false => value g cd e i
     | _ => value g cd e i
+
+/- A shared arithmetic node is computed once, even if it is reached with
+    different amounts of fuel along different paths in the expression. -/
+section
+variable (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kernel.Env)
+
+def Computes (i a : Nat) := ∀ n, i < n → lookup x g cd hash e n i = a
+
+theorem computedLeaf (i a : Nat) (h : ∀ n, lookup x g cd hash e (n+1) i = a) :
+    Computes x g cd hash e i a := by
+  intro n lt
+  cases n with
+  | zero => contradiction
+  | succ n => exact h n
+
+inductive Inputs : List Nat → List Nat → Prop where
+  | nil : Inputs [] []
+  | cons (i a : Nat) (is' vs : List Nat) : Computes x g cd hash e i a → Inputs is' vs → Inputs (i::is') (a::vs)
+
+theorem computedOp (i : Nat) (o : Tarn.Op) (xs as' : List Nat)
+    (ok : node? x i = some (.op o xs)) (lt : allBelowB i xs = true)
+    (args : Inputs x g cd hash e xs as') :
+    Computes x g cd hash e i (scalar o as') := by
+  intro n hi
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    rw [lookup,ok]
+    have words : xs.map (lookup x g cd hash e n) = as' := by
+      clear ok
+      replace lt := allBelowB_sound _ lt
+      induction args with
+      | nil => rfl
+      | cons j a js vs h _ ih =>
+        rw [List.map_cons, h n (Nat.lt_of_lt_of_le lt.1 (Nat.le_of_lt_succ hi)), ih lt.2]
+    simp only [lt,words]
+
+theorem computedAt (i a : Nat) (lt : Nat.blt i x.size = true)
+    (h : Computes x g cd hash e i a) : a = lookup x g cd hash e x.size i :=
+  (h x.size (Nat.blt_eq.mp lt)).symm
+end
 
 private theorem den_read {g : Nodes} {cd : TxCall} {e i x} (h : Kernel.nodeAt g i = some (.read x)) (lt : x < i) :
     value g cd e i = cd.toCall (value g cd e x) := by
@@ -134,6 +181,11 @@ private theorem lookup_eq {x : Graph} {g : Nodes} (ok : x.Valid g) (cd : TxCall)
       · rename_i lt
         rw [ih]
         exact (den_read hn (Nat.blt_eq.mp lt)).symm
+      · rfl
+    · split
+      · have lt := allBelowB_sound _ ‹_›
+        rw [ih]
+        exact (Kernel.den_ite _ _ _ _ _ hn lt.1 lt.2.1 lt.2.2.1).symm
       · rfl
     · split
       · rename_i cut

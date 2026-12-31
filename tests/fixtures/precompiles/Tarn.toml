@@ -1,5 +1,4 @@
 name = "precompiles"
-tarn_path = "../../.."
 
 [[test]]
 name = "power"

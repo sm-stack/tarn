@@ -1,3 +1,2 @@
-kind = "tx"
 name = "pair"
 entry = "Pair.dispatch"

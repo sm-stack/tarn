@@ -1,5 +1,4 @@
 name = "branches"
-tarn_path = "../../.."
 
 [[test]]
 name = "selected call"

@@ -69,7 +69,7 @@ fn warns_of_sorry(text: &str) -> bool {
     text.replace('`', "'") == "declaration uses 'sorry'"
 }
 
-/// The place of the `tx_dispatch` that `error` is of. The error itself stands
+/// The place of the `contract` that `error` is of. The error itself stands
 /// at a method in the list, and the warnings of the command at its start. The
 /// one right `before` the error is of the same command.
 fn reads_sorry<'a>(before: &'a str, error: &str) -> Option<&'a str> {
@@ -169,7 +169,12 @@ fn own_notes(errors: &str) -> String {
 /// line now and then in a log. Returns the log. The error is that of
 /// `run_command`, with the lines of the log that `own_lines` keeps.
 pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
+    lake_build_in(Path::new("."), targets)
+}
+
+pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
     let mut cmd = lake_command();
+    cmd.current_dir(dir);
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
     let mut stderr = child.stderr.take().ok_or("lake has no standard error")?;
@@ -311,7 +316,7 @@ mod tests {
     #[test]
     fn the_first_run_says_what_it_builds() {
         let tmp = tempfile::tempdir().unwrap();
-        let formal = tmp.path().join("formal");
+        let formal = tmp.path().join("src");
         fs::create_dir(&formal).unwrap();
         fs::write(formal.join("lakefile.toml"), "[[require]]\nname = \"tarn\"\npath = \"../library\"\n").unwrap();
         assert!(first_run(&formal).unwrap().contains("compiles Tarn"));

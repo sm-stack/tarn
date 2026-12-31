@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
 -- Two independent lookup tables cross EIP-170 together. Each lookup

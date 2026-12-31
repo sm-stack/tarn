@@ -1,10 +1,9 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
 /- Two arrays of one length in one turn. `GenArr` has no proof of the two
    cheapest layouts, and the build takes the third. The bytes are right. -/
-@[external "pair(uint256,uint256)(uint256)"]
 def pair (x y : Nat) : Pure Nat := tarn_do
   unchecked do
     let mut last := 0
@@ -17,3 +16,5 @@ def pair (x y : Nat) : Pure Nat := tarn_do
       acc := a[acc &&& 3] + 3
       last := acc ^^^ b[x &&& 3]
     return last
+
+contract pair [pair "pair(uint256,uint256)(uint256)"]

@@ -1,11 +1,10 @@
 -- SPDX-License-Identifier: MIT
-import Tarn.Prelude
-import Tarn.Precompiles
+import Tarn
 open Tarn.Core hiding call
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
 
--- Keep guards on both sides of scratch allocation in a fallible frame.
+-- Keep guards on both sides of scratch allocation in a fallible call.
 def checkedWords (x : Nat) : Pure Nat := tarn_do
   require! x != 0, stringPayload "zero"
   let words := #[64, 64, 64, 0, x, 0, 2, 0, 17]
@@ -28,7 +27,8 @@ def readTable (x : Nat) : Pure Nat := tarn_do
   require! (← t[0]) == x, stringPayload "entry"
   return ← t[3]
 
-@[external "checkLayout(uint256)(uint256)"]
-def checkLayout (x : Nat) : Pure Nat := tarn_do
-  let y ← checkedWords x
-  readTable y
+def checkLayout (x : U256) : Tarn.Tx.View U256 := liftM (m := Tarn.Surface.Pure) <| tarn_do
+  let y ← checkedWords x.val
+  return Tarn.Word256.ofNat (← readTable y)
+
+contract dispatch [checkLayout]

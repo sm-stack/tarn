@@ -10,7 +10,7 @@ open EthLib.Execution.State (TransactionState)
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 16000000 in
 theorem runtime_local :
-    Verified.code.length = 8653 ∧ Osaka.callFree true Verified.code 0 = true := by
+    Verified.code.length = 897 ∧ Osaka.callFree true Verified.code 0 = true := by
   decide +kernel
 
 variable {msg : Osaka.Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Osaka.Frame}
@@ -47,7 +47,7 @@ def runtimeNumber : Nat := by
     closeMainGoalUsing `runtimeNumber fun _ _ => pure (mkRawNatLit n)
 
 @[irreducible] def runtime : List Nat :=
-  (List.range 8653).reverse.map fun i => (runtimeNumber >>> (8*i)) % 256
+  (List.range 897).reverse.map fun i => (runtimeNumber >>> (8*i)) % 256
 
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 4000000 in

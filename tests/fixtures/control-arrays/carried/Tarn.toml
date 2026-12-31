@@ -1,5 +1,4 @@
 name = "carried"
-tarn_path = "../../../.."
 
 [[test]]
 name = "five turns"

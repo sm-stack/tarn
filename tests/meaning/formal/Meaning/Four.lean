@@ -19,7 +19,7 @@ import Tarn.Kernel
 import Tarn.Surface.Forward
 
 namespace Meaning
-open Tarn hiding Node Body Compiled
+open Tarn
 open Tarn.Kernel (Node Body Compiled Req Part Out)
 /-! ### As a person would write them -/
 

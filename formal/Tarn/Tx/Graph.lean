@@ -5,6 +5,7 @@ import Tarn.Proof.Rewrite
 import Tarn.Proof.Refine
 
 namespace Tarn.Tx.DAG
+
 open Kernel
 
 abbrev Nodes := List Kernel.Node

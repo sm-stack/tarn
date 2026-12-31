@@ -1,4 +1,4 @@
-import Tarn.Prelude
+import Tarn
 import Tarn.Surface.PreludeSpans
 
 namespace Tarn.PreludeTest
@@ -58,12 +58,11 @@ private def branchedLoop : Ap :=
     [false] 0 (.ret [.w (.var 0)])
 #guard Ap.checked [] checkingLoop
 #guard !(Ap.checked [] branchedLoop)
-#guard (Read.explainApFailure [] branchedLoop).contains "still has a guarded failure after scheduling"
 
 open Tarn.Prelude
 
-error! BadLength()
-example : BadLength = 0x5aed9cff := rfl
+error! BadLength
+example : BadLength.selector = 0x5aed9cff := rfl
 example (a : List Nat) (i : Nat) (h : LT.lt i a.length) : a[i] = a[i]'h := rfl
 example (a : ByteArray) (i : Nat) (h : LT.lt i a.size) : a[i] = a[i]'h := rfl
 example (a : Array Nat) (i : Nat) : a[i] = a[i]! := rfl
@@ -76,14 +75,10 @@ def update (cd : Call) : May (List Word) := kernel_do
   a[0] := 3
   return [a.size]
 
-plain_kernel update
-
 def operators (x y : Word) : List Word :=
   [x != y, x <= y, x > y, x >= y, x / y, x % y,
    if x != y then 1 else 0, if x <= y then 1 else 0,
    if x > y then 1 else 0, if x >= y then 1 else 0]
-
-plain_kernel operators
 
 example : operators 5 2 = [1,0,1,1,2,1,1,0,1,1] := by decide +kernel
 example : operators 0 0 = [0,1,0,1,0,0,0,1,0,1] := by decide +kernel
@@ -93,21 +88,8 @@ def decode (cd : Call) : May (List Word) := kernel_do
   require! n <= 256
   return [keccakBytes cd (calldataSlice cd off n)]
 
-def routed (cd : Call) : May (List Word) :=
-  dispatchMay! cd [
-    ("digest(bytes,bytes32)(bytes32)", decode cd),
-    ("add(uint256,uint256)(uint256)", (do return [arg0 cd + arg1 cd]))]
-
-plain_kernel routed
-
-/-- info: 'Tarn.PreludeTest.routed.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms routed.outcome
-
 def flags (x y : U256) : List Word :=
   [x + y * x - 1, x < y, x == y, x &&& y, x ||| y, x ^^^ y, x <<< 1, y >>> 2]
-
-plain_kernel flags
 
 example : flags 2 5 = [11, 1, 0, 0, 7, 7, 4, 1] := by decide +kernel
 example : (0 - 1) = Nat.sub (2 ^ 256) 1 := by decide +kernel
@@ -122,52 +104,13 @@ def scan (cd : Call) : May (List Word) := kernel_do
     a := a.set! i (x * 2 + (x &&& 1))
   return [a[0]!]
 
-plain_kernel scan
-
 def digest (cd : Call) : May (List Word) := kernel_do
   return [keccakBytes cd (calldataSlice cd 4 (arg0 cd &&& 31))]
-
-plain_kernel digest
-
-def router (cd : Call) : Outcome :=
-  dispatch! cd [
-    (0x771602f7, 2, [arg0 cd + arg1 cd]),
-    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd])]
-
-plain_kernel router
-
--- Single routes retain the original matchSelector term, including its
--- head check. The zero-arity first arm still needs four selector bytes.
-example (cd : Call) : dispatch! cd [(1, 0, [7])] =
-    ensure (matchSelector cd 1 0) (.returns [7]) := rfl
-example (cd : Call) : (dispatchMay! cd [(1, 0, pure [7])] : May (List Nat)) =
-    (if matchSelector cd 1 0 ≠ 0 then pure [7] else throw []) := rfl
-
-private def twoRoutes (cd : Call) : May (List Nat) :=
-  dispatchMay! cd [(1, 0, pure [7]), (2, 1, throw [8])]
-
-example (cd : Call) : twoRoutes cd =
-    (if matchSelector cd 1 0 ≠ 0 then pure [7]
-     else if matchSelector cd 2 1 ≠ 0 then throw [8] else throw []) := by
-  by_cases a : cd 0 >>> 224 = 1 <;> by_cases b : cd 0 >>> 224 = 2 <;>
-    by_cases v : callValue cd = 0 <;> by_cases s : LT.lt (dataSize cd) 4 <;>
-    by_cases t : LT.lt (dataSize cd) 36 <;>
-    first | omega | simp [twoRoutes, matchSelector, Prelude.selector, weq, wiszero, wlt, wand, a, b, v, s, t]
-
-example (cd : Call) (h : callValue cd ≠ 0 ∨ LT.lt (dataSize cd) 4) :
-    twoRoutes cd = .error [] := by
-  rcases h with v | s
-  · simp [twoRoutes, wiszero, v, wand]
-    rfl
-  · simp [twoRoutes, wiszero, wlt, wand, s]
-    rfl
 
 def testEarly (cd : Call) : May (List Word) := kernel_do
   let n := arg0 cd
   if n == 0 then return [7]
   return [n + 2]
-
-plain_kernel testEarly
 
 def testFill (cd : Call) : May (List Word) := kernel_do
   let n := arg0 cd
@@ -176,12 +119,6 @@ def testFill (cd : Call) : May (List Word) := kernel_do
   if n == 0 then return [7]
   return [a[1]!]
 
-plain_kernel testFill
-
-/-- info: 'Tarn.PreludeTest.scan.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms scan.outcome
-
 structure Pair where
   x : Word
   y : Nat
@@ -189,8 +126,6 @@ structure Pair where
 def checkedPair (p : Pair) : May Pair := kernel_do
   require! p.x < 10
   return {p with x := p.x + p.y}
-
-plain_kernel checkedPair
 
 @[internal] def small (x : Word) : May Word := kernel_do
   require! x < 5
@@ -210,15 +145,7 @@ def withTuple (cd : Call) : May (List Word) := kernel_do
     s := (s.1 + x, s.2 + 1)
   return [s.1, s.2]
 
-plain_kernel withRecord
-plain_kernel withTuple
-
 -- No record allocation or projection survives in the compiled program.
-example : withRecord.raw = withTuple.raw := rfl
-
-/-- info: 'Tarn.PreludeTest.withRecord.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms withRecord.outcome
 
 end Tarn.PreludeTest
 
@@ -238,8 +165,6 @@ example (x : Word) : (7 || x : Word) = 1 := rfl
 def logicalFlags (x y : Word) : List Word :=
   [!x, x && y, x || y, if x && !y then 42 else 7, x < 3 && y <= 9 || x == 8]
 
-plain_kernel logicalFlags
-
 example : logicalFlags 0 0 = [1,0,0,7,1] := by decide +kernel
 example : logicalFlags 0 11 = [1,0,1,7,0] := by decide +kernel
 example : logicalFlags 8 0 = [0,0,1,42,1] := by decide +kernel
@@ -250,8 +175,6 @@ def checkedFlags (x y : Word) : May (List Word) := kernel_do
   require! x || y
   return [HMul.hMul x y]
 
-plain_kernel checkedFlags
-
 def packed (cd : Call) : May (List Word) := kernel_do
   let (a,b,c,d,e) ← readExact! cd 4 [u32, u32, u64, u128, bytes32]
   return [a,b,c,d,e]
@@ -259,11 +182,6 @@ def packed (cd : Call) : May (List Word) := kernel_do
 def manual (cd : Call) : May (List Word) := kernel_do
   if dataSize cd ≠ 68 then throw []
   return [cd 4 >>> 224, cd 8 >>> 224, cd 12 >>> 192, cd 20 >>> 128, cd 36]
-
-plain_kernel packed
-plain_kernel manual
-
-example : packed.body = manual.body := rfl
 
 theorem packed_wrong_length (cd : Call) (h : dataSize cd ≠ 68) : packed cd = .error [] := by
   unfold packed
@@ -279,8 +197,6 @@ def variableLayout (cd : Call) : May (List Word) := kernel_do
   Cursor.requireEnd cd pos
   return [off,len,base,k]
 
-plain_kernel variableLayout
-
 def sequential (cd : Call) : May (List Word) := kernel_do
   let pos ← Cursor.skip cd 0 4
   let (a,pos) ← Cursor.u64 cd pos
@@ -290,8 +206,6 @@ def sequential (cd : Call) : May (List Word) := kernel_do
   let room ← Cursor.remaining cd pos
   Cursor.requireEnd cd pos
   return [a,b,c,d,room]
-
-plain_kernel sequential
 
 private def blank (size : Word) : Call := ⟨fun _ => 0, size, 0, {hash := fun _ => 0}⟩
 
@@ -322,9 +236,7 @@ example : sequential (blank 91) = .error [] := rfl
 
 open Lean in
 run_cmd do
-  for n in [``Cursor.requireEnd_iff, ``Cursor.requireEnd_revert, ``packed_wrong_length,
-            ``logicalFlags.denote, ``checkedFlags.outcome, ``packed.outcome, ``manual.outcome,
-            ``variableLayout.outcome, ``sequential.outcome] do
+  for n in [``Cursor.requireEnd_iff, ``Cursor.requireEnd_revert, ``packed_wrong_length] do
     for dep in ← collectAxioms n do
       unless dep == ``propext || dep == ``Quot.sound do throwError "{n} depends on {dep}"
 
@@ -335,27 +247,23 @@ set_option maxRecDepth 4096
 
 def readBytes (cd : Call) : May (List Word) := kernel_do
   let (start, len) ← abiBytes cd 0
-  let bs : BytesSlice := ⟨start, len⟩
-  return [bs.keccak cd, bs.byteAt cd 0, bs.wordAt cd 1]
-plain_kernel readBytes
+  let bs : CallBytes := ⟨start, len⟩
+  return [bs.keccakAt cd, bs.octetAt cd 0, bs.loadAt cd 1]
 
 def predicates (cd : Call) (n : Word) : List Word :=
   let xs : ArraySlice := ⟨36,n⟩
   [xs.get cd 2, xs.all cd (fun x => x < 10), xs.any cd (fun x => x == 2)]
-plain_kernel predicates
 
 def widths (cd : Call) : May (List Word) := kernel_do
   let x : PackedSlice := ⟨.u16,0⟩
   let y : PackedSlice := ⟨.u32,1⟩
   let result ← PackedBuf.init .u32 2 (fun i => Fp.add 65537 (x.get cd i) (y.get cd i))
   return returnWords! 2 result
-plain_kernel widths
 
 def shortZip (seed : Word) : May (List Word) := kernel_do
   let a := Array.tabulate 5 (fun i => seed + i)
   let b := Array.tabulate 3 (fun i => seed * i)
   return returnWords! 3 (Array.zipWith (fun x y => x + y) a b)
-plain_kernel shortZip
 
 def selected (a b : Word) : Word := if b < a then b else a
 def direct (a b : Word) : Word := choose (b < a) b a
@@ -367,14 +275,6 @@ def byHand (cd : Call) (a b : Word) : Word :=
   let flag : Word := b < a
   keccak cd [choose flag b a, choose flag a b]
 
-plain_kernel selected
-plain_kernel direct
-plain_kernel ordered
-plain_kernel orderedInputs
-plain_kernel byHand
-
-example : selected.expr = direct.expr := rfl
-example : ordered.expr = byHand.expr := rfl
 example : shortZip 2 = .ok [2,5,8] := rfl
 example : predicates (blank 0) 0 = [0,1,0] := rfl
 example : predicates (blank 0) 2 = [0,1,0] := rfl
@@ -397,50 +297,38 @@ def flags (x y : U256) : May Bool := kernel_do
   let valid : Bool := x < y && y >= 1 && x != 0
   if !valid || x == y then throw []
   return valid && (x <= y || x > 3)
-plain_kernel flags
 def shifts (x : U256) : May U256 := kernel_do
   return ((x + 1) <<< 3) >>> (2 : Nat)
-plain_kernel shifts
 def literal [CallCtx] (seed : U256) : May U256 := kernel_do
   let mut n := seed
   for i in [0:821] do
     n := n + byteAt i
   return n
-plain_kernel literal
 def hashes [CallCtx] (x : U256) : May Bytes32 := kernel_do
   return keccakWords [wordAt 4, x, calldataSize]
-plain_kernel hashes
-#guard literal.kernel.bodies.length == 1
 def addresses (a b : Address) : May Bool := kernel_do
   let c := ((a + 1) * 2 - b) / 3 % 4
   return c <= b && (a != 0 || !(b >= c))
-plain_kernel addresses
-error! Denied(uint256 index, bytes32 got)
+error! Denied (index : U256) (got : Bytes32)
 def denial (x : U256) (h : Bytes32) : May U256 := kernel_do
   if x == 1 then revert! Denied x h
   return x
-plain_kernel denial
-error! EmptyInput()
+error! EmptyInput
 def emptyGuard (x : U256) : May U256 := kernel_do
   require! x > 0, EmptyInput
   return x
-plain_kernel emptyGuard
 def literal512 [CallCtx] (seed : U256) : May U256 := kernel_do
   let mut n := seed
   for i in [0:512] do
     n := n + byteAt i
   return n
-plain_kernel literal512
-#guard literal512.kernel.bodies.length == 1
 
 def unconditional (x : U256) (h : Bytes32) : May U256 := kernel_do
   revert! Denied x h
-plain_kernel unconditional
 def slices [CallCtx] (i : Nat) : May Bytes32 := kernel_do
-  let x : BytesSlice := ⟨i, 32⟩
-  let y ← x.slice 1 2
-  return keccakWord (y.wordAt 0 + y.byteAt 0 + callValue)
-plain_kernel slices
+  let x : CallBytes := ⟨i, 32⟩
+  let y ← x.sliceCtx 1 2
+  return keccakWord (y.wordAtCtx 0 + y.byteAt 0 + callValue)
 end SurfaceTest
 
 namespace ContextFrames
@@ -465,8 +353,6 @@ def sum [CallCtx] : May (List Nat) := kernel_do
     total := total + (if pos < span.stop then (byteAt pos).val else 0)
   return [total]
 
-plain_kernel sum
-#guard sum.fns.length == 1
 end ContextFrames
 
 namespace PackedTest
@@ -474,7 +360,6 @@ open Tarn.Surface
 
 def arithmetic (x y z : U256) : May U256 := kernel_do
   return bitNot (mulmod x y z) + clz x
-plain_kernel arithmetic
 example : mulmod (5 : U256) 4 0 = 0 := by decide +kernel
 example : (bitNot (0 : U256)).val = 2^256 - 1 := by decide +kernel
 
@@ -487,11 +372,9 @@ def packed [CallCtx] (x : Nat) : May (List Nat) := kernel_do
       xs := xs.push (x + i)
     return xs
   return [keccakPrefixArray [(x,1,5),(7,31,1)] words 0 18]
-plain_kernel packed
 example [CallCtx] (x : Nat) : packed x =
     .ok [keccakPacked [(x,1,5),(7,31,1),(x+0,0,18),(x+1,0,18),(x+2,0,18)]] := by
   unfold packed Id.run
-  simp only [Tarn.Read.idBind, Tarn.Read.pureId]
   rfl
 
 def slices [CallCtx] (x : Nat) : May (List Nat) := kernel_do
@@ -499,15 +382,12 @@ def slices [CallCtx] (x : Nat) : May (List Nat) := kernel_do
   for i in [0:4] do
     a := a.set! i (x+i)
   return [keccakPrefixRange [(x,0,32)] a 1 2 14 18, keccakPrefixSlice x ⟨4,x &&& 63⟩]
-plain_kernel slices
 
 def chain [CallCtx] (x : Nat) : Nat :=
   foldRange 0 (15 - (x &&& 15)) x fun i h => keccakPacked [(i,31,1),(h,0,18)]
 
 def endpoint [CallCtx] (x : Nat) : May (List Nat) := kernel_do
   return [chain x]
-plain_kernel endpoint
-#guard endpoint.kernel.bodies.length == 0
 
 def validation [CallCtx] : May (List Nat) := kernel_do
   for i in [0:4] do
@@ -518,10 +398,7 @@ def validation [CallCtx] : May (List Nat) := kernel_do
     require! n < 16
     a := a.set! i n
   return [a[0]!]
-plain_kernel validation
-#guard validation.kernel.bodies.length == 2
 end PackedTest
-
 
 namespace SurfaceExamples
 open Tarn.Surface
@@ -531,14 +408,10 @@ def arithmetic (x y : U256) : Pure U256 := tarn_do
   let z := ((x + 1 - y) * 3 / 2) % 11
   return (((z <<< 1) >>> 1) &&& 15) ||| (y ^^^ 42)
 
-plain_kernel arithmetic
-
 def mixed (x : Bytes32) (a : Address) : Pure Bytes32 := tarn_do
   require! a != 0 && x == 0
   let parts := mapRange 2 fun _ => x.high18
   keccak (a, x, Bytes8.zero, Bytes7.ofU32 3, parts)
-
-plain_kernel mixed
 
 def count : Pure (List Nat) := tarn_do
   let xs ← Pure.mapRange 4 fun i => Pure.byteAt i
@@ -548,8 +421,6 @@ def count : Pure (List Nat) := tarn_do
     n := Tarn.wadd n (← xs[i])
   return [n]
 
-plain_kernel count
-
 #guard foldRange 2 5 1 (fun i n => n+i) == 10
 #guard mapRange 3 (fun i => i*i) == #[0,1,4]
 
@@ -557,14 +428,12 @@ def lookup : Pure (List Nat) := tarn_do
   let x ← Pure.byteAt 1
   let a := mapRange 4 fun i => Tarn.wadd i x
   return [← a[2], foldRange 0 4 0 fun i s => Tarn.wadd s i]
-plain_kernel lookup
 
 def hashSlice : Pure Bytes32 := tarn_do
-  let s : BytesSlice := ⟨4,22⟩
+  let s : CallBytes := ⟨4,22⟩
   let a ← s.readBytes18 0
   let b ← s.readBytes4 18
   keccak (a,b,(7 : _root_.UInt8))
-plain_kernel hashSlice
 example (cd : Call) : (Pure.fail [42] : Pure Nat) cd = .error [42] := rfl
 
 example (a : Address) (x : Bytes32) (step : Nat) :

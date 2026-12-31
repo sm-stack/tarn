@@ -14,6 +14,8 @@ inductive Read where
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee | retSize
   /-- Entry `i` of a table of constants (`Data`). -/
   | data (xs : List Nat) (i : Nat)
+  /-- Padded words are certified together with the preceding STATICCALL. -/
+  | padded (i : Nat)
   deriving Repr, DecidableEq
 
 def Read.op : Read → EVM.Instr
@@ -24,10 +26,11 @@ def Read.op : Read → EVM.Instr
   | .selfbalance => .selfbalance | .basefee => .basefee | .blobbasefee => .blobbasefee
   | .retSize => .retsize
   | .data .. => .codecopy
+  | .padded _ => .mload
 
 /-- One instruction does it. -/
 def Read.single : Read → Bool
-  | .data .. => false
+  | .data .. | .padded _ => false
   | _ => true
 
 def Read.args : Read → List Nat
@@ -53,6 +56,7 @@ def Read.get (cd : TxCall) (s : Own) (ex : Extra) (v : Nat → Nat) : Read → N
   | .basefee => cd.blockCtx.basefee % W
   | .blobbasefee => cd.blockCtx.blobbasefee % W
   | .retSize => ex.ret.length % W
+  | .padded i => loadWord (fun k => ex.ret.getD k 0) (32*i) % W
   | .data xs i => xs.getD (v i) 0 % W
 
 /-- The machine gives an address. -/

@@ -1,0 +1,14 @@
+src/.lake/
+forge-out/
+forge-cache/
+cache/
+out/
+src/Witness.lean
+src/Witness.hex
+src/Creation.lean
+src/Bundled.lean
+src/Bundled/
+
+# Copies that `make sources` takes from ../src
+src/V3/
+src/FullMath.lean

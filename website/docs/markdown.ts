@@ -8,7 +8,7 @@
 
 import type { MarkdownComponentOverride, MarkdownRenderer } from 'vocs'
 import { type Category, benchmarks, categories, formatGas } from './components/data/benchmarks.ts'
-import { outside, pinnedFiles, statefulPins } from './components/data/tcb.ts'
+import { outside, pinnedFiles, pinCount, tiers } from './components/data/tcb.ts'
 import { proposition, transcripts } from './components/example.ts'
 
 type Nodes = ReturnType<MarkdownRenderer>
@@ -173,15 +173,10 @@ const benchmarkChart: MarkdownRenderer<{ initial?: string; moreHref?: string }> 
 const tcbCard: MarkdownRenderer = () =>
   nodes(
     paragraph(
-      text('Five core semantic files (1,160 lines) define EVM execution and pure primitives, beside the 148-line '),
-      code('SolidityABI.lean'),
-      text(' and the optional 58-line '),
-      code('DynamicReturnDef.lean'),
-      text('. The checker '),
-      code('Check.lean'),
-      text(' is proved sound once and is outside the TCB. '),
-      code('tarn audit'),
-      text(` pins the ${pinnedFiles.length} files below, ${statefulPins} in a stateful project, and enforces exact axioms `),
+      text(tiers + ' Use '),
+      code('tarn audit --claim'),
+      text(' to identify the definitions your statement uses. Full audit verifies '),
+      text(`${pinCount} pins including the ${pinnedFiles.length} shared files below. Compiler proofs use `),
       code('[propext, Quot.sound]'),
       text('.'),
     ),

@@ -5,7 +5,7 @@ before the `if`. If one side has a call before that word, the call answers with
 the word already on the stack. The checker accepts this only if the witness lists
 the word before the answer (`fresh` in
 [Graph.lean](../../formal/Tarn/Tx/Graph.lean)). Each method in
-[Main.lean](formal/Main.lean) that pays has such a word:
+[Main.lean](src/Main.lean) that pays has such a word:
 
 - `payBoth` makes two payments, each on one side of its own `if`. The second
   one repeats the selector and the shifts of the first.
@@ -18,6 +18,6 @@ says what the optimizer does now.
 `sum` has a loop, so the build tries the schedules for loops as well. The two
 methods without a loop have over 64 bytes and do not get the widest of them.
 
-[Statements.lean](formal/Statements.lean) proves the runtime. `make check` also
+[Statements.lean](src/Statements.lean) proves the runtime. `make check` also
 runs it in revm with tokens that answer true, false, 2 or nothing, or fail
 ([test](../../evmrun/tests/arms.rs)).

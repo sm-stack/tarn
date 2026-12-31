@@ -1,0 +1,10 @@
+name = "airbender"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Circuit", "Fold", "Gkr", "Main", "Params", "Setup", "Statements", "Transcript", "Whir", "Witness"]

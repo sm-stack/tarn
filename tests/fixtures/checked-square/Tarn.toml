@@ -1,5 +1,4 @@
 name = "squares"
-tarn_path = "../../.."
 
 [[test]]
 name = "last safe square"

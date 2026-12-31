@@ -1,3 +1,2 @@
-kind = "tx"
 name = "zerofill"
 entry = "Zeros.dispatch"

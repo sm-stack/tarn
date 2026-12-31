@@ -1,4 +1,4 @@
-# Verification, `Tarn.Spec`, Foundry Testing & Auditing
+# Verification, `Tarn.Tx.Spec.Auto`, Foundry Testing & Auditing
 
 ## 1. End-to-End Protocol Proofs (Soundness Bridge Pattern)
 
@@ -14,13 +14,13 @@ theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
 
 This chains the compiled EVM runtime directly to upstream cryptographic correctness and unforgeability theorems without modifying the compiler TCB.
 
-## 2. Proving `tarn_do` Contracts with `Tarn.Spec` + `vcgen`
+## 2. Proving `tarn_do` Contracts with `tarn_spec`
 
 Keep specification proofs in a separate file from the contract so generated `Verified.bytecode` stays on `[propext, Quot.sound]`:
 
 ```lean
-import Tarn.Spec
-open Tarn Tarn.Surface Tarn.Spec Std.WP
+import Tarn.Tx.Spec.Auto
+open Tarn Tarn.Surface Std.WP
 set_option experimental.vcgen true
 ```
 
@@ -63,10 +63,10 @@ Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Le
 
 For production contracts, export the verified runtime and run Foundry (`forge test`):
 ```sh
-tarn build          # proves, then writes .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol
+tarn build          # proves, then writes out/I<Name>.sol and out/<Name>Deploy.sol
 forge test -vv
 ```
-Import both generated files in Solidity tests (`import {ISum} from "../.tarn/out/ISum.sol";` and `import {SumDeploy} from "../.tarn/out/SumDeploy.sol";`, then `sum = SumDeploy.deploy();`).
+Import both generated files in Solidity tests (`import {ISum} from "../out/ISum.sol";` and `import {SumDeploy} from "../out/SumDeploy.sol";`, then `sum = SumDeploy.deploy();`).
 
 ## 4. Auditing Deployed Bytecode
 

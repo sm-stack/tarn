@@ -2,7 +2,7 @@
    contract that holds its lock while it pays ends with the storage it had,
    or reverts. A loop with a break has an exit predicate of its own.
    Compiling such loops is checked in tests/payouts. -/
-import Tarn.Tx.Dispatch
+import Tarn
 import Tarn.Tx.Inverse
 import Tarn.Tx.Rules
 

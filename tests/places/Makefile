@@ -7,7 +7,7 @@ TARN := ../../target/release/tarn
 .PHONY: check regen audit
 
 check: regen
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	grep -q "struct Order { OrderComponents parameters; bytes signature; }" out/IPlaces.sol
 	grep -q "function cancel(OrderComponents\[\] calldata orders)" out/IPlaces.sol
 	! grep -q "Tuple1\|field0" out/IPlaces.sol

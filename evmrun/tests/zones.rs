@@ -156,7 +156,7 @@ fn screen(xs: &[U256], len: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn world(code: &str) -> World {
-    let mut world = World::new(&load_code("../tests/zones/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/zones/src/Witness.hex"));
     world.deploy(ONE, &from_hex(code));
     world.fund(SENDER, U256::MAX >> 1);
     world

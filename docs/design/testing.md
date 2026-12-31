@@ -88,7 +88,7 @@ the same ones, and eleven are patterns of real contracts that the axes do not ma
 
 | Stage | Question | Cases |
 | --- | --- | --- |
-| O1 | Does `tx_dispatch` read it? | all |
+| O1 | Does `contract` read it? | all |
 | O2 | Is there a layout that the checker follows? | those read |
 | O3 | Does the kernel prove `tarn build` of it in less than 4,000 MB? | those with `rss:` |
 | O4 | Does the code do what the atoms say, for seven counts? | those with `rss:` |
@@ -125,7 +125,7 @@ source for the same behavior has one.
 
 Each worker owns its temporary project, manifest, generated modules,
 case files, output bytes and Forge project. A fixture copied into a
-temporary directory needs a resolved `tarn_path`. Copy additional
+temporary directory needs a Lake dependency on Tarn. Copy additional
 source modules and data files if a fixture begins to use them.
 
 Treat the imported formal build as read-only during a smoke run.
@@ -161,25 +161,16 @@ A missing compiler executable must never count as a rejected program.
 For user-facing errors check the diagnostic code, location and suggested
 fix where stable.
 
-A layout, a generator in Lean or the Rust check that refuses a kernel writes
-`TARN_SITE unit=<u> node=<n> pc=<p>` before its reason, with `?` for what it
-does not know ([site.rs](../../src/site.rs), `atSite` in
-[Gen.lean](../../formal/Tarn/Gen/Gen.lean)). Unit 0 is the entry, unit `b+1` is
-body `b`. [spans.rs](../../src/project/spans.rs) alone turns a marker into a
-line, a column and a function. The generators number the copy that they
-check, so the resolver goes back through the `M`, `MAP`, `B` and `FN` rows of
-the witness. Never put a number of a node or a body into the text itself.
-What follows `; state: ` in a message is the checker's state. The CLI leaves
-it out, and `TARN_BUILD_TRACE=1` prints the message as it came.
-`a_refused_witness_names_its_frame_and_line` edits the plan of a satellite and
-of Main and looks for the function and the line.
+The Rust layout uses [site.rs](../../src/site.rs) to report
+`TARN_SITE unit=<u> node=<n> pc=<p>` before a diagnostic. Unknown values
+appear as `?`. Unit 0 is the entry and unit `b+1` is body `b`.
 
 ## What a setting is worth
 
 The price of the workload ranks the layouts. It is a sum, so one case can get
 dearer while it falls, and a `[[test]]` beside a `[[profile]]` is in no sum. To
 take a setting out of a manifest asks for more: no case may cost more. A build
-leaves what that needs in `.tarn/out/<name>.costs.json`
+leaves what that needs in `out/<name>.costs.json`
 ([costs.rs](../../src/project/costs.rs)): for the cheapest layout of each plan and
 for the one taken, the gas of every `[[test]]` and `[[profile]]`, the bytes of each
 contract, the gas of deployment and whether a proof was refused. Under

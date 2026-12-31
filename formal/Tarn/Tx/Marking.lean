@@ -143,14 +143,14 @@ private theorem mark_end (j : Nat) : ∀ (code : List Nat) (skip win : Nat), win
 /-! ### Where an instruction leads -/
 
 /-- On to `pc`, or to a JUMPDEST of the code. Only REVERT reverts. -/
-private def Action.Leads (code : List Nat) (pc : Nat) (i : Instr) : Action → Prop
+def Action.Leads (code : List Nat) (pc : Nat) (i : Instr) : Action → Prop
   | .next m => m.pc = pc ∨ isDest code m.pc = true
   | .invoke _ _ k => ∀ a, (k a).pc = pc
   | .exit (.ask _ _ k) => ∀ a, (k a).pc = pc
   | .exit (.done (.reverts _)) => i = .revert
   | _ => True
 
-private theorem execute_leads (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) :
+theorem execute_leads (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) :
     (execute cd code m pc i).Leads code pc i := by
   obtain ⟨p,stack,mem,own,ret⟩ := m
   cases i
@@ -252,7 +252,7 @@ private theorem decode_front {op : Nat} {r r' : List Nat} (same : r.take (dataLe
     decode (op :: r) = decode (op :: r') := by
   simp only [decode,same]
 
-private theorem decode_size {op n : Nat} {r : List Nat} {i : Instr} (h : decode (op :: r) = some (i,n)) :
+theorem decode_size {op n : Nat} {r : List Nat} {i : Instr} (h : decode (op :: r) = some (i,n)) :
     n = dataLen op + 1 ∧ (i = .revert → op = 0xfd) ∧ (i = .codecopy → op = 0x39) := by
   unfold decode at h
   cases p : isPush op <;> simp only [p,ite_true,Bool.false_eq_true,ite_false] at h

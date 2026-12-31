@@ -1,5 +1,5 @@
 /- An entry with an array that returns two whole words as raw bytes. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 /-- Eight words of calldata, read backwards into two sums. -/

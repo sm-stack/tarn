@@ -7,18 +7,17 @@ to the theorem about the entry.
 
 ## Proof inputs
 
-[verify.rs](../../src/project/verify.rs) selects the proof family from
-the build products. A straight-line witness, structured plan and array
-lowering have different obligations. A bundle adds endpoint statements
-and route proofs. Preserve all inputs of the selected build together.
+[parts.rs](../../src/project/parts.rs) builds the shared data, sibling
+checks and join for each ordered witness. Packed contracts have one
+such proof for the flat program and one per executable page.
 
-| Generator | Role |
+| Module | Role |
 | --- | --- |
-| [Gen](../../formal/Tarn/Gen/Gen.lean) | Data declarations, instruction tables, segments and scalar facts |
-| [GenArr](../../formal/Tarn/Gen/GenArr.lean) | Array views, path bounds and lowering |
-| [GenTree](../../formal/Tarn/Gen/GenTree.lean) | Large scalar proof dependencies |
-| [GenBundle](../../formal/Tarn/Gen/GenBundle.lean) | Linked endpoints and Main |
-| [GenHandoff](../../formal/Tarn/Gen/GenHandoff.lean) | Continuations between array transfers |
+| [Reader](../../formal/Tarn/Tx/Reader.lean) | Source and loop equations |
+| [Generate](../../formal/Tarn/Tx/Generate.lean) | Witness discovery and data declarations |
+| [Following](../../formal/Tarn/Tx/Following.lean) | Buffer and control-flow equivalence |
+| [Segments](../../formal/Tarn/Tx/Segments.lean) | Sibling checks and composition |
+| [PageSegments](../../formal/Tarn/Tx/PageSegments.lean) | Packed transfer and page proofs |
 
 Read [layers](layers.md) for the logical separation between execution
 and refinement. Module splitting only changes the organization of the

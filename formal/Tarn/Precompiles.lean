@@ -73,11 +73,11 @@ end Tarn.Precompiles
 
 namespace Tarn.Surface
 
-def sha256 [CallCtx] (input : BytesSlice) : May Bytes32 := do
+def sha256 [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May Bytes32 := do
   let w ← Precompiles.slice currentCall .sha256 input.off input.len
   return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
 
-def ripemd160 [CallCtx] (input : BytesSlice) : May U256 := do
+def ripemd160 [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May U256 := do
   let w ← Precompiles.slice currentCall .ripemd160 input.off input.len
   return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
 
@@ -95,17 +95,17 @@ def modexp [ChainCtx] (base exponent modulus : U256) : May U256 := do
   let w ← Precompiles.power oracleCall base.val exponent.val modulus.val
   return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
 
-def bn254Pairing [CallCtx] (input : BytesSlice) : May Bool := do
+def bn254Pairing [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May Bool := do
   let w ← Precompiles.slice currentCall .bn254Pairing input.off input.len
   return w == 1
 
-def bls12Pairing [CallCtx] (input : BytesSlice) : May Bool := do
+def bls12Pairing [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May Bool := do
   let w ← Precompiles.slice currentCall .bls12Pairing input.off input.len
   return w == 1
 
 /-- Check identity precompile success, then expose the complete input as
     a calldata slice. The ABI exit copies even a partial final word. -/
-def datacopy [CallCtx] (input : BytesSlice) : May BytesSlice := do
+def datacopy [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May (CallArray (Tarn.Fp 256)) := do
   let _ ← Precompiles.slice currentCall .identity input.off input.len
   return input
 
@@ -120,7 +120,7 @@ private def point [ChainCtx] (p : Precompile) (xs : Array Nat) : May G1 := do
   let y ← Precompiles.limb oracleCall p xs 2
   return (word x, word y)
 
-private def slicePair [CallCtx] (p : Precompile) (input : BytesSlice) : May G1 := do
+private def slicePair [CallCtx] (p : Precompile) (input : (CallArray (Tarn.Fp 256))) : May G1 := do
   let x ← Precompiles.sliceLimb currentCall p input.off input.len 1
   let y ← Precompiles.sliceLimb currentCall p input.off input.len 2
   return (word x, word y)
@@ -208,11 +208,11 @@ def bn254PairingWords [ChainCtx] (xs : Array U256) : May Bool := do
   let w ← Precompiles.array oracleCall .bn254Pairing (xs.map Word256.val)
   return w == 1
 
-def blake2f [CallCtx] (input : BytesSlice) : May (U256 × U256) := do
+def blake2f [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May (U256 × U256) := do
   if input.len ≠ 213 then throw []
   slicePair .blake2f input
 
-def kzgPointEval [CallCtx] (input : BytesSlice) : May (U256 × U256) := do
+def kzgPointEval [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May (U256 × U256) := do
   if input.len ≠ 192 then throw []
   slicePair .kzgPointEval input
 
@@ -240,11 +240,11 @@ def modexpLimbs [ChainCtx] (input : Array U256) : May G1 := do
   point .modexp (input.map Word256.val)
 
 /-- Byte-length operands, including sub-word exponents. -/
-def modexp512 [CallCtx] (input : BytesSlice) : May G1 := do
+def modexp512 [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May G1 := do
   slicePair .modexp input
 
 /-- The first 32 bytes of the copy, zero padded on the right. -/
-def identityWord [CallCtx] (input : BytesSlice) : May Bytes32 := do
+def identityWord [CallCtx] (input : (CallArray (Tarn.Fp 256))) : May Bytes32 := do
   let w ← Precompiles.slice currentCall .identity input.off input.len
   return ⟨wadd w 0, Nat.mod_lt _ (by decide)⟩
 

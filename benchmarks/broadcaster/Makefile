@@ -1,7 +1,7 @@
 # Run make build at the repository root first.
-export LEAN_NUM_THREADS := 2
-export CHECK_JOBS := 1
-export CARGO_BUILD_JOBS := 2
+export LEAN_NUM_THREADS ?= 1
+export CHECK_JOBS ?= 1
+export CARGO_BUILD_JOBS ?= 2
 ROOT := ../..
 TARN := $(ROOT)/target/release/tarn
 BENCH := $(or $(TMPDIR),/tmp)/tarn-bench
@@ -22,18 +22,18 @@ reference:
 	cd "$(UP)" && forge build Reference.sol --evm-version osaka --out out-osaka --cache-path cache-osaka
 
 build:
-	$(TARN) build --no-verify -j 2
+	$(TARN) build
 
 verify:
-	$(TARN) build --proof-only -j 2
+	forge test
 
 audit:
-	$(TARN) audit -j 2
+	$(TARN) audit --claim Statements.Verified.bytecode --strict-axioms
 	cargo run --release -p bench -- check-integrity broadcaster
 
 vectors:
 	cargo run --release -p bench -- broadcaster-vectors
-	cd .tarn && lake env lean ../Replay.lean
+	cd src && lake env lean ../Replay.lean
 
 bench:
 	bash bench.sh

@@ -31,7 +31,7 @@ fn or(x: Option<U256>, code: u64) -> Answer {
 
 /// The owner's desk, where one costs 7 and 3 are sold.
 fn world() -> World {
-    let mut world = World::new(&load_code("../tests/checked/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/checked/src/Witness.hex"));
     for (slot, value) in [(0, word(OWNER)), (1, n(7)), (2, n(3))] {
         world.set_storage(TARGET, n(slot), value);
     }

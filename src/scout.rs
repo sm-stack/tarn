@@ -1,26 +1,36 @@
 //! Whether the code of an ordered frame is far over the limit of a deployed
 //! code, from a few layouts of each copy and not from the full search.
 //!
-//! A build that has to be a router and facets looked for the smallest code
-//! first, which takes longest of all, and then took none of it. These layouts
-//! come close to what that search finds, and only a code that is over the limit
-//! by `MARGIN` with everything shared is called too large. Any other one, and
-//! one that is not laid out here, is for the full search to decide. That has made
-//! its first layout by then, and where that is small enough none of these is made.
-//! Nothing here writes a code.
+//! Check the first layout, then a few schedules for size when needed.
+//! Keep the full search if any probe is close to fitting or none succeeds.
+//! The only outputs of an early split are size estimates for the router.
 
-use super::{codegen, fit_limit, for_split, given_graph, share_code, Copies, Kernel, Phase};
-use tarn::codegen::{Fitted, Structured, Unshared};
+use super::{codegen, fit_limit, for_split, given_graph, loop_algebra, Copies, Kernel, Phase};
+use tarn::codegen::{Objective, Structured, Unshared};
 use tarn::graph::Parts;
 
-/// A code is split without the full search past so many hundredths of what it
-/// may have. The scout has found up to 9 more for each hundred of the full search.
-const MARGIN: usize = 125;
+struct Cutoffs {
+    shared: usize,
+    unified: usize,
+}
 
-/// The bytes past which a code is split, for a limit of `opt.scout` that the
-/// image is a part of.
-fn cutoff(opt: &codegen::Options) -> usize {
-    fit_limit(&codegen::Options { fit: opt.scout, ..*opt }) * MARGIN / 100
+impl Cutoffs {
+    /// Gas builds can share identical copies to fit. Unifying differently
+    /// scheduled copies to rescue a layout that still doesn't fit is a last
+    /// resort for size. Allow 10% for that probe (the scout has overestimated
+    /// by up to 9%). Explicit size builds keep the full 25% on both probes.
+    fn of(opt: &codegen::Options) -> Self {
+        let limit = fit_limit(&codegen::Options { fit: opt.scout, ..*opt });
+        let shared = limit.saturating_add(limit / 4);
+        let unified = if opt.small || opt.fit == 0 { shared } else { limit.saturating_add(limit / 10) };
+        Self { shared, unified }
+    }
+
+    /// The split report pairs its size with the ordinary sharing cutoff.
+    fn over(&self, shared: usize, unified: usize) -> Option<usize> {
+        if shared <= self.shared || unified <= self.unified { return None; }
+        Some(if self.unified == self.shared { unified } else { shared })
+    }
 }
 
 /// What the layouts say of a code.
@@ -28,7 +38,7 @@ fn cutoff(opt: &codegen::Options) -> usize {
 enum Said {
     /// One of them is within the cutoff.
     Within,
-    /// None is. The fewest bytes of any: with everything shared, which says that
+    /// None is. The fewest bytes of any: after sharing, which says that
     /// it is too large, and with nothing shared, which says what has to leave
     /// it: a router that shares code to fit has every method pay for that. The
     /// text has the bytes of each method in that second layout.
@@ -44,34 +54,36 @@ pub struct Scout {
     outdir: String,
     name: String,
     share: Copies,
+    checked: std::sync::OnceLock<()>,
 }
 
 impl Scout {
     /// What a build before said of its code is out of date.
     pub fn new(path: &str, outdir: &str, name: &str, share: Copies) -> Self {
         super::remove(&format!("{outdir}/{name}.scout"));
-        Scout { path: path.into(), outdir: outdir.into(), name: name.into(), share }
+        Scout { path: path.into(), outdir: outdir.into(), name: name.into(), share, checked: std::sync::OnceLock::new() }
     }
 
     /// After the first layout of the full search, which has `first` bytes if it
     /// has any. If the code is too large the process ends here with `write`, and
     /// else the search goes on as if nothing had been asked.
     pub fn after(&self, kernel: &Kernel, first: Option<usize>, opt: &codegen::Options) {
-        if first.is_some_and(|bytes| bytes <= cutoff(opt)) { return; }
+        // The fast loop-helper trial and the full search share this kernel.
+        if self.checked.set(()).is_err() || first.is_some_and(|bytes| bytes <= Cutoffs::of(opt).shared) { return; }
         let said = Parts::apart(|| run(kernel, &self.path, None, opt, self.share))
             .unwrap_or_else(|why| super::refuse(format!("cannot start a thread: {why}")));
         if self.write(&said, opt) { std::process::exit(0); }
     }
 
     /// `<name>.scout` of a code that is too large, for TxExport.lean and
-    /// TxSplit.lean: the fewest bytes with everything shared, the cutoff that
+    /// TxSplit.lean: the fewest bytes after sharing, the cutoff that
     /// they are over, and the fewest with nothing shared. `<name>.price` then has
     /// its methods, as after a full search. Of any other code there is no such
     /// file, and this is false.
     fn write(&self, said: &Said, opt: &codegen::Options) -> bool {
         let Said::Over { least, alone, methods } = said else { return false };
         let file = |ext: &str| format!("{}/{}.{ext}", self.outdir, self.name);
-        super::write(file("scout"), format!("{least} {} {alone}\n", cutoff(opt)));
+        super::write(file("scout"), format!("{least} {} {alone}\n", Cutoffs::of(opt).shared));
         super::write(file("price"), methods);
         true
     }
@@ -82,8 +94,30 @@ impl Scout {
 pub fn region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies) {
     super::make_dir(outdir);
     let scout = Scout::new(path, outdir, name, share);
-    let Ok(kernel) = Kernel::try_of(given_graph(path), share) else { return };
-    scout.write(&run(&kernel, path, Some(region), opt, share), opt);
+    scout.write(&entered(path, region, opt, share), opt);
+}
+
+fn entered(path: &str, region: &str, opt: &codegen::Options, share: Copies) -> Said {
+    let Ok(kernel) = Kernel::try_of(given_graph(path), share) else { return Said::Nothing };
+    run(&kernel, path, Some(region), opt, share)
+}
+
+/// TxExport strips --scout before comparing regions. A recovery export
+/// must also bypass this independent probe in the child optimizer.
+pub const FULL_SEARCH: &str = "TARN_FULL_SEARCH";
+pub const SKIPPED_REGION: &str = "  [region] not kept: scout ";
+
+/// An oversized incumbent only warrants a probe. The region may bring it
+/// within reach. Keep the full search on an inconclusive probe and isolate
+/// its caches so even work-based scheduling decisions stay unchanged.
+pub fn far_region(path: &str, region: &str, bytes: usize, opt: &codegen::Options, share: Copies) -> bool {
+    let opt = &codegen::Options { scout: opt.fit, ..*opt };
+    if opt.fit == 0 || bytes <= Cutoffs::of(opt).shared || std::env::var(FULL_SEARCH).as_deref() == Ok("1") { return false; }
+    let said = Parts::apart(|| entered(path, region, opt, share))
+        .unwrap_or_else(|why| super::refuse(format!("cannot start a thread: {why}")));
+    let Said::Over { least, .. } = said else { return false };
+    println!("{SKIPPED_REGION}{least} B over {} B", Cutoffs::of(opt).shared);
+    true
 }
 
 /// The layouts of a copy, the one that is small most often first: where a code
@@ -120,7 +154,8 @@ fn layouts(kernel: &Kernel, words: &str, opt: &codegen::Options, take: &mut impl
 fn both(kernel: &Kernel, path: &str, opt: &codegen::Options, share: Copies, mut take: impl FnMut(&str, Structured) -> bool) {
     if !layouts(kernel, "", opt, &mut take) || !share.simplify || !tarn::simplify::eligible(&kernel.source) { return; }
     let mut other = given_graph(path);
-    if tarn::simplify::rewrite_inner(&mut other, false, false, share.algebra).is_empty() { return; }
+    let algebra = loop_algebra(&other, share.algebra);
+    if tarn::simplify::rewrite_inner(&mut other, false, false, algebra).is_empty() { return; }
     if let Ok(other) = Kernel::try_of(other, share) { layouts(&other, "simplified, ", opt, &mut take); }
 }
 
@@ -139,9 +174,8 @@ fn regional<T>(done: Result<T, Unshared>) -> Result<Option<T>, Unshared> {
 fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options, share: Copies) -> Said {
     let phase = Phase::start("scout");
     let telling = phase.is_some();
-    let most = cutoff(opt);
-    // `share_code` takes the image off.
-    let opt = codegen::Options { fit: most + opt.image, ..*opt };
+    let cutoffs = Cutoffs::of(opt);
+    let opt = codegen::Options { fit: cutoffs.shared.saturating_add(opt.image), ..*opt };
     let mut callee: Option<(Structured, codegen::Callee)> = None;
     if let Some(region) = region {
         let Ok(kernel) = Kernel::try_of(given_graph(region), share) else { return Said::Nothing };
@@ -156,20 +190,17 @@ fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options
     }
     let opt = codegen::Options { region: callee.as_ref().map(|(_, entry)| *entry), ..opt };
     let mut said = Said::Nothing;
-    both(kernel, path, &opt, share, |what, mut built| {
+    let objective = Objective::gas(&opt);
+    both(kernel, path, &opt, share, |what, built| {
         let before = built.linked().len();
-        let methods = for_split(false, &built.methods);
-        let done = share_code(&mut built, &codegen::Options { small: true, ..opt }, callee.as_ref().map(|(code, entry)| (code, *entry)));
-        let least = match regional(done).unwrap_or_else(|why| super::unshared(why)) {
-            Some(Fitted::TooLarge(least)) => least.bytes,
-            None => return true,
-            Some(_) => {
-                if telling { println!("  [scout] {what}: {before} B before any is shared, within {most} B with it"); }
-                said = Said::Within;
-                return false;
-            }
+        let sizes = built.scout_sizes(&objective, cutoffs.shared, opt.unify, callee.as_ref().map(|(code, entry)| (code, *entry)));
+        let Some((alike, unified)) = regional(sizes).unwrap_or_else(|why| super::unshared(why)) else { return true };
+        if telling { println!("  [scout] {what}: {before} B, {alike} B shared, {unified} B with unification"); }
+        let Some(least) = cutoffs.over(alike, unified) else {
+            said = Said::Within;
+            return false;
         };
-        if telling { println!("  [scout] {what}: {before} B, {least} B at the least"); }
+        let methods = for_split(false, &built.methods);
         said = match std::mem::replace(&mut said, Said::Nothing) {
             Said::Over { least: old, alone, methods } if alone <= before => Said::Over { least: old.min(least), alone, methods },
             Said::Over { least: old, .. } => Said::Over { least: old.min(least), alone: before, methods },
@@ -183,6 +214,21 @@ fn run(kernel: &Kernel, path: &str, region: Option<&str>, opt: &codegen::Options
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gas_scout_checks_ordinary_and_last_resort_sizes_separately() {
+        let opt = codegen::Options { fit: 24_576, scout: 24_576, image: 224, ..Default::default() };
+        let gas = Cutoffs::of(&opt);
+        assert_eq!(gas.over(35_981, 29_033), Some(35_981));
+        assert_eq!(gas.over(35_365, 28_415), Some(35_365));
+        assert_eq!(gas.over(30_440, 30_440), None);
+        assert_eq!(gas.over(35_981, 26_787), None);
+        assert_eq!(gas.over(30_441, 26_788), Some(30_441));
+        assert_eq!(gas.over(35_981, 24_352), None);
+        let size = Cutoffs::of(&codegen::Options { small: true, ..opt });
+        assert_eq!(size.over(35_981, 30_440), None);
+        assert_eq!(size.over(35_981, 30_441), Some(30_441));
+    }
 
     #[test]
     fn a_region_that_does_not_read_back_is_no_region_that_is_left_out() {

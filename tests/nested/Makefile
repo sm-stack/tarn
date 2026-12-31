@@ -7,8 +7,8 @@ TARN := ../../target/release/tarn
 .PHONY: check regen audit
 
 check: regen
-	cd formal && lake build +Negative
-	cd formal && lake env lean ../Parts.lean
+	cd src && lake build +Negative
+	cd src && lake env lean ../Parts.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test nested -- --ignored
 
 regen:

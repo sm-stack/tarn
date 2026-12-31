@@ -18,29 +18,10 @@
    form. They differ only where both are constants, or one word and two
    constants added to it, as fields of one struct are. -/
 import Tarn.Tx.Flow
+import Tarn.Tx.Twin
 
 namespace Tarn.Tx.DAG
 open Kernel
-
-private def all2 (p : Nat → Nat → Bool) : List Nat → List Nat → Bool
-  | [],[] => true
-  | x::xs,y::ys => p x y && all2 p xs ys
-  | _,_ => false
-
-/-- Two lists of operands, of nodes `x` and `y`, alike in every place. -/
-private def alike (p : Nat → Nat → Bool) (x y : Nat) (xs ys : List Nat) : Bool :=
-  allBelowB x xs && allBelowB y ys && all2 p xs ys
-
-/-- Nodes `x` and `y` are one value by their form. -/
-def twin (c : Ctx) : Nat → Nat → Nat → Bool
-  | 0,_,_ => false
-  | n+1,x,y => Nat.beq x y || match c.node x,c.node y with
-    | some (.num a),some (.num b) | some (.word a),some (.word b) => Nat.beq a b
-    | some (.read a),some (.read b) => alike (twin c n) x y [a] [b]
-    | some (.op o xs),some (.op o' ys) => decide (o = o') && alike (twin c n) x y xs ys
-    | some (.keccak xs),some (.keccak ys) => alike (twin c n) x y xs ys
-    | some (.hash xs cs),some (.hash ys ds) => decide (cs = ds) && alike (twin c n) x y xs ys
-    | _,_ => false
 
 /-- A node as another one and a constant that is added to it. -/
 def offset (c : Ctx) (x : Nat) : Nat × Nat :=
@@ -121,7 +102,7 @@ def spares (c : Ctx) (m : Nat) (k : Bool × Nat × Nat) : Flow → Bool
   | .branch _ a b p => spares c m k a && spares c m k b && spares c m k p
   | .loop h a p => h.ids.all (Nat.ble m) && spares c m k a && spares c m k p
   | .next js _ => js.all (Nat.ble m)
-  | .recover .. | .ask .. | .look .. | .code .. | .create .. | .reply .. | .built .. => false
+  | .closed .. | .ask .. | .look .. | .code .. | .create .. | .reply .. | .built .. => false
   | _ => true
 
 /-- What holds in every turn of a loop and after the last. -/
@@ -133,7 +114,7 @@ def Known.turns (c : Ctx) (h : Head) (body : Flow) (ks : Known) : Known :=
 def after (c : Ctx) (n : Nat) : Known → Flow → Option Known
   | ks,.read q j p => after c n (ks.read c q j) p
   | ks,.write t x y p => after c n (ks.set c t x y) p
-  | ks,.alias _ j p | ks,.arg _ j p | ks,.recover _ j p | ks,.look _ j p | ks,.reply _ j p => after c n (ks.keep j) p
+  | ks,.alias _ j p | ks,.arg _ j p | ks,.closed _ _ j p | ks,.look _ j p | ks,.reply _ j p => after c n (ks.keep j) p
   | ks,.code _ _ js p => after c n (ks.keeps js) p
   | ks,.ask q _ j p => after c n (ks.ask q j) p
   | ks,.log _ _ p | ks,.require _ _ p | ks,.method p => after c n ks p
@@ -159,7 +140,7 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.branch i a b p => .branch i (forward c n ks a) (forward c n ks b)
       (forward c n ((Known.meet c n (after c n ks a) (after c n ks b)).getD []) p)
   | ks,.loop h a p => .loop h (forward c n (ks.turns c h a) a) (forward c n (ks.turns c h a) p)
-  | ks,.recover xs j p => .recover xs j (forward c n (ks.keep j) p)
+  | ks,.closed pc xs j p => .closed pc xs j (forward c n (ks.keep j) p)
   | ks,.ask q x j p => .ask q x j (forward c n (ks.ask q j) p)
   | ks,.look q j p => .look q j (forward c n (ks.keep j) p)
   | ks,.code a off js p => .code a off js (forward c n (ks.keeps js) p)
@@ -197,7 +178,7 @@ def prune (c : Ctx) (n : Nat) : Bool → Flow → Flow
   | l,.choose i a b => .choose i (prune c n l a) (prune c n l b)
   | l,.branch i a b p => .branch i (prune c n l a) (prune c n l b) (prune c n l p)
   | l,.loop h a p => .loop h (prune c n l a) (prune c n l p)
-  | l,.recover xs j p => .recover xs j (prune c n l p)
+  | l,.closed pc xs j p => .closed pc xs j (prune c n l p)
   | l,.ask q x j p => .ask q x j (prune c n l p)
   | l,.look q j p => .look q j (prune c n l p)
   | l,.code a off js p => .code a off js (prune c n l p)
@@ -227,49 +208,6 @@ theorem fuse_of_body {a : Entry} {p : Flow} (h : p = a.fuse.body) : (⟨a.nodes,
 /-! ### No run changes -/
 
 variable {g : Nodes} {c : Ctx} {cd : TxCall} {ex : Extra}
-
-private theorem all2_map {p : Nat → Nat → Bool} {f : Nat → Nat} (h : ∀ x y, p x y = true → f x = f y) :
-    ∀ xs ys, all2 p xs ys = true → xs.map f = ys.map f
-  | [],[],_ => rfl
-  | x::xs,y::ys,e => by
-    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp e
-    rw [List.map_cons,List.map_cons,h x y a,all2_map h xs ys b]
-  | [],_::_,e | _::_,[],e => by cases e
-
-private theorem alike_ok {p : Nat → Nat → Bool} {f : Nat → Nat} (h : ∀ x y, p x y = true → f x = f y) {x y xs ys}
-    (e : alike p x y xs ys = true) : allBelow x xs ∧ allBelow y ys ∧ xs.map f = ys.map f := by
-  simp only [alike,Bool.and_eq_true] at e
-  exact ⟨allBelowB_sound _ e.1.1,allBelowB_sound _ e.1.2,all2_map h xs ys e.2⟩
-
-theorem twin_ok (hc : CtxOk g c) (e : Kernel.Env) : ∀ n x y, twin c n x y = true → value g cd e x = value g cd e y
-  | 0,_,_,h => by cases h
-  | n+1,x,y,h => by
-    rw [twin,Bool.or_eq_true] at h
-    rcases h with h | h
-    · rw [Nat.eq_of_beq_eq_true h]
-    have ih := twin_ok hc e n
-    unfold value at ih ⊢
-    split at h
-    · rename_i a b ha hb
-      rw [Kernel.den_num _ _ _ _ _ (ctx_node hc ha),Kernel.den_num _ _ _ _ _ (ctx_node hc hb),Nat.eq_of_beq_eq_true h]
-    · rename_i a b ha hb
-      rw [Kernel.den_word _ _ _ _ _ (ctx_node hc ha),Kernel.den_word _ _ _ _ _ (ctx_node hc hb),Nat.eq_of_beq_eq_true h]
-    · rename_i a b ha hb
-      obtain ⟨la,lb,eq⟩ := alike_ok ih h
-      rw [Kernel.den_read _ _ _ _ _ (ctx_node hc ha) la.1,Kernel.den_read _ _ _ _ _ (ctx_node hc hb) lb.1]
-      exact congrArg _ (List.cons.inj eq).1
-    · rename_i o xs o' ys ha hb
-      obtain ⟨op,h⟩ := Bool.and_eq_true_iff.mp h
-      obtain ⟨la,lb,eq⟩ := alike_ok ih h
-      rw [Kernel.den_op _ _ _ _ _ (ctx_node hc ha) la,Kernel.den_op _ _ _ _ _ (ctx_node hc hb) lb,of_decide_eq_true op,eq]
-    · rename_i xs ys ha hb
-      obtain ⟨la,lb,eq⟩ := alike_ok ih h
-      rw [Kernel.den_keccak _ _ _ _ _ (ctx_node hc ha) la,Kernel.den_keccak _ _ _ _ _ (ctx_node hc hb) lb,eq]
-    · rename_i xs cs ys ds ha hb
-      obtain ⟨cuts,h⟩ := Bool.and_eq_true_iff.mp h
-      obtain ⟨la,lb,eq⟩ := alike_ok ih h
-      rw [Kernel.den_hash _ _ _ _ _ (ctx_node hc ha) la,Kernel.den_hash _ _ _ _ _ (ctx_node hc hb) lb,of_decide_eq_true cuts,eq]
-    · cases h
 
 theorem offset_ok (hc : CtxOk g c) (e : Kernel.Env) (x : Nat) :
     value g cd e x % W = (value g cd e (offset c x).1 + (offset c x).2) % W := by
@@ -557,7 +495,7 @@ private theorem spares_eval (hc : CtxOk g c) (hn : named 0 g = true) {m : Nat} {
     simp only [Flow.eval]
     exact same _ _ (be.assign hn (ok r hr)) hs
   | pass => intro ex k k' _ same e s be hs; exact same e s be hs
-  | recover | ask | look | code | create | reply | built => intro ex k k' ok; cases ok r hr
+  | closed | ask | look | code | create | reply | built => intro ex k k' ok; cases ok r hr
   | _ => intros; rfl
 
 /-- A loop may run another body and another rest that do the same wherever
@@ -652,10 +590,10 @@ private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p
   | loop h a p iha ihp =>
     intro ex ks k k' same e s hs
     exact loop_eval hc hn ex (fun _ _ _ _ => rfl) (ihp ex _ k k' same) hs
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
-    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k k' same e s hs
     simp only [Flow.eval]
@@ -745,10 +683,10 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | loop h a p iha ihp =>
     intro ex ks k e s hs
     exact loop_eval hc hn ex (fun k => iha ex _ k) (ihp ex _ k) hs
-  | recover xs j p ih =>
+  | closed pc xs j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
-    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
+    exact congrArg (closedRun cd pc _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
   | ask q x j p ih =>
     intro ex ks k e s h
     simp only [forward,Flow.eval]
@@ -892,7 +830,7 @@ theorem prune_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
     intro l live ex k; funext e s; simp only [prune,Flow.eval,iha l live,ihb l live,ihp l live]
   | loop h a p iha ihp => intro l live ex k; simp only [prune,Flow.eval,ihp l live,funext fun k => iha l live ex k]
   | method p ih => intro l live ex k; simp only [prune,Flow.eval,ih l live]
-  | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | recover xs j p ih
+  | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | closed pc xs j p ih
   | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih
   | built b i st xs o p ih =>
     intro l live ex k; funext e s; simp only [prune,Flow.eval,ih l live]

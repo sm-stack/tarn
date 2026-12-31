@@ -2,7 +2,7 @@
    Use the same graph printer as the imperative reader. -/
 import Tarn.Tx.Countdown
 import Tarn.Tx.Generate
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 
@@ -37,6 +37,7 @@ def read (q : Read) : Build Nat :=
     | .chainid => "ChainId" | .selfbalance => "SelfBalance" | .basefee => "BaseFee"
     | .blobbasefee => "BlobBaseFee" | .retSize => "ReturnDataSize"
     | .data xs _ => dataName xs
+    | .padded i => s!"CodeWord({i})"
   effect op q.args (.read q ·)
 
 def write (key val : Nat) (temp := false) : Build Unit :=
@@ -81,7 +82,7 @@ def exportText (program : Build (List Nat)) : String :=
   "\n".intercalate b.lines.toList ++ "\nO " ++ " ".intercalate (outs.map toString) ++ "\n"
 
 def generate (name : String) (a : Entry) (graph ir facts hex : String) : Except String String := do
-  let code := Kernel.Gen.fromHex hex
+  let code := Kernel.OrderedText.fromHex hex
   let w ← propose a.nodes graph ir facts
   let d ← discover a w code (layout []) none a.body ⟨0,[],[]⟩ none
   unless accepts a w (layout d.spans d.joins) code do throw "invalid Tx certificate"
@@ -90,7 +91,7 @@ def generate (name : String) (a : Entry) (graph ir facts hex : String) : Except 
 -- Insert the counter around a stack-balanced prefix of a single lowered
 -- graph. The kernel checks all PCs, control instructions and both spans.
 def generateLoop (name : String) (a : Loop) (graph ir facts hex : String) : Except String (String × String) := do
-  let raw := Kernel.Gen.fromHex hex
+  let raw := Kernel.OrderedText.fromHex hex
   let w ← propose a.after.nodes graph ir facts
   let probe ← discover a.after w raw (layout []) none a.turn (cut 0 [.kept 0]) (some (cut 0 []))
   let some j := probe.exit | throw "no loop edge"

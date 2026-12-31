@@ -48,7 +48,7 @@ where
     | .branch _ a b p => ends a || ends b || ends p
     | .choose _ a b | .loop _ a b => ends a || ends b
     | .built _ _ _ _ _ p => ends p
-    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
     | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => ends p
     | _ => false
   -- `EVM.marks` takes no CODECOPY: a facet's code is proved before its stub is in it.
@@ -57,7 +57,7 @@ where
     | .branch _ a b p => tables a || tables b || tables p
     | .choose _ a b | .loop _ a b => tables a || tables b
     | .built _ _ b _ _ p => Grow.tables b || tables p
-    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .closed _ _ _ p | .ask _ _ _ p | .look _ _ p
     | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => tables p
     | _ => false
 
@@ -384,7 +384,7 @@ private partial def flowText (name : String) (p : Flow) (deep : Nat := 0) (most 
   | .choose i a b => return s!"(.choose {i} {← go a} {← go b})"
   | .method p => return s!"(.method {← go p})"
   | .arg i j p => return s!"(.arg {i} {j} {← go p})"
-  | .recover xs j p => return s!"(.recover {list xs} {j} {← go p})"
+  | .closed pc xs j p => return s!"(.closed {leaf pc} {list xs} {j} {← go p})"
   | .ask q x j p => return s!"(.ask {leaf q} {leaf x} {j} {← go p})"
   | .look q j p => return s!"(.look {leaf q} {j} {← go p})"
   | .code a off js p => return s!"(.code {a} {off} {list js} {← go p})"
@@ -410,7 +410,7 @@ private partial def trieText (name : String) (deep : Nat) : Trie Kernel.Node →
   | .node v l r => do
     let value := match v with
       | none => "none"
-      | some n => s!"(some ({Gen.node n}))"
+      | some n => s!"(some ({OrderedText.node n}))"
     let text := s!"(.node {value} {← trieText name (deep-1) l} {← trieText name (deep-1) r})"
     unless deep == 1 do return text
     let id := s!"{name}{(← get).size}"
@@ -442,7 +442,7 @@ def entryText (name : String) (a : Entry) : String := Id.run do
   let mut out := ""
   for i in (List.range count).reverse do
     let rest := if i+1 == count then "[]" else s!"{name}Nodes{i+1}"
-    let some_ := (nodes.extract (i*most) ((i+1)*most)).toList.map fun n => s!"({Gen.node n})"
+    let some_ := (nodes.extract (i*most) ((i+1)*most)).toList.map fun n => s!"({OrderedText.node n})"
     out := out ++ s!"def {name}Nodes{i} : Nodes := {" :: ".intercalate some_} :: {rest}\n"
   let (p,defs) := (flowText (name ++ "Flow") a.body).run #[]
   return out ++ String.join defs.toList ++ s!"def {name} : Entry := ⟨{name}Nodes0,{p}⟩\n"

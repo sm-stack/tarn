@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.33;
 
-import {IPairwords, PairwordsDeploy} from "../pairWords/.tarn/out/PairwordsDeploy.sol";
-import {IPowerwords, PowerwordsDeploy} from "../powerWords/.tarn/out/PowerwordsDeploy.sol";
-import {MemoryDeploy} from "../memory/.tarn/out/MemoryDeploy.sol";
-import {IIdentity, IdentityDeploy} from "../identity/.tarn/out/IdentityDeploy.sol";
-import {IModexp, ModexpDeploy} from "../modexp/.tarn/out/ModexpDeploy.sol";
-import {IBn254add, Bn254addDeploy} from "../bn254Add/.tarn/out/Bn254addDeploy.sol";
-import {IBn254mul, Bn254mulDeploy} from "../bn254Mul/.tarn/out/Bn254mulDeploy.sol";
-import {IBlake2f, Blake2fDeploy} from "../blake2f/.tarn/out/Blake2fDeploy.sol";
-import {IKzgpointeval, KzgpointevalDeploy} from "../kzgPointEval/.tarn/out/KzgpointevalDeploy.sol";
-import {IBls12g1add, Bls12g1addDeploy} from "../bls12G1Add/.tarn/out/Bls12g1addDeploy.sol";
-import {IBls12g1msm, Bls12g1msmDeploy} from "../bls12G1Msm/.tarn/out/Bls12g1msmDeploy.sol";
-import {IBls12g2add, Bls12g2addDeploy} from "../bls12G2Add/.tarn/out/Bls12g2addDeploy.sol";
-import {IBls12g2msm, Bls12g2msmDeploy} from "../bls12G2Msm/.tarn/out/Bls12g2msmDeploy.sol";
-import {IBls12mapfptog1, Bls12mapfptog1Deploy} from "../bls12MapFpToG1/.tarn/out/Bls12mapfptog1Deploy.sol";
-import {IBls12mapfp2tog2, Bls12mapfp2tog2Deploy} from "../bls12MapFp2ToG2/.tarn/out/Bls12mapfp2tog2Deploy.sol";
-import {IPrecompiles, PrecompilesDeploy} from "../.tarn/out/PrecompilesDeploy.sol";
-import {IGroth, GrothDeploy} from "../groth/.tarn/out/GrothDeploy.sol";
-import {IBls, BlsDeploy} from "../bls/.tarn/out/BlsDeploy.sol";
-import {IRipemd, RipemdDeploy} from "../ripemd/.tarn/out/RipemdDeploy.sol";
+import {IPairwords, PairwordsDeploy} from "../pairWords/out/PairwordsDeploy.sol";
+import {IPowerwords, PowerwordsDeploy} from "../powerWords/out/PowerwordsDeploy.sol";
+import {MemoryDeploy} from "../memory/out/MemoryDeploy.sol";
+import {IIdentity, IdentityDeploy} from "../identity/out/IdentityDeploy.sol";
+import {IModexp, ModexpDeploy} from "../modexp/out/ModexpDeploy.sol";
+import {IBn254add, Bn254addDeploy} from "../bn254Add/out/Bn254addDeploy.sol";
+import {IBn254mul, Bn254mulDeploy} from "../bn254Mul/out/Bn254mulDeploy.sol";
+import {IBlake2f, Blake2fDeploy} from "../blake2f/out/Blake2fDeploy.sol";
+import {IKzgpointeval, KzgpointevalDeploy} from "../kzgPointEval/out/KzgpointevalDeploy.sol";
+import {IBls12g1add, Bls12g1addDeploy} from "../bls12G1Add/out/Bls12g1addDeploy.sol";
+import {IBls12g1msm, Bls12g1msmDeploy} from "../bls12G1Msm/out/Bls12g1msmDeploy.sol";
+import {IBls12g2add, Bls12g2addDeploy} from "../bls12G2Add/out/Bls12g2addDeploy.sol";
+import {IBls12g2msm, Bls12g2msmDeploy} from "../bls12G2Msm/out/Bls12g2msmDeploy.sol";
+import {IBls12mapfptog1, Bls12mapfptog1Deploy} from "../bls12MapFpToG1/out/Bls12mapfptog1Deploy.sol";
+import {IBls12mapfp2tog2, Bls12mapfp2tog2Deploy} from "../bls12MapFp2ToG2/out/Bls12mapfp2tog2Deploy.sol";
+import {IPrecompiles, PrecompilesDeploy} from "../out/PrecompilesDeploy.sol";
+import {IGroth, GrothDeploy} from "../groth/out/GrothDeploy.sol";
+import {IBls, BlsDeploy} from "../bls/out/BlsDeploy.sol";
+import {IRipemd, RipemdDeploy} from "../ripemd/out/RipemdDeploy.sol";
 
 // Native Osaka reference calls. Fixtures come from go-ethereum
 // core/vm/testdata/precompiles, with file and case names below.

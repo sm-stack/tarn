@@ -43,7 +43,7 @@ model:
 - **Pinned code.** Bundle and external ROM theorems assume exact bytes at each
   pinned address.
 - **Specification intent.** `Verified.bytecode` proves bytecode matches your
-  Lean entry. Use [`Tarn.Spec`](/verification/tarn-spec) to prove higher-level
+  Lean entry. Use [`Tarn.Tx.Spec.Auto`](/verification/tarn-spec) to prove higher-level
   protocol properties.
 
 :::danger[EIP-150 63/64 rule]
@@ -83,7 +83,7 @@ protocol upgrades:
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
-| Stateless `Pure` contracts | Stateless math kernels, ZK/PQC verifiers, `Tarn.Spec` | Available today |
+| Stateless `Pure` contracts | Stateless math kernels, ZK/PQC verifiers, `Tarn.Tx.Spec.Auto` | Available today |
 | **`View` & `Tx` (stateful contracts)** | Verified storage (`SLOAD`/`SSTORE`), events, `msg.sender`, external calls, `Tarn.Tx.Claims` | Available from source |
 | **Glamsterdam pricing & EthLib audit** | Deployed-byte pricing (`fork = "glamsterdam"`) and `tarn audit --ethlib --fork glamsterdam` for stateful projects | Available from source (stateful) |
 | **Glamsterdam EVM semantics & opcodes** | Full Glamsterdam EVM semantics and new opcodes (such as `SLOTNUM`, EIP-7843) in `Machine.lean` and codegen | Planned |

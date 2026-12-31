@@ -17,6 +17,14 @@ private def runtime (suffix : Nat) : Way :=
 private def accepts (bs : List Nat) (o : Way) (p := body) (s := start) :=
   (zeroLoop g w bs 64 o h 6 (.words 8) p ⟨none,65,[]⟩ [] {top := 0} 65 s).isSome
 
+-- The literal count survives in the block state alongside scratch words.
+private def placed :=
+  (zeroCopy g w code (some 0) 64 {top := 0} h start).map (·.mem) |>.getD []
+example : fixedTable placed = some (64,3) ∧ tableScratch placed = [] := by decide +kernel
+example : fixedTable (Seg.word 32 (.lit 1) :: placed) = some (64,3) ∧
+    fixedTable (Seg.word 33 (.lit 1) :: placed) = none := by decide +kernel
+example : allocation (g.set 1 (.word 4)) 64 0 1 = none ∧ allocation g 32 0 1 = none := by decide +kernel
+
 -- The bound includes the instructions, the image and immutable words.
 example : accepts code (runtime (65535 - code.length)) = true := by decide +kernel
 example : accepts code (runtime (65536 - code.length)) = false := by decide +kernel

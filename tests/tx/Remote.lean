@@ -1,0 +1,321 @@
+import Tarn.Tx.PageSegments
+
+open Tarn Tarn.Tx
+open Tarn.EVM (frame From)
+open Tarn.EVM.Satellite (independent)
+
+-- A PUSH can contain account opcodes. The next instruction is checked,
+-- even when a jump is the only way to reach it.
+example : independent [0x62,0x47,0x54,0x5c,0x00] 0 = true := by decide
+example : independent [0x60,0x54,0x5b,0x54] 0 = false := by decide
+example : independent [0x60,3,0x56,0x5b,0x5c] 0 = false := by decide
+example : independent [0x47] 0 = false := by decide
+
+-- A complete closed step with the callee proved by an ordinary Runs.
+theorem callsStop (cd : TxCall) (pin : cd.chain.codeAt 4096 = [0]) (own : Own)
+    (mem : Nat → Nat) :
+    From cd [0xfa,0] (frame ⟨0,[W-1,4096,0,0,0,0],mem⟩ own []) (.pure [] own) := by
+  apply step_satellite (pc' := 1) (child := .pure [] EVM.blank) (a := (true,[]))
+    rfl (by decide) (by decide) pin (by decide) (by decide) _ rfl
+  · exact ⟨1,rfl⟩
+  · exact ⟨1,rfl⟩
+
+example (cd : TxCall) (pin : cd.chain.codeAt 4096 = [0,0x42]) (own : Own) (mem : Nat → Nat) :
+    EVM.step cd [0x3c] (frame ⟨0,[4096,32,1,1],mem⟩ own []) =
+      .next (frame ⟨1,[],EVM.write mem 32 1 (EVM.bytesFrom [0,0x42] 1)⟩ own []) :=
+  step_rom rfl (by decide) pin (by decide)
+
+/-- info: 'callsStop' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms callsStop
+/-- info: 'Tarn.Tx.step_satellite' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.step_satellite
+/-- info: 'Tarn.Tx.step_rom' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Tarn.Tx.step_rom
+
+-- A wrapped offset must still read zero padding, even with nonzero
+-- words in the saved stack and memory.
+example : PackedCall.shifted 32 (W-32) = W-1 := by decide
+example : PackedCall.shifted 32 (W-1) = W-1 := by decide
+example : PackedCall.shifted 32 0 = 32 := by decide
+/-- info: 'Tarn.Tx.PackedCall.at_word' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.at_word
+
+-- Both branches copy the whole response. A successful RETURN in place
+-- of the zero-status REVERT invalidates the packed call.
+private def statusCode (failed : Nat) : List Nat :=
+  [0x61,0,11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,
+   0x5b,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]
+
+example : PackedCall.checked (statusCode 0xfd) 0 11 = true := by decide
+example : PackedCall.checked (statusCode 0xf3) 0 11 = false := by decide
+example : PackedCall.checked (statusCode 0xfd) 0 12 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.tail_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.tail_ok
+/-- info: 'Tarn.Tx.PackedCall.stack' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.stack
+/-- info: 'Tarn.Tx.PackedCall.calldata' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.calldata
+/-- info: 'Tarn.Tx.PackedCall.memory' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.memory
+
+-- The copied window can extend past a table and past the code.
+example : PackedCall.tableAt [99,4,5] [0,4,5,0] 1 1 2 = true := by decide
+example : PackedCall.tableAt [99,4,5,6] [0,4,5] 1 1 2 = false := by decide
+example : PackedCall.tableAt [99,4,5] [0,4,6] 1 1 2 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.relocated' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.relocated
+
+-- Two words saved top first and loaded bottom first, with 64 memory bytes.
+example : PackedCall.path [0x60,64,0x5f,0x5f,0x37,0x60,96,0x35,0x60,64,0x35] 0
+    (PackedCall.prologue 64 2) = some 11 := by decide
+example : PackedCall.path [0x60,64,0x5f,0x5f,0x37,0x60,64,0x35,0x60,96,0x35] 0
+    (PackedCall.prologue 64 2) = none := by decide
+-- A satellite sending a second call must subtract the incoming header.
+example : PackedCall.path [0x60,64,0x52,0x60,96,0x36,0x03,0x60,96,0x60,96,0x37,
+    0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19] 0
+    (PackedCall.prepare 96 64 1 4096) = some 27 := by decide
+example : PackedCall.path [0x60,64,0x52,0x36,0x60,96,0x60,96,0x37,
+    0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19] 0
+    (PackedCall.prepare 96 64 1 4096) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.transfer_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.transfer_ok
+
+-- The mask is mandatory. ADD alone would let a wrapped offset read a
+-- saved stack word, and copying without the second SWAP changes the destination.
+example : PackedCall.path [0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x35] 0
+    (PackedCall.loadOps 32) = some 11 := by decide
+example : PackedCall.path [0x60,32,1,0x35] 0 (PackedCall.loadOps 32) = none := by decide
+example : PackedCall.path [0x90,0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x90,0x37] 0
+    (PackedCall.copyOps 32) = some 13 := by decide
+example : PackedCall.path [0x90,0x60,32,1,0x80,0x60,32,0x11,0x5f,3,0x17,0x37] 0
+    (PackedCall.copyOps 32) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.loadOps_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.loadOps_ok
+/-- info: 'Tarn.Tx.PackedCall.copyOps_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.copyOps_ok
+
+-- Check the whole replacement at the PC where the offset is on the stack.
+private def romRead (dst op : Nat) : List Nat := [0x60,1,1,0x60,dst,0x61,16,0,op]
+example : PackedCall.tableRead (romRead 0 0x3c) 0 1 4096 = some 9 := by decide
+example : PackedCall.tableRead (romRead 1 0x3c) 0 1 4096 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x39) 0 1 4096 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x3c) 0 1 4097 = none := by decide
+example : PackedCall.tableRead (romRead 0 0x3c) 0 2 4096 = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.tableRead_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.tableRead_ok
+
+-- A PUSH3 of an old PC becomes a PUSH2. The fall-through and the taken
+-- edge must both still be correct. A PUSH payload is never a target.
+private def mapped (dest fall : Nat) : Nat → Option Nat
+  | 66000 => some 0
+  | 66005 => some fall
+  | 67000 => some dest
+  | _ => none
+private def branch (d op : Nat) := [0x61,0,d,op,0x60,0x5b,0x5b]
+example : PackedCall.mappedJump (branch 6 0x57) (mapped 6 4) 66000 67000 66005 true = true := by decide
+example : PackedCall.mappedJump (branch 6 0x57) (mapped 6 5) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (branch 5 0x57) (mapped 5 4) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (branch 5 0x56) (mapped 6 4) 66000 67000 66005 false = false := by decide
+example : PackedCall.mappedJump (branch 6 0x56) (mapped 6 4) 66000 67000 66005 false = true := by decide
+/-- info: 'Tarn.Tx.PackedCall.mappedJump_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.mappedJump_ok
+
+-- Both images must end at or before the first byte of a zero fill.
+example : PackedCall.zeroFill [1,2] [0x60,4,0x90,0x39] 0 4 = some 4 := by decide
+example : PackedCall.zeroFill [1,2,3,4,5] [0x60,4,0x90,0x39] 0 4 = none := by decide
+example : PackedCall.zeroFill [1,2] [0x60,4,0x90,0x39,1] 0 4 = none := by decide
+example : PackedCall.zeroFill [1,2] [0x60,4,0x91,0x39] 0 4 = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.zeroFill_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.zeroFill_ok
+
+-- A compact literal can stop after SHL or add a low byte. Neither the
+-- suggested operands nor the replacement bytecode are trusted.
+private def rebuilt := [0x60,3,0x60,72,0x1b,0x60,9,0x01]
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72) (.shifted 3 72 none) = some 5 := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+9) (.shifted 3 72 (some 9)) = some 8 := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+8) (.shifted 3 72 (some 9)) = none := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+8) (.shifted 3 72 (some 8)) = none := by decide
+example : PackedCall.literalAt [0x60,3,0x19] 0 (W-4) (.inverted 3) = some 3 := by decide
+example : PackedCall.literalAt [0x60,3,0x15] 0 (W-4) (.inverted 3) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.literalAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.literalAt_ok
+
+-- Branch to a local label or fall through to a relocated transfer stub.
+private def stub (to op : Nat) := [0x61,0,8,0x57,0x61,0,to,op,0x5b,0x5b]
+example : PackedCall.mappedJump (stub 9 0x56) (mapped 8 9) 66000 67000 66005 true = true := by decide
+example : PackedCall.mappedJump (stub 8 0x56) (mapped 8 9) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (stub 9 0x57) (mapped 8 9) 66000 67000 66005 true = false := by decide
+example : PackedCall.edge [0x60,4,0x56,0x60,0x5b] 0 4 = false := by decide
+
+-- A complete transfer carries one live word after a 64-byte memory prefix.
+-- The caller is itself a satellite with a 96-byte incoming header.
+private def sender (call failed : Nat) := [
+  0x5b,0x60,64,0x52,0x60,96,0x36,0x03,0x60,96,0x60,96,0x37,
+  0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19,call,
+  0x61,0,40,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,
+  0x5b,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]
+private def receiver (slot : Nat) := [0x60,64,0x5f,0x5f,0x37,0x60,slot,0x35,0x5b,0]
+
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 1 4096 8 = true := by decide
+example : PackedCall.crossing (sender 0xf4 0xfd) (receiver 64) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xf3) (receiver 64) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 96) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 2 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 1 4097 8 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.crossing_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.crossing_ok
+
+-- A PUSH2 can shrink and a fallthrough can end in an explicit jump.
+-- An altered slot, an unproved jump or a frame-dependent read cannot.
+private def spanSrc := [0x61,0,32,0x51,0x80,1]
+private def spanDst (slot target : Nat) := [0x60,slot,0x51,0x80,1,0x60,target,0x56,0x5b]
+private def matchesSpan (slot target : Nat) :=
+  PackedCall.straight spanSrc (spanDst slot target) 0 0 6 8 [.push 32,.mload,.dup 1,.add]
+example : matchesSpan 32 8 = true := by decide
+example : matchesSpan 64 8 = false := by decide
+example : matchesSpan 32 7 = false := by decide
+example : PackedCall.straight [0x36] [0x36] 0 0 1 1 [.cdsize] = false := by decide
+example : PackedCall.straight [0x39] [0x39] 0 0 1 1 [.codecopy] = false := by decide
+example : PackedCall.straight [0x34] [0x34] 0 0 1 1 [.callvalue] = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.straight_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.straight_ok
+
+-- The flat witness checks the ROM offset and the copy length. A missing
+-- assertion or a jump to a valid label cannot establish either constraint.
+private def limits := [0x80,0x60,63,0x10,0x5f,0x57,0x81,0x60,32,0x18,0x5f,0x57,0]
+open Tarn.Tx.PackedCall in
+example : path limits 0 (Test.ceiling.ops 1 63) = some 6 := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 6 (Test.equal.ops 2 32) = some 12 := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 0 (Test.ceiling.ops 1 64) = none := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 6 (Test.equal.ops 1 32) = none := by decide
+
+open Tarn.Tx.PackedCall in
+example (cd : TxCall) (mem : Nat → Nat) (own : Own) (n i len : Nat) (result : Run)
+    (run : EVM.segment cd limits n (frame ⟨0,[i,len],mem⟩ own []) = some (.done result)) :
+    i ≤ 63 ∧ len = 32 := by
+  obtain ⟨⟨x,h,small⟩,r⟩ := Test.extract (test := .ceiling) (slot := 1) (bound := 63)
+    (stop := 6) (by decide) (by decide) run
+  obtain ⟨⟨y,g,exactLen⟩,_⟩ := Test.extract (test := .equal) (slot := 2) (bound := 32)
+    (stop := 12) (by decide) (by decide) r
+  cases h
+  cases g
+  exact ⟨small,exactLen⟩
+
+/-- info: 'Tarn.Tx.PackedCall.Test.insert' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.insert
+/-- info: 'Tarn.Tx.PackedCall.Test.extract' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.extract
+
+-- The same four table bytes follow the guarded read and the remote STOP.
+-- The last index reads one byte followed by 31 bytes of padding.
+private def guardedCode (upper length : Nat) :=
+  [0x80,0x60,upper,0x10,0x5f,0x57,0x81,0x60,length,0x18,0x5f,0x57,
+   0x60,20,0x01,0x5f,0x39,0x5f,0x51,0,1,2,3,4]
+private def readPage := [0x60,1,0x01,0x5f,0x61,16,0,0x3c,0x5f,0x51,0]
+private def copiesTable (upper length last addr : Nat) :=
+  PackedCall.packedRead (guardedCode upper length) readPage [0,1,2,3,last] 0 0 17 8 20 1 3 addr
+example : copiesTable 3 32 4 4096 = true := by decide
+example : copiesTable 4 32 4 4096 = false := by decide
+example : copiesTable 3 31 4 4096 = false := by decide
+example : copiesTable 3 32 5 4096 = false := by decide
+example : copiesTable 3 32 4 4097 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.packedRead_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.packedRead_ok
+
+-- A bound on a different stack slot, a smaller bound, or an assertion
+-- that tests equality cannot justify advancing past a ceiling.
+example : PackedCall.boundedPc limits 0 1 63 = 6 := by decide
+example : PackedCall.boundedPc limits 0 1 32 = 6 := by decide
+example : PackedCall.boundedPc limits 0 1 64 = 0 := by decide
+example : PackedCall.boundedPc limits 0 2 63 = 0 := by decide
+example : PackedCall.boundedPc limits 6 2 32 = 6 := by decide
+/-- info: 'Tarn.Tx.PackedCall.boundedPc_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.boundedPc_ok
+/-- info: 'Tarn.Tx.PackedCall.Within.cross' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Within.cross
+
+-- A plain span leaves memory unchanged. Writers need a separate bound.
+example : PackedCall.straight [0x52] [0x52] 0 0 1 1 [.mstore] = false := by decide
+example : PackedCall.straight [0x53] [0x53] 0 0 1 1 [.mstore8] = false := by decide
+example : PackedCall.straight [0x5e] [0x5e] 0 0 1 1 [.mcopy] = false := by decide
+example : [Instr.dup 1,.swap 2,.push 7,.mulmod,.pop].foldl PackedCall.height 2 = 1 := by decide
+
+-- A word placed at the last full slot fits exactly. The length ceiling
+-- for a raw input copy belongs to slot three.
+private def writeCode (op : Nat) := [0x80,0x60,32,0x10,0x5f,0x57,op]
+example : PackedCall.storeAt (writeCode 0x52) [0x52] 0 0 7 1 64 32 = true := by decide
+example : PackedCall.storeAt (writeCode 0x52) [0x52] 0 0 7 1 63 32 = false := by decide
+example : PackedCall.storeAt (writeCode 0x52) [0x53] 0 0 7 1 64 32 = false := by decide
+private def copyCodeAt (slot : Nat) := writeCode slot ++ [0x60,32,0x10,0x5f,0x57,0x37]
+example : PackedCall.copyAt (copyCodeAt 0x82) [0x37] 0 0 13 1 0 64 32 32 = true := by decide
+example : PackedCall.copyAt (copyCodeAt 0x81) [0x37] 0 0 13 1 0 64 32 32 = false := by decide
+example : PackedCall.copyAt (copyCodeAt 0x82) [0x37] 0 0 13 1 0 63 32 32 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.storeAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.storeAt_ok
+/-- info: 'Tarn.Tx.PackedCall.copyAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.copyAt_ok
+
+namespace PackedFixture
+open Tarn.Tx.PackedCall
+
+-- Two sibling proofs cover a straight run and its terminal. An
+-- inconsistent height or a changed terminator must fail the replay.
+private def plan (depth : Nat) : Plan :=
+  let first : Line := ⟨⟨0,0,some 0⟩,2,0,.plain [.push 0,.push 0]⟩
+  let last : Line := ⟨⟨2,2,some depth⟩,3,3,.finish false⟩
+  ⟨2,.node (some first) (.node (some last) .nil .nil) .nil,
+    .node (some 0) .nil (.node (some 1) .nil .nil)⟩
+
+private def page (depth op : Nat) : Page :=
+  ⟨[0x5f,0x5f,0xf3],[0x5f,0x5f,op],0,32,plan depth,[],none⟩
+
+private def good := page 2 0xf3
+example : (plan 1).range (page 1 0xf3).check 0 2 = false := by decide +kernel
+example : (plan 2).range (page 2 0xfd).check 0 2 = false := by decide +kernel
+
+private theorem left : good.plan.range good.check 0 1 = true := by decide +kernel
+private theorem right : good.plan.range good.check 1 1 = true := by decide +kernel
+
+theorem joined (cd : TxCall) : ∀ n, At (good.image cd) ⟨0,0,some 0⟩ n := by
+  apply Page.runs
+  · exact ⟨rfl,by simp [good,page],by simp [good,page]⟩
+  · exact Plan.range_add left right
+  · decide +kernel
+
+/-- info: 'PackedFixture.joined' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms joined
+end PackedFixture
+
+namespace PackedDiscovery
+open Tarn.Tx.PackedCall
+
+private def code := [0x60,7,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+private def accepted (blockMap : String) (dst : List Nat) : Bool :=
+  match discoverPlan code dst 0 blockMap with
+  | .error _ => false
+  | .ok p =>
+    let s : Page := ⟨code,dst,0,32,p,[],none⟩
+    p.member ⟨0,0,some 0⟩ && p.range s.check 0 p.count
+
+-- Discovery uses a string parser. Check its proposal separately from
+-- the kernel proof, which consumes only the decoded plan.
+#guard accepted "0 8 0 0" code
+#guard !accepted "0 8 0 1" code
+#guard !accepted "0 4 0 0" code
+#guard !accepted "0 8 0 0" [0x60,8,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+def longCode : List Nat := List.replicate 260 0x5f ++ [0xf3]
+def tables : List (Nat × List Nat) := []
+def target : Option Target := none
+tx_page first longCode longCode 0 32 "0 261 0 0" tables target
+
+theorem allRanges (cd : TxCall) : ∀ n, At (first.image cd) ⟨0,0,some 0⟩ n :=
+  Page.runs ⟨rfl,by simp [first,tables],by simp [first,target]⟩ firstPlanChecked (by decide +kernel)
+
+/-- info: 'PackedDiscovery.allRanges' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms allRanges
+end PackedDiscovery

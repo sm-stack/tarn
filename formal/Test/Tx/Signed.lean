@@ -1,3 +1,4 @@
+import Tarn
 /- What the frontend says of signed words, of numbers narrower than a word in
    the structs of the ABI, of `Error(string)` and of what a loop carries. The
    code of the sources that it takes is run in tests/signed and tests/ticks. -/
@@ -47,11 +48,10 @@ but is expected to have type
 -/
 #guard_msgs in def signs (x : I256) (y : U256) : Tx Bool := return x < y
 
-@[external "odd(int256)"]
 def odd (x : I256) : Tx Unit := do
   let _ ← x.toInt 20
 /-- error: a cast is to a width of 8, 16, .. or 256 bits, not 20 -/
-#guard_msgs in tx_dispatch odds [odd]
+#guard_msgs in contract odds [odd "odd(int256)"]
 
 /-! ### Numbers narrower than a word -/
 
@@ -66,36 +66,30 @@ abi_struct! Signature { v : U8, r : Bytes32, s : Bytes32 }
 /-- error: expected Address, Bool, U256, Bytes32 or I8 through I256 -/
 #guard_msgs in error! Low (fee : U24)
 
-@[external "sign((uint16,bytes32,bytes32))"]
 def sign (signature : Signature) : Tx Unit := Core.req (signature.v ≠ 0) []
 /-- error: the signature has (uint16,bytes32,bytes32) where Signature is (uint8,bytes32,bytes32) -/
-#guard_msgs in tx_dispatch signs_ [sign]
+#guard_msgs in contract signs_ [sign "sign((uint16,bytes32,bytes32))"]
 
 /-! ### The text of a revert -/
 
-@[external "say(uint256)"]
 def say (x : U256) : Tx Unit := throw (stringPayload (toString x.val))
 /-- error: the text of Error(string) is a literal, not toString inputs.fst.val -/
-#guard_msgs in tx_dispatch says [say]
+#guard_msgs in contract says [say "say(uint256)"]
 
 /-! ### Results -/
 
-@[external "wide()(int256)"]
 def wide : Tx I24 := return 1
 /-- error: a method that returns I24 has the results (int24), not (int256) -/
-#guard_msgs in tx_dispatch wides [wide]
+#guard_msgs in contract wides [wide "wide()(int256)"]
 
 /-- A U256 for a type of the ABI that is narrower: the word if it fits, and a
     revert with no data if not. -/
 def answer (bits : Nat) (x : U256) : Tx (List Nat) := if x.val < 2^bits then pure [x.val] else throw []
 
-@[external "low(uint256)(uint128)"]
 def low (x : U256) : Tx U256 := x + (1 : U256)
-@[external "tier()(uint8)"]
 def tier : View U256 := return 7
-@[external "full()(uint256)"]
 def full : View U256 := return 7
-tx_dispatch narrows [low, tier, full]
+contract narrows [low "low(uint256)(uint128)", tier "tier()(uint8)", full "full()(uint256)"]
 
 theorem answer_eq (bits most : Nat) (h : most + 1 = 2^bits) : answer bits = fun x =>
     Core.req (decide (x.val ≤ most)) [] >>= fun _ => pure [x.val] := by
@@ -113,40 +107,34 @@ theorem narrows_methods : narrows.methods = [
   rw [answer_eq 128 (2^128-1) (by decide), answer_eq 8 (2^8-1) (by decide)]
   rfl
 
-@[external "minus()(int128)"]
 def minus_ : View U256 := return 7
 /-- error: a method that returns U256 has the results (uint256), not (int128) -/
-#guard_msgs in tx_dispatch minuses [minus_]
+#guard_msgs in contract minuses [minus_ "minus()(int128)"]
 
-@[external "who()(uint160)"]
 def who : View Address := return Address.ofWord 7
 /-- error: a method that returns Address has the results (address), not (uint160) -/
-#guard_msgs in tx_dispatch whos [who]
+#guard_msgs in contract whos [who "who()(uint160)"]
 
-@[external "two()(uint128,uint128)"]
 def two : View U256 := return 7
 /-- error: a method that returns U256 has the results (uint256), not (uint128,uint128) -/
-#guard_msgs in tx_dispatch twos [two]
+#guard_msgs in contract twos [two "two()(uint128,uint128)"]
 
-@[external "silent()(uint256)"]
 def silent : Tx Unit := return
 /-- error: a method that returns Unit has the results (), not (uint256) -/
-#guard_msgs in tx_dispatch silents [silent]
+#guard_msgs in contract silents [silent "silent()(uint256)"]
 
-@[external "pair()(uint256,uint256)"]
 def pair : Tx (U256 × U256) := return (1,2)
 /-- error: a method returns Unit, one word of the ABI or a List Nat with a word for each result, not U256 × U256 -/
-#guard_msgs in tx_dispatch pairs [pair]
+#guard_msgs in contract pairs [pair "pair()(uint256,uint256)"]
 
 /-! ### Loops -/
 
-@[external "last(uint256[])(uint256)"]
 def last (xs : CallArray U256) : Tx U256 := do
   let mut seen : List Nat := []
   for i in [0:xs.len] do
     seen := [(← xs.item i).val]
   return Word256.ofNat (seen.headD 0)
 /-- error: a loop writes a list that nothing takes -/
-#guard_msgs in tx_dispatch lasts [last]
+#guard_msgs in contract lasts [last "last(uint256[])(uint256)"]
 
 end Signed

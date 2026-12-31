@@ -1,5 +1,5 @@
 /- One body calls functions 32 times, each on the result of the last. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 @[internal] def absorb (a : Array Nat) (x k : Nat) : Pure Nat := tarn_do

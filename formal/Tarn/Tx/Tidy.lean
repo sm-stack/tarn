@@ -102,6 +102,7 @@ def own (x : Nat) : Option Nat :=
   | some (.num v) => cond (Nat.blt v W) (some v) none
   | some (.op o xs) => cond (allBelowB x xs && xs.all (bit st.seen) && Nat.beq xs.length o.arity)
       (some (m.range st o xs)) none
+  | some (.ite c a b) => cond (allBelowB x [c,a,b] && bit st.seen a && bit st.seen b) (some (W-1)) none
   | some (.read y) => cond (Nat.blt y x) (some (W-1)) none
   | some (.keccak xs) | some (.hash xs _) => cond (allBelowB x xs) (some (W-1)) none
   | some (.word _) | some .size | some .value => some (W-1)
@@ -186,6 +187,8 @@ def pair (i t : Nat) : Bool :=
   match m.a.node i,m.b.node t with
   | some (.num v),some (.num w) | some (.word v),some (.word w) => Nat.beq v w
   | some .size,some .size | some .value,some .value => true
+  | some (.ite c x y),some (.ite d a b) => allBelowB i [c,x,y] && allBelowB t [d,a,b] &&
+      m.like st c d && m.like st x a && m.like st y b
   | some (.read x),some (.read y) => Nat.blt x i && Nat.blt y t && m.like st x y
   | some (.read x),some (.word off) =>
     Nat.blt x i && bit st.done x && (number m.b (m.at_ x)).any (Nat.beq off)
@@ -223,7 +226,7 @@ def know : Nat → Bool → Nat → Seen → Seen
       match m.a.node x with
       | some (.op o xs) => cond (allBelowB x xs) (match o,xs with
         | .iszero,[y] => know n false y st
-        | .and,[p,q] => know n true q (know n true p st)
+        | .and,[p,q] | .mul,[p,q] => know n true q (know n true p st)
         | .lt,[p,q] => cond (bit st.seen p && bit st.seen q) {st with caps := (p,ones (m.reach st q))::st.caps} st
         | .eq,[p,q] => cond (bit st.seen p && bit st.seen q)
             {st with same := (p,q)::st.same, caps := (p,m.reach st q)::(q,m.reach st p)::st.caps} st
@@ -235,6 +238,9 @@ def know : Nat → Bool → Nat → Seen → Seen
       | some (.op o xs) => cond (allBelowB x xs) (match o,xs with
         | .iszero,[y] => know n true y st
         | .or,[p,q] => know n false q (know n false p st)
+        | .shr,[k,y] => match number m.a k with
+          | some d => cond (Nat.blt d 256 && bit st.seen y) {st with caps := (y,2^d-1)::st.caps} st
+          | none => st
         | .lt,[p,q] => cond (bit st.seen p && bit st.seen q) {st with caps := (q,ones (m.reach st p))::st.caps} st
         | _,_ => st) st
       | _ => st) st
@@ -353,6 +359,7 @@ def Out.args : Out → List Nat
 def Tidying.args : Kernel.Node → List Nat
   | .op _ xs | .keccak xs | .hash xs _ => xs
   | .read x => [x]
+  | .ite c x y => [c,x,y]
   | _ => []
 
 /-! ### The steps of an open buffer
@@ -565,7 +572,7 @@ def Flow.buffered : Flow → Bool
   | .built .. => true
   | .choose _ a b | .loop _ a b => a.buffered || b.buffered
   | .branch _ a b p => a.buffered || b.buffered || p.buffered
-  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .closed _ _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffered
   | _ => false
 
@@ -654,6 +661,7 @@ inductive Plan where
 
 namespace Plan
 
+def isDone : Plan → Bool | .done => true | _ => false
 def lo : Plan → Nat | .step a .. => a | _ => 0
 def size : Plan → Nat | .step a b .. => b-a | _ => 0
 def skip : Plan → Bool | .step _ _ s .. => s | _ => false
@@ -682,6 +690,87 @@ def Match.turn (m : Match) (yes : Bool) (h : Head) (st : Seen) : Seen :=
   let st := m.know 4 yes h.test st
   cond (!yes && bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st
 
+/-- The false arm of a checked operation can be an explicit typed revert.
+    Only literal Panic codes for arithmetic and division are eligible. -/
+def Match.panic (m : Match) : Flow → Option Nat
+  | .revert (.typed s [x]) =>
+    match number m.a x with
+    | some n => if number m.a s = some 0x4e487b71 ∧ (n = 17 ∨ n = 18) then some n else none
+    | _ => none
+  | _ => none
+
+def panicBytes (n : Nat) := callData 0x4e487b71 [n]
+
+/-- Either polarity of an ISZERO instruction witnesses opposite truth values. -/
+def opposite (c : Ctx) (x y : Nat) : Bool :=
+  Nat.blt x y && decide (c.node y = some (.op .iszero [x])) ||
+  Nat.blt y x && decide (c.node x = some (.op .iszero [y]))
+
+/-- The target rejects when either test fails. The suffix is checked only
+    with the facts available after the first test succeeds. -/
+def Match.combined (m : Match) (st : Seen) (i t suffix : Nat) : Bool :=
+  bit st.done i && match m.b.node t with
+  | some (.op .iszero [u]) => Nat.blt u t && match m.b.node u with
+    | some (.op .or [x,y]) => allBelowB u [x,y] && opposite m.b (m.at_ i) x && opposite m.b suffix y
+    | _ => false
+  | _ => false
+
+/-- Only constant-cost word arithmetic may run early on a failing call.
+    In particular, neither the selector nor a dynamic load is such a word. -/
+def Match.straight (m : Match) : Nat → Nat → Bool
+  | 0,_ => true
+  | n+1,i => (match m.a.node i with
+      | some (.num _) => true
+      | some (.word off) => Nat.ble 4 off
+      | some (.op op _) => op != .exp
+      | _ => false) && m.straight n (i+1)
+
+/-- A skipped step with a suffix in the side plan consumes one conjunct
+    of the target guard. An ordinary check consumes the whole guard. -/
+def Match.remaining (m : Match) (st : Seen) (pl : Plan) (i t : Nat) (d : List Nat) (p : Flow) : Option Flow :=
+  if pl.skip then match pl.other with
+    | .step suffix .. => if (d == panicBytes 17 || d == panicBytes 18) &&
+        m.straight pl.next.size pl.next.lo && m.combined st i t suffix then
+        some (.require suffix d p) else none
+    | _ => none
+  else if m.like st i t then some p else none
+
+/-- An absolute difference used only to test whether two words are
+    adjacent. The two aliases name the same join column. -/
+def Match.adjacent (m : Match) (i : Nat) (p q : Flow) : Option (Nat × Nat × Nat) :=
+  match p,q,m.a.node i with
+  | .alias a j .pass,.alias b k .pass,some (.op .iszero [e]) => match m.a.node e with
+    | some (.op .eq [l,z]) => match m.a.node l with
+      | some (.op .lt [x,y]) =>
+        if j = k ∧ e < i ∧ l < e ∧ z < e ∧ x < l ∧ y < l ∧ m.a.node z = some (.num 0) ∧
+          x < a ∧ y < a ∧ x < b ∧ y < b ∧ m.a.node a = some (.op .sub [y,x]) ∧
+          m.a.node b = some (.op .sub [x,y]) ∧ m.a.node (j+1) = some (.num 2) ∧
+          m.a.node (j+2) = some (.op .lt [j,j+1]) then some (x,y,j) else none
+      | _ => none
+    | _ => none
+  | _,_,_ => none
+
+/-- Below x, adding one to the wrapped difference gives zero precisely
+    at x-1. At and above x the bias is zero. -/
+def Match.biased (m : Match) (x y t : Nat) : Bool :=
+  match m.b.node t with
+  | some (.op .lt [s,c]) => match m.b.node s with
+    | some (.op .add [a,b]) =>
+      let u := m.at_ x
+      let v := m.at_ y
+      decide (s < t ∧ c < t ∧ a < s ∧ b < s ∧ u < a ∧ v < a ∧ u < b ∧ v < b ∧
+        m.b.node c = some (.num 2) ∧ m.b.node a = some (.op .sub [v,u]) ∧
+        m.b.node b = some (.op .lt [v,u]))
+    | _ => false
+  | _ => false
+
+def Match.distance (m : Match) (st : Seen) (i : Nat) (p q : Flow) : Option Seen :=
+  (m.adjacent i p q).bind fun (x,y,j) =>
+    if bit st.seen x && bit st.done x && bit st.done y && m.biased x y (m.at_ (j+2)) then
+      (m.one st (W-1) j).map fun st =>
+        {st with done := mark st.done (j+2), top := max st.top (j+3), tip := max st.tip (m.at_ (j+2)+1)}
+    else none
+
 /-- `b` does what `a` does up to `js`. -/
 def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
   | .read q j p,pl,st,b =>
@@ -703,17 +792,20 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
     | _ => false
   | .require i d p,pl,st,b =>
     let st := m.visits pl.size pl.lo st
-    cond pl.skip (m.nonzero st i && follow m js p pl.next st b) <| match b with
-      | .require i' d' p' => decide (d = d') && m.like st i i' && follow m js p pl.next (m.know 16 true i st) p'
+    cond (pl.skip && pl.other.isDone) (m.nonzero st i && follow m js p pl.next st b) <| match b with
+      | .require i' d' p' => decide (d = d') &&
+          (m.remaining st pl i i' d p').any (follow m js p pl.next (m.know 16 true i st))
       | _ => false
   | .revert x,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     decide (b = .revert (x.map m.at_)) && st.has x.args
   | .choose i p q,pl,st,b =>
     let st := m.visits pl.size pl.lo st
-    match b with
+    cond (pl.skip && pl.other.isDone) (m.nonzero st i && follow m js p pl.next st b) <| match b with
     | .choose i' p' q' => m.like st i i' && follow m js p pl.next (m.know 16 true i st) p' &&
         follow m js q pl.other (m.know 16 false i st) q'
+    | .require t d r => (m.panic q).any fun n => decide (d = panicBytes n) &&
+        (m.remaining st pl i t d r).any (follow m js p pl.next (m.know 16 true i st))
     | _ => false
   | .method p,pl,st,b => match b with
     | .method p' => follow m js p pl.next st p'
@@ -737,10 +829,10 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
     | .arg i' j' p' => Nat.beq i i' && Nat.beq j' (m.at_ j) &&
         (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
     | _ => false
-  | .recover xs j p,pl,st,b =>
+  | .closed pc xs j p,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     match b with
-    | .recover xs' j' p' => decide (xs' = xs.map m.at_) && st.has xs && Nat.beq j' (m.at_ j) &&
+    | .closed pc' xs' j' p' => decide (pc' = pc ∧ xs' = xs.map m.at_) && st.has xs && Nat.beq j' (m.at_ j) &&
         (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
     | _ => false
   | .ask q x j p,pl,st,b =>
@@ -800,7 +892,7 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
     | _,_ => false
   | .branch i p q r,pl,st,b =>
     let st := m.visits pl.size pl.lo st
-    match b with
+    cond pl.skip ((m.distance st i p q).any fun on => follow m js r pl.next on b) <| match b with
     | .branch i' p' q' r' =>
       let on := m.meet st pl.other.size pl.other.lo
       m.like st i i' && follow m (.join on) p pl.next (m.know 16 true i st) p' &&

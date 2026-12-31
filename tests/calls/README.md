@@ -14,7 +14,7 @@ reply. The contract does nothing useful.
 | `receive()` | none | | stores the value |
 
 `Verified.bytecode` says that the runtime does what `dispatch` in
-[Main.lean](formal/Main.lean) does **for every answer** of every callee, one
+[Main.lean](src/Main.lean) does **for every answer** of every callee, one
 that changes this account's storage on the way included. It says nothing of
 which answers a chain can give, of gas, or of what a callee does. The
 [bridge](../../bridges/ethlib/README.md) ties an answer to a run of Osaka.

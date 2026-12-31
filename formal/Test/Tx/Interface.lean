@@ -1,3 +1,4 @@
+import Tarn
 /- What a method of `interface!` or an `event!` with bytes or arrays means
    without the macro. In a method that is no view, one `bytes` that comes last
    is as before. -/
@@ -5,7 +6,7 @@ import Tarn.Tx.Schema
 import Tarn.Tx.DynamicProof
 
 namespace Test.Tx.Interface
-open Tarn Tarn.Tx Tarn.Surface
+open Tarn Tarn.Tx
 
 interface! Guard {
   "check(address,bytes,bytes)()" (who : Address) (a : CallBytes) (b : CallBytes) : Unit

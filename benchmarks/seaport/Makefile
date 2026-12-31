@@ -24,11 +24,11 @@ SVM  ?= $(HOME)/Library/Application Support/svm
 
 check:
 	$(TARN) build
-	cd formal && lake build +Spec
+	cd src && lake build +Spec
 	@$(MAKE) --no-print-directory layout digest
 
 layout:
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 digest:
@@ -81,4 +81,4 @@ audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
 	$(TARN) audit $(CLAIMS:%=--claim %) --strict-axioms
-	cd formal && lake env leanchecker --fresh Spec
+	cd src && lake env leanchecker --fresh Spec

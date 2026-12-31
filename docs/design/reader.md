@@ -237,7 +237,7 @@ made again. Equations of the library (`Refined`) are not tried in the other set.
 A manifest whose own set has no layout or no proof fails as before, also where
 another set would do.
 
-`.tarn/out/<name>.export.json` records the plan of the bytes, the frames that
+`out/<name>.export.json` records the plan of the bytes, the frames that
 the reader gave, whose order is their ids, and the digest of the graph.
 `--proof-only` and `tarn audit` export by this record and not by the manifest,
 which may ask for other frames by then. If the source gives another graph than

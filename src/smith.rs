@@ -166,14 +166,17 @@ impl Case {
         out + &if effect == "return" { format!("\nreturnBytes ({whole})") } else { format!("\nlet h ← hashBytes ({whole})\nreturnBytes (wordsBytes [h])") }
     }
 
-    /// The method, called `name`, and its entry.
+    fn route(name: &str) -> String {
+        format!("{name} \"{name}(address,uint256,uint256[],bytes,(uint256,uint256))(bytes32)\"")
+    }
+
+    fn method(self, name: &str) -> String {
+        format!("def {name} (to : Address) (n : U256) (xs : CallArray U256) (data : Tarn.Tx.CallBytes) (p : Pair) : Tx (List Nat) := tarn_do\n  {}\n",
+            indent(&self.body(), 2))
+    }
+
     fn source(self, name: &str) -> String {
-        format!(
-            "@[external \"{name}(address,uint256,uint256[],bytes,(uint256,uint256))(bytes32)\"]\n\
-             def {name} (to : Address) (n : U256) (xs : CallArray U256) (data : CallBytes) (p : Pair) : Tx (List Nat) := tarn_do\n  {}\n\
-             tx_dispatch {name}_entry [{name}]\n",
-            indent(&self.body(), 2)
-        )
+        format!("{}contract {name}_entry [{}]\n", self.method(name), Self::route(name))
     }
 }
 
@@ -224,7 +227,7 @@ const NO_LAYOUT: &str = "the optimizer exited with 1";
 /// The gaps by what a refusal says, from the design of the next phases. What
 /// none of these says is no known refusal, and `hold` fails on it: Lean says of
 /// a timeout or of a wrong source what it says of a gap.
-const CAUSES: [(&str, &str); 16] = [
+const CAUSES: [(&str, &str); 17] = [
     ("a loop writes a list while a table is there", "K1"),
     ("a list was handed over with other bytes behind it before", "K2"),
     ("a loop makes a table while a list or another table is there", "K4"),
@@ -232,6 +235,7 @@ const CAUSES: [(&str, &str); 16] = [
     ("up to a count", "N1"),
     ("a turn adds words to the end of its list", "R3"),
     ("a loop makes a table from an empty one", "R3"),
+    ("a word list needs wordsBytes", "R3"),
     ("No two of its paths meet", "R4a"),
     ("a loop writes a list that nothing takes", "R4b"),
     ("a loop writes at most two lists", "R2"),
@@ -307,8 +311,8 @@ fn ledger() -> BTreeMap<String, Status> {
 fn work(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_BIN_EXE_tarn")).parent().unwrap().parent().unwrap().join("smith").join(name);
     let _ = fs::remove_dir_all(&dir);
-    for part in ["formal", "out"] { fs::create_dir_all(dir.join(part)).unwrap(); }
-    fs::copy(root().join("formal/lean-toolchain"), dir.join("formal/lean-toolchain")).unwrap();
+    for part in ["src", "out"] { fs::create_dir_all(dir.join(part)).unwrap(); }
+    fs::copy(root().join("formal/lean-toolchain"), dir.join("src/lean-toolchain")).unwrap();
     dir
 }
 
@@ -336,9 +340,9 @@ fn attempt_with(cmd: &str, name: &str, cases: &[Case]) -> Vec<Status> {
             // Each has files of its own: none may read those of another.
             write!(text, "{}#eval Smith.lay \"c{at}_{i}\" {cmd:?} c{i}_entry.ap (embedded_image% c{i}_entry).length\n\n", case.source(&format!("c{i}"))).unwrap();
         }
-        fs::write(dir.join(format!("formal/Cases{at}.lean")), text).unwrap();
+        fs::write(dir.join(format!("src/Cases{at}.lean")), text).unwrap();
         let mut found: Vec<Option<Status>> = vec![None; some.len()];
-        for line in lean(&dir.join("formal"), &format!("Cases{at}.lean")).lines() {
+        for line in lean(&dir.join("src"), &format!("Cases{at}.lean")).lines() {
             let Ok(said) = serde_json::from_str::<serde_json::Value>(line) else { panic!("{line}") };
             let text = said["data"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(!text.starts_with("smith broken:"), "no refusal: {text}");
@@ -661,14 +665,14 @@ fn prove(some: &[Case]) -> Result<u64, String> {
     let head = include_str!("../tests/smith/Head.lean").split_once("/-- As TxExport").expect("the part that lays out").0;
     let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
     let names: Vec<_> = (0..some.len()).map(|i| format!("c{i}")).collect();
-    let methods: String = some.iter().zip(&names).map(|(case, name)| case.source(name).split_once("tx_dispatch").unwrap().0.to_string()).collect();
-    write("Tarn.toml", "kind = \"tx\"\nname = \"smith\"\nentry = \"dispatch\"\noptimizer_runs = 200\n");
-    write("formal/Main.lean", &format!("{}{methods}tx_dispatch dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.join(", ")));
-    write("formal/lakefile.toml", &format!(
+    let methods: String = some.iter().zip(&names).map(|(case, name)| case.method(name)).collect();
+    write("Tarn.toml", "name = \"smith\"\nentry = \"dispatch\"\noptimizer_runs = 200\n");
+    write("src/Main.lean", &format!("{}{methods}contract dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.iter().map(|name| Case::route(name)).collect::<Vec<_>>().join(", ")));
+    write("src/lakefile.toml", &format!(
         "name = \"smith\"\ndefaultTargets = [\"Statements\"]\n\n[[require]]\nname = \"tarn\"\npath = {:?}\n\n[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\"]\n",
         root().join("formal")
     ));
-    write("formal/Statements.lean",
+    write("src/Statements.lean",
         "import Main\nimport Witness\nimport Tarn.Tx.Segments\nopen Tarn.Tx\nnamespace Verified\ntx_segments dispatch code witness cuts states\n\
          example : ∀ (cd : TxCall) (pre : Own), Runs cd pre code (dispatch cd pre) := bytecode\n\
          /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/\n#guard_msgs in #print axioms Verified.bytecode\nend Verified\n");
@@ -825,14 +829,14 @@ fn slice_tells_a_crash_from_a_refusal() {
         let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("no failure");
         why.downcast_ref::<String>().expect("a message").clone()
     };
-    fs::write(dir.join("formal/Panic.lean"), "#eval (panic! \"a bug\" : Nat)\n").unwrap();
+    fs::write(dir.join("src/Panic.lean"), "#eval (panic! \"a bug\" : Nat)\n").unwrap();
     // Act and assert
     assert_eq!(attempt_with(&fake("none", 1), "crash-1", &case), [Status::Refused(NO_LAYOUT.into())]);
     for (cmd, said) in [(fake("bug", 101), "exited with 101"), ("/no/optimizer".into(), "smith broken:")] {
         let why = ends(&|| drop(attempt_with(&cmd, "crash-2", &case)));
         assert!(why.contains("no refusal") && why.contains(said), "{why}");
     }
-    let why = ends(&|| drop(lean(&dir.join("formal"), "Panic.lean")));
+    let why = ends(&|| drop(lean(&dir.join("src"), "Panic.lean")));
     assert!(why.contains("Lean ended with"), "{why}");
 }
 

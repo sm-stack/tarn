@@ -43,7 +43,7 @@ fn credit_slot(who: Address) -> U256 {
 
 /// The locker with its owner and token, and a credit of 50 for `USER`.
 fn locker(token: &[u8]) -> World {
-    let mut world = World::new(&load_code("../tests/std/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/std/src/Witness.hex"));
     world.deploy(TOKEN, token);
     world.set_storage(TARGET, n(0), word(OWNER));
     world.set_storage(TARGET, n(1), word(TOKEN));
@@ -98,7 +98,7 @@ fn the_constructor_names_an_owner_that_is_not_zero() {
 
     // Assert
     let ExecutionResult::Success { output: Output::Create(_, Some(at)), logs, .. } = made else { panic!("{made:?}") };
-    assert_eq!(world.code_at(at), load_code("../tests/std/formal/Witness.hex"));
+    assert_eq!(world.code_at(at), load_code("../tests/std/src/Witness.hex"));
     let storage = world.storage(at);
     assert_eq!((storage[&n(0)], storage[&n(1)], storage.len()), (word(OWNER), word(TOKEN), 2));
     assert_eq!(logs[0].topics()[0].0, keccak(b"OwnershipTransferred(address,address)"));

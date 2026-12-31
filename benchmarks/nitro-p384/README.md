@@ -11,7 +11,31 @@ function verifyP384SignatureWithHints(
 ) external view returns (bool);
 ```
 
-## Osaka measurements
+## Ordered Osaka measurements
+
+Both projects use the ordered compiler. The first fitting layout from
+`tarn build --fast` gives the following results with the same calldata as
+the previous builds. Forge ran all 18 tests against Base and the two Tarn
+runtimes. Each gas figure excludes transaction and caller overhead.
+
+| Fixture | Base gas | Hinted gas | Jacobian gas |
+| --- | ---: | ---: | ---: |
+| ca1 | 4,953,922 | 3,035,758 | 5,703,495 |
+| ca2 | 4,950,756 | 3,031,557 | 5,536,365 |
+| ca3 | 4,944,283 | 3,031,557 | 5,694,210 |
+| leaf | 4,962,119 | 3,039,959 | 5,805,630 |
+| cose | 4,938,379 | 3,023,155 | 5,573,505 |
+| **Total** | **24,749,459** | **15,161,986** | **28,313,205** |
+
+| Variant | Runtime bytes | CREATE gas | Runtime SHA-256 |
+| --- | ---: | ---: | --- |
+| Hinted | 20,629 | 4,163,812 | `c7da5b73f7463cc05b923e44047995d024d1ab7984ba1be93c222a0437804f8d` |
+| Jacobian | 20,764 | 4,190,856 | `6eec20b2e6beecb7560fc1db8f3187dcf57fbac6030a1c98f2532d12609b6cef` |
+
+Relative to the previous stateless runtimes, execution gas rose 17.90%
+for hinted and 19.50% for Jacobian. Both fit the 24,576-byte limit.
+
+## Previous stateless Osaka measurements
 
 Across the five signatures, **hinted used 48.04% less execution gas than Base** with the same calldata (12,859,968 vs 24,749,459). **Jacobian** is a separate hintless mechanism (no hintless baseline in Base): it runs in 23,692,207 execution gas, 4.27% less than Base, while eliminating off-chain inverse hints and cutting total calldata by 98.15% (2,580 B vs 139,732 B). The cost tradeoff depends on how the calling application pays for data.
 
@@ -26,7 +50,7 @@ Across the five signatures, **hinted used 48.04% less execution gas than Base** 
 
 | Implementation | Runtime bytes | CREATE gas | Tarn proof modules |
 | --- | ---: | ---: | ---: |
-| Base Solidity | 7,671 | 1,568,307 | — |
+| Base Solidity | 7,671 | 1,568,307 | n/a |
 | Tarn hinted | 4,796 | 992,485 | 28 |
 | Tarn Jacobian | 7,562 | 1,546,445 | 26 |
 
@@ -49,7 +73,7 @@ The selector is `0xee974d15`. Signatures are 96 bytes of big-endian `r || s` and
 * [Hinted](hinted/src/Main.lean) uses Base's affine 8 × 8 table of `iG + jQ` and the same three-bit windows on each side of the 256-bit boundary. It consumes two 48-byte inverses of `s` modulo `n`, then one inverse modulo `p` per finite slope. Operand order matters because swapping operands negates a secant denominator. Each supplied inverse must multiply its denominator to one modulo the relevant modulus. Underflow, a bad product and leftover bytes revert, including leftovers on an early rejection. A well-formed stream can still produce `false`.
 * [Jacobian](jacobian/src/Main.lean) ignores the fourth argument. Send empty bytes to minimize calldata. It uses Fermat inversion via MODEXP for `s` and the affine joint point, then runs 384 rounds of Shamir's trick with dbl-2001-b and madd-2007-bl. The table handles `Q = G` and `Q = −G`. Mixed addition handles infinity, doubling and cancellation. A final zero Z fails. Otherwise it compares X to `r Z²` and, only if `r + n < p`, to `(r + n) Z²` modulo `p`. These exhaust the possible canonical x coordinates because `p < 2n`.
 
-[Field384.lean](Field384.lean) is shared by symlink. A 128-bit high limb and a 256-bit low limb hold each coordinate. The high half of a word product comes from multiplication modulo both 2²⁵⁶ and 2²⁵⁶ − 1. For Solinas reduction, set B = 2¹²⁸ and c = 2⁹⁶ − 2³² + 1. Then p = B³ − B − c. Folding the upper three columns with B³ ≡ B + c and folding the last carry leaves a value below 2p, so one conditional subtraction produces a canonical residue. Scalar products modulo n use MODEXP with exponent one.
+Each audited package contains its own [Field384.lean](hinted/src/Field384.lean). The check target compares it byte for byte with the [Jacobian copy](jacobian/src/Field384.lean). A 128-bit high limb and a 256-bit low limb hold each coordinate. The high half of a word product comes from multiplication modulo both 2²⁵⁶ and 2²⁵⁶ − 1. For Solinas reduction, set B = 2¹²⁸ and c = 2⁹⁶ − 2³² + 1. Then p = B³ − B − c. Folding the upper three columns with B³ ≡ B + c and folding the last carry leaves a value below 2p, so one conditional subtraction produces a canonical residue. Scalar products modulo n use MODEXP with exponent one.
 
 ## Fixtures and coverage
 
@@ -61,9 +85,9 @@ The constructed cases cover both scalar bounds, high S, coordinate bounds, off-c
 
 ## Frontend and proof scope
 
-Both projects use closed frames with explicit frame lists, flat word arguments and right-associated products at scalar frame boundaries. The shared arithmetic uses wrapping word operations with explicit carries and borrows. Review the wrapping operations and calldata loads in `tarn audit --summary` alongside the length checks. The checked chain oracle supplies MODEXP results.
+Each project declares one View method with `contract dispatch`. The ordered reader converts the natural-number accumulator and the lookup table into word slots and proves the conversion at each loop edge. The shared arithmetic uses wrapping word operations with explicit carries and borrows. The strict audit follows `Statements.Verified.bytecode` through the entry and its helpers. The checked chain oracle supplies MODEXP results.
 
-The affine implementation branches in `tarn_do` so infinity and cancellation skip the hint read. The compiler emits one conditional jump for the complementary guards. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a frame.
+The affine implementation branches in `tarn_do` so infinity and cancellation skip the hint read. Jacobian stores infinity, Q, G and G + Q in a 16-word array. Two scalar bits give a base index of 0, 4, 8 or 12. This keeps the four limb reads together and avoids recomputing a rule-local selection mask for each limb. The reader regression in [ReadTest.lean](../../formal/Test/ReadTest.lean) covers a retained fallible call followed by a guard inside a conditional. Run `make layout` here for the [heap layout regression](test/layout/src/Main.lean). It keeps guards across two MODEXP allocations and checks access to a table returned by a helper.
 
 `Verified.bytecode` relates each literal optimized runtime to its Lean entry in Tarn's EVM model. The model relies on the chain for precompiles and does not bound gas or physical memory. Mathematical correctness of the ECDSA formulas and equivalence to Base's Solidity are separate questions. The differential tests provide evidence on the inputs above.
 
@@ -72,13 +96,12 @@ The affine implementation branches in `tarn_do` so infinity and cancellation ski
 Use Lean from `formal/lean-toolchain`, the repository's release Tarn binary and Foundry. From the repository root run
 
 ```sh
-export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 lake -d formal build Tarn Test
 cargo build --release
-TARN_STRICT_TRIALS=1 make -C benchmarks/nitro-p384 check layout bench
-(cd benchmarks/nitro-p384/test/layout && ../../../../target/release/tarn audit --no-cache -j 1)
+make -C benchmarks/nitro-p384 check layout
 ```
 
-The Makefile runs each project sequentially through `tarn test`, `tarn build -j 1 --opt-jobs 1`, `tarn audit --summary` and `tarn audit -j 1`. Both manifests use 10,000 optimizer runs. The test command uses a fast build. Foundry deploys the optimized creation code from each project's `.tarn/out/`.
+The Makefile runs `tarn build --fast`, `tarn build --proof-only` and `tarn audit --claim Statements.Verified.bytecode --strict-axioms` for each project in sequence. Foundry deploys the checked `out/Witness.hex` runtimes using the same creation stub for both variants.
 
 `make bench` in this directory repeats just the comparison with existing builds. It checks the SHA-256 digests in [upstream.sha256](upstream.sha256) and fetches missing reference files at Base revision `0ea0d12366b4fa44f9e07e4755f2ad36561cb674`. See [LICENSE-UPSTREAM](LICENSE-UPSTREAM) for the Base and Solarity terms.

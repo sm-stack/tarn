@@ -1,36 +1,6 @@
 /-
-The arithmetic of a kernel written as an ordinary Lean function.
-
-A word is a natural number, and each operation here is what it is in
-arithmetic, with nothing of the kernel language in it. A theorem about a
-kernel read from a function (`Read.lean`) has that function on its right-hand
-side, so this file and the function are what the right-hand side means.
-`Expr.lean` proves once that each operation is the instruction of the same
-name in `IR.lean` (`un_eval`, `bin_eval`, `ter_eval`).
-
-A kernel's field arithmetic is arithmetic modulo one number, its modulus:
-`Mod.add m a b` and the rest take it first, and a function uses one modulus
-throughout. `fadd`, `fmul`, `fneg`, `felt` and `entryAt` are those with the
-BN254 scalar field's order `P` for `m`. The modulus need not be prime: what
-is proved of the bytecode asks only that it be above 0 and below 2^256.
-
-Words are meant below 2^256, as calldata words are and as every operation
-here leaves them: `Read.lean` refuses a number that is not. A function that
-may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
-loop is `iterate`, whose state is a number or a tuple of numbers of any
-kind. A function may take the call itself and read its data at an offset it
-computes, its length and the value sent (`dataSize`, `callValue`), and
-hash words (`keccak`) or bytes of words (`keccakOf`).
-A function written with `do` returns `May` and raises a revert's bytes
-with `throw`; it may take bytes of the data (`dataBytes`), the last bytes
-of a word (`lowBytes`) and hash bytes (`keccakBytes`). The reader does not
-read such a function yet.
-An array of words is Lean's own `Array Nat`: `Array.replicate n v`,
-`a[i]!` (0 past its end), `a.set! i v` (nothing past its end) and
-`a.size`; `arrBytes` is what a hash takes of one.
-Signed arithmetic is not defined here: a function that needs it is written
-with `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`, and those four, with
-`signed`, `isNeg` and `mag` there, are then read with this file.
+Word operations, call data, outcomes and iteration for Lean specifications.
+Words are natural numbers below 2^256. Signed operations live in Tarn.Lang.
 -/
 import Tarn.Lang
 
@@ -120,18 +90,6 @@ def entry (m : Nat) (table : List Nat) (r : Nat) : Nat :=
 
 end Mod
 
-/-! ### The same modulo p, the BN254 scalar field's order -/
-
-def fadd (a b : Nat) : Nat := (a + b) % P
-
-def fmul (a b : Nat) : Nat := (a * b) % P
-
-/-- The residue `-a`. -/
-def fneg (a : Nat) : Nat := (P - a % P) % P
-
-/-- A word read as a field element: its residue. -/
-def felt (a : Nat) : Nat := a % P
-
 /-! ### A choice -/
 
 /-- `x` where `c` is not zero, `y` where it is. -/
@@ -148,16 +106,6 @@ A function that may revert ends in `.returns` and asks before it:
 /-- `rest`, unless `c` is zero: then the call reverts with the bytes `data`. -/
 def Outcome.require (c : Nat) (data : List Nat) (rest : Outcome) : Outcome :=
   if c = 0 then .reverts data else rest
-
-/-- The same, reverting with a Solidity custom error that takes no
-    arguments: the four bytes of its selector `error`. -/
-def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
-  .require c (selectorBytes error) rest
-
-/-- The same, reverting as Solidity does where one of its own checks fails:
-    with `Panic(uint256)` and this code. -/
-def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
-  .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
 
 /-- A value, or the bytes the call reverts with: a function written with
     `do` raises them with `throw`. -/
@@ -222,25 +170,11 @@ def modexpWord (cd : Call) (base exp mod : Nat) : Option Nat :=
 def arrBytes (a : Array Nat) (start count width : Nat) : List Nat :=
   ((a.toList.drop start).take count).flatMap (lowBytes width)
 
-/-! ### A loop
-
-    def pow (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
-
-The state is a number or a tuple of numbers, and so is each step's.
--/
-
 /-- `step` applied `n` times, from `init`. Each application is told how many
     are left, itself included: the first is told `n`, the last 1. -/
 def iterate {σ : Type} : Nat → σ → (Nat → σ → σ) → σ
   | 0, s, _ => s
   | n + 1, s, step => iterate n (step (n + 1) s) step
-
-/-- `Mod.entry` modulo p: the entry of a table of constants for the turn
-    with `r` turns left, `table[r - 1]` as a field element. -/
-def entryAt (table : List Nat) (r : Nat) : Nat :=
-  match Nat.land r (maskFor table.length) with
-  | 0 => 0
-  | i + 1 => table.getD i 0 % P
 
 namespace Kernel
 

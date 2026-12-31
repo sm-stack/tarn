@@ -1,8 +1,8 @@
 //! Grammar-guided tests of the Lean surface. A seed writes a contract of
-//! several `@[external]` methods: nested branches over typed inputs, a loop
+//! several ordered methods: nested branches over typed inputs, a loop
 //! that breaks, requires and throws over a mutable array, `@[internal]`
 //! frames, a table, and precompiles under a condition beside the rest. Each
-//! contract goes through `tarn check`, both builds, `tarn test --fuzz`
+//! contract goes through `tarn check`, both builds, randomized calldata checks
 //! and, where asked, `tarn build --proof-only`. revm then runs the fast and the
 //! optimized runtime on edge inputs: they must agree, call a precompile
 //! only where the source asks for one, and the optimized one must not cost
@@ -36,20 +36,20 @@ impl Rng {
         items[self.pick(items.len())]
     }
 
-    // Every leaf and operation in this production has type U256.
+    // Keep intermediates in the word algebra and pack the returned U256.
     fn expr(&mut self, depth: usize) -> String {
         if depth == 0 {
             return match self.pick(3) {
-                0 => "x".into(),
-                1 => "y".into(),
+                0 => "x.val".into(),
+                1 => "y.val".into(),
                 _ => (1 + self.pick(257)).to_string(),
             };
         }
-        let op = self.of(&["+", "-", "*", "^^^", "&&&", "|||"]);
+        let op = self.of(&["wadd", "wsub", "wmul", "wxor", "wand", "wor"]);
         let a = self.expr(depth - 1);
         let d = self.pick(depth);
         let b = self.expr(d);
-        format!("({a} {op} {b})")
+        format!("(Tarn.{op} {a} {b})")
     }
 
     // A condition over the inputs of `gate`.
@@ -76,11 +76,11 @@ impl Rng {
                 1 => {
                     used.push("require");
                     let c = self.cond(k);
-                    format!("{pad}require! {c}\n{pad}return {}", self.expr(1))
+                    format!("{pad}require! {c}\n{pad}return Word256.ofNat {}", self.expr(1))
                 }
                 _ => {
                     let d = 1 + self.pick(2);
-                    format!("{pad}return {}", self.expr(d))
+                    format!("{pad}return Word256.ofNat {}", self.expr(d))
                 }
             };
         }
@@ -130,7 +130,7 @@ fn gate(r: &mut Rng) -> Method {
     }
     Method {
         shape: format!("gate(depth {depth}{})", used.iter().map(|u| format!(", {u}")).collect::<String>()),
-        source: format!("@[external] def gate (x y : U256) (a : Address) (b : Bool) : May U256 := kernel_do\n{body}\n"),
+        source: format!("def gate (x y : U256) (a : Address) (b : Bool) : Tx U256 := tarn_do\n{body}\n"),
         signature: "gate(uint256,uint256,address,bool)",
         calls,
     }
@@ -139,9 +139,9 @@ fn gate(r: &mut Rng) -> Method {
 fn read(r: &mut Rng) -> Method {
     let k = 2 + r.pick(29);
     let (name, body) = match r.pick(3) {
-        0 => ("require", format!("  require! i.val < xs.size\n  return xs[i.val]?.getD 0 + {k}")),
-        1 => ("if", format!("  if i.val < xs.size then\n    return xs[i.val]?.getD 0 + {k}\n  else\n    return {k}")),
-        _ => ("default", format!("  return xs[i.val]?.getD {k}")),
+        0 => ("require", format!("  Core.req (decide (i.val < xs.len)) []\n  return Word256.ofNat (Tarn.wadd (← xs.item i.val).val {k})")),
+        1 => ("if", format!("  if i.val < xs.len then\n    return Word256.ofNat (Tarn.wadd (← xs.item i.val).val {k})\n  else\n    return {k}")),
+        _ => ("default", format!("  if i.val < xs.len then return ← xs.item i.val else return {k}")),
     };
     let mut calls = vec![];
     // Two entries, read inside and out; then a length past the data and
@@ -153,7 +153,7 @@ fn read(r: &mut Rng) -> Method {
     calls.push(Call { args: vec![U256::MAX, U256::ZERO], value: 0, pre: 0 });
     Method {
         shape: format!("read({name})"),
-        source: format!("@[external] def readAt (xs : Array U256) (i : U256) : May U256 := kernel_do\n{body}\n"),
+        source: format!("def readAt (xs : CallArray U256) (i : U256) : View U256 := do\n{body}\n"),
         signature: "readAt(uint256[],uint256)",
         calls,
     }
@@ -165,8 +165,8 @@ fn table(r: &mut Rng) -> Method {
     let entries = (0..n).map(|_| r.pick(65536).to_string()).collect::<Vec<_>>().join(", ");
     let mask = n - 1;
     let (name, body) = match r.pick(2) {
-        0 => ("one", format!("Tarn.wadd table[Tarn.wand i.val {mask}]! {k}")),
-        _ => ("two", format!("Tarn.wadd (Tarn.wxor table[Tarn.wand i.val {mask}]! table[Tarn.wand (Tarn.wshr 8 i.val) {mask}]!) 0")),
+        0 => ("one", format!("Tarn.wadd (← Core.tableGet table (Tarn.wand i.val {mask})) {k}")),
+        _ => ("two", format!("Tarn.wadd (Tarn.wxor (← Core.tableGet table (Tarn.wand i.val {mask})) (← Core.tableGet table (Tarn.wand (Tarn.wshr 8 i.val) {mask}))) 0")),
     };
     let calls = [U256::ZERO, U256::ONE, word(mask as u64), word(n as u64), word(0x1234), U256::MAX]
         .into_iter()
@@ -176,7 +176,7 @@ fn table(r: &mut Rng) -> Method {
     Method {
         shape: format!("table({n}, {name})"),
         source: format!(
-            "def table : Array Nat := #[{entries}]\n@[external] def lookup (i : U256) : U256 :=\n  ⟨{body}, Nat.mod_lt _ (by decide)⟩\n"
+            "def table : Array Nat := #[{entries}]\ndef lookup (i : U256) : Tx U256 := do\n  return Word256.ofNat ({body})\n"
         ),
         signature: "lookup(uint256)",
         calls,
@@ -203,7 +203,7 @@ fn frame(r: &mut Rng) -> Method {
         shape: format!("frame({name})"),
         source: format!(
             // The sum with 0 is a word whatever `mix` ends in.
-            "@[internal] def mix (a b : Nat) := {mix}\n{more}@[external] def framed (x : U256) (y : Bytes32) : U256 :=\n  ⟨Tarn.wadd ({body}) 0, Nat.mod_lt _ (by decide)⟩\n"
+            "@[internal] def mix (a b : Nat) := {mix}\n{more}def framed (x : U256) (y : Bytes32) : Pure U256 :=\n  pure (Word256.ofNat ({body}))\n"
         ),
         signature: "framed(uint256,bytes32)",
         calls,
@@ -235,7 +235,7 @@ fn turns(r: &mut Rng) -> Method {
     let mut body = guards.concat();
     if array {
         said.push(if init == 0 { "array" } else { "array from a nonzero value" });
-        body += &format!("  let mut xs := Array.replicate {m} ({init} : Nat)\n");
+        body += &format!("  let mut xs : Array U256 := #[]\n  for _ in [0:{m}] do xs := xs.push {init}\n");
     }
     body += &format!("  let mut acc := {}\n  for i in [0:{m}] do\n", r.pick(3));
     if stops {
@@ -245,11 +245,11 @@ fn turns(r: &mut Rng) -> Method {
     if array {
         if guarded {
             said.push("set under a condition");
-            body += &format!("    if i < n then xs := xs.set! i (Tarn.wadd n {k})\n");
+            body += &format!("    if i < n then xs ← Checked.set xs i (Word256.ofNat (Tarn.wadd n {k}))\n");
         } else {
-            body += "    xs := xs.set! i (Tarn.wadd n i)\n";
+            body += "    xs ← Checked.set xs i (Word256.ofNat (Tarn.wadd n i))\n";
         }
-        body += "    acc := Tarn.wadd acc xs[i]!\n";
+        body += "    let item ← Checked.get xs i\n    acc := Tarn.wadd acc item.val\n";
     } else {
         body += &format!("    acc := Tarn.wadd (Tarn.wmul acc {k}) i\n");
     }
@@ -262,7 +262,7 @@ fn turns(r: &mut Rng) -> Method {
     Method {
         shape: format!("loop({m} turns{})", said.iter().map(|s| format!(", {s}")).collect::<String>()),
         source: format!(
-            "def turns (n : Nat) : May Nat := kernel_do\n{body}  return acc\n@[external] def walk (x : U256) : May U256 := kernel_do\n  let z ← turns x.val\n  return ⟨Tarn.wadd z 0, Nat.mod_lt _ (by decide)⟩\n"
+            "def turns (n : Nat) : Tx Nat := tarn_do\n{body}  return acc\ndef walk (x : U256) : Tx U256 := tarn_do\n  let z ← turns x.val\n  return Word256.ofNat z\n"
         ),
         signature: "walk(uint256)",
         calls,
@@ -277,15 +277,15 @@ const FLAGS: [u64; 7] = [0, 1, 0, 1, 2, 1, 0];
 fn slice(r: &mut Rng, copy: bool) -> Method {
     let k = 2 + r.pick(29);
     let (call, other, returns) = if copy {
-        ("datacopy input", "return input".to_string(), "BytesSlice")
+        ("echoCopy input", "returnBytes (encoded [.ofBytes (← input.bytes)])".to_string(), "List Nat")
     } else {
-        ("sha256 input", format!("return {k}"), "Bytes32")
+        ("return Word256.ofNat (← precompileSlice .sha256 input.off input.len)", format!("return {k}"), "Bytes32")
     };
     let choice = r.pick(3);
     let (name, body) = match choice {
         0 => ("then", format!("  if b then {call} else {other}")),
         1 => ("else", format!("  if b then {other} else {call}")),
-        _ => ("after require", format!("  require! b\n  {call}")),
+        _ => ("after require", format!("  Core.req b []\n  {call}")),
     };
     let calls = FLAGS
         .into_iter()
@@ -298,10 +298,13 @@ fn slice(r: &mut Rng, copy: bool) -> Method {
             Call { args, value: u64::from(i == 6), pre: u64::from(asked) }
         })
         .collect();
+    let helper = if copy {
+        "def echoCopy (input : Tarn.Tx.CallBytes) : Tx (List Nat) := do\n  let r ← precompileSliceReply .identity input.off input.len\n  let n ← replySize r\n  Core.req (decide (n < 2^64)) []\n  returnBytes (encoded [.ofBytes (replyBytes r)])\n"
+    } else { "" };
     let (def, signature) = if copy { ("echo", "echo(bytes,bool)") } else { ("digest", "digest(bytes,bool)") };
     Method {
         shape: format!("{}({name})", if copy { "datacopy" } else { "sha256" }),
-        source: format!("@[external] def {def} [CallCtx] (input : BytesSlice) (b : Bool) : May {returns} := kernel_do\n{body}\n"),
+        source: format!("{helper}def {def} (input : Tarn.Tx.CallBytes) (b : Bool) : Tx ({returns}) := do\n{body}\n"),
         signature,
         calls,
     }
@@ -315,7 +318,7 @@ fn power(r: &mut Rng) -> Method {
         0 => ("then", format!("  if b then modexp x {k} 97 else return x")),
         1 => ("else", format!("  if b then return x else modexp x {k} 97")),
         2 => ("nested", format!("  if b then\n    if x.val < {bound} then modexp x {k} 97 else return x\n  else return {k}")),
-        _ => ("after require", format!("  require! b\n  modexp x {k} 97")),
+        _ => ("after require", format!("  Core.req b []\n  modexp x {k} 97")),
     };
     let calls = FLAGS
         .into_iter()
@@ -333,7 +336,7 @@ fn power(r: &mut Rng) -> Method {
         .collect();
     Method {
         shape: format!("modexp({name})"),
-        source: format!("@[external] def power [CallCtx] (x : U256) (b : Bool) : May U256 := kernel_do\n{body}\n"),
+        source: format!("def modexp (x k m : U256) : Tx U256 := do\n  return Word256.ofNat (← precompile .modexp [32,32,32,x.val,k.val,m.val])\ndef power (x : U256) (b : Bool) : Tx U256 := do\n{body}\n"),
         signature: "power(uint256,bool)",
         calls,
     }
@@ -344,17 +347,18 @@ fn stages(r: &mut Rng) -> Method {
     let rejected = 1 + r.pick(4) as u64;
     Method {
         shape: format!("nested require(x < {limit}, x != {rejected})"),
-        source: format!(r#"@[internal] def innerStage (a : Array Nat) (x : Nat) : Pure Nat := tarn_do
-  require! decide (x < {limit}), []
-  return Tarn.wadd (← a[0]) x
-@[internal] def outerStage (a : Array Nat) (x : Nat) : Pure Nat := tarn_do
+        source: format!(r#"@[internal] def innerStage (a : Array U256) (x : Nat) : Tx Nat := tarn_do
+  Core.req (decide (x < {limit})) []
+  return Tarn.wadd (← Checked.get a 0).val x
+@[internal] def outerStage (a : Array U256) (x : Nat) : Tx Nat := tarn_do
   let y ← innerStage a x
-  require! decide (x ≠ {rejected}), []
+  Core.req (decide (x ≠ {rejected})) []
   return Tarn.wadd y x
-@[external] def staged (x : U256) : Pure U256 := tarn_do
-  let a := #[x.val, x.val]
+def staged (x : U256) : Tx (List Nat) := tarn_do
+  let mut a : Array U256 := #[]
+  for _ in [0:2] do a := a.push x
   let z ← outerStage a x.val
-  return ⟨Tarn.wadd z 1, by exact Nat.mod_lt _ (by decide)⟩
+  returnBytes (wordsBytes [Tarn.wadd z 1])
 "#),
         signature: "staged(uint256)",
         calls: [0, rejected, limit - 1, limit].into_iter().map(word).chain([U256::MAX])
@@ -367,19 +371,21 @@ fn branches(r: &mut Rng) -> Method {
     let k = 2 + r.pick(29);
     let op = r.of(&["wadd", "wmul", "wxor"]);
     Method {
-        shape: format!("five arrays({op} callback, rhs {wide})"),
-        source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (x : Nat) : May Nat := kernel_do
-  let init := Array.replicate 2 (0 : Nat)
-  let pair := fun (p q : Nat) => (init.set! 0 p).set! 1 q
-  let a := if x = 0 then pair x (Tarn.wadd x {k})
-           else if x = 1 then pair (Tarn.wadd x 1) x
-           else if x = 2 then pair x (Tarn.wmul x {k})
-           else if x = 3 then pair (Tarn.wadd x {k}) x
-           else pair (Tarn.wadd x {wide}) x
-  return f a[0]! a[1]!
-@[external] def choose (x : U256) : May U256 := kernel_do
-  let z ← chooseArray Tarn.{op} x.val
-  return ⟨Tarn.wadd z 0, Nat.mod_lt _ (by decide)⟩
+        shape: format!("five pairs({op} callback, rhs {wide})"),
+        source: format!(r#"def chooseArray (f : Nat → Nat → Nat) (p q : Nat) : Tx (List Nat) := do
+  let mut xs : Array U256 := #[]
+  for i in [0:2] do
+    if i = 0 then xs := xs.push (Word256.ofNat p)
+    else xs := xs.push (Word256.ofNat q)
+  let z := f (← Checked.get xs 0).val (← Checked.get xs 1).val
+  returnBytes (wordsBytes [z])
+def choose (input : U256) : Tx (List Nat) := do
+  let x := input.val
+  if x = 0 then return ← chooseArray Tarn.{op} x (Tarn.wadd x {k})
+  if x = 1 then return ← chooseArray Tarn.{op} (Tarn.wadd x 1) x
+  if x = 2 then return ← chooseArray Tarn.{op} x (Tarn.wmul x {k})
+  if x = 3 then return ← chooseArray Tarn.{op} (Tarn.wadd x {k}) x
+  chooseArray Tarn.{op} (Tarn.wadd x {wide}) x
 "#),
         signature: "choose(uint256)",
         calls: (0..5).map(word).chain([U256::MAX])
@@ -426,11 +432,21 @@ fn generate(seed: u64, frontend: bool) -> (String, Vec<Method>) {
     } else {
         mixed(seed, rng)
     };
-    let mut src = String::from("import Tarn.Precompiles\nimport Tarn.Surface.Forward\nopen Tarn.Surface\nopen scoped Tarn.Surface.Unchecked\n\n");
+    let mut src = String::from("import Tarn\nopen Tarn hiding dispatch lookup choose\nopen Tarn.Surface hiding digest\nopen Tarn.Tx\nopen scoped Tarn.Surface.Unchecked\n\n");
     for m in &methods {
         src += &m.source;
         src.push('\n');
     }
+    let routes: Vec<_> = methods.iter().map(|m| {
+        let name = m.signature.split_once('(').unwrap().0;
+        let ret = match name {
+            "echo" => "bytes",
+            "digest" => "bytes32",
+            _ => "uint256",
+        };
+        format!("{name} \"{}({ret})\"", m.signature)
+    }).collect();
+    src += &format!("contract dispatch [{}]\n", routes.join(", "));
     (src, methods)
 }
 
@@ -531,28 +547,20 @@ fn kind(what: &str) -> String {
     what.chars().filter(|c| !c.is_ascii_digit()).take(150).collect()
 }
 
+#[path = "../project/fixture.rs"]
+mod fixture;
+
 /// One seed through every stage, and each failure met.
-fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64) -> Result<Vec<Failure>> {
+fn run(bin: &Path, seed: u64, options: &Options, verified: &mut u64) -> Result<Vec<Failure>> {
     let (source, methods) = generate(seed, options.frontend);
     let dir = tempfile::Builder::new().prefix("surface-").tempdir()?;
     let dir = dir.path();
-    fs::create_dir(dir.join("src"))?;
-    fs::write(dir.join("src/Main.lean"), &source)?;
-    // The five-way helper qualifies for automatic outlining by size.
-    // Discovery must leave its higher-order signature inline.
-    let frames = if options.frontend { "[build]\nframes = \"auto\"\n" } else { "" };
-    fs::write(
-        dir.join("Tarn.toml"),
-        format!(
-            "name = \"sample\"\ntarn_path = {}\n{frames}",
-            toml::Value::String(root.display().to_string())
-        ),
-    )?;
+    fixture::package(dir, "sample", "dispatch", &source);
     let mut failures: Vec<Failure> = vec![];
-    let runtime = || fs::read_to_string(dir.join(".tarn/out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
+    let runtime = || fs::read_to_string(dir.join("out/Witness.hex")).map(|s| evmrun::from_hex(s.trim()));
     // Without both runtimes there is nothing to compare: the seed ends.
     let mut codes = vec![];
-    for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--no-verify", "--opt-jobs", "2"])] {
+    for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--no-verify"])] {
         if let Err(log) = execute(bin, dir, &args, options.stage) {
             failures.push(failed(stage, &log));
             break;
@@ -562,11 +570,6 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
         }
     }
     if let [fast, opt] = &codes[..] {
-        if options.fuzz > 0 {
-            if let Err(log) = execute(bin, dir, &["test", "--fuzz", &options.fuzz.to_string()], options.stage) {
-                failures.push(failed("test --fuzz", &log));
-            }
-        }
         if *verified < options.verify {
             *verified += 1;
             match execute(bin, dir, &["build", "--proof-only"], options.proof) {
@@ -582,6 +585,26 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
             for call in &method.calls {
                 let data = selector.iter().copied().chain(call.args.iter().flat_map(|w| w.to_be_bytes::<32>())).collect();
                 calls.push((method.shape.clone(), data, call.value, call.pre));
+            }
+        }
+        // A mutation can change which branch runs. Compare both answers
+        // and the number of calls. Original cases also have a source oracle.
+        let mut rng = Rng(seed ^ 0x37de8f);
+        for _ in 0..options.fuzz {
+            let (shape, data, value, _) = &calls[rng.pick(calls.len())];
+            let mut data = data.clone();
+            if !data.is_empty() {
+                let at = rng.pick(data.len());
+                data[at] ^= 1 << rng.pick(8);
+            }
+            let execute = |code: &[u8]| {
+                let (out, profile) = evmrun::World::new(code).sending(U256::from(*value)).profile(&data);
+                (out.reverted, out.output, out.error, precompile_calls(&profile))
+            };
+            let (a,b) = (execute(fast),execute(opt));
+            if a != b || (!a.0 && a.2.is_some()) {
+                failures.push(("mutation", "fast and optimized must agree without halting".into(),
+                    format!("{shape} on 0x{} value {value}", evmrun::to_hex(&data))));
             }
         }
         for (shape, data, value, asked) in calls {
@@ -681,7 +704,7 @@ fn main() -> Result<()> {
     let mut kinds: BTreeMap<(&'static str, String), Vec<u64>> = BTreeMap::new();
     for seed in start..start.checked_add(seeds).ok_or("seed overflow")? {
         let began = Instant::now();
-        let failures = run(&bin, root, seed, &options, &mut verified)?;
+        let failures = run(&bin, seed, &options, &mut verified)?;
         let shape = shapes(&generate(seed, options.frontend).1);
         if failures.is_empty() {
             println!("seed {seed} passed ({} s) {shape}", began.elapsed().as_secs());

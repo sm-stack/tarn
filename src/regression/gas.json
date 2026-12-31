@@ -166,5 +166,80 @@
         "four nonzero lanes and a padded tail": 50994
       }
     }
+  },
+  "ordered": {
+    "mix": {
+      "bytes": 1234,
+      "gas": 754
+    },
+    "projects": {
+      "tests/fixtures/mixed-returns": {
+        "gas": {
+          "one word": 154,
+          "two words": 205,
+          "empty result": 169,
+          "true": 135,
+          "false": 135,
+          "0 elements": 302,
+          "1 elements": 390,
+          "2 elements": 478,
+          "3 elements": 566,
+          "4 elements": 654,
+          "5 elements": 742,
+          "6 elements": 830,
+          "7 elements": 918,
+          "8 elements": 1006,
+          "64 elements": 5942,
+          "0 bytes": 337,
+          "5 bytes": 343,
+          "32 bytes": 343,
+          "33 bytes": 349,
+          "64 bytes": 349,
+          "truncated bytes": 238,
+          "truncated words": 210,
+          "invalid offset": 210,
+          "unknown selector": 148
+        },
+        "bytes": 398
+      },
+      "examples/clz": {
+        "bytes": 41,
+        "gas": {
+          "zero": 86,
+          "one": 86,
+          "full width": 86
+        }
+      },
+      "examples/rom": {
+        "bytes": 670,
+        "gas": {
+          "first and last": 296,
+          "invalid index": 122
+        }
+      },
+      "examples/highlevel": {
+        "bytes": 137,
+        "gas": {
+          "three elements": 466,
+          "offset inside head": 201
+        }
+      },
+      "examples/highlevel/merklePath": {
+        "bytes": 173,
+        "gas": {
+          "empty path": 292,
+          "truncated path": 217,
+          "three siblings": 724,
+          "seven siblings": 1296
+        }
+      },
+      "tests/fixtures/typed-abi/pair": {
+        "bytes": 83,
+        "gas": {
+          "two words": 94,
+          "record": 132
+        }
+      }
+    }
   }
 }

@@ -313,17 +313,17 @@ fn bridge(library: &Path) -> PathBuf {
 }
 
 impl Sources {
-    /// Refuse what the package could not be built from. Called in `formal/`,
+    /// Refuse what the package could not be built from. Called in `src/`,
     /// before the proof, which takes longer.
     pub(super) fn find() -> Result<Self> {
-        let library = tx::library(Path::new(".")).ok_or("--ethlib needs formal/lakefile.toml with a [[require]] of tarn")?;
+        let library = tx::library(Path::new(".")).ok_or("--ethlib needs src/lakefile.toml with a [[require]] of tarn")?;
         let library = library.canonicalize().map_err(|e| format!("cannot find the Tarn library {}: {e}. Run tarn check to fetch it", library.display()))?;
         let toolchain = |dir: &Path| fs::read_to_string(dir.join("lean-toolchain"))
             .map(|text| text.trim().to_owned())
             .map_err(|e| format!("cannot read {}: {e}", dir.join("lean-toolchain").display()));
         let (own, theirs) = (toolchain(Path::new("."))?, toolchain(&library)?);
         if own != theirs {
-            return Err(format!("formal/lean-toolchain is {own}, and the bridge to EthLib is proved with {theirs}").into());
+            return Err(format!("src/lean-toolchain is {own}, and the bridge to EthLib is proved with {theirs}").into());
         }
         for path in lean_sources(Path::new("."))? {
             let top = path.strip_prefix(".")?.components().next().ok_or("empty source path")?;
@@ -334,7 +334,7 @@ impl Sources {
             }
         }
         let lakefile = fs::read_to_string("lakefile.toml")?.parse::<toml::Table>()?;
-        let package = lakefile.get("name").and_then(|n| n.as_str()).ok_or("formal/lakefile.toml has no name")?;
+        let package = lakefile.get("name").and_then(|n| n.as_str()).ok_or("src/lakefile.toml has no name")?;
         checked(&library)?;
         Ok(Self { library, package: package.into() })
     }
@@ -374,7 +374,7 @@ fn checked(library: &Path) -> Result<()> {
 /// The one command that downloads EthLib.
 pub(super) fn fetch() -> Result<()> {
     let library = match tx::manifest()? {
-        Some(_) => tx::library(Path::new("formal")).ok_or("formal/lakefile.toml has no [[require]] of tarn")?,
+        Some(_) => tx::library(Path::new("src")).ok_or("src/lakefile.toml has no [[require]] of tarn")?,
         None => Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"),
     };
     let bridge = bridge(&library);
@@ -602,7 +602,7 @@ fn packages(bridge: &Path) -> Result<Vec<audit::Other>> {
         .collect()
 }
 
-/// Write the package, build it and replay it. Called in `formal/` after the
+/// Write the package, build it and replay it. Called in `src/` after the
 /// audit of the project, whose probe wrote `report`.
 pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invariant>, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
     let statement: Statement = inspect::tx_report(report, "Tx statement ")?;

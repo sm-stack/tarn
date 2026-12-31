@@ -1,5 +1,4 @@
 name = "kzgpointeval"
-tarn_path = "../../../.."
 
 [[test]]
 name = "kzgPointEval two words"

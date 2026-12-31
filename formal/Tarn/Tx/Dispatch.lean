@@ -1,5 +1,5 @@
-/- Opt-in external table generation. Specialization uses a closed set of
-   equalities and the ordinary Tx reader, with no trusted reification. -/
+import Tarn.Tx.Unroll
+import Tarn.Prelude
 import Tarn.Tx.ExternalProof
 import Tarn.Tx.Reader
 import Tarn.Tx.Segments
@@ -13,13 +13,10 @@ initialize payable : TagAttribute ← registerTagAttribute `payable "accept valu
   let r := (← getConstInfo n).type.getForallBody
   unless isAction r do throwError "@[payable] requires a Tx, View or Query method"
 
-/-- Whether a handler takes the place of an argument of type `ty`: of a struct
-    with a dynamic part, and of an array of structs. -/
+/-- Dynamic structs and arrays of structs are passed by location. -/
 private def placed (ty : String) : Bool := ty.startsWith "(" && (ABI.layout ty matches .ok (_,true))
 
-/-- The words that an argument of ABI type `ty` has in the head, and what makes
-    a struct of them. A static tuple lies in the head as its members do, so
-    the table has a scalar for each (`encodeCall_flat`). -/
+/-- Static tuples occupy one head slot per member (`encodeCall_flat`). -/
 private def tuple? (id : Ident) (ty : String) (type : Expr) : CommandElabM (Array String × Option Ident) := do
   unless ty.startsWith "(" && !placed ty do return (#[ty],none)
   let some (name,members) := (structs.getState (← getEnv)).find? (type.isConstOf ·.1)
@@ -28,8 +25,7 @@ private def tuple? (id : Ident) (ty : String) (type : Expr) : CommandElabM (Arra
   unless ty == own do throwErrorAt id "the signature has {ty} where {.ofConstName name} is {own}"
   return (members.map Prod.snd,some (mkIdent (`_root_ ++ name ++ `mk)))
 
-/-- The parameter of the table for an argument of ABI type `ty` that a handler
-    takes as a `type`: a word, a flag, an array, bytes or a place. -/
+/-- Decode a scalar, array, byte string or place. -/
 private def scalar (id : Syntax) (ty : String) (type : Expr) : CommandElabM Term := match ty with
   | "uint256" => `(Scalar.word)
   | "address" => `(Scalar.addr)
@@ -63,22 +59,19 @@ private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String
   unless type.isAppOf ``IntN do return none
   return some (s!"int{← liftTermElabM <| ABI.intWidth type}",← `(($x).val))
 
-/-- A method that reads its calldata itself: the signature gives the selector
-    and no argument is decoded, so the handler takes none. -/
-syntax rawMethod := &"raw " ident
+/-- A raw handler decodes its own calldata. -/
+syntax contractMethod := (atomic(&"raw " lookahead(ident)))? ident (ppSpace str)?
 
-private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) := do
-  let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
-  let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
-    | throwErrorAt id "expected @[external]"
+private def buildMethod (id : Ident) (raw : Bool) (route : Name × String) : CommandElabM (Name × Term) := do
+  let (n,sig) := route
   let .ok (sel,_,_) := ABI.route sig | throwErrorAt id "invalid signature"
   let .ok (ins,outs) := ABI.types sig | throwErrorAt id "invalid types"
   if raw && ins.isEmpty then throwErrorAt id "raw is for a method whose signature has arguments"
   let ins := if raw then #[] else ins
   let t := (← getConstInfo n).type
   let result := t.getForallBody
-  unless isAction result && t.getNumHeadForalls == ins.size do
-    throwErrorAt id "expected Tx, View or Query with {ins.size} arguments"
+  unless (isAction result || result.isAppOf ``Surface.Pure) && t.getNumHeadForalls == ins.size do
+    throwErrorAt id "expected Pure, View or Tx with {ins.size} arguments"
   let pay := payable.hasTag (← getEnv) n
   let xs := mkIdent `inputs
   let mut params : Array Term := #[]
@@ -104,6 +97,7 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
     app ← match make? with
       | some make => `($app ($make $taken*))
       | none => `($app $taken*)
+  if result.isAppOf ``Surface.Pure then app ← `(View.toTx (liftM $app))
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if result.isAppOf ``Query then app ← `(Query.toTx $app)
   let value := result.appArg!
@@ -139,15 +133,12 @@ private def handler (id : Ident) (open_ : Bool) : CommandElabM Term := do
 syntax receiveDoor := &" receive " ident
 syntax fallbackDoor := &" fallback " ident
 
-/-- `tx_dispatch entry [f, g, ..]` is the entry with these methods. The build
-    may ask for them in an order of its own, which `Asking` proves alike. It
-    keeps that of the list, where a later method pays for those before it, for
-    up to 5 methods of equal weight and for up to 13 if no other is cheaper.
-    `raw f` is a method that decodes nothing. `receive r` and `fallback h` come
-    last. -/
-elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
-  let fs : Array Ident := ms.getElems.map fun m => ⟨if m.raw.isIdent then m else m.raw[1]⟩
-  let methods ← (ms.getElems.zip fs).mapM fun (m,f) => buildMethod f (!m.raw.isIdent)
+/-- A contract lists its methods in ABI order, with optional receive and fallback handlers. -/
+elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
+  let id := id.getD (mkIdent `contract)
+  let fs : Array Ident := ms.getElems.map fun m => ⟨m.raw[1]⟩
+  let routes ← Prelude.contractRoutes fs (ms.getElems.map fun m => m.raw[2][0].isStrLit?)
+  let methods ← ((ms.getElems.zip fs).zip routes).mapM fun ((m,f),route) => buildMethod f (!m.raw[0].isNone) route
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"
   let selectors ← liftTermElabM <| methods.mapM fun (_,m) => do
@@ -183,13 +174,14 @@ elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(r
   let mut parts := #[]
   for s in selectors, m in methods, f in fs do parts := parts.push ⟨s,last m.1,f⟩
   if let some x := recv then parts := parts.push ⟨0,link ++ `receive,x.raw[1]⟩
-  Read.readEntry (sub `specialized) link parts
+  let chosen ← liftTermElabM <| Specialize.link name
+  Read.readEntry (sub chosen) link parts
   unless (← get).messages.hasErrors do
-    elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
-    elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))
-    let run ← liftTermElabM <| DAG.runOf (name ++ `specialized.stdCore) (sub `read)
+    elabCommand (← `(abbrev $(sub `ap) := $(sub (chosen ++ `ap))))
+    elabCommand (← `(abbrev $(sub `read) := $(sub (chosen ++ `read))))
+    let run ← liftTermElabM <| DAG.runOf (name ++ chosen ++ `stdCore) (sub `read)
     elabCommand (← `(theorem $(sub `stdCore) : $id = $run :=
-      Eq.trans $(sub `specialized.same) $(sub `specialized.stdCore)))
+      Eq.trans $(sub (chosen ++ `same)) $(sub (chosen ++ `stdCore))))
     elabCommand (← `(theorem $(sub `run_eq) (cd : TxCall) (pre : Own) :
       $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))
@@ -199,7 +191,7 @@ elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(r
     after another, as in the table. `at_` is the method's place in it. -/
 private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit := do
   let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
-    | throwErrorAt table "{n} has no signature: put @[external] before it"
+    | throwErrorAt table "{n} has no contract signature"
   let sel ← match ABI.route sig with
     | .ok (sel,_,_) => pure sel
     | .error e => throwErrorAt table "the signature {sig} of {n} has no selector: {e}"
@@ -264,9 +256,7 @@ private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit
       SolidityABI.encodeCall $(quote sel) $(← typesFrom 0 0 n') $(← valuesFrom 0 0 n') =
         SolidityABI.encodeCall ($entry).selector (($entry).params.map (·.toAbiType)) $(← valuesFrom n' 0 n') := $proof))
 
-/-- What the runtime does with a call that Solidity encodes: `encodedCall` for
-    every method of the table, and `encodeCall_f` for each `f` that takes a
-    struct. -/
+/-- Prove `encodedCall` and a flattening lemma for each method with a struct. -/
 elab "tx_encoded_call " source:ident runtime:ident : command => Read.withRoom (serial := true) do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let table := mkIdent (`_root_ ++ name ++ `methods)

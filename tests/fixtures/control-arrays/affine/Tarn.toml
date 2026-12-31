@@ -1,6 +1,5 @@
 name = "affine"
 entry = "affine"
-tarn_path = "../../../.."
 [[test]]
 name = "sample"
 args = [5,17]

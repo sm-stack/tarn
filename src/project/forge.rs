@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use tarn::graph::{Effect, FGraph, FNode, Parsed};
 use tarn::pack::{Signature, Type};
 
-/// Run Forge in the project's directory. The caller is in `formal/`.
+/// Run Forge in the project's directory. The caller is in `src/`.
 fn forge(args: &[String]) -> Command {
     let mut cmd = Command::new("forge");
     cmd.current_dir("..").args(args);
@@ -28,7 +28,7 @@ fn missing(e: std::io::Error) -> Box<dyn std::error::Error> {
 /// Refuse before a build what cannot run after it.
 pub(super) fn ready() -> Result<()> {
     if !Path::new("../foundry.toml").exists() {
-        return Err("no foundry.toml beside Tarn.toml. tarn init --tx writes one, with a first test".into());
+        return Err("no foundry.toml beside Tarn.toml. tarn init writes one, with a first test".into());
     }
     forge(&["--version".into()]).output().map(drop).map_err(missing)
 }
@@ -437,7 +437,7 @@ fn never(g: &FGraph, cond: u32) -> bool {
 }
 
 /// Whether `cond` says that the word `x` has at most `bits` bits, as the table
-/// of `tx_dispatch` does. Of a number it says 0 where that is too large.
+/// of `contract` does. Of a number it says 0 where that is too large.
 fn fits(g: &FGraph, cond: u32, x: u32, bits: usize) -> bool {
     if let FNode::Num(n) = g.nodes[x as usize] {
         return never(g, cond) && n.bit_len() > bits;

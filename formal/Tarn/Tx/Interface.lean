@@ -1,7 +1,4 @@
-/- What the ABI of a contract says is declared here: the types that a source
-   names, structs of the ABI, events, errors and the methods of a contract
-   that is called. Each declaration gives terms over the actions, and
-   `Schema` declares storage with the same types. -/
+/- ABI declarations elaborate to terms over the actions. -/
 import Tarn.Tx.Place
 import Tarn.Tx.ActionTypes
 import Tarn.Tx.Signed
@@ -366,10 +363,13 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   elabCommand (← `(abbrev $sel : Nat := $(quote (digest >>> 224))))
   let name (x : Ident) := liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
   let sel := mkIdent (`_root_ ++ (← name sel))
-  elabCommand (← `(def $id $[($names : $params)]* : List Nat := callData $sel [$data,*]))
+  elabCommand (← `(def $id $[($names : $params)]* : List Nat := errorPayload $sel [$data,*]))
   expose id
   let entry := (sig,← name id,← name sel)
   modifyEnv fun env => errors.addEntry env entry
+  let fields := types.zipWith (fun ty x => ty ++ " " ++ x.getId.toString) names
+  let named := short ++ "(" ++ String.intercalate "," fields.toList ++ ")"
+  modifyEnv fun env => ABI.errors.addEntry env (entry.2.1, named)
 
 /-- A value of ABI type `ty` from the word `w` of a reply, as Solidity decodes
     it: a word that is no such value reverts with empty data. -/

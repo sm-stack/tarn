@@ -1,149 +1,175 @@
 # Reading what a Tarn proof rests on
 
-This guide is for an auditor reviewing a Tarn contract for the first time. It
-distinguishes the **Semantic TCB** (files you must read to understand what the
-theorem states), **Integrity Pins** (files hashed by `tarn audit` for
-supply-chain integrity), and components **Outside the TCB** (which you do not
-need to read to trust a verified build).
+Run `tarn audit deployed.hex` to compare the runtime with `Verified.code`,
+check the library and replay the proof. Then run
+`tarn audit --claim Statements.Verified.bytecode` to see the premises, axioms
+and definitions reached from the theorem's type. Repeat with your spec
+theorem and `--strict-axioms`. A claim report follows definitions without
+replaying proofs. Its import list also covers code that can act at elaboration.
 
-Every build proves one core theorem about the runtime bytecode. For a stateful
-project:
+For a stateful entry the theorem typically says
 
 ```lean
 ∀ (cd : TxCall) (pre : Own), Runs cd pre Verified.code (dispatch cd pre)
 ```
 
-Read in plain English: "Called with `cd` when the account starts in state `pre`,
-executing `Verified.code` produces the behavior specified by `dispatch cd pre`."
-Because Lean's kernel checks the proof, how the optimizer found the bytes and
-how the proof was constructed do not affect soundness. Auditing a Level 1 proof
-means reading three things in order:
+Read `Runs`, then the dispatch table and the handlers in `src/Main.lean`.
+Check the selectors with `tarn audit --summary` and the expansion with
+`tarn audit --expanded`. Review `src/Statements.lean` for deployment premises
+such as immutable words. Check those values separately against the intended
+arguments. A proof of equivalence can faithfully preserve a bug in a handler.
 
-1. **What `Runs` means** (the EVM semantics in `Machine.lean` and its supporting definitions).
-2. **What `dispatch` means** (the surface DSL, ABI decoding, and stateful action definitions).
-3. **The contract specification** (`Main.lean`, plus `Spec.lean` if higher-level invariants are proved).
+## Two tiers of definitions
 
-## 1. Semantic TCB: what to read, in order
+Counts are physical lines including comments and blanks, across the full
+[pin inventory](../src/project/pins.rs). Paths start at [formal/Tarn](../formal/Tarn).
+For a particular theorem, follow the reached definitions in the claim report.
 
-Paths are under [formal/Tarn](../formal/Tarn). You only need to read files that
-the theorem actually uses: `tarn audit --claim` prints the exact transitive
-closure of constants reached by a statement.
+| Tier | Files | Physical lines |
+| --- | --- | ---: |
+| 1. Calls, words and control | [Lang](../formal/Tarn/Lang.lean), [Plain](../formal/Tarn/Plain.lean), [Core](../formal/Tarn/Core.lean) | 539 |
+| 1. Execution and state | [Machine](../formal/Tarn/Machine.lean), [Tx/Tree](../formal/Tarn/Tx/Tree.lean) | 598 |
+| 1. Actions and calls | `Tx/{Run,Actions,Calls,Query,Precompiles}` | 390 |
+| 1. Deployment and bundles | `Tx/{ImageDef,Bundle}` | 114 |
+| **Tier 1: core compiler semantics** | **12 files** | **1,641** |
+| 2. Field arithmetic and return encoders | [Bn254](../formal/Tarn/Bn254.lean), [Surface/Return](../formal/Tarn/Surface/Return.lean) | 79 |
+| 2. Word types, operations and checked arithmetic | `Surface/{Word,Types,CheckedDef}` | 323 |
+| 2. ABI reads, dispatch and codec | `Surface/{AbiRead,Dispatch}`, `SolidityABI` | 508 |
+| 2. Typed actions, ABI encoding and dispatch | `Tx/{Typed,Encode,External}` | 279 |
+| 2. Specifications and signed words | `Tx/{Answers,Claims,Ghost,Signed}` | 318 |
+| 2. Fields, calldata and standard library | `Tx/{Field,Place,Std}`, `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` | 487 |
+| **Tier 2: typed surface, ABI, spec and library definitions** | **21 files** | **1,994** |
 
-| Order | Files | What they define |
-| --- | --- | --- |
-| 1 | [Lang](../formal/Tarn/Lang.lean), [Plain](../formal/Tarn/Plain.lean) | Calls, chain oracles, 256-bit words and arithmetic, byte operations |
-| 2 | [Tx/Tree](../formal/Tarn/Tx/Tree.lean) | `TxCall`, account state `Own`, and `Run` (frame outcomes and external call questions) |
-| 3 | [Machine](../formal/Tarn/Machine.lean) | EVM opcode semantics and `Runs` |
-| 4 | [Core](../formal/Tarn/Core.lean) | Core imperative combinators: guards, reverts, and loops |
-| 5 | `Types`, `Checked`, `PreludeSpec`, `Pure` in [Surface](../formal/Tarn/Surface) | `U256`, `Address`, checked arithmetic, and parameter decoders |
-| 6 | [Surface/Dispatch](../formal/Tarn/Surface/Dispatch.lean), [SolidityABI](../formal/Tarn/SolidityABI.lean) | Method selectors, parameter decoding, and canonical ABI encoding |
+Tier 1 defines execution and the meaning of source operations over plain words.
+Its transitive imports are the twelve files below and Lean's implicit `Init`.
+There are no typed words, Solidity ABI codecs, theorem declarations or tactic
+proofs in this tier. Term arguments such as `rfl` in `Tx/Query` are allowed.
 
-**Stateless projects (`Pure`)** stop here, plus
-[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if a method returns
-`bytes`, an array, or `RawReturn`, and [IR](../formal/Tarn/IR.lean) only for
-low-level `Build` kernels. Their theorem replaces `dispatch cd pre` with
-`ended own (Outcome.of ..)`: the call terminates with the function's output and
-leaves account state unchanged.
+## Auditor reading roadmap
 
-**Stateful projects (`Tx`)** continue in [Tx](../formal/Tarn/Tx):
+Read 1 through 5 for bytecode execution and 6 through 12 for source semantics.
+Every explicit import points to an earlier row. For a single claim, use
+`tarn audit --claim` to select the definitions it reaches.
 
-| Order | Files | When to read |
-| --- | --- | --- |
-| 7 | `Run`, `Actions`, `Field`, `External` | Always: storage, events, `msg.sender`, and the method dispatch table |
-| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | When used: external calls and bytes, read-only `Query` methods, nested ABI values, signed integers, and `ecrecover` |
-| 9 | `ImageDef`, `Bundle` | When used: constructors or immutables, or a contract split into facets |
-| 10 | `Std` | The `Tarn.Tx.Std` helpers (`Ownable`, `ReentrancyGuard`, `SafeERC20`) that the contract calls |
-| 11 | `Answers`, `Claims`, `Ghost` | Only when reviewing specifications in `Spec.lean` |
+| # | File | Lines | Review question |
+| ---: | --- | ---: | --- |
+| 1 | `Lang` | 179 | Are word operations total at zero divisors, signed overflow and shifts of 256 or more? Do precompile addresses match the fork? |
+| 2 | `Plain` | 190 | Does every `w*` operation agree with the EVM below 2^256? Does `precompileWord` right-pad short output with zeros? |
+| 3 | `Tx/Tree` | 111 | Which chain answers can a `Question` receive, and what extra answers does it allow? Where are nonce and code, which `Own` omits? |
+| 4 | `Machine` | 487 | Does `execute` implement the fork's rule for each opcode? Where the model has no rule, does it get stuck? |
+| 5 | `Tx/Bundle` | 77 | For split contracts, does `Enters.enter` require known code, exclude precompiles and callee SELFDESTRUCT, and require caller failure after a failed DELEGATECALL? |
+| 6 | `Core` | 170 | Do `MonadTarn` and the core operations describe the source? Do loops count correctly and out-of-bounds array accesses revert with `Panic(0x32)`? |
+| 7 | `Tx/Run` | 84 | Does `bind` stop at revert, halt and SELFDESTRUCT and otherwise carry state forward? Do writes halt in static frames? |
+| 8 | `Tx/Actions` | 83 | Can a `View` write or ask a question? Do block and call reads match `Machine`? |
+| 9 | `Tx/Precompiles` | 37 | Does failure revert with empty data and success preserve the store, including for `recover`? |
+| 10 | `Tx/ImageDef` | 37 | Does `output` return whole words in the same cases as RETURN? Does `ownData` select the last `n` words of the account's code? |
+| 11 | `Tx/Calls` | 107 | Are addresses reduced to 160 bits and answers applied as in `Machine`? Compare the typed reply read in `Tx/Typed` with RETURNDATACOPY. |
+| 12 | `Tx/Query` | 79 | Does `Query` prevent writes and require `reads` for every question? |
 
-These modules contain definitions only, aside from four word-bound helper lemmas
-in `Calls` and `Signed` needed inside definitions. Their proofs live in separate
-modules (mostly suffixed with `Proof`).
+Compare the two big-endian encodings in `Lang`. `bytesOf 32` reverses the low
+bytes, while `wordBytes` extracts each byte from high to low. Check their use
+in `hashPair` in `Tx/Run` and the precompile inputs in `Tx/Precompiles`.
 
-Finally, read the project's `Main.lean`. At Level 1, `Main.lean` is the
-specification: any bug in `Main.lean` is proved into the bytecode faithfully. If
-the project includes `Spec.lean`, its theorems prove higher-level properties of
-`Main.lean` and lift them to `Verified.code`.
+Next follow the claim into Tier 2. Its imports stay within the two tiers,
+`Proof/{WordBounds,TypedBounds,TxBounds}` and Lean's implicit `Init`.
+Start with `Surface/Word` for representations, `Surface/Types` for operations
+and `Surface/CheckedDef` for overflow, division and panic payloads. For a
+selector, follow `Tx/External` through `Surface/Dispatch` and `Surface/AbiRead`
+and compare with the codec in `SolidityABI`. Check `Tx/Typed` for reads and
+constructor arguments and `Tx/Encode` for call data. Review the remaining
+modules in the table as reached. The standard library registers its inline
+helpers separately in `Tx/StdInline`.
 
-## 2. Outside the TCB: what you do not need to read
+The statement can also use definitions outside this import graph. The claim
+report counts constants in `HashOnly` modules and shows their kind, source
+location and the dependency that led to each. Constructors, projections and
+recursors are covered by their type. This list is informational even under
+`--strict-axioms`. Read each listed definition and any project dependencies.
 
-A bug in any of the following components can cause a build to fail, but it
-cannot certify incorrect bytecode:
+### Statement measurements
 
-- **The optimizer (`src/`, Rust)**: proposes candidate bytecode and a witness.
-  Lean's kernel rejects invalid candidates.
-- **The bytecode checker ([Check.lean](../formal/Tarn/Check.lean))**: validates
-  bytecode against [Evm.lean](../formal/Tarn/Evm.lean) (a simpler stateless
-  machine). [Proof/Sound](../formal/Tarn/Proof/Sound.lean) proves `Check` sound
-  against `Evm`, and [Proof/Machine](../formal/Tarn/Proof/Machine.lean) lifts
-  that soundness to `Machine.lean`. Neither `Check` nor `Evm` appears in the
-  final theorem statement. For stateful bytecode, the proof modules under `Tx/`
-  similarly prove each stateful step directly against `Machine.lean`.
-- **Proof-producing modules**: `Proof/`, `Gen/`, `Surface/Read/`, and the proof
-  production modules under `Tx/`.
+The counts below compare the library at `bba52390` with the closed Tier 2.
+For the two compiled claims, run `tarn audit --claim Statements.Verified.bytecode`
+in the project after building it. Count distinct statement constants in
+hash-only modules, even if several share one line.
 
-**Why there is a single `Machine.lean`.** Both stateless and stateful theorems
-target `Runs` in `Machine.lean`, giving auditors one EVM model to inspect. That
-model is gasless and omits the 1,024-word stack cap and the 1,024-call depth
-limit; behavior when execution exhausts gas or hits those limits sits outside
-the theorem. Hashes, precompiles, and external-call responses are abstract
-parameters, so the theorem holds for every value they can take.
+| Project | Measurement | Before | After |
+| --- | --- | ---: | ---: |
+| `tests/erc20` | Compiled claim | 85 | 0 |
+| `benchmarks/curve-stableswap` | Compiled claim | 106 | 17 |
+| `benchmarks/morpho-blue` | Statement type only | 102 | 0 |
 
-## 3. Integrity pins vs. Semantic TCB: what `tarn audit` checks
+The ERC-20 regression in `make check-smoke` checks the zero count. Curve
+still reaches 14 constants in `Surface/StdDo` and three in
+`Surface/PreludeSpec` through its Pure helpers.
 
-Pinning a file by SHA-256 detects tampering in the library supply chain; it does
-not automatically place that file in the Semantic TCB (for example, `Check.lean`
-is pinned for integrity even though it is proved sound and sits outside the
-Semantic TCB).
+For Morpho, the available region witness failed to rebuild the theorem.
+The measurement follows the same definition closure from the runtime
+proposition in `Tx/Segments`, using Morpho's dispatch, code and one immutable
+word. It provides no proof of the Morpho bytecode.
 
-- **Integrity pins.** `tarn audit` verifies the exact SHA-256 of **29** library
-  files for a stateless project and **97** (`29 + 68`) for a stateful project.
-  The audit groups them into three categories:
-  1. *Semantic definitions* (part of the Semantic TCB; read the ones reached by `--claim`).
-  2. *Checker and proved lemmas* (outside the Semantic TCB; scanned and pinned for integrity).
-  3. *Syntax, macros, proof production, and adjacent definitions* (pinned by SHA-256 alone because they define elaborators; read any definition modules such as `Surface/Types` and `SolidityABI` that `--claim` reports in the statement closure).
-- **Token scan.** Project sources and the first two pinned groups are scanned to
-  reject `sorry`, `axiom`, and prohibited meta/parser commands.
-- **Strict axioms.** `Verified.bytecode` must depend strictly on
-  `[propext, Quot.sound]`.
-- **Fresh kernel replay.** `leanchecker --fresh` (and optionally `leap-kernel`
-  with `--checker both` on stateless projects) re-verifies every proof in a
-  clean kernel.
-- **Exact bytecode match.** The runtime bytes supplied to `tarn audit` must
-  match `Verified.code` byte for byte. For stateful contracts with immutables,
-  `tarn audit` verifies the runtime prefix against `Verified.code` and prints
-  each appended 32-byte immutable word separately without checking those values
-  against expected arguments; verify the printed immutable words separately.
+## EIP checklist for `Machine.lean`
 
-You still trust Lean's kernel and toolchain, the Tarn source revision used to
-build the `tarn` binary, and that the target chain's EVM matches `Machine.lean`
-(or EthLib when using `tarn audit --ethlib`). An audit confirms equivalence to
-the specification, not that the specification matches your business intent.
+Compare these rules and assumptions with the deployment fork. The checklist
+does not certify fork conformance. Line references point to the files above.
+A stuck step supplies no evidence for `Runs`. A halt is an explicit outcome.
 
-## Reading one contract
+| Topic | EIP | Where | Check |
+| --- | --- | --- | --- |
+| Opcode table | | `Machine:66-147` | Each byte maps to the fork's instruction. CODESIZE 0x38, PC 0x58, MSIZE 0x59, INVALID 0xfe and SLOTNUM have no rule and are stuck (`Machine:12`) |
+| PUSH0 to PUSH32 | 3855 | `Machine:150-164` | A truncated PUSH is stuck. The EVM pads it with zeros |
+| JUMPDEST analysis | | `Machine:172-176, 327-331` | PUSH data cannot be a destination. An invalid jump is stuck. The EVM halts |
+| Shifts | 145 | `Plain:55-58`, `Lang:35-37` | SHL, SHR, SAR for a shift of 256 or more |
+| SIGNEXTEND, SDIV, SMOD | | `Machine:185-189`, `Lang:25-28` | Byte index 31 or more. The quotient of `-2^255` by `-1` |
+| ADDMOD, MULMOD, EXP | | `Plain:26-31` | Full-width sum and product, 0 modulo zero and exponentiation modulo 2^256 |
+| CLZ | 7939 | `Lang:40-42`, `Machine:93, 310` | 256 for zero |
+| KECCAK256 | | `Machine:312`, `Lang:98-100` | The hash is a parameter. The theorem says nothing of Keccak-256 itself |
+| Memory | 5656 | `Machine:192-200, 313-316` | MCOPY reads the memory from before the copy, so overlapping ranges behave as the EIP says. No gas, so no expansion cost, and MSIZE has no rule |
+| Calldata | | `Machine:318-321`, `Lang:140-147` | `cd.data` is any function. Only a bundle theorem assumes zeros past `cd.size` (`Tx/Bundle:29`) |
+| CODECOPY | | `Machine:196, 317` | Zeros past the end of the code |
+| Return data | 211 | `Machine:262, 270-272, 322-324` | RETURNDATACOPY past the end halts. Creation clears the buffer on success and leaves revert data on failure |
+| REVERT | 140 | `Machine:337` | The frame reverts with exactly the selected memory bytes. |
+| Static frames | 214 | `Machine:259, 338, 358-361, 386, 393, 396` | SSTORE, TSTORE, LOG, CREATE, CREATE2, SELFDESTRUCT and CALL with value halt. CALLCODE with value does not |
+| Transient storage | 1153 | `Machine:357, 359` | The environment clears transient storage at transaction end |
+| Storage | 2200, 2929, 3529 | `Machine:356, 358` | The model omits stipend checks, warm and cold access costs and refunds |
+| Calls | 7, 150, 2929 | `Machine:372-391` | The gas operand is recorded and not interpreted. An address of 2^160 or more is stuck. The 63/64 rule and the depth of 1024 are absent (`Machine:24-31`) |
+| Closed STATICCALL | 214 | `Machine:232-240, 375-383, 413-447` | Gas `W - 1` marks it. The callee is static, has no value, may not read its own account and may not ask |
+| Precompiles | 196, 197, 152, 198, 4844, 2537, 7951 | `Lang:52-92`, `Machine:375-379` | Addresses 1 to 17 and 0x100. What each computes is a parameter. Failure returns status 0 and no data |
+| EXTCODESIZE, EXTCODEHASH, EXTCODECOPY, BALANCE | 1052, 7702 | `Machine:364-371` | EXTCODECOPY uses known code from `codeAt`. Other reads ask the environment. Which accounts may `codeAt` name, and can their code change (7702 delegation, 6780)? |
+| CREATE, CREATE2 | 1014, 3860, 3541, 170 | `Machine:229, 270-272, 392-397` | Initcode over 49,152 bytes halts. Check the address and code installation rules separately |
+| SELFDESTRUCT | 6780 | `Machine:338`, `Tx/Tree:103-105` | The frame ends before the transfer. Check deletion separately |
+| Block and transaction | 1344, 1884, 3198, 4399, 4844, 7516 | `Machine:340-355`, `Tx/Tree:15-31` | Review `BlockCtx` and reduction to a word. BLOCKHASH's window is the environment's |
+| LOG0 to LOG4 | | `Machine:360-361` | Topic order, and a stack too short is stuck |
+| GAS | | `Machine:363` | The environment supplies the answer. No theorem bounds it |
+| Stack | | `Machine:31` | The model omits the limit of 1024 items |
+| Runs | | `Machine:452-477` | `From` asks for a finite `segment` per stretch, chosen after each answer. A stuck step prevents a `Runs` derivation |
 
-1. **Inspect the ABI surface:** run `tarn audit --summary` to review methods,
-   4-byte selectors, and event topics.
-2. **Inspect the theorem statement:** read `Statements.lean` (under `formal/`
-   for stateful projects, `.tarn/` for stateless ones). The `example` below
-   `tx_segments` spells out the exact theorem type and compiles only if
-   `Verified.bytecode` satisfies it. With *n* immutables it reads:
+## Integrity and replay
 
-   ```lean
-   example : ∀ (data : List Nat), data.length = 32*n → ∀ (cd : TxCall) (pre : Own),
-       cd.chain.codeAt (cd.self % 2^160) = code ++ data →
-       Runs cd pre (code ++ data) (dispatch cd pre) := bytecode
-   ```
+Full audit checks source origins and all **114 SHA-256 pins**. The build uses
+the same inventory. The 36 shared pins and 78 additional pins group imports
+independently of the two tiers. The unified library root is checked separately.
 
-   When a contract embeds child creation code, `code ++ <child bytes>` appears
-   in place of `code`.
-3. **Inspect the statement closure:** run
-   `tarn audit --claim Statements.Verified.bytecode` to list all premises,
-   every transitive definition reached by the statement, and whether each module
-   is pinned.
-4. **Inspect macro expansion:** run `tarn audit --expanded` to review the
-   contract after macro expansion.
-5. **Verify deployed bytes:** run `tarn audit deployed.hex` to execute all
-   integrity, axiom, replay, and byte-equality checks against on-chain code.
+- Both tiers reject `theorem`, `lemma` and tactic proofs. The sole Tier 2
+  exception is a binder default ending in `:= by decide)`, as in
+  `IntN.ofInt`. Lean checks it at the call site. Tests check the direct
+  imports and parse the transitive graph with Lean. The ten `Plain` pins
+  also prohibit instances and attribute commands.
+- Four `Proved` pins undergo token scanning. [Check](../formal/Tarn/Check.lean)
+  (986 lines) supports Tier 1. [Proof/Sound](../formal/Tarn/Proof/Sound.lean)
+  proves checker soundness and [Proof/Machine](../formal/Tarn/Proof/Machine.lean)
+  connects it to the execution model. `Proof/WordBounds` (64 lines),
+  `Proof/TypedBounds` (79) and `Proof/TxBounds` (14) supply only lemmas.
+  These 1,143 lines are outside the semantic totals.
+- The 77 `HashOnly` pins cover frontend code and proof production, including
+  elaborators that can run during a build. These pins and the proved pins
+  protect the supply chain. A hash cannot establish a theorem.
+- Full audit checks compiler axioms against `[propext, Quot.sound]` and
+  replays imported proofs with `leanchecker`, starting with a fresh kernel.
+  The Rust optimizer and witness generator can propose invalid bytes, but
+  Lean must still accept the proof about the actual bytes.
 
-The full list of pinned files and security rules is documented in
-[CLAUDE.md](../CLAUDE.md#trust-boundary).
+Use a trusted Lean toolchain and Tarn checkout. Isolate third-party builds.
+The EVM model omits gas exhaustion, the stack cap and call-depth limits.
+Hashes, precompiles and external responses are parameters. Review how the
+target chain and the specification instantiate these assumptions.

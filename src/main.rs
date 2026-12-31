@@ -4,17 +4,14 @@
 //! (default 500) and --turns trips per loop (default 8), plus 200 gas per
 //! deployed byte. It permits individual paths to get more expensive.
 //!
-//! A graph is the text `formal/Tarn/Surface/Export.lean` prints.
+//! A graph is the text `formal/Tarn/Tx/Export.lean` prints.
 //!
 //! The commands of a project are in `project`, and `tarn --help` lists them.
 //! It leaves out the ones below, which are for compiler development: `lean`,
 //! `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`, `yul`,
 //! `pack` and `opcodes`.
 //!
-//!   tarn lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
-//!                                                     and looped, each with its witness; for a kernel
-//!                                                     that branches or loops on an input, one build with
-//!                                                     a plan of its pieces
+//!   tarn lean <graph> <outdir> <name> [search]       layout and witness plan for the ordered checker
 //!   tarn evm <graph> <outdir> <name> [search]        cheapest bytecode, straight-line and looped; no Lean proof
 //!   tarn fragment <graph> <outdir> <name> [search]   body of a Yul `verbatim` and a wrapper object; no Lean proof
 //!   tarn mutants <graph> <hexfile> <count> <outdir>  flip bytes; keep what the checker accepts
@@ -41,32 +38,12 @@
 //!   tarn opcodes                                     the opcodes `tarn pack` reads a code by, for
 //!                                                     `make rules` to hold to the model's
 //!
-//! `tarn lean ... --form <label>=<graph>`, as many times as there are forms,
-//! takes other graphs of the same kernel, each read from a function that is
-//! the same function (its loops taken several turns at a time, say), lays
-//! each out and keeps the cheapest by gas at `--turns` turns of each loop
-//! over `--runs` calls plus 200 a byte; `<name>.form` then says which, the
-//! first graph's label being what `--as` gives.
-//! `tarn lean ... --placed <graph>` takes a second graph, the same kernel
-//! with its functions written in place where they are called, lays out both
-//! and keeps the cheaper; `<name>.form` then says `called` or `placed`.
-//! `tarn lean ... --hint <graph>` takes a second graph of a kernel that is
-//! field arithmetic in a straight line: the same function computed another
-//! way, written by anyone. It is trusted for nothing. Its build is kept in
-//! the place of the kernel's own only where a certificate is found that its
-//! words are the source's (`hint.rs`) and it is cheaper over `--runs` calls
-//! plus 200 a byte; the report says which, and why not. For a kernel that
-//! calls functions the graph is of one of them, of as many calldata words
-//! as it has arguments, in their order: each function that is field
-//! arithmetic in a straight line of that many is laid out as the graph
-//! computes it too, the kernel around it as it is, and kept likewise.
-//!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
 //! and --simplify 0: disable word rewrites, fixed copies and affine
-//! index bounds. Rewrites are for a single graph without hints.
+//! index bounds. Rewrites are for the exported graph.
 //! and --stop-only 0: keep the counter even where the first stop test
 //! and a bound on the turns suffice.
 //! and --shapes 0: one layout of each loop, its state in the source's
@@ -111,9 +88,7 @@ mod scout;
 use schedules::{Kept, Schedule};
 
 use tarn::codegen::{self, Fitted, Objective, Unify};
-use tarn::effort::{self, Effort};
-use tarn::graph::{parse, parse_contract, Parsed};
-use tarn::hint;
+use tarn::graph::{parse, Parsed};
 use tarn::lift;
 use tarn::lower::{self, LOp};
 use tarn::pack;
@@ -144,23 +119,9 @@ impl Drop for Phase {
 
 // Keep standalone CLI messages readable. Only the optimizer's child
 // process speaks the trial diagnostic protocol.
-fn refuse_layout(rule: &str, detail: String) -> ! {
-    if is_candidate() {
-        eprintln!("{}", if rule == EFFORT { project::exhausted(rule, detail) } else { project::refusal("layout", rule, detail) });
-    } else {
-        eprintln!("{}", site::plain(&detail));
-    }
+fn refuse_layout(_rule: &str, detail: String) -> ! {
+    eprintln!("{}", site::plain(&detail));
     std::process::exit(1)
-}
-
-/// The rule of a trial that ran past its limit, how its message starts, and
-/// the file with its work.
-const EFFORT: &str = "effort";
-const PAST_LIMIT: &str = "past its limit after";
-const WORK_FILE: &str = "work";
-
-fn is_candidate() -> bool {
-    std::env::args().nth(1).as_deref() == Some("__candidate")
 }
 
 /// Where a build says which buffers have to start higher for a layout.
@@ -175,7 +136,7 @@ fn ask_room(outdir: &str, name: &str) {
 /// a graph named on the command line has no sources to resolve them in.
 fn said(why: impl Display) -> String {
     let why = why.to_string();
-    if is_candidate() { why } else { site::plain(&why) }
+    site::plain(&why)
 }
 
 /// Why the kernel is not laid out, with nodes of the graph that was read
@@ -185,18 +146,6 @@ fn not_laid(why: &str, rewrite: &str) -> String {
     let known = |unit| map.keys().any(|&(u, _)| u == unit);
     let why = site::renumber(why, |unit, node| if known(unit) { site::origin(&map, unit, node) } else { Some(node) });
     format!("not laid out: {why}")
-}
-
-/// Have a trial say on its own line which panic no other trial may hide.
-fn report_broken() {
-    let shown = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        shown(info);
-        let why = info.payload().downcast_ref::<String>();
-        if let Some(why) = why.filter(|why| why.starts_with(tarn::verify_ir::BROKEN)) {
-            eprintln!("{}", project::broken(why));
-        }
-    }));
 }
 
 struct Rng(u64);
@@ -224,16 +173,10 @@ fn or_refuse<T, E: Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|why| refuse(why))
 }
 
-/// End a trial that a file stopped, which tells nothing of the layout.
-fn stop(why: String) -> ! {
-    eprintln!("{}", project::unfinished(why));
-    std::process::exit(1)
-}
-
 fn on_disk<T>(result: std::io::Result<T>, doing: &str, path: &Path) -> T {
     result.unwrap_or_else(|why| {
         let why = format!("cannot {doing} {}: {why}", path.display());
-        if is_candidate() { stop(why) } else { refuse(why) }
+        refuse(why)
     })
 }
 
@@ -277,7 +220,7 @@ fn try_graph(path: &str) -> Result<Parsed, String> {
 
 fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
     if text.starts_with("X ") {
-        return Err(format!("{path} is a contract of several functions, which only `tarn lean` compiles"));
+        return Err(format!("{path} contains multiple graphs. Export one ordered entry"));
     }
     Ok(parse(text))
 }
@@ -286,9 +229,6 @@ fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
 /// A trial does panic. A driver reads either as a bug, and exit code 1 as one
 /// layout less.
 fn fail(why: impl Display) -> ! {
-    if is_candidate() {
-        panic!("{why}");
-    }
     eprintln!("tarn: {why}");
     std::process::exit(101)
 }
@@ -296,12 +236,6 @@ fn fail(why: impl Display) -> ! {
 /// What the Rust check says of code that was just made.
 fn checked<T>(step: &str, result: Result<T, String>) -> T {
     result.unwrap_or_else(|why| fail(format!("a bug in tarn: its own check refuses the code at {step}: {why}")))
-}
-
-/// A graph that Tarn wrote itself.
-fn read_graph(path: &str) -> Parsed {
-    let text = try_read(path).unwrap_or_else(|why| if is_candidate() { stop(why) } else { fail(why) });
-    graph_in(path, &text).unwrap_or_else(|why| fail(why))
 }
 
 /// A graph named on the command line.
@@ -372,27 +306,6 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     }
 }
 
-/// One build of a kernel for the Lean checker: its code, the kernel of words
-/// it was laid out from with its facts, and the witness or the plan.
-struct Build {
-    tag: &'static str,
-    file: String,
-    code: Vec<u8>,
-    gas: u64,
-    words: String,
-    facts: String,
-    /// The copy with its arrays (`Words::low`), for `<name>.low`.
-    low: String,
-    /// The extension of the last file, `wit` or `plan`, and its text.
-    guide: (&'static str, String),
-    /// What the model says it costs (`Structured::model`), for `<name>.gas`.
-    model: String,
-}
-
-/// The work the search may do for a form of a kernel other than the first
-/// (`codegen::worked`): about five minutes.
-const FORM_WORK: u64 = 400_000_000;
-
 /// What a build costs over the calls expected: its gas each time, and what
 /// its bytes cost to deploy once.
 fn cost(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
@@ -455,6 +368,7 @@ fn turn_note(turns: &[u32]) -> String {
 /// turn of a loop a walk through calldata is then offsets from one
 /// pointer, and before the loop the same costs a swap as often as not.
 struct Kernel {
+    profile: Option<codegen::HeatProfile>,
     source: Parsed,
     copies: Vec<Copy>,
     split: Option<Shared>,
@@ -473,14 +387,11 @@ enum Order {
 }
 
 /// A copy of a kernel to lower: what it is called in a build's report,
-/// whether its nodes are shared, whether its sums are at once, whether a
-/// function of it is computed as a hint does, where its words stand, and the
-/// copy.
+/// whether its nodes are shared, its sums are at once and where its words stand.
 struct Copy {
     how: &'static str,
     share: bool,
     at_once: bool,
-    hinted: bool,
     order: Order,
     shared: Shared,
 }
@@ -531,13 +442,13 @@ impl Kernel {
             Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, options(share, split_reads), &source.ran)
         };
         let copy = |share, fold| copy_with(share, fold, false);
-        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, order: Order::Graph, shared: copy(share, AtOnce::Nowhere)? }];
+        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, order: Order::Graph, shared: copy(share, AtOnce::Nowhere)? }];
         let differs = |copy: &Shared, nodes: &[tarn::graph::FNode], bodies: &[tarn::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed && !arrays {
-            copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, hinted: false, order: Order::Graph, shared: copy(false, AtOnce::Nowhere)? });
+            copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, order: Order::Graph, shared: copy(false, AtOnce::Nowhere)? });
         }
         // One array anywhere has all of the kernel shared, and a method with
         // none pays for it where its arguments then stay on the stack.
@@ -546,7 +457,7 @@ impl Kernel {
             // One more read frees one place on the stack, which paid for no
             // kernel here and has each layout searched twice.
             if let Some(shared) = shared.filter(|s| s.more_reads(&copies[0].shared) > 1) {
-                copies.push(Copy { how: "shared but for calldata words", share: true, at_once: false, hinted: false, order: Order::Graph, shared });
+                copies.push(Copy { how: "shared but for calldata words", share: true, at_once: false, order: Order::Graph, shared });
             }
         }
         let plain = copies.len();
@@ -556,7 +467,7 @@ impl Kernel {
         for (order, share) in ordered.into_iter().filter(|_| !arrays) {
             if let Some(shared) = Shared::first_use(&source.graph, &source.outputs, &source.requires, share, order == Order::FirstUse) {
                 if copies.iter().all(|copy| copy.shared.graph.nodes != shared.graph.nodes) {
-                    copies.push(Copy { how: if share { "by first use, shared" } else { "by first use" }, share, at_once: false, hinted: false, order, shared });
+                    copies.push(Copy { how: if share { "by first use, shared" } else { "by first use" }, share, at_once: false, order, shared });
                 }
             }
         }
@@ -567,11 +478,11 @@ impl Kernel {
             let beyond = differs(&all, &inside.graph.nodes, &inside.bodies);
             if within {
                 let how = if share { "shared, sums at once in its bodies" } else { "as written, sums at once in its bodies" };
-                copies.push(Copy { how, share, at_once: true, hinted: false, order: Order::Graph, shared: inside });
+                copies.push(Copy { how, share, at_once: true, order: Order::Graph, shared: inside });
             }
             if beyond {
                 let how = if share { "shared, sums at once" } else { "as written, sums at once" };
-                copies.push(Copy { how, share, at_once: true, hinted: false, order: Order::Graph, shared: all });
+                copies.push(Copy { how, share, at_once: true, order: Order::Graph, shared: all });
             }
         }
         // Independently bounded reads need no cut for safety. Keep the
@@ -582,80 +493,11 @@ impl Kernel {
             copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
-        Ok(Kernel { source, copies, split, scout: None })
+        Ok(Kernel { source, copies, split, scout: None, profile: None })
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<tarn::words::Words, String> {
         words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, &self.source.ran, shared, low)
-    }
-
-    /// More copies: each that is not of sums at once, with a function's
-    /// body computed as the graph at `path` does, a second graph of that
-    /// function. The graph is field arithmetic in a straight line of the
-    /// function's arguments, read as calldata words in their order. It is a
-    /// hint and no more: whether it computes the function is for the
-    /// certificate (`hint.rs`), found when such a copy is laid out, and
-    /// the copy is kept as one of sums at once is, where it is cheaper and
-    /// no way through the code is dearer.
-    fn hint(&mut self, path: &str) {
-        let other = given_graph(path);
-        let source = &self.source;
-        if !other.graph.plain() || !other.requires.is_empty() || other.graph.modulus != source.graph.modulus {
-            println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
-            return;
-        }
-        // The functions: the bodies called, by the kernel or by a body.
-        let graphs = std::iter::once(&source.graph).chain(source.bodies.iter().map(|body| &body.graph));
-        let mut functions: Vec<usize> = graphs.flat_map(|g| g.loops.iter().filter(|l| l.count.is_none()).map(|l| l.body as usize)).collect();
-        functions.sort();
-        functions.dedup();
-        let fits = |body: &tarn::graph::Body| {
-            use tarn::graph::FNode::*;
-            let arithmetic = body.graph.nodes.iter().all(|node| matches!(node, WVar(_) | Var(_) | OfWord(_) | Const(_) | Add(..) | Mul(..) | Neg(_)));
-            let arguments = body.graph.nodes.iter().filter_map(|node| match node {
-                WVar(j) | Var(j) => Some(*j as usize + 1),
-                _ => None,
-            });
-            arithmetic && arguments.max() == Some(other.inputs.len()) && body.next.len() == other.outputs.len()
-        };
-        // The graph as a body: each calldata word is the argument of its
-        // place, a word read as a field element where the function takes
-        // it as a word.
-        let body_of = |share: bool, body: &tarn::graph::Body| {
-            use tarn::graph::FNode;
-            let copy = Shared::of(&other.graph, &other.outputs, &[], &[], share, AtOnce::Nowhere).expect("a graph without arrays");
-            let words = body.params(other.inputs.len());
-            let mut graph = tarn::graph::FGraph::over(source.graph.modulus);
-            let arguments: Vec<u32> = (0..other.inputs.len())
-                .map(|j| match words[j] {
-                    true => {
-                        let word = graph.node(FNode::WVar(j as u32));
-                        graph.node(FNode::OfWord(word))
-                    }
-                    false => graph.node(FNode::Var(j as u32)),
-                })
-                .collect();
-            let mut to: Vec<u32> = Vec::with_capacity(copy.graph.nodes.len());
-            for node in &copy.graph.nodes {
-                let at = match *node {
-                    FNode::Input(offset) => arguments[other.inputs.iter().position(|&read| read == offset).expect("a word the hint reads")],
-                    ref node => graph.node(node.reading(|x| to[x as usize])),
-                };
-                to.push(at);
-            }
-            tarn::graph::Body::plain(graph, copy.outputs.iter().map(|&o| to[o as usize]).collect())
-        };
-        let mut more = Vec::new();
-        for number in functions.into_iter().filter(|&number| fits(&source.bodies[number])) {
-            for copy in self.copies.iter().filter(|copy| !copy.at_once) {
-                let how = if copy.share { "hint, shared" } else { "hint, as written" };
-                more.push(Copy { how, share: copy.share, at_once: false, hinted: true, order: Order::Graph, shared: copy.shared.with_hint(number, body_of(copy.share, &source.bodies[number])) });
-            }
-        }
-        if more.is_empty() {
-            println!("  [hint] not used: no function of the kernel is field arithmetic in a straight line of {} arguments and {} results", other.inputs.len(), other.outputs.len());
-        }
-        self.copies.extend(more);
     }
 
     /// The cheapest layout among the copies of a kernel that branches, loops
@@ -697,11 +539,6 @@ impl Kernel {
         codegen::order_untried();
         let first = self.laid_out_of(Order::Graph, scouting, base, label).or_else(|| codegen::order_untried().then(again).flatten());
         self.or_first_use(first, opt, base, label)
-    }
-
-    /// The same, or nothing where no copy can be laid out.
-    fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        self.or_first_use(self.laid_out_of(Order::Graph, opt, base, label), opt, base, label)
     }
 
     /// The layout of the copies by first use, or `first`, that of the graph's
@@ -788,7 +625,7 @@ impl Kernel {
         let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Ite(..))));
         let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().filter(|(_, copy)| copy.order == order).flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| if jumps { chooses(&copy.shared) } else { !opt.turn_jumps || !chooses(&copy.shared) })).collect();
         for &(at, jumps) in &forms {
-            let Copy { how, share, at_once, hinted, shared, .. } = &self.copies[at];
+            let Copy { how, share, at_once, shared, .. } = &self.copies[at];
             // Sums at once are tried of the copy that was kept alone.
             if *at_once && best.as_ref().is_some_and(|(_, kept)| self.copies[forms[*kept].0].share != *share) {
                 lowered.push(None);
@@ -818,7 +655,10 @@ impl Kernel {
                 lowered.push(None);
                 continue;
             }
-            let analysis = codegen::Analysis::new(low);
+            let mut analysis = codegen::Analysis::new(low);
+            if let Some(profile) = &self.profile {
+                analysis = analysis.with_profile(profile, &self.source.graph, shared);
+            }
             let low = analysis.low();
             let (built, spent) = codegen::worked(|| analysis.emit(&words.places, opt, base));
             match built {
@@ -838,11 +678,7 @@ impl Kernel {
                     // Where two copies cost the same, the one whose other
                     // ways through cost less: its reverts, its branches.
                     let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();
-                    // A copy with its sums at once, or with a function as a
-                    // hint computes it, is one more way to lay out a copy
-                    // that came before it: taken like swaps to any depth,
-                    // where no way through is dearer.
-                    let another = *at_once || *hinted || jumps;
+                    let another = *at_once || jumps;
                     let better = |kept: &codegen::Structured| match another || opt.hot || built.hoisted() {
                         true => nowhere_dearer(&built, kept),
                         // A call may take any number of turns: nothing
@@ -891,6 +727,14 @@ impl Kernel {
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
                         enough(Some(&built));
+                        // In fast mode the first feasible schedule also
+                        // decides the room needed for spills. Redraw the
+                        // graph before searching further schedules.
+                        if opt.fast && !built.under.is_empty() && ROOM.get().is_some()
+                            && self.copies[copy].shared.graph.opens() == self.source.graph.opens() {
+                            self.asks_room(&built, self.source.graph.opens(), label);
+                            return None;
+                        }
                         if opt.fast && built.under.is_empty() {
                             let mut words = lowered[at].take()?.1;
                             if !built.foot_tests { words.omit_foot_tests(); }
@@ -964,6 +808,7 @@ impl Kernel {
         let (mut built, at) = best?;
         let (analysis, mut words, _) = lowered[at].take()?;
         let low = analysis.low();
+        let methods = analysis.methods(&words.places, base);
         let mut laid = Laid { byte_gas: asked.byte_gas.into(), whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
         // the whole search for each global pressure setting also rebuilds
@@ -997,7 +842,9 @@ impl Kernel {
                     new.prefer(&built, opt)
                 } else {
                     size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
-                        || new.improves(&built)
+                        // The ordinary trace omits ordered turns. A slower
+                        // turn here can also rule out every later arm mix.
+                        || (new.improves(&built) && !new.turns_dearer(&built))
                         || new.improves_ways(&built, &laid.whole, &Objective::gas(opt))
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
@@ -1011,7 +858,7 @@ impl Kernel {
                 if !built.foot_tests { words.omit_foot_tests(); }
                 return Some((built, words));
             }
-            if ordered && !replaying { each_method(&analysis, &words, &mut built, opt, base, label, Round::Own, &mut laid); }
+            if ordered && !replaying { each_method(&methods, &mut built, opt, label, Round::Own, &mut laid); }
         }
         if let Some(kept) = replay {
             let emit = |schedule: &Schedule| match schedule {
@@ -1039,15 +886,19 @@ impl Kernel {
         let mut early = None;
         for round in [Round::Either, Round::Late].into_iter().filter(|_| ordered) {
             if round == Round::Late && !opt.small && asked.max_regress == 0 { early = Some((Box::new(built.clone()), laid.winner.clone())); }
-            each_method(&analysis, &words, &mut built, opt, base, label, round, &mut laid);
-            if asked.byte_gas > opt.byte_gas { each_method(&analysis, &words, &mut built, &dear, base, label, round, &mut laid); }
+            each_method(&methods, &mut built, opt, label, round, &mut laid);
+            if asked.byte_gas > opt.byte_gas { each_method(&methods, &mut built, &dear, label, round, &mut laid); }
         }
         // This is the build for gas. What a call may pay is counted from it.
         let first = built.methods.clone();
         let gas = laid.winner.clone();
         if ordered && asked.max_regress > 0 {
             (laid.whole, laid.methods) = (built.whole.clone(), first.clone());
-            for round in [Round::Either, Round::Late] { each_method(&analysis, &words, &mut built, asked, base, label, round, &mut laid); }
+            for round in [Round::Either, Round::Late] { each_method(&methods, &mut built, asked, label, round, &mut laid); }
+        }
+        if codegen::counting() {
+            let (hits, misses) = methods.counts();
+            if hits + misses > 0 { println!("  [probe] {label} arm cache hits={hits} misses={misses}"); }
         }
         if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
         let changed = gas != laid.winner;
@@ -1105,7 +956,7 @@ const SMALL_ARM: usize = 64;
 /// leaves on the stack is where each method begins. A mix takes the place of
 /// `built` where it improves on it.
 #[allow(clippy::too_many_arguments)]
-fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, round: Round, laid: &mut Laid) {
+fn each_method(analysis: &codegen::MethodSearch, built: &mut codegen::Structured, opt: &codegen::Options, label: &str, round: Round, laid: &mut Laid) {
     let _phase = Phase::start(format!("{label}, each method"));
     let low = analysis.low();
     let (either, late) = (round != Round::Own, round == Round::Late);
@@ -1123,7 +974,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             Round::Late => vec![codegen::EITHER + codegen::IDLE],
         };
         let trials: Vec<_> = forms.iter().map(|&form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
-        for (form, new) in forms.into_iter().zip(analysis.uniform(&words.places, &trials, base)) {
+        for (form, new) in forms.into_iter().zip(analysis.uniform(&trials)) {
             let Some(new) = new else { continue };
             if new.improves_ways(built, &laid.whole, &objective) && worth(&new, built) || built.whole.returns.is_empty() && new.improves(built) {
                 laid.winner = Schedule::one(opt, form, either);
@@ -1142,11 +993,14 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     let dispatches = [(true, false, false, "pressure"), (false, false, false, "plain"), (true, true, false, "bare pressure"), (false, true, false, "bare plain"), (true, false, true, "sunk pressure"), (false, false, true, "sunk plain")];
     let rounds = [false, true].into_iter().filter(|&idle| late || !idle).flat_map(|idle| dispatches.map(|dispatch| (idle, dispatch)))
         .filter(|&(idle, (_, _, sink, _))| idle || sink == late);
+    // A cheaper layout found in this round must not suppress a later
+    // dispatch with a different entry stack in the same round.
+    let previous = laid.kept;
     for (idle, (pressure, bare, sink, dispatch)) in rounds {
         // Constants go below the forks after the dispatch that is best without,
         // and with every form: one arm that gets dearer there refuses them all.
         if sink && !(constants && laid.kept.is_none_or(|kept| kept.0 == pressure)) { continue; }
-        if either && !sink && laid.kept.is_some_and(|kept| kept != (pressure, bare, sink)) { continue; }
+        if either && !sink && previous.is_some_and(|kept| kept != (pressure, bare, sink)) { continue; }
         let trial = |arm_forms| codegen::Options { pressure, bare, sink, shapes: false, trim: either, arm_forms, ..*opt };
         // The form that is the dispatch's own is form 0.
         let own = if pressure { 5 } else { 1 };
@@ -1158,7 +1012,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             let more = forms.iter().map(|form| form + codegen::EITHER).chain([0, 6 - own].map(|form| form + codegen::EITHER + codegen::IDLE)).filter(|_| either);
             let forms: Vec<_> = forms.iter().copied().chain(more).collect();
             let trials: Vec<_> = forms.iter().map(|&form| trial(std::array::from_fn(|k| of(k, form)))).collect();
-            let built = analysis.uniform(&words.places, &trials, base);
+            let built = analysis.uniform(&trials);
             laid.all.push((kind, forms.into_iter().zip(built).zip(&trials).filter_map(|((form, new), trial)| Some((form, new?, Schedule::arms(trial)))).collect()));
             laid.all.len() - 1
         });
@@ -1179,7 +1033,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             }
             if tried.contains(&mixed) { continue; }
             tried.push(mixed);
-            let Ok(new) = codegen::worked(|| analysis.emit(&words.places, &trial(mixed), base)).0 else { continue };
+            let Ok(new) = codegen::worked(|| analysis.emit(&trial(mixed))).0 else { continue };
             let take = new.improves_ways(built, &laid.whole, &objective) && worth(&new, built);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
@@ -1219,151 +1073,9 @@ fn by_need(opt: &codegen::Options) -> codegen::Options {
     codegen::Options { by_need: true, ..*opt }
 }
 
-/// A contract of several functions: a dispatcher on the selector, then each
-/// function's code, entered with an empty stack. The plan gives the
-/// dispatcher's steps and each function's own plan.
-fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options, share: Copies) {
-    // PUSH0 CALLDATALOAD PUSH1 224 SHR; a test of 11 bytes for each function; PUSH0 PUSH0 REVERT.
-    let mut code = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c];
-    let mut at = code.len() + 11 * functions.len() + 3;
-    let mut bodies: Vec<u8> = Vec::new();
-    let mut parts: Vec<(usize, codegen::Structured)> = Vec::new();
-    let mut plan = vec!["DISPATCH 4".to_string()];
-    // Each function's kernel of words and facts, after an `X <selector>` line.
-    let (mut graphs, mut facts) = (String::new(), String::new());
-    println!("{name}: {} functions", functions.len());
-    for (selector, parsed) in functions {
-        let kernel = Kernel::of(parsed, share);
-        // The function starts after a JUMPDEST and the POP of the selector.
-        let (built, lowered) = kernel.structured(opt, at + 2, &format!("{selector:08x}"));
-        println!("  [{selector:08x}] {} B at offset {at}", built.code.len() + 2);
-        // DUP1 PUSH4 selector EQ PUSH2 target JUMPI
-        code.push(0x80);
-        code.push(0x63);
-        code.extend(selector.to_be_bytes());
-        code.extend([0x14, 0x61, (at >> 8) as u8, at as u8, 0x57]);
-        plan.push(format!("FUNCTION {selector} 4 2"));
-        plan.extend(built.plan.iter().cloned());
-        graphs += &format!("X {selector:08x}\n{}", lowered.graph);
-        facts += &format!("X {selector:08x}\n{}", lowered.facts);
-        bodies.extend([0x5b, 0x50]);
-        bodies.extend(&built.code);
-        let start = at + 2;
-        at += 2 + built.code.len();
-        parts.push((start, built));
-    }
-    code.extend([0x5f, 0x5f, 0xfd]);
-    plan.push("NONE 2".into());
-    code.extend(bodies);
-    let parts: Vec<(usize, &codegen::Structured)> = parts.iter().map(|(start, built)| (*start, built)).collect();
-    let code = codegen::link(code, &parts);
-    println!("  bytecode {} B", code.len());
-    write(format!("{outdir}/{name}.hex"), to_hex(&code));
-    write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n");
-    write(format!("{outdir}/{name}.ir"), graphs);
-    write(format!("{outdir}/{name}.facts"), facts);
-}
-
-/// The builds of field arithmetic in a straight line from one copy: flat,
-/// and, where `looped`, with its repeated part as a loop if it has one. Each
-/// passes the Rust check against the source as read.
-fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codegen::Options, looped: bool) -> Vec<Build> {
-    let (source, g, outputs) = (&kernel.source, &shared.graph, &shared.outputs);
-    // A turn of the loop build may take several of the repetitions found.
-    let shapes = lower::graph_shapes(g);
-    let found = period::find(&shapes).and_then(|p| match opt.period {
-        1 => Some(p),
-        k => period::check(&shapes, p.start, k * p.len, p.reps / k).map(|carried| period::Period { start: p.start, len: k * p.len, reps: p.reps / k, carried }),
-    });
-    let mut wanted = vec![("flat", None, name.to_string())];
-    if let Some(p) = found.as_ref().filter(|_| looped) {
-        wanted.push(("loop", Some(p), format!("{name}-loop")));
-    }
-    let mut builds = Vec::new();
-    for (tag, looped, file) in wanted {
-        // Additions only: the Lean semantics has no SHL.
-        let low = lower::lower(g, outputs, looped, false);
-        let period = looped.and_then(|p| low.period(p));
-        if looped.is_some() && period.is_none() {
-            println!("  [loop, {how}] iterations lowered differently; skipped");
-            continue;
-        }
-        let tell = |what: &str| println!("  [{tag}, {how}] {what}");
-        let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt);
-        let better = |new: &codegen::Emitted, old: &codegen::Emitted| price(new) < price(old) && new.gas <= old.gas;
-        let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), better, tell) {
-            Ok(emitted) => codegen::compete(emitted, &low, period.as_ref(), opt),
-            Err(why) => {
-                println!("  [{tag}, {how}] not emitted: {why}");
-                continue;
-            }
-        };
-        println!("  [{tag}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
-        println!("  [{tag}, {how}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
-        let lifted = checked("lift", lift::lift(&emitted.code, source.graph.modulus));
-        checked("check", lift::check(&lifted, &source.graph, &source.outputs));
-        let made = checked("witness", lift::witness(&lifted, &source.graph));
-        println!("  [{tag}, {how}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
-        // An instruction that ran makes the operation of its source node:
-        // the reduced copy if it is a MOD, the operation itself if not.
-        let lowered = kernel.words(shared, &low).expect("a kernel in a straight line has no body");
-        let mut of: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
-        for (i, op) in low.ops.iter().enumerate() {
-            of.entry((low.origin[i], matches!(op, LOp::Mod(_)))).or_insert(lowered.node[i]);
-        }
-        let wit: Vec<String> = lifted
-            .trace
-            .iter()
-            .zip(&made)
-            .map(|(&ran, &made)| of[&(shared.to[made as usize], matches!(lifted.nodes[ran as usize], lift::WNode::Mod(_)))].to_string())
-            .collect();
-        let model = format!("gas {}\n", emitted.gas);
-        builds.push(Build { tag, file, code: emitted.code, gas: emitted.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("wit", wit.join(" ") + "\n"), model });
-    }
-    builds
-}
-
-/// The flat build of a second graph of the kernel's function, with a
-/// certificate that its words are the source's, where one is found: the
-/// cheapest over the copies of that graph. The graph is a hint and no more:
-/// the Rust check compares the code with it, and the certificate, which
-/// Lean checks, is about the kernel as read. Why there is none is reported.
-fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share: Copies) -> Option<Build> {
-    let source = &kernel.source;
-    let other = Kernel::of(given_graph(path), share);
-    if !other.source.graph.plain() || !other.source.requires.is_empty() || other.source.graph.modulus != source.graph.modulus {
-        println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
-        return None;
-    }
-    let mut best: Option<Build> = None;
-    for Copy { how, shared, .. } in &other.copies {
-        let how = format!("hint, {how}");
-        for mut build in straight(&other, &how, shared, name, opt, false) {
-            let begun = Instant::now();
-            match hint::certify(&source.graph, &source.outputs, &build.words) {
-                Ok((facts, tally)) => {
-                    println!("  [{how}] certificate: {tally}, {:.1} s", begun.elapsed().as_secs_f64());
-                    build.facts = facts;
-                    if best.as_ref().is_none_or(|kept| cost(build.gas, build.code.len(), opt) < cost(kept.gas, kept.code.len(), opt)) {
-                        best = Some(build);
-                    }
-                }
-                Err(why) => println!("  [{how}] not used: {why}"),
-            }
-        }
-    }
-    best
-}
-
-/// Bytecode for the Lean checker, straight-line and looped, each with what
-/// the checker needs: the kernel of words the code was laid out from, the
-/// fact each of its nodes stands for in the source, and the witness: per
-/// arithmetic instruction, in execution order, the node of that kernel it
-/// makes. False, with nothing written, where a build for gas (`gas`) asked for
-/// the layouts for size and they are over the limit too.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>, gas: Option<&[codegen::Method]>) -> bool {
+/// Lay out the exported graph and write the plan the ordered checker consumes.
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, gas: Option<&[codegen::Method]>) -> bool {
     let text = read(path);
-    let functions = parse_contract(&text);
     let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
     let opt = &codegen::Options {
         dynamic_return: pair_return || text.lines().any(|l| l == "DYNAMIC_RETURN"),
@@ -1376,89 +1088,6 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
     remove(&sidecar);
-    let single = functions.is_empty() && placed.is_none() && forms.is_empty() && hint.is_none();
-    let share = Copies { simplify: share.simplify && single, ..share };
-    if !functions.is_empty() {
-        lean_contract(functions, outdir, name, opt, share);
-        return true;
-    }
-    // Two forms of one kernel: with its functions called, and with each
-    // written in place where it is called. Both are laid out, and the
-    // cheaper is kept by the measure of every other choice here: gas over
-    // the calls expected plus 200 a byte. `<name>.form` says which.
-    if !forms.is_empty() {
-        let mut best: Option<(u128, String, codegen::Structured, tarn::words::Words)> = None;
-        for (label, graph) in std::iter::once((first.to_string(), path.to_string())).chain(forms.iter().cloned()) {
-            println!("{name}: as {label}");
-            // A form other than the kernel as written has a limit on the
-            // work of its search: past it, it is no candidate.
-            let limited = codegen::Options { limit: if label == first { opt.limit } else { opt.limit.min(FORM_WORK) }, ..*opt };
-            match Kernel::of(given_graph(&graph), share).laid_out(&limited, 0, &label) {
-                // Nor is one whose code no contract may hold (EIP-170),
-                // where it is not the kernel as written.
-                Some((built, _)) if label != first && built.linked().len() > tarn::pack::CODE_LIMIT => {
-                    println!("  [forms] {label}: {} B, past the {} a contract may hold", built.linked().len(), tarn::pack::CODE_LIMIT);
-                }
-                Some((built, lowered)) => {
-                    let price = cost(built.gas_at, built.linked().len(), opt);
-                    println!("  [forms] {label}: {} B, modelled gas {} with one turn of each loop and {} with {} expected, cost {price}", built.linked().len(), built.gas, built.gas_at, opt.turns);
-                    if best.as_ref().is_none_or(|kept| price < kept.0) {
-                        best = Some((price, label, built, lowered));
-                    }
-                }
-                None => println!("  [forms] {label}: not laid out"),
-            }
-        }
-        let Some((_, label, built, lowered)) = best else {
-            refuse_layout("schedule", format!("{name}: no form of the kernel could be laid out"))
-        };
-        println!("  [forms] kept: {label}, over {} calls of {} turns", opt.runs, opt.turns);
-        write(format!("{outdir}/{name}.form"), format!("{label}\n"));
-        write(format!("{outdir}/{name}.gas"), built.model());
-        write(format!("{outdir}/{name}.hex"), to_hex(&built.linked()));
-        write_low(outdir, name, &lowered.low);
-        write(format!("{outdir}/{name}.ir"), lowered.graph);
-        write(format!("{outdir}/{name}.facts"), lowered.facts);
-        write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
-        return true;
-    }
-    if let Some(placed) = placed {
-        let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt));
-        println!("{name}: with its functions called");
-        codegen::order_untried();
-        let mut called = Kernel::of(given_graph(path), share).laid_out(opt, 0, "called");
-        println!("{name}: with its functions in place");
-        let mut flat = Kernel::of(given_graph(placed), share).laid_out(opt, 0, "in place");
-        if called.is_none() && flat.is_none() && codegen::order_untried() {
-            println!("{name}: neither form laid out: again, with each operation where it is first needed");
-            called = Kernel::of(given_graph(path), share).laid_out(&by_need(opt), 0, "called");
-            flat = Kernel::of(given_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
-        }
-        let tell = |built: &Option<(codegen::Structured, tarn::words::Words)>| match built {
-            Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt)),
-            None => "not laid out".to_string(),
-        };
-        println!("  [forms] called: {}", tell(&called));
-        println!("  [forms] in place: {}", tell(&flat));
-        let keep_called = match (price(&called), price(&flat)) {
-            (Some(called), Some(flat)) => called < flat,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => {
-                refuse_layout("schedule", format!("{name}: neither form of the kernel could be laid out"))
-            }
-        };
-        println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
-        write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" });
-        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None, None) }) else { unreachable!() };
-        write(format!("{outdir}/{name}.gas"), built.model());
-        write(format!("{outdir}/{name}.hex"), to_hex(&built.linked()));
-        write_low(outdir, name, &lowered.low);
-        write(format!("{outdir}/{name}.ir"), lowered.graph);
-        write(format!("{outdir}/{name}.facts"), lowered.facts);
-        write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
-        return true;
-    }
     let mut source = given_graph(path);
     let ordered = source.graph.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Effect(..)));
     let mut scalar = None;
@@ -1484,7 +1113,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if !witness.is_empty() { unrolled = None; }
         let expanded = !witness.is_empty();
         witness += &tarn::simplify::rewrite_inner(&mut candidate, false, false, tarn::simplify::Algebra {
-            reduce: expanded || share.algebra.reduce, ..share.algebra
+            reduce: expanded || share.algebra.reduce, ..loop_algebra(&source, share.algebra)
         });
         if arrays && !opt.objects && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::ANew(..)))) {
@@ -1531,190 +1160,199 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
     };
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
-    // With `--places`, a kernel in a straight line is laid out as one that
-    // is more, its values sent to memory past that many on the stack: to
-    // measure that layout where the other builds. No Rust check then.
-    let straight_line = !opt.dynamic_return && opt.raw_return.is_none() && !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
-    // A hint for a kernel that is more is a hint for one of its functions.
-    if let (false, Some(path)) = (straight_line, hint) {
-        kernel.hint(path);
+    if ordered && name == "Witness" && opt.region.is_none() {
+        kernel.profile = std::env::var_os("TARN_HEAT_PROFILE").map(|file| codegen::HeatProfile::new(file.into()));
     }
-
-    // A kernel with more than field arithmetic in a straight line: the code
-    // comes with a plan of its pieces, which carries the witness. The Rust
-    // check knows field arithmetic only and follows no branch on an input.
-    let mut builds: Vec<Build> = Vec::new();
-    if !straight_line {
-        kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
-        let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
-        let opt = &codegen::Options { scout: 0, ..*opt };
-        if let Some((candidate, proof)) = scalar.filter(|_| !opt.fast) {
-            // Keep the array proof protocol even if all slots disappeared.
-            let trial = codegen::Options { array_base: 32, ..*opt };
-            if let Ok(other) = Kernel::try_of(candidate, share) {
-                if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
-                    if new.prefer(&built, opt) {
-                        (built, lowered) = (new, words);
-                        write(&sidecar, proof);
-                    }
-                }
-            }
-        }
-        if let Some((flat, n, proof)) = unrolled.filter(|_| !opt.fast) {
-            let trial = codegen::Options { array_base: 32, ..*opt };
-            if let Ok(other) = Kernel::try_of(flat, share) {
-                if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
-                    // The relocation routine has a loop and a zero-length
-                    // branch of its own, so improves_fixed cannot charge it
-                    // as one fixed trip. Compare the straight expansion
-                    // against just one turn of the dynamic layout.
-                    let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
-                        b.graph.nodes.iter().any(|op| matches!(op, tarn::graph::FNode::Reserve(..))))
-                        && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
-                        && new.gas < built.gas;
-                    // With an exact trip count there is no reason to use
-                    // the hot mode's estimated number of turns. Charge
-                    // deployment for every byte of the linked candidate.
-                    let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
-                        && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
-                        && new.linked().len() <= pack::CODE_LIMIT
-                        && cost(new.gas, new.linked().len(), opt)
-                            < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
-                                built.linked().len(), opt);
-                    if spend || removes_copy || new.improves_fixed(&built, n) {
-                        (built, lowered) = (new, words);
-                        write(&sidecar, proof);
-                    }
-                }
-            }
-        }
-        // Pre-sharing may increase stack pressure. Keep a word rewrite
-        // only where the actual layout wins with no dearer path.
-        if let Some((candidate, witness)) = alternative.filter(|_| !opt.fast) {
-            let other = Kernel::of(candidate, share);
-            if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-                if better(&new, &built, opt, ordered) {
+    kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
+    // Recover repeated loop helpers on the canonical schedule. When
+    // this succeeds, the remaining search over independent schedules
+    // would discard the common calling convention and price the copies
+    // as inline code again. A failed trial leaves the full search open.
+    let mut helpers = None;
+    let trial = if ordered && opt.unify && !opt.small && opt.max_regress == 0
+        && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
+            .filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))).nth(1).is_some() {
+        kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
+            .and_then(|(mut built, words)| {
+                let before = built.linked().len();
+                if before > fit_limit(opt) || (opt.remote_frame.is_some() && before > opt.witness_limit) || !built.under.is_empty() { return None; }
+                let done = built.factor_loops(&Objective::gas(opt))?;
+                helpers = Some((before, done));
+                Some((built, words))
+            })
+    } else { None };
+    let (mut built, mut lowered) = trial.unwrap_or_else(|| kernel.structured(opt, 0, "structured"));
+    let opt = &codegen::Options { scout: 0, ..*opt };
+    let compare = !opt.fast && helpers.is_none();
+    if let Some((candidate, proof)) = scalar.filter(|_| compare) {
+        // Keep the array proof protocol even if all slots disappeared.
+        let trial = codegen::Options { array_base: 32, ..*opt };
+        if let Ok(other) = Kernel::try_of(candidate, share) {
+            if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
+                if new.prefer(&built, opt) {
                     (built, lowered) = (new, words);
-                    write(&sidecar, witness);
+                    write(&sidecar, proof);
                 }
             }
         }
-        // Layouts are compared as they are: the copies that are left are of
-        // the best one.
-        let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
-        let (before, mut limit) = (built.linked().len(), fit_limit(opt));
-        let over = opt.over || ordered && limit > 0 && before > limit;
-        let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
-            Ok(Fitted::AsItIs) => None,
-            Ok(Fitted::Shared(done)) => Some(done),
-            // A tentative layout cannot decide that a code needs splitting.
-            // Leave it oversized so the caller can run the full search.
-            Ok(Fitted::TooLarge(least)) if opt.fast => {
-                if codegen::counting() { println!("  [probe] {} B at the least in the first layout", least.bytes); }
-                None
-            }
-            // Layouts for size are the last resort: every method pays for one.
-            Ok(Fitted::TooLarge(least)) if !opt.small => {
-                println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
-                let rewrite = std::path::Path::new(&sidecar).exists().then(|| read(&sidecar));
-                codegen::forget();
-                if again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods)) { return true; }
-                // No search knows the limit, so one without it would only
-                // give this layout again.
-                match rewrite { Some(text) => write(&sidecar, text), None => remove(&sidecar) }
-                limit = 0;
-                match share_code(&mut built, &codegen::Options { fit: 0, ..*opt }, None) {
-                    Ok(Fitted::Shared(done)) => Some(done),
-                    Ok(_) => None,
-                    Err(why) => unshared(why),
+    }
+    if let Some((flat, n, proof)) = unrolled.filter(|_| compare) {
+        let trial = codegen::Options { array_base: 32, ..*opt };
+        if let Ok(other) = Kernel::try_of(flat, share) {
+            if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
+                // The relocation routine has a loop and a zero-length
+                // branch of its own, so improves_fixed cannot charge it
+                // as one fixed trip. Compare the straight expansion
+                // against just one turn of the dynamic layout.
+                let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
+                    b.graph.nodes.iter().any(|op| matches!(op, tarn::graph::FNode::Reserve(..))))
+                    && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
+                    && new.gas < built.gas;
+                // With an exact trip count there is no reason to use
+                // the hot mode's estimated number of turns. Charge
+                // deployment for every byte of the linked candidate.
+                let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
+                    && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
+                    && new.linked().len() <= pack::CODE_LIMIT
+                    && cost(new.gas, new.linked().len(), opt)
+                        < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
+                            built.linked().len(), opt);
+                if spend || removes_copy || new.improves_fixed(&built, n) {
+                    (built, lowered) = (new, words);
+                    write(&sidecar, proof);
                 }
             }
-            Ok(Fitted::TooLarge(least)) => {
-                println!("  [fit] {} B at the least, over the limit of {limit} B: this is the build for gas", least.bytes);
-                too_large_note(&built, before, &least).iter().for_each(|line| println!("  [fit] {line}"));
-                // A build for gas asked for this one and still has its layout.
-                return gas.is_none() && again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
+        }
+    }
+    // Pre-sharing may increase stack pressure. Keep a word rewrite
+    // only where the actual layout wins with no dearer path.
+    if let Some((candidate, witness)) = alternative.filter(|_| compare) {
+        let mut other = Kernel::of(candidate, share);
+        other.profile = kernel.profile.clone();
+        if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
+            if better(&new, &built, opt, ordered) {
+                (built, lowered) = (new, words);
+                write(&sidecar, witness);
             }
-            Err(why) => unshared(why),
-        };
-        for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
-            println!("  [weights] no method is asked for by 0x{id:08x}");
         }
-        if let Some(done) = &outlined {
-            println!("  {}", outline_note(done));
-            fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
+    }
+    // Layouts are compared as they are: the copies that are left are of
+    // the best one.
+    let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, gas);
+    let before = helpers.as_ref().map_or_else(|| built.linked().len(), |(bytes, _)| *bytes);
+    let mut limit = fit_limit(opt);
+    let over = opt.over || ordered && limit > 0 && before > limit;
+    // Remote boundaries are found on the direct CFG. Outlined return
+    // addresses would introduce indirect jumps across those boundaries.
+    let pack = ordered && before > opt.witness_limit && opt.remote_frame.is_some();
+    let fitted = if pack { Ok(Fitted::AsItIs) }
+        else if let Some((_, done)) = helpers { Ok(Fitted::Shared(done)) }
+        else if ordered { share_code(&mut built, opt, None) }
+        else { Ok(Fitted::AsItIs) };
+    let mut outlined = match fitted {
+        Ok(Fitted::AsItIs) => None,
+        Ok(Fitted::Shared(done)) => Some(done),
+        // A tentative layout cannot decide that a code needs splitting.
+        // Leave it oversized so the caller can run the full search.
+        Ok(Fitted::TooLarge(least)) if opt.fast => {
+            if codegen::counting() { println!("  [probe] {} B at the least in the first layout", least.bytes); }
+            None
         }
-        if opt.marked {
-            let sites = built.leave_room(outlined.as_ref().map_or("", |done| &done.sites)).unwrap_or_else(|why| fail(format!("a bug in tarn: {why}")));
-            if let Some(done) = &mut outlined { done.sites = sites; }
-        }
-        if ordered {
-            let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
-            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
-        }
-        write_sites(outdir, name, outlined.as_ref());
-        if !built.external_rom.is_empty() {
-            write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
-        }
-        let code = built.linked();
-        if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
-            let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
-            write(format!("{outdir}/{name}.reloc"), reloc);
-        }
-        if built.objects {
-            // Object archives have no executable .hex, even temporarily.
-            write(format!("{outdir}/{name}.obj"), code);
-            write_low(outdir, name, &lowered.low);
-            for (ext, text) in [("ir", lowered.graph), ("facts", lowered.facts),
-                    ("plan", built.plan.join("\n") + "\n"), ("gas", built.model())] {
-                write(format!("{outdir}/{name}.{ext}"), text);
+        // Layouts for size are the last resort: every method pays for one.
+        Ok(Fitted::TooLarge(least)) if !opt.small => {
+            println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
+            let rewrite = std::path::Path::new(&sidecar).exists().then(|| read(&sidecar));
+            codegen::forget();
+            if again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods)) { return true; }
+            // No search knows the limit, so one without it would only
+            // give this layout again.
+            match rewrite { Some(text) => write(&sidecar, text), None => remove(&sidecar) }
+            limit = 0;
+            match share_code(&mut built, &codegen::Options { fit: 0, ..*opt }, None) {
+                Ok(Fitted::Shared(done)) => Some(done),
+                Ok(_) => None,
+                Err(why) => unshared(why),
             }
-            return true;
         }
-        if opt.hot && !opt.allow_oversize && code.len() > tarn::pack::CODE_LIMIT {
-            refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
+        Ok(Fitted::TooLarge(least)) => {
+            println!("  [fit] {} B at the least, over the limit of {limit} B: this is the build for gas", least.bytes);
+            too_large_note(&built, before, &least).iter().for_each(|line| println!("  [fit] {line}"));
+            // A build for gas asked for this one and still has its layout.
+            return gas.is_none() && again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
         }
-        if share.save_cost {
-            write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
-        }
-        if ordered {
-            write_code(outdir, name, &code, opt);
-        }
-        builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
+        Err(why) => unshared(why),
+    };
+    for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
+        println!("  [weights] no method is asked for by 0x{id:08x}");
+    }
+    if let Some(done) = &outlined {
+        println!("  {}", outline_note(done));
+        fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
+    }
+    if opt.marked {
+        let sites = built.leave_room(outlined.as_ref().map_or("", |done| &done.sites)).unwrap_or_else(|why| fail(format!("a bug in tarn: {why}")));
+        if let Some(done) = &mut outlined { done.sites = sites; }
+    }
+    if ordered {
+        let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
+        write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
+    }
+    write_sites(outdir, name, outlined.as_ref());
+    let heads = format!("{outdir}/{name}.heads");
+    if ordered && !built.head_stacks.is_empty() {
+        let rows = built.head_stacks.iter().map(|row| row.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+        write(heads, rows.collect::<Vec<_>>().join("\n") + "\n");
     } else {
-        for Copy { how, shared, .. } in &kernel.copies {
-            for build in straight(&kernel, how, shared, name, opt, true) {
-                match builds.iter_mut().find(|kept| kept.file == build.file) {
-                    Some(kept) if cost(build.gas, build.code.len(), opt) < cost(kept.gas, kept.code.len(), opt) => *kept = build,
-                    Some(_) => {}
-                    None => builds.push(build),
-                }
-            }
-        }
-        // The same function computed another way, if a graph of it is given.
-        if let Some(build) = hint.and_then(|path| hinted(&kernel, path, name, opt, share)) {
-            let price = |build: &Build| cost(build.gas, build.code.len(), opt);
-            let kept = builds.iter_mut().find(|kept| kept.file == build.file);
-            let told = |kept: &Build| format!("{} B and gas {} as the hint computes, cost {}, for {} B and gas {}, cost {}", build.code.len(), build.gas, price(&build), kept.code.len(), kept.gas, price(kept));
-            match kept {
-                Some(kept) if price(&build) < price(kept) => {
-                    println!("  [hint] kept: {}", told(kept));
-                    *kept = build;
-                }
-                Some(kept) => println!("  [hint] not kept: {}", told(kept)),
-                None => builds.push(build),
-            }
-        }
+        remove(&heads);
     }
-    for build in builds {
-        println!("  [{}] kept: {} B, modelled gas {}", build.tag, build.code.len(), build.gas);
-        write(format!("{outdir}/{}.hex", build.file), to_hex(&build.code));
-        write_low(outdir, &build.file, &build.low);
-        write(format!("{outdir}/{}.ir", build.file), build.words);
-        write(format!("{outdir}/{}.facts", build.file), build.facts);
-        write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1);
-        write(format!("{outdir}/{}.gas", build.file), build.model);
+    if !built.external_rom.is_empty() {
+        write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
     }
+    let code = if pack {
+        let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
+            .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
+        let pages: Vec<_> = accounts.pages.iter().map(|p| {
+            (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
+        }).collect();
+        let tables: Vec<_> = accounts.tables.iter().map(|b| to_hex(b)).collect();
+        write(format!("{outdir}/{name}.packed"), serde_json::to_vec(&(accounts.base, pages, tables)).unwrap());
+        accounts.witness
+    } else {
+        remove(&format!("{outdir}/{name}.packed"));
+        built.linked()
+    };
+    if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
+        let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
+        write(format!("{outdir}/{name}.reloc"), reloc);
+    }
+    if built.objects {
+        // Object archives have no executable .hex, even temporarily.
+        write(format!("{outdir}/{name}.obj"), code);
+        write_low(outdir, name, &lowered.low);
+        for (ext, text) in [("ir", lowered.graph), ("facts", lowered.facts),
+                ("plan", built.plan.join("\n") + "\n"), ("gas", built.model())] {
+            write(format!("{outdir}/{name}.{ext}"), text);
+        }
+        return true;
+    }
+    if opt.hot && !opt.allow_oversize && code.len() > tarn::pack::CODE_LIMIT {
+        refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
+    }
+    if share.save_cost {
+        write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
+    }
+    if pack {
+        write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.PageSegments\nnamespace Verified\ntx_image code \"{}\"\nend Verified\n", to_hex(&code)));
+    } else if ordered {
+        write_code(outdir, name, &code, opt);
+    }
+    println!("  [structured] kept: {} B, modelled gas {}", code.len(), built.gas);
+    write(format!("{outdir}/{name}.hex"), to_hex(&code));
+    write_low(outdir, name, &lowered.low);
+    write(format!("{outdir}/{name}.ir"), lowered.graph);
+    write(format!("{outdir}/{name}.facts"), lowered.facts);
+    write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
+    write(format!("{outdir}/{name}.gas"), built.model());
     true
 }
 
@@ -2015,13 +1653,14 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
         .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
         remove(&file(name, ext));
     }
+    if scout::far_region(path, region, old.bytes, opt, share) { return; }
     let lay = |path: &str, name: &str, opt: &codegen::Options| {
         let source = given_graph(path);
         let args = source.graph.nodes.iter().filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Param(_), ..))).count();
         // The words as the source has them, and rewritten.
         let mut other = given_graph(path);
         let proof = if share.simplify && tarn::simplify::eligible(&source) {
-            tarn::simplify::rewrite_inner(&mut other, false, false, share.algebra)
+            tarn::simplify::rewrite_inner(&mut other, false, false, loop_algebra(&source, share.algebra))
         } else { String::new() };
         let kernel = Kernel::of(source, share);
         println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
@@ -2099,6 +1738,16 @@ fn region_note(new: &Price, old: &Price, limit: usize) -> Vec<String> {
     lines
 }
 
+/// Ordered loop heads are graph effects. The same algebra certificate
+/// covers their word operations in a monolith and in an outlined region.
+fn loop_algebra(source: &Parsed, mut algebra: tarn::simplify::Algebra) -> tarn::simplify::Algebra {
+    use tarn::graph::{Effect, FNode};
+    if source.graph.nodes.iter().any(|n| matches!(n, FNode::Effect(Effect::Head, ..))) {
+        algebra.lazy_mod = true;
+    }
+    algebra
+}
+
 /// `--share 0` lowers the source as it is written: for measuring what
 /// sharing equal nodes and folding constants gains. `--fold 0` leaves out
 /// the copy with numbers added to a word at once.
@@ -2128,30 +1777,6 @@ fn sharing(args: &[String]) -> Copies {
     }
 }
 
-/// The graph of the same kernel with its functions written in place.
-fn placed(args: &[String]) -> Option<&str> {
-    args.chunks_exact(2).find(|pair| pair[0] == "--placed").map(|pair| pair[1].as_str())
-}
-
-/// The other forms of the kernel: each a label and a graph.
-fn forms(args: &[String]) -> Result<Vec<(String, String)>, String> {
-    let given = args.chunks_exact(2).filter(|pair| pair[0] == "--form");
-    given.map(|pair| {
-        let (label, graph) = pair[1].split_once('=').ok_or_else(|| format!("--form expects <label>=<graph>, not {:?}", pair[1]))?;
-        Ok((label.to_string(), graph.to_string()))
-    }).collect()
-}
-
-/// A second graph of the kernel's function, computed another way.
-fn hint_graph(args: &[String]) -> Option<&str> {
-    args.chunks_exact(2).find(|pair| pair[0] == "--hint").map(|pair| pair[1].as_str())
-}
-
-/// The label of the graph given first, among the forms.
-fn first_form(args: &[String]) -> &str {
-    args.chunks_exact(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
-}
-
 /// The weights of the methods, each `<selector>=<number>`.
 fn weights(args: &[String]) -> Result<Vec<(u32, u32)>, String> {
     let given = args.chunks_exact(2).filter(|pair| pair[0] == "--weight");
@@ -2172,7 +1797,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
     if let [last] = pairs.remainder() {
         return Err(format!("{last} is without a value: options come as --name value"));
     }
-    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint", "--weight", "--region", "--beside"].contains(&pair[0].as_str())) {
+    for pair in pairs.filter(|pair| !["--weight", "--region", "--beside"].contains(&pair[0].as_str())) {
         let value = pair[1].parse::<usize>();
         if !pair[0].starts_with("--") {
             return Err(format!("expected an option, got {:?}", pair[0]));
@@ -2196,6 +1821,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--fast" => opt.fast = value != 0,
             "--scout" => opt.scout = value,
             "--witness-limit" => opt.witness_limit = value,
+            "--frame-end" => opt.remote_frame = Some(value),
+            "--frame-copy" => opt.remote_copy = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,
@@ -2288,20 +1915,6 @@ fn main() {
         Some("init" | "check" | "build" | "test" | "audit" | "deploy" | "doctor" | "ethlib" | "--help" | "-h"
             // Removed. The project driver says what took their place.
             | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
-        Some("__candidate") if args.len() >= 4 => {
-            report_broken();
-            if tarn::verify_ir::faulted("killed") {
-                let _ = std::process::Command::new("kill").args(["-9", &std::process::id().to_string()]).status();
-            }
-            // One started by hand may leave them out.
-            let most = |name| flag(&args[4..], name).map_or(u64::MAX, |n| or_refuse(n.parse().map_err(|_| format!("{name} expects a number, got {n:?}"))));
-            effort::limit(Effort { layouts: most("--most-layouts"), sums: most("--most-sums") }, |done| {
-                refuse_layout(EFFORT, format!("{PAST_LIMIT} {} stack layouts and {} sums of bounds", done.layouts, done.sums))
-            });
-            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None);
-            // A file, since a layout from the cache has no log.
-            write(format!("{}/{WORK_FILE}", args[3]), effort::done().to_string());
-        }
         // TxExport.lean asks with the selectors of a table, after `--`.
         Some("__ask") => {
             let at = args.iter().position(|arg| arg == "--").unwrap_or_else(|| refuse("expected selectors after --"));
@@ -2371,8 +1984,7 @@ fn main() {
                 let beside = flag(flags, "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
                 lean_region(&args[2], region, &args[3], &args[4], &options(flags), sharing(flags), beside);
             } else {
-                lean(&args[2], &args[3], &args[4], &options(flags), sharing(flags), placed(flags),
-                    first_form(flags), &or_refuse(forms(flags)), hint_graph(flags), None);
+                lean(&args[2], &args[3], &args[4], &options(flags), sharing(flags), None);
             }
             schedules::finish(&schedule);
             codegen::slowest_arms(5).iter().for_each(|line| println!("  [probe] {line}"));
@@ -2404,6 +2016,15 @@ fn stop_only_is_on_unless_explicitly_disabled() {
     assert!(sharing(&[]).stops);
     assert!(sharing(&["--stop-only".into(), "1".into()]).stops);
     assert!(!sharing(&["--share".into(), "1".into(), "--stop-only".into(), "0".into()]).stops);
+}
+
+#[test]
+fn ordered_heads_enable_the_lazy_mod_trial() {
+    let word = parse("W 0\nO 0\n");
+    let head = parse("U 0\neffect Carry - 0\neffect Head 1 1\nO 2\n");
+    let algebra = sharing(&[]).algebra;
+    assert!(!loop_algebra(&word, algebra).lazy_mod);
+    assert!(loop_algebra(&head, algebra).lazy_mod);
 }
 
 #[test]

@@ -28,8 +28,8 @@ storage. It runs `turns` on 400 calls in the same way.
 witness says of the join. [Parts.lean](Parts.lean) checks the same witness in
 parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
 
-The claim itself goes over three modules: First and Second make a part each and
-Statements the rest. That is a test of the library, and `tarn audit` replays the
+First records the jobs, Second checks the first bin and Statements checks
+the rest and states the claim. That is a test of the library, and `tarn audit` replays the
 three one by one. A contract has no such modules. [Resumed.lean](Resumed.lean)
 has what is refused of an earlier one.
 
@@ -51,7 +51,7 @@ a method and both flags of `minus`. The runtime has 934 B and 1,096 B.
 
 ## More words than a SWAP reaches
 
-`walk` in [turns](turns/formal/Main.lean) has a loop with eight `if`s one after
+`walk` in [turns](turns/src/Main.lean) has a loop with eight `if`s one after
 another. It keeps 25 words, and a turn reads each of them. A SWAP reaches 17, so
 no order of the stack is enough. Only the stretches between two jumps that need
 it store a few words and load them again. The two words of the call are loaded

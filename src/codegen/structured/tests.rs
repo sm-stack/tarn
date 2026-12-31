@@ -301,6 +301,29 @@ fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
 }
 
 #[test]
+fn a_larger_spill_peak_must_pay_for_itself_on_each_return() {
+    let (_, _, mut old) = laid(summing(false));
+    old.whole.returns = vec![80, 120];
+    old.whole.reverts.clear();
+    old.top = 32;
+    old.memory_end = 32;
+    old.memory = memory_gas(1);
+    old.gas = 123;
+    let mut new = old.clone();
+    new.code.pop();
+    new.top = 64;
+    new.memory_end = 64;
+    new.memory = memory_gas(2);
+    new.gas = 116;
+    new.whole.returns = vec![78, 110];
+    assert!(!new.fits_memory(&old));
+    new.whole.returns[0] = 77;
+    assert!(new.fits_memory(&old));
+    new.grows = true;
+    assert!(!new.fits_memory(&old));
+}
+
+#[test]
 fn only_dominating_spills_stay_parked_below_the_transient_area() {
     let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, below: 0, cost: 0, code: None };
     let mut bytes = vec![];
@@ -403,6 +426,44 @@ fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words)
 }
 
 #[test]
+fn fixed_tables_reserve_their_words_until_a_scalar_return() {
+    let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let mut builder = Builder::new(&low, &Options::default());
+    builder.keep_from(32);
+    let free = builder.asides();
+    let mut seen = 0;
+    for (id, op) in low.ops.iter().enumerate() {
+        if matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)) {
+            assert_eq!(free[&id], [0]);
+            assert_eq!(builder.open[&id].places, 0);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn ordered_peek_survives_an_immediately_preceding_put() {
+    // Returning the value via DUP would compute the same result, but the
+    // ordered buffer checker must consume the read after the write.
+    let (_, _, built) = laid("U 2b5\nU 3a60\neffect Open(14944) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n");
+    let code = built.linked();
+    assert!(code.windows(5).any(|w| w == [0x52, 0x61, 0x3a, 0x60, 0x51]), "{code:x?}");
+}
+
+#[test]
+fn ordered_scalar_choice_reuses_a_sequenced_read() {
+    let (low, _, built) = laid("W 0\nW 32\nU 20\nU 7\neffect Open(32) -\neffect Put 4 2 1\neffect Peek 5 2\nT 0 3 6\neffect Return 6 7\nO 8\n");
+    assert!(!low.ops.iter().any(|op| matches!(op, LOp::Ite(..))));
+    let world = evmrun::World::new(&built.linked());
+    for (test, expected) in [(0, 99), (1, 7), (37, 7)] {
+        let input = [test, 99].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+        let (out, _) = world.profile(&input);
+        assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+    }
+}
+
+#[test]
 fn ordered_guard_cannot_cross_a_write() {
     let (_, _, built) = laid("W 0\nU 1\neffect SStore - 1 0\neffect Check 2 0\neffect SStore 3 0 1\neffect Finish 4 0\nO 5\n");
     let world = evmrun::World::new(&built.linked());
@@ -483,6 +544,17 @@ fn arms_that_revert_alike_are_one_whatever_lies_under_them() {
         assert_eq!(out.is_success(), x < 5 && y < 5);
         assert_eq!(out.output().unwrap().as_ref(), if out.is_success() { &input[..] } else { &data[..] });
     }
+}
+
+#[test]
+fn indexed_table_without_a_byte_consumer_reserves_its_memory() {
+    let (low, _) = lowered_with_stops("U 10\nU 40\neffect Open(64) -\neffect ZeroWords 2 0 1\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let mut b = Builder::new(&low, &Options::default());
+    b.keep_from(32);
+    let at = low.ops.iter().position(|op| matches!(op, LOp::Effect(crate::graph::Effect::Peek, ..))).unwrap();
+    let table = &b.open[&at];
+    assert_eq!((table.base, table.places), (64, 1));
+    assert!(table.first < at && at < table.end);
 }
 
 #[test]
@@ -600,15 +672,11 @@ fn a_method_has_a_schedule_of_its_own() {
     }
 }
 
-#[test]
-fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
-    // Arrange: 40 methods that each store and return a word of their own,
-    // asked for one after another, and a return after the last. None reads
-    // the number it was asked by, which a form with `DROPS` pops first.
+fn dispatch_with_dead_selector(methods: usize) -> (Lowered, crate::words::Words) {
     let mut text = vec!["W 0".to_string(), "W 32".into(), "wadd 0 0".into(), "effect Return - 1".into()];
     let mut line = |new: String| { text.push(new); text.len() - 1 };
     let mut rest = 3;
-    for k in (1..=40).rev() {
+    for k in (1..=methods).rev() {
         let number = line(format!("U {k}"));
         let value = line(format!("wadd 1 {number}"));
         let store = line(format!("effect SStore - {number} {value}"));
@@ -617,7 +685,15 @@ fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
         rest = line(format!("effect Select - {asked} {end} {rest}"));
     }
     line(format!("O {rest}"));
-    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    lowered_with_stops(&(text.join("\n") + "\n"), true)
+}
+
+#[test]
+fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
+    // Arrange: 40 methods that each store and return a word of their own,
+    // asked for one after another, and a return after the last. None reads
+    // the number it was asked by, which a form with `DROPS` pops first.
+    let (low, words) = dispatch_with_dead_selector(40);
     let lay = |arm_forms| {
         let options = Options { pressure: true, arm_forms, ..Options::default() };
         emit_structured(&low, &words.places, &options, 0).unwrap()
@@ -843,7 +919,7 @@ fn for_size_a_few_gas_buy_bytes_once() {
 }
 
 #[test]
-fn an_exit_leaves_dead_words_only_for_size() {
+fn an_ordered_exit_needs_no_pops_for_dead_words() {
     // Arrange: one of the ways out reads none of the words that are there.
     let (low, words) = lowered_with_stops("W 0\nW 32\nwadd 0 1\nwmul 2 0\neffect SStore - 1 3\neffect Return 4 3\nU 7\neffect Return - 6\neffect Select - 2 5 7\nO 8\n", true);
     let lay = |small| emit_structured(&low, &words.places, &Options { small, places: 16, ..Options::default() }, 0).unwrap();
@@ -853,11 +929,13 @@ fn an_exit_leaves_dead_words_only_for_size() {
 
     // Assert
     let pops = |built: &Structured| built.code.iter().filter(|&&b| b == 0x50).count();
-    assert!(size.code.len() < gas.code.len() && pops(&size) < pops(&gas), "{:02x?} {:02x?}", gas.code, size.code);
+    assert_eq!((pops(&gas), pops(&size)), (0, 0));
     for (x, y) in [(0u64, 0u64), (3, 4), (0, 9)] {
         let input = [U256::from(x).to_be_bytes::<32>(), U256::from(y).to_be_bytes::<32>()].concat();
         let ran = |built: &Structured| evmrun::World::new(&built.linked()).call(&input).output;
-        assert_eq!(ran(&size), ran(&gas), "{x} {y}");
+        let expected = U256::from(if x + y == 0 { 7 } else { (x + y) * x }).to_be_bytes::<32>();
+        assert_eq!(ran(&gas), expected, "{x} {y}");
+        assert_eq!(ran(&size), expected, "{x} {y}");
     }
 }
 
@@ -955,9 +1033,20 @@ fn testing_a_dynamic_bound_at_the_foot_preserves_zero_turns() {
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.
-    let (_, _, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
+    let (low, words, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
         S 4 0\nwmul 4 2\nwadd 5 8\neffect SStore 6 4 9\nU 1\nwadd 4 11\neffect Carry 10 12\neffect Carry 13 9\n\
         effect Next 14 13 14\nU ff\neffect SStore 6 16 5\neffect Return 17 5\neffect Select 6 7 15 18\nO 19\n");
+    // The index and the sum both start at zero. Name each exactly
+    // once in the hint even though the two seed literals are equal.
+    let carried = low.ops.iter().find_map(|op| match op {
+        LOp::Effect(crate::graph::Effect::Head, first, _) => Some(first.words()),
+        _ => None,
+    }).unwrap();
+    let [hint] = built.head_stacks.as_slice() else { panic!("expected one loop") };
+    assert_eq!(hint[0], words.places.node[carried[0] as usize]);
+    for v in carried {
+        assert_eq!(hint[1..].iter().filter(|&&x| x == words.places.node[v as usize]).count(), 1);
+    }
     let code = built.linked();
     let mut spent = Vec::new();
 
@@ -1431,6 +1520,26 @@ fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
         // Assert
         assert_eq!((one.reverted, two.reverted), (x != y, x != y));
         assert_eq!((a["XOR"], a["EQ"], b["XOR"], b["EQ"]), (1, 0, 0, 1));
+    }
+}
+
+#[test]
+fn closed_calls_relocate_short_and_wide_arguments() {
+    for (address, inputs) in [(2, 1), (4, 8), (256, 5)] {
+        let args = " 0".repeat(inputs);
+        let graph = format!("W 0\neffect Caller -\neffect Closed({address}) 1{args}\neffect Return 2 2\nO 3\n");
+        let (_, _, mut built) = laid(&graph);
+        for marked in [false, true] {
+            if marked { built.leave_room("").unwrap(); }
+            let code = built.linked();
+            let world = evmrun::World::new(&code);
+            let result = world.call(&[0; 32]);
+            assert_eq!(result.error, None);
+            let expected = if address == 2 {
+                evmrun::from_hex("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925")
+            } else { vec![0; 32] };
+            assert_eq!(result.output, expected);
+        }
     }
 }
 
@@ -1966,7 +2075,10 @@ fn bounded_turn_prices_counter_decrements_by_literal_trips() {
     };
     assert_eq!(pushes("U 1", false, 1), 0);
     assert!(pushes("U 20", false, 1) > 0);
-    assert_eq!(pushes("U 20", true, 1), 0);
+    // Project and standalone layout use the same literal, even with a
+    // break. Changing the fallback cannot change either price.
+    assert_eq!(pushes("U 20", true, 1), pushes("U 20", false, 1));
+    assert_eq!(pushes("U 1", true, 32), 0);
     assert!(pushes("U 20", true, 32) > 0);
 }
 
@@ -2407,19 +2519,15 @@ fn a_turn_reloads_parked_state_on_early_exit() {
     }
 }
 
-#[test]
-fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
-    // Seed the state at the split directly. Local scheduling normally
-    // drains transient spills before JUMPI, so keep them across segments.
-    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
-    low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
-    let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
-    let mut e = Emitter {
-        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), leads: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
+fn at_split<T>(low: &Lowered, opt: Options, cache: Option<&arm_cache::Cache>, run: impl FnOnce(Emitter<'_>) -> T) -> T {
+    let e = Emitter {
+        arm_cache: cache.map(|c| (c, &opt)),
+        caches: HashMap::new(),
+        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), buffers: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
-        low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
+        low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
-        orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
+        heat: Heat::default(), orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), feet: &HashMap::new(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: &[0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: &HashMap::from([(3, (1, 2))]),
@@ -2436,6 +2544,65 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         mem_top: 1,
         park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
     };
+    run(e)
+}
+
+#[test]
+fn each_method_rebases_labels_costs_and_reverting_ways_across_dispatches() {
+    // Arrange: the same guarded revert after two different prefixes.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    let empty = crate::graph::Parts::new(&[], &[]);
+    low.ops[1] = LOp::Effect(crate::graph::Effect::Check, empty, None);
+    low.ops[2] = LOp::Effect(crate::graph::Effect::Revert, empty, Some(1));
+    let cache = arm_cache::Cache::default();
+    let run = |prefix: usize, cached: bool, top| {
+        let opt = Options { pressure: prefix > 1, bare: prefix > 1, sink: prefix == 1, ..Options::default() };
+        at_split(&low, opt, cached.then_some(&cache), |mut e| {
+            e.opt = &e.forms[1];
+            e.ordered = true;
+            e.direct_returns = true;
+            e.laid = vec![vec![], vec![(0, 1), (1, 2)]];
+            e.within = vec![vec![], vec![1, 2]];
+            e.labels = vec![usize::MAX; prefix];
+            e.code = vec![0x5b; prefix];
+            e.inner_end = prefix * 32;
+            e.mem_top = top;
+            e.asked.insert(9, prefix);
+            e.least.insert(8, prefix);
+            let mut join = Join { label: 0, meet: None, after: vec![], costs: vec![7; prefix], into: None };
+            let start = LiveState { cost: prefix as u32, ..Default::default() };
+            e.method_side(Some(0), 1, start, &mut vec![0; 8], vec![], &mut join, false).unwrap();
+            assert_eq!(e.inner_end, prefix * 32);
+            assert_eq!(e.least[&8], prefix);
+            assert_eq!(e.asked[&9], prefix);
+            assert_eq!(e.fixups, [(prefix + 1, prefix)]);
+            assert_eq!(e.whole.reverts, [prefix]);
+            (e.labels, e.placed, e.paths, join.costs, e.plan, e.code)
+        })
+    };
+
+    // Act
+    run(1, true, 0);
+    let second = run(5, true, 0);
+
+    // Assert: a different incoming memory height still requires a layout.
+    assert_eq!(cache.counts(), (1, 1));
+    assert_eq!(second, run(5, false, 0));
+    run(5, true, 2);
+    assert_eq!(cache.counts(), (1, 2));
+}
+
+#[test]
+fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
+    // Seed the state at the split directly. Local scheduling normally
+    // drains transient spills before JUMPI, so keep them across segments.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
+    let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
+    at_split(&low, opt, None, check_spill_maps);
+}
+
+fn check_spill_maps(mut e: Emitter<'_>) {
     // Both arms return the two inputs alongside the choice. The final
     // read of 2 on the exit frees its slot only on that path.
     let mut need = vec![1, 4, 3, 1, 0, 0, 0, 0];
@@ -2455,6 +2622,17 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     for slot in [64, 96] {
         assert!(e.code.windows(3).any(|w| w == [0x60, slot, 0x51]));
     }
+
+    // An earlier predicate (0) is used at a branch inside a live
+    // buffer (2). The jump cannot evict a word into the buffer.
+    e.here = 2;
+    e.buffers.insert(2, super::super::builder::Buffer {
+        start: 1, first: 2, end: 3, base: 128, lead: 0, places: 1,
+    });
+    let test = e.branch_ops(0, &mut [1]);
+    assert_eq!(test[0].buffer(), Some(crate::lower::Beneath { start: 1, places: 1, filled: true }));
+    e.here = 3;
+    assert_eq!(e.branch_ops(0, &mut [1])[0].buffer(), None);
 }
 
 #[test]
@@ -4047,6 +4225,128 @@ fn uniform_schedules_preserve_order_failures_and_witnesses() {
 }
 
 #[test]
+fn project_uniform_schedules_match_across_worker_counts() {
+    let (low, words) = alike(5, 2);
+    // TxExport passes --fit, --witness-limit and --zero-offset to lean.
+    // The CLI leaves project false, even with --objects. Also test library
+    // callers that enable project and thus can emit relocatable frames.
+    let run = |project, objects, workers| {
+        let plain = Options {
+            project, objects, runs: 200, byte_gas: crate::codegen::GLAMSTERDAM_BYTE,
+            fit: 24_576, witness_limit: 24_576, zero_offset: Some(65535), shapes: false,
+            ..Options::default()
+        };
+        let trials = [
+            plain,
+            Options { beam: 0, ..plain },
+            Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+            Options { bare: true, arm_forms: [2; ARMS], ..plain },
+        ];
+        let analysis = Analysis::new(low.clone());
+        analysis.emit(&words.places, &plain, 0).unwrap();
+        assert_eq!(analysis.uniform_jobs(workers), workers);
+        let results = analysis.uniform_with(&words.places, &trials, 0, workers, None);
+        assert!(results[0].is_some() && results[1].is_none() && results[2].is_some());
+        assert_eq!(results[3].as_ref().unwrap().objects, project && objects);
+        results.into_iter().map(|layout| layout.map(|built| (
+            built.linked(), built.plan.join("\n"), built.model(), built.caller_end, built.notes,
+        ))).collect::<Vec<_>>()
+    };
+    for (project, objects) in [(false, false), (false, true), (true, false), (true, true)] {
+        assert_eq!(run(project, objects, 1), run(project, objects, 2), "project={project} objects={objects}");
+    }
+}
+
+#[test]
+fn each_method_reuses_only_the_unchanged_arms_and_charges_their_work() {
+    // Arrange: ordinary, partly mixed, and differently priced schedules.
+    let (low, words) = dispatch_with_dead_selector(3);
+    let analysis = Analysis::new(low);
+    let plain = Options { pressure: true, shapes: false, ..Options::default() };
+    analysis.emit(&words.places, &plain, 0).unwrap();
+    let search = analysis.methods(&words.places, 0);
+    let mut mixed = plain;
+    // Arm 1 precedes arm 0 in the byte stream. Dropping its dead selector
+    // moves the cached arm 0 without changing that arm's entry stack.
+    mixed.arm_forms[1] = DROPS;
+    let emit = |opt| crate::codegen::worked(|| search.emit(opt).unwrap());
+
+    // Act
+    let (first, work) = emit(&plain);
+    let n = first.methods.len();
+    assert_eq!(search.counts(), (0, n));
+    let (again, replayed) = emit(&plain);
+    assert_eq!(search.counts(), (n, n));
+    let (changed, _) = emit(&mixed);
+    assert_eq!(search.counts(), (2 * n - 1, n + 1));
+    let mut wide = mixed;
+    wide.arm_forms[1] += 3;
+    emit(&wide);
+    assert_eq!(search.counts(), (3 * n - 2, n + 2));
+    emit(&Options { weights: &[(1, 17)], ..wide });
+
+    // Assert
+    assert_eq!(search.counts(), (3 * n - 2, 2 * n + 2));
+    assert_eq!(first.linked(), again.linked());
+    assert_eq!(first.plan.join("\n"), again.plan.join("\n"));
+    assert_eq!(work, replayed);
+    assert_ne!(first.methods[0].entry, changed.methods[0].entry);
+    let fresh = analysis.emit(&words.places, &mixed, 0).unwrap();
+    assert_eq!(changed.linked(), fresh.linked());
+    assert_eq!(changed.plan.join("\n"), fresh.plan.join("\n"));
+    assert_eq!(changed.model(), fresh.model());
+    assert_eq!(analysis.methods(&words.places, 0).counts(), (0, 0));
+}
+
+#[test]
+fn each_method_cache_matches_uncached_witnesses_with_one_and_two_workers() {
+    // Arrange: a turn with an early exit, callers of a shared region, and
+    // a dispatch wide enough to cross PUSH1/PUSH2 boundaries.
+    let loop_arm = "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\n\
+        W 32\nE 18 7\neffect Revert - 7\neffect Select - 19 17 20\nO 21\n";
+    let callee = laid(REGION).2.callee(2).unwrap();
+    for ((low, words), region) in [
+        (lowered_with_stops(loop_arm, true), None),
+        (lowered_with_stops(ENTERS, true), Some(callee)),
+        (alike(6, 5), None),
+    ] {
+        let analysis = Analysis::new(low);
+        let plain = Options { region, shapes: false, runs: 1000, weights: &[(1, 7)], ..Options::default() };
+        let first = analysis.emit(&words.places, &plain, 0).unwrap();
+        assert!(first.methods.len() >= 2);
+        let mut mixed = plain;
+        mixed.arm_forms[1] = EITHER + 2;
+        let trials = [
+            plain, plain, mixed, Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+            Options { trim: true, arm_forms: [EITHER; ARMS], ..plain }, mixed, plain,
+            Options { arm_forms: [EITHER + IDLE; ARMS], ..plain },
+            Options { arm_forms: [4; ARMS], ..plain },
+            Options { arm_forms: [5; ARMS], ..plain },
+            Options { arm_forms: [3; ARMS], ..plain },
+            Options { max_swap: 1, ..plain },
+            Options { beam: 0, ..plain },
+        ];
+        let run = |jobs, cache: Option<&arm_cache::Cache>| {
+            assert_eq!(analysis.uniform_jobs(jobs), jobs);
+            analysis.uniform_with(&words.places, &trials, 0, jobs, cache).into_iter().map(|built| {
+                built.map(|b| (b.linked(), b.plan.join("\n"), b.model(), b.calls, b.head_stacks,
+                    format!("{:?} {:?} {:?}", b.methods, b.whole, b.heat), b.notes))
+            }).collect::<Vec<_>>()
+        };
+
+        // Act and assert: identical trials can be claimed concurrently.
+        let expected = run(1, None);
+        for workers in [1, 2] {
+            let cache = arm_cache::Cache::default();
+            assert_eq!(run(workers, Some(&cache)), expected);
+            assert!(cache.counts().0 >= first.methods.len() * 2);
+        }
+    }
+}
+
+#[test]
 fn each_arm_of_a_dispatch_knows_its_selector_and_its_code() {
     let (low, words) = alike(5, 2);
     let built = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
@@ -4194,6 +4494,21 @@ fn a_region_is_entered_from_each_depth_and_goes_back() {
         assert_eq!(slot(U256::from(3)), if there == 0 { U256::ZERO } else { second });
         assert_eq!(slot(U256::from(8)), if way == 2 { U256::from(5) } else { U256::ZERO });
     }
+}
+
+#[test]
+fn regional_scout_sizes_match_both_full_sharing_probes() {
+    let (region, callee, given) = entered(&alike_text(6, 8, "Enter"), REGION, 2);
+    let objective = Objective::gas(&Options { weights: &[(3, 1000)], ..Options::default() });
+    let entry = Some((&region, callee));
+    let least = |unify| {
+        let mut full = given.clone();
+        let Fitted::TooLarge(least) = full.fit(&objective, 1, unify, entry).unwrap() else { panic!("fits in one byte") };
+        least.bytes
+    };
+    let shared = least(Unify::Cheaper);
+    assert_eq!(given.scout_sizes(&objective, 1, false, entry).unwrap(), (shared, shared));
+    assert_eq!(given.scout_sizes(&objective, 1, true, entry).unwrap(), (shared, least(Unify::Last)));
 }
 
 #[test]
@@ -4500,4 +4815,132 @@ fn a_value_to_store_is_made_before_the_hash_that_is_its_slot() {
         assert_eq!(stored, [(U256::from_be_bytes(slot), U256::from(9))].into());
         assert_eq!((same, less), (stored, gas - saved), "{then}");
     }
+}
+
+#[test]
+fn ordered_program_relocates_tables_past_push2_before_packing() {
+    // A full 64 KiB table puts the second table beyond PUSH2. Neither
+    // payload can be mistaken for control flow by the address pass.
+    let table = vec![U256::MAX.to_string(); 2048].join(",");
+    let text = format!("W 0\neffect Check - 0\neffect Data({table}) 1 0\neffect Data(42,73) 2 0\neffect Return 3 2 3\nO 4\n");
+    let (low, words) = lowered_with_stops(&text, true);
+    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+    let code = built.linked();
+    let operand = |at: usize| {
+        assert_eq!(code[at - 1], 0x62);
+        code[at..at + 3].iter().fold(0usize, |n, &b| 256 * n + b as usize)
+    };
+    assert!(built.wide_offsets);
+    assert!(!built.jumps.is_empty());
+    for &at in &built.jumps { assert_eq!(code[operand(at)], 0x5b); }
+    assert_eq!(built.refs.len(), 2);
+    for &(at, delta) in &built.refs { assert_eq!(operand(at), built.code.len() + delta); }
+    assert_eq!(&code[built.code.len() + 65536..], &[42, 73]);
+}
+
+#[test]
+fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
+    use crate::words::{AtOnce, Shared};
+    let trial = |bound: &str, input: &[(u64, u64)], runs| {
+        let graph = format!("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+            {bound}\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+            effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\nO 17\n");
+        let (low, words) = lowered_with_stops(&graph, true);
+        let mut analysis = Analysis::new(low);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        if !input.is_empty() {
+            let cases = input.iter().map(|&(weight, n)| {
+                let data = [n, 50].map(|v| U256::from(v).to_be_bytes::<32>()).concat();
+                (weight, "0", evmrun::to_hex(&data))
+            }).collect::<Vec<_>>();
+            serde_json::to_writer(file.as_file(), &cases).unwrap();
+            let source = crate::graph::parse(&graph);
+            let copy = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, true).unwrap();
+            analysis = analysis.with_profile(&HeatProfile::new(file.path().into()), &source.graph, &copy);
+        }
+        let opt = Options { runs, fast: true, ..Default::default() };
+        let built = analysis.emit(&words.places, &opt, 0).unwrap();
+        let head = *built.heat.heads.keys().next().unwrap();
+        let n = built.heat.trips(head);
+        assert_eq!(built.whole.visits, [n, n]);
+        assert_eq!(analysis.emit(&words.places, &opt, 0).unwrap().heat.trips(head), n);
+        n
+    };
+    // The turn that breaks also enters the body. Both head and foot
+    // testing must see the same weighted mean: (3 + 3 * 7) / 4.
+    let cases = [(1, 2), (3, 6), (0, 21)];
+    for runs in [1, 10000] {
+        assert_eq!(trial("U 10", &cases, runs), 16);
+        assert_eq!(trial("W 32", &cases, runs), 6);
+        assert_eq!(trial("W 32", &[], runs), TURNS);
+    }
+    let (low, _) = lowered_with_stops("W 0\nU 1f\nD 0 1\nO 2\n", true);
+    assert_eq!(Heat::known(&low, low.outputs[0]), Some(31));
+    let (low, _) = lowered_with_stops("W 0\nU 20\nS 0 1\neffect Check - 2\neffect Return 3 0\nO 4\n", true);
+    let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
+    assert_eq!(Heat::bounded(&low, args.words()[0], *prev), Some(31));
+    assert_eq!(Heat::known(&low, args.words()[0]), None);
+
+    // The ABI guard and the pair count are both too wide to price.
+    // Keep the bound through propagation for smaller derived counts.
+    let (low, _) = lowered_with_stops("W 0\nU 10000000000000000\nS 0 1\neffect Check - 2\nU 2\nwdiv 0 4\nU 100000000\nwdiv 0 6\neffect Return 3 0 5 7\nO 8\n", true);
+    let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
+    assert_eq!(Heat::bounded(&low, args.words()[0], *prev), None);
+    assert_eq!(Heat::bounded(&low, args.words()[1], *prev), None);
+    assert_eq!(Heat::bounded(&low, args.words()[2], *prev), Some(u32::MAX.into()));
+}
+
+#[test]
+fn heat_prices_counted_bodies_by_their_own_trip_counts() {
+    let (_, _, mut code) = laid(summing(false));
+    let opt = Options { hot: true, turns: 4, runs: 1, byte_gas: 0, ..Default::default() };
+    code.plan = vec![PlanLine::Numbered { head: "LOOP", id: 1, rest: String::new() },
+        PlanLine::Numbered { head: "LOOP", id: 2, rest: String::new() },
+        PlanLine::Body("3".into()), PlanLine::Body("4".into())].into();
+    code.loops_at = vec![(2, 10), (8, 50)];
+    code.heat.counted = BTreeMap::from([(1, 3), (2, 7)]);
+    assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) + 3 * 6 * 10 + 2 * 50);
+    code.heat.counted.insert(1, 0);
+    assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) - 50);
+}
+
+#[test]
+fn a_constant_run_is_linked_before_the_closed_call() {
+    let a = "12".repeat(32);
+    let b = "34".repeat(32);
+    let c = "56".repeat(32);
+    let d = "78".repeat(32);
+    let graph = format!("U {a}\nU {b}\nU {c}\nU {d}\nW 0\neffect Caller -\neffect Closed(4) 5 0 1 2 3 4\neffect Return 6 6\nO 7\n");
+    let code = laid(&graph).2.linked();
+    assert!(code.ends_with(&[[0x12; 32], [0x34; 32], [0x56; 32], [0x78; 32]].concat()), "{code:x?}");
+    let (out, trace) = evmrun::World::new(&code).profile(&[0; 32]);
+    assert_eq!(out.output, [0x12; 32]);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+}
+
+#[test]
+fn a_table_read_in_every_turn_copies_only_once() {
+    let graph = "U 10\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        S 2 0\nU 1\nwadd 2 6\neffect Data(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) 4 2\n\
+        wadd 3 8\neffect Carry 8 7\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Return 4 3\neffect Select 4 5 12 13\nO 14\n";
+    let code = laid(graph).2.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[]);
+    assert_eq!(out.output, U256::from(136).to_be_bytes::<32>());
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x51).count(), 16);
+}
+
+#[test]
+fn a_hot_turn_stores_its_stable_hash_prefix_at_entry() {
+    let graph = "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nkeccak 0 3\neffect Carry 4 8\neffect Carry 10 9\n\
+        effect Next 11 10 11\neffect Return 4 3\neffect Select 4 6 12 13\nO 14\n";
+    let (low, _, built) = laid(graph);
+    let code = built.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[7; 32]);
+    assert_eq!(out.error, None);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x20).count(), 16);
+    // One prefix store, a varying suffix on each turn, and the return.
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x52).count(), 18, "{:?} {code:x?}", low.ops);
 }

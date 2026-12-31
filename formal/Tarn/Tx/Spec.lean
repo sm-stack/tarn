@@ -1,7 +1,7 @@
 /- Mapping and withdrawal specifications. Keep the open tree for universal safety
    and progress. A postcondition ranges over every path along allowed answers.
    Uses the Triple interface underlying Tarn.Spec. -/
-import Tarn.Spec
+import Tarn.Tx.Spec.Pure
 import Tarn.Tx.Normalize
 import Tarn.Tx.Contracts
 import Tarn.Tx.Logs

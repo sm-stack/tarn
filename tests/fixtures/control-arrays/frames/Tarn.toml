@@ -1,5 +1,4 @@
 name = "frames"
-tarn_path = "../../../.."
 [[test]]
 name = "record"
 selector = "a7aecfda"

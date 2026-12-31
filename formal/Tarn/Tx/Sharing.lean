@@ -16,7 +16,7 @@
 import Tarn.Tx.Mirror
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
-import Tarn.Surface.Export
+import Tarn.Tx.NodeText
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -30,7 +30,7 @@ def Flow.then_ : Flow → Flow → Flow
   | .require i d _,p => .require i d p
   | .method _,p => .method p
   | .arg i j _,p => .arg i j p
-  | .recover xs j _,p => .recover xs j p
+  | .closed pc xs j _,p => .closed pc xs j p
   | .ask q x j _,p => .ask q x j p
   | .look q j _,p => .look q j p
   | .code a off js _,p => .code a off js p
@@ -133,7 +133,7 @@ private partial def parse (src : Array Kernel.Node) : Flow → Parse Tree
       return .step lo k more (p.then_ .pass) (← parse src rest)
     let on := ahead 0
     match p with
-    | .read _ _ r | .write _ _ _ r | .log _ _ r | .require _ _ r | .arg _ _ r | .recover _ _ r | .ask _ _ _ r
+    | .read _ _ r | .write _ _ _ r | .log _ _ r | .require _ _ r | .arg _ _ r | .closed _ _ _ r | .ask _ _ _ r
     | .look _ _ r | .create _ _ _ _ r | .reply _ _ r => on r
     | .code _ _ js r => ahead js.length r
     | .method r => return .mark (← parse src r)

@@ -28,7 +28,7 @@ fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
 }
 
 fn world() -> World {
-    World::new(&load_code("../tests/flags/formal/Witness.hex"))
+    World::new(&load_code("../tests/flags/src/Witness.hex"))
 }
 
 fn send(world: &mut World, signature: &str, args: &[U256]) -> Answer {

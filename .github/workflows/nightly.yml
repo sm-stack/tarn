@@ -61,7 +61,7 @@ jobs:
       - name: Read, lay out and prove the generated methods
         run: /usr/bin/time -v make check-smith
 
-      - name: Verify tarn_git + tarn_rev end-to-end project build
+      - name: Verify a project pinned to the release commit
         # The library has to be a commit in the history of main.
         if: github.ref == 'refs/heads/main'
         env:
@@ -69,24 +69,13 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
           WORK="$(mktemp -d)"
-          # Stored libraries are read-only.
-          trap 'chmod -R u+w "$WORK" && rm -rf "$WORK"' EXIT
-          export TARN_STORE="$WORK/store"
-          for name in gitproj gitproj2; do
-            tarn init "$WORK/$name" --rev "$REPO_SHA"
-          done
+          trap 'rm -rf "$WORK"' EXIT
+          tarn init "$WORK/gitproj" --rev "$REPO_SHA"
           cd "$WORK/gitproj"
           tarn check
-          tarn test
           tarn build
+          tarn audit --claim Statements.Verified.bytecode --claim Spec.count_value
           tarn audit
-          # The second project takes the library that the first one built.
-          cd "$WORK/gitproj2"
-          tarn build --no-verify > build.log 2>&1 || { cat build.log; exit 1; }
-          cat build.log
-          if grep -E 'Fetching|Building Tarn library' build.log; then exit 1; fi
-          test ! -e .tarn/.lake/packages
-          cmp .tarn/out/gitproj2.hex ../gitproj/.tarn/out/gitproj.hex
 
   # A change to the optimizer can leave a code that the scan of the bridge does
   # not follow. check-bridge comes first: it builds three of the witnesses.

@@ -109,12 +109,13 @@ pub(super) enum RelocKind {
     PackLow,
     CopyWords,
     RomTable(usize),
+    /// A run of literal arguments of one closed call.
+    InputRun { node: usize, first: usize, count: usize },
     ExternalRom(usize),
     SwitchTable,
     CallCopy,
-    /// `RECOVER`, with a jump of its own and so many bytes of room after its
-    /// REVERT (`structured/marked.rs`).
-    Recover(usize),
+    /// The internal jump skips the failure path and any facet padding.
+    Closed { wide: bool, room: usize },
     /// PUSH2 of an offset past the end of the linked code.
     CodeEnd(usize),
 }
@@ -160,7 +161,9 @@ impl Op {
     }
 
     pub(super) fn scratch_access(&self) -> bool {
-        if self.wit.is_some() || self.call.is_some() {
+        // Ordered effects have no scalar witness. Their memory instruction
+        // is still consumed by the buffer checker and cannot be forwarded.
+        if self.wit.is_some() || self.call.is_some() || self.traits.is_some_and(|t| !t.pure) {
             return false;
         }
         match self.tail.as_slice() {
@@ -287,10 +290,28 @@ pub(super) const COPY_WORDS: [u8; 41] = [
     0, 0, 0x57, 0x50, 0x50, 0x50, 0x5b,
 ];
 
-// The four words at 0 to a word at 128 through precompile 1, all of the gas
-// given. Status zero reverts: DAG.recoverCode fixes each of these bytes, and
-// the room that a facet has after the REVERT.
-pub(super) const RECOVER: [u8; 27] = [
-    0x5f, 0x60, 128, 0x52, 0x60, 32, 0x60, 128, 0x60, 128, 0x5f, 0x60, 1, 0x5f, 0x19, 0xfa, 0x61, 0,
-    0, 0x57, 0x5f, 0x5f, 0xfd, 0x5b, 0x60, 128, 0x51,
-];
+/// The same offsets as DAG.closedCode. Widen all five variable pushes
+/// together when either the address or the input length needs two bytes.
+pub(super) fn closed_call(address: u16, words: usize) -> (Vec<u8>, RelocKind) {
+    let n = u16::try_from(words * 32).expect("precompile input fits PUSH2");
+    let wide = address.max(n) >= 256;
+    let push = |code: &mut Vec<u8>, value: u16| {
+        if wide {
+            code.push(0x61);
+            code.extend(value.to_be_bytes());
+        } else {
+            code.extend([0x60, value as u8]);
+        }
+    };
+    let mut code = vec![0x5f];
+    push(&mut code, n);
+    code.extend([0x52, 0x60, 32]);
+    push(&mut code, n);
+    push(&mut code, n);
+    code.push(0x5f);
+    push(&mut code, address);
+    code.extend([0x5f, 0x19, 0xfa, 0x61, 0, 0, 0x57, 0x5f, 0x5f, 0xfd, 0x5b]);
+    push(&mut code, n);
+    code.push(0x51);
+    (code, RelocKind::Closed { wide, room: 0 })
+}

@@ -1,4 +1,3 @@
-kind = "tx"
 name = "recover"
 entry = "Recover.dispatch"
 

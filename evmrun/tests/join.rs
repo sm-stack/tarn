@@ -18,7 +18,7 @@ fn n(x: u64) -> U256 {
 }
 
 fn world() -> World {
-    World::new(&load_code("../tests/join/formal/Witness.hex"))
+    World::new(&load_code("../tests/join/src/Witness.hex"))
 }
 
 fn encode(signature: &str, args: &[U256]) -> Vec<u8> {

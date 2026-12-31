@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 private theorem shiftedProduct_lt (i a b : Nat) :
     Tarn.wshr i (Tarn.wmul a b) < 2^256 := by
@@ -55,8 +55,7 @@ def expWad (x : Nat) : Nat :=
   let factor := 3822833074963236453042738258902158003155416615667
   (ratio * factor) >>> (259 - k)
 
-@[external]
-def exp (x : I256) : Pure U256 := tarn_do
+def exp (x : I256) : Tarn.Tx.View U256 := liftM (m := Tarn.Surface.Pure) <| tarn_do
   if Tarn.sltW (Tarn.wsub 0 41446531673892822313) x.val = 0 then
     return 0
   else
@@ -88,7 +87,7 @@ def productD (off : Nat) (n d : U256) : Pure U256 := tarn_do
     p ← product / balance
   return p
 
-@[internal] def invariant (off : Nat) (amp n : U256) : Pure U256 := tarn_do
+def invariant (off : Nat) (amp n : U256) : Pure U256 := tarn_do
   let mut sum : U256 := 0
   for i in [0:n.val] do
     let balance ← Pure.wordAt (balanceOffset off i)
@@ -121,8 +120,7 @@ def productD (off : Nat) (n d : U256) : Pure U256 := tarn_do
   require! done != 0
   return d
 
-@[external]
-def get_D (xp : CallArray U256) (amp n : U256) : Pure U256 := tarn_do
+def get_D (xp : CallArray U256) (amp n : U256) : Tarn.Tx.View U256 := liftM (m := Tarn.Surface.Pure) <| tarn_do
   require! xp.len <= maxCoins && n.val == xp.len
   return ← invariant xp.off amp n
 
@@ -143,7 +141,7 @@ def newton (d coeff linear : U256) : Pure U256 := tarn_do
   return y
 
 -- Skip the unknown balance. replacement = n keeps every other balance.
-@[internal] def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : Pure U256 := tarn_do
+def solveY (off : Nat) (n amp d : U256) (target replacement : Nat) (x : U256) : Pure U256 := tarn_do
   let ann ← amp * n
   let mut sum : U256 := 0
   let mut c : U256 := d
@@ -165,15 +163,15 @@ def newton (d coeff linear : U256) : Pure U256 := tarn_do
   return ← newton d coeff linear
 
 -- Canonical negative indices have large unsigned values and fail the n bound.
-@[external]
 def get_y (i j : I128) (x : U256) (xp : CallArray U256)
-    (amp d n : U256) : Pure U256 := tarn_do
+    (amp d n : U256) : Tarn.Tx.View U256 := liftM (m := Tarn.Surface.Pure) <| tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len
   require! i.val < n.val && j.val < n.val && i != j
   return ← solveY xp.off n amp d j.val i.val x
 
-@[external]
 def get_y_D (amp : U256) (i : I128) (xp : CallArray U256)
-    (d n : U256) : Pure U256 := tarn_do
+    (d n : U256) : Tarn.Tx.View U256 := liftM (m := Tarn.Surface.Pure) <| tarn_do
   require! xp.len <= maxCoins && n.val <= xp.len && i.val < n.val
   return ← solveY xp.off n amp d i.val n.val 0
+
+contract dispatch [exp, get_D, get_y, get_y_D]

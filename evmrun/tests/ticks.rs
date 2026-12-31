@@ -50,7 +50,7 @@ fn state(world: &World) -> [U256; 2] {
 /// The price is at `tick`, with `amount` from -120 to 120 and 7000 from -600
 /// to -60.
 fn pool(tick: i64) -> World {
-    let mut world = World::new(&load_code("../tests/ticks/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/ticks/src/Witness.hex"));
     let calls: [(&str, &[U256]); 3] = [
         ("initialize(int24)", &[i(tick)]),
         ("mint(int24,int24,int128)", &[i(-120), i(120), n(1000)]),
@@ -183,7 +183,7 @@ fn cross(words: &[(U256, U256)], [turns, amount, limit, fee, key]: [U256; 5]) ->
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/ticks check"]
 fn eight_words_are_carried() {
-    let code = load_code("../tests/ticks/carried/formal/Witness.hex");
+    let code = load_code("../tests/ticks/carried/src/Witness.hex");
     let big = U256::MAX - n(41);
     let words = [(n(3), n(5)), (n(4), n(6)), (n(5), big), (n(6), n(0xf0f0)), (n(9), n(77)), (big, n(12))];
     let mut left = [0, 0, 0];
@@ -210,7 +210,7 @@ fn eight_words_are_carried() {
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/ticks check"]
 fn a_packed_hash_stands_beside_the_loop() {
-    let mut world = World::new(&load_code("../tests/ticks/carried/formal/Witness.hex"));
+    let mut world = World::new(&load_code("../tests/ticks/carried/src/Witness.hex"));
     let tick = i(-60);
     let packed = [&PAYER[..], &tick.to_be_bytes::<32>()[29..]].concat();
     world.set_storage(TARGET, entry(U256::from_be_bytes(keccak(&packed)), 0), n(7));
@@ -241,7 +241,7 @@ fn sums(words: &[(U256, U256)], [turns, limit, fee, key]: [U256; 4]) -> ([U256; 
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/ticks check"]
 fn ten_words_that_start_as_zero_are_carried() {
-    let code = load_code("../tests/ticks/zeros/formal/Witness.hex");
+    let code = load_code("../tests/ticks/zeros/src/Witness.hex");
     let words = [(n(0), U256::MAX - n(3)), (n(3), n(5)), (n(9), n(77))];
     let mut left = [0, 0, 0];
     for turns in [0, 1, 2, 7, 40] {

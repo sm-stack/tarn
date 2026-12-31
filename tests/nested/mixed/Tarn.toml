@@ -1,3 +1,2 @@
-kind = "tx"
 name = "mixed"
 entry = "Mixed.dispatch"

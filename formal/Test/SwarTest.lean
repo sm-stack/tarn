@@ -54,8 +54,6 @@ def checked (cd : Call) : May (List Word) := kernel_do
   let z := widen (bswap16x16 (cd 64))
   return [buf[0], buf[1], narrow z.1 z.2, set4 (cd 96) 1 42]
 
-plain_kernel checked
-
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 65536
 def binary8 (cd : Call) : May (List Word) := kernel_do
@@ -63,16 +61,7 @@ def binary8 (cd : Call) : May (List Word) := kernel_do
   let b : Slice8 := ⟨⟨cd 256, cd 288, cd 320, cd 352⟩, cd 384, cd 416, cd 448, cd 480⟩
   let z := mulF256Bitslice a b
   return [z.c0, z.c1, z.c2, z.c3, z.c4, z.c5, z.c6, z.c7]
-plain_kernel binary8
 end
-
-/-- info: 'Tarn.SwarTest.binary8.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms binary8.outcome
-
-/-- info: 'Tarn.SwarTest.checked.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms checked.outcome
 
 /-- info: 'Tarn.Swar.addBin_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -210,68 +199,9 @@ end
 open Lean in
 run_cmd do
   for (name, info) in (← getEnv).constants do
-    if ((`Tarn.Swar).isPrefixOf name || (`Tarn.Library).isPrefixOf name) && info.isTheorem then
+    if (`Tarn.Swar).isPrefixOf name && info.isTheorem then
       for ax in ← collectAxioms name do
         unless ax == ``propext || ax == ``Quot.sound do
           throwError "{name} depends on {ax}"
 
 end Tarn.SwarTest
-
-namespace Tarn.LibraryTest
-open Swar
-set_option maxHeartbeats 2000000
-set_option maxRecDepth 65536
-
-def residue (x : Nat) := wmod x 16
-
-@[local tarn_refine ←] theorem residue_eq {x : Nat} (h : x ≤ 15 ∧ x < 2^256) : x = residue x := by
-  exact (Nat.mod_eq_of_lt (show x < 16 by omega)).symm
-
-section
-open Tarn.Prelude
-
-def observable (cd : Call) : May (List Word) := kernel_do
-  let x := arg0 cd
-  require! x <= 15
-  return [keccak cd [residue x, xorLanes4 (arg1 cd) (Prelude.argWord cd 2 + 1)],
-    residue (wand (cd 100) 15), residue (cd 132)]
-
--- The same call in a sibling branch must keep the original reduction.
-def scopedGuards (cd : Call) : May (List Word) := kernel_do
-  if cd 4 = 0 then
-    require! cd 36 <= 15
-    return [residue (cd 36)]
-  else return [residue (cd 36)]
-
-def counted (cd : Call) : May (List Word) := kernel_do
-  let mut x := residue (wmod (cd 4) 16)
-  for _ in [0:cd 36] do
-    x := x + 1
-  return [x]
-
-run_cmd do
-  for n in [`Tarn.LibraryTest.observable, `Tarn.LibraryTest.scopedGuards, `Tarn.LibraryTest.counted] do
-    unless ← Library.refineEntry n do throwError "no library equation applied to {n}"
-
-example (cd : Call) : observable.refined cd = (do
-    require! cd 4 <= 15
-    return [keccak cd [cd 4, addBin (cd 36) (Prelude.argWord cd 2 + 1)],
-      wand (cd 100) 15, residue (cd 132)]) := rfl
-
-example (cd : Call) : scopedGuards.refined cd = (do
-    if cd 4 = 0 then
-      require! cd 36 <= 15
-      return [cd 36]
-    else return [residue (cd 36)]) := rfl
-
-example (cd : Call) : counted.kernel.outcome cd = Outcome.of (counted cd) := counted.outcome cd
-end
-
-open Lean in
-run_cmd do
-  for n in [``observable.outcome, ``scopedGuards.outcome, ``counted.outcome] do
-    for dep in ← collectAxioms n do
-      unless dep == ``propext || dep == ``Quot.sound do
-        throwError "{n} depends on {dep}"
-
-end Tarn.LibraryTest

@@ -1,9 +1,5 @@
 name = "baby"
 entry = "computeScalar"
-tarn_path = "../../.."
-
-[build]
-refine = true
 
 [[test]]
 name = "four nonzero lanes and a padded tail"

@@ -1,1 +1,1 @@
-../../.tarn/Statements.lean
+../../src/Statements.lean

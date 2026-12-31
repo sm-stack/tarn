@@ -32,13 +32,13 @@ pub use objective::{Objective, SIZE_GAS};
 pub use ops::{GLAMSTERDAM_BYTE, OSAKA_BYTE};
 pub use options::{DROPS, EITHER, IDLE, FORMS, form, LOOPING, WIDEST, ARMS, deeper, order_untried, others, stricter, wider, worked, Options};
 pub use repeats::{counted, counting, forget, search_counts, slowest_arms, start_counting};
-pub use structured::{Analysis, emit_structured, link, try_link, Callee, Entered, Fitted, Least, Method, Outlined, Paid, Structured, Unify, Unshared};
+pub use structured::{Accounts, Page, Analysis, MethodSearch, HeatProfile, emit_structured, link, try_link, Callee, Entered, Fitted, Least, Method, Outlined, Paid, Structured, Unify, Unshared};
 
 use beam::{run_with, Chunk, State};
 pub use builder::keeps_constants;
 use builder::Builder;
 use ops::{
-    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, RECOVER,
+    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, closed_call,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 #[cfg(test)]

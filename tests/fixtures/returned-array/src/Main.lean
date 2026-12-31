@@ -1,5 +1,5 @@
 /- A frame returns an array of eight words and loops in other frames read it. -/
-import Tarn.Prelude
+import Tarn
 open Tarn.Surface
 
 @[internal] def load (start : Nat) : Pure (Array Nat) := tarn_do

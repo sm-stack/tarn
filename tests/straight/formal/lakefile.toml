@@ -1,9 +1,0 @@
-name = "straight"
-defaultTargets = ["Straight"]
-
-[[require]]
-name = "tarn"
-path = "../../../formal"
-
-[[lean_lib]]
-name = "Straight"

@@ -1,5 +1,4 @@
 name = "modexp"
-tarn_path = "../../../.."
 
 [[test]]
 name = "modexp two words"

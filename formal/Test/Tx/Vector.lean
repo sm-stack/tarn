@@ -4,7 +4,7 @@
    else. -/
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
-import Tarn.Tx.Dispatch
+import Tarn
 
 namespace VectorTest
 open Tarn hiding dispatch

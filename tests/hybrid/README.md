@@ -1,7 +1,7 @@
 # A table that is searched by halves
 
 18 methods, a `receive` and a `fallback`, as a wallet has them. The list of
-`tx_dispatch` in [Main.lean](formal/Main.lean) says nothing of an order. The
+`contract` in [Main.lean](src/Main.lean) says nothing of an order. The
 build asks for the four methods with a weight in [Tarn.toml](Tarn.toml) first,
 the heaviest before the others, and finds the other 14 by comparisons of the
 selector: 5 forks, with two or three methods after the last one. Which half a
@@ -26,20 +26,20 @@ twice or with the arm of another, a pivot that sends a method to the half that
 does not have it, and a leaf or all of them without the fallback. `asked_same`
 takes none of them.
 
-[ends](ends/formal/Main.lean) has nine methods and a fallback that sends all of
+[ends](ends/src/Main.lean) has nine methods and a fallback that sends all of
 calldata on. The methods end in each way that there is: with no result, with a
 word, with bytes that a log, a return or a revert takes. In the flow that is
 checked bytes that end a call have a `pass` after them, as a call that no method
 takes has. That one never runs, and the fallback stands behind the other alone.
 Its [Negative.lean](ends/formal/Negative.lean) lets a method go on to the fallback.
 
-[last](last/formal/Main.lean) has seven methods and no fallback, and the last of
+[last](last/src/Main.lean) has seven methods and no fallback, and the last of
 them goes several ways: an `if` with a return, and a loop with a `break` and an
 `if` in its turn. The build finds it by halves as the others. Its
 [Negative.lean](last/formal/Negative.lean) turns the ways of that method around
 and leaves the method out.
 
-[zero](zero/formal/Main.lean) has eleven methods, one with the selector `0x00000000`,
+[zero](zero/src/Main.lean) has eleven methods, one with the selector `0x00000000`,
 with a `receive` and a `fallback`. The reader has a comparison with 0 as an
 `iszero`, and so has the table that is searched by halves. The fallback asks of a
 word from storage whether it is 0, which is no test of the table.
@@ -47,7 +47,7 @@ Its [Negative.lean](zero/formal/Negative.lean) lets the test ask of the size of 
 calldata, of the value and of the node before the selector, turns its ways around
 and leaves the method out.
 
-[zero/split](zero/split/formal/Main.lean) is a smaller contract with that selector over a
+[zero/split](zero/split/src/Main.lean) is a smaller contract with that selector over a
 limit made up in the Makefile. It is built and proved twice: with the method first in
 the table, where it stays in the router, and inside the table, where it leaves for the
 facet.

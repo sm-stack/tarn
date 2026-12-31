@@ -116,13 +116,10 @@ The relation must cover zero iterations and early termination too.
 
 ## Array lowering
 
-[GenArr](../../formal/Tarn/Gen/GenArr.lean) uses a different intermediate
-representation.
-
-The generated file's checks are two layers: those of `Region.lean`
-and `ArrLoop.lean`, of the code against the copy, and those of
-`RefineArr.lean`, of the copy against the kernel. There is no kernel of
-words between.
+[WordLoops](../../formal/Tarn/Tx/WordLoops.lean) and
+[Reader](../../formal/Tarn/Tx/Reader.lean) connect lifted word arrays to
+the ordered program. [Buffer](../../formal/Tarn/Tx/Buffer.lean) checks
+the region used for each read, write and loop.
 
 [RefineArr](../../formal/Tarn/Proof/RefineArr.lean) maps positions between
 the two kernels.

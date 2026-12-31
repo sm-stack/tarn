@@ -1,0 +1,10 @@
+name = "zklighter"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Calls", "Constants", "Main", "Statements", "Witness"]

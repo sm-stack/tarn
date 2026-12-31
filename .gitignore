@@ -25,3 +25,30 @@
 
 # Tarn project builds
 .tarn/
+
+# Generated contract modules and local optimizer products
+**/src/.lake/
+**/src/Artifact/
+**/src/Artifact*.lean
+**/src/Artifact.modules
+**/src/Artifact.unsplit
+**/src/*.graph
+**/src/*.source
+**/src/*.frames
+**/src/*.spec
+**/src/*.kernel.json
+**/src/Planned.lean
+**/src/DryRun.lean
+**/src/Refined.lean
+**/src/Gen.lean
+**/src/Blame.lean
+**/src/Blame.out
+**/src/Audit.lean
+**/src/AuditReplay.lean
+**/src/Inspect.lean
+**/src/Inspect.routes
+**/src/Fuzz.lean
+**/src/cache/
+**/src/test/
+**/src/failed/
+**/src/trials/

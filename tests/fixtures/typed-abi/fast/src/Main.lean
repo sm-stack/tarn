@@ -1,17 +1,17 @@
-import Tarn.Surface.Library
-open Tarn
+import Tarn
+open Tarn hiding dispatch
+open Tarn.Tx
 
-@[internal] def mix (x : Nat) :=
-  wxor (wmul x 17) (wshr 8 x)
+def mix (x : Nat) := wxor (wmul x 17) (wshr 8 x)
 
--- Two EXP cost more than the frames of `mix`, which the original is built without.
-def target (x y : Nat) := wexp (wexp (wadd (mix x) (mix y)) 2) 2
-
-def fastFourth (x y : Nat) :=
-  let n := wadd (mix x) (mix y)
-  let square := wmul n n
+def fourth (x : Nat) : Nat :=
+  let square := wmul x x
   wmul square square
 
-@[impl target fastFourth]
-theorem fourth_eq (x y : Nat) : target x y = fastFourth x y := by
-  simp only [target, fastFourth, wexp, wmul, Nat.pow_two]
+theorem fourth_eq (x : Nat) : wexp (wexp x 2) 2 = fourth x := by
+  simp only [fourth, wexp, wmul, Nat.pow_two]
+
+def target (x y : U256) : Surface.Pure U256 :=
+  pure (Word256.ofNat (fourth (wadd (mix x.val) (mix y.val))))
+
+contract dispatch [target]

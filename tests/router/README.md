@@ -3,7 +3,7 @@
 Two contracts that send each other ether and calls of unknown code, one of
 them a proxy. Each is a Tx project of its own.
 
-| | [vault/](vault/formal/Safe.lean) | [router/](router/formal/Main.lean) |
+| | [vault/](vault/formal/Safe.lean) | [router/](router/src/Main.lean) |
 | --- | --- | --- |
 | Open CALL | `withdraw` pays the caller, all gas forwarded | `put` and `take` call the vault, `take` pays the caller |
 | Open STATICCALL, gas `W - 2` | `across` asks another vault | `backing` asks the vault |

@@ -126,9 +126,10 @@ def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : 
     | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
   let mut rest : Array (String × String) := #[]
   for i in again ++ within.filter (!main.contains ·) do
-    -- One that only imports others has nothing to replay.
-    if env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     let n := env.header.moduleNames[i.toNat]!
+    -- The replay driver requires the root last, even when Statements
+    -- only imports the final claim and checks its dependencies.
+    if n != root && env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
   IO.println s!"Tx replay {(toJson rest).compress}"
 
@@ -165,17 +166,20 @@ def stubs (env : Environment) (modules : Array ModuleIdx) : IO (Array (String ×
     methods the table of `target` has, and whether `target` is a registered
     table or reaches an ABI interpreter without one. -/
 def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Unit := do
-  let routes := rows Tarn.ABI.routes env modules
+  -- Data-only imports do not run the extension's import hook.
+  let routes ← Tarn.ABI.mergeRoutes #[rows Tarn.ABI.routes env modules]
   let mut selectors : Array (String × Nat) := #[]
-  for (_, sig) in routes do
-    let .ok (sel, _, _) := Tarn.ABI.route sig | stop s!"invalid signature {sig}"
-    selectors := selectors.push (sig, sel)
+  if target.isAnonymous then
+    for (_, sig) in routes do
+      let .ok (sel, _, _) := Tarn.ABI.route sig | stop s!"invalid signature {sig}"
+      selectors := selectors.push (sig, sel)
   -- Read the selector from each table literal, independently of route inference.
   let mut registered := false
   let mut methods := 0
   let mut doors : Array String := #[]
   let mut raw : Array String := #[]
   for (entry, handlers) in rows Tarn.Tx.External.tables env modules do
+    if !target.isAnonymous && entry != target then continue
     -- A route names the entries for calldata that no method takes.
     let mut here : Array String := #[]
     if let some d := definition? env modules entry then
@@ -184,7 +188,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
         unless d.value.appArg!.isAppOf ``throw do here := here.push "fallback()"
     doors := doors ++ here
     if entry == target then
-      if handlers.isEmpty && here.isEmpty then stop s!"empty tx_dispatch table for {entry}"
+      if handlers.isEmpty && here.isEmpty then stop s!"empty contract table for {entry}"
       registered := true
       methods := handlers.size
     let some d := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
@@ -215,14 +219,14 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
   for (signature, name, selector) in rows Tarn.Tx.errors env modules do
     let some d := definition? env modules name | stop s!"unknown error {name}"
     let bytes := d.value.getLambdaBody
-    unless bytes.isAppOfArity `Tarn.Tx.callData 2 && (bytes.getArg! 0).isConstOf selector do
+    unless bytes.isAppOfArity `Tarn.errorPayload 2 && (bytes.getArg! 0).isConstOf selector do
       stop s!"invalid error {name}"
     let some s := definition? env modules selector | stop s!"unknown error selector {selector}"
     let some n ← pure (literal? s.value) | stop s!"invalid error selector {selector}"
     errors := errors.push (signature,n)
   let calls ← stubs env modules
   -- Raw entries can wrap other definitions. Follow the compiled constants,
-  -- including aliases, so raw_entry cannot opt an ABI interpreter out.
+  -- including aliases, so a direct entry cannot opt an ABI interpreter out.
   let mut pending := if registered || target.isAnonymous then [] else [target]
   let mut seen : NameSet := {}
   let mut usesABI := false
@@ -257,7 +261,9 @@ def imageOf (env : Environment) (entry : Name) : Option Expr := do
 
 /-- The codes that a router calls: the namespace of their theorem and, for each
     facet, its address, the hash of its code, and the length and bytes of it. -/
-abbrev Bundle := Name × List (Nat × Nat × Nat × Nat)
+-- Only closed packed calls have a prefix. Rust derives the maximum
+-- from the deployed transfer sites, independently of the certificate.
+abbrev Bundle := Name × List (Nat × Nat × Nat × Nat) × Option Nat
 
 /-- The body of a constructor and the types and the names of its arguments,
     where `create` is what `tx_constructor` writes: it refuses value, takes the
@@ -338,13 +344,17 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
   unless fn.levelParams.isEmpty && Lean.Kernel.isDefEqGuarded compiled {} fn.type txType do
     stop "expected a single Tx entry returning a list of words"
+  if let some (space, _, some _) := bundle then
+    unless space == `Verified && immutables == 0 && embedded.1 == 0 && creation.isNone do
+      stop "expected a raw packed runtime without creation or embedded data"
   let claimed := (bundle.map (·.1 ++ `bytecode)).getD `Verified.bytecode
   let some (.thmInfo thm) := compiled.find? claimed
     | stop s!"missing compiled {claimed}"
   let equal := Lean.Kernel.isDefEqGuarded compiled {}
   let code := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
   -- The type below has the bytes of a router, whatever its module calls them.
-  unless bundle.isSome || equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
+  let router := bundle.any (·.2.2.isNone)
+  unless router || equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
   let words := mkApp (mkConst `List [0]) (mkConst `Nat)
   let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
   let image := imageOf compiled entry
@@ -377,7 +387,17 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
       if data.isNone then known else
         all `own (codeIs cd (mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))) installed) fun _ => known
   let sized (data : Expr) := equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data) (mkRawNatLit (32*immutables))
-  let expected := if let some (_, facets) := bundle then
+  let expected := if let some (_, accounts, some largest) := bundle then
+      all `cd call fun cd => all `pre own fun pre =>
+      all `real (mkApp (mkConst `Tarn.Tx.TxCall.Padded) cd) fun _ =>
+        let size := mkApp (mkConst `Tarn.Call.size) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
+        let total := mkApp2 (mkConst `Nat.add) size (mkRawNatLit largest)
+        all `room (mkApp2 (mkConst `Nat.lt) total (mkRawNatLit (2^256))) fun _ =>
+          let result := runs cd pre runtime (mkApp2 (mkConst entry) cd pre)
+          accounts.zipIdx.foldr (init := result) fun ((at_, _, length, bytes), i) rest =>
+            let data := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
+            all (.mkSimple s!"at{i}") (codeIs cd (mkRawNatLit at_) data) fun _ => rest
+    else if let some (_, facets, none) := bundle then
       if immutables == 0 then split facets none else all `data words fun data => all `size (sized data) fun _ => split facets data
     else if immutables == 0 then
       all `cd call fun cd => all `pre own fun pre => runs cd pre runtime (mkApp2 (mkConst entry) cd pre)
@@ -391,7 +411,11 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
         all `own (codeIs cd self installed) fun _ =>
           runs cd pre installed (mkApp2 (mkConst entry) cd pre)
   unless thm.levelParams.isEmpty && equal thm.type expected do
-    stop s!"compiled {if bundle.isSome then "theorem of the router and its facets" else "Tx theorem"} has the wrong kernel type"
+    let what := match bundle with
+      | some (_,_,some _) => "packed Tx theorem"
+      | some _ => "theorem of the router and its facets"
+      | none => "Tx theorem"
+    stop s!"compiled {what} has the wrong kernel type"
   let deps := Apart.axiomsOf compiled claimed
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
@@ -406,7 +430,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     stop "expected a constructor over its image and arguments"
   let create ← match bundle with
     | none => pure create
-    | some (space, facets) => do
+    | some (space, facets, _) => do
       let some guarded := guarded compiled fn (facets.map fun (at_, hash, _) => (at_, hash))
         | stop "the constructor of a router has to come from tx_constructor"
       unless (compiled.find? (space ++ `create)).any (·.levelParams.isEmpty) && equal (mkConst (space ++ `create)) guarded do
@@ -626,7 +650,7 @@ def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) 
     that it or `create` can reach, and the arguments of `create`. -/
 def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (create : Option Name) : IO Unit := do
   let some (_, handlers) := (rows Tarn.Tx.External.tables env modules).find? (·.1 == entry)
-    | stop s!"entry {entry} has no tx_dispatch table to export"
+    | stop s!"entry {entry} has no contract table to export"
   let some d := definition? env modules entry | stop s!"unknown entry {entry}"
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
   let mut functions : Array (String × Nat × String × List (String × Option Struct)) := #[]
@@ -651,7 +675,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     -- be payable: Solidity sends no value to a view function.
     let mutability ← match (m.getArg! 1).constName with
       | ``true => pure "payable"
-      | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
+      | ``false => pure (if result.isAppOf `Tarn.Surface.Pure then "pure" else if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
     let (tuples, inner) ← inputs h.type handler
     places := join places inner
@@ -689,11 +713,17 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let names (modules : Array ModuleIdx) := modules.map (env.header.moduleNames[·.toNat]!)
   imports `Tarn.Tx.Dispatch (← frontend env)
   let within ← closure env root
+  for i in within do
+    if (env.header.moduleData[i.toNat]!.constNames.any fun n => Name.isPrefixOf `Verified.Tarn n) then
+      stop "reserved Verified.Tarn namespace shadows the audit claim"
   -- Kernel expressions refer to declarations by name. Require the actual
   -- entry and model imports before interpreting those names in Statements.
   if let some (_,_,_,_,creation,bundle) := claimed then
     -- `guarded` names what the constructor of a router is made of.
-    let more := if bundle.isNone then [] else `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
+    let more := match bundle with
+      | none => []
+      | some (_,_,some _) => [`Tarn.Tx.PageSegments]
+      | some _ => `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
     for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ more do
       unless (env.getModuleIdx? n).any within.contains do stop s!"Statements must import {n}"
   let modules ← closure env `Main
@@ -708,9 +738,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   -- Last, since nothing above may depend on an instance of the project.
   Instances.check env
 
-/-- Report on the tables of any one module. -/
-def inspect (root : Name) : IO Unit := do
+/-- Report on the selected entry, or all tables for an explicit module query. -/
+def inspect (root : Name) (target := Name.anonymous) : IO Unit := do
   let env ← load root
-  abi env (← closure env root) .anonymous
+  abi env (← closure env root) target
 
 end TxProbe

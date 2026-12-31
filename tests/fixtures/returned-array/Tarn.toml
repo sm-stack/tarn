@@ -1,6 +1,2 @@
 name = "ReturnedArray"
 entry = "correlate"
-tarn_path = "../../.."
-
-[build]
-frames = ["load", "row", "rows"]

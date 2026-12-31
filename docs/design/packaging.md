@@ -21,18 +21,18 @@ the corresponding Solidity caller.
 
 | Output | Use |
 | --- | --- |
-| `.tarn/out/<name>.hex` | Runtime for execution and byte comparison |
-| `.tarn/out/<name>.creation.hex` | Creation transaction data |
+| `out/<name>.hex` | Runtime for execution and byte comparison |
+| `out/<name>.creation.hex` | Creation transaction data |
 | JSON ABI | Selector, argument and result descriptions |
-| `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
-| `.tarn/out/<name>.export.json` | The export that the bytes are of: its [plan](reader.md#shared-definitions), its frames and the digest of its graph |
-| `.tarn/out/<name>.unverified` | There while no proof of the bytes beside it was checked |
-| `.tarn/out/<name>.costs.json` | What every case of the manifest [costs under each plan](testing.md#what-a-setting-is-worth) of the build |
-| `.tarn/Statements.lean` | The final Lean statement |
+| `out/<name>.sol` | Standalone Solidity export for a single runtime |
+| `out/<name>.export.json` | The export that the bytes are of: its [plan](reader.md#shared-definitions), its frames and the digest of its graph |
+| `out/<name>.unverified` | There while no proof of the bytes beside it was checked |
+| `out/<name>.costs.json` | What every case of the manifest [costs under each plan](testing.md#what-a-setting-is-worth) of the build |
+| `src/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
-| `.tarn/out/<Name>Codes.sol` | For a bundle or a runtime with a ROM, `verify` of every code hash that the theorem assumes |
+| `out/<Name>Codes.sol` | For a bundle or a runtime with a ROM, `verify` of every code hash that the theorem assumes |
 
-A project with `kind = "tx"` writes `out/<Name>.abi.json`, `out/I<Name>.sol`
+A contract with storage writes `out/<Name>.abi.json`, `out/I<Name>.sol`
 and `out/<Name>Deploy.sol` instead. [TxProbe.lean](../../src/project/TxProbe.lean)
 reads what they declare in the process that checks the claim. It loads the
 project as data and imports only [Tables.lean](../../formal/Tarn/Tx/Tables.lean)
@@ -40,8 +40,8 @@ of the frontend, since Lean copies into memory what a process maps twice. The
 library holds the bytes that were checked in memory. See
 [interface.rs](../../src/project/interface.rs).
 
-`tarn build` makes a layout in a directory of its own (`.tarn/stage-*`) and
-moves it to `.tarn/out/` once its proof is checked. The output of the build
+`tarn build` makes a layout in a directory of its own (`src/stage-*`) and
+moves it to `out/` once its proof is checked. The output of the build
 before is removed ahead of the first proof, so a build that finds none leaves no
 output. With `--fast` or `--no-verify` the layout is moved without a proof, and
 `<name>.unverified` stays beside it until `tarn build --proof-only` has checked

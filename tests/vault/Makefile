@@ -10,7 +10,7 @@ RUN := cargo run --offline --release -p evmrun --example vault
 .PHONY: check layout regen tamper audit osaka
 
 check: tamper
-	cd formal && lake build +Spec +Negative
+	cd src && lake build +Spec +Negative
 	$(TARN) audit --claim Spec.VaultSpec.deposit_result --strict-axioms
 	$(RUN)
 
@@ -27,8 +27,8 @@ tamper: regen
 
 layout:
 	mkdir -p out
-	cd formal && lake build +Main +Tarn.Tx.Generate
-	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd src && lake build +Main +Tarn.Tx.Generate
+	cd src && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
 
 regen: layout

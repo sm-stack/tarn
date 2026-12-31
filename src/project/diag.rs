@@ -62,7 +62,7 @@ fn signed(text: &str, tx: bool) -> Option<&'static str> {
     };
     Some(match operator().or_else(mismatch)? {
         (Number::Unsigned(n), _) | (_, Number::Unsigned(n)) if n != 256 => {
-            "U8 to U248 are types of storage fields and members of structs. A value of one is a U256: write `(x : U256)`, and the width in the signature, as in `@[external \"f(uint128)(uint256)\"]`."
+            "U8 to U248 are types of storage fields and members of structs. A value of one is a U256: write `(x : U256)`, and the width in the signature, as in `contract [f \"f(uint128)(uint256)\"]`."
         }
         (Number::Signed(a), Number::Signed(b)) if a != b => if tx {
             "Both sides have one width. Widen the narrower one, which always fits: `let c ← a.toI256 + b`. A narrower type takes a wide number through a check: `let n ← x.toI24`."
@@ -82,7 +82,7 @@ fn signed(text: &str, tx: bool) -> Option<&'static str> {
 /// What a stateful project refuses, by the text of Lean's error, and what to
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
-    ("E019", &["did not finish an equation"], "Give the kernel more work: write `set_option tarn.kernelHeartbeats 2000000` on the line before tx_dispatch. Helpers need no splitting for this."),
+    ("E019", &["did not finish an equation"], "Give the kernel more work: write `set_option tarn.kernelHeartbeats 2000000` on the line before contract. Helpers need no splitting for this."),
     ("E019", &["has type\n  Address\nbut is expected to have type\n  Nat", "has type\n  Nat\nbut is expected to have type\n  Address"], "`caller` returns a word (Nat), and a field or parameter of type address is an Address. Turn the word into one: `owner = Address.ofWord sender`. Where a word is asked for, as in a List Nat, write `owner.val`."),
     ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` from turn to turn."),
     ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
@@ -93,15 +93,15 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads, computes and returns. A read-only method that also tests, with Core.req or if, is a Query, and one that writes, calls or runs a loop is a Tx."),
     ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
     ("E019", &[".match_"], "Write the match as if and else on words."),
-    ("E019", &["unsupported Tx primitive"], "If this is a helper of another file, write `tx_inline <helper>` before tx_dispatch. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
+    ("E019", &["unsupported Tx primitive"], "If this is a helper of another file, write `tx_inline <helper>` before contract. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
     ("E019", &["tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare two U256, two Address or two Bool: `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
     ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
     ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as one of these types, with the type written: `let mut any : Bool := false`."),
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw. What it throws is `[]` or an error of error!, as in `throw (MyError old)`."),
-    ("E019", &["expected @[external]"], "Put @[external \"name(types)(results)\"] before each function that tx_dispatch lists."),
-    ("E019", &["expected Tx, View or Query with"], "Give the function one parameter for each type of its signature, and the result Tx, View or Query."),
+    ("E019", &["conflicting ABI signature for"], "Use the same ABI signature for this handler in every contract table. Give different selectors separate wrapper functions."),
+    ("E019", &["expected Pure, View or Tx with"], "Give the function one parameter for each type of its signature, and the result Pure, View or Tx."),
     ("E019", &["unsupported Tx argument"], "The parameter types are uint8 to uint256, int8 to int256, address, bool, bytes32, uint256[], bytes32[], address[], bytes, a tuple of an abi_struct! and an array of such tuples."),
-    ("E019", &["a method that returns", "a method returns Unit"], "Return the one value itself: a U256, Address, Bool, Bytes32 or signed word. A U256 can have a narrower type in the signature, uint8 to uint248, and reverts if it does not fit. For several return List Nat, one word for each, and write their types in @[external \"..\"]. A method without results returns Unit."),
+    ("E019", &["a method that returns", "a method returns Unit"], "Return the one value itself: a U256, Address, Bool, Bytes32 or signed word. A U256 can have a narrower type in the signature, uint8 to uint248, and reverts if it does not fit. For several return List Nat, one word for each, and write their types in the contract signature. A method without results returns Unit."),
     ("E019", &["a constructor takes U256", "expected Address, Bool or U256"], "Use U256, Address or Bool here."),
     ("E019", &["with struct! to keep it in storage", "with abi_struct! to use it here"], "abi_struct! is for arguments, events and errors, and struct! for the values of a mapping. A struct that is both is declared twice, under two names."),
     ("E019", &["has type\n  Nat\nbut is expected to have type\n  At ", "has type\n  At "], "A handle comes from `at`: `let m ← Vault.market.at id`, then `Market.fee.getAt m`. A slot that is a number is no handle, and the handle of one struct is none of another."),
@@ -154,8 +154,6 @@ pub(super) enum Class {
     /// A test or profile that the source does not satisfy, or that needs more
     /// gas than a transaction has.
     Workload,
-    /// The runtime of a trial answers what the source does not.
-    Miscompile,
     /// A trial or a proof failed where it should not.
     Internal,
 }
@@ -167,7 +165,6 @@ impl fmt::Display for Class {
             Self::Config => "config error",
             Self::Source => "source error",
             Self::Workload => "workload error",
-            Self::Miscompile => "miscompile",
             Self::Internal => "internal error",
         })
     }
@@ -270,8 +267,8 @@ pub(super) fn snippet(root: &Path, at: &str) -> Option<String> {
         .parse::<usize>()
         .ok()?
         .checked_sub(1)?;
-    // The sources of a stateful project are in `formal/`.
-    let (dir, path) = path.split_once('/').filter(|(dir, _)| matches!(*dir, "src" | "formal"))?;
+    // The sources of a stateful project are in `src/`.
+    let (dir, path) = path.split_once('/').filter(|(dir, _)| *dir == "src")?;
     let src = root.join(dir).canonicalize().ok()?;
     let file = src.join(path).canonicalize().ok()?;
     if !file.starts_with(src) || !path.ends_with(".lean") || !file.is_file() {
@@ -306,7 +303,7 @@ impl<'a> Diag<'a> {
             (
                 "E018",
                 "Tarn.toml",
-                "Move the literal tables to a ROM: set external_rom = true under [build] and rebuild. A contract with satellites cannot have one, so change or reorder the table there.",
+                "No checked layout covers this copy. Inspect the account pin and the literal table layout.",
             )
         } else if has(&[
             "core hash mismatch",
@@ -372,7 +369,7 @@ impl<'a> Diag<'a> {
             "include ABI signatures",
             "unknown ABI function",
         ]) {
-            ("E002", "src/Main.lean", "Add @[external] to the entry function or set entry in Tarn.toml to an existing Lean definition.")
+            ("E002", "src/Main.lean", "List the method in contract or set entry in Tarn.toml to an existing Lean definition.")
         } else if has(&[
             "ABI parameters",
             "ABI signature",
@@ -415,7 +412,7 @@ impl<'a> Diag<'a> {
                 "src/Main.lean",
                 "Guard the access with require! i < n.",
             )
-        } else if has(&[crate::PAST_LIMIT]) {
+        } else if has(&["past its limit after"]) {
             // Its message counts stack layouts, which the next ones look for.
             ("E008", "src/Main.lean", LIMIT_HINT)
         } else if has(&[
@@ -435,7 +432,7 @@ impl<'a> Diag<'a> {
             (
                 "E009",
                 "src/Main.lean",
-                "Try tarn build --runs 0, or opt = \"size\" in Tarn.toml of a stateful project, or split the contract. To measure the code as it is, build with --allow-oversize.",
+                "Try tarn build --runs 0, or opt = \"size\" in Tarn.toml for View or Tx methods, or split the contract. To measure the code as it is, build with --allow-oversize.",
             )
         } else if has(&["cannot read a loop", "inside a loop's body", "nested loop"]) {
             (
@@ -454,8 +451,7 @@ impl<'a> Diag<'a> {
                 },
             )
         } else if has(&[
-            "tarn_path",
-            "tarn_rev",
+            "src/lakefile.toml",
             "cannot run \"lake\"",
             "different Tarn package",
             "lean-toolchain",
@@ -524,9 +520,9 @@ impl<'a> Diag<'a> {
         })
     }
 
-    /// The same for a stateful project, whose sources Lean names from formal/.
+    /// The same for a stateful project, whose sources Lean names from src/.
     /// The first error decides: those below it often follow from it. Many
-    /// stand at the command that reads the entry, such as `tx_dispatch`.
+    /// stand at the command that reads the entry, such as `contract`.
     fn classify_tx(message: &'a str) -> Option<Self> {
         let lines = format!("\n{message}");
         let first = lines.split("\nerror: ").skip(1).find_map(|error| {
@@ -535,7 +531,7 @@ impl<'a> Diag<'a> {
             let (line, column, text) = (parts.next()?, parts.next()?, parts.next()?);
             let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
             (digits(line) && digits(column))
-                .then(|| (format!("formal/{file}.lean:{line}:{column}"), text))
+                .then(|| (format!("src/{file}.lean:{line}:{column}"), text))
         });
         if let Some((location, text)) = first {
             if unbound(text) {
@@ -551,11 +547,7 @@ impl<'a> Diag<'a> {
         }
         // A code that is not split is over the limit first, whatever else is said.
         let size = message.split_once(super::facets::NO_SPLIT).and_then(|(size, _)| Self::classify(size));
-        let mut other = size.map(|size| Self { message, ..size }).or_else(|| Self::classify(message))?;
-        if other.location.starts_with("src") {
-            other.location = other.location.replacen("src", "formal", 1);
-        }
-        Some(other)
+        size.map(|size| Self { message, ..size }).or_else(|| Self::classify(message))
     }
 }
 
@@ -593,7 +585,7 @@ pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error
     }
     let message = error.to_string();
     match Diag::classify_tx(&message) {
-        Some(d) => match at_dispatch(Path::new(".."), &d.location).filter(|l| l.starts_with("tx_") || !d.hint.contains("tx_dispatch")) {
+        Some(d) => match at_dispatch(Path::new(".."), &d.location).filter(|l| l.starts_with("contract reads") || !d.hint.contains("contract")) {
             Some(line) => format!("{d}\n  {line}").into(),
             None => match snippet(Path::new(".."), &d.location).filter(|code| !code.is_empty()) {
                 Some(code) => format!("{d}\n  {} | {code}", d.location).into(),
@@ -604,7 +596,7 @@ pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error
     }
 }
 
-/// What the place `at` in a list of `tx_dispatch` says. The library puts an
+/// What the place `at` in a list of `contract` says. The library puts an
 /// error at the method that has it, and one of the whole table at column 0.
 fn at_dispatch(root: &Path, at: &str) -> Option<String> {
     let (file, rest) = at.split_once(".lean:")?;
@@ -613,148 +605,18 @@ fn at_dispatch(root: &Path, at: &str) -> Option<String> {
     let source = fs::read_to_string(root.join(format!("{file}.lean"))).ok()?;
     let lines: Vec<_> = source.lines().collect();
     // The list can go on below the line of the command.
-    let command = lines.get(..=row)?.iter().rposition(|l| l.starts_with("tx_dispatch "))?;
+    let command = lines.get(..=row)?.iter().rposition(|l| l.starts_with("contract "))?;
     if lines[command + 1..=row].iter().any(|l| !l.starts_with(' ')) {
         return None;
     }
     if (row, column) == (command, 0) {
-        return Some("The line is that of tx_dispatch, which reads every method. Take methods out of its list to find the one at fault.".into());
+        return Some("The line is that of contract, which reads every method. Take methods out of its list to find the one at fault.".into());
     }
     let name: String = lines[row].chars().skip(column).take_while(|c| !c.is_whitespace() && !",]".contains(*c)).collect();
-    Some(format!("tx_dispatch reads `{name}` here, with the helpers it uses."))
+    Some(format!("contract reads `{name}` here, with the helpers it uses."))
 }
 
 /// `message` with its place in the source, by the spans of the build in `dir`.
-fn in_build(p: &super::Project, dir: &str, message: &str) -> Option<String> {
-    let site = super::spans::saved(p, dir, message)?;
-    Some(format!("{site} in {}: {message}", p.entry))
-}
-
-/// An error about the layout in `dir`, located before the layout is gone.
-pub(super) fn placed(p: &super::Project, dir: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    let message = error.to_string();
-    let open = Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':'));
-    match dir.to_str().filter(|_| open && !error.is::<Failure>() && !error.is::<super::Unfinished>()).and_then(|dir| in_build(p, dir, &message)) {
-        Some(located) => located.into(),
-        None => error,
-    }
-}
-
-// Most errors already have a more precise site from the reader or graph.
-// For refusals outside layout (including size checks), consult the matching
-// published runtime, then the current export's declaration positions.
-pub(super) fn locate(
-    p: &super::Project,
-    cmd: &str,
-    error: Box<dyn std::error::Error>,
-) -> Box<dyn std::error::Error> {
-    let error = super::optimize::surface(error);
-    if error.is::<Failure>() {
-        return error;
-    }
-    let message = error.to_string();
-    if refused(&message) {
-        if let Some(places) = p.blame() {
-            let (at, name) = &places[0];
-            let calls: String = places[1..].iter().map(|(at, name)| format!("\n  called at {at} in {name}")).collect();
-            return format!("{at} in {name}: {}{calls}", reason(&message)).into();
-        }
-    }
-    if !Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':')) {
-        return elaborated(&message).map_or(error, Into::into);
-    }
-    let dir = if cmd == "test" { "test" } else { "out" };
-    if let Some(located) = in_build(p, dir, &message) {
-        return located.into();
-    }
-    let module = if cmd == "check" || message.contains("+DryRun") {
-        "DryRun"
-    } else {
-        "Export"
-    };
-    if let Some(source) = current_source(module) {
-        if let Some((name, at)) = declaration(&source, &p.entry, &message) {
-            return format!("{at} in {name}: {message}").into();
-        }
-    }
-    error
-}
-
-/// Whether the reader refuses the source and names no expression of it.
-fn refused(message: &str) -> bool {
-    let named = message.lines().any(|line| source_location(line).is_some_and(|at| line.contains(&format!("{at} in "))));
-    !named && ["While reading ", "the reader cannot", "tarn_do: ", "unsupported ABI array operation"].iter().any(|key| message.contains(key))
-}
-
-/// Whether a line is of Lake and says nothing of the source.
-fn of_lake(line: &str) -> bool {
-    line.starts_with('"')
-        || line.contains(" has an error of its own above")
-        || ["✖", "✔", "ℹ", "⚠", "trace: ", "Some required targets", "- DryRun", "- Export", "error: build failed"].iter().any(|key| line.starts_with(key))
-}
-
-/// What the reader says, without the lines of Lake around it and without its
-/// places, which are of the module that Tarn writes.
-fn reason(message: &str) -> String {
-    let mut kept = Vec::new();
-    for line in message.lines().filter(|line| !of_lake(line) && !line.starts_with("warning: ")) {
-        let text = line.strip_prefix("error: ").and_then(|l| l.split_once(".lean:")).and_then(|(_, l)| l.splitn(3, ':').nth(2));
-        let text = text.map_or(line, str::trim_start);
-        if !(text.starts_with("While reading ") && text.contains(" at DryRun.lean:")) {
-            kept.push(text);
-        }
-    }
-    kept.join("\n").trim().to_owned()
-}
-
-/// Lean's own errors of the source, which name their places, or the message
-/// as it is where there is none.
-fn elaborated(message: &str) -> Option<String> {
-    let kept: Vec<_> = message.lines().filter(|line| !of_lake(line)).collect();
-    let first = kept.iter().position(|line| line.starts_with("error: src/"))?;
-    let text = kept[first..].join("\n");
-    Some(text.trim_start_matches("error: ").trim_end().to_owned())
-}
-
-// A failed elaboration can leave a previous run's side file behind.
-fn current_source(module: &str) -> Option<String> {
-    let path = format!("{module}.source");
-    let written = fs::metadata(&path).ok()?.modified().ok()?;
-    for file in super::sources().ok()? {
-        if fs::metadata(file).ok()?.modified().ok()? > written {
-            return None;
-        }
-    }
-    fs::read_to_string(path).ok()
-}
-
-fn declaration<'a>(source: &'a str, entry: &str, message: &str) -> Option<(&'a str, &'a str)> {
-    let root = super::spans::wrapper(source).unwrap_or(entry);
-    let mut target = root;
-    let mut fallback = None;
-    for row in source.lines() {
-        let mut fields = row.split_whitespace();
-        let (Some(name), Some(op), Some(at)) = (fields.next(), fields.next(), fields.next()) else {
-            continue;
-        };
-        if root != entry && name == root && op == "apply" && target == root {
-            target = fields.next()?;
-        }
-        if op == "site.def" {
-            if message
-                .split_whitespace()
-                .any(|s| s.trim_end_matches(':') == name)
-            {
-                return Some((name, at));
-            }
-            if name == target || name == root {
-                fallback = Some((name, at));
-            }
-        }
-    }
-    fallback
-}
-
 fn render_at(root: &Path, message: &str) -> String {
     let Some(d) = Diag::classify(message) else {
         return message.to_owned();
@@ -820,53 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_without_a_place_is_the_readers_to_find() {
-        // Arrange
-        let entry = "While reading f.entry at DryRun.lean:39:0\nthe reader cannot read Tarn.Domain.uint: it is no number";
-        let lake = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\ntrace: .> LEAN_PATH=/x lean\nerror: DryRun.lean:37:0: unsupported ABI array operation. Use size\nSome required targets logged failures:\n- DryRun\nerror: build failed";
-        let placed = "src/Main.lean:4:2 in f: While reading f\nthe reader cannot read this";
-        let own = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\nerror: src/Main.lean:9:4: Invalid pattern\n  a\nerror: DryRun.lean:27:0: f has an error of its own above: the contract is not read\nerror: build failed";
-
-        // Act and assert
-        assert!(refused(entry) && refused(lake) && !refused(placed) && !refused(own) && !refused("out of memory"));
-        assert_eq!(reason(entry), "the reader cannot read Tarn.Domain.uint: it is no number");
-        assert_eq!(reason(lake), "unsupported ABI array operation. Use size");
-        assert_eq!(elaborated(own).unwrap(), "src/Main.lean:9:4: Invalid pattern\n  a");
-        assert_eq!(elaborated(lake), None);
-    }
-
-    #[test]
-    fn pure_hints_match_texts_of_the_library() {
-        for (text, part) in [
-            ("src/A.lean:1:2: Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`", "a[i] := v.val"),
-            ("the reader cannot read Tarn.Domain.uint: it is not a number", "Array.replicate 4 0"),
-            ("src/A.lean:1:2: unsupported ABI array operation. Use size", "CallArray U256"),
-            ("the reader cannot read _: which arm of a match it takes is not known", "`if` and `else`"),
-            ("the reader cannot read Nat.succ _: it is not a number", "`if` and `else`"),
-            ("While reading f, the reader cannot compile Nat.pow on runtime values", "Tarn.wexp"),
-            ("src/A.lean:1:2 in f: tarn_do: unsupported pure helper 'Nat.gcd'", "a helper of your own"),
-            ("src/A.lean:1:2: Tarn: unbounded loops are unsupported", "for i in [0:n] do"),
-            (&format!("the reader cannot read the number {TWO_256}: a word is below 2^256"), "Checked.Operand.pack"),
-        ] {
-            let d = Diag::classify(text).unwrap();
-            assert!(d.hint.contains(part), "{text}: {}", d.hint);
-        }
-    }
-
-    #[test]
-    fn declaration_follows_dispatch_and_named_helpers() {
-        let rows = "add.entry wrapper\nadd.entry apply src/Main.lean:2 add\nadd site.def src/Main.lean:3:4 add\nf site.def src/Math.lean:5:4 f";
-        assert_eq!(
-            declaration(rows, "add", "EIP-170"),
-            Some(("add", "src/Main.lean:3:4"))
-        );
-        assert_eq!(
-            declaration(rows, "add", "atomic frame f exceeds EIP-170"),
-            Some(("f", "src/Math.lean:5:4"))
-        );
-    }
-
-    #[test]
     fn public_codes_and_hints() {
         for (i, message) in [
             "While reading f, the reader cannot read this expression",
@@ -881,7 +696,7 @@ mod tests {
             "the reader cannot read a loop",
             "Nat's own arithmetic",
             "TOML parse error at line 2",
-            "check tarn_path in Tarn.toml",
+            "check the path in src/lakefile.toml",
             "src/A.lean:2: prohibited Lean token",
             "core hash mismatch for Check.lean",
             "missing or inconsistent proof files",
@@ -896,13 +711,13 @@ mod tests {
             assert!(d.to_string().contains(message) && d.to_string().contains("Hint: "));
         }
         let table = render(&tarn::copies::refusal(7));
-        assert!(table.starts_with("[E018] Tarn.toml") && table.contains("external_rom = true"), "{table}");
+        assert!(table.starts_with("[E018] Tarn.toml") && table.contains("account pin"), "{table}");
         let msg =
             "src/Math.lean:12:4 in f: stack arrangement\n  How to fix: shorten the expression";
         let d = Diag::classify(msg).unwrap();
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
-        let limit = format!("no deployable layout (EIP-170 limit 24576 B)\n{} 7 stack layouts and 3 sums of bounds", crate::PAST_LIMIT);
+        let limit = format!("no deployable layout (EIP-170 limit 24576 B)\n{} 7 stack layouts and 3 sums of bounds", "past its limit after");
         let d = Diag::classify(&limit).unwrap();
         assert_eq!((d.code, d.hint), ("E008", LIMIT_HINT));
         assert!(Diag::classify("Usage: tarn").is_none());
@@ -915,14 +730,13 @@ mod tests {
     fn every_error_with_a_code_or_a_class_says_whose_it_is() {
         // Arrange: what a user's test is called must not pick a code.
         let typed = |class, text: &str| -> Box<dyn std::error::Error> { Failure::new(class, text).into() };
-        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 9] = [
+        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 8] = [
             (typed(Class::Usage, super::super::cli::HELP), "Usage: tarn <command>", Some(Class::Usage)),
             (typed(Class::Config, "unknown ABI function f"), "config error · [E002]", Some(Class::Config)),
             ("a: returns in Tarn.toml: bad digit".into(), "config error · [E012]", Some(Class::Config)),
             ("build.frames: unknown definition f".into(), "config error · [E012]", Some(Class::Config)),
             ("exceeds EIP-170".into(), "source error · [E009]", Some(Class::Source)),
             (typed(Class::Workload, "test 'EIP-170' differs"), "workload error · test", Some(Class::Workload)),
-            (typed(Class::Miscompile, "test 'EIP-170' differs"), "miscompile · test", Some(Class::Miscompile)),
             (typed(Class::Internal, "timeout"), "internal error · timeout", Some(Class::Internal)),
             ("3 failed".into(), "3 failed", None),
         ];
@@ -995,7 +809,7 @@ mod tests {
             ("an array to write is one of Address, U256, Bytes32 or an abi_struct!", "logBytes and encoded"),
             ("a call and an event write no array of (address,bytes), whose elements have tails. Write it with `encoded`", "their places first"),
             ("Order is a place in the calldata, which an error does not write", "take the place itself"),
-            ("expected @[external]", "name(types)(results)"),
+            ("conflicting ABI signature for pay", "same ABI signature"),
             ("unsupported Tx argument string", "address[]"),
             ("failed to synthesize instance of type class\n  Element Tx.Byte", "Tx.forward"),
             ("expected Address, Bool, U256, Bytes32 or I8 through I256", "An error takes no U8"),
@@ -1003,10 +817,10 @@ mod tests {
         ] {
             let message = failed(&format!("error: Main.lean:16:0: {error}"));
             let d = Diag::classify_tx(&message).unwrap();
-            assert_eq!((d.code, d.location.as_str()), ("E019", "formal/Main.lean:16:0"), "{error}");
+            assert_eq!((d.code, d.location.as_str()), ("E019", "src/Main.lean:16:0"), "{error}");
             assert!(d.hint.contains(hint), "{error}: {}", d.hint);
             let shown = d.to_string();
-            assert!(shown.starts_with("[E019] formal/Main.lean:16:0") && shown.contains(error), "{shown}");
+            assert!(shown.starts_with("[E019] src/Main.lean:16:0") && shown.contains(error), "{shown}");
             assert_eq!(render(&shown), shown);
         }
     }
@@ -1032,7 +846,7 @@ mod tests {
             let (tx, pure) = (Diag::classify_tx(&own).unwrap(), Diag::classify(&other).unwrap());
 
             // Assert
-            assert_eq!((tx.code, tx.location.as_str()), ("E019", "formal/Main.lean:7:10"), "{error}");
+            assert_eq!((tx.code, tx.location.as_str()), ("E019", "src/Main.lean:7:10"), "{error}");
             assert_eq!((pure.code, pure.location.as_str()), ("E001", "src/Main.lean:5:10"), "{error}");
             assert!(tx.hint.contains(stateful), "{error}: {}", tx.hint);
             assert!(pure.hint.contains(stateless), "{error}: {}", pure.hint);
@@ -1050,7 +864,7 @@ mod tests {
         assert!(Diag::classify_tx(&own).is_none());
         let try_ = failed(&format!("error: Main.lean:10:2: Tarn: try is unsupported, reverts must propagate\n{helper}"));
         let d = Diag::classify_tx(&try_).unwrap();
-        assert_eq!(d.location, "formal/Main.lean:10:2");
+        assert_eq!(d.location, "src/Main.lean:10:2");
 
         let blocks = "error: Statements.lean:17:48: dispatch has 3 blocks to name and 2 names. Leave the list out, or name the blocks: one for each method in the order of the table, and one more for each way to go on after a call";
         assert!(Diag::classify_tx(blocks).unwrap().hint.contains("after its method"));
@@ -1070,7 +884,7 @@ mod tests {
         let reader = "error: src/Main.lean:3:0: the reader cannot read f";
         assert_eq!(Diag::classify(reader).unwrap().code, "E001");
         let oversize = Diag::classify_tx("the runtime has 24577 B and exceeds EIP-170 (24576 B)").unwrap().to_string();
-        assert!(oversize.starts_with("[E009] formal/Main.lean"), "{oversize}");
+        assert!(oversize.starts_with("[E009] src/Main.lean"), "{oversize}");
         assert!(oversize.contains("opt = \"size\"") && oversize.contains("--allow-oversize"), "{oversize}");
         let unsplit = crate::project::facets::no_split(24577, 24576, "asked for Facet0: no stack arrangement");
         let unsplit = Diag::classify_tx(&unsplit).unwrap().to_string();
@@ -1080,13 +894,13 @@ mod tests {
     #[test]
     fn an_error_at_the_dispatch_says_how_to_go_on() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir(tmp.path().join("formal")).unwrap();
-        fs::write(tmp.path().join("formal/Main.lean"), "def m := 0\ntx_dispatch dispatch [m,\n  pay]\ndef n := 0\n").unwrap();
-        for (at, expected) in [("2:0", "every method"), ("2:22", "reads `m` here"), ("3:2", "reads `pay` here")] {
-            let said = at_dispatch(tmp.path(), &format!("formal/Main.lean:{at}")).unwrap();
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        fs::write(tmp.path().join("src/Main.lean"), "def m := 0\ncontract dispatch [m,\n  pay]\ndef n := 0\n").unwrap();
+        for (at, expected) in [("2:0", "every method"), ("2:19", "reads `m` here"), ("3:2", "reads `pay` here")] {
+            let said = at_dispatch(tmp.path(), &format!("src/Main.lean:{at}")).unwrap();
             assert!(said.contains(expected), "{said}");
         }
-        for at in ["formal/Main.lean:1:4", "formal/Main.lean:4:0", "formal/Main.lean:9:0", "Tarn.toml"] {
+        for at in ["src/Main.lean:1:4", "src/Main.lean:4:0", "src/Main.lean:9:0", "Tarn.toml"] {
             assert_eq!(at_dispatch(tmp.path(), at), None, "{at}");
         }
     }

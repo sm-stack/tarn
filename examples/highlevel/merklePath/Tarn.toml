@@ -1,5 +1,5 @@
 name = "verify"
-tarn_path = "../../.."
+entry = "TypedVerify"
 
 [[test]]
 name = "empty path"

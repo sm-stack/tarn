@@ -6,8 +6,8 @@ TARN := ../../target/release/tarn
 .PHONY: check regen tidy audit
 
 check: regen tidy
-	cd formal && lake build +Negative
-	cd formal && lake env lean ../Parts.lean
+	cd src && lake build +Negative
+	cd src && lake env lean ../Parts.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test memtable -- --ignored
 
 # Both orders of a handover keep the store and drop the remainder test.

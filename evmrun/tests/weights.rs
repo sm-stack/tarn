@@ -68,7 +68,7 @@ fn paid(built: &Built) -> impl Fn(u32) -> i64 + '_ {
 fn the_method_with_the_weight_keeps_its_code() {
     let plain = lean("weights", "plain", PLAIN);
     let even = lean("weights", "even", &format!("{PLAIN} --max-regress {REGRESS}"));
-    let proved = load_code("../tests/weights/formal/Witness.hex");
+    let proved = load_code("../tests/weights/src/Witness.hex");
     let stake = selector("stake(uint256)");
     let both = lean("weights", "both", &format!("{PLAIN} --max-regress {REGRESS} --weight 0x{stake:08x}=20"));
 

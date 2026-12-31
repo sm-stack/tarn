@@ -1,0 +1,10 @@
+name = "mldsa"
+defaultTargets = ["Main"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Main"
+roots = ["Decode", "Keccak", "Main", "Ntt", "Params", "Shake", "Statements", "Tables", "Witness"]

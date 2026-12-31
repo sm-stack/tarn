@@ -1,7 +1,7 @@
-import Tarn.Prelude
+import Tarn
 open Tarn Tarn.Prelude
 
-error! InvalidProof()
+error! InvalidProof
 
 structure Totals where
   sum : Word
@@ -12,7 +12,8 @@ structure Totals where
   if p.product = 0 then revert! InvalidProof
   return ⟨wadd p.sum p.product, wmul p.sum p.product⟩
 
-@[external "totals(uint256,uint256)(uint256,uint256)"]
 def totals (a b : Word) : May Totals := kernel_do
   let first ← step ⟨a,b⟩
   step first
+
+contract [totals "totals(uint256,uint256)(uint256,uint256)"]

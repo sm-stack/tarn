@@ -1,5 +1,4 @@
 name = "tails"
-tarn_path = "../../.."
 
 [[test]]
 name = "three squares"

@@ -87,7 +87,7 @@ dispatch paths and input distributions can differ from the estimate.
 ## Protocol and deployment
 
 The dense input starts with a 32-byte function ID. A satellite rejects an
-unknown ID. The protocol has no Solidity selector. An `@[external]` method
+unknown ID. The protocol has no Solidity selector. An `contract` method
 still uses the normal Solidity selector.
 
 * **Word helpers** take consecutive words and return fixed-width words.
@@ -113,7 +113,7 @@ still uses the normal Solidity selector.
   window at its original byte offsets, rounding its end up to a whole word.
   Dynamic offsets and slices that overlap the prefix remain local.
 
-Main is `.tarn/out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
+Main is `out/<name>.hex`. Satellite files use `sat_N.hex`; each runtime
 has a matching creation file and plan. `bundle.json` records frame membership,
 routes, sizes, weights, Keccak-256 digests and addresses. Tarn derives each
 satellite address from the standard CREATE2 proxy, a zero salt and the hash

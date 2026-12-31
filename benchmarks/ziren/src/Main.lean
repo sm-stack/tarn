@@ -1,3 +1,4 @@
+import Tarn
 import Whir
 import Reduction
 import Jagged
@@ -232,3 +233,8 @@ def verify : Pure (List Nat) := Pure.withCall <| tarn_do
     let finalState ← Whir.rounds points wh initialClaim lambda
     require! (finalState[Query.result]) != 0
     return [1]
+
+/-- The ordered entry verifies the packed calldata without changing storage. -/
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)
+
+plain_kernel dispatch

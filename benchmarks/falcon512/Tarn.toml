@@ -1,6 +1,5 @@
 name = "falcon512"
-entry = "verify"
-tarn_path = "../.."
+entry = "dispatch"
 
 [[profile]]
 name = "ETHFALCON KAT 16"

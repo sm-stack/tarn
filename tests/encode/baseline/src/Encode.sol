@@ -19,7 +19,7 @@ interface ITarget {
     function pay(uint8 kind, address[] calldata targets) external returns (bool);
 }
 
-/// What tests/encode/formal/Main.lean says, as one would write it here.
+/// What tests/encode/src/Main.lean says, as one would write it here.
 contract Encode {
     event SafeSetup(address indexed initiator, address[] owners, uint256 threshold, address initializer, address fallbackHandler);
     event SafeMultiSigTransaction(address to, uint256 value, bytes data, uint8 operation, bytes signatures);

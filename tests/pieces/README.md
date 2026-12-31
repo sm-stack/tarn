@@ -54,7 +54,7 @@ then copies as many bytes, and where the length is `wand size 0xffffffff` each h
 a node of its own. The checker of the code learns a length from its test alone, so
 the two have to be one node, before a list opens and while it is open.
 
-[Statements.lean](formal/Statements.lean) proves the runtime for calldata of
+[Statements.lean](src/Statements.lean) proves the runtime for calldata of
 any length and every answer of the accounts called. That the bytes are what
 Solidity's `abi.encode` gives is tested and not proved.
 [Negative.lean](formal/Negative.lean) and those of [marked](marked/formal/Negative.lean),
