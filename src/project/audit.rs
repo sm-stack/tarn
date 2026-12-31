@@ -603,6 +603,16 @@ mod tests {
         root[copy] = 0x50;
         assert!(bundle.term(&root).is_err());
         assert!(Bundle::procedures(vec![named(&size), named(&size)]).is_err());
+
+        let table = RemoteProcedure::from_array(&[0x5b, 0x36, 0x5f, 0x52, 0x56], 0, 3).unwrap();
+        let mut root = size.stub(0, 128).unwrap();
+        let entry = root.len();
+        root.extend(table.stub(entry, 64).unwrap());
+        let bundle = Bundle::procedures(vec![named(&size), named(&table)]).unwrap();
+        assert!(bundle.term(&root).unwrap().contains("some 96"));
+        // The copied calldata must start immediately beyond the table.
+        root[entry + 4] -= 32;
+        assert!(bundle.term(&root).is_err());
     }
 
     #[test]

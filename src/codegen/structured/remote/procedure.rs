@@ -14,6 +14,9 @@ pub struct Procedure {
     pub args: usize,
     pub results: usize,
     pub calldata: bool,
+    // A nonempty fixed array uses a single in-place byte window.
+    // Neither its address nor its elements are scalar arguments.
+    window: usize,
 }
 
 fn patch(code: &mut [u8], at: usize, label: usize) -> Result<(), String> {
@@ -31,10 +34,31 @@ impl Procedure {
         args: usize,
         results: usize,
     ) -> Result<Self, String> {
+        Self::relocate(body, base, args, results, 0)
+    }
+
+    /// The local frame addresses its array relative to zero. Only the
+    /// caller knows the absolute base. Keep the return PC on its stack.
+    pub fn from_array(body: &[u8], base: usize, count: usize) -> Result<Self, String> {
+        let window = count.checked_mul(32).filter(|&n| n != 0).ok_or("invalid array size")?;
+        Self::relocate(body, base, 0, 0, window)
+    }
+
+    fn relocate(
+        body: &[u8],
+        base: usize,
+        args: usize,
+        results: usize,
+        window: usize,
+    ) -> Result<Self, String> {
         if body.first() != Some(&0x5b) || args > 1023 || results > 1023 || body.len() > CODE_LIMIT {
             return Err("invalid procedure frame".into());
         }
         let mut code = Vec::new();
+        if window != 0 {
+            push(&mut code, window);
+            code.extend([0x5f, 0x5f, 0x37]);
+        }
         for j in (0..args).rev() {
             push(&mut code, 32 * j);
             code.push(0x35);
@@ -47,7 +71,7 @@ impl Procedure {
         let mut previous = None;
         let mut pc = 0;
         let mut calldata = false;
-        let prefix = 32 * args;
+        let prefix = window.max(32 * args);
         while pc < body.len() {
             let op = body[pc];
             let after = next(body, pc)?;
@@ -57,6 +81,7 @@ impl Procedure {
                 0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x5b | 0x5f..=0x9f | 0xfd => {
                     code.extend(&body[pc..after])
                 }
+                0x51 | 0x52 if window != 0 => code.push(op),
                 0x35 => {
                     calldata = true;
                     // A literal offset can be relocated at compile time.
@@ -153,7 +178,7 @@ impl Procedure {
             push(&mut code, 32 * j);
             code.push(0x52);
         }
-        push(&mut code, 32 * results);
+        push(&mut code, window.max(32 * results));
         code.extend([0x5f, 0xf3]);
         if code.len() > CODE_LIMIT {
             return Err("procedure exceeds account limit".into());
@@ -164,6 +189,7 @@ impl Procedure {
             args,
             results,
             calldata,
+            window,
         })
     }
 
@@ -175,17 +201,18 @@ impl Procedure {
     /// appended. A word-only procedure accepts the ordinary padded call.
     pub fn prefix(&self) -> usize {
         if self.calldata {
-            self.args * 32
+            self.window.max(self.args * 32)
         } else {
             0
         }
     }
 
     /// Replace the entry JUMPDEST at `pc` with a returning call. The
-    /// scratch window begins past all memory live at the suspension.
+    /// scalar scratch window starts beyond all live memory. An array
+    /// window starts at the argument and owns all space above it.
     pub fn stub(&self, pc: usize, scratch: usize) -> Result<Vec<u8>, String> {
-        let input = 32 * self.args;
-        let output = 32 * self.results;
+        let input = self.window.max(32 * self.args);
+        let output = self.window.max(32 * self.results);
         scratch
             .checked_add(input.max(output))
             .ok_or("procedure scratch overflow")?;
@@ -253,11 +280,24 @@ impl Procedure {
     /// including whether any instruction reads the original calldata.
     fn deployed(code: &[u8]) -> Result<Self, String> {
         let mut pc = 0;
+        // The copy operand is an array length only for this exact
+        // prologue. Scalar loads must continue to use descending slots.
+        let first = next(code, 0)?;
+        let window = if code[first..].starts_with(&[0x5f, 0x5f, 0x37]) {
+            let n = literal(code, 0)?;
+            if n == 0 || n % 32 != 0 {
+                return Err("invalid procedure array length".into());
+            }
+            pc = first + 3;
+            n
+        } else {
+            0
+        };
         let mut slots = Vec::new();
         let back = loop {
             let value = literal(code, pc)?;
             let after = next(code, pc)?;
-            if code.get(after) == Some(&0x35) {
+            if window == 0 && code.get(after) == Some(&0x35) {
                 slots.push(value);
                 pc = after + 1;
                 continue;
@@ -277,6 +317,7 @@ impl Procedure {
             let end = next(code, pc)?;
             match code[pc] {
                 0x35 | 0x36 => calldata = true,
+                0x51 | 0x52 if window != 0 => {}
                 0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x56 | 0x57 | 0x5b | 0x5f..=0x9f | 0xfd => {}
                 _ => return Err("unexpected instruction in procedure body".into()),
             }
@@ -288,14 +329,14 @@ impl Procedure {
         let mut results = 0;
         pc += 1;
         loop {
-            if literal(code, pc)? != results * 32 {
+            if literal(code, pc)? != window.max(results * 32) {
                 return Err("invalid procedure result offset".into());
             }
             pc = next(code, pc)?;
             if code[pc..] == [0x5f, 0xf3] {
                 break;
             }
-            if code.get(pc) != Some(&0x52) || results == 1023 {
+            if window != 0 || code.get(pc) != Some(&0x52) || results == 1023 {
                 return Err("invalid procedure epilogue".into());
             }
             results += 1;
@@ -307,6 +348,7 @@ impl Procedure {
             args,
             results,
             calldata,
+            window,
         })
     }
 }
@@ -318,6 +360,9 @@ impl Placement {
         let mut calls = BTreeMap::new();
         let mut rows = Vec::new();
         for (&start, child) in &self.procedures {
+            if child.window != 0 {
+                return Err("an array call requires a buffer witness".into());
+            }
             let entry = child.locations[&0];
             let back = u16::from_be_bytes([child.code[entry - 2], child.code[entry - 1]]);
             let pc = self.locations[&start];
@@ -600,6 +645,59 @@ mod tests {
         assert_eq!(outcome.output[31], 0x42);
         assert_eq!(outcome.output.last(), Some(&0x43));
         outcome.output[32..32 * (p.results + 1)].to_vec()
+    }
+
+    #[test]
+    fn fixed_arrays_cross_in_place_with_only_the_requested_input() {
+        // Local slot zero maps to byte 64 in the caller. The first
+        // word in the array is a dynamic offset into original calldata.
+        let body = [0x5b, 0x5f, 0x51, 0x35, 0x60, 32, 0x52, 0x56];
+        let table = Procedure::from_array(&body, 0, 2).unwrap();
+        assert_eq!(table.prefix(), 64);
+        assert!(Procedure::from_frame(&body, 0, 0, 0).is_err());
+        assert!(Procedure::from_array(&body, 0, 0).is_err());
+        assert!(Procedure::from_array(&body, 0, usize::MAX).is_err());
+        let run = |p: &Procedure, index: U256, input: &[u8]| {
+            let mut code = vec![0x60, 42, 0x5f, 0x52, 0x7f];
+            code.extend(index.to_be_bytes::<32>());
+            code.extend([0x60, 64, 0x52, 0x60, 43]);
+            let jump = code.len();
+            code.extend([0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b]);
+            patch(&mut code, jump + 1, jump + 7).unwrap();
+            code.extend([0x60, 32, 0x52, 0x60, 128, 0x5f, 0xf3]);
+            let stub = code.len();
+            patch(&mut code, jump + 4, stub).unwrap();
+            code.extend(p.stub(stub, 64).unwrap());
+            let deployed = std::slice::from_ref(&p.code);
+            assert_eq!(Placement::largest_prefix(&code, deployed).unwrap(), p.prefix());
+            let mut w = evmrun::World::new(&code);
+            w.deploy(p.address().unwrap(), &p.code);
+            let out = w.call(input);
+            assert_eq!(out.error, None);
+            assert!(!out.reverted);
+            assert_eq!(out.output.len(), 128);
+            assert_eq!(out.output[31], 42);
+            assert_eq!(out.output[63], 43);
+            assert_eq!(out.output[64..96], index.to_be_bytes::<32>());
+            out.output[96..].to_vec()
+        };
+        assert_eq!(run(&table, U256::from(1), &[99, 7])[0], 7);
+        assert_eq!(run(&table, U256::MAX, &[99, 7]), [0; 32]);
+
+        let echo = Procedure::from_array(&[0x5b, 0x56], 0, 1).unwrap();
+        assert_eq!(echo.code, [
+            0x60, 32, 0x5f, 0x5f, 0x37, 0x61, 0, 10, 0x5b, 0x56, 0x5b, 0x60, 32, 0x5f, 0xf3,
+        ]);
+        assert_eq!(echo.prefix(), 0);
+        assert_eq!(run(&echo, U256::from(1), &[0xff; 256]), [0; 32]);
+        for slot in [1, 2, 3, 4, 12, 13, 14] {
+            let mut mutant = echo.code.clone();
+            mutant[slot] ^= 1;
+            assert!(Procedure::deployed(&mutant).is_err());
+        }
+        for end in 0..table.code.len() {
+            assert!(Procedure::deployed(&table.code[..end]).is_err());
+        }
     }
 
     #[test]

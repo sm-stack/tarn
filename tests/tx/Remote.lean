@@ -889,3 +889,66 @@ theorem liveArray (cd : TxCall) :
 /-- info: 'BufferCall.liveArray' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms liveArray
 end BufferCall
+
+namespace ArrayBoundary
+open Tarn.Tx.DAG Tarn.Tx.Procedure.ArrayCall
+
+private def child : List Nat :=
+  [0x60,32,0x5f,0x5f,0x37,0x61,0,10,0x5b,0x56,0x5b,0x60,32,0x5f,0xf3]
+
+private def stub (copy : Bool) (failed := 0xfd) : List Nat :=
+  let start := [0x5b] ++ (if copy then [0x36,0x5f,0x60,96,0x37] else []) ++
+    [0x60,32,0x60,64,0x60,32] ++ (if copy then [0x36,0x01] else []) ++
+    [0x60,64,0x60,128,0x5f,0x19,0xfa]
+  start ++ [0x61,0,start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,0x5b,0x56]
+
+example : crossing (stub true) child 0 64 1 128 true = true := by decide +kernel
+example : crossing (stub true) child 0 64 1 128 false = false := by decide +kernel
+example : crossing (stub false 0xf3) child 0 64 1 128 false = false := by decide +kernel
+example : crossing (stub false) child 0 32 1 128 false = false := by decide +kernel
+example : crossing (stub false) child 0 64 2 128 false = false := by decide +kernel
+example : prologue child 2 10 = none := by decide +kernel
+example : epilogue child 10 2 = false := by decide +kernel
+
+private def code := stub false ++ [0x5b,0x60,32,0x60,64,0xf3]
+
+/-- The array lives above a private caller prefix. Check both accounts
+    and read the returned array from its original location. -/
+theorem echo (cd : TxCall) (pin : cd.chain.codeAt 128 = child) (mem : Nat → Nat)
+    (e : Kernel.Env) (x : Nat) (hx : x < W) (own : Own)
+    (held : Held [.num 96] cd (.first 64) (0 : Nat) e mem)
+    (one : contents e = wordsBytes [x]) :
+    From cd code (frame ⟨0,[(stub false).length,42],mem⟩ own []) (.pure [x] own) := by
+  have len : (contents e).length = 32 := by rw [one,wordsBytes_length]; rfl
+  have top : value [.num 96] cd e 0 = 64 + 32 * [x].length := Kernel.den_num _ _ _ _ _ rfl
+  have read (m : Nat → Nat) (base : Nat) (h : bytesAt m base 32 = contents e) : loadWord m base = x := by
+    unfold loadWord
+    rw [h,one,show wordsBytes [x] = bytesOf 32 x by simp [wordsBytes],Kernel.beNat_bytesOf]
+    exact Nat.mod_eq_of_lt hx
+  refine crossing_ok (copy := false) (base := 64) (ys := [x]) (failure := none)
+    (by simp only [List.length_cons,List.length_nil]; decide +kernel) pin
+    (by change 32 < W; decide) (by decide +kernel) ?_ top one ?_
+  · refine enter (count := 1) (back := 10) (start := 8) (by decide +kernel) ?_
+    intro m copy
+    have bytes := argument held false 128
+    rw [len] at bytes
+    have out := leave (cd := callee false cd mem 64 32 128) (code := child) (count := 1)
+      (back := 10) (mem := m) (by decide +kernel)
+    rw [readWords,read _ _ (copy.trans bytes),readWords] at out
+    refine onward (m' := frame ⟨9,[10],m⟩ EVM.blank []) (step_next (i := .jumpdest) rfl rfl) ?_
+    exact onward (by rfl) out
+  intro m ok _
+  have bytes := ok.2.1
+  rw [len] at bytes
+  refine onward (m' := frame ⟨28,[42],m⟩ own (wordsBytes [x])) (step_next (i := .jumpdest) rfl rfl) ?_
+  refine onward (m' := frame ⟨30,[32,42],m⟩ own (wordsBytes [x])) (step_next (i := .push 32) rfl rfl) ?_
+  refine onward (m' := frame ⟨32,[64,32,42],m⟩ own (wordsBytes [x])) (step_next (i := .push 64) rfl rfl) ?_
+  refine ⟨1,step_done (i := .ret) (out := .returns [x]) rfl ?_⟩
+  change Step.done (.returns [loadWord m 64]) = _
+  rw [read m 64 bytes]
+
+/-- info: 'ArrayBoundary.echo' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms echo
+/-- info: 'Tarn.Tx.Procedure.ArrayCall.calldata' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.ArrayCall.calldata
+end ArrayBoundary
