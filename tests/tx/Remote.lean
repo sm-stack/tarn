@@ -180,3 +180,32 @@ example : PackedCall.straight [0x39] [0x39] 0 0 1 1 [.codecopy] = false := by de
 example : PackedCall.straight [0x34] [0x34] 0 0 1 1 [.callvalue] = false := by decide
 /-- info: 'Tarn.Tx.PackedCall.straight_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.straight_ok
+
+-- The flat witness checks the ROM offset and the copy length. A missing
+-- assertion or a jump to a valid label cannot establish either constraint.
+private def limits := [0x80,0x60,63,0x10,0x5f,0x57,0x81,0x60,32,0x18,0x5f,0x57,0]
+open Tarn.Tx.PackedCall in
+example : path limits 0 (Test.ceiling.ops 1 63) = some 6 := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 6 (Test.equal.ops 2 32) = some 12 := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 0 (Test.ceiling.ops 1 64) = none := by decide
+open Tarn.Tx.PackedCall in
+example : path limits 6 (Test.equal.ops 1 32) = none := by decide
+
+open Tarn.Tx.PackedCall in
+example (cd : TxCall) (mem : Nat → Nat) (own : Own) (n i len : Nat) (result : Run)
+    (run : EVM.segment cd limits n (frame ⟨0,[i,len],mem⟩ own []) = some (.done result)) :
+    i ≤ 63 ∧ len = 32 := by
+  obtain ⟨⟨x,h,small⟩,r⟩ := Test.extract (test := .ceiling) (slot := 1) (bound := 63)
+    (stop := 6) (by decide) (by decide) run
+  obtain ⟨⟨y,g,exactLen⟩,_⟩ := Test.extract (test := .equal) (slot := 2) (bound := 32)
+    (stop := 12) (by decide) (by decide) r
+  cases h
+  cases g
+  exact ⟨small,exactLen⟩
+
+/-- info: 'Tarn.Tx.PackedCall.Test.insert' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.insert
+/-- info: 'Tarn.Tx.PackedCall.Test.extract' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.extract

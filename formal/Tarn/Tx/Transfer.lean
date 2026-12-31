@@ -1,27 +1,12 @@
 /- Check the actual instructions which move a packed frame across a
    satellite boundary. PUSH widths come from the account's decoder. -/
+import Tarn.Tx.Assertion
 import Tarn.Tx.RemoteData
 import Tarn.Tx.Transport
 import Tarn.Tx.Relay
 
 namespace Tarn.Tx.PackedCall
 open EVM (From frame)
-
-/-- Match a straight sequence starting at pc, returning the first PC after it. -/
-def path (code : List Nat) (pc : Nat) : List Instr → Option Nat
-  | [] => some pc
-  | i :: is => do
-    let (op,next) ← DAG.opcode code pc
-    if op = EVM.ofStock i then path code next is else none
-
-theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) :
-    ∃ next, EVM.fetch code pc = some (EVM.ofStock i,next) ∧ path code next is = some stop := by
-  rw [path,DAG.opcode_eq] at h
-  obtain ⟨⟨op,next⟩,dec,h⟩ := Option.bind_eq_some_iff.mp h
-  simp only at h
-  split at h <;> try contradiction
-  subst op
-  exact ⟨next,dec,h⟩
 
 /-- A page may rebuild a wide literal from smaller operands. The proposal
     supplies those operands. Check the decoded path and its full word value. -/
