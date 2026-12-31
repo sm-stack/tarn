@@ -1155,7 +1155,7 @@ struct Emitter<'a> {
     /// The operation laid out last, and where a word can wait at each one while
     /// a buffer is open (`Builder::asides`).
     here: usize,
-    asides: HashMap<usize, Vec<usize>>,
+    asides: HashMap<usize, std::rc::Rc<[usize]>>,
     /// The operation before a buffer that a loop writes first, with the head of
     /// the loop (`Builder::eves`).
     eves: HashMap<usize, usize>,

@@ -469,7 +469,7 @@ impl Emitter<'_> {
     /// where more lie out of a SWAP's reach than can wait below the buffer. From
     /// its start on no other memory is free.
     pub(super) fn settle_ahead(&mut self, head: usize, at: LiveState, need: &[u32]) -> LiveState {
-        let free = self.asides.get(&head).map_or(0, Vec::len);
+        let free = self.asides.get(&head).map_or(0, |slots| slots.len());
         let LOp::Effect(Head, first, _) = self.low.ops[head] else { return at };
         if at.stack.len() + own(self.low, &first).len() <= 17 + free { return at; }
         let mut target: Vec<u32> = Vec::new();

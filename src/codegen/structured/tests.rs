@@ -426,6 +426,34 @@ fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words)
 }
 
 #[test]
+fn a_buffer_redraw_can_reach_beyond_the_first_sixty_four_spills() {
+    let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let options = Options { under: true, ..Options::default() };
+    let mut builder = Builder::new(&low, &options);
+    let ids: Vec<_> = low.ops.iter().enumerate().filter_map(|(id, op)|
+        matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)).then_some(id)).collect();
+    let start = builder.open[&ids[0]].start;
+    builder.under.insert(start, [0, 2, 73].into_iter().collect());
+    let free = builder.asides();
+    let window = &free[&ids[0]];
+    assert!(std::rc::Rc::ptr_eq(window, &free[&ids[1]]));
+    assert_eq!((window[0], window[1], window[71]), (32, 96, 74 * 32));
+    let stack: Vec<u32> = (0..126).collect();
+    let mut target = stack.clone();
+    target.swap(0, 1);
+    let (_, moves, used) = dug_out(&stack, &target, |i| window.get(i).copied()).unwrap();
+    assert!(used > 64);
+    let mut code = Vec::new();
+    for &v in &stack { code.extend(push_bytes(U256::from(v))); }
+    code.extend(moves);
+    for _ in 2..stack.len() { code.push(0x50); }
+    code.extend([0x5f, 0x52, 0x60, 32, 0x52, 0x60, 64, 0x5f, 0xf3]);
+    let answer = evmrun::World::new(&code).call(&[]);
+    assert!(!answer.reverted);
+    assert_eq!(answer.output, [U256::ZERO, U256::ONE].map(|n| n.to_be_bytes::<32>()).concat());
+}
+
+#[test]
 fn fixed_tables_reserve_their_words_until_a_scalar_return() {
     let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
     let mut builder = Builder::new(&low, &Options::default());
@@ -434,7 +462,7 @@ fn fixed_tables_reserve_their_words_until_a_scalar_return() {
     let mut seen = 0;
     for (id, op) in low.ops.iter().enumerate() {
         if matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)) {
-            assert_eq!(free[&id], [0]);
+            assert_eq!(&*free[&id], &[0]);
             assert_eq!(builder.open[&id].places, 0);
             seen += 1;
         }

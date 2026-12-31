@@ -112,9 +112,6 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
-/// How many words can wait below a buffer for a moment where it can start higher.
-const MOMENT: usize = 64;
-
 /// Bytes of any length in memory from `base` on: the operation that opens
 /// them, the one that takes them, and the first that writes some, none where only
 /// the words of a `Built` are written.
@@ -826,12 +823,18 @@ impl<'a> Builder<'a> {
     /// Where a word can wait for a moment at each operation while a buffer is
     /// open: below it, in no word of memory that something reads later. A word
     /// above its start would go over its bytes, and the checker allows none there.
-    pub(super) fn asides(&self) -> HashMap<usize, Vec<usize>> {
+    pub(super) fn asides(&self) -> HashMap<usize, std::rc::Rc<[usize]>> {
+        // All operations in the buffer must respect the same held words.
+        // A redraw may reserve up to one EVM stack, once per open buffer.
+        let mut windows = HashMap::new();
         self.open.iter().filter(|(&id, buffer)| id != buffer.end).map(|(&id, buffer)| {
-            let held = self.under.get(&buffer.start);
-            let end = if self.free { buffer.base / 32 + usize::from(MOMENT) } else { buffer.base / 32 };
-            let free = (0..end).filter(|word| held.is_none_or(|held| !held.contains(word)));
-            (id, free.map(|word| 32 * word).collect())
+            let slots = windows.entry(buffer.start).or_insert_with(|| {
+                let held = self.under.get(&buffer.start);
+                let end = if self.free { usize::MAX } else { (buffer.base - buffer.lead) / 32 };
+                (0..end).filter(|word| held.is_none_or(|held| !held.contains(word)))
+                    .take(1024).map(|word| 32 * word).collect::<std::rc::Rc<[_]>>()
+            });
+            (id, slots.clone())
         }).collect()
     }
 

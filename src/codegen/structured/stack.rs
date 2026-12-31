@@ -782,10 +782,12 @@ impl<'a> Emitter<'a> {
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }
             if let Some(free) = self.asides.get(&self.here) {
-                let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
+                // A failed local spill schedule may need the same permutation
+                // even when the caller has no crowded loop of its own.
+                let (cost, bytes, slots) = dug_out(&at.stack, &target, |i| free.get(i).copied())?;
                 let end = free[..slots].last().map_or(0, |last| last + 32);
                 self.inner_end = self.inner_end.max(end);
-                if let Some(buffer) = self.buffers.get(&self.here) { self.raise(buffer.start, end); }
+                if let Some(buffer) = self.buffers.get(&self.here) { self.raise(buffer.start, end + buffer.lead); }
                 return Some((target, cost, bytes));
             }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));
