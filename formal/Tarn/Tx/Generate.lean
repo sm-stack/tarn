@@ -50,6 +50,51 @@ private def Flow.zeroFills (g : Nodes) : Flow → List Nat → List ZeroFill
   | .write _ _ _ p,fs | .log _ _ p,fs => p.zeroFills g fs
   | _,_ => []
 
+/-- The peak of the same byte budget that Grow.check carries over each
+    turn. A nested buffer can borrow its parent's unused suffix. The
+    proposed prefix is only a layout hint. The flat witness must still
+    prove every write and each packed page checks its destination. -/
+private def Grow.peak (g : Nodes) (c : Ctx) : Grow → List Nat → Nat → Nat → Nat
+  | .fork i a b,fs,start,n => max (a.peak g c (learnt g true i fs) start n) (b.peak g c (learnt g false i fs) start n)
+  | .require i _ p,fs,start,n => p.peak g c (learnt g true i fs) start n
+  | .put _ _ p,fs,start,n | .part _ _ _ _ p,fs,start,n => p.peak g c fs start (n+32)
+  | .raw _ len _ p,fs,start,n => p.peak g c fs start (n+stated c fs len)
+  | .loop h _ pace body rest,fs,start,n =>
+    let far := n + atMost c fs h.count * pace.room
+    let facts := tallied g h (kept g h.ids fs)
+    max (body.peak g c (h.test :: facts) far far) (rest.peak g c facts start (far+pace.room))
+  | .built _ room none b f o p,fs,start,n =>
+    let at_ := if f.across then n else n + 32*room
+    max (b.peak g c fs at_ at_) (p.peak g c (kept g o.binds fs) start n)
+  | .clear _ p,fs,start,n => max n (p.peak g c fs start start)
+  | .read q j p,fs,start,n => p.peak g c (readFacts g q j fs) start n
+  | .look _ j p,fs,start,n | .said _ j p,fs,start,n | .peek _ _ _ _ j p,fs,start,n =>
+    p.peak g c (kept g [j] fs) start n
+  | .take _ _ o p,fs,start,n => p.peak g c (kept g o.binds fs) start n
+  | .write _ _ _ p,fs,start,n | .poke _ _ _ _ _ p,fs,start,n | .under _ _ p,fs,start,n => p.peak g c fs start n
+  | .built _ _ (some _) ..,_,_,_ | .bytes ..,_,_,_ | .reply ..,_,_,_ => W
+  | _,_,_,n => n
+
+private def Flow.peak (g : Nodes) (c : Ctx) : Flow → List Nat → Nat
+  | .method p,_ => p.peak g c []
+  | .require i _ p,fs => p.peak g c (learn c 16 true i fs)
+  | .choose i a b,fs => max (a.peak g c (learn c 16 true i fs)) (b.peak g c (learn c 16 false i fs))
+  | .branch i a b p,fs =>
+    max (max (a.peak g c (learn c 16 true i fs)) (b.peak g c (learn c 16 false i fs)))
+      (p.peak g c (kept g (a.binds ++ b.binds) fs))
+  | .built base _ b _ o p,fs =>
+    max (b.peak g c fs (base+1) (base+1)) (p.peak g c (kept g (b.binds ++ o.binds) fs))
+  | .loop h b p,fs => max (b.peak g c (kept g h.ids fs)) (p.peak g c (kept g h.ids fs))
+  | .read _ j p,fs | .arg _ j p,fs | .alias _ j p,fs => p.peak g c (kept g [j] fs)
+  | .finish ..,_ | .revert ..,_ | .next ..,_ | .pass,_ => 0
+  | _,_ => W
+
+/-- Leave a full word for the physical MSTORE of a partial word. A
+    dynamically unbounded frame cannot use a fixed handoff prefix. -/
+def Entry.remotePrefix (a : Entry) : Option Nat :=
+  let n := a.body.peak a.nodes (bare a.nodes) []
+  if n + 63 < 2^32 then some ((n+63)/32*32) else none
+
 /-- Bypass Head, Put, Carry, Next and the fork of a zero loop. Its index
     becomes the result of ZeroWords. The exit follows the copy directly. -/
 def runtimeGraph (a : Entry) (graph : Tarn.Graph) : Tarn.Graph := Id.run do
@@ -322,6 +367,23 @@ private def unlike (t j : CState) (js ys : List Nat) (what : String) : Fault :=
 /-- How often `span` goes back to an earlier choice. -/
 private def retries := 64
 
+/-- Reject impossible witnesses before replaying a step. In a large
+    region a single arithmetic operand can have thousands of candidates.
+    Keep the full search for instructions with extra memory or selector
+    rules. Every surviving candidate is still checked by cstep. -/
+private def candidate (op : Instr) (tags : List Tag) (node : Kernel.Node) : Bool :=
+  match op, node with
+  | .mstore, _ | .mstore8, _ | .cdcopy, _ | .byte, _ => true
+  | .cdsize, .size | .callvalue, .value | .cdload, .read _ | .mload, .pick .. |
+    .keccak, .hash .. | .keccak, .keccak _ => true
+  | _, .op o args =>
+    let reversed := (op == .gt && o == .lt) || (op == .sgt && o == .slt)
+    if !reversed && instrOf o != op then false else
+      match tags, args with
+      | .is i :: _, x :: xs => (!reversed && i == x) || ((o.comm || reversed) && xs.head? == some i)
+      | _, _ => true
+  | _, _ => false
+
 -- Try a witness only on an operation that consumes one. crun independently
 -- replays the entire span with the resulting list. Two nodes can say the same
 -- of a word, as `a ^ b` and `b ^ a` do, and only one of them leads on. So where
@@ -351,14 +413,17 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
   let mut ids := #[]
   let mut count := 0
   let low := w.low.toArray
-  let rec guess (s : CState) : List Nat → Option (Array Nat × CState × List Nat)
+  let rec guessFor (s : CState) (op : Instr) : List Nat → Option (Array Nat × CState × List Nat)
     | [] => none
-    | j::rest =>
+    | j::rest => do
+      if let some node := low[j]? then
+        unless candidate op s.tags node do return ← guessFor s op rest
       -- A hash of parts of words takes a second witness, unused here.
       let js := match low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
       match cstep P c s js with
       | .next t [] => some (js.toArray,t,rest)
-      | _ => guess s rest
+      | _ => guessFor s op rest
+  let guess (s : CState) (js : List Nat) := (c.instr s.pc).bind fun (op,_) => guessFor s op js
   -- The choices so far: the state before each, and the nodes not tried there.
   let mut choices : List (CState × Array Nat × Nat × List Nat) := []
   let mut left := retries
@@ -697,7 +762,8 @@ partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (fo
   let last := s.pc + width bs.length bs
   let mut pc := s.pc
   for _ in [:code.length] do
-    let some q := seek code is code.length pc | break
+    if pc > last then break
+    let some q := seek code is (last+1-pc) pc | break
     if q > last then break
     if let .ok (b,t) := if q == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some q) focus then
       if let some x := rule t then return ([(l.key s,b)],x)
@@ -741,8 +807,8 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
   let mut s := s
   let mut spans := []
   for (x,p) in (f.lead.words.zip f.places).reverse do
-    let (xs,t) ← place (α := CState) w code l ([x,p].map w.atN).max? s!"no write of node {x} before the bytes" (· == EVM.ofStock .mstore)
-      (putFront g w code base p x) s
+    let (xs,t) ← place (α := CState) w code l ([x,p].map w.atN).max? s!"no write of node {x} before the bytes" (fun i => i == EVM.ofStock .mstore || i == .dup 1)
+      (putFront g w code base p x 0) s
     spans := spans ++ xs
     s := t
   let (xs,u) ← takes [f.off,size] (fun _ a l => operands g w [a,l] [f.off,size]) s
@@ -855,7 +921,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       on xs p fs {stop with top := stop'} t
     | .raw off len stop' p => do
       known len
-      let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop.top stop' off len 0 0) s
+      let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [stop.top,off,len] (putRaw g w code base stop.top stop' off len 0 0) s
       on xs p fs {stop with top := stop'} t
     | .part n x y stop' p => do
       let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop.top] (putPart g w code base stop.top stop' n x y 0) s

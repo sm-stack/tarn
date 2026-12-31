@@ -353,7 +353,7 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
   if o = .close then shut s else
   match over with
   | none => (o.leads g w code (atLit (f.lead.lies g w base stop size s)) near s).bind shut
-  | some (end_,n) => (fronts g w code base go end_ n (f.lead.words.zip f.places).reverse s).bind fun t =>
+  | some (end_,n) => (fronts g w code base go end_ 0 n (f.lead.words.zip f.places).reverse s).bind fun t =>
       (o.leads g w code (fun a l => operands g w [a,l] [f.off,size]) near t).bind shut
 
 /-- Where the steps of an open region lead, by one way. `strides` checks it. -/
@@ -476,8 +476,8 @@ theorem Out.check_mono {g w code lies near s o} {go go' : CState → Bool} (h : 
   · exact h _ ok
   · contradiction
 
-theorem Front.hand_mono {g w code base go over f stop size near o s} {next next' : CState → Bool} (h : ∀ r, next r = true → next' r = true)
-    (ok : Front.hand g w code base go over f stop size near o next s = true) : Front.hand g w code base go over f stop size near o next' s = true := by
+theorem Front.hand_mono {g w code base go over cap f stop size near o s} {next next' : CState → Bool} (h : ∀ r, next r = true → next' r = true)
+    (ok : Front.hand g w code base go over cap f stop size near o next s = true) : Front.hand g w code base go over cap f stop size near o next' s = true := by
   have after (r) (c : (shut r).any next = true) : (shut r).any next' = true := by
     obtain ⟨u,hu,c⟩ := Option.any_eq_true _ _ |>.mp c
     exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ c⟩
@@ -946,7 +946,7 @@ def Grow.afterChild : Grow → Grow
 /-- Hand the child back only at the exact stage used by the continuation. -/
 def Grow.resumeAt (x z : Stage) : Grow → List Nat → Stop → Nat → CState → Bool
   | .built _ n none _ f out _ => fun fs stop size t =>
-    f.hand g w code base (l.way w code base).go (some (x.stop.top,n)) stop.top size (elem · fs) out
+    f.hand g w code base (l.way w code base).go (some (x.stop.top,n)) (x.most+32*n) stop.top size (elem · fs) out
       (fun r => decide ((⟨kept g out.binds fs,x.stop,x.most,r⟩ : Stage) = z)) t
   | _ => nowhere
 
