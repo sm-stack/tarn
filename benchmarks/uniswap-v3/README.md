@@ -2,21 +2,20 @@
 
 The libraries that a pool of [Uniswap v3](https://github.com/Uniswap/v3-core)
 (Uniswap Labs) computes with, in Lean, and two builds of the original pool to
-measure against. This is the first stage: the pool itself, its ticks,
-positions and oracle are not here yet. The licence is GPL-2.0-or-later and not
-that of this repository, and the two files of FullMath are under MIT: see
-[LICENSE](LICENSE).
+measure against. The [pool](pool/README.md) implements all 26 methods, including
+ticks, positions and the oracle. The pool is licensed under GPL-2.0-or-later.
+The two FullMath files are under MIT. See [LICENSE](LICENSE).
 
 | File | From | What it has |
 | --- | --- | --- |
-| [FullMath.lean](formal/FullMath.lean) | FullMath.sol | `a * b / d` through 512 bits. It needs nothing else of this directory |
-| [FullMathProof.lean](formal/FullMathProof.lean) | | That it is exact |
+| [FullMath.lean](src/FullMath.lean) | FullMath.sol | `a * b / d` through 512 bits. It needs nothing else of this directory |
+| [FullMathProof.lean](src/FullMathProof.lean) | | That it is exact |
 | [Spec.lean](src/Spec.lean) | | That the bytecode is, for a call of `mulDiv` |
-| [BitMath.lean](formal/V3/BitMath.lean) | BitMath.sol | The highest and the lowest bit, with CLZ |
-| [TickMath.lean](formal/V3/TickMath.lean) | TickMath.sol | The price at a tick and back |
-| [SqrtPriceMath.lean](formal/V3/SqrtPriceMath.lean) | SqrtPriceMath.sol | Amounts between two prices and the price after an amount |
-| [SwapMath.lean](formal/V3/SwapMath.lean) | SwapMath.sol | One step of a swap |
-| [UnsafeMath.lean](formal/V3/UnsafeMath.lean), [LiquidityMath.lean](formal/V3/LiquidityMath.lean) | the same | A quotient rounded up, and liquidity with its change |
+| [BitMath.lean](src/V3/BitMath.lean) | BitMath.sol | The highest and the lowest bit, with CLZ |
+| [TickMath.lean](src/V3/TickMath.lean) | TickMath.sol | The price at a tick and back |
+| [SqrtPriceMath.lean](src/V3/SqrtPriceMath.lean) | SqrtPriceMath.sol | Amounts between two prices and the price after an amount |
+| [SwapMath.lean](src/V3/SwapMath.lean) | SwapMath.sol | One step of a swap |
+| [UnsafeMath.lean](src/V3/UnsafeMath.lean), [LiquidityMath.lean](src/V3/LiquidityMath.lean) | the same | A quotient rounded up, and liquidity with its change |
 | [Main.lean](src/Main.lean) | | Each of the 15 functions as a method, to compare it by itself |
 
 ## Two builds of the original
@@ -107,8 +106,8 @@ is the one with less gas in that column.
 How to read them:
 
 - † These use CLZ (EIP-7939) and B1 does not.
-  [BitMath.lean](formal/V3/BitMath.lean) and `getTickAtSqrtRatio` in
-  [TickMath.lean](formal/V3/TickMath.lean) find the highest bit with that one
+  [BitMath.lean](src/V3/BitMath.lean) and `getTickAtSqrtRatio` in
+  [TickMath.lean](src/V3/TickMath.lean) find the highest bit with that one
   opcode, and the original with a binary search of eight steps. So the 75% of
   `mostSignificantBit` is another algorithm on a newer opcode and no measure of
   the compiler. How much of the rows with † is CLZ was not measured apart.
@@ -242,7 +241,7 @@ other ones where 0.8 checks a sum or a cast.
 - `Verified.encodedCall`: calldata as Solidity encodes it reaches the method
   with those arguments.
 
-[FullMathProof.lean](formal/FullMathProof.lean) says what the source of
+[FullMathProof.lean](src/FullMathProof.lean) says what the source of
 FullMath computes, for all words `a`, `b` and `d`, with the same two axioms:
 
 | Theorem | Says |
@@ -306,7 +305,7 @@ trusted: the theorem is about the source as it stands.
 
 | What | Where | Why, and until when |
 | --- | --- | --- |
-| The shape of `computeSwapStep` | [SwapMath.lean](formal/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
+| The shape of `computeSwapStep` | [SwapMath.lean](src/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
 
 ## Reproduce
 

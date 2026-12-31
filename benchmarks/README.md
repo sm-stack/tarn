@@ -132,8 +132,8 @@ The Solidity builds below expose the same methods.
 | Runtime bytes | 23,219 | 11,280 | **9,587** |
 
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
-pool so far, 15 functions as methods of one contract, and two builds of the
-original pool to measure against. It is proved that the bytecode computes
+pool, 15 functions as methods of one contract, and two builds of the original
+pool to measure against. It is proved that the bytecode computes
 Main.lean and that `mulDiv` is exact:
 
 | Osaka | Tarn | solc 0.8.34 | Tarn, method alone | solc, method alone |
@@ -147,6 +147,28 @@ Main.lean and that `mulDiv` is exact:
 
 Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
+
+[The pool](uniswap-v3/pool/README.md) implements 26 methods across a router
+and two facets. The kernel checks that the three runtimes implement Main.lean.
+The pool proofs cover the lock on an initialized pool, one-time initialization,
+factory owner authorization for protocol fees and the `slot0` response.
+Gas includes token calls and callbacks. The solc 0.8.34 build uses 200 runs.
+
+| Osaka | Tarn | solc 0.8.34 | solc 0.7.6, as deployed |
+| --- | ---: | ---: | ---: |
+| swap, within a tick | **73,395** | 76,018 | 78,430 |
+| swap, over 10 ticks | **370,787** | 385,874 | 385,169 |
+| swap, over 30 ticks | **796,857** | 829,871 | 825,897 |
+| mint, again | **103,369** | 109,709 | 111,254 |
+| burn, a part | **64,791** | 66,604 | 67,233 |
+| collect | **45,348** | 47,427 | 48,106 |
+| initialize | 53,108 | 52,095 | **51,968** |
+| observe, five times | 76,357 | 75,122 | **68,260** |
+| liquidity | **5,351** | 5,439 | 5,507 |
+| Runtime bytes, all contracts | 45,813 | **21,097** | 22,142 |
+
+Tarn used less gas on 37 of 50 calls than solc 0.8.34 at 200 runs, including
+all 11 successful swaps. The other 13 calls ran through a facet.
 
 [Solady](solady/README.md), under MIT, is seven of its stateless libraries as
 contracts, 77 methods: 10 of `FixedPointMathLib`, 11 of `LibBit`, 2 of

@@ -3,7 +3,7 @@
    it, and entries that differ in the fact alone: for those the same proposal
    is wrong, and the check has to refuse it. The last part does the same for
    a CALL whose address no mask cuts. -/
-import Tarn.Tx.TidyProof
+import Tarn.Tx.Parts
 import Tarn.Tx.Tidying
 import Tarn.Tx.Patch
 
@@ -601,6 +601,21 @@ private def oneCheck (a : DAG.Entry) : Bool :=
   {sums with body := .require 4 (panicBytes 17) (.write false 0 2 (.require 8 (panicBytes 17)
     (.require 11 (panicBytes 17) (.finish [6]))))}]
 #guard only checkedProduct [checkedProduct 18]
+
+-- When a checked product becomes a require, the cut must still check
+-- the false arm's panic code before proving the continuation separately.
+private def productGuard (code := 17) : DAG.Entry :=
+  {checkedProduct code with body := .choose 6 (.finish [2]) (.revert (.typed 11 [12]))}
+
+#guard (tidied productGuard).any fun (b,t) =>
+  let m := t.paired productGuard b
+  let changed := t.paired (productGuard 18) b
+  match m.split 2 productGuard.body t.plan {} b.body with
+  | .cut (1,1) on _ =>
+    m.cuts (1,1) productGuard.body t.plan {} b.body on &&
+    !changed.cuts (1,1) productGuard.body t.plan {} b.body on
+  | _ => false
+
 #guard checks sums.nodes (sums (panicBytes 18)).body == some 3
 
 -- A hash between two guards cannot be charged to the first failure,
