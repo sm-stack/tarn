@@ -976,16 +976,27 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
     let t ← whnf (← inferType x)
     return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
 
-/-- Only saturated applications with a checked source graph can be
+/-- Keep arrays as values until the caller chooses their storage.
+    In particular an array argument is never a word holding a pointer. -/
+def arrayInterface (t : Expr) : Bool :=
+  (t.find? (·.isAppOfArity ``Array 1)).isSome
+
+/-- Only saturated applications with a checked source equation can be
     projected. Simp also visits constants and partially applied heads. -/
 def actionCall? (env : Environment) (e : Expr) : Option Name := do
-  let .str n "call" ← e.getAppFn.constName? | none
-  let h ← env.find? (n ++ `call_eq)
-  if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) && env.contains (n ++ `link0)
-    then some n else none
+  let .str n kind ← e.getAppFn.constName? | none
+  _root_.guard (kind == "call" || kind == "body")
+  let src ← env.find? (n ++ `link0)
+  _root_.guard (src.type.getNumHeadForalls == e.getAppNumArgs)
+  if kind == "body" then
+    let body ← env.find? (n ++ `body)
+    if body.type.getForallBody.isAppOf ``Tx && arrayInterface body.type then some n else none
+  else
+    let h ← env.find? (n ++ `call_eq)
+    if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) then some n else none
 
 /-- Record the caller before making the inline projection used by the
-    graph backend. Calls here are applications of a checked local program,
+    graph backend. Calls use a checked local program or a typed array body,
     including in the body of a turn. The inline proof uses the same actual
     arguments on both sides of the callee's equation. -/
 def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)
@@ -1005,6 +1016,8 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
   let post (e : Expr) : Simp.SimpM Simp.Step := do
     let some n := procedure? e | methods.post e
     let args := e.getAppArgs
+    if e.isAppOf (n ++ `body) then
+      return .visit {expr := (← delta? e).getD e}
     let site := mkAppN (mkConst (n ++ `call_eq)) args
     let inline := mkAppN (mkConst (n ++ `link0)) args
     let body := mkAppN (mkConst (n ++ `body)) args
@@ -1059,7 +1072,11 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let atCall (e : Expr) := if lifted && action then mkApp2 (mkConst ``FromPure.action) type.appArg! e else e
     let lhs := atCall (mkAppN (mkConst helper) xs)
     let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
-    let r ← if lifted && action then projectRegion space xs lhs r ctx methods else pure r
+    -- Array helpers can pass a live array straight to another helper.
+    -- Delay this projection until the enclosing storage layout is known.
+    let r ← if lifted && action && !arrayInterface info.type then
+        projectRegion space xs lhs r ctx methods
+      else pure r
     recordHelper space xs lhs r action
 
 end Tarn.Read

@@ -191,11 +191,14 @@ def iteration (xs : Array Nat) (off : Nat) : Pure (Array Nat) := Pure.withCall <
       ys[j] := blend ys[j] (Tarn.Surface.loadWord (off + j * 32))
     return ys
 
+def repeatIteration (xs : Array Nat) (off : Nat) : Pure (Array Nat) := tarn_do
+  let ys ← iteration xs off
+  iteration ys (off + 64)
+
 def blendArray : Pure (List Nat) := tarn_do
   unchecked do
     let start := Array.replicate 2 0
-    let xs ← iteration start 0
-    let ys ← iteration xs 64
+    let ys ← repeatIteration start 0
     return [ys[0],ys[1]]
 
 def blendEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM blendArray)
@@ -325,3 +328,32 @@ open Tarn.Tx.DAG in
 
 /-- info: 'combinedEntry.procedures.applyWord.view.link' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms combinedEntry.procedures.applyWord.view.link
+
+def collectWords (base : Nat) : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut a := 0
+    let mut b := 1
+    for i in [0:4] do
+      let x ← Pure.loadWord (base + i*32)
+      a := a + x
+      b := b * x
+    return [a,b]
+def collectEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM (collectWords 0))
+plain_kernel collectEntry
+/-- info: 'collectEntry.procedures.collectWords.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms collectEntry.procedures.collectWords.link
+/-- info: 'collectEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms collectEntry.stdCore
+
+open Lean in
+run_cmd do
+  let some (.defnInfo info) := (← getEnv).find? ``blendEntry.region | throwError "missing array region"
+  unless info.value.getUsedConstants.contains ``blendEntry.procedures.repeatIteration.body do
+    throwError "lost the outer array helper"
+  let some (.defnInfo inner) := (← getEnv).find? ``blendEntry.procedures.repeatIteration.body
+    | throwError "missing nested array region"
+  unless inner.value.getUsedConstants.contains ``blendEntry.procedures.iteration.body do
+    throwError "lost the array helper before placement"
+
+/-- info: 'blendEntry.region_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms blendEntry.region_eq

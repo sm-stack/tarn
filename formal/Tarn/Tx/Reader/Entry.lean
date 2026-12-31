@@ -284,12 +284,15 @@ private def reifyAction (name : Name) (fn : Expr) (arity : Nat) : MetaM DAG.Arms
   addAndCompile (.defnDecl {name := ap, value, type := mkConst ``DAG.Arms, hints, levelParams := [], safety := .safe})
   unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)
 
+private partial def wordState (t : Expr) : Bool :=
+  t.isConstOf ``Nat || (t.isAppOfArity ``Prod 2 && wordState (t.getArg! 0) && wordState t.appArg!)
+
 private partial def wordControl (e : Expr) : Bool :=
   let e := e.consumeMData
   if e.isAppOfArity ``Bind.bind 6 then
     (e.getArg! 4).isAppOf ``argument && wordControl e.appArg!.getLambdaBody
   else if e.isAppOfArity ``Link.loop 5 then
-    (e.getArg! 0).isConstOf ``Nat && wordControl (e.getArg! 3).getLambdaBody && wordControl e.appArg!.getLambdaBody
+    wordState (e.getArg! 0) && wordControl (e.getArg! 3).getLambdaBody && wordControl e.appArg!.getLambdaBody
   else if e.isAppOfArity ``_root_.ite 5 then
     wordControl (e.getArg! 3) && wordControl e.appArg!
   else [``Pure.pure,``Link.leave,``throw,``MonadExceptOf.throw,``Link.abort].any e.isAppOf

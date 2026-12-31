@@ -1169,7 +1169,8 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
           let called := lifted && !valueCall && (← getEnv).contains site
           let proof := mkAppN (mkConst (if called then site else h)) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
-          if valueCall || called || (← views.get).contains (h.getPrefix ++ `body) then return .done {expr := rhs, proof? := some proof}
+          if valueCall || called || (lifted && (actionCall? (← getEnv) rhs).isSome) ||
+              (← views.get).contains (h.getPrefix ++ `body) then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.
