@@ -367,6 +367,35 @@ example : crossing (stub false) echo 0 64 1 1 128 5 6 false = false := by decide
 /-- info: 'Tarn.Tx.Procedure.crossing_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.crossing_ok
 
+/-- A caller can use the original calldata size from a returning child.
+    The size includes the argument prefix only while inside the child. -/
+theorem sizeViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = withSize)
+    (x : Nat) (hx : x < W) (room : 32 + cd.size < W) (mem : Nat → Nat) (own : Own) :
+    From cd (stub true ++ [0x5b,0x5f,0x52,0x60,32,0x52,0x60,64,0x5f,0xf3])
+      (frame ⟨0,[(stub true).length,x],mem⟩ own []) (.pure [cd.size,x] own) := by
+  let e : Kernel.Env := { Kernel.noEnv with word := fun _ => x }
+  let g : DAG.Nodes := [.wvar 0,.num 32,.size,.op .sub [2,1]]
+  have hs : cd.size < W := by omega
+  refine checkedCall (xs := [x]) (ys := [cd.size,x]) (st := []) (copy := true)
+    (base := 64) (start := 5) (done_ := 12) (params := [0]) (outputs := [3,0]) (span := ⟨5,[2,3]⟩)
+    (x := ⟨DAG.index g,g.length⟩) (g := g) (e := e)
+    (by simp only [List.length_cons,List.length_nil]; decide +kernel) pin room
+    (by simp [hx]) (by simp [hx,hs]) (by decide +kernel)
+    (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
+    (by dsimp only [g]; decide +kernel) ⟨⟨rfl,hx⟩,trivial⟩ ?_ ?_
+  · simp only [List.map_cons,List.map_nil]
+    rw [Kernel.den_op _ _ _ _ _ (r := 3) (o := .sub) (args := [2,1]) rfl (by simp [allBelow])]
+    simp only [List.map_cons,List.map_nil]
+    rw [Kernel.den_num _ _ _ _ _ (r := 1) (c := 32) rfl,
+        Kernel.den_size _ _ _ _ _ (r := 2) rfl,Kernel.den_wvar _ _ _ _ _ (r := 0) (j := 0) rfl]
+    have len : (child true cd 128 mem 64 [x]).size = 32 + cd.size := rfl
+    simp only [Op.eval,len,Nat.mod_eq_of_lt room]
+    rw [show 32 + cd.size + W - 32 = W + cd.size by omega,Nat.add_mod_left,Nat.mod_eq_of_lt hs]
+  exact epilogue_ok _ (by simp [hx,hs]) (by simp only [List.append_nil,List.length_cons,List.length_nil]; decide +kernel) _
+
+/-- info: 'Returning.sizeViaSatellite' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sizeViaSatellite
+
 -- A satellite that adds the two incoming words. Only the local witness
 -- can justify the instruction and the result slot.
 private def arithmetic (op : Nat) := [0x60,32,0x35,0x5f,0x35,0x61,0,13,0x5b,0x91,op,0x90,
