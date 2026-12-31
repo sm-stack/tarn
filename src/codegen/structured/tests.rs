@@ -4703,7 +4703,7 @@ fn ordered_procedure_results_use_the_callers_word_numbers() {
     let sites: Vec<_> = text.lines().filter_map(WordSite::parse).collect();
     let (low, words, inline) = laid(&text);
     let analysis = Analysis::new(low);
-    let (built, proof) = analysis.emit_procedures(&shared, &sites, &words.places, &Options::default(), true).unwrap();
+    let (built, proof) = analysis.emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
     assert_eq!((proof.bodies, proof.calls), (1,2));
     assert_eq!(proof.sites.lines().count(), 4);
     let input = [11,13,17,19].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
@@ -4711,7 +4711,7 @@ fn ordered_procedure_results_use_the_callers_word_numbers() {
     assert_eq!(result(&inline).len(),128);
     assert_eq!(result(&built), result(&inline));
     let broken = WordSite::parse("PROC 3 1 2 18 19").unwrap();
-    assert!(analysis.procedures(&shared, &[sites[0].clone(),broken], &words.places, &Options::default(), true).is_none());
+    assert!(analysis.procedures(&shared, &[sites[0].clone(),broken], &words.places, &Options::default(), ProcedureTrial::All).is_none());
 }
 
 #[test]
@@ -4729,7 +4729,7 @@ fn a_loop_keeps_an_invariant_used_only_by_procedure_arguments() {
     let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
     let sites: Vec<_> = text.lines().filter_map(WordSite::parse).collect();
     let (low, words) = lowered_with_stops(&text, true);
-    let (built, proof) = Analysis::new(low).emit_procedures(&shared, &sites, &words.places, &Options::default(), true).unwrap();
+    let (built, proof) = Analysis::new(low).emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
     assert_eq!((proof.bodies,proof.calls),(1,2));
     for n in [0,1,7] {
         let (out, _) = traced(&built, &[n,3]);
@@ -4759,7 +4759,7 @@ fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
     let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
     let (low, words, inline) = laid(&text);
     let (built, proof) = Analysis::new(low)
-        .emit_procedures(&shared, &sites, &words.places, &Options::default(), true).unwrap();
+        .emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
     assert_eq!((proof.bodies, proof.calls), (2, 3));
     let input = [11, 13, 17, 19].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
     let result = |code: &Structured| evmrun::World::new(&code.linked()).profile(&input).0.output;

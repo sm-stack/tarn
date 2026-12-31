@@ -1232,26 +1232,48 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites: Vec<_> = text.lines().filter_map(codegen::WordSite::parse).collect();
         if !sites.is_empty() {
+            use codegen::ProcedureTrial::{All, Cold, Substantial};
+            let better = |new: &codegen::Structured, old: &codegen::Structured| {
+                if opt.small { new.linked().len() < old.linked().len() } else { new.hot_cost(opt) < old.hot_cost(opt) }
+            };
+            let before = built.linked().len();
+            let mut redraw = None;
             for copy in kernel.copies.iter().filter(|c| c.order == Order::Graph && !c.at_once) {
                 let shared = &copy.shared;
                 let flat = kernel.lowered(shared, false);
                 let Ok(mut words) = kernel.words(shared, &flat) else { continue };
+                let mut selected = false;
                 let mut analysis = codegen::Analysis::new(flat);
                 if let Some(profile) = &kernel.profile {
                     analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
                 }
-                let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, ..*opt };
-                for all in [false,true] {
-                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, &search, all)).0 else { continue };
+                let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
+                for mode in [Cold, Substantial, All] {
+                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, &search, mode)).0 else { continue };
                     let bytes = new.linked().len();
-                    println!("  [procedures] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
-                    if bytes > opt.witness_limit || bytes >= built.linked().len() || (!opt.small && new.hot_cost(opt) >= built.hot_cost(opt)) { continue; }
+                    println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
+                    if bytes > opt.witness_limit || !better(&new, &built) { continue; }
+                    if !new.under.is_empty() {
+                        if shared.graph.opens() == kernel.source.graph.opens() && redraw.as_ref().is_none_or(|old| better(&new, old)) {
+                            redraw = Some(new);
+                        }
+                        continue;
+                    }
                     done.unified = done.bodies;
-                    helpers = Some((built.linked().len(),done));
-                    if !new.foot_tests { words.omit_foot_tests(); }
-                    (built,lowered) = (new,words);
-                    break;
+                    helpers = Some((before,done));
+                    selected = true;
+                    built = new;
                 }
+                if selected {
+                    if !built.foot_tests { words.omit_foot_tests(); }
+                    lowered = words;
+                }
+            }
+            // A callee owns its scratch while the caller is suspended.
+            // Request a fresh drawing only if that candidate still wins.
+            if let Some(new) = redraw.filter(|new| better(new, &built)) {
+                kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
+                refuse_layout("procedures", "the procedure layout needs more room below a buffer".into());
             }
         }
     }

@@ -5,6 +5,17 @@ use super::*;
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use crate::words::Shared;
 
+/// Two different reasons to retain a procedure in a gas layout. A cold
+/// call can pay for itself in bytes. A substantial computation can also
+/// benefit from an independent stack schedule, even inside a hot loop.
+/// Compare both layouts with the fully shared and inline alternatives.
+#[derive(Clone, Copy, Debug)]
+pub enum ProcedureTrial {
+    Cold,
+    Substantial,
+    All,
+}
+
 #[derive(Clone, Debug)]
 pub struct WordSite {
     procedure: u32,
@@ -102,7 +113,7 @@ fn factor(
     heat: &Heat,
     flat: &Lowered,
     objective: &Objective,
-    all: bool,
+    mode: ProcedureTrial,
 ) -> Option<(FGraph, Vec<Body>)> {
     if !shared.graph.loops.is_empty() || !shared.bodies.is_empty() || shared.low.is_some() {
         return None;
@@ -116,9 +127,19 @@ fn factor(
         site.args.retain(|a| args.insert(*a));
         let Some((shape, _)) = Shape::of(&graph, &site) else { continue };
         let Some(id) = flat.at(site.results[0]) else { continue };
-        let saved = shape.nodes.len().saturating_sub(site.args.len()) * 4;
-        if saved <= 24 || (!all && objective.gain(saved as isize - 8, 1, heat.at(id as usize), 24) <= 0) {
+        let work = shape.nodes.len().saturating_sub(site.args.len());
+        let saved = work * 4;
+        if saved <= 24 {
             continue;
+        }
+        // Two jumps, two destinations and the two address pushes.
+        let overhead = 24 + 3 * (site.args.len() + site.results.len());
+        match mode {
+            ProcedureTrial::Cold if objective.gain(saved as isize - 8, 1, heat.at(id as usize), overhead as u32) <= 0 => continue,
+            // Estimate three gas per operation and allow one third of
+            // that budget for the call. Layout prices the actual moves.
+            ProcedureTrial::Substantial if work < overhead => continue,
+            _ => {}
         }
         let index = *keys.entry((shape.procedure, shape.nodes.clone(), shape.outputs.clone())).or_insert_with(|| {
             let index = groups.len();
@@ -206,10 +227,10 @@ impl Analysis {
         sites: &[WordSite],
         places: &Places,
         opt: &Options,
-        all: bool,
+        mode: ProcedureTrial,
     ) -> Option<Self> {
         let heat = layout::procedure_heat(self, places, opt)?;
-        let (graph, bodies) = factor(shared, sites, &heat, &self.low, &Objective::gas(opt), all)?;
+        let (graph, bodies) = factor(shared, sites, &heat, &self.low, &Objective::gas(opt), mode)?;
         let mut low = crate::lower::lower_structured_with(
             &graph,
             &shared.outputs,
@@ -352,14 +373,11 @@ impl Analysis {
         sites: &[WordSite],
         places: &Places,
         opt: &Options,
-        all: bool,
+        mode: ProcedureTrial,
     ) -> Option<(Structured, Outlined)> {
-        let trial = self.procedures(shared, sites, places, opt, all)?;
+        let trial = self.procedures(shared, sites, places, opt, mode)?;
         let positions = positions(self.low(), trial.low(), places)?;
         let built = trial.emit(&positions, opt, 0).map_err(|e| println!("  [procedures] {e}")).ok()?;
-        if !built.under.is_empty() {
-            return None;
-        }
         let outline = built.procedure_sites(trial.low(), &positions)?;
         Some((built, outline))
     }
@@ -389,7 +407,7 @@ mod tests {
         let mut heat = Heat { frequency: vec![1; low.ops.len()], ..Default::default() };
         heat.frequency[low.at(23).unwrap() as usize] = 1000;
         let objective = Objective::gas(&Options { byte_gas: 200, runs: 1, ..Default::default() });
-        let (graph, bodies) = factor(&shared, &sites, &heat, &low, &objective, false).unwrap();
+        let (graph, bodies) = factor(&shared, &sites, &heat, &low, &objective, ProcedureTrial::Cold).unwrap();
         assert_eq!(bodies.len(), 1);
         assert_eq!(graph.loops.len(), 2);
         assert_eq!(graph.nodes[23], shared.graph.nodes[23]);
