@@ -23,6 +23,9 @@ private structure Listing where
   over : Option (Nat × Nat) := none
   size : Option Nat := none
 
+-- The exporter's private map needs neither injectivity nor size lemmas.
+set_option genInjectivity false in
+set_option genSizeOfSpec false in
 private structure Emission where
   nodes : Array Kernel.Node := #[]
   /-- Value numbering for the arithmetic inside an open table. Effect

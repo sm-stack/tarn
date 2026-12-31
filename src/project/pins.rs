@@ -411,7 +411,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "27b30df038a457999b0f85b58f53435556d4154b2594fc7742eeba89bac23d0d",
+        "a1c19d60b80291e761e871a345dc65f3ed0081eaff490cc62017ac6ab6c94164",
         HashOnly,
     ),
     (
