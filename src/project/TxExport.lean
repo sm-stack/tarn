@@ -265,7 +265,8 @@ def main (args : List String) : IO Unit := do
           let out ← IO.setStdout (.ofHandle h)
           try
             graph.print
-            for site in a.body.arrayProcedures a.nodes do IO.println site.line
+            for site in a.body.arrayProcedures a.nodes do
+              for line in site.lines do IO.println line
             unless sites.isEmpty do
               let bodies := procedure_bodies% _root_.@ENTRY@
               for body in bodies, i in [0:bodies.length] do

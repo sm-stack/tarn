@@ -1655,8 +1655,11 @@ private def dependencies (g : Nodes) (roots : List Nat) : List Nat := Id.run do
   let mut used := []
   for i in (List.range nodes.size).reverse do
     if !needed.contains i then continue
-    if let some (.op _ xs) := nodes[i]? then
+    match nodes[i]? with
+    | some (.ite c x y) => for j in [c,x,y] do needed := needed.insert j
+    | some (.op _ xs) | some (.keccak xs) | some (.hash xs _) =>
       for x in xs do needed := needed.insert x
+    | _ => pure ()
     used := i :: used
   return used
 

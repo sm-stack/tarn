@@ -491,6 +491,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     // is a number, and else is the value where it lies.
     let mut tail = Vec::new();
     let mut frame: Option<(Vec<u32>, Vec<u32>)> = None;
+    let mut under_args = 0;
     let mut leaving: Option<Exit> = None;
     if let Some((args, lens)) = function.filter(|(_, lens)| !lens.is_empty()) {
         // A function that writes its results in memory finds the address
@@ -550,9 +551,16 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         results.reverse();
         permute(&mut given, opt.frame_order);
         permute(&mut results, opt.frame_order / 4);
-        let start: Vec<u32> = given.into_iter().chain([back]).collect();
-        let end: Vec<u32> = results.into_iter().chain([back]).collect();
-        frame = Some((start, end));
+        if direct_returns && args <= 16 && !b.open.is_empty() {
+            // A returning buffer may use the entire spill pool. Keep
+            // its PC below the scheduled stack for the whole region.
+            under_args = args;
+            frame = Some((given, Vec::new()));
+        } else {
+            given.push(back);
+            results.push(back);
+            frame = Some((given, results));
+        }
     } else if let Some(turn) = turn {
         // A turn starts with what lies under the state, then the state in
         // the loop's order. It ends with the counter (if present) one
@@ -1217,9 +1225,11 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.
             e.code.push(0x5b);
-            e.steps = 1;
+            // SWAP1 .. SWAPn rotate the PC down without permuting arguments.
+            e.code.extend((0..under_args).map(|i| 0x90 + i as u8));
+            e.steps = 1 + under_args;
             end.iter().for_each(|&v| need[v as usize] += 1);
-            let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1, ..initial }, &mut need)?;
+            let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1 + 3 * under_args as u32, ..initial }, &mut need)?;
             if direct_returns && matches!(low.ops[low.outputs[0] as usize], LOp::Ite(..)) {
                 // The loop continuation emits RET at the Back instruction.
                 e.region(0, at, &mut need, tail, None)?.cost as u64

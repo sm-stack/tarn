@@ -1092,8 +1092,10 @@ impl<'a> Emitter<'a> {
             if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Back, ..)) {
                 // The exit of the last loop goes straight back to the caller.
                 // A jump to a common epilogue would be another exit of the block.
-                let end = [self.return_slot.ok_or("no return address at the loop exit")?];
-                let at = self.settle(at, need, |stack| stack == end, Some(&end))?;
+                // A buffer region keeps the PC below the scheduled stack.
+                let slot = self.return_slot;
+                let end = slot.as_slice();
+                let at = self.settle(at, need, |stack| stack == end, Some(end))?;
                 self.cut("RET");
                 self.code.push(0x56);
                 join.costs.push(at.cost + 8);

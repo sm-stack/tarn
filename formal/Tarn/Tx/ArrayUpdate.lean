@@ -222,7 +222,10 @@ def projected (g f : Nodes) (copy : Bool) (header : Nat) (used ids : List Nat) :
     | some (.wvar j) => decide (nodeAt f i = some (.wvar j))
     | some (.num x) => decide (nodeAt f i = some (.num x))
     | some (.word off) => decide (copy = true ∧ header+off < W ∧ nodeAt f i = some (.word (header+off)))
-    | some (.op op xs) => allBelowB i xs && xs.all (· ∈ used) && decide (nodeAt f i = some (.op op xs))
+    | some n@(.ite c x y) =>
+      allBelowB i [c,x,y] && [c,x,y].all (· ∈ used) && decide (nodeAt f i = some n)
+    | some n@(.op _ xs) | some n@(.keccak xs) | some n@(.hash xs _) =>
+      allBelowB i xs && xs.all (· ∈ used) && decide (nodeAt f i = some n)
     | _ => false
 
 theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
@@ -235,7 +238,16 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
   induction i using Nat.strongRecOn with
   | ind i ih =>
     have h := List.all_eq_true.mp each i hi
-    unfold value
+    have mapEq (xs : List Nat) (below : allBelow i xs) (args : xs.all (· ∈ used) = true) :
+        xs.map (value g cd e) = xs.map (value f (callee copy cd mem base header addr) e) := by
+      induction xs with
+      | nil => rfl
+      | cons j js tail =>
+        obtain ⟨lt,rest⟩ := below
+        obtain ⟨seen,others⟩ := Bool.and_eq_true_iff.mp args
+        rw [List.map_cons,List.map_cons,tail rest others]
+        exact congrArg (· :: _) (ih j lt (of_decide_eq_true seen))
+    unfold value at mapEq ⊢
     split at h <;> try contradiction
     · rename_i j node
       rw [den_wvar _ _ _ _ _ node,den_wvar _ _ _ _ _ (of_decide_eq_true h)]
@@ -249,20 +261,22 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
         rw [Nat.mod_eq_of_lt lt,ite_eq_right (by omega),Nat.add_zero,Nat.sub_zero,Nat.mod_self,Nat.zero_or]
       rw [← moved]
       exact (calldata mem base header addr off real room (by omega)).symm
-    · rename_i op xs node
-      obtain ⟨⟨below,args⟩,src⟩ := (by simpa only [Bool.and_eq_true,decide_eq_true_eq] using h :
-        (allBelowB i xs = true ∧ xs.all (· ∈ used) = true) ∧ nodeAt f i = some (.op op xs))
+    · rename_i c x y node
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨below,args⟩,src⟩ := h
       have pre := allBelowB_sound _ below
-      rw [den_op _ _ _ _ _ node pre,den_op _ _ _ _ _ src pre]
-      congr 1
-      clear h node src below
-      induction xs with
-      | nil => rfl
-      | cons j js tail =>
-        obtain ⟨lt,rest⟩ := pre
-        obtain ⟨seen,others⟩ := Bool.and_eq_true_iff.mp args
-        rw [List.map_cons,List.map_cons,tail others rest]
-        exact congrArg (· :: _) (ih j lt (of_decide_eq_true seen))
+      have eq := mapEq _ pre args
+      simp only [List.map_cons,List.cons.injEq] at eq
+      rw [den_ite _ _ _ _ _ node pre.1 pre.2.1 pre.2.2.1,
+          den_ite _ _ _ _ _ src pre.1 pre.2.1 pre.2.2.1,eq.1,eq.2.1,eq.2.2.1]
+    all_goals
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨below,args⟩,src⟩ := h
+      have pre := allBelowB_sound _ below
+      first
+      | rw [den_op _ _ _ _ _ (by assumption) pre,den_op _ _ _ _ _ src pre,mapEq _ pre args]
+      | rw [den_keccak _ _ _ _ _ (by assumption) pre,den_keccak _ _ _ _ _ src pre,mapEq _ pre args]; rfl
+      | rw [den_hash _ _ _ _ _ (by assumption) pre,den_hash _ _ _ _ _ src pre,mapEq _ pre args]; rfl
 
 /-- A complete returning update, from the original buffer and saved
     scalar words through the child's checked loop to the continuation. -/

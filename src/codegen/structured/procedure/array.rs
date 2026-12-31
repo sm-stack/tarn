@@ -15,6 +15,19 @@ struct Step {
     close: Option<u32>,
 }
 
+impl Step {
+    // A Select follows the continuation. The last operation of a loop
+    // itself is its turn, including any nested selections in that turn.
+    fn end(&self, graph: &FGraph) -> u32 {
+        self.close
+            .and_then(|id| match graph.nodes[id as usize] {
+                FNode::Effect(Select, xs, _) => xs.words().get(1).copied(),
+                _ => None,
+            })
+            .unwrap_or(self.id)
+    }
+}
+
 fn spine(graph: &FGraph, root: u32) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     let mut exits = HashMap::new();
@@ -98,14 +111,14 @@ fn project(
 }
 
 impl ArrayBody {
-    fn extract(
-        graph: &FGraph,
-        root: u32,
-        steps: &[Step],
-        fill: usize,
-        start: usize,
-        end: usize,
-    ) -> Option<Self> {
+    fn extract(graph: &FGraph, root: u32, steps: &[Step], c: &Candidate) -> Option<Self> {
+        let Candidate {
+            fill,
+            start,
+            end,
+            skip,
+            ..
+        } = *c;
         let at = steps[fill].id;
         let FNode::Effect(ZeroWords, xs, _) = graph.nodes[at as usize] else {
             return None;
@@ -227,7 +240,7 @@ impl ArrayBody {
         };
         Some(Self {
             fill: at,
-            skip: length(&steps[fill + 1..start]),
+            skip,
             steps: length(&steps[start..end]),
             base: base as usize,
             count,
@@ -239,12 +252,25 @@ impl ArrayBody {
 }
 
 fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, String> {
-    let low = crate::lower::lower_structured(graph, &[*root], &[], &[]);
+    // The caller keeps the shared word certificate. The child has
+    // identity numbering and must retain its own expression tree.
+    let shared = opt.region.is_some().then(|| graph.shared());
+    let (graph, root) = shared
+        .as_ref()
+        .map_or((graph, *root), |(g, ids)| (g, ids[*root as usize]));
+    let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
     let places = Places {
         node: (0..low.ops.len() as u32).collect(),
         ..Default::default()
     };
-    let built = emit_structured(&low, &places, opt, 0)?;
+    let options = Options {
+        pressure: true,
+        remat: true,
+        shapes: false,
+        under: true,
+        ..*opt
+    };
+    let built = Analysis::new(low).emit(&places, &options, 0)?;
     if !built.under.is_empty() {
         return Err("array region needs more scratch".into());
     }
@@ -253,7 +279,7 @@ fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, Stri
 
 impl ArrayBody {
     fn deploy(&self, opt: &Options) -> Result<(Structured, Placement), String> {
-        let body = unit(&self.child, opt)?;
+        let body = unit(&self.child, opt).map_err(|e| format!("child: {e}"))?;
         let args = self.args.len();
         let procedure = RemoteProcedure::region(&body, self.base, self.count, args)?;
         let region = Callee {
@@ -267,7 +293,8 @@ impl ArrayBody {
                 region: Some(region),
                 ..*opt
             },
-        )?;
+        )
+        .map_err(|e| format!("caller: {e}"))?;
         let plan = Placement::array(
             &mut caller,
             procedure,
@@ -279,9 +306,82 @@ impl ArrayBody {
     }
 }
 
+fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
+    let mut ranges = Vec::new();
+    for row in text.lines().filter_map(|s| s.strip_prefix("PROC ARRAY ")) {
+        let Ok(fields) = row
+            .split_whitespace()
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
+        let [id, length, rest @ ..] = fields.as_slice() else {
+            continue;
+        };
+        let Some(fill) = steps.iter().position(|s| s.id as usize == *id) else {
+            continue;
+        };
+        let (first, offset) = match rest {
+            [] => (fill + 1, 0),
+            [skip, anchor] => {
+                let Some(first) = steps.iter().position(|s| s.id as usize == *anchor) else {
+                    continue;
+                };
+                if first <= fill {
+                    continue;
+                }
+                (first, *skip)
+            }
+            _ => continue,
+        };
+        let mut cuts = vec![first];
+        for (k, step) in steps.iter().enumerate().skip(first) {
+            if cuts.len() > *length {
+                break;
+            }
+            match graph.nodes[step.id as usize] {
+                FNode::Effect(Carry, ..) => continue,
+                FNode::Effect(Head | Peek | Data(_) | Put, ..) => cuts.push(k + 1),
+                _ => break,
+            }
+        }
+        for &end in cuts.iter().skip(1).rev() {
+            let last = &steps[end - 1];
+            if !matches!(graph.nodes[last.id as usize], FNode::Effect(Put | Head, ..)) {
+                continue;
+            }
+            let stop = last.end(graph);
+            for (i, &start) in cuts.iter().take_while(|&&i| i < end).take(16).enumerate() {
+                let Some(skip) = offset.checked_add(i) else {
+                    continue;
+                };
+                let weight = stop.saturating_sub(steps[start - 1].end(graph));
+                ranges.push(Candidate {
+                    weight,
+                    fill,
+                    start,
+                    end,
+                    skip,
+                });
+            }
+        }
+    }
+    ranges.sort_by_key(|c| std::cmp::Reverse(c.weight));
+    ranges
+}
+
+struct Candidate {
+    weight: u32,
+    fill: usize,
+    start: usize,
+    end: usize,
+    skip: usize,
+}
+
 impl Structured {
-    /// Try the widest complete update first. Carry belongs to the
-    /// following Head and does not count as a separate Grow step.
+    /// Rank spans by graph size before trying layouts. Effects in a
+    /// nested allocation do not count as separate source steps.
     pub fn array_procedure(
         graph: &FGraph,
         outputs: &[u32],
@@ -293,54 +393,29 @@ impl Structured {
             return None;
         }
         let steps = spine(graph, root)?;
-        for row in text.lines().filter_map(|s| s.strip_prefix("PROC ARRAY ")) {
-            let (id, length) = row.split_once(' ')?;
-            let id = id.parse::<u32>().ok()?;
-            let length = length.parse::<usize>().ok()?;
-            let Some(fill) = steps.iter().position(|s| s.id == id) else {
+        let mut tried = BTreeSet::new();
+        for c in candidates(graph, &steps, text) {
+            // Each layout schedules the full caller. Do not try every
+            // prefix of an already rejected interval.
+            if tried.contains(&c.end) {
+                continue;
+            }
+            let Some(body) = ArrayBody::extract(graph, root, &steps, &c) else {
                 continue;
             };
-            let mut cuts = vec![fill + 1];
-            for (k, step) in steps.iter().enumerate().skip(fill + 1) {
-                match graph.nodes[step.id as usize] {
-                    FNode::Effect(Carry, ..) => continue,
-                    FNode::Effect(Head | Peek | Data(_) | Put, ..) => cuts.push(k + 1),
-                    _ => break,
+            tried.insert(c.end);
+            match body.deploy(opt) {
+                Ok(pair) => return Some(pair),
+                Err(why) if std::env::var_os("TARN_TIME").is_some() => {
+                    println!(
+                        "  [array] fill {}, {}+{}: {why}",
+                        body.fill, body.skip, body.steps
+                    )
                 }
-                if cuts.len() > length {
-                    break;
-                }
+                Err(_) => {}
             }
-            // A successful update ends at a store or a complete loop.
-            // An escaped scalar may shorten the end or move the beginning.
-            // Each trial schedules both accounts. On large graphs avoid
-            // rescheduling the entire caller for every smaller suffix.
-            let mut trials = 0;
-            for &end in cuts.iter().skip(1).rev() {
-                if trials == 3 {
-                    break;
-                }
-                if !matches!(
-                    graph.nodes[steps[end - 1].id as usize],
-                    FNode::Effect(Put | Head, ..)
-                ) {
-                    continue;
-                }
-                for &start in cuts.iter().take_while(|&&i| i < end).take(16) {
-                    let Some(body) = ArrayBody::extract(graph, root, &steps, fill, start, end)
-                    else {
-                        continue;
-                    };
-                    trials += 1;
-                    match body.deploy(opt) {
-                        Ok(pair) => return Some(pair),
-                        Err(why) if std::env::var_os("TARN_TIME").is_some() => {
-                            println!("  [array] fill {id}, {}+{}: {why}", body.skip, body.steps)
-                        }
-                        Err(_) => {}
-                    }
-                    break;
-                }
+            if tried.len() == 3 {
+                break;
             }
         }
         None
@@ -372,6 +447,10 @@ mod tests {
             U 0\nU 4\neffect Carry 3 4\nwadd 6 0\neffect Head 6 6\nS 6 5\n\
             effect Data(5,6,7,8) 8 6\neffect Put 10 1 10\neffect Carry 11 7\neffect Next 12 12\n\
             effect Peek 8 1\neffect Return 14 14\neffect Select 8 9 13 15\nO 16\nPROC ARRAY 3 2\n";
+        let source = crate::graph::parse(graph);
+        let order = spine(&source.graph, source.outputs[0]).unwrap();
+        let head = order.iter().find(|s| s.close.is_some()).unwrap();
+        assert_eq!(head.end(&source.graph), 13);
         let (caller, plan) = automatic(graph).unwrap();
         let (text, _) = plan.witness(&caller, "").unwrap();
         assert!(text
@@ -397,12 +476,77 @@ mod tests {
     }
 
     #[test]
+    fn ordered_array_resumes_selection_after_a_caller_guard() {
+        let graph = "U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\n\
+            effect Check 3 0\neffect Peek 4 1\nW 0\nwadd 5 6\neffect Put 5 1 7\n\
+            effect Peek 8 1\neffect Return 9 9\nO 10\nPROC ARRAY 3 3 1 5\n";
+        let (caller, plan) = automatic(graph).unwrap();
+        let (rows, _) = plan.witness(&caller, "").unwrap();
+        assert!(rows
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("array 3 1 2 96 1 frame "));
+        let child = plan.procedures.values().next().unwrap();
+        let mut world = evmrun::World::new(&plan.root);
+        world.deploy(child.address().unwrap(), &child.code);
+        let input = U256::from(42).to_be_bytes::<32>();
+        let result = world.call(&input);
+        assert_eq!(result.error, None);
+        assert_eq!(result.output, input);
+        assert!(automatic(&graph.replace("3 3 1 5", "3 3 1 4")).is_none());
+    }
+
+    #[test]
+    fn returning_buffer_keeps_the_pc_below_two_scalar_inputs() {
+        // The caller sets two distinct words. Pass both across a boundary
+        // and subtract them in order, after the PC has moved below them.
+        let graph = "U 2\nU 60\nU 80\neffect Open(96) -\neffect ZeroWords 3 0 1\n\
+            W 0\nW 32\neffect Put 4 1 5\neffect Put 7 2 6\n\
+            effect Peek 8 1\neffect Peek 9 2\nwsub 9 10\neffect Put 10 1 11\n\
+            effect Peek 12 1\neffect Return 13 13\nO 14\n";
+        let parsed = crate::graph::parse(graph);
+        let g = &parsed.graph;
+        let root = parsed.outputs[0];
+        let steps = spine(g, root).unwrap();
+        let c = Candidate {
+            fill: 1,
+            start: 6,
+            end: 7,
+            skip: 4,
+            weight: 0,
+        };
+        let body = ArrayBody::extract(g, root, &steps, &c).unwrap();
+        assert_eq!(body.args, [9, 10]);
+        let (_, plan) = body.deploy(&options()).unwrap();
+        let child = plan.procedures.values().next().unwrap();
+        let mut world = evmrun::World::new(&plan.root);
+        world.deploy(child.address().unwrap(), &child.code);
+        let input = [9, 4].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+        let result = world.call(&input);
+        assert_eq!(result.error, None);
+        assert_eq!(result.output, U256::from(5).to_be_bytes::<32>());
+    }
+
+    #[test]
     fn ordered_array_captures_only_the_live_word() {
         let parsed = crate::graph::parse(GRAPH);
         let g = &parsed.graph;
         let root = parsed.outputs[0];
         let steps = spine(g, root).unwrap();
-        let body = ArrayBody::extract(g, root, &steps, 1, 3, 4).unwrap();
+        let body = ArrayBody::extract(
+            g,
+            root,
+            &steps,
+            &Candidate {
+                fill: 1,
+                start: 3,
+                end: 4,
+                skip: 1,
+                weight: 0,
+            },
+        )
+        .unwrap();
         assert_eq!(body.args, [4]);
         let (caller, plan) = body.deploy(&options()).unwrap();
         let (text, _) = plan.witness(&caller, "").unwrap();

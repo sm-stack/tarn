@@ -1594,12 +1594,28 @@ def draw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) :
 def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
   return (← draw a g under).2.1
 
-/-- Bound an array procedure by complete source operations. A counted
-    turn is a single operation, including its own nested loops. -/
-private def Grow.arraySteps : Grow → Nat
-  | .peek 0 _ _ _ _ p | .poke 0 _ _ _ _ p | .read (.data ..) _ p => 1 + p.arraySteps
-  | .loop _ _ (.bytes 0) _ p => 1 + p.arraySteps
-  | _ => 0
+/-- A run starts immediately after the fill or at a named effect.
+    An intervening nested allocation belongs to the caller. Count it
+    once in the source, regardless of its lowered instruction count. -/
+structure ArrayWindow where
+  skip : Nat
+  anchor : Option Nat
+  steps : Nat
+
+private def Grow.windows : Grow → Nat → Option Nat → Nat → List ArrayWindow
+  | p,skip,anchor,n =>
+    let done := if n == 0 then [] else [ArrayWindow.mk skip anchor n]
+    match p with
+    | .peek 0 _ _ _ j q | .read (.data ..) j q =>
+      q.windows skip (if n == 0 && skip != 0 then some j else anchor) (n+1)
+    | .loop h _ (.bytes 0) _ q =>
+      q.windows skip (if n == 0 && skip != 0 then some h.i else anchor) (n+1)
+    | .poke 0 _ _ _ _ q =>
+      if n == 0 && skip != 0 then q.windows (skip+1) none 0
+      else q.windows skip anchor (n+1)
+    | .built _ _ _ _ _ _ q | .take _ _ _ q | .require _ _ q =>
+      done ++ q.windows (skip+n+1) none 0
+    | _ => done
 
 structure ArrayRegion where
   fill : Nat
@@ -1608,7 +1624,10 @@ structure ArrayRegion where
   top : Nat
   rest : Grow
 
-def ArrayRegion.line (r : ArrayRegion) := s!"PROC ARRAY {r.fill} {r.rest.arraySteps}"
+def ArrayRegion.lines (r : ArrayRegion) : List String :=
+  (r.rest.windows 0 none 0).map fun w =>
+    let suffix := w.anchor.elim "" fun j => s!" {w.skip} {j}"
+    s!"PROC ARRAY {r.fill} {w.steps}{suffix}"
 
 /-- The zero-fill index names the open buffer after tidying. Only an
     outermost fixed buffer can own the scratch above its window. -/
@@ -1616,7 +1635,7 @@ def Flow.arrayProcedures (g : Nodes) : Flow → List ArrayRegion
   | .built base start (.loop h top pace turn rest) _ _ p =>
     let more := p.arrayProcedures g
     if let some (.num count) := g[h.count]? then
-      if count > 0 && zeroTurn g h start top pace turn && rest.arraySteps > 0 then
+      if count > 0 && zeroTurn g h start top pace turn then
         ⟨h.i,base,count,top,rest⟩ :: more
       else more
     else more

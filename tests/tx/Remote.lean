@@ -979,7 +979,18 @@ private def nodes : Nodes := [.num 1,.num 96,.num 0,.wvar 3,.num 5,.op .shl [4,3
 private def zero : Head := ⟨3,2,9,13,0,[],[],false⟩
 private def source : DAG.Entry := ⟨nodes,.built 96 1 (.loop zero 6 (.words 8) (.put 2 8 (.next [] []))
     (.peek 0 2 3 1 11 (.poke 0 2 3 1 11 (.peek 0 2 3 1 12 (.done 6))))) {} .close (.finish [12])⟩
-#guard (source.body.arrayProcedures source.nodes).map ArrayRegion.line == ["PROC ARRAY 3 3"]
+#guard (source.body.arrayProcedures source.nodes).flatMap ArrayRegion.lines == ["PROC ARRAY 3 3"]
+private def separated : ArrayRegion := ⟨3,96,1,6,.poke 0 2 3 1 2
+  (.require 0 [] (.peek 0 2 3 1 11 (.poke 0 2 3 1 11 (.done 6))))⟩
+#guard separated.lines == ["PROC ARRAY 3 1","PROC ARRAY 3 2 2 11"]
+private def selectNodes : Nodes := [.wvar 0,.num 1,.num 2,.ite 0 1 2]
+#guard Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,2,3] [3]
+#guard !Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,3] [3]
+#guard !Procedure.ArrayCall.projected selectNodes (selectNodes.set 3 (.ite 0 2 1)) false 32 [0,1,2,3] [3]
+
+private def hashNodes : Nodes := [.wvar 0,.keccak [0],.hash [1] [(0,16)]]
+#guard Procedure.ArrayCall.projected hashNodes hashNodes false 32 [0,1,2] [2]
+#guard !Procedure.ArrayCall.projected hashNodes (hashNodes.set 2 (.hash [1] [(0,32)])) false 32 [0,1,2] [2]
 private def child := "60205f6060376020356100125b90606052565b60206060f3"
 private def stub : List Nat := [0x5b,0x90,0x60,128,0x52,0x60,32,0x60,96,0x60,64,0x60,96,0x60,128,0x5f,0x19,0xfa,
     0x61,0,29,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,0x56]
