@@ -1,3 +1,4 @@
+use super::structured::arm_cache::Uses;
 use super::stack::{arrangements, droppable, legal, matches, swapped_up};
 use super::{
     cleared, push_bytes, schedule, work_done, LayoutError, MemoryMap, Op, Options, TailSite, IMM,
@@ -275,7 +276,7 @@ thread_local! {
     static FOUND: RefCell<(FxHashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
-type Found = (Result<Vec<State>, LayoutError>, u64);
+type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
 /// How many operations, each of every state it ended in, `FOUND` holds before
 /// it is emptied.
@@ -314,14 +315,20 @@ pub(super) fn run_with(
     // A limit counts from the work done before, which is no part of the question.
     let key = (ops.len() > 1 && opt.limit == u64::MAX && beam.iter().all(|s| s.code.is_none()))
         .then(|| asked(ops, &beam, need, p, opt, tidy));
-    if let Some((found, spent)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+    if let Some((found, spent, used)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+        used.merge();
         WORK.with(|work| work.set(work.get() + spent));
         if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
         return found;
     }
     let before = work_done();
-    let found = if opt.sweep && !opt.pressure { run_swept(ops, beam, need, p, opt, tidy) } else { run_anew(ops, beam, need, p, opt, tidy) };
+    let search = || if opt.sweep && !opt.pressure {
+        run_swept(ops, beam, need, p, opt, tidy)
+    } else {
+        run_anew(ops, beam, need, p, opt, tidy)
+    };
     if let Some(key) = key {
+        let (found, used) = Uses::record(search);
         FOUND.with(|runs| {
             let (runs, size) = &mut *runs.borrow_mut();
             if *size > FOUND_LIMIT {
@@ -329,10 +336,12 @@ pub(super) fn run_with(
                 *size = 0;
             }
             *size += ops.len() * found.as_ref().map_or(1, Vec::len);
-            runs.insert(key, (found.clone(), work_done() - before));
+            runs.insert(key, (found.clone(), work_done() - before, used));
         });
+        found
+    } else {
+        search()
     }
-    found
 }
 
 /// How many words of a stretch that has no layout may change places first.
@@ -468,7 +477,9 @@ fn run_past(
         // last time come first, then those of the search as given. Not for
         // a call of many arguments, whose search without a copy goes as
         // deep as a call's may.
-        let strict = (opt.strict && !tidy && !(op.is_call() && op.req.len() > 4)).then(|| {
+        let may_copy = !tidy && !(op.is_call() && op.req.len() > 4);
+        if may_copy { Uses::strict(); }
+        let strict = (opt.strict && may_copy).then(|| {
             let mut strict = dup_ok.clone();
             for v in op.values().filter(|&v| v != p) {
                 let used = op.req.iter().filter(|&&r| r == v).count() as u32;
@@ -749,6 +760,8 @@ fn run_past(
             need[v as usize] -= 1;
         }
         let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
+        // Debt can affect only the order, never a lone candidate.
+        if best.len() > 1 { Uses::idle(); }
         let mut ranked: Vec<(u32, State)> = best
             .into_values()
             .map(|s| {

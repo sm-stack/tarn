@@ -208,7 +208,7 @@ impl Analysis {
             }).collect();
             let mut all = Vec::with_capacity(trials.len());
             for handle in handles {
-                let (batch, done, retry, counts, added) = handle.join().unwrap();
+                let (batch, done, retry, counts, added) = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 additions.push(added);
                 effort::layouts(done.layouts);
                 effort::sums(done.sums);

@@ -22,6 +22,17 @@ pub(super) struct Turn {
 }
 
 impl Turn {
+    pub(super) fn moved(&self, label: impl Fn(usize) -> usize, cost: impl Fn(u32) -> u32) -> Self {
+        let mut turn = self.clone();
+        turn.label = label(turn.label);
+        turn.cost = cost(turn.cost);
+        if let Some(foot) = &mut turn.foot {
+            foot.body = label(foot.body);
+            foot.exit = label(foot.exit);
+        }
+        turn
+    }
+
     /// Use the index as key so moving code cannot invalidate a hint.
     pub(super) fn hint(&self, head: &LOp, position: &[u32]) -> Option<Vec<u32>> {
         let LOp::Effect(Head, first, _) = head else { return None };
@@ -62,10 +73,16 @@ fn infrequent(ops: &[LOp], index: u32, path: &[(u32, bool)], trips: u64) -> bool
 /// Where the code after a loop starts, for the turns that leave it.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Exit {
-    label: usize,
+    pub(super) label: usize,
     stack: Vec<u32>,
     /// What the way to it costs, before its JUMPDEST.
     cost: u32,
+}
+
+impl Exit {
+    pub(super) fn moved(&self, label: impl Fn(usize) -> usize, cost: impl Fn(u32) -> u32) -> Self {
+        Self { label: label(self.label), cost: cost(self.cost), stack: self.stack.clone() }
+    }
 }
 
 /// The index of the loop of `Head` and the words it carries, of those that `plan`

@@ -197,6 +197,10 @@ pub(super) fn arrangements_new(
     if op.req.len() > 16 {
         return vec![];
     }
+    // Before a SWAP the search has made at most deepest - 1 pushes.
+    // Record this upper bound even on a move-cache hit.
+    let depth = if op.is_call() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
+    super::structured::arm_cache::Uses::swap(start.len().saturating_add(depth).saturating_sub(2));
     let memo = !crate::effort::limited() || (!deep && opt.max_moves > 2);
     let asked = memo.then(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem)).flatten();
     if let Some((found, work)) = asked.as_ref().and_then(Repeat::known) {

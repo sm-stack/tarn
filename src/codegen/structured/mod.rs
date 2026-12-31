@@ -123,7 +123,7 @@ use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
 mod analysis;
-mod arm_cache;
+pub(super) mod arm_cache;
 pub use analysis::{Analysis, HeatProfile, MethodSearch};
 use analysis::Frame;
 mod layout;
