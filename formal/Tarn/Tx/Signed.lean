@@ -4,6 +4,7 @@
    two's complement, extended to 256 bits. Its checked `+`, `-`, `*`, `/` and
    `%` are `signedAdd` to `signedMod` in `Surface/Checked`. -/
 import Tarn.Tx.Actions
+import Tarn.Surface.Checked
 
 namespace Tarn.Tx
 

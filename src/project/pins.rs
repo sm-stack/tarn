@@ -53,7 +53,7 @@ pub const CORE: &[Pin] = &[
     ),
     (
         "Core",
-        "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
+        "9a0df113d204c09a8bcd7ff3ee3171dbde51b4de5f6406da8071a1129ce34e6a",
         Semantic,
     ),
     (
@@ -90,7 +90,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/Pure",
-        "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
+        "9fc5c2316c9a7ea1e99ab617e0355d52b066884262f32183f5fcbad87be68ba8",
         HashOnly,
     ),
     (
@@ -100,7 +100,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/Checked",
-        "c206cd66f4d43d2e0ac5773dbecaef887a462744ffdac32414f13f8fa92ec929",
+        "522676067eaa893bd181e9b813c1dcf978face2a4fd75686eda71edb44ab1a4f",
         HashOnly,
     ),
     (
@@ -110,12 +110,12 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/For",
-        "4fb1b19ebf0be8be7e2d6355d95f4d07bccb45c34edede60fd679dd22ff8c907",
+        "36d830ed0d840dff48031f20e9ee1ada59d80d96208aef7d1d61d6cacb452685",
         HashOnly,
     ),
     (
         "Surface/PreludeSpec",
-        "7788fd352e7b4dc7a4950292cd5b5f8d0bf413f19c1d2c1dc24894d3b01d1282",
+        "91d4e7688618ea923bff70a6edae551444467610bc47e671fbdb7e3e262bb61e",
         HashOnly,
     ),
     (
@@ -135,7 +135,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/StdDo",
-        "c57f9ab233412b1eda354fbe6d2f90afe9a78b28705883a0913b723e533b004b",
+        "1a4f9cebba539977ce40ce16a5e9af6a1c01952689f8cba491379dedfd10f2dd",
         HashOnly,
     ),
     (
@@ -278,7 +278,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Piece",
-        "fc75258d17b037aa8e8c18a66a5b23561e3d34bd91c482fd242678a9c05c6a16",
+        "c4c1ef115086eb029bfd2d7c867b6ba43ba4922a4eda3c8a2447830d6d1d7ac0",
         HashOnly,
     ),
     (
@@ -333,7 +333,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Open",
-        "242196374b5083b304741a23ec4512488165af032b8643d323543b8580d5e861",
+        "3f30547d7da174c26ee9fb21ef6ed486fa75e5fbd954e06671674e4a449658c8",
         HashOnly,
     ),
     (
@@ -353,7 +353,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Signed",
-        "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
+        "a8866b31aed1ebe992499f664c5104737238d79cb6c56a99ebade00eeca47359",
         Optional,
     ),
     (
@@ -373,7 +373,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/ActionTypes",
-        "b6dcbd0e05780a86bc09902a7a9f81fb12e03f9be221c651f264cd600f52da56",
+        "6851aaea38b8e5bb9d2f851be5edc60f16d052d1faa199b6c9fc32fcbe456283",
         HashOnly,
     ),
     (

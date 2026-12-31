@@ -1,20 +1,7 @@
-import Tarn.Surface.Types
+import Tarn.Core
 
 namespace Tarn.Surface
-
-/-- A read-only computation. Every step sees the same call and the first
-    failure stops execution with its original revert data. -/
-abbrev Pure (α : Type) := Call → May α
-
 namespace Pure
-
-instance : Monad Pure where
-  pure x _ := pure x
-  bind x k cd := x cd >>= fun a => k a cd
-
-instance : MonadExceptOf (List Nat) Pure where
-  throw e _ := throw e
-  tryCatch x k cd := tryCatch (x cd) fun e => k e cd
 
 variable {α β : Type}
 

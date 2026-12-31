@@ -1,10 +1,8 @@
 /- Runtime definitions used by contract entries. The syntax and entry
    generator live in Tarn.Prelude. May comes from Tarn.Plain. -/
+import Tarn.Surface.Types
 import Tarn.Surface.Pure
 import Tarn.Surface.For
-
-def Tarn.prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
-  (xs.toList.flatMap Tarn.wordBytes).take byteLen
 
 namespace Tarn.ABI
 
@@ -31,9 +29,6 @@ def tabulate {α : Type} (f : Nat → α) (i : Nat) : Nat → List α
   | n+1 => f i :: tabulate f (i+1) n
 
 end Tarn.Read
-
-def Tarn.errorPayload (code : Nat) (args : List Nat) :=
-  Tarn.selectorBytes code ++ args.flatMap Tarn.wordBytes
 
 def Tarn.Call.byteAt (cd : Tarn.Call) (o : Nat) := Tarn.wbyte 0 (cd o)
 

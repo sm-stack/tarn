@@ -9,6 +9,7 @@
    an effect or a read across one. -/
 import Tarn.Tx.Boundary
 import Tarn.Tx.Calls
+import Tarn.Surface.PlainProps
 
 /-- A reply that a chain can give is all that RETURNDATASIZE counts of it. -/
 theorem Tarn.Tx.replyBytes_eq {data : List Nat} (small : data.length < W) (bytes : ∀ b ∈ data, b < 256) :

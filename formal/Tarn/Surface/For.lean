@@ -1,25 +1,14 @@
-import Tarn.Plain
+import Tarn.Core
 
 namespace Tarn
-
-/-- A `for`'s turns: `f` on the turns left and the state, until none is
-    left, the body breaks or it raises. -/
-def loopExc {ε : Type} {σ : Type u} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
-  | 0, s => .ok s
-  | r + 1, s =>
-    match f (r + 1) s with
-    | .error e => .error e
-    | .ok (.done s') => .ok s'
-    | .ok (.yield s') => loopExc f r s'
-
 
 /-- Pure counterpart of loopExc. The count is also available to a turn
     whose index is used after an early exit test. -/
 def loopId {σ : Type u} (f : Nat → σ → ForInStep σ) : Nat → σ → σ
   | 0, s => s
-  | k+1, s => match f (k+1) s with
+  | r+1, s => match f (r+1) s with
     | .done s' => s'
-    | .yield s' => loopId f k s'
+    | .yield s' => loopId f r s'
 
 -- The low-level May and Id frontends have no implicit Call. Their Core
 -- turns carry the same countdown as the Pure interpreter.

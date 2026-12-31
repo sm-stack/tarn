@@ -2,6 +2,7 @@
    Only the prefix up to the next effect, transfer of control or size
    limit needs a table. PC-relative relocation never invents bytes. -/
 import Tarn.Proof.Sound
+import Tarn.Surface.Expr
 import Tarn.Proof.WordBounds
 import Tarn.Proof.Frame
 import Tarn.Tx.Lift

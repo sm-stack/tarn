@@ -1,7 +1,7 @@
 /- Checked operations for Lean's own do elaborator. The syntax
    check only reports errors. No loop, binding or condition is rewritten. -/
 import Tarn.Surface.Helpers
-import Tarn.Core
+import Tarn.Surface.Checked
 
 namespace Tarn.Surface.Forward.Math
 scoped instance : Checked.Arithmetic Nat where

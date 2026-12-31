@@ -4,8 +4,6 @@ import Lean
 
 namespace Tarn.Surface
 
-def panicPayload (code : Nat) : List Nat := errorPayload 0x4e487b71 [code]
-
 /-- ABI Error(string) uses the UTF-8 byte length and right-pads the tail. -/
 def stringPayload (msg : String) : List Nat :=
   let bytes := msg.toUTF8.data.toList.map _root_.UInt8.toNat
@@ -69,15 +67,6 @@ def div (a b : α) : m α := do
 def mod (a b : α) : m α := do
   if val b = 0 then evmPanic! 0x12
   else return pack (wmod (val a) (val b))
-
-/-- Check the logical size, even when the backing allocation is larger. -/
-def get [Inhabited β] (xs : Array β) (i : Nat) : m β := do
-  if i < xs.size then return xs[i]!
-  else evmPanic! 0x32
-
-def set (xs : Array β) (i : Nat) (x : β) : m (Array β) := do
-  if i < xs.size then return xs.set! i x
-  else evmPanic! 0x32
 
 section
 variable {bits : Nat}
