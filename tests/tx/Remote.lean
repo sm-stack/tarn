@@ -676,7 +676,7 @@ theorem countedHandoff {low : Nodes} (cd : TxCall) (i : Info) (binds : i.binds =
     Handoff nodes low cd counted i [] (post cd) := by
   constructor
   · intro e _ ex k own
-    simp only [post,counted,Flow.eval,Head.eval,Head.env,Head.back,Head.left,
+    simp only [resume,post,counted,Flow.eval,Head.eval,Head.env,Head.back,Head.left,
       Head.flag,Bool.cond_false,assign,carry,List.map_nil]
     generalize value nodes cd e 0 = n
     suffices h : ∀ r, DAG.iterate (fun _ _ next s => next [] s)
@@ -745,6 +745,7 @@ private def satellite : Satellite :=
 theorem countedAttached (cd : TxCall) (pin : cd.chain.codeAt 128 = childCode 8) :
     Checked nodes caller cuts stub (index [label]) cd [⟨counted,.back⟩] := by
   refine Satellite.attach (p := satellite) (s := site) (post := post cd) (body := counted)
+    (failure := fun _ => none)
     (by decide +kernel) ?_ countedOk (by decide +kernel)
     (by decide +kernel) pin (by change 32 < W; decide) ?_ .nil
   · intro i hi
@@ -761,6 +762,44 @@ theorem countedAttached (cd : TxCall) (pin : cd.chain.codeAt 128 = childCode 8) 
 
 /-- info: 'OrderedChild.countedAttached' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms countedAttached
+-- The success path returns the argument. A zero argument must relay
+-- the failure even if the caller left words below the return address.
+private def guardedCode (reject : Nat) : List Nat :=
+  [0x5f,0x35,0x61,0,18,0x5b,0x90,0x80,0x61,0,15,0x57,
+   0x5f,0x5f,reject,0x5b,0x90,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+private def guarded : Flow := .require 0 [] .pass
+private def guardedChild (reject : Nat) : Satellite :=
+  ⟨guardedCode reject,128,false,1,5,18,[.wvar 0],[0],
+    [(5,⟨4,[]⟩),(12,⟨2,[]⟩),(15,⟨2,[]⟩)],[]⟩
+
+example : (guardedChild 0xfd).checkBody guarded = true := by decide +kernel
+example : (guardedChild 0xf3).checkBody guarded = false := by decide +kernel
+
+theorem guardedAttached (cd : TxCall) (pin : cd.chain.codeAt 128 = guardedCode 0xfd) :
+    Checked nodes caller cuts stub
+      (index [{label with
+        entry := ⟨0,[.is 6,.is 0,.lit 42],[]⟩
+        goal := some ([.is 0,.lit 42],[])
+        binds := []}]) cd [⟨guarded,.back⟩] := by
+  refine Satellite.attach (p := guardedChild 0xfd) (s := {site with results := [0], tail := [.lit 42]})
+    (post := id) (body := guarded)
+    (failure := fun e => if value nodes cd e 0 = 0 then some [] else none)
+    (by decide +kernel) (fun _ _ => Handoff.pass.require _ _) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) pin (by change 32 < W; decide) ?_ .nil
+  intro _ e _ env mem own
+  let x := value caller.low cd e 0
+  have eq : value nodes cd e 0 = x := (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).trans
+    (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).symm
+  let c := child false cd 128 mem 64 [x]
+  have first : value [.wvar 0] c (bindWord env 0 x) 0 = x :=
+    (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).trans (bound_at _ _ _)
+  change (Flow.require 0 [] (.finish [0])).eval (value [.wvar 0] c) c {}
+    (fun _ _ => .halts) (bindWord env 0 x) own = _
+  simp only [Flow.eval,List.map_cons,List.map_nil,first,eq,id_eq]
+  split <;> rfl
+
+/-- info: 'OrderedChild.guardedAttached' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms guardedAttached
 end OrderedChild
 
 /-- info: 'Tarn.Tx.Procedure.Site.attachOrdered' depends on axioms: [propext, Quot.sound] -/

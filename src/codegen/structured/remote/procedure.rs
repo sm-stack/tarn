@@ -54,7 +54,7 @@ impl Procedure {
             let at = code.len();
             locations.insert(pc, at);
             match op {
-                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x5b | 0x5f..=0x9f => {
+                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x5b | 0x5f..=0x9f | 0xfd => {
                     code.extend(&body[pc..after])
                 }
                 0x35 => {
@@ -139,7 +139,7 @@ impl Procedure {
             if let Some(&to) = frames.get(&pc) {
                 todo.push((to, frame));
             }
-            if op != 0x56 {
+            if !matches!(op, 0x56 | 0xfd) {
                 todo.push((next(body, pc)?, frame));
             }
         }
@@ -277,7 +277,7 @@ impl Procedure {
             let end = next(code, pc)?;
             match code[pc] {
                 0x35 | 0x36 => calldata = true,
-                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x56 | 0x57 | 0x5b | 0x5f..=0x9f => {}
+                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x56 | 0x57 | 0x5b | 0x5f..=0x9f | 0xfd => {}
                 _ => return Err("unexpected instruction in procedure body".into()),
             }
             pc = end;
@@ -690,6 +690,26 @@ mod tests {
             let arg = U256::from(n);
             assert_eq!(invoke(&p, &[arg], &[]), arg.to_be_bytes::<32>());
         }
+    }
+
+    #[test]
+    fn rejected_guards_do_not_resume_the_caller() {
+        // A nonzero argument returns normally. Zero reverts with more
+        // bytes than the single result slot reserved by the caller.
+        let body = [0x5b, 0x90, 0x80, 0x60, 10, 0x57, 0x60, 47, 0x5f, 0xfd, 0x5b, 0x90, 0x56];
+        let p = Procedure::from_frame(&body, 0, 1, 1).unwrap();
+        assert_eq!(invoke(&p, &[U256::from(7)], &[])[31], 7);
+        let mut code = vec![0x60, 42, 0x5f, 0x60, 8, 0x60, 10, 0x56, 0x5b, 0x00];
+        code.extend(p.stub(code.len(), 128).unwrap());
+        assert_eq!(Placement::largest_prefix(&code, std::slice::from_ref(&p.code)).unwrap(), 0);
+        let mut world = evmrun::World::new(&code);
+        world.deploy(p.address().unwrap(), &p.code);
+        let out = world.call(&[]);
+        assert!(out.reverted);
+        assert_eq!(out.output, vec![0; 47]);
+        let mut invalid = body;
+        invalid[8] = 0x50;
+        assert!(Procedure::from_frame(&invalid, 0, 1, 1).is_err());
     }
 
     #[test]

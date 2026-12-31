@@ -203,6 +203,20 @@ def prologue (code : List Nat) (arity back : Nat) : Option Nat := do
   let pc ← path code 0 (PackedCall.loads 0 arity)
   path code pc [.push back]
 
+private theorem enter_ok {cd : TxCall} {code : List Nat} {copy : Bool} {addr base start back : Nat}
+    {mem : Nat → Nat} {xs : List Nat} {out : Run}
+    (small : ∀ x ∈ xs, x < W) (enter : prologue code xs.length back = some start)
+    (body : From (child copy cd addr mem base xs) code
+      (frame ⟨start,back::xs,fun _ => 0⟩ EVM.blank []) out) :
+    Runs (child copy cd addr mem base xs) EVM.blank code out := by
+  obtain ⟨pc,l,h⟩ := Option.bind_eq_some_iff.mp enter
+  obtain ⟨_,p,h⟩ := cons h
+  cases h
+  refine PackedCall.loads_ok xs (fun _ => 0) (fun i hi => ?_) l ?_
+  · rw [Nat.zero_add]
+    exact arguments copy addr base xs mem small i hi
+  refine onward (step_next (i := .push back) p rfl) body
+
 theorem satellite {cd : TxCall} {code : List Nat} {copy : Bool} {addr base start back : Nat}
     {mem : Nat → Nat} {xs ys : List Nat}
     (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W)
@@ -214,13 +228,7 @@ theorem satellite {cd : TxCall} {code : List Nat} {copy : Bool} {addr base start
       From (child copy cd addr mem base xs) code
         (frame ⟨start,back::xs,fun _ => 0⟩ EVM.blank []) (.pure ys EVM.blank)) :
     Runs (child copy cd addr mem base xs) EVM.blank code (.pure ys EVM.blank) := by
-  obtain ⟨pc,l,h⟩ := Option.bind_eq_some_iff.mp enter
-  obtain ⟨_,p,h⟩ := cons h
-  cases h
-  refine PackedCall.loads_ok xs (fun _ => 0) (fun i hi => ?_) l ?_
-  · rw [Nat.zero_add]
-    exact arguments copy addr base xs mem small i hi
-  refine onward (step_next (i := .push back) p rfl) ?_
+  refine enter_ok small enter ?_
   exact body (Bool.and_eq_true_iff.mp exit).1 (epilogue_ok ys words exit)
 
 /-- Check the stub through the last instruction before STATICCALL. Only
@@ -511,24 +519,61 @@ theorem orderedBodyCheck_ok {g w l target start back p outputs} {cd : TxCall} {x
   rw [splice_eval _ _ (.finish outputs) _ p _ hands]
   exact go
 
+/-- A rejected guard bypasses the success continuation. The bytes are
+    the full child reply even when the output window is shorter. -/
+def resume (failure : Option (List Nat)) (success : Run) : Run :=
+  match failure with
+  | none => success
+  | some data => .reverts data
+
+private theorem relayFailure {cd : TxCall} {code : List Nat} {own : Own} {pc dest : Nat}
+    {d : List Nat} (ok : status code pc dest = true) (short : d.length < W)
+    (bytes : ∀ x ∈ d, x < 256) (st : List Nat) (m : Nat → Nat) :
+    From cd code (frame ⟨pc,0::st,m⟩ own d) (.reverts d) := by
+  simp only [status,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨p,j⟩,relay⟩,_⟩,_⟩ := ok
+  refine onward (m' := frame ⟨pc+3,dest::0::st,m⟩ own d) (step_next (i := .push dest) p rfl) ?_
+  refine onward (m' := frame ⟨pc+4,st,m⟩ own d) ?_ ?_
+  · simp only [EVM.step,frame,j,EVM.execute,ite_true]
+  have stack : Stack [] cd noEnv (st.map Tag.lit) st := by
+    induction st with
+    | nil => trivial
+    | cons _ _ ih => exact ⟨rfl,ih⟩
+  have run := relays_ok (cd := cd) (ex := ⟨d,[],[]⟩) (low := []) (z := fun _ => True)
+    (s := cut (pc+4) (st.map Tag.lit)) (ok := false) relay
+    noEnv own ⟨pc+4,st,m⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,stack,memOk_nil' _⟩
+  rw [Extra.full_ret] at run
+  change From _ _ _ (.reverts (replyBytes d)) at run
+  rw [replyBytes_same short bytes] at run
+  exact run
+
 /-- A returning ordered helper consumes the Reader's link after the
     calldata prefix and the child body have been checked independently. -/
 theorem orderedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
     {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
-    {g w l p outputs}
+    {g w l p outputs} {failure : Option (List Nat)}
     (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
     (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
     (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
     (v : Valid g w) (h : orderedBodyCheck g w l target start done_ xs.length p outputs = true)
     (link : ∀ e s, (Program.mk g [⟨p.splice (.finish outputs),.stop⟩]).enter xs e
-        (child copy cd addr mem base xs) s = Run.returns ys s)
+        (child copy cd addr mem base xs) s = resume failure (Run.returns ys s))
     (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
       (wordsBytes ys)) out) :
-    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
-  refine crossing_ok ok pin room small words to_ (fun _ _ => ?_) k
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) (resume failure out) := by
   have run := orderedBodyCheck_ok (cd := child copy cd addr mem base xs) v h small
   rw [link noEnv EVM.blank] at run
-  exact run
+  cases failure with
+  | none => exact crossing_ok ok pin room small words to_ (fun _ _ => run) k
+  | some d =>
+    simp only [crossing,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,DAG.opcode_eq] at ok
+    obtain ⟨⟨⟨⟨⟨lt,plain,known⟩,safe⟩,enter⟩,_⟩,site,send,⟨op,after⟩,call,⟨⟨isCall,reply⟩,_⟩⟩ := ok
+    change op = .staticcall at isCall
+    subst op
+    have runs := enter_ok small enter run
+    obtain ⟨short,bytes⟩ := EVM.From.shaped (EVM.start_words _) runs
+    exact prepare_ok room send (step_satellite (a := (false,d)) call lt plain pin known safe runs rfl
+      (relayFailure reply short bytes _ _))
 
 private theorem takeWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
     {stack : List Nat} (ids : List Nat)
@@ -553,8 +598,8 @@ private theorem giveWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
     values. Its return must preserve the suspended part of the stack
     and every memory fact promised by the calling convention. -/
 structure Handoff (g low : Nodes) (cd : TxCall) (p : Flow) (i : Info)
-    (tail : List Tag) (post : Env → Env) : Prop where
-  eval : ∀ e, Bounded e → ∀ ex k own, p.eval (value g cd) cd ex k e own = k (post e) own
+    (tail : List Tag) (post : Env → Env) (failure : Env → Option (List Nat) := fun _ => none) : Prop where
+  eval : ∀ e, Bounded e → ∀ ex k own, p.eval (value g cd) cd ex k e own = resume (failure e) (k (post e) own)
   bounded : ∀ e, Bounded e → Bounded (post e)
   same : ∀ e, Bounded e → Same i.binds e (post e)
   stack : ∀ e, Bounded e → ∀ st, Stack low cd e tail st → Stack low cd (post e) tail st
@@ -565,12 +610,25 @@ theorem Handoff.pass {g low cd i tail} : Handoff g low cd .pass i tail id :=
   ⟨fun _ _ _ _ _ => rfl,fun _ he => he,fun _ _ => Same.refl _ _,
    fun _ _ _ h => h,fun _ _ _ h => h⟩
 
+/-- A guard in a helper can reject before producing any results.
+    Its successful branch preserves the original handoff. -/
+theorem Handoff.require {g low cd p i tail post failure}
+    (h : Handoff g low cd p i tail post failure) (test : Nat) (data : List Nat) :
+    Handoff g low cd (.require test data p) i tail post
+      (fun e => if value g cd e test = 0 then some data else failure e) := by
+  refine ⟨?_,h.bounded,h.same,h.stack,h.memory⟩
+  intro e he ex k own
+  simp only [Flow.eval]
+  split
+  · rfl
+  · exact h.eval e he ex k own
+
 /-- A returning procedure block consumes just its arguments. The link
     fixes the caller's result tags for every admitted environment. -/
 theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
     {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base slot : Nat}
-    {params results : List Nat} {tail : List Tag} {p : Flow} {post : Env → Env}
-    (effect : Handoff g w.low cd p i tail post)
+    {params results : List Nat} {tail : List Tag} {p : Flow} {post : Env → Env} {failure : Env → Option (List Nat)}
+    (effect : Handoff g w.low cd p i tail post failure)
     (image : l.image = 0) (data : l.data = some 0)
     (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),i.entry.mem⟩)
     (below : beneath base i.entry.mem = true)
@@ -582,7 +640,7 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
       (∀ x ∈ xs, x < W) → (∀ y ∈ ys, y < W) → EVM.isDest code back = true →
       From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
         (wordsBytes ys)) out →
-      From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out) :
+      From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) (resume (failure e) out)) :
     Follows g w l code cd (⟨p,.back⟩::bs) bs.length i := by
   intro ex k r z hi hd _ hr hk e own m hz he hm
   rw [entry] at hm
@@ -604,7 +662,7 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
   have next := hk (wordsBytes (results.map (value w.low cd (post e)))) _ goal (by simp [changes])
   rw [empty,DAG.evalFrom,ite_eq_left rfl]
   rw [effect.eval e he]
-  change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (k (post e) own)
+  change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (resume (failure e) (k (post e) own))
   rw [pcEq,eq,addrEq,es]
   refine call e he m.mem own ex.ret r st _ (words he params) (words after results) dest ?_
   rw [← empty]
@@ -689,8 +747,8 @@ def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
 theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
     {code target : List Nat} {info : Trie Info} {cd : TxCall} {g nodes : Nodes} {bs : List Block}
     {addr arity start done_ : Nat} {copy : Bool} {outputs : List Nat} {p source : Flow} {post : Env → Env}
-    (quiet : source.deaf = true)
-    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post)
+    {failure : Env → Option (List Nat)} (quiet : source.deaf = true)
+    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post failure)
     (valid : Valid nodes localW)
     (body : orderedBodyCheck nodes localW pieces target start done_ arity p outputs = true)
     (site : s.interface target addr arity outputs.length start done_ copy w l code info bs.length = true)
@@ -700,7 +758,7 @@ theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
       (Program.mk nodes [⟨p.splice (.finish outputs),.stop⟩]).enter
         (s.params.map (value w.low cd e)) env
           (child copy cd addr mem s.base (s.params.map (value w.low cd e))) own =
-        Run.returns (s.results.map (value w.low cd (post e))) own)
+        resume (failure e) (Run.returns (s.results.map (value w.low cd (post e))) own))
     (rest : Checked g w l code info cd bs) :
     Checked g w l code info cd (⟨source,.back⟩::bs) := by
   refine .procedure quiet ?_ rest
@@ -721,8 +779,8 @@ theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
 theorem Satellite.attach {p : Satellite} {s : Site} {w : Witness} {l : Layout}
     {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
     {source body : Flow} {post : Env → Env}
-    (quiet : source.deaf = true)
-    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post)
+    {failure : Env → Option (List Nat)} (quiet : source.deaf = true)
+    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post failure)
     (checked : p.checkBody body = true)
     (site : s.check p w l code info bs.length = true)
     (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
@@ -731,7 +789,7 @@ theorem Satellite.attach {p : Satellite} {s : Site} {w : Witness} {l : Layout}
       (Program.mk p.nodes [⟨body.splice (.finish p.outputs),.stop⟩]).enter
         (s.params.map (value w.low cd e)) env
           (child p.copy cd p.addr mem s.base (s.params.map (value w.low cd e))) own =
-        Run.returns (s.results.map (value w.low cd (post e))) own)
+        resume (failure e) (Run.returns (s.results.map (value w.low cd (post e))) own))
     (rest : Checked g w l code info cd bs) :
     Checked g w l code info cd (⟨source,.back⟩::bs) :=
   Site.attachOrdered (s := s) (p := body) (pieces := layout p.spans p.joins)
@@ -900,7 +958,7 @@ theorem Binding.attach {b : Binding} {p : Satellite} {w : Witness} {l : Layout}
     (rest : Checked g w l code info cd bs) :
     Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
   obtain ⟨ok,link⟩ := Bool.and_eq_true_iff.mp site
-  refine Satellite.attach (body := .pass) (post := id) rfl (fun _ _ => Handoff.pass)
+  refine Satellite.attach (body := .pass) (post := id) (failure := fun _ => none) rfl (fun _ _ => Handoff.pass)
     body ok words pin room (fun arity e _ env mem own =>
       projected_link link cd _ e env own ?_) rest
   intro copy off lo hi
