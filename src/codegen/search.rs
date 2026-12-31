@@ -3,6 +3,23 @@
 use rustc_hash::FxBuildHasher;
 use std::hash::BuildHasher;
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+#[derive(Default)]
+struct Census {
+    visits: u64,
+    duplicates: u64,
+    relaxations: u64,
+    lengths: u64,
+    inverse: u64,
+}
+
+static TOTAL: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+pub fn census() -> [u64; 7] {
+    TOTAL.each_ref().map(|n| n.load(Relaxed))
+}
+
 struct Node {
     start: u32,
     len: u32,
@@ -95,11 +112,13 @@ pub(super) struct Search {
     seen: Seen,
     /// Visits since the last batch, including duplicates.
     reached: u64,
+    stats: Option<Census>,
 }
 
 impl Search {
     /// Keep all three buffers across searches to avoid allocator churn.
     pub(super) fn reset(&mut self, start: &[u32]) {
+        self.stats = super::counting().then(Census::default);
         self.words.clear();
         self.nodes.clear();
         self.seen.start(FEW);
@@ -110,6 +129,22 @@ impl Search {
     /// Charge one expansion at a time, before testing another goal.
     pub(super) fn count(&mut self) {
         crate::effort::layouts(std::mem::take(&mut self.reached));
+    }
+
+    pub(super) fn measured(&self) {
+        if let Some(c) = &self.stats {
+            for (n, v) in TOTAL.iter().zip([
+                1,
+                c.visits,
+                c.duplicates,
+                c.relaxations,
+                c.lengths,
+                c.inverse,
+                (self.seen.mask + 1) as u64,
+            ]) {
+                n.fetch_add(v, Relaxed);
+            }
+        }
     }
 
     pub(super) fn len(&self) -> usize {
@@ -132,6 +167,16 @@ impl Search {
         relax: bool,
     ) {
         self.reached += 1;
+        if let Some(c) = &mut self.stats {
+            c.visits += 1;
+            c.lengths += stack.len() as u64;
+            if let Some(last) = self.nodes.get(parent).map(|n| n.step as usize) {
+                c.inverse += u64::from(
+                    (0x90..=0x9f).contains(&step) && step == last
+                        || step == 0x50 && ((0x80..=0x8f).contains(&last) || last >= 256),
+                );
+            }
+        }
         let Self {
             words, nodes, seen, ..
         } = self;
@@ -140,9 +185,15 @@ impl Search {
         let next = u32::try_from(nodes.len()).expect("search exceeds the node index range");
         let (at, old) = seen.find(hash, |k| nodes[k as usize].stack(words) == stack);
         if let Some(old) = old {
+            if let Some(c) = &mut self.stats {
+                c.duplicates += 1;
+            }
             let old = &mut nodes[old as usize];
             if !relax || old.cost <= cost {
                 return;
+            }
+            if let Some(c) = &mut self.stats {
+                c.relaxations += 1;
             }
             old.stale = true;
         }

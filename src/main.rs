@@ -118,6 +118,7 @@ impl Phase {
 
 impl Drop for Phase {
     fn drop(&mut self) {
+        trace!("  [probe] {} found_bytes={}",self.0,codegen::found_bytes());
         let done = self.2.zip(codegen::counted()).map(|(old, new)| format!(", {} frames, {} searches", new.0 - old.0, new.1 - old.1));
         trace!("  [time] {}: {:.3} s{}", self.0, self.1.elapsed().as_secs_f64(), done.unwrap_or_default());
     }
@@ -2029,6 +2030,8 @@ fn main() {
             schedules::finish(&schedule);
             codegen::slowest_arms(5).iter().for_each(|line| println!("  [probe] {line}"));
             if let Some((calls, distinct)) = codegen::search_counts() {
+                let [n,visits,duplicates,relaxed,words,inverse,slots] = codegen::census();
+                println!("  [probe] searches={n} visits={visits} duplicates={duplicates} relaxed={relaxed} words={words} inverse={inverse} slots={slots}");
                 println!("  [probe] search_moves={calls} distinct={distinct}");
             }
         }

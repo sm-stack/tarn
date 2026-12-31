@@ -811,3 +811,28 @@ pub(super) fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
     }
     need
 }
+
+/// Stack prefixes shared by several final states are charged once.
+fn bytes(found:&Found) -> usize {
+    let mut n=size_of::<((u64,u64),Found)>();
+    let states=match &found.0 {
+        Err(e)=>return n+e.to_string().len(),
+        Ok(states)=>states,
+    };
+    n+=states.capacity()*size_of::<State>();
+    let mut seen=rustc_hash::FxHashSet::default();
+    for s in states {
+        n+=s.stack.capacity()*4+s.mem.capacity()*size_of::<(u32,u16)>();
+        let mut rest=s.code.as_deref();
+        while let Some(c)=rest {
+            if !seen.insert(std::ptr::from_ref(c)) {break;}
+            n+=size_of::<Chunk>()+2*size_of::<usize>()+c.bytes.capacity();
+            rest=c.prev.as_deref();
+        }
+    }
+    n
+}
+
+pub fn found_bytes() -> usize {
+    FOUND.with_borrow(|(map,_)|map.values().map(bytes).sum())
+}

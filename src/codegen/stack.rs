@@ -334,6 +334,7 @@ fn search_moves(
             break;
         }
     }
+    nodes.measured();
     // A search that went deep where the first found nothing is not counted:
     // what a build is given to try next stays what it was.
     if !deep {
