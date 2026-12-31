@@ -907,25 +907,26 @@ example : crossing (stub true) child 0 64 1 128 false = false := by decide +kern
 example : crossing (stub false 0xf3) child 0 64 1 128 false = false := by decide +kernel
 example : crossing (stub false) child 0 32 1 128 false = false := by decide +kernel
 example : crossing (stub false) child 0 64 2 128 false = false := by decide +kernel
-example : prologue child 2 10 = none := by decide +kernel
-example : epilogue child 10 2 = false := by decide +kernel
+example : prologue child 0 2 10 = none := by decide +kernel
+example : epilogue child 10 0 2 = false := by decide +kernel
 
 private def code := stub false ++ [0x5b,0x60,32,0x60,64,0xf3]
 
-private def nodes : Nodes := [.num 0,.num 1,.num 32,.num 7]
-private def body : Grow := .poke 0 0 1 0 3 (.done 2)
+private def nodes : Nodes := [.num 0,.num 1,.num 128,.num 7,.num 96]
+private def body : Grow := .poke 0 0 1 4 3 (.done 2)
 private def target (v : Nat) : List Nat :=
-  [0x60,32,0x5f,0x5f,0x37,0x61,0,14,0x5b,0x60,v,0x5f,0x52,0x56,0x5b,0x60,32,0x5f,0xf3]
+  [0x60,32,0x5f,0x60,96,0x37,0x61,0,16,0x5b,0x60,v,0x60,96,0x52,0x56,0x5b,0x60,32,0x60,96,0xf3]
 private def found (v count : Nat) :=
-  Returning.discoverArray nodes (Procedure.localWitness nodes) (target v) count 2 8 14 body
-private def pieces := layout [(8,⟨3,[]⟩),(13,⟨0,[]⟩)]
+  Returning.discoverArray nodes (Procedure.localWitness nodes) (target v) 96 count 2 9 16 body
+private def pieces := layout [(9,⟨3,[]⟩),(15,⟨0,[]⟩)]
 
-#guard ((found 7 1).toOption.map fun d => d.spans.map fun x => (x.1,x.2.steps)) == some [(8,3),(13,0)]
+#guard ((found 7 1).toOption.map fun d => d.spans.map fun x => (x.1,x.2.steps)) == some [(9,3),(15,0)]
 #guard (found 8 1).toOption.isNone
 #guard (found 7 2).toOption.isNone
 
-example : check nodes (Procedure.localWitness nodes) pieces (target 8) 1 2 8 14 body = false := by decide +kernel
-example : check nodes (Procedure.localWitness nodes) pieces (target 7) 1 2 8 13 body = false := by decide +kernel
+example : check nodes (Procedure.localWitness nodes) pieces (target 7) 0 1 2 9 16 body = false := by decide +kernel
+example : check nodes (Procedure.localWitness nodes) pieces (target 8) 96 1 2 9 16 body = false := by decide +kernel
+example : check nodes (Procedure.localWitness nodes) pieces (target 7) 96 1 2 9 15 body = false := by decide +kernel
 
 /-- The child overwrites a word in its local array. Check both accounts
     and read the returned word from its original location. -/
@@ -937,7 +938,7 @@ theorem update (cd : TxCall) (pin : cd.chain.codeAt 128 = target 7) (mem : Nat �
   have top : value [.num 96] cd (lay e (wordsBytes [7])) 0 = 64 + 32 * [7].length :=
     Kernel.den_num _ _ _ _ _ rfl
   refine checkedCall (copy := false) (ys := [7]) (failure := none)
-    (l := pieces) (cursor := 2) (start := 8) (done_ := 14) (body := body)
+    (l := pieces) (home := 96) (cursor := 2) (start := 9) (done_ := 16) (body := body)
     (by decide +kernel) pin (by change 32 < W; decide) (by decide +kernel)
     (Procedure.localValid nodes) (by decide +kernel) he held len ?_ top rfl ?_
   · intro call _
