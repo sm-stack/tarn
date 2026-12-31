@@ -300,6 +300,14 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         !(!st.imperative && (localEnv.find? name).any fun info =>
           (info.value?).any (raises localEnv ·))
       inCall name do
+        if st.procedures.contains name then
+          -- Projections of a tuple refer to the same call, even if
+          -- specialization has eliminated the original let binder.
+          let key := mkAppN fn args
+          if let some v := st.pureResults[key]? then return v
+          if let some v ← acall name us args then
+            modify fun s => {s with pureResults := s.pureResults.insert key v}
+            return v
         if shared && !st.placed && !st.place.contains name && !st.place.contains (frameName name) then
           if st.imperative then
             if let some v ← acall name us args then return v
@@ -387,9 +395,9 @@ partial def readCore (name : Name) (a : Array Expr) : ReadM Expr := do
         if !x.isMVar then none else
           let (v,_,l) ← st.atoms[x.mvarId!]?
           return mkApp2 (mkConst `Tarn.Read.atomKey) (mkRawNatLit l) v
-      if let some v := st.pureLoops[key]? then return v
+      if let some v := st.pureResults[key]? then return v
       let out := (← aloop #[] a err).appArg!
-      if a[0]!.isConstOf ``Nat then modify fun s => {s with pureLoops := s.pureLoops.insert key out}
+      if a[0]!.isConstOf ``Nat then modify fun s => {s with pureResults := s.pureResults.insert key out}
       return out
     return ← aloop #[] a err
   let cd := a.back!
@@ -705,7 +713,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   -- Only the arm is guarded. A continuation after the join can share
   -- fallible helpers again unless the join itself is inside another arm.
   set { inner with items := outer.items, side := outer.side, stops := outer.stops,
-                   tables := outer.tables, pureLoops := outer.pureLoops, scalars := outer.scalars }
+                   tables := outer.tables, pureResults := outer.pureResults, scalars := outer.scalars }
   return (inner.items, raised, rest, outs, turn)
 
 /-- An `if` of a `do` function by a test not known, `args` being those of
@@ -1334,7 +1342,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) (coreCa
   let aatoms := outer.aatoms.fold (fun m id (j,l) =>
     if l < outer.level then m.insert id (acarriedFrom + outer.acarried.idxOf j, outer.level)
     else m) outer.aatoms
-  set { outer with items := #[], depth := k, pureLoops := {}, scalars := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
+  set { outer with items := #[], depth := k, pureResults := {}, scalars := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
                    stops := none, counts := some count, indexed := false, live := #[], tables := #[] }
   let mut state := #[]
   for i in [:k] do
@@ -1493,7 +1501,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
     | some f => pure f
     | none =>
       let outer ← get
-      set { outer with caller := name, inputs := #[], items := #[], depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
+      set { outer with caller := name, inputs := #[], items := #[], pureResults := {}, scalars := {}, depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
                        chosen := #[], stops := none, counts := none, indexed := false, live := #[], tables := #[] }
       let mut params := #[]
       let mut j := 0

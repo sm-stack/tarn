@@ -948,6 +948,24 @@ partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr) (run :
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq lists s b run
   linkEffect go cd hash eq lists s src e run
 
+/-- A word procedure has a closed interface. Its arguments and every
+    component of its result can each occupy one word. -/
+private partial def wordResult (t : Expr) : MetaM Bool := do
+  let t ← whnf t
+  if t.isAppOfArity ``Prod 2 then
+    return (← wordResult (t.getArg! 0)) && (← wordResult t.appArg!)
+  return t.isConstOf ``Nat
+
+def tupleHelper (info : ConstantInfo) : MetaM Bool := do
+  unless info.levelParams.isEmpty && info.type.isForall &&
+      info.type.getForallBody.isAppOfArity ``Prod 2 do return false
+  forallTelescope info.type fun xs result => do
+    unless ← wordResult result do return false
+    xs.allM fun x => do return (← whnf (← inferType x)).isConstOf ``Nat
+
+initialize wordBodies : SimplePersistentEnvExtension Name NameSet ←
+  registerSimplePersistentEnvExtension { addEntryFn := NameSet.insert, addImportedFn := fun groups => groups.flatten.foldl NameSet.insert {} }
+
 /-- A pure helper has a separate equation at the action boundary. Its
     arguments are ordinary variables, independent of the state and of the
     continuation at any particular call. -/
@@ -969,13 +987,15 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
   forallTelescope info.type fun xs type => do
     -- Typed dispatch still has a Pure bind here. For an entry lifted
     -- as a whole, FromPure.bind supplies a Tx action for each operand.
-    let atCall (e : Expr) := if lifted then mkApp2 (mkConst ``FromPure.action) type.appArg! e else e
+    let action := type.isAppOfArity ``Surface.Pure 1
+    let atCall (e : Expr) := if lifted && action then mkApp2 (mkConst ``FromPure.action) type.appArg! e else e
     let lhs := atCall (mkAppN (mkConst helper) xs)
     let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
     let body := space ++ `body
     let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
     let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
     addDecl (.defnDecl {name := body, type := ← inferType value, value, hints, levelParams := [], safety := .safe})
+    if !action then modifyEnv (wordBodies.addEntry · body)
     let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst body) xs))
     let value := ShareCommon.shareCommon' (← mkLambdaFVars xs (← r.getProof))
     if let some e ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw e

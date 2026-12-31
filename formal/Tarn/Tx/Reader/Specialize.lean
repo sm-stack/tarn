@@ -573,7 +573,22 @@ where
   -- One whose lists stand last already is as it is.
   full (type : Expr) : MetaM Expr := return (← behind type).getD (same type)
 
+/-- Look through projections of a procedure for a bound without
+    replacing the call in the expression that the reader will reify. -/
+private partial def wordProjection (x : Expr) : MetaM (Option Expr) := do
+  let x := x.consumeMData
+  if x.isAppOfArity ``Prod.fst 3 || x.isAppOfArity ``Prod.snd 3 then
+    let some pair ← wordProjection x.appArg! | return none
+    return some (partOf pair (if x.isAppOf ``Prod.fst then 0 else 1))
+  if let .proj ``Prod i a := x then
+    let some pair ← wordProjection a | return none
+    return some (partOf pair i)
+  let some name := x.getAppFn.constName? | return none
+  unless (wordBodies.getState (← getEnv)).contains name do return none
+  return some ((← getConstInfo name).value!.beta x.getAppArgs)
+
 private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
+  if let some y ← wordProjection x then return ← carryBound y
   if x.isAppOfArity ``_root_.ite 5 then
     let some a ← carryBound (x.getArg! 3) | return none
     let some b ← carryBound x.appArg! | return none
@@ -1091,7 +1106,9 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     -- bind repeatedly simplifies the same arithmetic with fresh binders.
     let rec scalar (t : Expr) : Bool :=
       if let .forallE _ a b _ := t then a.isConstOf ``Nat && scalar b else t.isConstOf ``Nat
-    let procedures ← decls.filterM fun n => do wordHelper (← getConstInfo n)
+    let localDefs := decls.foldl NameSet.insert {}
+    let tuples ← decls.filterM fun n => do tupleHelper (← getConstInfo n)
+    let procedures := tuples ++ (← decls.filterM fun n => do wordHelper (← getConstInfo n))
     let decls := decls.filter (!procedures.contains ·)
     let (delayed,decls) := decls.partition fun n =>
       rulesABI.contains ``FromPure.start && (env.find? n).any fun info => info.type.isForall && scalar info.type
@@ -1107,13 +1124,15 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let effort ← IO.mkRef ({} : Effort)
     let links ← IO.mkRef ({} : NameMap Name)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
-      if !procedures.isEmpty && (!lifted || e.isAppOfArity ``FromPure.action 2 ||
+      let tuple := !tuples.isEmpty && tuples.contains (e.getAppFn.constName?.getD .anonymous)
+      if !procedures.isEmpty && (tuple || !lifted || e.isAppOfArity ``FromPure.action 2 ||
           (e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5)) then
-        let call := (if !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
+        let call := (if tuple || !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
         if let some h := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
           unless (← getConstInfo h).type.getNumHeadForalls == call.getAppNumArgs do return .continue
           let proof := mkAppN (mkConst h) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
+          if tuple then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.
@@ -1184,14 +1203,28 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       base.post e
     -- The traversal that finds helpers can encounter the same callee
     -- through different parents. Link leaves first even for a diamond.
-    let mut pending := procedures.toList
+    -- Traverse ordinary wrappers too. A constructor projection may
+    -- reveal a word call only after the wrapper has been unfolded.
+    let dependencies (root : Name) : Array Name := Id.run do
+      let mut todo := [root]
+      let mut seen : NameSet := {}
+      let mut deps := #[]
+      while !todo.isEmpty do
+        let n := todo.head!
+        todo := todo.tail!
+        if seen.contains n then continue
+        seen := seen.insert n
+        let some info := env.find? n | continue
+        for c in info.value!.getUsedConstants do
+          if procedures.contains c then deps := deps.push c
+          else if localDefs.contains c then todo := c :: todo
+      return deps
+    let mut pending := procedures.toList.map fun n => (n, dependencies n)
     while !pending.isEmpty do
       let ready := (← links.get)
-      let (leaves,rest) := pending.partition fun n =>
-        (env.find? n).all fun info => info.value!.getUsedConstants.all fun c =>
-          !procedures.contains c || ready.contains c
+      let (leaves,rest) := pending.partition fun (_,deps) => deps.all ready.contains
       if leaves.isEmpty then throwError "recursive action helpers {pending}"
-      for helper in leaves do
+      for (helper,_) in leaves do
         let link ← linkHelper name helper lifted closed {base with post}
         links.modify (·.insert helper link)
       pending := rest

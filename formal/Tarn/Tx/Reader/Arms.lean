@@ -390,7 +390,7 @@ partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM Expr := 
       if let some n := numberOf? p then fault.modify (·.push n)
       throw e
     let yes ← within (t.getArg! 1) (readArms fault (t.getArg! 3))
-    set parent
+    set {parent with afns := (← get).afns}
     let no := readArms fault t.appArg!
     -- The last method of a table is read as a guard.
     let no ← match guarded? t.appArg! with
@@ -459,11 +459,11 @@ partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM Expr := 
     let pre ← block #[mkApp (mkConst ``Cnd.word) c]
     let parent ← get
     let yes ← readArms fault (body.getArg! 3)
-    set parent
+    set {parent with afns := (← get).afns}
     let no ← readArms fault body.appArg!
     let slot := parent.depth
     let count ← stateSize type
-    set {parent with depth := slot + count}
+    set {parent with afns := (← get).afns, depth := slot + count}
     let vars ← (List.range count).mapM fun j => newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (slot+j))) false
     let rest ← readArms fault (onState rest #[← stateOf type vars])
     return mkAppN (mkConst ``DAG.Arms.join) #[pre,mkRawNatLit slot,mkRawNatLit count,yes,no,rest]
@@ -496,7 +496,7 @@ partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM Expr := 
       let left ← if breaks then pure #[← mkAppOptM ``outside #[type]] else pure #[]
       let body ← withLocalDeclD `next (← mkArrow type (← mkArrow (mkConst ``Own) (mkConst ``Run))) fun next =>
         readArms fault (sized (onState turn (#[vars.head!,inside,next] ++ left)))
-      set parent
+      set {parent with afns := (← get).afns}
       let after ← readArms fault (sized (onState rest #[whole (if there then table else mkApp2 (mkConst ``DAG.table) kind size)]))
       if nested then return mkAppN (mkConst ``DAG.Arms.upon) #[pre,mkRawNatLit slot,toExpr true,body,after]
       return mkAppN (mkConst (if there then ``DAG.Arms.loop else ``DAG.Arms.grow))
@@ -541,7 +541,7 @@ partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM Expr := 
     let left ← if breaks then pure #[← mkAppOptM ``outside #[← inferType (whole a (mkConst ``DAG.growing))]] else pure #[]
     let body ← withLocalDeclD `next (← mkArrow (← inferType (whole a (mkConst ``DAG.growing))) (← mkArrow (mkConst ``Own) (mkConst ``Run))) fun next =>
       readArms fault (onState turn (#[vars.head!,whole a (mkConst ``DAG.growing),next] ++ left))
-    set parent
+    set {parent with afns := (← get).afns}
     if let some (m,_) := open_ then
       let later := if (m.find? (·.isConstOf ``DAG.growing)).isSome then ``DAG.growing else ``DAG.heaped
       let after ← readArms fault (onState rest #[whole a (mkConst later)])

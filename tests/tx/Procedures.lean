@@ -52,3 +52,46 @@ contract dispatch [selected]
 
 example (x y : Nat) : fetchPair x y = dispatch.procedures.fetchPair.body x y :=
   dispatch.procedures.fetchPair.link0 x y
+
+def pairWords (a b : Nat) : Nat × Nat := (a+b,a*b)
+
+def mix (x y : Nat) : Nat × Nat :=
+  let (a,b) := pairWords x y
+  pairWords b a
+
+def pairLoop (base : Nat) : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut a := 0
+    for i in [0:4] do
+      let x ← Pure.loadWord (base+i)
+      let (p,q) := mix x a
+      let (r,s) := mix p q
+      a := r + s
+    return [a]
+
+def mixEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM (pairLoop 0))
+plain_kernel mixEntry
+
+-- The inner body occurs once. Projecting both results reuses its call.
+private def callsOf : Tarn.Ap → List Nat
+  | .word _ _ rest => callsOf rest
+  | .call f _ _ _ rest => f :: callsOf rest
+  | _ => []
+
+open Tarn.Tx.DAG in
+private def callsInTurn : Bool :=
+  match mixEntry.ap with
+  | .program [(_,2,_),(_,2,mix)] (.loop _ _ (.next _ turn) _) =>
+    callsOf mix == [0,0] && callsOf turn == [1,1]
+  | _ => false
+
+#guard callsInTurn
+
+open Tarn.Tx.DAG in
+private def forwardCall : Arms :=
+  .program [("self",0,.call 0 [] [] 0 (.ret []))] (.leaf (.ret []))
+
+#guard (Tarn.Tx.DAG.lowerMany forwardCall).toOption.isNone
+
+/-- info: 'mixEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mixEntry.stdCore

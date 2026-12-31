@@ -23,7 +23,16 @@ private structure Listing where
   over : Option (Nat × Nat) := none
   size : Option Nat := none
 
+/-- A scalar procedure has local numbering. Its initial slots are the
+    parameters, and its outputs may refer directly to parameters. -/
+private structure Words where
+  name : String
+  arity : Nat
+  body : Array Kernel.Node
+  outputs : List Nat
+
 private structure Emission where
+  procedures : Array Words := #[]
   nodes : Array Kernel.Node := #[]
   /-- Value numbering for the arithmetic inside an open table. Effect
       nodes have distinct identifiers, including every load and loop input. -/
@@ -95,6 +104,9 @@ private def effect (op : String) (xs : List Nat) : Emit Nat := do
 
 -- Each test has its own straight-line prefix. Only a leaf has a return ABI.
 inductive Arms where
+  /-- The bodies are in dependency order, including callees used only
+      inside a branch or a loop turn. -/
+  | program (definitions : List (String × Nat × Ap)) (entry : Arms)
   | leaf (body : Ap)
   | deploy (body : Ap)
   /-- The bytes of the last reply, returned or reverted with. -/
@@ -580,14 +592,14 @@ private partial def handings : Ap → List Use
   | .word _ (.effect .log (.num n :: .num _ :: .num _ :: .num typed :: .num words :: .num count :: xs)) rest =>
     let parts := (xs.take count).filterMap fun | .num k => some k | _ => none
     (if n == bytesCount then handing (typed::words::count::parts) else []) ++ handings rest
-  | .word _ _ rest | .req _ _ _ _ rest => handings rest
+  | .word _ _ rest | .req _ _ _ _ rest | .call _ _ _ _ rest => handings rest
   | _ => []
 
 /-- Whether an element of a table is read or written. The table has to be open
     there, as for a hand-over. -/
 private partial def indexes (kind : Nat) : Ap → Bool
   | .word _ (.effect .log (.num n :: .num k :: _)) rest => (n == peekCount || n == pokeCount) && k == kind || indexes kind rest
-  | .word _ _ rest | .req _ _ _ _ rest => indexes kind rest
+  | .word _ _ rest | .req _ _ _ _ rest | .call _ _ _ _ rest => indexes kind rest
   | _ => false
 
 /-- Reuse the address of an adjacent element for literal strides. The
@@ -628,6 +640,44 @@ private def unused (rest : Emit (Nat × Flow)) : Emit (Nat × Flow) := do
   else closed r.base
   let (id,p) ← rest
   return (id,.built r.base r.ground (.done 0) {} .close p)
+
+private def wordValues (ctx : Trie Nat) (xs : List Val) : Emit (List Nat) :=
+  xs.mapM fun
+    | .w x => scalar ctx x
+    | _ => throw "expected word results"
+
+/-- Instantiate a local graph in the caller's numbering for the source
+    equality. Only earlier declarations are in scope inside a body. -/
+private def callWords (ctx : Trie Nat) (f : Nat) (xs : List Val) (ks : List Bool) (slot : Nat) :
+    Emit (Trie Nat) := do
+  let some proc := (← get).procedures[f]? | throw "unknown or forward word call"
+  unless proc.arity == xs.length && proc.outputs.length == ks.length && !ks.contains true do
+    throw s!"wrong word signature for {proc.name}"
+  let mut ids := (← wordValues ctx xs).toArray
+  for op in proc.body do
+    ids := ids.push (← scalarNode (Tidying.rename (fun i => ids.getD i 0) op))
+  let mut result := ctx
+  for i in proc.outputs, j in [slot:slot+ks.length] do
+    let some id := ids[i]? | throw s!"missing result of {proc.name}"
+    result := result.put (j+1) j id
+  return result
+
+private def wordBody (ctx : Trie Nat) : Ap → Emit (List Nat)
+  | .ret xs => wordValues ctx xs
+  | .word i (.of x) rest => do
+    wordBody (ctx.put (i+1) i (← scalar ctx x)) rest
+  | .call f xs ks slot rest => do
+    wordBody (← callWords ctx f xs ks slot) rest
+  | _ => throw "a scalar procedure must be effect free"
+
+private def wordProcedures (defs : List (String × Nat × Ap)) : Except String (Array Words) := do
+  let mut procedures := #[]
+  for (name,arity,body) in defs do
+    let params := List.range arity
+    let (outputs,g) ← (wordBody (index params) body).run
+      {procedures, nodes := params.toArray.map Kernel.Node.wvar, lines := Array.replicate arity ""}
+    procedures := procedures.push {name,arity,body := g.nodes.extract arity g.nodes.size,outputs}
+  return procedures
 
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
@@ -809,17 +859,15 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
     discard <| effect (if data.isEmpty then "Check" else "Panic") [x]
     let (r,p) ← graph stays done ctx rest
     return (r,.require x data p)
-  | .ret vals => do
-    let xs ← vals.mapM fun
-      | .w x => scalar ctx x
-      | _ => throw "expected word results"
-    done ctx xs
+  | .call f xs ks slot rest => do
+    graph stays done (← callWords ctx f xs ks slot) rest
+  | .ret vals => do done ctx (← wordValues ctx vals)
   | _ => throw "unsupported ordered Ap operation"
 
 /-- Whether a call of unknown code is made. -/
 private partial def asks : Ap → Bool
   | .word _ (.effect .log (.num n :: .num kind :: _)) rest => n == askCount || n == bytesCount && 2 ≤ kind || asks rest
-  | .word _ _ rest | .req _ _ _ _ rest => asks rest
+  | .word _ _ rest | .req _ _ _ _ rest | .call _ _ _ _ rest => asks rest
   | _ => false
 
 private def Arms.fails : Arms → Bool
@@ -866,6 +914,7 @@ private def Flow.landing (js : List Nat) : Flow → Flow
 
 /-- As `DAG.handings`, up to where the list can be needed no more. -/
 private def Arms.handings : Arms → List Use
+  | .program _ a => a.handings
   | .bytes shape p | .reverts shape p => DAG.handings p ++ handing shape
   | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .append _ p | .quit _ p | .pass p => DAG.handings p
   | .sel p a b => DAG.handings p ++ a.handings ++ b.handings
@@ -876,6 +925,7 @@ private def Arms.handings : Arms → List Use
 
 /-- Whether an element of a table is read or written on some way. -/
 private def Arms.indexes (k : Nat) : Arms → Bool
+  | .program _ a => a.indexes k
   | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .append _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes k p
   | .sel p a b | .loop p _ a b | .more p _ _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
   -- Like handings, indexes must respect the lifetime of a region.
@@ -902,6 +952,7 @@ where
 /-- For each loop that writes two lists, in order, whether the second of them
     lies on the first. -/
 def Arms.swaps : Arms → List Bool
+  | .program _ a => a.swaps
   | .sel _ a b | .loop _ _ a b | .upon _ _ _ a b | .more _ _ _ _ a b => a.swaps ++ b.swaps
   | .join _ _ _ a b c => a.swaps ++ b.swaps ++ c.swaps
   | .packed _ _ _ a b => a.swaps ++ b.swaps
@@ -1127,6 +1178,7 @@ private partial def finishWords (xs : List Nat) : Emit (Nat × Flow) := do
 -- open list of that kind is not closed here: a turn goes on with it, or another
 -- arm does.
 private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
+  | .program .. => throw "a procedure table belongs at the entry"
   | .leaf body => graph apart (fun _ xs => finishWords xs) env body
   | .deploy body => graph apart (fun _ xs => do
       let id ← effect "Deploy" xs
@@ -1406,10 +1458,13 @@ private def Emission.bases (g : Emission) : List Nat := Id.run do
   return out.toList
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
-  let first ← (lowerArms none false (fun _ => false) .nil body).run {}
+  let (procedures,body) ← match body with
+    | .program defs entry => pure (← wordProcedures defs,entry)
+    | entry => pure (#[],entry)
+  let first ← (lowerArms none false (fun _ => false) .nil body).run {procedures}
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
-    (lowerArms none false (fun _ => false) .nil body).run {least := first.2.bases}
+    (lowerArms none false (fun _ => false) .nil body).run {procedures, least := first.2.bases}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 /-- The aliases in a forwarded flow, and for each write in the order of

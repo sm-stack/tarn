@@ -237,12 +237,14 @@ inductive ActionHead where
   | unfold (body : Expr)
 
 structure Reading where
+  /-- Compiler-proved scalar bodies available as ordered call targets. -/
+  procedures : NameSet := {}
   action? : Option (Expr → MetaM (Option ActionHead)) := none
   /-- The body so far. -/
   items : Array Item := #[]
-  /-- A repeated pure scalar fold denotes one result within a frame.
+  /-- Calls and folds of words have one result per argument list within a frame.
       Branches can reuse earlier bindings but cannot leak their own. -/
-  pureLoops : Std.HashMap Expr Expr := {}
+  pureResults : Std.HashMap Expr Expr := {}
   /-- How many of the items are bindings: the number of the next one. -/
   depth : Nat := 0
   /-- 1 where a loop's body is being read, 0 outside. -/
