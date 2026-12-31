@@ -422,6 +422,21 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     return (stop,proof)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
+    | .via path t => do
+      let stop ← literal ``Kernel.CState (toExpr t)
+      let mut cur ← `(($x).s)
+      let mut jumps := []
+      for state in path do
+        let next ← literal ``Kernel.CState (toExpr state)
+        let h ← claim (← `(heldHop $l $w $code $base $cur = some $next))
+        jumps := h :: jumps
+        cur := next
+      let mut run ← claim (← `(Layout.below $l $w $code $base $(quote (hops - path.length)) $cur = some $stop))
+      for jump in jumps do
+        run ← `(heldHop_ok $jump $run)
+      let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
+      `(Grow.endsAt_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
+        (x := $x) (p := $p) (t := $stop) $run $end_)
     | .ending b cuts t => do
       let (stop,run) ← replaySpan (← `(($x).s)) b cuts t (some base)
       let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))

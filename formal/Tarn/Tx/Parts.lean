@@ -951,6 +951,21 @@ theorem held_next {s b t}
   rw [Layout.below,hb,Option.bind_some,heldReplay,run,Option.bind_some]
   split <;> first | rfl | contradiction
 
+/-- A boundary between spans in an open buffer is a checked literal
+    jump. The successor carries the complete stack and memory tags. -/
+def heldHop (l : Layout) (w : Witness) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
+  ((l.spans.get (l.key s)).bind (heldReplay w code base s)).bind fun t =>
+    if l.sites.get t.pc = some 0 then hop code t else none
+
+theorem heldHop_ok {s u t n} (first : heldHop l w code base s = some u)
+    (rest : l.below w code base n u = some t) : l.below w code base (n+1) s = some t := by
+  obtain ⟨a,ha,step⟩ := Option.bind_eq_some_iff.mp first
+  rw [Layout.below,ha,Option.bind_some]
+  split at step <;> try contradiction
+  rename_i site
+  rw [site,step]
+  exact rest
+
 /-- Check a loop exit or back edge after a separately checked span. -/
 def Grow.endsAt (g : Nodes) (w : Witness) (code : List Nat) (turn : Option Turn) (p : Grow) (x : Stage) (t : CState) : Bool :=
   match p with
@@ -1159,6 +1174,7 @@ def most := Obligation.instructions
 /-- The parts of a check of the steps that fill a region. -/
 inductive Fill where
   | whole
+  | via (path : List CState) (t : CState)
   | ending (b : Span) (cuts : List Cursor) (t : CState)
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
@@ -1256,6 +1272,17 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     (Found.fill most g w l code base fin up turn (p.onto true) y).map (·.under true (own+beside) y most)
   match p with
   | .next .. | .leave .. =>
+    if own > most then
+      let mut path := []
+      let mut cur := x.s
+      for _ in [:hops-1] do
+        let some next := heldHop l w code base cur | break
+        path := next :: path
+        cur := next
+      unless path.isEmpty do
+        let t ← l.below w code base (hops-path.length) cur
+        _root_.guard (p.endsAt g w code turn x t)
+        return ⟨own,own,.via path.reverse t⟩
     if let some (b,cuts,t) := directCuts l w code x.s (some base) then
       if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
     _root_.guard (grows g w l code base fin up turn p x)
