@@ -1195,6 +1195,13 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
         let h := mkAppN (mkConst ``FromPure.branch) (e.appArg!.getAppArgs.set! 0 e.appFn!.appArg!)
         if let some (_,_,rhs) := (← inferType h).eq? then return .visit {expr := rhs,proof? := some h}
       if e.isAppOfArity ``FromPure.contextual 2 then
+        -- Keep an explicit proof for a closed action. Reducing it
+        -- against the contextual wrapper can otherwise execute its
+        -- complete body at a literal trip count in the kernel.
+        if e.appArg!.isLambda && !e.appArg!.bindingBody!.hasLooseBVar 0 then
+          let x := e.appArg!.bindingBody!.lowerLooseBVars 1 1
+          let h := mkApp2 (mkConst ``FromPure.noCall) e.appFn!.appArg! x
+          return .visit {expr := x, proof? := some h}
         if let some r ← FromPure.contextualRead e true then return .visit r
         let step ← base.post e
         if let .visit _ := step then return step
