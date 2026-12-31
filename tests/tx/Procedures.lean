@@ -357,3 +357,12 @@ run_cmd do
 
 /-- info: 'blendEntry.region_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms blendEntry.region_eq
+
+-- The parent calls the same checked continuation at both sites.
+example (a : Array Nat) (off : Nat) (k : Array Nat → Tarn.Tx.Link.Entry) :
+    blendEntry.procedures.repeatIteration.continuation a off k =
+      blendEntry.procedures.iteration.continuation a off (fun b =>
+        blendEntry.procedures.iteration.continuation b (off + 64) k) := rfl
+
+/-- info: 'blendEntry.procedures.repeatIteration.handoff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms blendEntry.procedures.repeatIteration.handoff

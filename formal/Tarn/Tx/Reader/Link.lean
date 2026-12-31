@@ -995,6 +995,42 @@ def actionCall? (env : Environment) (e : Expr) : Option Name := do
     let h ← env.find? (n ++ `call_eq)
     if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) then some n else none
 
+/-- Apply the checked procedure to the caller's continuation before
+    simplifying its operands. This keeps the array result typed even if
+    it is passed directly into another procedure. -/
+private def atContinuation (env : Environment) (methods : Simp.Methods) (e : Expr) :
+    Simp.SimpM Simp.Step := do
+  unless e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx &&
+      (e.getArg! 3) == toTypeExpr (List Nat) do return ← methods.pre e
+  let x := e.getArg! 4
+  let some n := actionCall? env x | return ← methods.pre e
+  let link := n ++ `handoff
+  unless env.contains link do return ← methods.pre e
+  let proof := mkApp (mkAppN (mkConst link) x.getAppArgs) e.appArg!
+  let some (_,_,to) := (← inferType proof).eq? | throwError "expected a procedure handoff"
+  return .visit {expr := to, proof? := some proof}
+
+/-- A value array belongs to the containing buffer. Normalize a helper
+    once at a symbolic continuation, without assuming the caller's layout
+    or the length of a table. Nested handoffs use earlier equations. -/
+private def linkArray (space : Name) (xs : Array Expr) (type body : Expr)
+    (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
+  let env ← getEnv
+  withLocalDeclD `resume (← mkArrow type (mkConst ``Link.Entry)) fun k => do
+    let start ← mkAppM ``Bind.bind #[body,k]
+    let (r,_) ← Simp.main start ctx (methods := {methods with pre := atContinuation env methods})
+    let args := xs.push k
+    let label := space ++ `continuation
+    let value := ShareCommon.shareCommon' (← mkLambdaFVars args r.expr)
+    addDecl (.defnDecl {name := label, type := ← inferType value, value, levelParams := [],
+                        hints := .regular 0, safety := .safe})
+    modifyEnv (addNoncomputable · label)
+    let call := mkAppN (mkConst (space ++ `body)) xs
+    let claim ← mkForallFVars args (← mkEq (← mkAppM ``Bind.bind #[call,k]) (mkAppN (mkConst label) args))
+    let proof ← mkLambdaFVars args (← r.getProof)
+    if let some e ← addWithin (.thmDecl {name := space ++ `handoff, type := claim,
+                                          value := proof, levelParams := []}) then throw e
+
 /-- Record the caller before making the inline projection used by the
     graph backend. Calls use a checked local program or a typed array body,
     including in the body of a turn. The inline proof uses the same actual
@@ -1022,7 +1058,15 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
     let inline := mkAppN (mkConst (n ++ `link0)) args
     let body := mkAppN (mkConst (n ++ `body)) args
     return .visit {expr := (← delta? body).getD body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
-  let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with post})
+  -- Keep checked continuations in each parent definition. Only the
+  -- projection into the shared memory layout opens them.
+  let pre (e : Expr) : Simp.SimpM Simp.Step := do
+    if let some (.str n "continuation") := e.getAppFn.constName? then
+      if let some h := env.find? (n ++ `handoff) then
+        if e.getAppNumArgs == h.type.getNumHeadForalls then
+          if let some body ← delta? e then return .visit {expr := body}
+    atContinuation env methods e
+  let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with pre, post})
   return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
 
 private def recordHelper (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)
@@ -1077,6 +1121,9 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let r ← if lifted && action && !arrayInterface info.type then
         projectRegion space xs lhs r ctx methods
       else pure r
-    recordHelper space xs lhs r action
+    let h ← recordHelper space xs lhs r action
+    if lifted && action && arrayInterface info.type then
+      linkArray space xs type.appArg! r.expr ctx methods
+    return h
 
 end Tarn.Read
