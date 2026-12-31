@@ -1107,53 +1107,6 @@ theorem opens_last {arms g w l code goal past} {p : Flow} {fs s} {y : Stage} (h 
     (steps : grows g w l code p.base (p.closing g w code none) ⟨none,p.base+1,[]⟩ none p.fills y = true) :
     checkIn arms g w l code p fs s goal past = true := opens_with h steps fun _ eq => by cases eq
 
-/-- A long straight span at a loop latch can dominate a block. Check the
-    decoder and the stock run in separate declarations. The second check
-    still checks the memory boundary, the loop edge and any shared jumps. -/
-def Layout.decoded (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Bool :=
-  (l.spans.get (l.key s)).any fun b =>
-    let bs := suffixAt code s.pc
-    piece w.graph bs (width b.steps bs)
-
-def Layout.afterDecode (l : Layout) (w : Witness) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
-  (l.spans.get (l.key s)).bind fun b =>
-    let bs := suffixAt code s.pc
-    match crun P (context w.graph bs (width b.steps bs)) b.steps
-        {s with pc := 0, mem := tableScratch s.mem} b.witness with
-    | .at u =>
-      let t := withTable {u with pc := s.pc + u.pc} (fixedTable s.mem)
-      cond (beneath base u.mem) (match l.sites.get t.pc with
-        | some 0 => match hop code t with
-          | none => some t
-          | some v => l.below w code base (hops-1) v
-        | _ => some t) none
-    | _ => none
-
-theorem Layout.afterDecode_eq {l : Layout} {w code s} (base : Nat) (h : l.decoded w code s = true) :
-    l.afterDecode w code base s = (l.way w code base).go s := by
-  obtain ⟨b,hb,h⟩ := (Option.any_eq_true _ _).mp h
-  change _ = l.below w code base (63+1) s
-  rw [Layout.below]
-  simp only [Layout.afterDecode,hb,Option.bind_some,hold,advance,h,ite_true]
-  cases hc : crun P (context w.graph (suffixAt code s.pc) (width b.steps (suffixAt code s.pc))) b.steps
-      {s with pc := 0, mem := tableScratch s.mem} b.witness <;> try rfl
-  rename_i u
-  cases hb' : beneath base u.mem <;> simp only [Option.bind_some, hb'] <;> rfl
-
-def Grow.lastSpan (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
-    (turn : Option Turn) (p : Grow) (x : Stage) : Bool :=
-  match p with
-  | .next js ys => turn.any fun q => Nat.ble x.most q.most && (l.afterDecode w code base x.s).any fun t =>
-      endsB g w x.stop q.last code t q.head js ys
-  | .leave js ys => turn.any fun q => q.free && Nat.ble x.most q.most && (l.afterDecode w code base x.s).any fun t =>
-      endsB g w x.stop q.at_ code t q.past js ys
-  | _ => false
-
-theorem Grow.lastSpan_ok {g w l code base fin up turn} {p : Grow} {x : Stage}
-    (h : Layout.decoded l w code x.s = true) (r : p.lastSpan g w l code base turn x = true) :
-    grows g w l code base fin up turn p x = true := by
-  cases p <;> simp only [Grow.lastSpan,Layout.afterDecode_eq base h] at r <;> first | contradiction | exact r
-
 /-! ### Where to cut
 
 Nothing here is proved: a wrong part is refused. What the kernel builds for a
@@ -1167,7 +1120,6 @@ def most := 90
 inductive Fill where
   | whole
   | ending (b : Span) (cuts : List Cursor) (t : CState)
-  | lastSpan
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
   | nest (x y : Stage) (up : Stand) (body rest : Fill)
@@ -1267,7 +1219,7 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     if let some (b,cuts,t) := directCuts l w code x.s (some base) then
       if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
     _root_.guard (grows g w l code base fin up turn p x)
-    return ⟨own,own,if own > 384 then .lastSpan else .whole⟩
+    return ⟨own,own,.whole⟩
   | .fork _ a b =>
     let (x,y) ← p.ways g w l code base x
     let c ← Found.fill most g w l code base fin up turn a x
@@ -1374,9 +1326,8 @@ so an entry that `follow` accepts as a whole is accepted in parts too. -/
 /-- The parts of `follow`: whole, up to a cut and from there on, or the ways
     and the rest of a `choose`, a `branch` or a loop. -/
 inductive Split where
-  | buffer (a b : Grow) (on : Seen)
   | whole
-  | fixed (a b : Flow) (plan : Plan) (st : Seen)
+  | buffer (a b : Flow) (plan : Plan) (st : Seen)
   | cut (n : Nat × Nat) (on : Seen) (rest : Split)
   | fork (yes no : Split)
   | meet (yes no rest : Split)
@@ -1473,9 +1424,9 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
 partial def split (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : Split :=
   if pl.other.size > 512 && (match p,q with
       | .built _ _ _ ⟨none,[]⟩ .close _,.built _ _ _ ⟨none,[]⟩ .close _ => true
-      | _,_ => false) then .fixed p q pl st
+      | _,_ => false) then .buffer p q pl st
   else if p.steps ≤ limit && !(1024 < m.a.nodes && p.buffered) then .whole else match p,q with
-  | .built _ _ a _ _ _,.built _ _ b _ _ _ => .buffer a b (m.visits pl.size pl.lo st)
+  | .built ..,.built .. => .buffer p q pl st
   | .choose _ x y,.choose _ x' y' =>
     .fork (split limit x (pl.side true) (m.side true p pl st) x') (split limit y (pl.side false) (m.side false p pl st) y')
   | _,_ => match m.stops limit p pl st q with

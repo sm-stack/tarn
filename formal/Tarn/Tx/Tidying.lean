@@ -662,7 +662,14 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         let w ← get
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
-          if !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
+          -- The checker recognizes fill exits and ROM bounds by their
+          -- position. Keep these comparisons even without runtime users.
+          let keepFact := match n with
+            | .op .iszero [test] => k == test+1 && (w.src[test]? matches some (.op .lt _))
+            | .op .lt [read,limit] => limit == read+1 && k == limit+1 &&
+                (w.src[limit]? matches some (.num _)) && w.src[read]? == some (.wvar read)
+            | _ => false
+          if !keepFact && !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
             path ← pure_ k (structural n) path
             continue
           let at_ := (← get).m.at_
@@ -674,16 +681,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           let (t,q) ← if w.lengths.contains k && !(moved && n matches .num _) then node n' path else pure (← push n',path)
           path := q
           send k t
-          -- Keep the exit test of a fixed fill as a fact for later reads.
-          if let .op .iszero [test] := n then
-            if k == test+1 && (w.src[test]? matches some (.op .lt _)) then
-              modify fun w => {w with held := t :: w.held}
-          -- A ROM read is followed by its exclusive bound and comparison.
-          -- Neither has a runtime consumer. readFacts checks the entries.
-          if let .op .lt [read,limit] := n then
-            if limit == read+1 && k == limit+1 && (w.src[limit]? matches some (.num _)) &&
-                w.src[read]? == some (.wvar read) then
-              modify fun w => {w with held := t :: w.held}
+          if keepFact then modify fun w => {w with held := t :: w.held}
           let m := (← get).m
           if let some v := m.own path.st k then bound k v
           path := {path with st := (← get).m.visit k path.st}

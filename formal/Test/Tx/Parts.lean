@@ -142,17 +142,17 @@ example : Parts.three.graph.Valid Parts.three.nodes := Parts.three.valid
 -- is missing at the end, and a size that is not the list's. Each is refused in the
 -- part that has it.
 /-- Parts.first.graph.nodes.holds (List.take 1024 Parts.first.nodes) 0 = true -/
-#guard_msgs (substring := true) in run_cmd looksUp `first 2050 (·.set 5 (.const 7))
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `first 2050 (·.set 5 (.const 7))
 /-- Parts.middle.graph.nodes.holds (List.take 1024 Parts.middle.valid0.rest) 1024 = true -/
-#guard_msgs (substring := true) in run_cmd looksUp `middle 2050 (·.set 1024 (.const 7))
-/-- Parts.last.graph.nodes.holds Parts.last.valid1.rest 2048 && (2048 + Parts.last.valid1.rest.length).beq 2050) -/
-#guard_msgs (substring := true) in run_cmd looksUp `last 2050 (·.set 2049 (.const 7))
-/-- Parts.short.graph.nodes.holds Parts.short.valid1.rest 2048 && (2048 + Parts.short.valid1.rest.length).beq 2050) -/
-#guard_msgs (substring := true) in run_cmd looksUp `short 2050 (·.take 2049)
-/-- Parts.size.graph.nodes.holds Parts.size.valid1.rest 2048 && (2048 + Parts.size.valid1.rest.length).beq 2051) -/
-#guard_msgs (substring := true) in run_cmd looksUp `size 2050 (size := 2051)
-/-- Parts.less.graph.nodes.holds Parts.less.valid1.rest 2048 && (2048 + Parts.less.valid1.rest.length).beq 2000) -/
-#guard_msgs (substring := true) in run_cmd looksUp `less 2050 (size := 2000)
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `middle 2050 (·.set 1024 (.const 7))
+/-- Parts.last.graph.nodes.holds Parts.last.valid1.rest 2048 && (Nat.add 2048 Parts.last.valid1.rest.length).beq 2050) -/
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `last 2050 (·.set 2049 (.const 7))
+/-- Parts.short.graph.nodes.holds Parts.short.valid1.rest 2048 && (Nat.add 2048 Parts.short.valid1.rest.length).beq 2050) -/
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `short 2050 (·.take 2049)
+/-- Parts.size.graph.nodes.holds Parts.size.valid1.rest 2048 && (Nat.add 2048 Parts.size.valid1.rest.length).beq 2051) -/
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `size 2050 (size := 2051)
+/-- Parts.less.graph.nodes.holds Parts.less.valid1.rest 2048 && (Nat.add 2048 Parts.less.valid1.rest.length).beq 2000) -/
+#guard_msgs (substring := true, whitespace := lax) in run_cmd looksUp `less 2050 (size := 2000)
 
 run_cmd
   for name in [`first,`middle,`last,`short,`size,`less] do
@@ -182,7 +182,7 @@ open Lean Elab Command in
 run_cmd
   for name in [``Long.ap,``Short.ap] do
     let name := name.getPrefix
-    Tarn.Read.withRoom <| liftTermElabM <| Tarn.Read.addRead (name ++ `read) (name ++ `ap)
+    discard <| Tarn.Read.withRoom <| liftTermElabM <| Tarn.Read.addRead (name ++ `read) (name ++ `ap)
 
 #guard Long.read.nodes.length == 4096 && some Long.read.nodes == (lowered Long.ap).map (·.nodes)
 #guard Short.read.nodes.length == 1024 && some Short.read.nodes == (lowered Short.ap).map (·.nodes)

@@ -1143,16 +1143,16 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       return (id,.destroys to)) env body
   | .append widths body => graph apart (fun _ ys => do
       let some t := turn | throw "a byte append ends outside a loop"
-      t.kept
-      let some r := (← get).list | throw "a turn has no buffer"
-      let (own,xs) := ys.splitAt (ys.length - widths.length)
-      let (stop,steps) ← putFixed r.stop widths xs
-      let ys := stop::own
-      unless ys.length == t.js.length do throw "a byte loop changes its state shape"
-      let up ← effect "Carry" [t.up]
-      let zs ← ys.mapM fun y => effect "Carry" [y]
-      let id ← effect "Next" (up::zs)
-      return (id,(← aside steps) (.next t.js ys))) env body
+      t.finish do
+        let some r := (← get).list | throw "a turn has no buffer"
+        let (own,xs) := ys.splitAt (ys.length - widths.length)
+        let (stop,steps) ← putFixed r.stop widths xs
+        let ys := stop::own
+        unless ys.length == t.js.length do throw "a byte loop changes its state shape"
+        let up ← effect "Carry" [t.up]
+        let zs ← ys.mapM fun y => effect "Carry" [y]
+        let id ← effect "Next" (up::zs)
+        return (id,(← aside steps) (.next t.js ys))) env body
   | .next list body => graph apart (fun _ ys => do
       let some t := turn | throw "a turn ends outside a loop"
       t.finish do

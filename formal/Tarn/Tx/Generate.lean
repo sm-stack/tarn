@@ -1304,8 +1304,10 @@ private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
 
-def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :=
-  discoverWith [] a w code l role
+def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role)
+    (p : Flow) (s : CState) (goal : Option CState) (turn : Option (CState × Option (Nat × CState)) := none)
+    (fs : List Nat := []) (entered : Bool := false) : Except Fault Discovery :=
+  discoverWith [] a w code l role p s goal turn fs entered
 
 /-- Where the body of a block goes on to its exit. A state between blocks says
     nothing of memory. -/

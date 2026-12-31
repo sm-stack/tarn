@@ -45,7 +45,6 @@ def two : Op → Bounds → Bounds → Bounds
   | .sub,a,b => cond (Nat.ble b.hi a.lo) ⟨a.lo-b.hi,a.hi-b.lo⟩ any
   | .div,a,b => cond (Nat.beq b.lo 0) ⟨0,a.hi⟩ ⟨a.lo/b.hi,a.hi/b.lo⟩
   | .mod,a,b => cond (Nat.blt a.hi b.lo) a ⟨0,least a.hi (b.hi-1)⟩
-  | .xor,a,b => ⟨0,2^(Nat.log2 (max a.hi b.hi)+1)-1⟩
   | .and,a,b => ⟨0,least a.hi b.hi⟩
   | .xor,a,b | .or,a,b => ⟨0,2 ^ ((max a.hi b.hi).log2 + 1) - 1⟩
   | .shr,s,a => ⟨cond (Nat.blt s.hi 256) (a.lo/2^s.hi) 0,a.hi/2^least s.lo 256⟩
@@ -136,10 +135,6 @@ theorem two_ok {o a b x y} (hx : a.Has x) (hy : b.Has y) (vx : x < W) (lt : o.ev
     · have ok := Nat.blt_eq.mp ok
       rw [ite_eq_right (by omega),Nat.mod_eq_of_lt (by omega)]
       exact ⟨xl,xh⟩
-  · have lt := Nat.lt_log2_self (n := max a.hi b.hi)
-    exact ⟨Nat.zero_le _,Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow
-      (Nat.lt_of_le_of_lt (Nat.le_trans xh (Nat.le_max_left ..)) lt)
-      (Nat.lt_of_le_of_lt (Nat.le_trans yh (Nat.le_max_right ..)) lt))⟩
   · exact ⟨Nat.zero_le _,le_least (Nat.le_trans Nat.and_le_left xh) (Nat.le_trans Nat.and_le_right yh)⟩
   · have cap := Nat.lt_log2_self (n := max a.hi b.hi)
     exact ⟨Nat.zero_le _,Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow

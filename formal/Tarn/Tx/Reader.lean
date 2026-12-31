@@ -3009,6 +3009,8 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           pure (offsetBy end_ room)
       let h ← tableLoop words n init turn rest breaks none origin
       let some t := run | return h
+      -- Lifted tables use the batched turn comparison in linkEntry.
+      unless t.whole do return h
       let h ← hoist (← unused (t.part ++ `table)) (← inferType h) h
       let same ← agreeRun lists.nodes t.part (← inferType h).appArg! t.run
       let h ← mkEqTrans h same
@@ -4637,7 +4639,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
-    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    -- A lifted entry needs the whole StdDo action and its array types
+    -- intact until FromPure has proved its loop and memory equations.
+    let lifted := handlers.isEmpty && rulesABI.contains ``FromPure.start
+    let viewRules := if lifted then #[] else #[
         ``Link.prefix_lift,``Link.words_lift,``Link.array_lift,``Link.use_projected,``Link.probe_again,
         ``View.slice_hash,``View.run_may,``View.lift_may,``View.run_add,``View.run_sub,
         ``View.run_mul,``View.run_div,``View.run_mod,``View.run_bind_pure,``View.run_bind,
@@ -4645,6 +4650,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``View.run_else,``View.load_u256,``View.run_lift,``View.lift_if,``View.lift_throw,
         ``View.call_size,``View.call_value,``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
         ``View.wordParts,``View.addressParts,``View.power,``View.flag_decide,``View.lift_range,
+        ``readNats,``writeNats,``natSize]
+    for n in rulesABI ++ viewRules ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -4673,7 +4680,6 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Link.leave_via,``Link.same_put,``Link.same_get,``Link.word_put,``Link.word_get,``Link.int_put,``Link.int_get,
         ``Link.bytes_eq,``Link.only_put,``Link.only_get,``Link.first_put,``Link.first_get,``Link.final_put,``Link.final_get,``Link.behind_put,``Link.behind_get,
         ``Link.before_put,``Link.before_get,
-        ``readNats,``writeNats,``natSize,
         ``Link.get_eq,``Link.set_eq,``Link.get_may,``Link.set_may,``Link.cells_eq,
         ``Link.addr_put,``Link.addr_get,``Link.flag_put,``Link.flag_get,``Link.pair_put,``Link.pair_get,
         ``Link.split,``Link.view_split,``Link.query_split,
@@ -4718,7 +4724,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         return step
       if let some r ← FromPure.shiftedRange e then return .visit r
       if let some r ← FromPure.shortSlice e then return .visit r
-      if e.isAppOfArity ``Surface.StdDo.run 2 then
+      if !lifted && e.isAppOfArity ``Surface.StdDo.run 2 then
         let x := e.appArg!.consumeMData
         if x.isAppOfArity ``Bind.bind 6 && (x.getArg! 0).isConstOf ``Surface.StdDo.Action then
           let h := mkApp4 (mkConst ``View.run_bind) (x.getArg! 2) (x.getArg! 3) (x.getArg! 4) x.appArg!
@@ -4740,14 +4746,15 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← folded e then return .visit r
       if let some r ← compared e then return .visit r
       if let some r ← arithmetic e then return .visit r
-      if let some r ← natTable e then return .visit r
+      if !lifted then
+        if let some r ← natTable e then return .visit r
       if let some r ← tabled e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
-      if e.isAppOfArity ``Tarn.choose 3 then
+      if !lifted && e.isAppOfArity ``Tarn.choose 3 then
         let h := mkAppN (mkConst ``chooseZero) e.getAppArgs
         return .visit {expr := (← inferType h).appArg!,proof? := some h}
-      if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx && (e.getArg! 4).isAppOf ``Core.callWord then
+      if !lifted && e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx && (e.getArg! 4).isAppOf ``Core.callWord then
         let selected ← withLocalDeclD `word (mkConst ``Nat) fun word => do
           return ((e.appArg!.beta #[word]).find? fun x =>
             x.isAppOfArity ``_root_.ite 5 && (x.getArg! 0).isConstOf ``Nat &&
@@ -4759,7 +4766,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r
-      if let some r ← narrowLoop e then return .visit r
+      if !lifted then
+        if let some r ← narrowLoop e then return .visit r
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
@@ -4796,7 +4804,6 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       -- Check large closed transformations as separate declarations.
       -- The kernel can release its cache for each pass before checking
       -- the next, and later passes refer to the proofs by name.
-      let lifted := handlers.isEmpty && rulesABI.contains ``FromPure.start
       let stage (label : Name) (lhs : Expr) (result : Simp.Result) : MetaM Simp.Result := do
         unless lifted && result.proof?.isSome do return result
         Meta.resetCache
@@ -4830,8 +4837,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if resume == some `cells then return r
       if lifted && resume.isNone && (← largeSource r.expr) then
         return ← save `scalars r
-      let arrays := (r.expr.find? fun x => x.isAppOf ``Array.replicate ||
-          (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome
+      let arrays := lifted && (r.expr.find? fun x => x.isAppOf ``Array.replicate ||
+          x.isAppOf ``Link.loop || x.isAppOf ``Link.filled).isSome
       let check (pass : Name) (p : Expr) : MetaM Expr := do
         unless lifted do return p
         let n ← unused (name ++ `specialized ++ pass)
@@ -4853,7 +4860,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           -- A pass that allocates repeated cells has nothing to do in
           -- scalar expressions or turns without an initializer. Skipping
           -- them also preserves the sharing proved by the memory pass.
-          if (e.find? (·.isAppOf ``Array.replicate)).isNone then return .done {expr := e}
+          if lifted && (e.find? (·.isAppOf ``Array.replicate)).isNone then return .done {expr := e}
           if let some r ← replicated e then return .visit r
           return .continue
         if lifted then
@@ -5121,10 +5128,17 @@ private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
   let arms ← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst (read.getPrefix ++ `ap))
   return (mkConst name,mkConst valid,{nodes := entry.nodes.toArray, part := read ++ `tableProof, loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
 
-private def joins (source : Name) : MetaM Bool :=
-  -- Follow nested loops a step at a time. Otherwise the kernel has to
-  -- reduce all turns of the inner loop in a single equation.
-  return ((← getConstInfo source).value!.find? fun e =>
+private def liftedEntry (value : Expr) : Bool :=
+  let used := value.getUsedConstants
+  used.contains ``View.toTx && used.contains ``liftM
+
+private def joins (source : Name) (lifted := false) : MetaM Bool := do
+  let value := (← getConstInfo source).value!
+  -- Lifted entries compare whole turns in independent declarations.
+  -- Tracking each write as well would expand the same environments twice.
+  if lifted then return (value.find? (·.isConstOf ``Link.joined)).isSome
+  -- For typed methods, follow nested loops a step at a time.
+  return (value.find? fun e =>
     e.isConstOf ``Link.joined || e.isConstOf ``Link.poke || ((e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5) &&
       ((e.getArg! 3).find? fun t => t.isConstOf ``Link.loop || t.isConstOf ``Link.filled).isSome)).isSome
 
@@ -5399,7 +5413,7 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door)
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
   let image ← embedded (← getConstInfo source).value!
-  let whole ← joins source
+  let whole ← joins source (doors.isEmpty && liftedEntry (← getConstInfo name).value!)
   let nil := toExpr ([] : List Nat)
   let rhs := match words,image with
     | none, none => mkApp (mkConst ``DAG.Entry.run) read
@@ -5508,7 +5522,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
   let lowered := staged && (← getEnv).contains (name ++ `specialized)
   let source ← if lowered then pure (name ++ `specialized) else if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,``Core.tableGet,
       ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static,``Tx.create].any used.contains then do
-    if used.contains ``View.toTx && used.contains ``liftM then
+    if liftedEntry info.value then
       elabCommand (← `(section))
       try
         elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
@@ -5543,7 +5557,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
       liftTermElabM <| linkCreate name source
       return
     if (staged || size > 8 * lookups) && doors.isEmpty && link.isNone &&
-        used.contains ``View.toTx && used.contains ``liftM then
+        liftedEntry info.value then
       modifyEnv fun env => pendingLinks.addEntry env name
       return
     finishEntry name source (link.getD (name ++ `link)) doors

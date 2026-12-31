@@ -450,10 +450,6 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       | none => `(direct_next $found $run $ends)
     return (stop,proof)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
-    | .lastSpan => do
-      let ready ← part (← `(Layout.decoded $l $w $code ($x).s))
-      let done ← part (← `(Grow.lastSpan $g $w $l $code $base $turn $p $x))
-      `(Grow.lastSpan_ok (fin := $fin) (up := $up) $ready $done)
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
     | .ending b cuts t => do
       let (stop,run) ← replaySpan (← `(($x).s)) b cuts t (some base)

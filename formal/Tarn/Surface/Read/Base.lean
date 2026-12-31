@@ -326,9 +326,6 @@ structure Reading where
       their bodies were read: the name, the kinds of its parameters and
       of its results, and its body, an `Ap`. -/
   afns : Array (Name × Array Bool × Array Bool × Expr) := #[]
-  /-- Scalar subterms of an ordered arm, keyed after parameter
-      substitution. Siblings resume with their parent's bindings. -/
-  scalars : Std.HashMap Expr (Expr × Bool) := {}
 
 abbrev ReadM := StateRefT Reading MetaM
 
