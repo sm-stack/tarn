@@ -721,7 +721,7 @@ private def Heads.suggest (h : Heads) (w : Witness) (loop : Head) (hints : HeadH
     gives the state after the loop, and `rest` goes on from there. While a
     buffer is open a head state says nothing of the bytes in it. -/
 partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
-    (turn : CState → Except Fault (Discovery × CState)) (rest : CState → Except Fault Discovery) : Except Fault Discovery := do
+    (turn : Option Resident → CState → Except Fault (Discovery × CState)) (rest : CState → Except Fault Discovery) : Except Fault Discovery := do
   -- A guard right before the loop ends at a JUMPDEST of its own.
   let dest pc := opcode code pc == some (.jumpdest,pc+1)
   -- Shared code can be last and go back to the loop, with no JUMPDEST behind it.
@@ -741,6 +741,8 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
         failed := e
         waits := do return (← waits) ++ (← e.waits)
         continue
+    let cache := if built then none else residentCopy code t
+    let t := (cache.map Prod.snd).getD t
     let n := (w.low.takeWhile (avoids (h.ids ++ binds))).length
     let known := steadyWords n t.mem
     let known := if built then remember flat known else known
@@ -767,7 +769,7 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
         if now.open?.isNone && !headOk g w h binds t j || built && !j.tags.all flat then
           failed := s!"no head state at PC {t.pc}, {OrderedText.state t}"
           break
-        match turn j with
+        match turn (cache.map Prod.fst) j with
         | .error e =>
           if e.final then .error e
           failed := e
@@ -822,6 +824,19 @@ partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (fo
   let some (xs,u) := cross w code l s none | throw s!"{what} from PC {s.pc} on, {OrderedText.state s}"
   let (ys,x) ← placeAt w code l focus what is rule u
   return (xs ++ ys,x)
+
+private def findTableTurn (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (r : Resident) (back : CState) :
+    Flow → List Nat → CState → Except Fault Discovery
+  | .read (.data xs i) j p,fs,s => do
+    let (f,u) ← placeAt w code l (some (w.atN i)) "resident table" (residentStart code)
+      (fun t => residentAt g w code t fs xs i j r) s
+    let next ← findTableTurn g w code l r back p (kept g [j] fs) u
+    return {next with spans := f ++ next.spans}
+  | .next js ys,_,s => do
+    let (f,t) ← reach w code l s
+    unless ends g w code t back js ys do .error (unlike t back js ys "resident table turn")
+    return {spans := f}
+  | _,_,_ => throw "effect inside a resident table turn"
 
 /-- The same for an instruction. -/
 def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
@@ -991,7 +1006,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
           return ← on xs rest (filledFacts g h fs) {stop with top := at_} t
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
-      headed hints g w code l h body.binds true s (fun j => do
+      headed hints g w code l h body.binds true s (fun _ j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := loopFork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
         let inner ← grown hints g w code l base fin over body (h.test :: tallied g h (kept g h.ids fs)) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩) parents
@@ -1117,7 +1132,7 @@ private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)
       | .closed pre xs .. =>
         let n := 32 * xs.length
-        let start pc := [0,3].any fun z =>
+        let start pc := (inputCopy code ⟨pc,[],[]⟩).isSome || [0,3].any fun z =>
           let (at_,steps) := match pre with
             | .words p =>
               let b := wideCall p n
@@ -1244,10 +1259,12 @@ private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (
         unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
         pure {}
       | .loop h body rest => do
-        return ← headed hints a.nodes w code l h body.binds false s (fun j => do
+        return ← headed hints a.nodes w code l h body.binds false s (fun cache j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
           let some (x,y) := loopFork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {OrderedText.state u}")
-          let inner ← discoverWith hints a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
+          let inner ← match cache with
+            | some r => findTableTurn a.nodes w code l r (turned w h j) body (kept a.nodes h.ids fs) x
+            | none => discoverWith hints a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discoverWith hints a w code l role rest y goal turn (kept a.nodes h.ids fs)
       | .alias y j p => do

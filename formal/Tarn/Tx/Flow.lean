@@ -505,6 +505,50 @@ def afterClosed (pc : Closed) (p : Flow) : Flow :=
   | .probe .. => (p.projected.map Prod.snd).getD p
   | _ => p
 
+/-- Replay under one immutable interval. The complete writes of each
+    straight span must end before the first byte of the resident table. -/
+def Layout.underTable (l : Layout) (w : Witness) (code : List Nat) (r : Resident) (s : CState) : Option CState := do
+  let b ← l.spans.get (l.key s)
+  let t ← advance w.graph code s b
+  if beneath r.dst t.mem then some t else none
+
+private theorem underTable_ok {g w code cd ex s t z k l} {r : Resident} (v : Valid g w)
+    (h : Layout.underTable l w code r s = some t)
+    (next : Framed (r.holds code) w.low code cd ex t z k) :
+    Framed (r.holds code) w.low code cd ex s z k := by
+  intro e own m hz he hm hr
+  simp only [Layout.underTable,bind,Option.bind_eq_some_iff] at h
+  obtain ⟨b,_,u,step,h⟩ := h
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  refine advance_kept (x := w.graph) (g := w.low) (R := [(0,r.dst)]) v.low.graph step _ hm ok fun m' hm' kept =>
+    next e own m' hz he hm' ?_
+  intro i hi
+  rw [kept _ ?_]
+  · exact hr i hi
+  rintro ⟨p,hp,lo,lt⟩
+  cases List.mem_singleton.mp hp
+  simp only at lt
+  omega
+
+/-- A table loop can read any number of entries before the back edge.
+    Other effects require the ordinary rule. -/
+def tableTurn (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (r : Resident) (back : CState) :
+    Flow → List Nat → CState → Bool
+  | .read (.data xs i) j p,fs,s =>
+    ((l.underTable w code r s).bind (fun t => residentAt g w code t fs xs i j r)).any
+      (tableTurn g w l code r back p (kept g [j] fs))
+  | .next js ys,_,s => (l.underTable w code r s).any fun t => ends g w code t back js ys
+  | _,_,_ => false
+
+def tableLoop (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (h : Head) (body : Flow)
+    (fs : List Nat) (s : CState) : Option CState :=
+  (residentCopy code s).bind fun (r,t) => (l.join t).bind fun j =>
+    (l.underTable w code r j).bind fun u => (loopFork g w code u h.test).bind fun (a,b) =>
+      if h.flag = none ∧ headOk g w h body.binds t j = true ∧
+          tableTurn g w l code r (turned w h j) body (kept g h.ids fs) a = true then some b else none
+
 /-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
     for its address and for the length of bytes it sends on. `past` is there in
     a turn that can leave its loop: the word that says so, and the state after
@@ -555,11 +599,13 @@ def checkIn (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (c
   | .reply off j p, fs, s, goal, past =>
     ((l.next w code s).bind fun t => copy g w code t off j).any (checkIn arms g w l code p (kept g [j] fs) · goal past)
   | .relay ok, _, s, _, _ => (l.next w code s).any fun t => relays code t ok
-  | .loop h body rest, fs, s, goal, past => (l.next w code s).any fun t => (l.join t).any fun j =>
+  | .loop h body rest, fs, s, goal, past => (l.next w code s).any fun t =>
+      ((l.join t).any fun j =>
       headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)) && (l.next w code j).any fun u =>
         (loopFork g w code u h.test).any fun (a,b) =>
           (h.flag.isNone || unbound w h.js body.binds b) &&
-          checkIn arms g w l code body (kept g h.ids fs) a (some (turned w h j)) (h.flag.map (·,b)) && checkIn arms g w l code rest (kept g h.ids fs) b goal past
+          checkIn arms g w l code body (kept g h.ids fs) a (some (turned w h j)) (h.flag.map (·,b)) && checkIn arms g w l code rest (kept g h.ids fs) b goal past) ||
+      (tableLoop g w l code h body fs t).any (checkIn arms g w l code rest (kept g h.ids fs) · goal past)
   | .next js ys, _, s, goal, past => (l.next w code s).any fun t => match past with
     | none => goal.any fun j => ends g w code t j js ys
     | some (f,b) => js.head? == some f && ((isNum (bare g) (ys.headD 0) 1 && ends g w code t b js ys) ||
@@ -644,6 +690,47 @@ def Leads (goal : Option CState) (past : Option (Nat × CState)) (t : CState) (e
   match past with
   | none => goal = some t
   | some (f,b) => (goal = some t ∧ e.word f = 0) ∨ (t = b ∧ e.word f = 1)
+
+private theorem tableTurn_ok {g w l code cd ex back} {r : Resident} (v : Valid g w) :
+    ∀ p fs s z k, tableTurn g w l code r back p fs s = true → (∀ e, z e → Low g cd e fs) →
+      Framed (r.holds code) w.low code cd ex back (Reach p.binds z) k →
+      Framed (r.holds code) w.low code cd ex s z (p.run g cd ex k)
+  := by
+  intro p
+  induction p with
+  | read q j p ih =>
+    intro fs s z k h lo next
+    cases q <;> try cases h
+    rename_i xs i
+    simp only [tableTurn,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
+    refine underTable_ok v hs (residentAt_ok v ht lo (ih _ u (Reach [j] z) k hp (lows lo) ?_))
+    exact fun e own m hz => next e own m (reach_reach (by simp) (fun _ h => List.mem_cons_of_mem _ h) e hz)
+  | next js ys =>
+    intro fs s z k h _ next
+    simp only [tableTurn,Option.any_eq_true] at h
+    obtain ⟨t,hs,ht⟩ := h
+    exact underTable_ok v hs (ends_framed v ht fun e o m ⟨a,ha,_,eq⟩ =>
+      next e o m ⟨a,ha,eq ▸ same_assign ..⟩)
+  | _ => intros _ _ _ _ h; cases h
+
+private theorem tableLoop_ok {g w l code cd ex h body fs s b z k} (v : Valid g w)
+    (ok : tableLoop g w l code h body fs s = some b) (lo : ∀ e, z e → Low g cd e fs)
+    (last : Resume w.low code cd ex b (Reach h.ids z) k) :
+    Resume w.low code cd ex s z (h.eval (value g cd) (body.run g cd ex) k) := by
+  simp only [tableLoop,Option.bind_eq_some_iff] at ok
+  obtain ⟨⟨r,t⟩,copy,j,_,u,hu,⟨a,b'⟩,hf,ok⟩ := ok
+  split at ok <;> try contradiction
+  rename_i facts
+  cases ok
+  obtain ⟨none,head,checked⟩ := facts
+  refine residentCopy_ok copy (loop_framed (a := a) (R := fun d => d = ex.ret) v head rfl
+    (fun d z k ha hb => underTable_ok v hu (loopFork_framed v hf ha hb)) ?_ ?_ rfl)
+  · rintro d rfl y hy k back _
+    refine tableTurn_ok v body _ a y k checked (fun e he => lows lo e (hy e he)) ?_
+    exact fun e o m hz => back _ rfl e o m ⟨hz,by simp [Head.left,none]⟩
+  · rintro d rfl
+    exact last.framed _
 
 theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
     (dataSize : FitsData l.data ex.args.length) (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
@@ -798,8 +885,16 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
     obtain ⟨t,hs,ht⟩ := h
     exact next_ok v hs (relays_ok ht)
   | .loop h body rest,fs,s,goal,past,z,k,c,lo,hk => by
-    simp only [checkIn,Option.any_eq_true,Bool.and_eq_true] at c
-    obtain ⟨t,hs,j,_,⟨ok,quiet⟩,u,hu,⟨a,b⟩,hf,⟨free,hb⟩,hr⟩ := c
+    simp only [checkIn,Option.any_eq_true] at c
+    obtain ⟨t,hs,c⟩ := c
+    rcases Bool.or_eq_true_iff.mp c with c|c
+    case inr =>
+      obtain ⟨b,hb,hr⟩ := Option.any_eq_true _ _ |>.mp c
+      exact next_ok v hs (tableLoop_ok v hb lo (checkIn_ok v cd ex size dataSize known rest _ b goal past _ k hr (lows lo)
+        fun d t st => (hk d t fun a => st (Bool.and_eq_true_iff.mp a).2).mono fun e r =>
+          ⟨reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e r.1,r.2⟩))
+    simp only [Option.any_eq_true,Bool.and_eq_true] at c
+    obtain ⟨j,_,⟨ok,quiet⟩,u,hu,⟨a,b⟩,hf,⟨free,hb⟩,hr⟩ := c
     have quiet := (Bool.or_eq_true_iff.mp quiet).imp_right Bool.and_eq_true_iff.mp
     refine next_ok v hs (loop_ok v (R := fun d => body.still = true → d = ex.ret) ok rfl
       (fun d z k ha hb => next_ok v hu (loopFork_to v hf ha hb)) (fun d hd z' from_ k back off => ?_) (fun d hd => ?_) fun _ => rfl)

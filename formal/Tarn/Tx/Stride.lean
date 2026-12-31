@@ -81,4 +81,56 @@ theorem Stride.step_ok {s : Stride} {a n} (h : s.fits (bare g) fs a n = true)
     exact Nat.mod_eq_of_lt small
 
 end
+
+/-- Modular induction for values. Unlike replacing the loop comparison,
+    carrying a word is sound even across zero. -/
+def Linear (f : Nat → Nat) (a d : Nat) := ∀ i, f i % W = (a + i*d) % W
+
+namespace Linear
+variable {f g : Nat → Nat} {a b c d : Nat}
+
+theorem index : Linear id 0 1 := by simp [Linear]
+
+theorem fixed (x : Nat) : Linear (fun _ => x) x 0 := by simp [Linear]
+
+theorem plus (x : Linear f a c) (y : Linear g b d) :
+    Linear (fun i => wadd (f i) (g i)) (wadd a b) (wadd c d) := by
+  intro i
+  change (f i + g i) % W % W = ((a+b)%W + i*((c+d)%W))%W
+  rw [Nat.mod_mod,Nat.mod_add_mod,Nat.add_mod (a+b),Nat.mul_mod_mod,← Nat.add_mod, Nat.mul_add]
+  rw [Nat.add_mod (f i),x,y,← Nat.add_mod]
+  congr 1
+  ac_rfl
+
+theorem times (x : Linear f a c) (k : Nat) :
+    Linear (fun i => wmul (f i) k) (wmul a k) (wmul c k) := by
+  intro i
+  change (f i * k) % W % W = (a*k%W + i*(c*k%W))%W
+  rw [Nat.mod_mod,Nat.mod_add_mod,Nat.add_mod (a*k),Nat.mul_mod_mod,← Nat.add_mod,Nat.mul_mod (f i),x,← Nat.mul_mod,Nat.add_mul,Nat.mul_assoc]
+
+theorem scale (k : Nat) (x : Linear f a c) :
+    Linear (fun i => wmul k (f i)) (wmul a k) (wmul c k) := by
+  simpa only [wmul,Nat.mul_comm k] using times x k
+
+private theorem restore (u v : Nat) (h : v < W) : (wsub u v + v)%W = u%W := by
+  change ((W + u - v)%W + v)%W = _
+  rw [Nat.mod_add_mod,Nat.sub_add_cancel (by omega),Nat.add_mod_left]
+
+private theorem cancel (u v k : Nat) (eq : (u+k)%W = (v+k)%W) : u%W = v%W := by
+  rw [Nat.add_mod _ k, Nat.add_mod v k, Nat.mod_add_mod,Nat.mod_add_mod] at eq
+  have h := congrArg (fun z => (z + (W-k%W))%W) eq
+  have le := Nat.le_of_lt (Nat.mod_lt k (show 0 < W by decide))
+  simpa only [Nat.mod_add_mod,Nat.add_assoc,Nat.add_sub_of_le le,Nat.add_mod_right] using h
+
+theorem minus (x : Linear f a c) (y : Linear g b d)
+    (small : ∀ i, g i < W) (hb : b < W) (hd : d < W) :
+    Linear (fun i => wsub (f i) (g i)) (wsub a b) (wsub c d) := by
+  intro i
+  apply cancel _ _ (g i)
+  rw [restore _ _ (small i),x,Nat.add_mod _ (g i),y,← Nat.add_mod]
+  rw [show wsub a b + i*wsub c d + (b+i*d) = wsub a b + b + i*(wsub c d+d) by
+    rw [Nat.mul_add]; ac_rfl]
+  rw [Nat.add_mod (wsub a b + b),restore _ _ hb,Nat.mul_mod i,restore _ _ hd,← Nat.mul_mod,← Nat.add_mod]
+
+end Linear
 end Tarn.Tx.DAG

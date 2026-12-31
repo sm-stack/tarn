@@ -727,6 +727,17 @@ theorem Fits.know (hg : Graphs cd m A B) : ∀ n (y : Bool) x {st : Seen}, Fits 
           have val : A p ||| A q = 0 := val.symm
           have both := Nat.or_eq_zero_iff.mp val
           exact ih false q (ih false p h both.1) both.2
+        · rename_i k y
+          split
+          · rename_i d hd
+            cases ok : Nat.blt d 256 && bit st.seen y
+            · exact h
+            obtain ⟨lt,sy⟩ := Bool.and_eq_true_iff.mp ok
+            have z : (if A k < 256 then A y / 2^A k else 0) = 0 := val.symm
+            rw [hg.num (number_ok hd),ite_eq_left (Nat.blt_eq.mp lt)] at z
+            exact h.addCap (h.seen y sy).1 (within_pow ((Nat.div_eq_zero_iff.mp z).resolve_left
+              (Nat.ne_of_gt (Nat.pow_pos (by decide)))))
+          · exact h
         · rename_i p q
           cases s : bit st.seen p && bit st.seen q
           · exact h
@@ -759,6 +770,9 @@ theorem Fits.know (hg : Graphs cd m A B) : ∀ n (y : Bool) x {st : Seen}, Fits 
         · rename_i p q
           have val : A p &&& A q ≠ 0 := val
           exact ih true q (ih true p h fun z => val (by rw [z]; exact Nat.zero_and _)) fun z => val (by rw [z]; exact Nat.and_zero _)
+        · rename_i p q
+          have val : (A p * A q) % W ≠ 0 := val
+          exact ih true q (ih true p h fun z => val (by simp [z])) fun z => val (by simp [z])
         · rename_i p q
           cases s : bit st.seen p && bit st.seen q
           · exact h
@@ -1618,6 +1632,76 @@ private theorem both_top {st : Seen} {v j st'} (o : m.both st v j = some st') : 
       first | exact Nat.ble_eq.mp c.1.1.1 | exact c.1.1.2
   · cases o
 
+private theorem opposite_ok {cd : Call} {A B : Nat → Nat} {x y : Nat}
+    (g : Graphs cd m A B) (h : opposite m.b x y = true) : B x ≠ 0 ↔ B y = 0 := by
+  have zero {a b} (lt : Nat.blt a b = true) (node : m.b.node b = some (.op .iszero [a])) :
+      B b = (if B a = 0 then 1 else 0) :=
+    g.op' node (by simpa [allBelowB] using Nat.blt_eq.mp lt)
+  simp only [opposite,Bool.or_eq_true,Bool.and_eq_true,decide_eq_true_eq] at h
+  rcases h with ⟨l,n⟩ | ⟨l,n⟩ <;> rw [zero l n] <;> split <;> simp_all
+
+private theorem combined_ok {cd : Call} {A B : Nat → Nat} {st i t j}
+    (g : Graphs cd m A B) (f : Fits m st A B) (h : m.combined st i t j = true) :
+    B t ≠ 0 ↔ A i ≠ 0 ∧ B j ≠ 0 := by
+  obtain ⟨hi,h⟩ := Bool.and_eq_true_iff.mp h
+  split at h
+  · rename_i u hu
+    obtain ⟨lt,h⟩ := Bool.and_eq_true_iff.mp h
+    split at h
+    · rename_i x y ho
+      obtain ⟨⟨l,hx⟩,hy⟩ := by simpa only [Bool.and_eq_true] using h
+      have z : B t = (if B u = 0 then 1 else 0) := g.op' hu (by simpa [allBelowB] using Nat.blt_eq.mp lt)
+      have o : B u = B x ||| B y := g.op' ho l
+      rw [z,o,(f.done i hi).2.2,opposite_ok g hx,opposite_ok g hy]
+      simp only [Nat.or_eq_zero_iff]
+      split <;> simp_all
+    · cases h
+  · cases h
+
+private theorem panic_ok {e e' : Kernel.Env} {q n} (g : Graphs cd.toCall m (value ga cd e) (value gb cd e'))
+    (h : m.panic q = some n) (ex k s) :
+    q.eval (value ga cd) cd ex k e s = .reverts (panicBytes n) := by
+  unfold Match.panic at h
+  split at h
+  · split at h
+    · rename_i v hv
+      split at h
+      · rename_i ok
+        cases h
+        simp only [Flow.eval,Input.bytes,List.map_cons,List.map_nil,g.num (number_ok ok.1),g.num (number_ok hv)]
+        rfl
+      · cases h
+    · cases h
+  · cases h
+
+private theorem remaining_ok {st pl i t d p r} {e e' : Kernel.Env}
+    (g : Graphs cd.toCall m (value ga cd e) (value gb cd e'))
+    (f : Fits m st (value ga cd e) (value gb cd e')) (h : m.remaining st pl i t d p = some r)
+    (ex k s) : (Flow.require t d p).eval (value gb cd) cd ex k e' s =
+      if value ga cd e i = 0 then .reverts d else r.eval (value gb cd) cd ex k e' s := by
+  unfold Match.remaining at h
+  split at h
+  · split at h
+    · split at h
+      · rename_i good
+        cases h
+        have same := combined_ok g f (Bool.and_eq_true_iff.mp good).2
+        simp only [Flow.eval]
+        by_cases first : value ga cd e i = 0
+        · rw [ite_eq_left first,ite_eq_left (Decidable.byContradiction fun ne => (same.mp ne).1 first)]
+        · rw [ite_eq_right first]
+          split
+          · rename_i z
+            exact (ite_eq_left (Decidable.byContradiction fun ne => (same.mpr ⟨first,ne⟩) z)).symm
+          · rename_i ne
+            exact (ite_eq_right (same.mp ne).2).symm
+      · cases h
+    · cases h
+  · split at h
+    · rename_i hi; cases h
+      rw [Flow.eval,f.like hi]
+    · cases h
+
 variable (ha : CtxOk ga m.a) (hb : CtxOk gb m.b) (hn : named 0 ga = true) (hn' : named 0 gb = true)
 include ha hb hn hn'
 
@@ -1712,6 +1796,88 @@ theorem choose_matched {js : Goal} {st : Seen} {i i' : Nat} {p q p' q' : Flow} (
   split
   · rename_i z; exact hq _ _ _ _ _ s (f.know hg 16 false i z) ends
   · rename_i z; exact hp _ _ _ _ _ s (f.know hg 16 true i z) ends
+
+omit ha hb hn hn' in
+private theorem biased_ok {A B : Nat → Nat} {x y t}
+    (g : Graphs cd.toCall m A B) (h : m.biased x y t = true) :
+    B t = if ((B (m.at_ y) + W - B (m.at_ x)) % W +
+      (if B (m.at_ y) < B (m.at_ x) then 1 else 0)) % W < 2 then 1 else 0 := by
+  unfold Match.biased at h
+  split at h <;> try contradiction
+  rename_i s c ht
+  split at h <;> try contradiction
+  rename_i a b hs
+  simp only [decide_eq_true_eq] at h
+  obtain ⟨st,ct,as',bs,ua,va,ub,vb,hc,ha,hb⟩ := h
+  simp only [g.op' ht (below2 (Nat.blt_eq.mpr st) (Nat.blt_eq.mpr ct)),g.num' hc,
+    g.op' hs (below2 (Nat.blt_eq.mpr as') (Nat.blt_eq.mpr bs)),
+    g.op' ha (below2 (Nat.blt_eq.mpr va) (Nat.blt_eq.mpr ua)),
+    g.op' hb (below2 (Nat.blt_eq.mpr vb) (Nat.blt_eq.mpr ub)),List.map,Op.eval]
+
+omit ha hb hn hn' in
+private theorem adjacent_lt (x y : Nat) (hx : x < W) :
+    (if x < y then (y + W - x) % W else (x + W - y) % W) < 2 ↔
+      ((y + W - x) % W + (if y < x then 1 else 0)) % W < 2 := by
+  by_cases lt : y < x
+  · rw [ite_eq_left lt,ite_eq_right (Nat.not_lt.mpr (Nat.le_of_lt lt)),
+      Nat.mod_eq_of_lt (show y + W - x < W by omega),
+      show x + W - y = x - y + W by omega,Nat.add_mod_right,Nat.mod_eq_of_lt (show x-y < W by omega)]
+    by_cases adj : x = y+1
+    · rw [show y + W - x + 1 = W by omega,Nat.mod_self]
+      constructor <;> intro <;> omega
+    · rw [Nat.mod_eq_of_lt (show y + W - x + 1 < W by omega)]
+      constructor <;> intro <;> omega
+  · rw [ite_eq_right lt,Nat.add_zero,Nat.mod_mod]
+    by_cases eq : x = y
+    · subst y; simp
+    · rw [ite_eq_left (show x < y by omega)]
+
+omit hn' in
+private theorem distance_matched {js : Goal} {st on : Seen} {i : Nat} {p q r b : Flow}
+    (h : m.distance st i p q = some on) (hr : Matched ga gb m cd js r on b) :
+    Matched ga gb m cd js (.branch i p q r) st b := by
+  intro ex k k' e e' s f ends
+  obtain ⟨⟨x,y,j⟩,src,h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i ok
+  simp only [Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨sx,dx⟩,dy⟩,ok⟩ := ok
+  obtain ⟨mid,o,rfl⟩ := Option.map_eq_some_iff.mp h
+  unfold Match.adjacent at src
+  split at src <;> try contradiction
+  rename_i a j' b' k'₁ z hi
+  split at src <;> try contradiction
+  rename_i l c hz
+  split at src <;> try contradiction
+  rename_i u v hl
+  split at src <;> try contradiction
+  rename_i good
+  obtain ⟨rfl,zi,lz,cz,ul,vl,h0,ua,va,ub,vb,ha',hb',two,test⟩ := good
+  cases src
+  have g := graphs ha hb cd e e'
+  let A := value ga cd e
+  let d := if A x < A y then (A y + W - A x) % W else (A x + W - A y) % W
+  have lt : d < W := by unfold d; split <;> exact Nat.mod_lt _ (by decide)
+  have run : (Flow.branch i (.alias a j .pass) (.alias b' j .pass) r).eval (value ga cd) cd ex k e s =
+      r.eval (value ga cd) cd ex k (bindWord e j d) s := by
+    simp only [Flow.eval,g.op hi (by simpa [allBelowB] using zi),
+      g.op hz (below2 (Nat.blt_eq.mpr lz) (Nat.blt_eq.mpr cz)),g.num h0,
+      g.op hl (below2 (Nat.blt_eq.mpr ul) (Nat.blt_eq.mpr vl)),
+      g.op ha' (below2 (Nat.blt_eq.mpr va) (Nat.blt_eq.mpr ua)),
+      g.op hb' (below2 (Nat.blt_eq.mpr ub) (Nat.blt_eq.mpr vb)),List.map,Op.eval,Nat.mod_mod]
+    unfold d A
+    split <;> simp_all only [↓reduceIte,Nat.one_ne_zero]
+  rw [run]
+  obtain ⟨left,here,_⟩ := one_ok ha hn f o (within_word.mpr lt)
+  refine hr _ _ _ _ _ s ?_ ends
+  refine (left.raise (Nat.le_max_left _ (j+3)) (Nat.le_max_left _ (m.at_ (j+2)+1))).settle
+    (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _))
+    (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)) ?_
+  have after := graphs ha hb cd (bindWord e j d) e'
+  rw [after.op test (by simp [allBelowB]),biased_ok g ok,← (f.done _ dx).2.2,← (f.done _ dy).2.2]
+  simp only [List.map,Op.eval,here,after.num two]
+  simp only [show d < 2 ↔ _ from adjacent_lt (A x) (A y) (f.seen _ sx).2.1,A]
 
 omit hn hn' in
 theorem branch_matched {js : Goal} {st on : Seen} {i i' : Nat} {p q r p' q' r' : Flow} (l : m.like st i i' = true)
@@ -1846,14 +2012,13 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
     have hg := graphs ha hb cd e e'
     unfold follow at h
     dsimp only at h
-    cases sk : pl.skip <;> rw [sk] at h
+    cases sk : pl.skip && pl.other.isDone <;> rw [sk] at h
     · simp only [Bool.cond_false] at h
       split at h
-      · rename_i i' d' p'
-        simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-        obtain ⟨⟨rfl,hi⟩,h⟩ := h
+      · simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+        obtain ⟨rfl,r,ok,h⟩ := h
+        rw [remaining_ok hg f ok]
         simp only [Flow.eval]
-        rw [← f.like hi]
         split
         · rfl
         · rename_i ne; exact ih words _ _ _ _ _ _ _ _ _ _ h (f.know hg 16 true i ne) ends
@@ -1873,13 +2038,28 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
-    split at h
-    · rename_i i' p' q'
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨hi,hp⟩,hq⟩ := h
-      exact choose_matched ha hb hi (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
-        (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq) _ _ _ _ _ s f ends
-    · cases h
+    cases sk : pl.skip && pl.other.isDone <;> rw [sk] at h
+    · simp only [Bool.cond_false] at h
+      split at h
+      · rename_i i' p' q'
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨⟨hi,hp⟩,hq⟩ := h
+        exact choose_matched ha hb hi (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
+          (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq) _ _ _ _ _ s f ends
+      · simp only [Option.any_eq_true,Bool.and_eq_true,decide_eq_true_eq] at h
+        obtain ⟨n,fail,rfl,r,ok,h⟩ := h
+        have hg := graphs ha hb cd e e'
+        rw [remaining_ok hg f ok]
+        simp only [Flow.eval,panic_ok hg fail]
+        split
+        · rfl
+        · rename_i ne
+          exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ h (f.know hg 16 true i ne) ends
+      · cases h
+    · simp only [Bool.cond_true,Bool.and_eq_true] at h
+      simp only [Flow.eval]
+      rw [ite_eq_right (f.nonzero (graphs ha hb cd e e') h.1)]
+      exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ h.2 f ends
   | method p ih =>
     intro words pl st b js ex k k' e e' s h f ends
     unfold follow at h
@@ -2087,13 +2267,19 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
-    split at h
-    · simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
-      exact branch_matched ha hb l (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
-        (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq)
-        (fun _ _ _ _ _ _ => ihr (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hr) _ _ _ _ _ s f ends
-    · cases h
+    cases sk : pl.skip <;> rw [sk] at h
+    · simp only [Bool.cond_false] at h
+      split at h
+      · simp only [Bool.and_eq_true] at h
+        obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
+        exact branch_matched ha hb l (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
+          (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq)
+          (fun _ _ _ _ _ _ => ihr (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hr) _ _ _ _ _ s f ends
+      · cases h
+    · simp only [Bool.cond_true,Option.any_eq_true] at h
+      obtain ⟨on,o,h⟩ := h
+      exact distance_matched ha hb hn o (fun _ _ _ _ _ _ => ihr (fun h => words (by simp [Flow.buffered,h]))
+        _ _ _ _ _ _ _ _ _ _ h) _ _ _ _ _ s f ends
 
 end run
 
@@ -2123,9 +2309,12 @@ theorem tidy_same {a b d : Entry} {t : Tidy} (h : b.Same a) (ok : tidyOk b d t =
 def alongside (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → List Bool
   | .choose i p q,pl,st,b =>
     let st := m.visits pl.size pl.lo st
+    cond (pl.skip && pl.other.isDone) [m.nonzero st i && follow m js p pl.next st b] <|
     match b with
     | .choose i' p' q' => (m.like st i i' && follow m js p pl.next (m.know 16 true i st) p') ::
         alongside m js q pl.other (m.know 16 false i st) q'
+    | .require t d r => [(m.panic q).any fun n => decide (d = panicBytes n) &&
+        (m.remaining st pl i t d r).any (follow m js p pl.next (m.know 16 true i st))]
     | _ => [false]
   | p,pl,st,b => [follow m js p pl st b]
 
@@ -2134,12 +2323,7 @@ theorem alongside_all (m js) : ∀ (p : Flow) pl st b, (alongside m js p pl st b
   induction p with
   | choose i p q _ ih =>
     intro pl st b
-    cases b with
-    | choose i' p' q' =>
-      show (_ && (alongside m js q _ _ q').all id) = _
-      rw [ih]
-      rfl
-    | _ => rfl
+    cases skip : pl.skip && pl.other.isDone <;> cases b <;> simp [alongside,follow,skip,ih]
   | _ => intros; simp [alongside]
 
 theorem all_drop {l : List Bool} {lo : Nat} (n : Nat) (h : ((l.drop lo).take n).all id = true)

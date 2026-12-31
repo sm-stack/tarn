@@ -20,6 +20,14 @@ structure Raise where
   to : Nat
   counts : List (Nat × Nat) := []
 
+/-- A replacement panic at source line `line`. Where that line was a
+    revert, the success arm occupies [start,line) in the original text. -/
+structure CheckLine where
+  line : Nat
+  start : Nat
+  test : Nat
+  code : Nat
+
 /-- The second entry so far. `lines` has the source node of each effect. -/
 private structure Work where
   m : Match
@@ -50,6 +58,7 @@ private structure Work where
   /-- The least base of each buffer that is still to come. -/
   under : List Nat := []
   raised : Array Raise := #[]
+  checks : List CheckLine := []
 
 /-- What a path knows, and the nodes it can use again. -/
 private structure Path where
@@ -580,6 +589,69 @@ where
     let (p,path) ← simplify words copy p (← copy 1 path)
     return (f p,path)
 
+/-- The same arithmetic error occurs as a check or as a branch to a
+    typed Panic. Other failures, including ABI checks, end a run. -/
+private def arithmetic (m : Match) : Flow → Option (Nat × Nat × Flow × Bool)
+  | .require i d p =>
+    if d == panicBytes 17 then some (i,17,p,false)
+    else if d == panicBytes 18 then some (i,18,p,false) else none
+  | .choose i p q => (m.panic q).map fun code => (i,code,p,true)
+  | _ => none
+
+private def failure (i : Nat) : Walk Nat := do
+  if let some (.op .iszero [x]) := (← get).nodes[i]? then return x
+  push (.op .iszero [i])
+
+/-- Collect just the straight arithmetic before the next effect. Each
+    source step keeps its own interval and its own success facts. -/
+private def checks (code : Nat) (f : Flow) (p : Path) :
+    Walk (Flow × Path × Nat × Option Nat × Option Nat × (Plan → Plan)) := do
+  let mut rest := f
+  let mut path := p
+  let mut arms := 0
+  let mut last := none
+  let mut tests := []
+  repeat
+    let w ← get
+    let some (i,n,r,arm) := arithmetic w.m rest | break
+    if n != code then break
+    let hi ← if arm then pure (max w.pos (i+1)) else ahead
+    if !tests.isEmpty && (!w.m.straight (hi-w.pos) w.pos || w.form.contains i) then break
+    path ← upTo hi [] path
+    if arm then
+      arms := arms + 1
+      last := none
+    else
+      modify fun w => {w with pos := hi+1, run := hi}
+      last := some hi
+    let m := (← get).m
+    let low := learn m.a 16 true i path.low
+    let needed := w.sized.any fun x => low.any (twin m.a 16 x) && !path.low.any (twin m.a 16 x)
+    if m.nonzero path.st i && !needed then
+      told i path.st
+      tests := (w.pos,hi,none)::tests
+    else
+      tests := (w.pos,hi,some (m.at_ i))::tests
+      path := {path with st := m.know 16 true i path.st, low}
+    rest := r
+  let mut build := fun (pl : Plan) => pl
+  let mut test := none
+  for (lo,hi,x) in tests do
+    let tail := build
+    match x,test with
+    | none,_ => build := fun pl => .step lo hi true (tail pl) .done
+    | some t,none =>
+      test := some t
+      build := fun pl => .step lo hi false (tail pl) .done
+    | some t,some suffix =>
+      let bad ← push (.op .or [← failure t,← failure suffix])
+      test := some (← push (.op .iszero [bad]))
+      -- Both original polarities remain available to the checker, even
+      -- when the runtime needs only their opposite.
+      modify fun w => {w with held := t :: suffix :: w.held}
+      build := fun pl => .step lo hi true (tail pl) (.step suffix suffix false .done .done)
+  return (rest,path,arms,last,test,build)
+
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
     let lo := (← get).pos
@@ -599,6 +671,31 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     let writes (g : (Nat → Nat) → Flow → Flow) (rest : Flow) := one (fun j p => do
       discard <| line j
       return (p,g (← get).m.at_,false)) rest true
+    if let some (_,code,_,_) := arithmetic (← get).m f then
+      let (rest,path,arms,last,test,plan) ← checks code f p
+      let start := (← get).pos
+      let slot := (← get).nodes.size
+      if test.isSome then
+        discard <| push (.wvar slot) last
+        if let some j := last then send j slot
+      let (b,pl) ← walk c n rest path
+      -- A typed failure and its Select follow the entire success arm in
+      -- the source. The new guard precedes the arm and its result is the
+      -- result of that arm. Use the old revert line to identify the guard.
+      let mut line := last
+      for _ in [0:arms] do
+        let j ← ahead
+        modify fun w => {w with pos := j+1}
+        if test.isSome && line.isNone then
+          line := some j
+          modify fun w => {w with lines := w.lines.set! slot (some j)}
+        let k ← ahead
+        send k ((← get).nodes.size-1)
+        modify fun w => {w with pos := k+1}
+      let some test := test | return (b,plan pl)
+      let some j := line | throw "arithmetic guard has no line"
+      modify fun w => {w with checks := {line := j, start, test, code} :: w.checks}
+      return (.require test (panicBytes code) b,plan pl)
     match f with
     | .read q _ r => reads q.width (fun f => .read (q.map f)) r
     | .arg i _ r => reads (W-1) (fun _ => .arg i) r
@@ -803,6 +900,22 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let p ← upTo (before (← get).src (← get).pos (← ahead) [b,r]) [] p
       let m := (← get).m
       let hi := (← get).pos
+      -- The join can disappear only when its sole reader is this
+      -- comparison. Its result, not the distance, gets an image.
+      let w ← get
+      if let some (x,y,j) := m.adjacent i a b then
+        if w.uses.getD j 0 == 1 && bit p.st.seen x && bit p.st.done x && bit p.st.done y then
+          let d ← push (.op .sub [m.at_ y,m.at_ x])
+          let bias ← push (.op .lt [m.at_ y,m.at_ x])
+          let sum ← push (.op .add [d,bias])
+          let two ← push (.num 2)
+          let t ← push (.op .lt [sum,two])
+          send (j+1) two
+          send (j+2) t
+          let some st := (← get).m.distance p.st i a b | throw "distance test cannot replace the join"
+          modify fun w => {w with pos := j+3, held := t :: w.held}
+          let (r,pr) ← walk c n r {p with st}
+          return (r,.step lo hi true pr .done)
       let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st, low := learn c 16 true i p.low}
       let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st, low := learn c 16 false i p.low}
       let j ← ahead
@@ -819,23 +932,26 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
 
 /-- Leaves out the reads whose word nothing uses, and the names of such a
     word of a join. -/
-private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
-  | b,.step lo hi true p q => let (b,p) := drop dead b p; (b,.step lo hi true p q)
+private partial def drop (move : Nat → Nat) (dead : Nat → Bool) : Flow → Plan → Flow × Plan
+  | b,.step lo hi true p (.step t _ false .done .done) =>
+    let (b,p) := drop move dead b p
+    (b,.step lo hi true p (.step (move t) (move t) false .done .done))
+  | b,.step lo hi true p q => let (b,p) := drop move dead b p; (b,.step lo hi true p q)
   | .read q j r,.step lo hi false p o =>
-    let (r,p) := drop dead r p
+    let (r,p) := drop move dead r p
     if dead j && !(q matches .padded _) then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
   | .alias y j r,.step lo hi false p o =>
-    let (r,p) := drop dead r p
+    let (r,p) := drop move dead r p
     if dead j then (r,.step lo hi true p o) else (.alias y j r,.step lo hi false p o)
   | .choose i a b,.step lo hi s p q =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.choose i a b,.step lo hi s p q)
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; (.choose i a b,.step lo hi s p q)
   | .loop h a b,.step lo hi s p q =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.loop h a b,.step lo hi s p q)
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; (.loop h a b,.step lo hi s p q)
   | .branch i a b r,.step lo hi s p (.step from_ to t q o) =>
-    let (a,p) := drop dead a p; let (b,q) := drop dead b q; let (r,o) := drop dead r o
+    let (a,p) := drop move dead a p; let (b,q) := drop move dead b q; let (r,o) := drop move dead r o
     (.branch i a b r,.step lo hi s p (.step from_ to t q o))
   | b,.step lo hi s p q =>
-    let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop dead r p; (g r,Plan.step lo hi s p q)
+    let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop move dead r p; (g r,Plan.step lo hi s p q)
     match b with
     | .write t x y r => on r (.write t x y)
     | .log d ts r => on r (.log d ts)
@@ -889,6 +1005,7 @@ structure Result where
   /-- The nodes that a fact was found by, with what they read. -/
   asked : List Nat
   raised : Array Raise
+  checks : List CheckLine
 
 /-- What the effect of each line follows now, where `old` is the text of the
     source and `p` what it followed there. What followed an effect that is gone
@@ -911,14 +1028,22 @@ def Result.follows (r : Result) (old : Array (List String)) : String → String 
 def Result.tell (r : Result) (old : Array (List String)) (before : String → String) (move : String → Except String String)
     (j : Nat) : Except String String := do
   let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
-  let some b := (r.raised.filter (·.line ≤ j)).back? | return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
-  if j == b.line then return " ".intercalate ("effect"::s!"Open({b.to})"::before prev::(← xs.mapM move))
+  -- Redirect each entry edge of a former success arm through the
+  -- guard. The innermost such arm has the last matching start.
+  let prior := before prev
+  let prev := (r.checks.foldl (fun edge check =>
+    if check.start ≤ j && j < check.line && before ((old.getD check.line []).getD 2 "") == prior then
+      before (toString check.line) else edge) prior)
+  if let some check := r.checks.find? (·.line == j) then
+    return s!"effect Panic({check.code}) {prev} {check.test}"
+  let some b := (r.raised.filter (·.line ≤ j)).back? | return " ".intercalate ("effect"::op::prev::(← xs.mapM move))
+  if j == b.line then return " ".intercalate ("effect"::s!"Open({b.to})"::prev::(← xs.mapM move))
   let (was,is) := (s!"Bytes({b.base},",s!"Bytes({b.to},")
-  if (op.splitOn was).length == 1 then return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+  if (op.splitOn was).length == 1 then return " ".intercalate ("effect"::op::prev::(← xs.mapM move))
   let xs ← xs.mapM fun x => match b.counts.find? (toString ·.1 == x) with
     | some (_,t) => pure (toString t)
     | none => move x
-  return " ".intercalate ("effect"::op.replace was is::before prev::xs)
+  return " ".intercalate ("effect"::op.replace was is::prev::xs)
 
 /-- Nodes `xs` and what they read. -/
 private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.run do
@@ -975,10 +1100,11 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
     if live.getD i false then
       nodes := nodes.push (match w.nodes.getD i (.num 0) with | .wvar j => .wvar (f j) | n => rename f n)
       lines := lines.push (w.lines.getD i none)
-  let (b,plan) := drop (fun j => !live.getD j false) b plan
+  let (b,plan) := drop f (fun j => !live.getD j false) b plan
   let to := (List.range n).map fun i => (w.m.to.get i).bind fun t => moved.getD t none
   return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked,
-    w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)}⟩
+    w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)},
+    w.checks.map fun check => {check with test := f check.test}⟩
 
 def _root_.Tarn.Tx.DAG.Out.near (c : Ctx) (fs : List Nat) : Out → List Bool
   | .ask q _ => [narrow c q.addr || fs.contains q.addr]

@@ -260,6 +260,10 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         && (opt.keep_spills || opt.reduce && low.ops.iter().any(|o| matches!(o, LOp::Ite(..))));
     map.allocate(&mut b, feeds, memory, spill, opt.kept_from, low);
     let fed_top = map.fed_top();
+    if direct_returns && opt.array_base == 0 && b.open.is_empty() && low.loops.is_empty()
+        && !low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Head | crate::graph::Effect::Join, ..))) {
+        map.keep_across_calls(&mut b);
+    }
     // Intern large constants shared by many turns. This window is
     // initialized once, below all local parking and spill slots.
     let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
@@ -325,6 +329,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
     b.turns.clone_from(turns);
+    b.hot_heads.extend(turns.keys().copied().filter(|&head| heat.trips(head) > 1));
     let quits = quits.clone();
     if opt.mends && !turns::crowded(low) {
         return Err(LayoutError::StackDepth("no loop keeps more words than a SWAP reaches".into()));
@@ -419,6 +424,9 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         let mine: Vec<usize> = entries.iter().map(|&(_, id)| id).collect();
         let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
+    }
+    if b.ordered && opt.array_base == 0 {
+        rom::stage_runs(low, &mut ops, opt, &heat);
     }
     if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
         before_exchange(low, &order, groups, arms, region, &mut ops);
@@ -856,9 +864,13 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
             }
         }
     }
+    let caches = if b.ordered && b.open.is_empty() && opt.array_base == 0 && !opt.mends {
+        rom::cache_tables(low, &mut ops, opt, &heat, turns)
+    } else { HashMap::new() };
     let forms = crate::codegen::options::arm_options(opt);
     let mended: Vec<Options> = std::iter::once(opt).chain(forms.iter()).map(crate::codegen::options::by_memory).collect();
     let mut e = Emitter {
+        caches,
         heat,
         forms: &forms,
         mended: &mended,
@@ -888,7 +900,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         direct_returns,
         here: usize::MAX,
         asides: b.asides(),
-        leads: b.open.iter().map(|(&id, buffer)| (id, (buffer.start, buffer.lead))).collect(),
+        buffers: b.open.clone(),
         least: BTreeMap::new(),
         crossed: BTreeSet::new(),
         eves: if opt.mends { b.eves() } else { HashMap::new() },
@@ -1270,9 +1282,9 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let kept_end = if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 };
     if kept_end > 0 && b.open.values().any(|buffer| buffer.places > 0) {
         for (id, _) in &b.reused {
-            if let Some(&(start, lead)) = e.leads.get(id) {
-                let least = e.least.entry(start).or_insert(0);
-                *least = (kept_end + lead).max(*least);
+            if let Some(buffer) = e.buffers.get(id) {
+                let least = e.least.entry(buffer.start).or_insert(0);
+                *least = (kept_end + buffer.lead).max(*least);
             }
         }
     }
@@ -1281,7 +1293,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let mut under = Vec::new();
     let opens = low.ops.iter().enumerate().filter_map(|(id, op)| match *op { LOp::Effect(crate::graph::Effect::Open(base), ..) => Some((id, usize::from(base))), _ => None });
     for (k, (id, base)) in opens.enumerate() {
-        let lead = e.leads.get(&id).map_or(0, |lead| lead.1);
+        let lead = e.buffers.get(&id).map_or(0, |buffer| buffer.lead);
         let known = if e.crossed.contains(&id) { before + lead } else { 0 };
         let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known));
         if lead > 0 { before = before.max(needed.max(base)); }

@@ -45,3 +45,39 @@ theorem affineLeft (n a c : Nat) (init : σ)
   simp only [wmul,Nat.mul_comm c]
 
 end Tarn.Tx.Link
+
+namespace Tarn.Tx.Link
+variable {σ : Type}
+
+/-- A shift, slice offset or cursor is a word just like an address.
+    The carried value is never used as the trip test. -/
+theorem inductionWord (n : Nat) (init : σ) (f : Nat → Nat) (a d : Nat)
+    (law : DAG.Linear f a d) (small : ∀ i, f i < W)
+    (turn : Nat → Nat → σ → (σ → Own → Run) → Entry) (rest : σ → Entry) :
+    loop n init (fun i => turn i (f i)) rest =
+    loop n ((⟨f 0,small 0⟩ : U256), init) (fun i z next =>
+      turn i z.1.val z.2 (fun x => next (⟨wadd z.1.val d,Nat.mod_lt _ (by decide)⟩,x))) (fun z => rest z.2) := by
+  have start : f 0 = a % W := by
+    rw [← Nat.mod_eq_of_lt (small 0),law,Nat.zero_mul,Nat.add_zero]
+  have initEq : (⟨f 0,small 0⟩ : U256) = ⟨a % W,Nat.mod_lt _ (by decide)⟩ :=
+    by congr
+  rw [initEq,← affine]
+  have eq (i) : f i = wadd a (wmul i d) := by
+    rw [← Nat.mod_eq_of_lt (small i),law]
+    simp only [wadd,wmul,Nat.add_mod_mod,W]
+  simp only [eq]
+
+/-- Keep the open buffer last in the carried tuple. -/
+theorem inductionBuffer {β : Type} (n : Nat) (init : σ × β) (f : Nat → Nat) (a d : Nat)
+    (law : DAG.Linear f a d) (small : ∀ i, f i < W)
+    (turn : Nat → Nat → σ × β → (σ × β → Own → Run) → Entry) (rest : σ × β → Entry) :
+    loop n init (fun i => turn i (f i)) rest =
+    loop n (((⟨f 0,small 0⟩ : U256), init.1),init.2) (fun i z next =>
+      turn i z.1.1.val (z.1.2,z.2) (fun x =>
+        next ((⟨wadd z.1.1.val d,Nat.mod_lt _ (by decide)⟩,x.1),x.2))) (fun z => rest (z.1.2,z.2)) := by
+  rw [inductionWord n init f a d law small]
+  let l : Lane (U256 × σ × β) ((U256 × σ) × β) :=
+    ⟨fun z => ((z.1,z.2.1),z.2.2),fun z => (z.1.1,z.1.2,z.2),fun _ => rfl⟩
+  exact recoded l _ _ _ _
+
+end Tarn.Tx.Link

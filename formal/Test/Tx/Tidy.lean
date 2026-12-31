@@ -574,4 +574,72 @@ example : (diamond.prepare 32 31 {}).done = 0 := by decide +kernel
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tidy_eval
 
+-- Checked additions and a subtraction. The second test refers to the
+-- result of arithmetic that used to run only after the first check.
+private def sums (d := panicBytes 17) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .add [0,1],.op .lt [2,0],.op .iszero [3],.wvar 5,
+    .op .add [2,1],.op .lt [6,2],.op .iszero [7],.wvar 9,
+    .op .lt [6,0],.op .iszero [10],.wvar 12,.wvar 13],
+   .require 4 (panicBytes 17) (.require 8 d (.require 11 (panicBytes 17) (.finish [6])))⟩
+
+-- The product check is a choice whose false arm names the selector
+-- and code separately. The subtraction has a literal payload.
+private def checkedProduct (code := 17) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .mul [0,1],.op .div [2,0],.op .eq [3,1],
+    .op .iszero [0],.op .or [5,4],.op .lt [2,1],.op .iszero [7],.wvar 9,
+    .wvar 10,.num 0x4e487b71,.num code,.wvar 13,.wvar 14],
+   .choose 6 (.require 8 (panicBytes 17) (.finish [2])) (.revert (.typed 11 [12]))⟩
+
+private def oneCheck (a : DAG.Entry) : Bool :=
+  (tidied a).any fun (b,_) => match b.body with
+    | .require _ d (.finish _) => d == panicBytes 17
+    | _ => false
+
+#guard oneCheck sums
+#guard oneCheck checkedProduct
+#guard only sums [sums (panicBytes 18),
+  {sums with body := .require 4 (panicBytes 17) (.write false 0 2 (.require 8 (panicBytes 17)
+    (.require 11 (panicBytes 17) (.finish [6]))))}]
+#guard only checkedProduct [checkedProduct 18]
+#guard checks sums.nodes (sums (panicBytes 18)).body == some 3
+
+-- A hash between two guards cannot be charged to the first failure,
+-- even if the result turns out to be dead on the successful path.
+private def spaced (gap : Tarn.Kernel.Node) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [0,1],.op .iszero [2],.wvar 4,gap,
+    .op .lt [1,0],.op .iszero [6],.wvar 8,.wvar 9],
+   .require 3 (panicBytes 17) (.require 7 (panicBytes 17) (.finish [0]))⟩
+
+#guard only (spaced (.num 1)) [spaced (.keccak [0]),spaced (.op .exp [0,1]),spaced .size]
+#guard (tidied (spaced (.keccak [0]))).any fun (b,_) => requires b.body == 2
+
+-- A checked square bounds the word tightly enough to double it.
+private def doubling (shift : Nat) : DAG.Entry :=
+  ⟨[.word 4,.num shift,.op .shr [1,0],.op .iszero [2],.wvar 4,
+    .op .add [0,0],.op .lt [5,0],.op .iszero [6],.wvar 8,.wvar 9],
+   .require 3 (panicBytes 17) (.require 7 (panicBytes 17) (.finish [5]))⟩
+
+#guard only (doubling 128) [doubling 256]
+#guard only (doubling 255) [doubling 256]
+
+private def factor (op : Tarn.Op) (x : Nat) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op op [0,1],.wvar 3,.wvar 4,.wvar 5],
+   .require 2 (panicBytes 18) (.require x (panicBytes 18) (.finish [2]))⟩
+
+#guard only (factor .mul 0) [factor .add 0]
+#guard only (factor .mul 1) [factor .add 1]
+
+-- The unit distance test may replace either direction of the comparison,
+-- but cannot stand for the distance itself or a test with a larger radius.
+private def adjacent (x y radius : Nat) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [x,y],.num 0,.op .eq [2,3],.op .iszero [4],
+    .op .sub [y,x],.wvar 7,.op .sub [x,y],.wvar 9,.wvar 10,.wvar 11,
+    .num radius,.op .lt [11,12],.wvar 14],
+   .branch 5 (.alias 6 11 .pass) (.alias 8 11 .pass) (.finish [13])⟩
+
+#guard (tidied (adjacent 0 1 2)).any (·.1.body matches .finish [_])
+#guard (tidied (adjacent 1 0 2)).any (·.1.body matches .finish [_])
+#guard only (adjacent 0 1 2) [adjacent 0 1 3,
+  {(adjacent 0 1 2) with body := .branch 5 (.alias 6 11 .pass) (.alias 8 11 .pass) (.finish [11])}]
+
 end Test.Tx.Tidy
