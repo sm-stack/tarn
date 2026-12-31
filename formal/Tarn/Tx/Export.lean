@@ -23,6 +23,19 @@ private structure Listing where
   over : Option (Nat × Nat) := none
   size : Option Nat := none
 
+/-- An occurrence of an ordered word helper. The arguments and results are
+    nodes in its caller. These boundaries guide layout only. -/
+structure WordSite where
+  procedure : Nat
+  args : List Nat
+  results : List Nat
+
+def WordSite.move (site : WordSite) (f : Nat → Option Nat) : Option WordSite := do
+  return {site with args := ← site.args.mapM f, results := ← site.results.mapM f}
+
+def WordSite.line (site : WordSite) : String :=
+  "PROC " ++ " ".intercalate ((site.procedure :: site.args.length :: site.args ++ site.results).map toString)
+
 /-- A scalar procedure has local numbering. Its initial slots are the
     parameters, and its outputs may refer directly to parameters. -/
 private structure Words where
@@ -30,9 +43,11 @@ private structure Words where
   arity : Nat
   body : Array Kernel.Node
   outputs : List Nat
+  sites : Array WordSite
 
 private structure Emission where
   procedures : Array Words := #[]
+  sites : Array WordSite := #[]
   nodes : Array Kernel.Node := #[]
   /-- Value numbering for the arithmetic inside an open table. Effect
       nodes have distinct identifiers, including every load and loop input. -/
@@ -653,12 +668,17 @@ private def callWords (ctx : Trie Nat) (f : Nat) (xs : List Val) (ks : List Bool
   let some proc := (← get).procedures[f]? | throw "unknown or forward word call"
   unless proc.arity == xs.length && proc.outputs.length == ks.length && !ks.contains true do
     throw s!"wrong word signature for {proc.name}"
-  let mut ids := (← wordValues ctx xs).toArray
+  let args ← wordValues ctx xs
+  let mut ids := args.toArray
   for op in proc.body do
     ids := ids.push (← scalarNode (Tidying.rename (fun i => ids.getD i 0) op))
-  let mut result := ctx
-  for i in proc.outputs, j in [slot:slot+ks.length] do
+  let results ← proc.outputs.mapM fun i => do
     let some id := ids[i]? | throw s!"missing result of {proc.name}"
+    pure id
+  let sites := proc.sites.filterMap fun site => site.move fun i => ids[i]?
+  modify fun g => {g with sites := (g.sites.push ⟨f,args,results⟩) ++ sites}
+  let mut result := ctx
+  for id in results, j in [slot:slot+ks.length] do
     result := result.put (j+1) j id
   return result
 
@@ -676,7 +696,7 @@ private def wordProcedures (defs : List (String × Nat × Ap)) : Except String (
     let params := List.range arity
     let (outputs,g) ← (wordBody (index params) body).run
       {procedures, nodes := params.toArray.map Kernel.Node.wvar, lines := Array.replicate arity ""}
-    procedures := procedures.push {name,arity,body := g.nodes.extract arity g.nodes.size,outputs}
+    procedures := procedures.push {name,arity,body := g.nodes.extract arity g.nodes.size,outputs,sites := g.sites}
   return procedures
 
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
@@ -1457,7 +1477,7 @@ private def Emission.bases (g : Emission) : List Nat := Id.run do
     out := out.push (if count > 16 then max base (32*count) else base)
   return out.toList
 
-def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
+def lowerProgram (body : Arms) : Except String (Entry × Tarn.Graph × Array WordSite) := do
   let (procedures,body) ← match body with
     | .program defs entry => pure (← wordProcedures defs,entry)
     | entry => pure (#[],entry)
@@ -1465,7 +1485,11 @@ def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
     (lowerArms none false (fun _ => false) .nil body).run {procedures, least := first.2.bases}
-  return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
+  return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩,g.sites)
+
+def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
+  let (a,g,_) ← lowerProgram body
+  return (a,g)
 
 /-- The aliases in a forwarded flow, and for each write in the order of
     the graph whether it is covered. `l` is what `prune` goes by. -/
@@ -1533,13 +1557,20 @@ private def fusedGraph (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph :
 /-- Draw the graph and retain the exact entry used to produce it. On a
     large program finding a layout for its buffers dominates graph export.
     A retry with different bases needs a new drawing. -/
-def draw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) :
-    Except String (Entry × Tarn.Graph × Option String) := do
+def drawProgram (a : Entry) (g : Tarn.Graph) (sites : Array WordSite) (under : List Nat := []) :
+    Except String (Entry × Tarn.Graph × Option String × Array WordSite) := do
   match Tidying.find a (under := under) with
-  | .ok r => return (r.entry,← retell r g,none)
+  | .ok r =>
+    let live := sites.filterMap fun site => site.move fun i => r.moved.getD i none
+    return (r.entry,← retell r g,none,live)
   | .error why =>
     unless under.isEmpty do throw s!"no room below a buffer: {why}"
-    return (a.fuse,← fusedGraph a g,some s!"tidy skipped: {why}")
+    return (a.fuse,← fusedGraph a g,some s!"tidy skipped: {why}",sites)
+
+def draw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) :
+    Except String (Entry × Tarn.Graph × Option String) := do
+  let (entry,graph,skipped,_) ← drawProgram a g #[] under
+  return (entry,graph,skipped)
 
 def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
   return (← draw a g under).2.1

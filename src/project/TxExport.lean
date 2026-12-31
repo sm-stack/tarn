@@ -72,6 +72,7 @@ structure Start where
   entry : Tarn.Tx.DAG.Entry
   graph : Tarn.Graph
   asks : String := ""
+  sites : Array Tarn.Tx.DAG.WordSite := #[]
 
 /-- The entry with its methods in the order that `tarn` gives, or none where it
     keeps that of the source. -/
@@ -236,9 +237,9 @@ def main (args : List String) : IO Unit := do
     let bytes := (← IO.FS.readFile hex).trimAscii.toString.length / 2
     if bytes + image.length + @IMMUTABLE_BYTES@ > 65535 then run 16777215
   let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
-  let (entry,graph) ← timed "Lean export (lowerMany)" fun _ =>
-    IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
-  let source : Start := {entry, graph}
+  let (entry,graph,sites) ← timed "Lean export (lowerProgram)" fun _ =>
+    IO.ofExcept (Tarn.Tx.DAG.lowerProgram _root_.@ENTRY@.ap)
+  let source : Start := {entry, graph, sites}
   -- The optimizer prices shared code against the inline candidate under
   -- the requested objective. A region cannot precede an embedded image.
   let fast := args.contains "--fast"
@@ -253,7 +254,7 @@ def main (args : List String) : IO Unit := do
     drop [packedFile]
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
-        let (a,graph,skipped) ← IO.ofExcept (Tarn.Tx.DAG.draw start.entry start.graph under)
+        let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
         drawn.set (some (a,skipped))
         if @PACK@ && (packable% _root_.@ENTRY@) && image.isEmpty then
           if let some (base,copy) := a.remoteFrame then
@@ -261,7 +262,10 @@ def main (args : List String) : IO Unit := do
         let graph := Tarn.Tx.DAG.runtimeGraph a graph
         IO.FS.withFile "../out/Witness.graph" .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
-          try graph.print finally discard <| IO.setStdout out
+          try
+            graph.print
+            for site in sites do IO.println site.line
+          finally discard <| IO.setStdout out
       (← IO.getStdout).flush
       if scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))
       else far.set (← oversized args scout optimize start find image.isEmpty)

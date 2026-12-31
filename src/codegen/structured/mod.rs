@@ -108,6 +108,8 @@ pub use region::{Callee, Entered};
 mod polarity;
 mod direct;
 mod exits;
+mod procedure;
+pub use procedure::WordSite;
 mod frames;
 use frames::{gather, strip_frames};
 mod rom;

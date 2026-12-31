@@ -333,7 +333,7 @@ fn emit_unit(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, func
     Ok(best)
 }
 
-fn ordered_tree(low: &Lowered) -> Result<Lowered, LayoutError> {
+pub(super) fn ordered_tree(low: &Lowered) -> Result<Lowered, LayoutError> {
     // Only Check/Panic on an explicit effect edge may guard this frame.
     // The independent requirement scheduler has no order relative to SSTORE.
     if !low.requires.is_empty() {

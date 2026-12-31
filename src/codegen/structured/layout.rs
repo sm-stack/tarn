@@ -62,6 +62,12 @@ impl Heat {
     }
 }
 
+pub(super) fn procedure_heat(analysis: &Analysis, places: &Places, opt: &Options) -> Option<Heat> {
+    let low = analysis.tree.get_or_init(|| variants::ordered_tree(&analysis.low)).as_ref().ok()?;
+    let r = regions_of(low, Variant::default()).ok()?;
+    Some(Heat::for_frame(Frame { low, analysis: Some(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
+}
+
 fn regions_of(low: &Lowered, variant: Variant) -> Result<Regions, LayoutError> {
     let n = low.ops.len();
     // An arm is what the outputs reach only through one edge of an `Ite`,

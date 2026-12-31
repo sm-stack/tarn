@@ -351,7 +351,7 @@ impl Shared {
 
 /// Where the nodes of a body's operations went, the number of each body its
 /// loops and calls name, and the same for those bodies.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Places {
     /// (input, shift, word number) for witness-only right shifts.
     pub shifts: Vec<(u32, u8, u32)>,

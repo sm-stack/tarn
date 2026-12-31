@@ -75,6 +75,18 @@ fn own(low: &Lowered, first: &Parts) -> Vec<u32> {
     words.iter().copied().filter(|&v| v >= words[0] && matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).collect()
 }
 
+/// A projection names the call rather than its operands. Include its
+/// actual arguments when computing liveness across an ordered loop.
+fn inputs(loops: &[crate::lower::LoopLow], op: &LOp) -> Vec<u32> {
+    match *op {
+        LOp::LoopOut(l, _) => {
+            let call = &loops[l as usize];
+            call.init.iter().copied().chain(call.count).collect()
+        }
+        _ => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+    }
+}
+
 /// Name each turn's head, and have the head and the turn read what the loop
 /// or the code after it reads of what was there before: such a value is
 /// then computed once, ahead of the loop, and kept through every turn.
@@ -82,7 +94,7 @@ pub(super) fn plan(low: &mut Lowered) {
     let words = |op: &LOp| -> Vec<u32> {
         match op {
             LOp::Effect(_, xs, prev) => xs.words().into_iter().chain(*prev).collect(),
-            op => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+            op => inputs(&low.loops, op),
         }
     };
     let n = low.ops.len();
@@ -154,7 +166,7 @@ pub(super) fn behind_heads(low: &Lowered, region: &[usize], mut order: Vec<usize
         let mut varies: HashSet<u32> = own(low, &first).into_iter().collect();
         let mut late = Vec::new();
         for id in 0..head {
-            if !matches!(low.ops[id], LOp::Effect(..)) && low.ops[id].reads(false).iter().any(|(v, _)| varies.contains(v)) {
+            if !matches!(low.ops[id], LOp::Effect(..)) && inputs(&low.loops, &low.ops[id]).iter().any(|v| varies.contains(v)) {
                 varies.insert(id as u32);
                 if region[id] == region[head] { late.push(id); }
             }
@@ -206,7 +218,7 @@ fn read_by(low: &Lowered, id: usize) -> Vec<u32> {
         LOp::Effect(Head | Next(_) | Quit(_), ..) => Vec::new(),
         LOp::Effect(_, xs, _) => xs.words(),
         LOp::Ite(c, ..) => vec![c],
-        ref op => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+        ref op => inputs(&low.loops, op),
     }
 }
 
@@ -232,7 +244,7 @@ pub(super) fn unread(low: &Lowered) -> Vec<usize> {
     for op in &low.ops {
         match op {
             LOp::Effect(_, xs, _) => xs.words().into_iter().for_each(|v| { named.remove(&(v as usize)); }),
-            op => op.reads(false).into_iter().for_each(|(v, _)| { named.remove(&(v as usize)); }),
+            op => inputs(&low.loops, op).into_iter().for_each(|v| { named.remove(&(v as usize)); }),
         }
     }
     named.into_iter().collect()
@@ -260,7 +272,7 @@ pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turn
         let carried = own(low, &from);
         let mut varies: HashSet<u32> = carried[1..].iter().copied().collect();
         for (v, op) in low.ops.iter().enumerate() {
-            if !matches!(op, LOp::Effect(..)) && op.reads(false).iter().any(|(x, _)| varies.contains(x)) { varies.insert(v as u32); }
+            if !matches!(op, LOp::Effect(..)) && inputs(&low.loops, op).iter().any(|x| varies.contains(x)) { varies.insert(v as u32); }
         }
         let inside: HashSet<usize> = turn.ops.iter().copied().collect();
         let own = |v: u32| region[v as usize] == region[head as usize] && !matches!(low.ops[v as usize], LOp::Num(_) | LOp::Const(_));
@@ -268,7 +280,7 @@ pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turn
         let mut words: Vec<u32> = (0..low.ops.len()).filter(|k| !inside.contains(k) && region[*k] != region[head as usize]).flat_map(|k| match low.ops[k] {
             LOp::Effect(_, xs, _) => xs.words(),
             LOp::Ite(c, ..) => vec![c],
-            ref op => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+            ref op => inputs(&low.loops, op),
         }).filter(|&v| own(v) && !first.contains(&v)).collect();
         words.sort_unstable();
         words.dedup();

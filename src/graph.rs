@@ -1887,7 +1887,7 @@ pub fn parse(text: &str) -> Parsed {
         let number = |i: usize| args[i].parse::<u32>().expect("number");
         let at = |i: usize| here[number(i) as usize];
         let id = match kind {
-            "P" | "DYNAMIC_RETURN" | "PAIR_RETURN" | "RAW_RETURN" => continue,
+            "P" | "PROC" | "DYNAMIC_RETURN" | "PAIR_RETURN" | "RAW_RETURN" => continue,
             "B" => {
                 outer = Some((std::mem::replace(&mut graph, faithful()), std::mem::take(&mut here)));
                 continue;

@@ -1,0 +1,325 @@
+//! Recover the local numbering of a word helper after tidying and CSE.
+//! A site proposes a boundary only. All operands must be accounted for,
+//! and the ordered witness still checks the arithmetic at every use.
+use super::*;
+use crate::graph::{Body, FGraph, FNode, LoopSpec};
+use crate::words::Shared;
+
+#[derive(Clone, Debug)]
+pub struct WordSite {
+    procedure: u32,
+    args: Vec<u32>,
+    results: Vec<u32>,
+}
+
+impl WordSite {
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.strip_prefix("PROC ")?.split_whitespace();
+        let procedure = fields.next()?.parse().ok()?;
+        let count = fields.next()?.parse::<usize>().ok()?;
+        let mut args = fields.map(str::parse).collect::<Result<Vec<u32>, _>>().ok()?;
+        if !(1..=15).contains(&count) || !(count + 1..=count + 15).contains(&args.len()) {
+            return None;
+        }
+        let results = args.split_off(count);
+        Some(Self { procedure, args, results })
+    }
+
+    fn after(&self, map: &[u32]) -> Option<Self> {
+        let ids = |xs: &[u32]| {
+            xs.iter().map(|&x| map.get(x as usize).copied().filter(|&n| n != u32::MAX)).collect::<Option<Vec<_>>>()
+        };
+        Some(Self { procedure: self.procedure, args: ids(&self.args)?, results: ids(&self.results)? })
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct Shape {
+    procedure: u32,
+    nodes: Vec<FNode>,
+    outputs: Vec<u32>,
+}
+
+impl Shape {
+    fn of(graph: &FGraph, site: &WordSite) -> Option<Self> {
+        use FNode::*;
+        let start = *site.results.iter().min()?;
+        if site.args.iter().any(|&a| a >= start)
+            || site.results.iter().collect::<HashSet<_>>().len() != site.results.len()
+        {
+            return None;
+        }
+        // Visit in operand order. Interleaved computations in the parent
+        // must not affect either the calling convention or the body key.
+        let mut local = HashMap::new();
+        let mut nodes = Vec::new();
+        for &arg in &site.args {
+            local.entry(arg).or_insert_with(|| {
+                let i = nodes.len() as u32;
+                nodes.push(WVar(i));
+                i
+            });
+        }
+        let mut todo = site.results.clone();
+        while let Some(&id) = todo.last() {
+            if local.contains_key(&id) {
+                todo.pop();
+                continue;
+            }
+            let node = graph.nodes.get(id as usize)?;
+            match *node {
+                Num(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_) | And(..) | WAdd(..) | WSub(..) | WMul(..)
+                | WDiv(..) | WMod(..) | Or(..) | Xor(..) | Not(_) | Clz(_) | WShl(..) | WAddMod(..) | WMulMod(..)
+                | ShlBy(..) | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..) => {}
+                _ => return None,
+            }
+            let mut complete = true;
+            for input in node.reads() {
+                if input >= id {
+                    return None;
+                }
+                if !local.contains_key(&input) {
+                    todo.push(input);
+                    complete = false;
+                }
+            }
+            if complete {
+                local.insert(id, nodes.len() as u32);
+                nodes.push(node.reading(|v| local[&v]));
+                todo.pop();
+            }
+        }
+        let outputs = site.results.iter().map(|v| local[v]).collect();
+        Some(Self { procedure: site.procedure, nodes, outputs })
+    }
+}
+
+// Only word arithmetic moves. Branches, loops, buffers and all effect
+// predecessor edges retain their original numbering in the caller.
+fn factor(
+    shared: &Shared,
+    sites: &[WordSite],
+    heat: &Heat,
+    flat: &Lowered,
+    objective: &Objective,
+    all: bool,
+) -> Option<(FGraph, Vec<Body>)> {
+    if !shared.graph.loops.is_empty() || !shared.bodies.is_empty() || shared.low.is_some() {
+        return None;
+    }
+    let mut graph = shared.graph.clone();
+    let mut groups = Vec::<(Shape, Vec<WordSite>)>::new();
+    let mut keys = HashMap::new();
+    for site in sites {
+        let Some(mut site) = site.after(&shared.to) else { continue };
+        let mut args = HashSet::new();
+        site.args.retain(|a| args.insert(*a));
+        let Some(shape) = Shape::of(&graph, &site) else { continue };
+        let Some(id) = flat.at(site.results[0]) else { continue };
+        let saved = shape.nodes.len().saturating_sub(site.args.len()) * 4;
+        if saved <= 24 || (!all && objective.gain(saved as isize - 8, 1, heat.at(id as usize), 24) <= 0) {
+            continue;
+        }
+        let index = *keys.entry((shape.procedure, shape.nodes.clone(), shape.outputs.clone())).or_insert_with(|| {
+            let index = groups.len();
+            groups.push((shape, Vec::new()));
+            index
+        });
+        groups[index].1.push(site);
+    }
+    groups.sort_by_key(|(shape, sites)| std::cmp::Reverse(shape.nodes.len() * sites.len().saturating_sub(1)));
+    let mut bodies = Vec::new();
+    let mut used = HashSet::new();
+    for (shape, group) in groups {
+        let mut reserved = HashSet::new();
+        let calls: Vec<_> = group
+            .into_iter()
+            .filter(|site| {
+                if site.results.iter().any(|id| used.contains(id) || reserved.contains(id)) {
+                    return false;
+                }
+                reserved.extend(site.results.iter().copied());
+                true
+            })
+            .collect();
+        if calls.len() < 2 {
+            continue;
+        }
+        used.extend(reserved);
+        let body = bodies.len() as u32;
+        let mut local = FGraph::over(graph.modulus);
+        local.nodes = shape.nodes;
+        bodies.push(Body::plain(local, shape.outputs));
+        for site in calls {
+            let id = graph.loops.len() as u32;
+            graph.loops.push(LoopSpec { body, count: None, init: site.args, ainit: Vec::new() });
+            for (j, result) in site.results.into_iter().enumerate() {
+                graph.nodes[result as usize] = FNode::WLoop(id, j as u32);
+            }
+        }
+    }
+    (!bodies.is_empty()).then_some((graph, bodies))
+}
+
+impl Analysis {
+    pub fn procedures(
+        &self,
+        shared: &Shared,
+        sites: &[WordSite],
+        places: &Places,
+        opt: &Options,
+        all: bool,
+    ) -> Option<Self> {
+        let heat = layout::procedure_heat(self, places, opt)?;
+        let (graph, bodies) = factor(shared, sites, &heat, &self.low, &Objective::gas(opt), all)?;
+        let mut low = crate::lower::lower_structured_with(
+            &graph,
+            &shared.outputs,
+            &bodies,
+            &[],
+            crate::lower::Choices { jumps: false, regions: false },
+        );
+        shared.gather(&mut low);
+        Some(Self::new(low))
+    }
+}
+
+/// The call layout has fewer operations than its witness. Preserve the
+/// correspondence of surviving operations, including the loop head hints.
+fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> {
+    let mut out = Places::default();
+    let mut to = HashMap::new();
+    let mut prior = Vec::<u32>::new();
+    for (k, &node) in low.origin.iter().enumerate() {
+        // Lowering introduces words with no graph ID, such as the XOR
+        // used by a guard. Match their opcode and already mapped operands.
+        let id = if node == u32::MAX {
+            let op = low.ops[k];
+            let reads: Vec<_> = op.reads(low.word[k]).iter().map(|&(i, _)| prior[i as usize]).collect();
+            let mapped = op.reading(&reads);
+            old.ops.iter().enumerate().find(|&(i, op)| old.origin[i] == u32::MAX && *op == mapped)?.0 as u32
+        } else {
+            old.at(node)?
+        };
+        prior.push(id);
+        to.insert(id, out.node.len() as u32);
+        out.node.push(*original.node.get(id as usize)?);
+    }
+    for (&test, &(head, up, word)) in &original.feet {
+        if let (Some(&test), Some(&head), Some(&up)) = (to.get(&test), to.get(&(head as u32)), to.get(&up)) {
+            out.feet.insert(test, (head as usize, up, word));
+        }
+    }
+    for (&id, &inverse) in &original.inverse {
+        if let Some(&op) = to.get(&id) {
+            out.inverse.insert(op, inverse);
+        }
+    }
+    for (&id, &offset) in &original.offsets {
+        if let Some(&op) = to.get(&id) {
+            out.offsets.insert(op, offset);
+        }
+    }
+    out.number = crate::lower::Numbering::default().of(low).of;
+    for lp in &low.loops {
+        out.inner.push(Places { node: (0..lp.body.ops.len() as u32).collect(), ..Default::default() });
+    }
+    Some(out)
+}
+
+impl Structured {
+    /// Straight arithmetic procedures enter with the continuation on top.
+    /// Both jumps cross a span boundary. Check that each callee has a
+    /// single straight return before advertising its sites to the checker.
+    fn procedure_sites(&self) -> Option<Outlined> {
+        let mut entries = BTreeSet::new();
+        let mut sites = BTreeSet::new();
+        for &(at, _) in &self.calls {
+            let pc = u16::from_be_bytes(self.code.get(at..at + 2)?.try_into().ok()?) as usize;
+            if self.code.get(at + 2) != Some(&0x56) || self.code.get(pc) != Some(&0x5b) {
+                return None;
+            }
+            sites.insert((at + 2, 0));
+            if !entries.insert(pc) {
+                continue;
+            }
+            sites.insert((pc, 0));
+            let mut cursor = pc + 1;
+            loop {
+                let op = *self.code.get(cursor)?;
+                if op == 0x56 {
+                    sites.insert((cursor, 0));
+                    break;
+                }
+                if matches!(op, 0x00 | 0x57 | 0x5b | 0xf3 | 0xfd..=0xff) {
+                    return None;
+                }
+                cursor += 1 + outline::push_len(op);
+            }
+        }
+        if entries.is_empty() {
+            return None;
+        }
+        let sites: Vec<_> = sites.into_iter().collect();
+        depth::shared(&self.code, &sites).ok()?;
+        Some(Outlined {
+            bodies: entries.len(),
+            calls: self.calls.len(),
+            sites: sites.iter().map(|(pc, n)| format!("{pc} {n}\n")).collect(),
+            ..Default::default()
+        })
+    }
+}
+
+impl Analysis {
+    pub fn emit_procedures(
+        &self,
+        shared: &Shared,
+        sites: &[WordSite],
+        places: &Places,
+        opt: &Options,
+        all: bool,
+    ) -> Option<(Structured, Outlined)> {
+        let trial = self.procedures(shared, sites, places, opt, all)?;
+        let positions = positions(self.low(), trial.low(), places)?;
+        let built = trial.emit(&positions, opt, 0).map_err(|e| println!("  [procedures] {e}")).ok()?;
+        if !built.under.is_empty() {
+            return None;
+        }
+        let outline = built.procedure_sites()?;
+        Some((built, outline))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::AtOnce;
+
+    #[test]
+    fn a_hot_use_can_stay_inline_beside_shared_cold_uses() {
+        let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
+        let mut sites = Vec::new();
+        for i in 0..3 {
+            let mut prior = i;
+            for k in 0..10 {
+                text += &format!("wadd {prior} 3\n");
+                prior = 4 + i * 10 + k;
+            }
+            sites.push(WordSite { procedure: 0, args: vec![i, 3], results: vec![prior] });
+        }
+        text += "effect Return - 13 23 33\nO 34\n";
+        let src = crate::graph::parse(&text);
+        let shared = Shared::of(&src.graph, &src.outputs, &[], &[], false, AtOnce::Nowhere).unwrap();
+        let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &[], &[]);
+        let mut heat = Heat { frequency: vec![1; low.ops.len()], ..Default::default() };
+        heat.frequency[low.at(23).unwrap() as usize] = 1000;
+        let objective = Objective::gas(&Options { byte_gas: 200, runs: 1, ..Default::default() });
+        let (graph, bodies) = factor(&shared, &sites, &heat, &low, &objective, false).unwrap();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(graph.loops.len(), 2);
+        assert_eq!(graph.nodes[23], shared.graph.nodes[23]);
+        assert_eq!(graph.nodes[13], FNode::WLoop(0, 0));
+        assert_eq!(graph.nodes[33], FNode::WLoop(1, 0));
+    }
+}

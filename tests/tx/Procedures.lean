@@ -95,3 +95,17 @@ private def forwardCall : Arms :=
 
 /-- info: 'mixEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms mixEntry.stdCore
+
+-- The two applications in the turn each invoke the same two inner calls.
+-- The projection used by the source proof has the identical graph.
+open Tarn.Tx.DAG in
+private def wordBoundaries : Except String Bool := do
+  let (entry,graph,sites) ← lowerProgram mixEntry.ap
+  let (_,flat) ← lowerMany mixEntry.ap
+  let (tidied,_,_,live) ← drawProgram entry graph sites
+  return graph.nodes == flat.nodes && sites.map (·.procedure) == #[1,0,0,1,0,0] &&
+    !live.isEmpty && live.all (fun site =>
+      site.args.length == 2 && site.results.length == 2 &&
+      (site.args ++ site.results).all (· < tidied.nodes.length))
+
+#guard wordBoundaries.toOption == some true

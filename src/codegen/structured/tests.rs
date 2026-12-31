@@ -4684,3 +4684,56 @@ fn heat_prices_counted_bodies_by_their_own_trip_counts() {
     code.heat.counted.insert(1, 0);
     assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) - 50);
 }
+
+#[test]
+fn ordered_procedure_results_use_the_callers_word_numbers() {
+    use crate::words::{AtOnce, Shared};
+    let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
+    for (x,y,start) in [(0,1,4), (2,3,12)] {
+        let mut prev = x;
+        for j in start..start+8 {
+            let op = if j%2 == 0 { "wmul" } else { "wadd" };
+            text += &format!("{op} {prev} {y}\n");
+            prev = j;
+        }
+    }
+    text += "effect Return - 10 11 18 19\nO 20\nPROC 3 2 0 1 10 11\nPROC 3 2 2 3 18 19\n";
+    let source = crate::graph::parse(&text);
+    let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
+    let sites: Vec<_> = text.lines().filter_map(WordSite::parse).collect();
+    let (low, words, inline) = laid(&text);
+    let analysis = Analysis::new(low);
+    let (built, proof) = analysis.emit_procedures(&shared, &sites, &words.places, &Options::default(), true).unwrap();
+    assert_eq!((proof.bodies, proof.calls), (1,2));
+    assert_eq!(proof.sites.lines().count(), 4);
+    let input = [11,13,17,19].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+    let result = |code: &Structured| evmrun::World::new(&code.linked()).profile(&input).0.output;
+    assert_eq!(result(&inline).len(),128);
+    assert_eq!(result(&built), result(&inline));
+    let broken = WordSite::parse("PROC 3 1 2 18 19").unwrap();
+    assert!(analysis.procedures(&shared, &[sites[0].clone(),broken], &words.places, &Options::default(), true).is_none());
+}
+
+#[test]
+fn a_loop_keeps_an_invariant_used_only_by_procedure_arguments() {
+    use crate::words::{AtOnce, Shared};
+    let mut text = String::from("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\nS 4 0\n");
+    let mut prior = 5;
+    for id in 8..24 {
+        text += &format!("wadd {prior} 2\n");
+        prior = id;
+    }
+    text += "U 1\nwadd 4 24\neffect Carry 6 25\neffect Carry 26 23\neffect Next 27 26 27\n\
+        effect Return 6 5\neffect Select 6 7 28 29\nO 30\nPROC 0 2 5 2 15\nPROC 0 2 15 2 23\n";
+    let source = crate::graph::parse(&text);
+    let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
+    let sites: Vec<_> = text.lines().filter_map(WordSite::parse).collect();
+    let (low, words) = lowered_with_stops(&text, true);
+    let (built, proof) = Analysis::new(low).emit_procedures(&shared, &sites, &words.places, &Options::default(), true).unwrap();
+    assert_eq!((proof.bodies,proof.calls),(1,2));
+    for n in [0,1,7] {
+        let (out, _) = traced(&built, &[n,3]);
+        assert_eq!(out.error,None);
+        assert_eq!(out.output,U256::from(n*16*9).to_be_bytes::<32>());
+    }
+}

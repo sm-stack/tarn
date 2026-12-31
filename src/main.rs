@@ -1226,6 +1226,35 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
     }
+    // Keep the inline word certificate. The checker follows both jumps
+    // and matches each operation in the caller's numbering. A rewritten
+    // graph would need its own map from the reader's procedure sites.
+    if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
+        let sites: Vec<_> = text.lines().filter_map(codegen::WordSite::parse).collect();
+        if !sites.is_empty() {
+            for copy in kernel.copies.iter().filter(|c| c.order == Order::Graph && !c.at_once) {
+                let shared = &copy.shared;
+                let flat = kernel.lowered(shared, false);
+                let Ok(mut words) = kernel.words(shared, &flat) else { continue };
+                let mut analysis = codegen::Analysis::new(flat);
+                if let Some(profile) = &kernel.profile {
+                    analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
+                }
+                let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, ..*opt };
+                for all in [false,true] {
+                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, &search, all)).0 else { continue };
+                    let bytes = new.linked().len();
+                    println!("  [procedures] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
+                    if bytes > opt.witness_limit || bytes >= built.linked().len() || (!opt.small && new.hot_cost(opt) >= built.hot_cost(opt)) { continue; }
+                    done.unified = done.bodies;
+                    helpers = Some((built.linked().len(),done));
+                    if !new.foot_tests { words.omit_foot_tests(); }
+                    (built,lowered) = (new,words);
+                    break;
+                }
+            }
+        }
+    }
     // Layouts are compared as they are: the copies that are left are of
     // the best one.
     let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, gas);
@@ -1540,6 +1569,9 @@ fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: O
 }
 
 fn outline_note(done: &codegen::Outlined) -> String {
+    if done.gas == 0 && done.calls > 0 {
+        return format!("[procedures] {} bodies for {} calls, call costs included in layout", done.bodies, done.calls);
+    }
     let of_them = if done.unified > 0 { format!(", {} of them for copies laid out in different ways", done.unified) } else { String::new() };
     format!("[outline] {} bodies{of_them} for {} calls, at most {} gas each", done.bodies, done.calls, done.gas)
 }

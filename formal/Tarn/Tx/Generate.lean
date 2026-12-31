@@ -152,7 +152,7 @@ private def parse (src : Nodes) (gone : List Nat) (ir : String) : Except String 
   let mut low := #[]
   for line in ir.splitOn "\n" do
     match OrderedText.words line with
-    | [] | "O" :: _ | ["DYNAMIC_RETURN"] => continue
+    | [] | "O" :: _ | "PROC" :: _ | ["DYNAMIC_RETURN"] => continue
     | "effect" :: _ =>
       low := low.push (Kernel.Node.wvar (ids.headD (src.length + low.size)))
       ids := ids.drop 1
