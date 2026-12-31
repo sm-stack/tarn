@@ -43,17 +43,7 @@ pub(super) fn widen(e: &mut Emitter<'_>, following: usize) -> Result<bool, Layou
         return Err("ordered program exceeds PUSH3".into());
     }
     let moved = |pc| pc + sites.partition_point(|&at| at < pc);
-    let mut code = Vec::with_capacity(e.code.len() + sites.len());
-    let mut from = 0;
-    for &at in &sites {
-        if at < from || e.code.get(at) != Some(&0x61) || at + 3 > e.code.len() {
-            return Err("invalid ordered relocation".into());
-        }
-        code.extend_from_slice(&e.code[from..at]);
-        code.extend([0x62, 0, 0, 0]);
-        from = at + 3;
-    }
-    code.extend_from_slice(&e.code[from..]);
+    let code = expand(&e.code, &sites)?;
     for pc in &mut e.labels {
         if *pc != usize::MAX {
             *pc = moved(*pc);
@@ -76,6 +66,63 @@ pub(super) fn widen(e: &mut Emitter<'_>, following: usize) -> Result<bool, Layou
     // relocated label table once it has selected the final loop heads.
     e.code = code;
     Ok(true)
+}
+
+fn expand(original: &[u8], sites: &[usize]) -> Result<Vec<u8>, LayoutError> {
+    let mut code = Vec::with_capacity(original.len() + sites.len());
+    let mut from = 0;
+    for &at in sites {
+        if at < from || original.get(at) != Some(&0x61) || at + 3 > original.len() {
+            return Err("invalid ordered relocation".into());
+        }
+        code.extend_from_slice(&original[from..at]);
+        code.extend([0x62, 0, 0, 0]);
+        from = at + 3;
+    }
+    code.extend_from_slice(&original[from..]);
+    Ok(code)
+}
+
+/// A child is originally emitted at zero. Once the caller and preceding
+/// siblings have been placed, its own local return addresses and nested
+/// call targets may no longer fit in two bytes. Translate the local PCs
+/// first. The ordinary linker then adds the frame base exactly once.
+pub(super) fn widen_frame(frame: &mut Structured, base: usize) -> Result<(), LayoutError> {
+    if frame.wide_offsets || (base + frame.code.len() <= 65536 && frame.refs.is_empty()) {
+        return Ok(());
+    }
+    let mut sites: Vec<_> = frame.jumps.iter().copied()
+        .chain(frame.calls.iter().map(|c| c.0))
+        .chain(frame.refs.iter().map(|r| r.0))
+        .map(|at| at.checked_sub(1).ok_or("invalid frame operand"))
+        .collect::<Result<_, _>>()?;
+    if sites.is_empty() { return Ok(()); }
+    if !frame.thin.is_empty() || !frame.rom.is_empty() || !frame.relocs.is_empty()
+        || frame.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_))) {
+        return Err("unsupported wide procedure relocation".into());
+    }
+    sites.sort_unstable();
+    if base + frame.code.len() + sites.len() > 1 << 24 {
+        return Err("ordered program exceeds PUSH3".into());
+    }
+    let moved = |pc| pc + sites.partition_point(|&at| at < pc);
+    let operand_at = |at| moved(at - 1) + 1;
+    let mut code = expand(&frame.code, &sites)?;
+    for at in &mut frame.jumps {
+        let (dest, _) = target(&frame.code, *at).ok_or("invalid frame jump")?;
+        *at = operand_at(*at);
+        patch(&mut code, *at, moved(dest))?;
+    }
+    for (at, _) in frame.calls.iter_mut().chain(&mut frame.refs) {
+        *at = operand_at(*at);
+    }
+    frame.heat.relocate(moved);
+    frame.loops_at.iter_mut().for_each(|l| l.0 = moved(l.0));
+    frame.marks.iter_mut().for_each(|m| m.0 = moved(m.0));
+    frame.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = moved(*at));
+    frame.code = code;
+    frame.wide_offsets = true;
+    Ok(())
 }
 
 /// A call in the ordered caller can use PUSH3 while a nested call

@@ -4916,6 +4916,27 @@ fn nested_procedure_calls() -> (String, Vec<WordSite>) {
 }
 
 #[test]
+fn a_nested_return_beyond_push2_uses_the_relocated_continuation() {
+    let (_, _, mut frame) = laid("W 0\neffect Return - 0\nO 1\n");
+    // This frame calls a leaf at PC 5. The return label belongs to
+    // this frame and the second PUSH2 denotes a different frame.
+    frame.code = vec![0x5b, 0x61, 0, 8, 0x61, 0, 0, 0x56, 0x5b, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3];
+    frame.jumps = vec![2];
+    frame.calls = vec![(5, 0)];
+    let base = 1 << 16;
+    wide::widen_frame(&mut frame, base).unwrap();
+    assert_eq!(frame.calls, [(6, 0)]);
+    let (back, _) = wide::target(&frame.code, frame.jumps[0]).unwrap();
+    assert_eq!(back, 10);
+    wide::patch(&mut frame.code, frame.jumps[0], base + back).unwrap();
+    wide::patch(&mut frame.code, frame.calls[0].0, 5).unwrap();
+    let mut code = vec![0x62, 1, 0, 0, 0x56, 0x5b, 0x60, 7, 0x90, 0x56];
+    code.resize(base, 0);
+    code.extend(frame.code);
+    assert_eq!(evmrun::World::new(&code).call(&[]).output, U256::from(7).to_be_bytes::<32>());
+}
+
+#[test]
 fn large_ordered_tables_keep_procedure_entries_and_return_addresses() {
     use crate::words::{AtOnce, Shared};
     let (mut text, sites) = nested_procedure_calls();

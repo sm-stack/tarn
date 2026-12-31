@@ -220,7 +220,10 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         || !opt.allow_oversize && (size > crate::pack::CODE_LIMIT || size + data > 65536));
     if !main.objects && !main.wide_offsets && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
-    for (&number, function) in &functions {
+    for (&number, function) in &mut functions {
+        if main.wide_offsets && !main.objects {
+            wide::widen_frame(&mut function.built, base + main.code.len())?;
+        }
         main.caller_end = main.caller_end.max(function.built.caller_end);
         let start = main.code.len();
         entries.insert(number, base + start);
