@@ -14,6 +14,9 @@ use std::sync::Arc;
 pub enum ProcedureTrial {
     Cold,
     Substantial,
+    /// Keep the outer arithmetic in the caller so its schedule can
+    /// consume child results directly, without a second return frame.
+    Leaves,
     Declared,
     All,
 }
@@ -221,7 +224,7 @@ fn factor(
             ProcedureTrial::Cold if objective.gain(saved as isize - 8, 1, heat.at(id as usize), overhead as u32) <= 0 => continue,
             // Estimate three gas per operation and allow one third of
             // that budget for the call. Layout prices the actual moves.
-            ProcedureTrial::Substantial if work < overhead => continue,
+            ProcedureTrial::Substantial | ProcedureTrial::Leaves if work < overhead => continue,
             _ => {}
         }
         let index = *keys.entry((shape.procedure, shape.nodes.clone(), shape.outputs.clone())).or_insert_with(|| {
@@ -259,6 +262,7 @@ fn factor(
     // can stay inline. Never introduce a forward edge to a sibling.
     chosen.sort_by_key(|(shape, _)| shape.procedure);
     let mut bodies = Vec::new();
+    let mut skipped_parent = false;
     let mut children = HashMap::<u32, (u32, &WordSite)>::new();
     for (shape, calls) in &chosen {
         let body = bodies.len() as u32;
@@ -285,6 +289,10 @@ fn factor(
                 }
                 inner.push((first, callee, args, results));
             }
+            if matches!(mode, ProcedureTrial::Leaves) && !inner.is_empty() {
+                skipped_parent = true;
+                continue;
+            }
             inner.sort_unstable_by_key(|x| x.0);
             for (_, callee, args, results) in inner {
                 install(&mut local, callee, args, &results);
@@ -296,6 +304,8 @@ fn factor(
             install(&mut graph, body, site.args.clone(), &site.results);
         }
     }
+    // Without a nested site the substantial trial is identical.
+    if matches!(mode, ProcedureTrial::Leaves) && !skipped_parent { return None; }
     (!bodies.is_empty()).then_some((graph, bodies))
 }
 

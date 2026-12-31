@@ -1232,7 +1232,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
         if !sites.is_empty() {
-            use codegen::ProcedureTrial::{All, Cold, Declared, Substantial};
+            use codegen::ProcedureTrial::{All, Cold, Declared, Leaves, Substantial};
             let better = |new: &codegen::Structured, old: &codegen::Structured| {
                 if opt.small { new.linked().len() < old.linked().len() } else { new.hot_cost(opt) < old.hot_cost(opt) }
             };
@@ -1248,7 +1248,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
                 }
                 let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
-                for mode in [Cold, Substantial, Declared, All] {
+                for mode in [Cold, Substantial, Leaves, Declared, All] {
                     let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, &search, mode)).0 else { continue };
                     let bytes = new.linked().len();
                     println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);

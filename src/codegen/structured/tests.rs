@@ -4755,28 +4755,33 @@ fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
     use crate::words::{AtOnce, Shared};
     let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
     let mut sites = Vec::new();
-    for (x, y, start) in [(0, 1, 4), (2, 3, 24)] {
+    for (x, y, start) in [(0, 1, 4), (2, 3, 84)] {
         let mut prev = x;
-        for i in start..start + 20 {
+        for i in start..start + 80 {
             let op = if i % 2 == 0 { "wmul" } else { "wadd" };
             text += &format!("{op} {prev} {y}\n");
             prev = i;
         }
-        for (proc, result) in [(1, start + 19), (0, start + 9)] {
+        for (proc, result) in [(1, start + 79), (0, start + 39)] {
             sites.push(WordSite::parse(&format!("PROC {proc} 2 {x} {y} {result}")).unwrap());
         }
     }
-    text += "effect Return - 23 43\nO 44\n";
+    text += "effect Return - 83 163\nO 164\n";
     let source = crate::graph::parse(&text);
     let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
     let (low, words, inline) = laid(&text);
-    let (built, proof) = Analysis::new(low)
+    let analysis = Analysis::new(low);
+    let (built, proof) = analysis
         .emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
     assert_eq!((proof.bodies, proof.calls), (2, 3));
     let input = [11, 13, 17, 19].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
     let result = |code: &Structured| evmrun::World::new(&code.linked()).profile(&input).0.output;
     assert_eq!(result(&inline).len(), 64);
     assert_eq!(result(&built), result(&inline));
+    let (leaves, proof) = analysis
+        .emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::Leaves).unwrap();
+    assert_eq!((proof.bodies, proof.calls), (1, 2));
+    assert_eq!(result(&leaves), result(&inline));
 }
 
 #[test]
