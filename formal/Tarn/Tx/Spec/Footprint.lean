@@ -18,8 +18,6 @@ instance [h : Framed I l] [g : Framed J r] : Framed (fun s => I s ∧ J s) (l ++
   same eq p := ⟨h.same (fun a ha => eq a (List.mem_append_left _ ha)) p.1,
     g.same (fun a ha => eq a (List.mem_append_right _ ha)) p.2⟩
 
-def Outside (q : Nat) (spans : List Span) := ∀ a ∈ spans, ∀ i, i < a.width → wadd a.base i ≠ q
-
 theorem Framed.write [h : Framed I l] {s : Own} {q v : Nat} (off : Outside q l) (p : I s) :
     I (s.sstore q v) :=
   h.same (fun a m i lt => by simp only [Own.sstore, Own.slot, put, ite_eq_right (off a m i lt)]) p
@@ -50,7 +48,7 @@ macro "tx_framed" fs:(frameReaders)? : tactic => do
 namespace Does
 variable {α β : Type} {cd : TxCall} {P : Own → Prop} {T : β → Own → Prop}
 
-theorem fieldRead {f : Field α} {k : α → Tx β}
+@[tx_vc_rule] theorem fieldRead {f : Field α} {k : α → Tx β}
     (g : ∀ a, Does I cd (fun s => P s ∧ a = f.value s) (k a) T) :
     Does I cd P (f.get.toTx >>= k) T :=
   fun s p tail post => g _ s ⟨p,rfl⟩ tail post
@@ -64,6 +62,17 @@ theorem fieldWrite {x : Tx Unit} {c : Cell} {v : Nat} {k : Unit → Tx β}
   split
   · trivial
   · exact g _ ⟨s,p,rfl⟩ tail post
+
+@[tx_vc_rule] theorem cellWrite {c : Cell} {v : Nat} {k : Unit → Tx β}
+    (g : Does I cd (fun t => ∃ s, P s ∧ t = c.written s v) (k ()) T) :
+    Does I cd P (c.write v >>= k) T :=
+  fieldWrite (Cell.write_apply _ _ cd) g
+
+theorem offField [Framed I l] {f : Field α} {x : α} {v : Nat} {k : Unit → Tx β}
+    (step : ∀ s, f.set x cd s = if cd.static then .halts else .pure () (f.cell.written s v))
+    (off : Outside f.cell.slot l) (g : Does I cd I (k ()) T) :
+    Does I cd I (f.set x >>= k) T :=
+  fieldWrite step (g.weaken fun _ ⟨_,p,e⟩ => e.symm ▸ Framed.written off p)
 
 theorem offWrite [Framed I l] {q v : Nat} {k : Unit → Tx β} (off : Outside q l)
     (g : Does I cd I (k ()) T) : Does I cd I (sstore q v >>= k) T :=

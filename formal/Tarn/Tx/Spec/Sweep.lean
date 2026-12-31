@@ -16,11 +16,11 @@ macro "tx_decode " d:ident : tactic =>
   `(tactic| (
     have rest := $d
     repeat' first
-      | obtain ⟨arg,rest⟩ := ABI.Decodes.address_eq rest
-      | obtain ⟨arg,rest⟩ := ABI.Decodes.word_eq rest
-      | obtain ⟨arg,rest⟩ := ABI.Decodes.flag_eq rest
-      | obtain ⟨arg,rest⟩ := ABI.Decodes.digest_eq rest
-      | obtain ⟨arg,_,rest⟩ := ABI.Decodes.field_eq rest
+      | (obtain ⟨arg,rest⟩ := ABI.Decodes.address_eq rest; try rw [arg])
+      | (obtain ⟨arg,rest⟩ := ABI.Decodes.word_eq rest; try rw [arg])
+      | (obtain ⟨arg,rest⟩ := ABI.Decodes.flag_eq rest; try rw [arg])
+      | (obtain ⟨arg,rest⟩ := ABI.Decodes.digest_eq rest; try rw [arg])
+      | (obtain ⟨arg,_,rest⟩ := ABI.Decodes.field_eq rest; try rw [arg])
     try dsimp only [External.run]))
 
 syntax methodPred := " using " term
@@ -124,6 +124,20 @@ end Tarn.Tx.Spec
 namespace Tarn.Tx.Spec
 open Lean Meta Elab Tactic
 
+/-- The method branches contain the handlers with their actual arguments.
+    Try the named derivation first, then a structural proof of the handler. -/
+elab "tx_plain_method" : tactic => withMainContext do
+  let tag ← (← getMainGoal).getTag
+  let n := mkIdent (.mkSimple (tag.getString! ++ "_plain"))
+  let goal ← getMainTarget
+  let some m := goal.find? (fun e => e.isConst && e.constName!.getString! == tag.getString!) |
+    return ← evalTactic (← `(tactic| (refine Tx.Asks.ofRun ?_ _ _; tx_plain [])))
+  let f := mkCIdent m.constName!
+  evalTactic (← `(tactic| first
+    | exact Tx.Asks.ofRun $n _ _
+    | refine Tx.Asks.ofRun ?_ _ _
+      tx_plain [$f]))
+
 private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainContext do
   checkStatement
   let given ← if hs.isEmpty then `(tactic| fail) else `(tactic| first $[| refine $hs]*)
@@ -133,8 +147,12 @@ private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainCo
   if (← getMainTarget).isAppOf ``Upholds then
     evalTactic (← `(tactic| refine ⟨?_,?_,?_⟩))
     evalTactic (← `(tactic| first | exact Framed.transfer | $given:tactic))
-    evalTactic (← `(tactic| (intro cd s ok; first | $given:tactic | (tx_methods raw; all_goals
-      (refine Tx.Asks.ofRun ?_ _ _; tx_plain [])))))
+    evalTactic (← `(tactic| focus
+      intro cd s ok
+      first
+        | $given:tactic
+        | tx_methods raw
+          all_goals tx_plain_method))
     evalTactic (← `(tactic| intro cd s ok i))
   else evalTactic (← `(tactic| intros))
   if ← tryTactic (withoutRecover <| evalTactic given) then return
@@ -147,15 +165,17 @@ private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainCo
     let op ← match method with
       | some e => `(tactic| unfold $(mkCIdent e.constName!))
       | none => `(tactic| skip)
+    let lifted ← if hs.isEmpty then `(tactic| fail) else
+      `(tactic| first $[| exact Does.run $hs (by assumption)]*)
     let mut closed := false
-    for (label,step) in #[("given",given),("read",← `(tactic| exact Does.reads (by assumption))),
+    for (label,step) in #[("given",given),("step",lifted),("read",← `(tactic| exact Does.reads (by assumption))),
         ("frame",← `(tactic| (
             refine Does.run ?_ (by assumption)
             $op:tactic
-            tx_vc [Does.offWrite (by
-              simp only [Outside, List.forall_mem_cons, List.not_mem_nil, false_implies,
-                forall_const, and_true, Nat.lt_one_iff, forall_eq]
-              repeat' first | apply And.intro | trivial | decide | tx_apart | intro) ?_]
+            tx_vc [Does.offWrite (by tx_apart) ?_,
+              Does.offField (Field.set_address _ rfl _ _) (by tx_apart) ?_,
+              Does.offField (Field.set_uint256 _ rfl _ _) (by tx_apart) ?_,
+              Does.offField (Field.set_bool _ rfl _ _) (by tx_apart) ?_]
             all_goals first | assumption | exact fun _ p => p)))] do
       if ← tryTactic (withoutRecover <| evalTactic (← `(tactic| solve | $step:tactic))) then
         if report then logInfo m!"{tag}: {label}"
@@ -168,7 +188,12 @@ private def sweep (hs : Array Term) (report : Bool) : TacticM Unit := withMainCo
             if let some w := value.find? (·.isAppOfArity ``sstore 2) then
               logInfo m!"{tag}: check write at {w.getAppArgs[0]!}"
         logInfo m!"{tag}: unresolved {← g.getType}"
-      pending := pending.push g
+      if ← tryTactic (withoutRecover <| evalTactic (← `(tactic| refine Does.run ?_ (by assumption)))) then
+        let step ← getMainGoal
+        step.setTag tag
+        pending := pending.push step
+      else
+        pending := pending.push g
   setGoals pending.toList
 
 elab "tarn_invariant" hs:(sweepHints)? : tactic =>

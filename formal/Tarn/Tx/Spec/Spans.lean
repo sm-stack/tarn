@@ -143,6 +143,22 @@ theorem SlotsApart.lookup {l : List Span} (h : SlotsApart l) (i j u v : Nat)
 theorem Span.separate {a b i j q r : Nat} (apart : wadd a i ≠ wadd b j)
     (left : wadd a i = q) (right : wadd b j = r) : q ≠ r := left ▸ right ▸ apart
 
+/-- With distinct offsets the same account is allowed. -/
+theorem SlotsApart.accounts {key : Nat → Nat} {width : Nat} {hs : List Nat}
+    (h : SlotsApart (hs.map fun a => ⟨key a,width⟩))
+    {a b i j : Nat} (ha : a ∈ hs) (hb : b ∈ hs) (hi : i < width) (hj : j < width)
+    (d : a ≠ b ∨ (i < W ∧ j < W ∧ i ≠ j)) :
+    wadd (key a) i ≠ wadd (key b) j := by
+  by_cases e : a = b
+  · obtain ⟨u,v,ne⟩ := d.resolve_left (fun n => n e)
+    subst b
+    exact Span.apart_self u v ne
+  · have ap : ApartOn key width hs [] :=
+      ⟨List.pairwise_map.mp h,fun _ _ _ _ => List.not_mem_nil⟩
+    exact ap.ne ha hb e hi hj
+
+def Outside (q : Nat) (spans : List Span) := ∀ a ∈ spans, ∀ i, i < a.width → wadd a.base i ≠ q
+
 private def offset (x : Expr) : MetaM (Expr × Expr) := do
   let mut y := x
   for _ in [:8] do
@@ -167,7 +183,7 @@ private def indexSpans (l : Expr) : MetaM (Std.HashMap Expr Nat) := do
   return index
 
 /-- Index the literal list once, then take two entries by position. -/
-elab "tx_apart" : tactic => withMainContext do
+elab "tx_apart_pair" : tactic => withMainContext do
   let goal ← getMainTarget
   unless goal.isAppOfArity ``Ne 3 do throwError "expected two distinct slots, found {goal}"
   let (a,u) ← offset goal.getAppArgs[1]!
@@ -196,6 +212,16 @@ elab "tx_apart" : tactic => withMainContext do
       let some t ← unfoldDefinition? type | continue
       type := t
     unless type.isAppOf ``SlotsApart do continue
+    if type.appArg!.isAppOf ``List.map && a.isApp && b.isApp && a.appFn! == b.appFn! then
+      let h := mkIdent d.userName
+      let x ← PrettyPrinter.delab a.appArg!
+      let y ← PrettyPrinter.delab b.appArg!
+      let key ← PrettyPrinter.delab a.appFn!
+      if ← tryTactic (withoutRecover <| evalTactic (← `(tactic| exact Span.separate
+           (SlotsApart.accounts (key := $key) $h (a := $x) (b := $y) (i := $u) (j := $v)
+             (by assumption) (by assumption) (by first | assumption | decide) (by first | assumption | decide)
+             (by first | exact .inl (by assumption) | exact .inl (Ne.symm (by assumption)) | right; decide))
+             $eq $eq))) then return
     let idx ← indexSpans type.appArg!
     let some i := idx[a]? | continue
     let some j := idx[b]? | continue
@@ -203,4 +229,13 @@ elab "tx_apart" : tactic => withMainContext do
     return ← evalTactic (← `(tactic| exact SlotsApart.lookup $h $(quote i) $(quote j) $u $v
       (of_decide_eq_true rfl) (of_decide_eq_true rfl) (by decide) (of_decide_eq_true rfl) (of_decide_eq_true rfl) $eq $eq))
   throwError "no separation fact for {a} and {b}"
+
+/-- On a footprint, split the list before looking up each pair. -/
+macro "tx_apart" : tactic =>
+  `(tactic| first
+    | tx_apart_pair
+    | (unfold Outside
+       simp only [List.forall_mem_cons, List.not_mem_nil, false_implies,
+         forall_const, and_true, Nat.lt_one_iff, forall_eq]
+       repeat' first | apply And.intro | trivial | decide | tx_apart_pair | intro))
 end Tarn.Tx

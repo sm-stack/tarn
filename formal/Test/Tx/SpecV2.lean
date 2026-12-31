@@ -51,6 +51,12 @@ private def reader (s : Own) := s.slot (wadd 2 0) % W
 
 example : Framed (fun s => reader s ≤ 10) [⟨2,1⟩] := by tx_framed [reader]
 
+example (key : Nat → Nat) (hs : List Nat) (a b : Nat)
+    (h : SlotsApart (hs.map fun k => ⟨key k,2⟩)) (ha : a ∈ hs) (hb : b ∈ hs) :
+    wadd (key a) 0 ≠ wadd (key b) 1 := by tx_apart
+
+example : Outside 7 [⟨3,1⟩,⟨2,1⟩] := by tx_apart
+
 namespace SweepTest
 open Tarn.Surface
 
@@ -75,5 +81,7 @@ instance : Framed bound [⟨2,1⟩] := by tx_framed [bound, reader]
 example (cd : TxCall) (s : Own) (i : bound s) :
     Run.wp (Preserves bound) (sample cd s) (Leaves bound) := by
   tarn_invariant
+
+example : Upholds (fun _ => True) bound sample := by tarn_invariant
 
 end SweepTest
