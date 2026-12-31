@@ -31,6 +31,7 @@ pub(super) fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: u
     if built.objects {
         for (_, id) in &mut built.calls { *id = *source.get(id).ok_or("missing source call")?; }
     }
+    built.heat.counted = built.heat.counted.iter().filter_map(|(id, &n)| Some((*source.get(id)?, n))).collect();
     for line in built.plan.lines_mut() {
         if let PlanLine::Numbered { id, .. } = line {
             *id = *source.get(id).ok_or("missing source frame")?;

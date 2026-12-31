@@ -13,6 +13,9 @@
 //! code asks `gain` of each group of copies, whatever form the shared code has.
 //! Nothing here is trusted.
 use super::Options;
+use crate::lower::{LOp, Lowered};
+use ruint::aliases::U256;
+use std::collections::BTreeMap;
 
 /// What a call that reverts may cost more in a layout that is cheaper.
 pub const REVERT_ALLOWANCE: u32 = 16;
@@ -21,7 +24,129 @@ pub const REVERT_ALLOWANCE: u32 = 16;
 /// is shared.
 pub const SIZE_GAS: u32 = 35;
 
-/// How many turns a loop is taken to have where its turns are priced.
+/// Frequency estimates are layout hints only. Neither the gas model nor the
+/// per-path regression limits depend on them. A zero count is evidence too.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Heat {
+    pub weights: &'static [(u32, u32)],
+    /// Selector of the method currently being laid out, if any.
+    pub active: Option<u32>,
+    /// Ordered loops, indexed by the lowered Head, not by emitted PC.
+    pub heads: BTreeMap<usize, LoopHeat>,
+    /// Counted bodies, indexed by the number on the LOOP record.
+    pub counted: BTreeMap<usize, u64>,
+    /// Expected reads at each operation, relative to one method entry.
+    pub frequency: Vec<u64>,
+    /// One head per turn cost, including early exits.
+    pub latches: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LoopHeat {
+    pub trips: Option<u64>,
+    pub parents: Vec<usize>,
+    pub fork: usize,
+    /// Labels while emitting, byte offsets after linking.
+    pub header: usize,
+    pub body: Option<usize>,
+}
+
+impl Heat {
+    pub fn weight(weights: &[(u32, u32)], selector: Option<u32>) -> u64 {
+        selector.and_then(|id| weights.iter().find(|w| w.0 == id)).map_or(1, |w| w.1.into())
+    }
+
+    /// Compare deployment once against work paid by the active method.
+    /// Before the dispatch and in a single-entry frame every call pays.
+    pub fn price(&self, objective: &Objective, bytes: usize, gas: u128) -> u128 {
+        let calls = self.weights.iter().map(|w| u64::from(w.1)).sum::<u64>().max(1);
+        let share = self.active.map_or(calls, |id| Self::weight(self.weights, Some(id)));
+        objective.total(bytes, calls, gas.saturating_mul(share.into()))
+    }
+
+    pub fn trips(&self, head: usize) -> u64 {
+        self.heads.get(&head).and_then(|lp| lp.trips).unwrap_or(TURNS)
+    }
+
+    pub fn visits(&self, head: usize) -> u64 {
+        self.heads.get(&head).map_or(TURNS, |lp| {
+            lp.parents.iter().fold(self.trips(head), |n, &outer| n.saturating_mul(self.trips(outer)))
+        })
+    }
+
+    pub fn at(&self, id: usize) -> u64 {
+        self.frequency.get(id).copied().unwrap_or(1)
+    }
+
+    pub fn relocate(&mut self, moved: impl Fn(usize) -> usize) {
+        for lp in self.heads.values_mut() {
+            lp.header = moved(lp.header);
+            lp.body = lp.body.map(&moved);
+        }
+    }
+
+    /// Use the lowerer's inclusive bound and the word operations of Tx.Bounds.
+    /// The checker deliberately keeps no field bound for computed words. These
+    /// estimates are separate, and never justify a reduction or remove a test.
+    pub fn known(low: &Lowered, count: u32) -> Option<u64> {
+        Self::bounded(low, count, None)
+    }
+
+    /// Earlier checks on this effect chain dominate the loop. A sibling's
+    /// check does not. Keep these bounds local even for a shared count.
+    pub fn bounded(low: &Lowered, count: u32, mut prev: Option<u32>) -> Option<u64> {
+        use crate::graph::Effect::{Check, Panic, Refuse};
+        use LOp::*;
+        if let Num(n) | Const(n) = low.ops[count as usize] { return Some(n.saturating_to()); }
+        let mut limits = BTreeMap::<u32, U256>::new();
+        while let Some(id) = prev {
+            let Effect(op, args, before) = low.ops[id as usize] else { break };
+            prev = before;
+            if !matches!(op, Check | Panic(_) | Refuse(_)) { continue; }
+            let Some(&test) = args.words().first() else { continue };
+            let (test, positive) = match low.ops[test as usize] {
+                IsZero(x) => (x, matches!(op, Refuse(_))),
+                _ => (test, !matches!(op, Refuse(_))),
+            };
+            let (word, limit, strict) = match low.ops[test as usize] {
+                Lt(x, y) if positive => (x, y, true),
+                Lt(x, y) => (y, x, false),
+                Eq(x, y) if positive => (x, y, false),
+                _ => continue,
+            };
+            let limit = low.bound[limit as usize].saturating_sub(U256::from(strict));
+            limits.entry(word).and_modify(|hi| *hi = (*hi).min(limit)).or_insert(limit);
+        }
+        let mut hi = Vec::<U256>::with_capacity(count as usize + 1);
+        for (id, op) in low.ops[..=count as usize].iter().enumerate() {
+            let at = |v: u32| hi[v as usize];
+            let literal = |v: u32| match low.ops[v as usize] { Num(n) | Const(n) => Some(n), _ => None };
+            let bound = match *op {
+                And(a,b) => at(a).min(at(b)),
+                Xor(a,b) | Or(a,b) => U256::MAX >> at(a).max(at(b)).leading_zeros(),
+                WShl(k,a) => at(a).checked_shl(k as usize).unwrap_or(U256::MAX),
+                ShlBy(k,a) => literal(k).and_then(|k| at(a).checked_shl(k.saturating_to())).unwrap_or(U256::MAX),
+                WMod(a,b) => at(a).min(at(b).saturating_sub(U256::ONE)),
+                WDiv(a,b) => at(a) / literal(b).unwrap_or_default().max(U256::ONE),
+                WAdd(a,b) => at(a).saturating_add(at(b)),
+                WMul(a,b) => at(a).saturating_mul(at(b)),
+                Shr(k,a) => at(a) >> k as usize,
+                ShrBy(k,a) => at(a) >> literal(k).unwrap_or_default().saturating_to::<usize>(),
+                Eq(..) | Lt(..) | IsZero(_) => U256::ONE,
+                Clz(_) => U256::from(256),
+                Byte(..) => U256::from(255),
+                Ite(t,a,b) if matches!(low.ops[t as usize], Lt(x,y) if (x,y) == (a,b)) => at(a).min(at(b)),
+                Ite(_,a,b) => at(a).max(at(b)),
+                _ => U256::MAX,
+            };
+            let upper = limits.get(&(id as u32)).copied().unwrap_or(U256::MAX);
+            hi.push(bound.min(low.bound[id]).min(upper));
+        }
+        u64::try_from(hi[count as usize]).ok()
+    }
+}
+
+/// Default for an ordered loop without static or measured counts.
 pub const TURNS: u64 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +164,8 @@ pub struct Objective {
     pub max_regress: u32,
     /// The same for a way that reverts. None is no limit.
     pub reverts: Option<u32>,
-    /// How many turns of each loop are in the price. 0 where no turn may cost
-    /// more and nothing says which method matters.
-    pub turns: u64,
+    /// Whether to include the repeated work in the price.
+    pub price_turns: bool,
     /// Whether bytes are counted as they are once repeated code is shared.
     pub shared: bool,
 }
@@ -56,13 +180,13 @@ impl Objective {
         let plain = opt.weights.is_empty() && opt.max_regress == 0;
         Objective {
             byte_gas: opt.byte_gas.into(), runs: opt.runs.into(), weights: opt.weights, max_regress: opt.max_regress,
-            reverts: Some(REVERT_ALLOWANCE.max(opt.max_regress)), turns: if plain { 0 } else { TURNS }, shared: false,
+            reverts: Some(REVERT_ALLOWANCE.max(opt.max_regress)), price_turns: !plain, shared: false,
         }
     }
 
     /// `opt = "size"`.
     pub fn size(opt: &Options) -> Self {
-        Objective { byte_gas: Self::PRICELESS, runs: 1, max_regress: SIZE_GAS, reverts: None, turns: 0, shared: true, ..Objective::gas(opt) }
+        Objective { byte_gas: Self::PRICELESS, runs: 1, max_regress: SIZE_GAS, reverts: None, price_turns: false, shared: true, ..Objective::gas(opt) }
     }
 
     /// The same calls with another price of a byte.
@@ -71,7 +195,7 @@ impl Objective {
     }
 
     pub fn weight(&self, selector: Option<u32>) -> u64 {
-        selector.and_then(|id| self.weights.iter().find(|w| w.0 == id)).map_or(1, |w| w.1.into())
+        Heat::weight(self.weights, selector)
     }
 
     /// The price of `bytes` of code over `calls` calls, which together cost

@@ -2048,7 +2048,10 @@ fn bounded_turn_prices_counter_decrements_by_literal_trips() {
     };
     assert_eq!(pushes("U 1", false, 1), 0);
     assert!(pushes("U 20", false, 1) > 0);
-    assert_eq!(pushes("U 20", true, 1), 0);
+    // Project and standalone layout use the same literal, even with a
+    // break. Changing the fallback cannot change either price.
+    assert_eq!(pushes("U 20", true, 1), pushes("U 20", false, 1));
+    assert_eq!(pushes("U 1", true, 32), 0);
     assert!(pushes("U 20", true, 32) > 0);
 }
 
@@ -2501,7 +2504,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
-        orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
+        heat: Heat::default(), orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), feet: &HashMap::new(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: &[0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: &HashMap::from([(3, (1, 2))]),
@@ -4603,4 +4606,62 @@ fn ordered_program_relocates_tables_past_push2_before_packing() {
     assert_eq!(built.refs.len(), 2);
     for &(at, delta) in &built.refs { assert_eq!(operand(at), built.code.len() + delta); }
     assert_eq!(&code[built.code.len() + 65536..], &[42, 73]);
+}
+
+#[test]
+fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
+    use crate::words::{AtOnce, Shared};
+    let trial = |bound: &str, input: &[(u64, u64)], runs| {
+        let graph = format!("W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+            {bound}\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+            effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\nO 17\n");
+        let (low, words) = lowered_with_stops(&graph, true);
+        let mut analysis = Analysis::new(low);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        if !input.is_empty() {
+            let cases = input.iter().map(|&(weight, n)| {
+                let data = [n, 50].map(|v| U256::from(v).to_be_bytes::<32>()).concat();
+                (weight, "0", evmrun::to_hex(&data))
+            }).collect::<Vec<_>>();
+            serde_json::to_writer(file.as_file(), &cases).unwrap();
+            let source = crate::graph::parse(&graph);
+            let copy = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, true).unwrap();
+            analysis = analysis.with_profile(&HeatProfile::new(file.path().into()), &source.graph, &copy);
+        }
+        let opt = Options { runs, fast: true, ..Default::default() };
+        let built = analysis.emit(&words.places, &opt, 0).unwrap();
+        let head = *built.heat.heads.keys().next().unwrap();
+        let n = built.heat.trips(head);
+        assert_eq!(built.whole.visits, [n, n]);
+        assert_eq!(analysis.emit(&words.places, &opt, 0).unwrap().heat.trips(head), n);
+        n
+    };
+    // The turn that breaks also enters the body. Both head and foot
+    // testing must see the same weighted mean: (3 + 3 * 7) / 4.
+    let cases = [(1, 2), (3, 6), (0, 21)];
+    for runs in [1, 10000] {
+        assert_eq!(trial("U 10", &cases, runs), 16);
+        assert_eq!(trial("W 32", &cases, runs), 6);
+        assert_eq!(trial("W 32", &[], runs), TURNS);
+    }
+    let (low, _) = lowered_with_stops("W 0\nU 1f\nD 0 1\nO 2\n", true);
+    assert_eq!(Heat::known(&low, low.outputs[0]), Some(31));
+    let (low, _) = lowered_with_stops("W 0\nU 20\nS 0 1\neffect Check - 2\neffect Return 3 0\nO 4\n", true);
+    let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
+    assert_eq!(Heat::bounded(&low, args.words()[0], *prev), Some(31));
+    assert_eq!(Heat::known(&low, args.words()[0]), None);
+}
+
+#[test]
+fn heat_prices_counted_bodies_by_their_own_trip_counts() {
+    let (_, _, mut code) = laid(summing(false));
+    let opt = Options { hot: true, turns: 4, runs: 1, byte_gas: 0, ..Default::default() };
+    code.plan = vec![PlanLine::Numbered { head: "LOOP", id: 1, rest: String::new() },
+        PlanLine::Numbered { head: "LOOP", id: 2, rest: String::new() },
+        PlanLine::Body("3".into()), PlanLine::Body("4".into())].into();
+    code.loops_at = vec![(2, 10), (8, 50)];
+    code.heat.counted = BTreeMap::from([(1, 3), (2, 7)]);
+    assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) + 3 * 6 * 10 + 2 * 50);
+    code.heat.counted.insert(1, 0);
+    assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) - 50);
 }

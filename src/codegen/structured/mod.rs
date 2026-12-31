@@ -123,14 +123,14 @@ use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
 mod analysis;
-pub use analysis::Analysis;
+pub use analysis::{Analysis, HeatProfile};
 use analysis::Frame;
 mod layout;
 use layout::{emit_with, emit_laid};
 #[cfg(test)]
 mod tests;
 
-use super::objective::{Objective, REVERT_ALLOWANCE, TURNS};
+use super::objective::{Heat, LoopHeat, Objective, REVERT_ALLOWANCE, TURNS};
 use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -212,6 +212,7 @@ pub struct Structured {
     wide_offsets: bool,
     /// Lowered index and stack words, top first, for ordered loop discovery.
     pub head_stacks: Vec<Vec<u32>>,
+    heat: Heat,
     /// This frame before the schedules that are tried last. Two copies of a
     /// graph are compared by it.
     pub early: Option<Box<Structured>>,
@@ -225,10 +226,8 @@ pub struct Structured {
     /// What was chosen between ways of laying it out, for whoever reads the
     /// build's report.
     pub notes: Vec<String>,
-    /// Modelled gas where each loop of the kernel's own code takes the
-    /// turns expected of it and not one (`Options::turns`): a count that
-    /// the mean over the sixteen counts around that number, from eight
-    /// below it, the same for every form of the kernel.
+    /// Gas with counted bodies priced by Heat. For unknown inputs use
+    /// the same window around Options::turns across every lowering.
     pub gas_at: u64,
     pub code: Vec<u8>,
     /// The buffers that have to start higher for this layout (`Options::under`).
@@ -383,6 +382,8 @@ pub struct Method {
     pub returns: Vec<u32>,
     pub reverts: Vec<usize>,
     pub turns: Vec<u32>,
+    /// Expected executions of each turn, including enclosing loops.
+    pub visits: Vec<u64>,
     /// What the dispatch compares the selector to. None for a fallback.
     pub selector: Option<u32>,
     /// Where its code starts: a label until the layout is finished, and
@@ -406,9 +407,17 @@ impl Method {
     /// the gas of all of them.
     pub fn expected(&self, objective: &Objective) -> (u64, u128) {
         let weight = objective.weight(self.selector);
-        let turns = self.turns.iter().map(|&g| u128::from(g)).sum::<u128>() * u128::from(objective.turns);
-        let gas = self.succeeding().map(u128::from).sum::<u128>() + turns;
-        (weight * self.succeeding().count() as u64, u128::from(weight) * gas)
+        let turns = if objective.price_turns { self.turn_cost() } else { 0 };
+        let gas = self.succeeding().map(u128::from).sum::<u128>().saturating_add(turns);
+        (weight * self.succeeding().count() as u64, u128::from(weight).saturating_mul(gas))
+    }
+
+    fn frequency(&self, i: usize) -> u64 {
+        self.visits.get(i).copied().unwrap_or(TURNS)
+    }
+
+    fn turn_cost(&self) -> u128 {
+        self.turns.iter().enumerate().map(|(i, &gas)| u128::from(gas) * u128::from(self.frequency(i))).sum()
     }
 
     /// The ways and turns of the same frame laid out again, each with what
@@ -635,18 +644,22 @@ impl Structured {
     /// postorder, as are turn costs. Shared copy routines have no BODY.
     pub fn hot_cost(&self, opt: &Options) -> (bool, u128, usize) {
         let bytes = self.linked().len();
-        let trips = u128::from(opt.turns.max(1));
-        let mut gas = u128::from(self.gas);
-        let mut depth = 0u32;
+        let mut gas = u128::from(if self.whole.turns.is_empty() { self.gas } else { self.typical(&Objective::gas(opt)) });
+        let mut stack = Vec::new();
+        let mut visits = 1u128;
         let mut turns = self.loops_at.iter();
         for line in self.plan.lines() {
-            if matches!(line, PlanLine::Numbered { head: "LOOP", .. }) {
-                depth += 1;
+            if let PlanLine::Numbered { head: "LOOP", id, .. } = line {
+                let trips = self.heat.counted.get(id).copied().unwrap_or(opt.turns);
+                stack.push((visits, trips));
+                visits = visits.saturating_mul(trips.into());
             } else if matches!(line, PlanLine::Body(_)) {
-                depth = depth.saturating_sub(1);
+                let Some((outer, trips)) = stack.pop() else { continue };
+                visits = outer;
                 if let Some(&(_, cost)) = turns.next() {
-                    let extra = (trips - 1).saturating_mul(trips.saturating_pow(depth));
-                    gas = gas.saturating_add(extra.saturating_mul(u128::from(cost)));
+                    let one = outer.saturating_mul(cost.into());
+                    gas = if trips == 0 { gas.saturating_sub(one) }
+                        else { gas.saturating_add(one.saturating_mul((trips - 1).into())) };
                 }
             }
         }
@@ -677,41 +690,52 @@ impl Structured {
             && no_way_dearer(self, old)
     }
 
-    /// The gas by which two layouts are compared. The costliest way says
-    /// little of an ordered frame with a loop, whose turns are most of what
-    /// a call costs: there it is a way that returns and four turns, each the
-    /// mean of its kind. So it is too where some methods weigh more.
+    /// Bind each latch to its loop after layout, and again after measurement.
+    fn price_turns(&mut self) {
+        let visits: Vec<_> = self.heat.latches.iter().map(|head| self.heat.visits(*head)).collect();
+        for m in &mut self.methods {
+            m.visits = visits.iter().skip(m.from.1).take(m.turns.len()).copied().collect();
+        }
+        self.whole.visits = visits;
+    }
+
+    /// The weighted mean returning way and the weighted mean repeated work.
     pub fn typical(&self, objective: &Objective) -> u64 {
         if self.whole.turns.is_empty() && objective.weights.is_empty() { return self.gas; }
-        let [ways, turns] = self.weighted(objective).map(|each| {
-            let calls = each.iter().map(|&(_, weight)| u128::from(weight)).sum::<u128>().max(1);
-            (each.iter().map(|&(gas, weight)| u128::from(gas) * u128::from(weight)).sum::<u128>() / calls) as u64
-        });
-        ways + TURNS * turns
+        let [(ways, gas), (turns, repeated)] = self.weighted(objective.weights);
+        let mean = (gas / u128::from(ways.max(1))).saturating_add(repeated / u128::from(turns.max(1)));
+        u64::try_from(mean).unwrap_or(u64::MAX)
     }
 
-    /// The gas and the weight of each way that returns and of each turn of an
-    /// ordered frame. One that is no method's weighs 1.
-    fn weighted(&self, objective: &Objective) -> [Vec<(u32, u64)>; 2] {
-        let mut ways: Vec<_> = self.whole.returns.iter().map(|&gas| (gas, 1)).collect();
-        let mut turns: Vec<_> = self.whole.turns.iter().map(|&gas| (gas, 1)).collect();
+    /// Sum the weights and gas separately. The divisor counts calls, never
+    /// iterations, so a longer loop cannot dilute its own price.
+    fn weighted(&self, weights: &[(u32, u32)]) -> [(u64, u128); 2] {
+        let mut ways = vec![1u64; self.whole.returns.len()];
+        let mut turns = vec![1u64; self.whole.turns.len()];
         for m in &self.methods {
-            let weight = objective.weight(m.selector);
-            let own = ways.iter_mut().skip(m.from.0).take(m.returns.len()).chain(turns.iter_mut().skip(m.from.1).take(m.turns.len()));
-            own.for_each(|way| way.1 = weight);
+            let weight = Heat::weight(weights, m.selector);
+            ways.iter_mut().skip(m.from.0).take(m.returns.len()).for_each(|w| *w = weight);
+            turns.iter_mut().skip(m.from.1).take(m.turns.len()).for_each(|w| *w = weight);
         }
-        let ways = ways.into_iter().enumerate().filter(|(k, _)| !self.whole.reverts.contains(k)).map(|(_, way)| way).collect();
-        [ways, turns]
+        let mut returning = (0, 0u128);
+        for (i, (&gas, weight)) in self.whole.returns.iter().zip(ways).enumerate() {
+            if self.whole.reverts.contains(&i) { continue; }
+            returning.0 += weight;
+            returning.1 += u128::from(gas) * u128::from(weight);
+        }
+        let mut repeated = (0, 0u128);
+        for (i, (&gas, weight)) in self.whole.turns.iter().zip(turns).enumerate() {
+            repeated.0 += weight;
+            let price = u128::from(gas) * u128::from(weight) * u128::from(self.whole.frequency(i));
+            repeated.1 = repeated.1.saturating_add(price);
+        }
+        [returning, repeated]
     }
 
-    /// `Objective::total` of an ordered frame, over the calls expected of each
-    /// way that returns. Where none has a weight the bytes alone count.
     pub fn total(&self, objective: &Objective) -> u128 {
-        let [ways, turns] = self.weighted(objective);
-        let gas = |each: &[(u32, u64)]| each.iter().map(|&(gas, weight)| u128::from(gas) * u128::from(weight)).sum::<u128>();
+        let [(calls, gas), (_, repeated)] = self.weighted(objective.weights);
         let bytes = if objective.shared { self.outlined(objective) } else { self.linked().len() };
-        let calls = ways.iter().map(|way| way.1).sum::<u64>();
-        objective.total(bytes, calls.max(1), gas(&ways) + gas(&turns) * u128::from(objective.turns))
+        objective.total(bytes, calls.max(1), if objective.price_turns { gas.saturating_add(repeated) } else { gas })
     }
 
     /// Whether a turn of an ordered frame costs more than in `old`, or may:
@@ -721,10 +745,10 @@ impl Structured {
             || self.whole.turns.iter().zip(&old.whole.turns).any(|(new, old)| new > old)
     }
 
-    /// Whether one turn of each loop costs less than in `old`, all together.
+    /// Whether the expected turns cost less together than in `old`.
     /// It decides between layouts that are each dearer in some turn.
     pub fn turns_less_together(&self, old: &Self) -> bool {
-        let sum = |built: &Self| built.whole.turns.iter().map(|&gas| u64::from(gas)).sum::<u64>();
+        let sum = |built: &Self| built.weighted(built.heat.weights)[1].1;
         self.whole.turns.len() == old.whole.turns.len() && sum(self) < sum(old)
     }
 
@@ -752,7 +776,7 @@ impl Structured {
         let (kept, new) = (self.early(), new.early());
         let size = Objective::size(opt);
         let objective = if opt.small { size } else { Objective { max_regress: 0, ..Objective::gas(opt) } };
-        let calls = Objective { turns: TURNS, shared: false, ..size.at(0) };
+        let calls = Objective { price_turns: true, shared: false, ..size.at(0) };
         kept.improves_ways(new, &new.whole, &objective)
             || opt.small && opt.fit == 0 && kept.total(&calls) <= new.total(&calls) && kept.total(&size) < new.total(&size)
     }
@@ -1072,6 +1096,7 @@ impl LiveState {
 }
 
 struct Emitter<'a> {
+    heat: Heat,
     low: &'a Lowered,
     opt: &'a Options,
     /// For a turn laid out as a code of its own: the functions, the places
@@ -1513,7 +1538,8 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
 
 fn emit_frame(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     super::repeats::frame();
-    let built = emit_unlinked(frame, places, opt, base)?;
+    let mut built = emit_unlinked(frame, places, opt, base)?;
+    built.price_turns();
     if !built.objects { reachable(&built)?; }
     Ok(built)
 }
@@ -1759,7 +1785,14 @@ fn emit_shaped(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, fu
             let mut tried = shapes.clone();
             tried[l] = shape;
             let Ok(built) = emit_with(&[], &tried) else { return };
-            if built.turns[l] <= best.turns[l] && built.gas <= best.gas && (built.turns[l], built.gas, built.code.len()) < (best.turns[l], best.gas, best.code.len()) {
+            let price = |s: &Structured| {
+                let turn = u128::from(s.turns[l]);
+                let gas = s.heat.counted.get(&places.number[l]).map_or(turn, |&n| {
+                    u128::from(s.gas).saturating_sub(turn) + turn * u128::from(n)
+                });
+                (gas, turn, s.gas, s.code.len())
+            };
+            if built.turns[l] <= best.turns[l] && built.gas <= best.gas && price(&built) < price(best) {
                 (*best, *shapes) = (built, tried);
             }
         };

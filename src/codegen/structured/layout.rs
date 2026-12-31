@@ -25,6 +25,43 @@ pub(super) struct Regions {
     order: Vec<usize>,
 }
 
+impl Heat {
+    fn for_frame(frame: Frame<'_>, places: &Places, opt: &Options, turns: &HashMap<usize, crate::codegen::builder::Turns>,
+                 region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Self {
+        fn bodies(heat: &mut Heat, low: &Lowered, places: &Places) {
+            for (l, lp) in low.loops.iter().enumerate() {
+                if let Some(n) = lp.count.and_then(|id| Heat::known(low, id)) {
+                    heat.counted.insert(places.number[l], n);
+                }
+                bodies(heat, &lp.body, &places.inner[l]);
+            }
+        }
+        let low = frame.low;
+        let mut heat = Heat { weights: opt.weights, ..Default::default() };
+        bodies(&mut heat, low, places);
+        for &head in turns.keys() {
+            let Some(fork) = (head + 1..low.ops.len()).find(|&i| region[i] == region[head] && arms.contains_key(&i)) else { continue };
+            let LOp::Effect(_, first, prev) = low.ops[head] else { continue };
+            let LOp::Ite(test, ..) = low.ops[fork] else { continue };
+            let known = match low.ops[test as usize] {
+                LOp::Lt(index, count) if first.words().first() == Some(&index) => Heat::bounded(low, count, prev),
+                _ => None,
+            };
+            let trips = known.or_else(|| frame.analysis?.measured(head));
+            let parents = turns.iter().filter_map(|(&other, t)| t.ops.contains(&head).then_some(other)).collect();
+            heat.heads.insert(head, LoopHeat { trips, parents, fork, header: usize::MAX, body: None });
+        }
+        if !turns.is_empty() {
+            heat.frequency.resize(low.ops.len(), 1);
+            for (&head, turn) in turns {
+                let n = heat.trips(head);
+                for &id in &turn.ops { heat.frequency[id] = heat.frequency[id].saturating_mul(n); }
+            }
+        }
+        heat
+    }
+}
+
 fn regions_of(low: &Lowered, variant: Variant) -> Result<Regions, LayoutError> {
     let n = low.ops.len();
     // An arm is what the outputs reach only through one edge of an `Ite`,
@@ -265,6 +302,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         _ => { uncached = analyze()?; &uncached }
     };
 
+    let heat = Heat::for_frame(frame, places, opt, turns, region, arms);
     // Everything every path needs first: p, the wide constants, those inputs.
     let mut prologue = b.pins(0..0);
     let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
@@ -558,7 +596,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
 
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
-    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { opt.runs.saturating_mul(opt.turns.max(1)) } else { u64::MAX }, ..*opt };
+    let body_opt = Options { beam: if opt.hot { opt.beam.max(3) } else { opt.beam }, runs: if opt.max_moves < 4 && local { opt.runs } else { u64::MAX }, ..*opt };
     let mut position: Vec<u32> = places.node.clone();
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
@@ -623,22 +661,33 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
                 }
             }
         }
+        let trips = heat.counted.get(&places.number[l]).copied().unwrap_or(opt.turns);
+        let body_opt = Options { runs: body_opt.runs.saturating_mul(trips), ..body_opt };
         let mut inner = Builder::new(&lp.body, &body_opt);
         inner.pin = false;
         inner.fn_gas = cost_of(&places.inner[l].number, &lp.body.loops);
         inner.fn_writes = writes_of(&places.inner[l].number, &lp.body.loops);
         // Tables go in memory after the words the outputs are returned in.
-        let mut placed = Vec::new();
+        // A short address saves one byte at every read site. Put the
+        // tables with the most repeated reads at the lowest addresses,
+        // retaining table IDs for the proof and the CODECOPYs.
+        let mut placed = vec![(0, 0); lp.body.tables.len()];
+        let mut reads = vec![0u64; placed.len()];
+        for op in &lp.body.ops {
+            if let LOp::Pick(t, _) = *op { reads[t as usize] = reads[t as usize].saturating_add(trips); }
+        }
+        let mut order: Vec<_> = (0..placed.len() as u32).collect();
+        order.sort_by_key(|&t| std::cmp::Reverse(reads[t as usize]));
         // Sibling loops have disjoint table lifetimes. Each entry
         // fully initializes its tables with CODECOPY, even on re-entry.
         let mut cursor = fed_top;
-        for t in 0..lp.body.tables.len() as u32 {
+        for t in order {
             let mask = lp.body.ops.iter().find_map(|op| match *op {
                 LOp::Pick(of, mask) if of == t => Some(mask as usize),
                 _ => None,
             });
             let words = mask.map_or(0, |mask| mask + 1);
-            placed.push((cursor, words));
+            placed[t as usize] = (cursor, words);
             cursor = MemoryMap::slot(cursor, words);
             memory_top = memory_top.max(cursor);
         }
@@ -810,6 +859,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let forms = crate::codegen::options::arm_options(opt);
     let mended: Vec<Options> = std::iter::once(opt).chain(forms.iter()).map(crate::codegen::options::by_memory).collect();
     let mut e = Emitter {
+        heat,
         forms: &forms,
         mended: &mended,
         spine: (vec![0], 0),
@@ -1166,7 +1216,8 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     // its loop several turns at a time is priced on as many steps as one
     // that does not. A loop whose count is the number shifted right takes
     // that many turns, one whose count is the number under a mask those.
-    let turns_of = |count: u32, n: u64| -> i128 {
+    let turns_of = |l: usize, count: u32, n: u64| -> i128 {
+        if let Some(&trips) = e.heat.counted.get(&places.number[l]) { return trips.into(); }
         let number = |id: u32| match low.ops[id as usize] {
             LOp::Num(c) | LOp::Const(c) => Some(c.saturating_to::<u64>()),
             _ => None,
@@ -1183,10 +1234,9 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let end = opt.turns.checked_add(half).ok_or("turn estimate exceeds u64")?;
     let counts = if half == 0 { 0..1 } else { opt.turns - half..end };
     let at = |n: u64| i128::from(gas) + low.loops.iter().enumerate().filter_map(|(l, lp)|
-        lp.count.map(|count| (turns_of(count, n) - 1) * i128::from(e.turns[l]))).sum::<i128>();
+        lp.count.map(|count| (turns_of(l, count, n) - 1) * i128::from(e.turns[l]))).sum::<i128>();
     let samples = i128::from(counts.end - counts.start);
-    let gas_at = u64::try_from((counts.map(at).sum::<i128>() / samples).max(0))
-        .map_err(|_| "gas estimate exceeds u64")?;
+    let gas_at = (counts.map(at).sum::<i128>() / samples).clamp(0, i128::from(u64::MAX)) as u64;
     let wide = wide::widen(&mut e)?;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
@@ -1249,8 +1299,15 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let caller_end = if opt.project {
         highest.max(map.caller_end(e.mem_top as usize, e.inner_end, memory_top))
     } else { 0 };
+    e.heat.heads.retain(|head, lp| {
+        let Some(turn) = e.heads.get(head) else { return false };
+        lp.header = turn.label;
+        lp.body = lp.body.filter(|&label| e.labels[label] != usize::MAX);
+        true
+    });
+    e.heat.relocate(|label| e.labels[label] - e.base);
     let foot_tests = e.heads.values().any(turns::Turn::tests_at_foot);
     let mut head_stacks: Vec<_> = e.heads.iter().filter_map(|(&id, turn)| turn.hint(&e.low.ops[id], &e.position)).collect();
     head_stacks.sort_unstable();
-    Ok(Laid::Whole(Structured { wide_offsets: wide, head_stacks, early: None, foot_tests, under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, exact: false, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
+    Ok(Laid::Whole(Structured { heat: e.heat, wide_offsets: wide, head_stacks, early: None, foot_tests, under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, exact: false, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
 }

@@ -368,6 +368,7 @@ fn turn_note(turns: &[u32]) -> String {
 /// turn of a loop a walk through calldata is then offsets from one
 /// pointer, and before the loop the same costs a swap as often as not.
 struct Kernel {
+    profile: Option<codegen::HeatProfile>,
     source: Parsed,
     copies: Vec<Copy>,
     split: Option<Shared>,
@@ -492,7 +493,7 @@ impl Kernel {
             copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
-        Ok(Kernel { source, copies, split, scout: None })
+        Ok(Kernel { source, copies, split, scout: None, profile: None })
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<tarn::words::Words, String> {
@@ -654,7 +655,10 @@ impl Kernel {
                 lowered.push(None);
                 continue;
             }
-            let analysis = codegen::Analysis::new(low);
+            let mut analysis = codegen::Analysis::new(low);
+            if let Some(profile) = &self.profile {
+                analysis = analysis.with_profile(profile, &self.source.graph, shared);
+            }
             let low = analysis.low();
             let (built, spent) = codegen::worked(|| analysis.emit(&words.places, opt, base));
             match built {
@@ -1146,6 +1150,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
     };
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
+    if ordered && name == "Witness" && opt.region.is_none() {
+        kernel.profile = std::env::var_os("TARN_HEAT_PROFILE").map(|file| codegen::HeatProfile::new(file.into()));
+    }
     kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
     // Recover repeated loop helpers on the canonical schedule. When
     // this succeeds, the remaining search over independent schedules
@@ -1210,7 +1217,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // Pre-sharing may increase stack pressure. Keep a word rewrite
     // only where the actual layout wins with no dearer path.
     if let Some((candidate, witness)) = alternative.filter(|_| compare) {
-        let other = Kernel::of(candidate, share);
+        let mut other = Kernel::of(candidate, share);
+        other.profile = kernel.profile.clone();
         if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
             if better(&new, &built, opt, ordered) {
                 (built, lowered) = (new, words);

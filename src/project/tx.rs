@@ -876,14 +876,16 @@ impl Project {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
         let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
         if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
+        let mut command = lake_command();
+        command.env_remove("TARN_HEAT_PROFILE");
+        if let Some(path) = profile { command.env("TARN_HEAT_PROFILE", path); }
         let trace = optimized(
-            lake_command()
-                .args(["env", "lean", "--run", ".lake/TxExport.lean"])
+            command.args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
@@ -986,9 +988,18 @@ impl Project {
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         let script = script.replacen("import Main\n", &format!("import {}\n", staged.as_deref().unwrap_or("Main")), 1);
         write_changed(".lake/TxExport.lean", &script)?;
-        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false));
+        // Pass only explicit profiles to the optimizer. Test cases can
+        // weight methods but must never cause execution during a build.
+        let file = if self.profiled.is_empty() { None } else {
+            let cases = self.profiled.iter().map(|case| case.heat_input(&methods)).collect::<Result<Vec<_>>>()?;
+            let file = tempfile::NamedTempFile::new_in(".lake")?;
+            serde_json::to_writer(file.as_file(), &cases)?;
+            Some(file)
+        };
+        let profile = file.as_ref().map(|f| f.path());
+        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile));
         let (trace, size) = if self.fast {
-            match self.lay_out(asked, &weights, true) {
+            match self.lay_out(asked, &weights, true, profile) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
                 Err(why) if !no_layout(&*why) => return Err(why),
                 _ => {
@@ -1331,6 +1342,9 @@ revert = ""
         assert_eq!(project(cases).method_weights(&methods).unwrap(), [(1, 2), (2, 0)]);
         let profile = format!("{cases}\n[[profile]]\nname='hot'\nfn='b'\nweight=7");
         assert_eq!(project(&profile).method_weights(&methods).unwrap(), [(1, 0), (2, 7)]);
+        let call = project(&format!("{profile}\nvalue=42\nargs=[5]"));
+        assert_eq!(call.profiled[0].heat_input(&methods).unwrap(),
+            (7, "42".into(), format!("00000002{:064x}", 5)));
         let explicit = format!("{profile}\n[weights]\na=9");
         assert_eq!(project(&explicit).method_weights(&methods).unwrap(), [(1, 9)]);
     }
