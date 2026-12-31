@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// p, the loop's table pointer, and that pointer after its increment.
 pub(super) struct Builder<'a> {
     pub(super) ordered: bool,
+    pub(super) hot_heads: HashSet<usize>,
     pub(super) low: &'a Lowered,
     pub(super) uses: Vec<u32>,
     pub(super) p: u32,
@@ -216,6 +217,7 @@ impl<'a> Builder<'a> {
             fetched: HashSet::new(),
             table_base: Vec::new(),
             stored: HashMap::new(),
+            hot_heads: HashSet::new(),
             spilled: HashMap::new(),
             pairs: HashMap::new(),
             ahead,
@@ -856,7 +858,10 @@ impl<'a> Builder<'a> {
         let Some(turn) = self.turns.get(&head).cloned() else { return };
         let Some(writes) = turn.ops.iter().map(|&id| self.stored_words(id)).collect::<Option<Vec<_>>>() else { return };
         let writes: Vec<(usize, u32)> = writes.iter().flat_map(|(from, words)| words.iter().enumerate().map(move |(i, &w)| (from + 32 * i, w))).collect();
-        let steady = |v: u32| v < turn.steady || matches!(self.low.ops[v as usize], LOp::Num(_));
+        // The head also reads immutable calldata words first mentioned
+        // inside the turn. Their node number need not precede the carries.
+        let steady = |v: u32| v < turn.steady || matches!(self.low.ops[v as usize],
+            LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
         // One word, and nothing else, at a place where the turns store.
         let alone = |at: usize, w: u32| steady(w) && writes.iter().all(|&(to, v)| to + 32 <= at || at + 32 <= to || to == at && self.same_word(v, w));
         for (k, byte) in held.iter_mut().enumerate() {
@@ -872,6 +877,19 @@ impl<'a> Builder<'a> {
                     ahead.push((at, w));
                 }
                 seen.push(at);
+            }
+        }
+        // On a repeated turn a stable hash prefix repays its single store
+        // even when the exit never hashes. The all-writes check includes
+        // overlapping buffers and every path back to the head.
+        if self.hot_heads.contains(&head) {
+            for &id in &turn.ops {
+                let LOp::Hash(count, words) = self.low.ops[id] else { continue };
+                for (i, &w) in words[..count as usize].iter().enumerate() {
+                    let at = MemoryMap::hash_start(self.array_base) + 32 * i;
+                    if !alone(at, w) { break; }
+                    if !ahead.iter().any(|&(a, _)| a == at) { ahead.push((at, w)); }
+                }
             }
         }
         self.held.insert(region, held);

@@ -506,7 +506,33 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            let mut beam = schedule_segment(ops, vec![start], need, self.p, opt, tidy)?;
+            // A direct input store can end a live range before DUP16
+            // overflows. Try it even on layouts without pressure scheduling.
+            // Compare the two complete schedules at the normal frame price.
+            let mut staged = None;
+            if self.ordered && !opt.pressure && ops.iter().any(|o| crate::codegen::schedule::input_word(o).is_some()) {
+                let mut direct = ops.to_vec();
+                if crate::codegen::schedule::stage_inputs(&mut direct) {
+                    let mut counts = need.clone();
+                    if let Ok(states) = schedule_segment(&direct, vec![start.clone()], &mut counts, self.p, opt, tidy) {
+                        staged = Some((states, counts));
+                    }
+                }
+            }
+            let mut beam = match schedule_segment(ops, vec![start], need, self.p, opt, tidy) {
+                Ok(states) => {
+                    if let Some((direct, counts)) = staged {
+                        debug_assert_eq!(counts, *need);
+                        candidates.extend(direct);
+                    }
+                    states
+                }
+                Err(e) => {
+                    let Some((states, counts)) = staged else { return Err(e) };
+                    *need = counts;
+                    states
+                }
+            };
             beam.extend(candidates);
             if opt.pin {
                 beam.sort_by_cached_key(|s| (s.cost, s.byte_len()));

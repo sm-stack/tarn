@@ -492,6 +492,17 @@ impl Emitter<'_> {
             };
             at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
         } else if self.sweeps { at = self.lift_read(id, at); }
+        if let Some(&rom::Cache { table, dst, len }) = self.caches.get(&id) {
+            self.code.extend(push2(len)?);
+            self.relocs.push(RelocSite { at: self.code.len(), len: 3, kind: RelocKind::RomTable(table), frame: 0 });
+            self.code.extend([0x61, 0, 0]);
+            self.code.extend(push2(dst)?);
+            self.code.push(0x39);
+            self.steps += 4;
+            at.cost += 12 + 3 * len.div_ceil(32) as u32;
+            // The last packed MLOAD may extend beyond the last byte.
+            self.inner_end = self.inner_end.max(dst + len + 32 - rom_width(&self.low.tables[table]));
+        }
         let label = self.label();
         self.cut("SEG");
         self.place(label);

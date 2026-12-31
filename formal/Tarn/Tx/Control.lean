@@ -45,14 +45,24 @@ def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
     | some r => (jumps code s fun ts => decide (i < g.length) && exactAll P (bare w.low) ts [r]).map Prod.swap
     | none => none
 
-private theorem jumps_to {code cd} {ex : Extra} {s ok a b k low} {z : Kernel.Env → Prop} {n : Kernel.Env → Nat}
+/-- A memory invariant scoped to a checked run. In particular a resident
+    table contributes one interval, independent of its number of entries. -/
+def Framed (inv : (Nat → Nat) → Prop) (g : Nodes) (code : List Nat) (cd : TxCall)
+    (ex : Extra) (s : CState) (z : Kernel.Env → Prop) (k : Tail) :=
+  ∀ (e : Kernel.Env) own m, z e → Bounded e → At g cd e s m → inv m.mem →
+    From cd (ex.full code) (frame m own ex.ret) (k e own)
+
+theorem Resume.framed {g code cd ex s z k} (inv) (r : Resume g code cd ex s z k) :
+    Framed inv g code cd ex s z k := fun e own m hz he hm _ => r e own m hz he hm
+
+private theorem jumps_to {inv} {code cd} {ex : Extra} {s ok a b k low} {z : Kernel.Env → Prop} {n : Kernel.Env → Nat}
     (h : jumps code s ok = some (a,b))
     (top : ∀ ts st e, ok ts = true → Bounded e → Stack low cd e ts st →
       ∃ rest, st = n e :: rest ∧ Stack low cd e (drop 1 ts) rest)
-    (ha : Resume low code cd ex a (fun e => z e ∧ n e ≠ 0) k)
-    (hb : Resume low code cd ex b (fun e => z e ∧ n e = 0) k) :
-    Resume low code cd ex s z k := by
-  intro e own m hz he hm
+    (ha : Framed inv low code cd ex a (fun e => z e ∧ n e ≠ 0) k)
+    (hb : Framed inv low code cd ex b (fun e => z e ∧ n e = 0) k) :
+    Framed inv low code cd ex s z k := by
+  intro e own m hz he hm hi
   simp only [jumps,opcode_eq] at h
   split at h <;> try contradiction
   rename_i d ts tags
@@ -70,9 +80,9 @@ private theorem jumps_to {code cd} {ex : Extra} {s ok a b k low} {z : Kernel.Env
   obtain ⟨r,rfl,hs⟩ := top ts xs e args he tail
   subst x
   by_cases zero : n e = 0
-  · refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,hm.2.2⟩)
+  · refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,hm.2.2⟩ hi)
     exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,zero,hm.1])
-  · refine onward ?_ (ha e own ⟨d,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,hm.2.2⟩)
+  · refine onward ?_ (ha e own ⟨d,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,hm.2.2⟩ hi)
     exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,zero,dest])
 
 private theorem zeroOf_ok {g : Nodes} {c : Ctx} {ts i r} {cd : TxCall} {e : Kernel.Env}
@@ -114,11 +124,11 @@ private theorem zeroOf_ok {g : Nodes} {c : Ctx} {ts i r} {cd : TxCall} {e : Kern
       simp [eq,ne]
 
 /-- Each side is asked for only where the value leads to it. -/
-theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+theorem fork_framed {inv} {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
-    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
-    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
-    Resume w.low code cd ex s z k := by
+    (ha : Framed inv w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Framed inv w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Framed inv w.low code cd ex s z k := by
   unfold fork at h
   split at h
   · rename_i ways hj
@@ -142,6 +152,13 @@ theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop}
     exact ⟨rest,eq,tail⟩
   · exact fun e own m hz he hm => hb e own m ⟨hz.1,(flips e he).mpr hz.2⟩ he hm
   · exact fun e own m hz he hm => ha e own m ⟨hz.1,fun h => (flips e he).mp h hz.2⟩ he hm
+
+theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
+    (h : fork g w code s i = some (a,b))
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Resume w.low code cd ex s z k :=
+  fun e own m hz he hm => fork_framed v h (ha.framed (fun _ => True)) (hb.framed _) e own m hz he hm True.intro
 
 theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
     (h : fork g w code s i = some (a,b))

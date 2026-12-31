@@ -1478,7 +1478,11 @@ impl FirstUse<'_> {
         let source = self.source;
         let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
         let reads = Reads::of(source);
-        let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
+        let always = reads.always(fork, prev, Some(&reads.none()), false).unwrap_or_else(|| reads.none());
+        // A hash written before a fixed loop belongs to its enclosing turn.
+        // Sinking it to a conditional first use can repeat it on every lane.
+        let repeated = matches!(source.nodes[args.words()[0] as usize], FNode::Lt(i, n)
+            if i == carry && matches!(source.nodes[n as usize], FNode::Num(n) if n > U256::ONE));
         // A positive literal bound and a zero initial index force the body.
         // Count Next and Quit as ends here, so only common work moves
         // above the head, never the work of just one branch.
@@ -1509,7 +1513,8 @@ impl FirstUse<'_> {
             // Keep arithmetic already before the loop in the source there
             // when its operands are available. Do not pull in a read or hash.
             let key = reads.alike[id as usize];
-            if always.has(key) {
+            let digest = repeated && id < carry && matches!(node, FNode::Hash(..) | FNode::HashOf(..));
+            if digest || always.has(key) {
                 if !node.cheap() || !ready { here.push(id); }
             } else if id < carry && ready && matches!(node, FNode::WDiv(..) | FNode::WMod(..) | FNode::WMul(..))
                 && first.as_ref().is_some_and(|words| words.has(key))
@@ -2564,6 +2569,17 @@ mod tests {
         assert!(!ahead("U 0", "0"));
         assert!(!ahead("W 36", "0"));
         assert!(!ahead("U 3", "3"));
+    }
+
+    #[test]
+    fn a_packed_hash_before_a_fixed_loop_is_not_sunk_into_its_turns() {
+        let text = "W 4\nW 36\nhash 0:0:32 1:24:8\nU 10\nU 0\neffect Carry - 4\nU 1\nwadd 5 6\neffect Head 5 5\nS 5 3\n\
+            effect SStore 8 5 2\neffect Carry 10 7\neffect Next 11 11\neffect Return 8 0\neffect Select 8 9 12 13\nO\n";
+        let g = parse(text).graph;
+        // The only move in the alternative schedule is sinking this hash.
+        let (_, to, _) = g.first_use(false).unwrap();
+        assert!(to[2] > to[8]);
+        assert!(g.first_use(true).is_none());
     }
 
     #[test]

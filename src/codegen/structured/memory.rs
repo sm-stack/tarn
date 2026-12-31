@@ -350,3 +350,45 @@ mod tests {
         assert_eq!((cost, end), (0, 0));
     }
 }
+
+impl MemoryMap {
+    /// Values that survive a wide closed call can otherwise be evicted
+    /// and reloaded at every guard on the way to their last use. Keep a
+    /// dominating copy outside the complete call window instead.
+    fn across_calls(low: &Lowered) -> Vec<usize> {
+        use crate::graph::Effect::*;
+        let mut last = vec![0; low.ops.len()];
+        let mut calls = Vec::new();
+        let mut wide = false;
+        for (i, op) in low.ops.iter().enumerate() {
+            let mut used = |v: u32| last[v as usize] = i;
+            if let LOp::Effect(effect, args, _) = op {
+                let xs = args.words();
+                if matches!(effect, Probe(..) | Closed(_)) {
+                    calls.push(i);
+                    wide |= xs.len() > 16;
+                }
+                xs.into_iter().for_each(used);
+            } else {
+                for (v, _) in op.reads(low.word[i]) { used(v); }
+            }
+        }
+        if !wide { return Vec::new(); }
+        last.into_iter().enumerate().filter_map(|(id, end)| {
+            match low.ops[id] {
+                LOp::Effect(CodeWord(_), ..) | LOp::Read(_) => {}
+                LOp::Effect(..) | LOp::Word(_) | LOp::Input(_) | LOp::Num(_) | LOp::Const(_)
+                | LOp::Ite(..) | LOp::Var(_) => return None,
+                _ if !low.ops[id].traits().speculatable => return None,
+                _ => {}
+            }
+            calls.iter().any(|&k| id < k && k < end).then_some(id)
+        }).collect()
+    }
+
+    pub(super) fn keep_across_calls(&mut self, b: &mut Builder) {
+        for id in Self::across_calls(b.low) {
+            b.spilled.insert(id as u32, self.constant());
+        }
+    }
+}

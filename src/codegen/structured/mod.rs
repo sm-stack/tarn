@@ -1099,6 +1099,7 @@ impl LiveState {
 }
 
 struct Emitter<'a> {
+    caches: HashMap<usize, rom::Cache>,
     heat: Heat,
     low: &'a Lowered,
     opt: &'a Options,
@@ -1642,8 +1643,9 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
     if !arrays {
         let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
         // Only an ordered frame reads its own code or calls ecrecover.
-        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
+        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::InputRun { .. } | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
             append_tables(&mut built, &low.tables)?;
+            rom::append_runs(&mut built, low)?;
             link_rom(&mut built, Vec::new(), base, false)?;
         }
         return Ok(built);

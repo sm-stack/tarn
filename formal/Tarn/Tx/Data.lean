@@ -318,6 +318,151 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
     simp only [execI]
     rw [Nat.mod_eq_of_lt (by omega : value g cd e i * 2^n < W),Nat.mod_eq_of_lt (by omega : base + value g cd e i * 2^n < W)]
 
+/-- One fact about the entire packed ROM. The source and destination are
+    taken from the actual stack before CODECOPY. No entry is a scratch
+    word and the proof never enumerates the possible runtime indices. -/
+structure Resident where
+  src : Nat
+  dst : Nat
+  len : Nat
+  deriving DecidableEq
+
+def Resident.region (r : Resident) : Place := .region r.src r.dst
+
+def Resident.holds (r : Resident) (code : List Nat) (mem : Nat → Nat) : Prop :=
+  match r.region with
+  | .region src dst => ∀ k, k < r.len → mem (dst + k) % 256 = code.getD (src + k) 0 % 256
+  | _ => False
+
+def residentCopy (code : List Nat) (s : CState) : Option (Resident × CState) :=
+  match s.tags with
+  | .lit dst :: .lit src :: .lit len :: ts =>
+    if opcode code s.pc = some (ofStock .codecopy,s.pc+1) ∧ src + len ≤ code.length ∧
+        dst + len ≤ 2^32 ∧ len > 0 then
+      some (⟨src,dst,len⟩,⟨s.pc+1,ts,[]⟩)
+    else none
+  | _ => none
+
+theorem residentCopy_ok {g code cd ex s r t z k} (h : residentCopy code s = some (r,t))
+    (next : Framed (r.holds code) g code cd ex t z k) : Resume g code cd ex s z k := by
+  intro e own m hz he hm
+  unfold residentCopy at h
+  split at h <;> try contradiction
+  rename_i dst src len ts tags
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨op,room,_,_⟩ := ok
+  rw [opcode_eq] at op
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨a,_,eq,ha,hs⟩ := rel_cons stack
+  obtain ⟨b,_,rfl,hb,hs⟩ := rel_cons hs
+  obtain ⟨c,rest,rfl,hc,last⟩ := rel_cons hs
+  cases ha
+  cases hb
+  cases hc
+  obtain ⟨pc,st,mem⟩ := m
+  have pos : pc = s.pc := hm.1
+  subst pos
+  simp only at eq
+  subst st
+  refine onward (step_next (i := .codecopy) (ex.fetch op) rfl)
+    (next e own ⟨s.pc+1,rest,copyCode (ex.full code) src dst len mem⟩ hz he ⟨rfl,last,memOk_nil' _⟩ ?_)
+  intro i hi
+  change i < len at hi
+  simp only [copyCode, Extra.full]
+  rw [ite_eq_left ⟨by omega,by omega⟩,Nat.add_sub_cancel_left,Nat.mod_mod]
+  simp [List.getD_eq_getElem?_getD,List.getElem?_append_left (by omega : src + i < code.length)]
+
+def residentStart (code : List Nat) (pc : Nat) : Bool :=
+  match opcode code (scales code pc).2 with
+  | some (.push _,q) => decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock .mload,q+2))
+  | _ => false
+
+def residentAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs xs : List Nat)
+    (i j : Nat) (r : Resident) : Option CState :=
+  match s.tags with
+  | x :: ts =>
+    let id := w.atN j
+    let (n,pc) := scales code s.pc
+    match opcode code pc with
+    | some (.push base,q) =>
+      cond (decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock .mload,q+2) ∧
+          n ≤ 5 ∧ base = r.dst ∧ 2^n * xs.length ≤ r.len ∧ r.dst + r.len ≤ 2^32) &&
+          operands g w [x] [i] && indexed (bare g) fs i xs.length && lies (2^n) xs (suffixAt code r.src) &&
+          decide ((bare w.low).node id = some (.wvar j)) && fresh w.low j id ts)
+        ((trims code n (q+2)).map fun pc => ⟨pc,.is id :: ts,remember (live id) s.mem⟩) none
+    | _ => none
+  | _ => none
+
+theorem residentAt_ok {g w code cd} {ex : Extra} {s fs xs i j t z k} {table : Resident}
+    (v : Valid g w) (h : residentAt g w code s fs xs i j table = some t)
+    (lo : ∀ e, z e → Low g cd e fs)
+    (next : Framed (table.holds code) w.low code cd ex t (Reach [j] z) k) :
+    Framed (table.holds code) w.low code cd ex s z fun e =>
+      k (bindWord e j (xs.getD (value g cd e i) 0 % W)) := by
+  intro e own m hz he hm held
+  unfold residentAt at h
+  split at h <;> try contradiction
+  rename_i x ts tags
+  dsimp only at h
+  generalize sc : scales code s.pc = np at h
+  obtain ⟨n,pc⟩ := np
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i base q d0
+  obtain ⟨ok,result⟩ := of_cond h
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨d1,d2,small,rfl,room,few⟩,args⟩,below⟩,bytes⟩,node⟩,fr⟩ := ok
+  obtain ⟨last,tr,rfl⟩ := Option.map_eq_some_iff.mp result
+  rw [opcode_eq] at d0 d1 d2
+  have lt := indexed_ok v.given below (lo e hz)
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨a,r,eq,ha,hs⟩ := rel_cons stack
+  obtain ⟨_,vals,_⟩ := pop v args he (st := [a]) ⟨ha,trivial⟩
+  simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
+  obtain ⟨rfl,_⟩ := vals
+  have pos : 0 < 2^n := Nat.pow_pos (by decide)
+  have wide : 2^n ≤ 32 := Nat.pow_le_pow_right (n := 2) (by decide) small
+  have ends : value g cd e i * 2^n + 2^n ≤ 2^n * xs.length := by
+    rw [← Nat.succ_mul,Nat.mul_comm]; exact Nat.mul_le_mul_left _ lt
+  have big : 2^32 < W := by decide
+  have fits : value g cd e i < W := by
+    have := Nat.le_mul_of_pos_left xs.length pos
+    omega
+  let off := table.dst + value g cd e i * 2^n
+  have val : loadWord m.mem off / 2^(256 - 8*2^n) = xs.getD (value g cd e i) 0 := by
+    rw [high _ _ wide]
+    rw [suffix_eq] at bytes
+    rw [← lies_ok bytes [] lt,List.append_nil]
+    congr 1
+    refine bytesAt_congr _ _ _ fun k hk => ?_
+    rw [getD_drop,Nat.mul_comm (2^n)]
+    unfold off
+    rw [Nat.add_assoc]
+    exact held _ (by omega)
+  have small' : xs.getD (value g cd e i) 0 < W := by
+    rw [← val]; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (loadWord_lt _ _)
+  dsimp only
+  rw [Nat.mod_eq_of_lt small']
+  let a := xs.getD (value g cd e i) 0
+  have resume := next _ own ⟨last,a::r,m.mem⟩ (reach_bind hz j a) (bounded he small')
+    ⟨rfl,⟨⟨by rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]; simp [bindWord_eq,put],small'⟩,
+      rebind fr _ hs⟩,rebind_mem fr _ hm.2.2⟩ held
+  obtain ⟨pc0,st,mem⟩ := m
+  cases hm.1
+  simp only at eq
+  subst eq
+  refine scale_ok sc small ?_ fits
+  refine onward (step_next (i := .push _) (ex.fetch d0) rfl) <|
+    onward (step_next (i := .add) (m' := ⟨q+1,off::r,mem⟩) (ex.fetch d1) ?_) <|
+    onward (step_next (i := .mload) (m' := ⟨q+2,loadWord mem off :: r,mem⟩) (ex.fetch d2) rfl) <|
+    trim_ok tr small (by rw [val]; exact resume)
+  simp only [execI]
+  rw [Nat.mod_eq_of_lt (by omega : value g cd e i * 2^n < W),Nat.mod_eq_of_lt (by omega : table.dst + value g cd e i * 2^n < W)]
+
 /-- A read by the rule that its form has. -/
 def reads (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs : List Nat) (q : Read) (j : Nat) : Option CState :=
   match q with

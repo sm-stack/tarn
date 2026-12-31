@@ -158,7 +158,7 @@ fn release_first(run: &[Op], need: &[u32]) -> Option<Vec<usize>> {
 
 /// Only move an input store identified by the lowerer. The two call
 /// forms use different bases. Keep the exact address computed for each.
-fn input_word(op: &Op) -> Option<(u32, usize)> {
+pub(super) fn input_word(op: &Op) -> Option<(u32, usize)> {
     let [value, dest] = op.req[..] else { return None };
     let t = op.traits?;
     if t.cost != super::CostClass::Dynamic
@@ -172,7 +172,7 @@ fn input_word(op: &Op) -> Option<(u32, usize)> {
 
 /// End the stack live range at the producer. Cross only pure instructions
 /// and disjoint input words. Any load, call or buffer boundary stops us.
-fn stage_inputs(plan: &mut [Op]) -> bool {
+pub(super) fn stage_inputs(plan: &mut [Op]) -> bool {
     let mut changed = false;
     for i in 0..plan.len() {
         let Some((v, addr)) = input_word(&plan[i]) else { continue };

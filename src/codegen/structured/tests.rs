@@ -2474,6 +2474,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
+        caches: HashMap::new(),
         here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), buffers: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
@@ -4635,4 +4636,45 @@ fn heat_prices_counted_bodies_by_their_own_trip_counts() {
     assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) + 3 * 6 * 10 + 2 * 50);
     code.heat.counted.insert(1, 0);
     assert_eq!(code.hot_cost(&opt).1, u128::from(code.gas) - 50);
+}
+
+#[test]
+fn a_constant_run_is_linked_before_the_closed_call() {
+    let a = "12".repeat(32);
+    let b = "34".repeat(32);
+    let c = "56".repeat(32);
+    let d = "78".repeat(32);
+    let graph = format!("U {a}\nU {b}\nU {c}\nU {d}\nW 0\neffect Caller -\neffect Closed(4) 5 0 1 2 3 4\neffect Return 6 6\nO 7\n");
+    let code = laid(&graph).2.linked();
+    assert!(code.ends_with(&[[0x12; 32], [0x34; 32], [0x56; 32], [0x78; 32]].concat()), "{code:x?}");
+    let (out, trace) = evmrun::World::new(&code).profile(&[0; 32]);
+    assert_eq!(out.output, [0x12; 32]);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+}
+
+#[test]
+fn a_table_read_in_every_turn_copies_only_once() {
+    let graph = "U 10\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        S 2 0\nU 1\nwadd 2 6\neffect Data(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) 4 2\n\
+        wadd 3 8\neffect Carry 8 7\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Return 4 3\neffect Select 4 5 12 13\nO 14\n";
+    let code = laid(graph).2.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[]);
+    assert_eq!(out.output, U256::from(136).to_be_bytes::<32>());
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x51).count(), 16);
+}
+
+#[test]
+fn a_hot_turn_stores_its_stable_hash_prefix_at_entry() {
+    let graph = "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nkeccak 0 3\neffect Carry 4 8\neffect Carry 10 9\n\
+        effect Next 11 10 11\neffect Return 4 3\neffect Select 4 6 12 13\nO 14\n";
+    let (low, _, built) = laid(graph);
+    let code = built.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[7; 32]);
+    assert_eq!(out.error, None);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x20).count(), 16);
+    // One prefix store, a varying suffix on each turn, and the return.
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x52).count(), 18, "{:?} {code:x?}", low.ops);
 }

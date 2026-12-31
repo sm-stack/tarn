@@ -352,7 +352,7 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
     let no ← follow b (learn (bare c.g) 16 false i fs) stop v
     return {no with spans := (s.pc,r) :: yes.spans ++ no.spans}
   | .loop h at_ pace body rest =>
-    headed c.g c.w c.code l h body.binds true s (fun j => do
+    headed c.g c.w c.code l h body.binds true s (fun _ j => do
       let (b,u) ← span c.w c.code j none (some h.test)
       let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
       let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") none body [] at_ x
@@ -1086,7 +1086,7 @@ private def flow (c : Turns) : Flow := .loop c.head c.body (.finish [])
 private def find (c : Turns) (fs : List Nat) : Except Fault (Spans × Joins) := do
   let search (p : Flow) (x : CState) (turn : Option CState) (fs : List Nat) :=
     discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none (turn.map (·,none)) fs
-  let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun j => do
+  let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun _ j => do
     let (b,u) ← span turnWitness c.code j none (some c.head.test)
     let some (x,y) := DAG.fork turnNodes turnWitness c.code u c.head.test | throw "no test"
     let d ← search c.body x (some (turned turnWitness c.head j)) fs
