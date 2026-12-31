@@ -143,6 +143,65 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     assert!(!root.join("out/facets.json").exists() && !root.join("src/Bundled.lean").exists(), "one code again");
 }
 
+#[test]
+fn a_router_scout_alone_retries_the_split_without_rebuilding_the_monolith() {
+    // Arrange: keep both Lake and the planner real. Only the router scout
+    // overestimates, by more than moving every method could save.
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copy("tests/facets/refill");
+    let root = tmp.path();
+    let wrapper = root.join("lake");
+    fs::write(&wrapper, r#"#!/bin/sh
+set -eu
+export PATH="$REAL_PATH"
+if [ "$1" = --keep-toolchain ]; then
+  case "$*" in
+    *'--run .lake/TxExport.lean '*|*'env .lake/build/bin/TxExport '*) echo export >> ../calls ;;
+    *'--run .lake/TxSplit.lean '*)
+      echo "split ${TARN_FULL_SEARCH:-0}" >> ../calls
+      if [ "${TARN_FULL_SEARCH:-0}" = 1 ]; then
+        cmp ../original.price ../out/Witness.price
+        test ! -e ../out/Witness.hex
+      else
+        cp ../out/Witness.price ../original.price
+      fi
+      export TARN="$6"
+      shift 6
+      exec lake --keep-toolchain env lean --run .lake/TxSplit.lean "$0" "$@" ;;
+  esac
+  exec lake "$@"
+fi
+case " $* " in
+  *' --router 1 '*)
+    case " $* " in
+      *' --scout '*)
+        echo scout >> ../calls
+        echo '99999 400 99999' > ../out/Witness.scout
+        echo router > ../out/Witness.price
+        exit 0 ;;
+      *) echo full >> ../calls ;;
+    esac ;;
+esac
+exec "$TARN" "$@"
+"#).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(&wrapper).status().unwrap().success());
+    let paths = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
+
+    // Act: the monolith is just over the limit and gets a complete search.
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root).args(["build", "--no-verify"])
+        .env("PATH", path).env("REAL_PATH", paths).env_remove("TARN_FULL_SEARCH")
+        .env("TARN_SPLIT_LIMIT", "352").output().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // Assert: one export, one refused split, then only full router layouts.
+    assert!(out.status.success() && log.contains("[facets] the router, "), "{log}");
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    let full = calls.strip_prefix("export\nsplit 0\nscout\nsplit 1\n").expect(&calls);
+    assert!(!full.is_empty() && full.lines().all(|line| line == "full"), "{calls}");
+    assert!(root.join("out/facets.json").is_file() && root.join("out/Witness.hex").is_file());
+}
+
 /// Stands between TxSplit.lean and the optimizer. Once a first layout of the
 /// router fits, `$MODE` says which later one is refused or said to share code.
 /// `$LOG` has the schedule that each layout of the router left, and that each

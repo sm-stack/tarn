@@ -202,6 +202,9 @@ def searched (cmd : String) (options : List String) (name : String) (limit jobs 
   let said ← IO.FS.readFile file
   IO.FS.removeFile file
   let some [_,_,alone] := (said.trimAscii.toString.splitOn " ").mapM (·.toNat?) | throw (.userError s!"what the scout says is not read: {said}")
+  -- A refused split needs another try only if a probe skipped a layout.
+  IO.println s!"  [split] router scout {alone} B before sharing"
+  (← IO.getStdout).flush
   return alone
 
 /-- For the output, where a table has any. -/

@@ -1305,20 +1305,30 @@ impl Project {
         write_changed(".lake/TxSplit.lean", &script)?;
         let mut command = lake_command();
         if search == Search::Full { command.env(crate::scout::FULL_SEARCH, "1"); }
-        let said = match optimized(
-            command.args(["env", "lean", "--run", ".lake/TxSplit.lean"])
-                .arg(own_exe()?)
-                .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
-                .args(self.objective(asked, weights, false)),
-            self.strict_trials,
-        ) {
-            Ok(said) => said,
-            Err(why) => {
-                // What it tried last is no build either.
-                if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
-                if !split_refused(&*why) { return Err(why); }
-                return Ok(Cut::Refused(facets::no_split(self.deposit(size), limit, &why.to_string())));
-            }
+        command.args(["env", "lean", "--run", ".lake/TxSplit.lean"])
+            .arg(own_exe()?)
+            .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
+            .args(self.objective(asked, weights, false));
+        // TxSplit redraws the router from Main but reads the monolith's prices
+        // before overwriting them. A scouted monolith gets a fresh export instead.
+        let price = "../out/Witness.price";
+        let mut original = (search == Search::Scout && !skipped_search(trace)).then(|| fs::read(price)).transpose()?;
+        let said = loop {
+            let why = match optimized(&mut command, self.strict_trials) {
+                Ok(said) => break said,
+                Err(why) => why,
+            };
+            // What it tried last is no build either.
+            if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
+            if !split_refused(&*why) { return Err(why); }
+            let why = why.to_string();
+            let router_scouted = why.lines().any(|line| line.starts_with("  [split] router scout "));
+            let Some(prices) = original.take().filter(|_| router_scouted) else {
+                return Ok(Cut::Refused(facets::no_split(self.deposit(size), limit, &why)));
+            };
+            eprintln!("  [split] retrying the split without router scouting");
+            write_new(price, prices)?;
+            command.env(crate::scout::FULL_SEARCH, "1");
         };
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
