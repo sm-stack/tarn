@@ -71,7 +71,34 @@ pub struct Analysis {
     pub(super) jumps: narrow::Placements,
 }
 
+/// All dispatches and mixes of one search use the same ordered projection,
+/// witness numbering and base. Nothing cached escapes this borrow.
+pub struct MethodSearch<'a> {
+    analysis: &'a Analysis,
+    places: &'a Places,
+    base: usize,
+    pub(super) cache: arm_cache::Cache,
+}
+
+impl MethodSearch<'_> {
+    pub fn low(&self) -> &Lowered { self.analysis.low() }
+
+    pub fn uniform(&self, trials: &[Options]) -> Vec<Option<Structured>> {
+        self.analysis.uniform_with(self.places, trials, self.base, Analysis::workers(), Some(&self.cache))
+    }
+
+    pub fn emit(&self, opt: &Options) -> Result<Structured, String> {
+        self.analysis.emit_cached(self.places, opt, self.base, Some(&self.cache))
+    }
+
+    pub fn counts(&self) -> (usize, usize) { self.cache.counts() }
+}
+
 impl Analysis {
+    pub fn methods<'a>(&'a self, places: &'a Places, base: usize) -> MethodSearch<'a> {
+        MethodSearch { analysis: self, places, base, cache: Default::default() }
+    }
+
     /// The most layouts at once, in all processes of a build together
     /// (`slots`).
     pub fn workers() -> usize {
@@ -107,7 +134,12 @@ impl Analysis {
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        let mut built = emit_frame(Frame { low: &self.low, analysis: Some(self) }, places, opt, base)?;
+        self.emit_cached(places, opt, base, None)
+    }
+
+    fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, String> {
+        let cache = cache.filter(|_| self.ready() && opt.limit == u64::MAX);
+        let mut built = emit_frame(Frame { low: &self.low, analysis: Some(self), cache }, places, opt, base)?;
         if let Some((profile, keys)) = &self.profile {
             if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
                 // Reuse the first feasible layout, before sharing or searching
@@ -125,20 +157,24 @@ impl Analysis {
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        self.uniform_with(places, trials, base, Self::workers())
+        self.uniform_with(places, trials, base, Self::workers(), None)
     }
 
     // Project frames and relocations belong to each emission. The ordered
     // tree must have interned its parts before workers take their snapshots.
     // Keep budgets on the caller and sample loop heat in form order.
-    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+    fn ready(&self) -> bool {
         let sampling = self.profile.as_ref().is_some_and(|(profile, keys)| !keys.is_empty() && profile.samples.get().is_none());
-        if effort::limited() || self.tree.get().is_none() || sampling { 1 } else { workers }
+        !effort::limited() && self.tree.get().is_some() && !sampling
     }
 
-    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize) -> Vec<Option<Structured>> {
+    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+        if self.ready() { workers } else { 1 }
+    }
+
+    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize, cache: Option<&arm_cache::Cache>) -> Vec<Option<Structured>> {
         let jobs = self.uniform_jobs(workers).min(trials.len());
-        let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
+        let emit = |opt| worked(|| self.emit_cached(places, opt, base, cache)).0.ok();
         if jobs < 2 { return trials.iter().map(emit).collect(); }
 
         let parts = Parts::since(0);
@@ -196,8 +232,9 @@ impl Analysis {
 pub(super) struct Frame<'a> {
     pub low: &'a Lowered,
     pub analysis: Option<&'a Analysis>,
+    pub cache: Option<&'a arm_cache::Cache>,
 }
 
 impl<'a> From<&'a Lowered> for Frame<'a> {
-    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None } }
+    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, cache: None } }
 }

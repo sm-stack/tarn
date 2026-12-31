@@ -12,7 +12,7 @@ use crate::graph::Parts;
 use crate::codegen::builder::Turns;
 
 /// Where a turn starts, and the stack there.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Turn {
     pub(super) label: usize,
     stack: Vec<u32>,
@@ -32,7 +32,7 @@ impl Turn {
     pub(super) fn tests_at_foot(&self) -> bool { self.foot.is_some() }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Foot {
     index: u32,
     dynamic: bool,
@@ -60,7 +60,7 @@ fn infrequent(ops: &[LOp], index: u32, path: &[(u32, bool)], trips: u64) -> bool
 }
 
 /// Where the code after a loop starts, for the turns that leave it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Exit {
     label: usize,
     stack: Vec<u32>,

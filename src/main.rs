@@ -808,6 +808,7 @@ impl Kernel {
         let (mut built, at) = best?;
         let (analysis, mut words, _) = lowered[at].take()?;
         let low = analysis.low();
+        let methods = analysis.methods(&words.places, base);
         let mut laid = Laid { byte_gas: asked.byte_gas.into(), whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
         // the whole search for each global pressure setting also rebuilds
@@ -857,7 +858,7 @@ impl Kernel {
                 if !built.foot_tests { words.omit_foot_tests(); }
                 return Some((built, words));
             }
-            if ordered && !replaying { each_method(&analysis, &words, &mut built, opt, base, label, Round::Own, &mut laid); }
+            if ordered && !replaying { each_method(&methods, &mut built, opt, label, Round::Own, &mut laid); }
         }
         if let Some(kept) = replay {
             let emit = |schedule: &Schedule| match schedule {
@@ -885,15 +886,19 @@ impl Kernel {
         let mut early = None;
         for round in [Round::Either, Round::Late].into_iter().filter(|_| ordered) {
             if round == Round::Late && !opt.small && asked.max_regress == 0 { early = Some((Box::new(built.clone()), laid.winner.clone())); }
-            each_method(&analysis, &words, &mut built, opt, base, label, round, &mut laid);
-            if asked.byte_gas > opt.byte_gas { each_method(&analysis, &words, &mut built, &dear, base, label, round, &mut laid); }
+            each_method(&methods, &mut built, opt, label, round, &mut laid);
+            if asked.byte_gas > opt.byte_gas { each_method(&methods, &mut built, &dear, label, round, &mut laid); }
         }
         // This is the build for gas. What a call may pay is counted from it.
         let first = built.methods.clone();
         let gas = laid.winner.clone();
         if ordered && asked.max_regress > 0 {
             (laid.whole, laid.methods) = (built.whole.clone(), first.clone());
-            for round in [Round::Either, Round::Late] { each_method(&analysis, &words, &mut built, asked, base, label, round, &mut laid); }
+            for round in [Round::Either, Round::Late] { each_method(&methods, &mut built, asked, label, round, &mut laid); }
+        }
+        if codegen::counting() {
+            let (hits, misses) = methods.counts();
+            if hits + misses > 0 { println!("  [probe] {label} arm cache hits={hits} misses={misses}"); }
         }
         if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
         let changed = gas != laid.winner;
@@ -951,7 +956,7 @@ const SMALL_ARM: usize = 64;
 /// leaves on the stack is where each method begins. A mix takes the place of
 /// `built` where it improves on it.
 #[allow(clippy::too_many_arguments)]
-fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, round: Round, laid: &mut Laid) {
+fn each_method(analysis: &codegen::MethodSearch, built: &mut codegen::Structured, opt: &codegen::Options, label: &str, round: Round, laid: &mut Laid) {
     let _phase = Phase::start(format!("{label}, each method"));
     let low = analysis.low();
     let (either, late) = (round != Round::Own, round == Round::Late);
@@ -969,7 +974,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             Round::Late => vec![codegen::EITHER + codegen::IDLE],
         };
         let trials: Vec<_> = forms.iter().map(|&form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
-        for (form, new) in forms.into_iter().zip(analysis.uniform(&words.places, &trials, base)) {
+        for (form, new) in forms.into_iter().zip(analysis.uniform(&trials)) {
             let Some(new) = new else { continue };
             if new.improves_ways(built, &laid.whole, &objective) && worth(&new, built) || built.whole.returns.is_empty() && new.improves(built) {
                 laid.winner = Schedule::one(opt, form, either);
@@ -1007,7 +1012,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             let more = forms.iter().map(|form| form + codegen::EITHER).chain([0, 6 - own].map(|form| form + codegen::EITHER + codegen::IDLE)).filter(|_| either);
             let forms: Vec<_> = forms.iter().copied().chain(more).collect();
             let trials: Vec<_> = forms.iter().map(|&form| trial(std::array::from_fn(|k| of(k, form)))).collect();
-            let built = analysis.uniform(&words.places, &trials, base);
+            let built = analysis.uniform(&trials);
             laid.all.push((kind, forms.into_iter().zip(built).zip(&trials).filter_map(|((form, new), trial)| Some((form, new?, Schedule::arms(trial)))).collect()));
             laid.all.len() - 1
         });
@@ -1028,7 +1033,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             }
             if tried.contains(&mixed) { continue; }
             tried.push(mixed);
-            let Ok(new) = codegen::worked(|| analysis.emit(&words.places, &trial(mixed), base)).0 else { continue };
+            let Ok(new) = codegen::worked(|| analysis.emit(&trial(mixed))).0 else { continue };
             let take = new.improves_ways(built, &laid.whole, &objective) && worth(&new, built);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });

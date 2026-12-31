@@ -123,7 +123,8 @@ use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
 mod analysis;
-pub use analysis::{Analysis, HeatProfile};
+mod arm_cache;
+pub use analysis::{Analysis, HeatProfile, MethodSearch};
 use analysis::Frame;
 mod layout;
 use layout::{emit_with, emit_laid};
@@ -1089,7 +1090,7 @@ fn permutations(order: &mut Vec<usize>, from: usize, into: &mut Vec<Vec<usize>>)
 
 /// All path-local facts travel with the stack. A fork clones this once
 /// per extra arm. Emitted code and scratch high-water marks stay global.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct LiveState {
     stack: Vec<u32>,
     cost: u32,
@@ -1112,6 +1113,7 @@ impl LiveState {
 }
 
 struct Emitter<'a> {
+    arm_cache: Option<(&'a arm_cache::Cache, &'a Options)>,
     caches: HashMap<usize, rom::Cache>,
     heat: Heat,
     low: &'a Lowered,
