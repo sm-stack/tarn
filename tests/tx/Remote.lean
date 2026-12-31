@@ -937,10 +937,10 @@ theorem update (cd : TxCall) (pin : cd.chain.codeAt 128 = target 7) (mem : Nat �
     From cd code (frame ⟨0,[(stub false).length,42],mem⟩ own []) (.pure [7] own) := by
   have top : value [.num 96] cd (lay e (wordsBytes [7])) 0 = 64 + 32 * [7].length :=
     Kernel.den_num _ _ _ _ _ rfl
-  refine checkedCall (copy := false) (ys := [7]) (failure := none)
+  refine checkedCall (copy := false) (xs := []) (params := []) (ys := [7]) (failure := none)
     (l := pieces) (home := 96) (cursor := 2) (start := 9) (done_ := 16) (body := body)
     (by decide +kernel) pin (by change 32 < W; decide) (by decide +kernel)
-    (Procedure.localValid nodes) (by decide +kernel) he held len ?_ top rfl ?_
+    (Procedure.localValid nodes) (by decide +kernel) (by simp) (fun _ _ => trivial) he held len ?_ top rfl ?_
   · intro call _
     have zero : value nodes call e 0 = 0 := Kernel.den_num _ _ _ _ _ rfl
     have seven : value nodes call e 3 = 7 := Kernel.den_num _ _ _ _ _ rfl
@@ -971,3 +971,67 @@ theorem update (cd : TxCall) (pin : cd.chain.codeAt 128 = target 7) (mem : Nat �
 /-- info: 'Tarn.Tx.Procedure.ArrayCall.calldata' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.ArrayCall.calldata
 end ArrayBoundary
+
+namespace ArrayInterval
+open Tarn.Tx.DAG
+private def nodes : Nodes := [.num 1,.num 96,.num 0,.wvar 3,.num 5,.op .shl [4,3],.op .add [5,1],
+    .num 32,.op .add [6,7],.op .lt [3,0],.op .iszero [9],.wvar 11,.wvar 12,.op .add [3,0]]
+private def zero : Head := ⟨3,2,9,13,0,[],[],false⟩
+private def source : DAG.Entry := ⟨nodes,.built 96 1 (.loop zero 6 (.words 8) (.put 2 8 (.next [] []))
+    (.peek 0 2 3 1 11 (.poke 0 2 3 1 11 (.peek 0 2 3 1 12 (.done 6))))) {} .close (.finish [12])⟩
+#guard (source.body.arrayProcedures source.nodes).map ArrayRegion.line == ["PROC ARRAY 3 3"]
+private def child := "60205f6060376020356100125b90606052565b60206060f3"
+private def stub : List Nat := [0x5b,0x90,0x60,128,0x52,0x60,32,0x60,96,0x60,64,0x60,96,0x60,128,0x5f,0x19,0xfa,
+    0x61,0,29,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,0x56]
+private def row := s!"array 3 1 1 96 1 11 frame 0 96 80 1 0 12 18 false {child}"
+private def certify (text : String) (code := stub) : Except String Nat := do
+  let a ← Returning.parseArray text
+  let (_,_,d) ← Returning.arrayCertificate source a code
+  return d.spans.length
+
+#guard (certify row).toOption == some 2
+#guard (certify (row.replace "3 1 1" "3 0 1")).toOption.isNone
+#guard (certify (row.replace "3 1 1" "3 1 2")).toOption.isNone
+#guard (certify (row.replace "11 frame" "12 frame")).toOption.isNone
+#guard (certify (row.replace "602035" "600035")).toOption.isNone
+#guard (certify (row.replace "606052" "604052")).toOption.isNone
+#guard (certify row (stub.set 3 96)).toOption.isNone
+#guard (certify row (stub.set 28 0xf3)).toOption.isNone
+
+/-- info: 'Tarn.Tx.Procedure.ArrayCall.checkedCall' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.ArrayCall.checkedCall
+private def caller : List Nat :=
+  Tarn.bytesOf 35 0x600160608160051b9062ffffff9039506060516019610023565b6060515f5260205ff3 ++ stub.set 20 64
+private def frame := row.replace "frame 0 " "frame 35 "
+private def deployed (code : List Nat) (text : String) (back := 25) : Except String Nat := do
+  let r ← Returning.parseArray text
+  let (_,d) ← Returning.discoverUpdate source (Procedure.localWitness nodes) code r back []
+  return d.spans.length
+#guard (deployed caller frame).toOption == some 5
+#guard (deployed caller frame 26).toOption.isNone
+#guard (deployed (caller.set 23 36) frame).toOption.isNone
+#guard (deployed (caller.set 28 0x52) frame).toOption.isNone
+#guard (deployed caller (frame.replace "11 frame" "12 frame")).toOption.isNone
+#guard (deployed caller (frame.replace "3 1 1" "3 0 1")).toOption.isNone
+
+private def pieces := layout [(0,⟨2,[]⟩),(15,⟨2,[]⟩),(19,⟨2,[]⟩),(25,⟨2,[]⟩),(29,⟨4,[]⟩)] [] 0 [] (some 0)
+private def site : Procedure.ArrayCall.Site :=
+  ⟨Tarn.bytesOf 24 0x60205f6060376020356100125b90606052565b60206060f3,128,35,25,1,[11],false,96,12,18,
+    (nodes.set 3 (.num 1)).set 6 (.num 128),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[]⟩
+private def plan : Procedure.ArrayCall.Plan := ⟨site,0,cut 0 [],1,1⟩
+private def accepts (p : Procedure.ArrayCall.Plan) :=
+  p.check source (Procedure.localWitness nodes) pieces caller
+
+example : accepts {plan with site := {site with used := [2]}} = false := by decide +kernel
+example : accepts {plan with site := {site with back := 35}} = false := by decide +kernel
+example : accepts {plan with site := {site with params := [12]}} = false := by decide +kernel
+
+theorem returned (cd : TxCall) (real : cd.Padded) (room : cd.size + plan.largest < W)
+    (pin : cd.chain.codeAt 128 = site.target) (pre : Own) :
+    Runs cd pre caller (source.run cd pre) :=
+  Procedure.ArrayCall.Plan.runs (a := source) (b := source) (plan := plan) (l := pieces) rfl
+    (fun _ _ => rfl) (Procedure.localValid nodes) (by decide +kernel) pin real room pre
+
+/-- info: 'ArrayInterval.returned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms returned
+end ArrayInterval

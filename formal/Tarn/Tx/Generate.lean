@@ -1,8 +1,9 @@
 /- Untrusted certificate discovery. Only the resulting graph and proposed
    span lengths and IDs cross into the kernel. -/
+import Tarn.Tx.Export
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
-import Tarn.Tx.Procedure
+import Tarn.Tx.ArrayCaller
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
 import Tarn.Tx.OrderedText
@@ -587,6 +588,7 @@ inductive Role where
   /-- The jump to a returning account. Only the outer continuation
       may stop here. Arm exits and back edges retain their own goals. -/
   | suspend (pc : Nat)
+  | opening
 
 structure Discovery where
   spans : Spans := []
@@ -1076,6 +1078,7 @@ private partial def discoverWith (hints : HeadHints) (a : Entry) (w : Witness) (
     Flow → CState → Option CState → (turn : Option (CState × Option (Nat × CState)) := none) → (fs : List Nat := []) → (entered : Bool := false) →
       Except Fault Discovery
   | p,s,goal,turn,fs,entered => do
+    if let (some .opening,.pass,none,none) := (role,p,goal,turn) then return {exit := some s}
     if let some (.suspend pc) := role then
       if goal.isNone && turn.isNone then
         -- Follow any local helper calls before the proposed boundary.
@@ -1559,17 +1562,64 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
 /-- Follow each array effect in local memory and include the last span
     up to the jump back to the child's return wrapper. -/
 def discoverArray (g : Nodes) (w : Witness) (code : List Nat)
-    (home count cursor start back : Nat) (body : Grow) : Except String Discovery := do
+    (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Except String Discovery := do
   let l := layout []
   let finish := fun fs last size s => do
     let (xs,t) ← reach w code l s
     unless Procedure.ArrayCall.finish code back cursor fs last size t do
       throw s!"invalid array return at PC {t.pc}"
     return {spans := xs : Discovery}
-  let found ← (grown [] g w code l home finish none body [] cursor (cut start [.lit back]) none).mapError (·.said)
-  unless Procedure.ArrayCall.check g w (layout found.spans found.joins) code home count cursor start back body do
+  let found ← (grown [] g w code l home finish none body [] cursor (cut start (.lit back :: params.map Tag.is)) none).mapError (·.said)
+  unless Procedure.ArrayCall.check g w (layout found.spans found.joins) code home count cursor start back body params do
     throw s!"invalid array procedure at PC {start}"
   return found
+
+/-- A caller identifies its fixed buffer by the zero-fill index. The
+    interval counts complete Grow steps, with the loop turn included. -/
+structure ArrayFrame where
+  frame : Frame
+  fill : Nat
+  skip : Nat
+  steps : Nat
+  home : Nat
+  count : Nat
+  params : List Nat
+
+def parseArray (row : String) : Except String ArrayFrame := do
+  let [header,rest] := row.splitOn " frame " | throw "missing array frame"
+  let "array" :: fields := OrderedText.words header | throw "missing array window"
+  let some (fill::skip::steps::home::count::params) := fields.mapM String.toNat?
+    | throw "invalid array window"
+  let f ← parse rest
+  unless steps > 0 && count > 0 && f.arity == params.length && f.results == 0 && f.arity ≤ 15 do
+    throw "invalid array signature"
+  return ⟨f,fill,skip,steps,home,count,params⟩
+
+/-- Recover the same ordered source slice independently of the optimizer.
+    Keep the original numbering of effects, including the indices that
+    a loop binds, and give the fixed cursor its local byte address. -/
+def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
+    Except String (Nodes × Grow × Discovery) := do
+  let f := r.frame
+  let some window := (a.body.arrayProcedures a.nodes).find? (·.fill == r.fill)
+    | throw "missing fixed buffer"
+  unless window.count == r.count && window.base == f.base && r.home == f.base &&
+      r.params.all (· < a.nodes.length) do throw "invalid array boundary"
+  let some (_,start) := window.rest.splitAt window.top r.skip | throw "invalid array start"
+  let some (body,_) := start.splitAt window.top r.steps | throw "invalid array end"
+  let code := OrderedText.fromHex f.hex
+  unless Procedure.ArrayCall.crossing caller code f.pc f.base r.count f.addr f.copy f.arity do
+    throw "invalid array call"
+  let header := 32 * (r.count + f.arity)
+  let localNodes := a.nodes.zipIdx.map fun (node,i) =>
+    if i == r.fill then Kernel.Node.num r.count
+    else if i == window.top then .num (r.home + 32*r.count)
+    else match node with
+    | .word off => .word (off+header)
+    | n => n
+  let d ← discoverArray localNodes (Procedure.localWitness localNodes) code
+    r.home r.count window.top f.start f.done_ body r.params
+  return (localNodes,body,d)
 
 /-- Resolve all local spans and joins before emitting a deployment.
     The caller supplies the child program and its local result indices. -/
@@ -1598,6 +1648,70 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) :
   let nodes := (List.range params.length).map Kernel.Node.wvar ++
     used.map fun j => Tidying.rename rename (low.getD j (.num 0))
   certificate f ⟨nodes,.pass⟩ (ys.map rename)
+
+private def dependencies (g : Nodes) (roots : List Nat) : List Nat := Id.run do
+  let nodes := g.toArray
+  let mut needed := roots.foldl (fun (s : Std.HashSet Nat) i => s.insert i) {}
+  let mut used := []
+  for i in (List.range nodes.size).reverse do
+    if !needed.contains i then continue
+    if let some (.op _ xs) := nodes[i]? then
+      for x in xs do needed := needed.insert x
+    used := i :: used
+  return used
+
+private def prefixLength (fill : Nat) : Flow → Option Nat
+  | .built _ _ (.loop h ..) _ _ p =>
+    if h.i == fill then some 0 else (prefixLength fill p).map Nat.succ
+  | .built _ _ _ _ _ p | .require _ _ p | .read _ _ p | .alias _ _ p | .loop _ _ p =>
+    (prefixLength fill p).map Nat.succ
+  | _ => none
+
+/-- Discover the parent independently. Only the checked jump crosses
+    accounts. The first span in the suffix starts at its return label. -/
+def discoverUpdate (a : Entry) (w : Witness) (code : List Nat) (r : ArrayFrame)
+    (back : Nat) (sites : List (Nat × Nat)) :
+    Except String (Procedure.ArrayCall.Plan × Discovery) := do
+  let f := r.frame
+  let (nodes,body,child) ← arrayCertificate a r code
+  let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
+  let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex f.hex,f.addr,f.pc,back,r.count,r.params,
+    f.copy,r.home,f.start,f.done_,nodes,dependencies a.nodes (ids ++ r.params),child.spans,child.joins⟩
+  let some n := prefixLength r.fill a.body | throw "missing array opening"
+  let .built base start (.loop h top pace turn rest) xs o p := a.body.drop n
+    | throw "invalid array opening"
+  unless site.valid a.nodes code base top body do throw "invalid child projection"
+  let some (before,_) := rest.splitAt top r.skip | throw "invalid prefix"
+  let some (_,after) := rest.splitAt top (r.skip+r.steps) | throw "invalid continuation"
+  let l := layout [] [] 0 sites (some 0)
+  let front ← (discover a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
+  let some entry := front.exit | throw "unreachable array opening"
+  let some init := begin a.nodes base start entry | throw "cannot open caller buffer"
+  let follow ← (grown [] a.nodes w code l base (fun facts _ _ s => do
+    let (jump,t) ← reach w code l s
+    let some u := site.after a.nodes w code body t | throw s!"invalid array call at {OrderedText.state t}"
+    let next ← grown [] a.nodes w code l base (fun fs stop size end_ => do
+      let (out,tail) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o end_
+      let some tail := tail | return {spans := out}
+      let end_ ← discover a w code l none p tail none (fs := kept a.nodes o.binds fs)
+      return {end_ with spans := out ++ end_.spans}) none after (kept a.nodes body.binds facts) top u none
+    return {next with spans := jump ++ next.spans}) none (.loop h top pace turn before) [] start init none).mapError (·.said)
+  let d := {follow with spans := front.spans ++ follow.spans, joins := front.joins ++ follow.joins}
+  let plan : Procedure.ArrayCall.Plan := ⟨site,n,entry,r.skip,r.steps⟩
+  unless plan.check a w (layout d.spans d.joins 0 sites (some 0)) code do throw "invalid returning array plan"
+  return (plan,d)
+
+private def arrayText (plan : Procedure.ArrayCall.Plan) (hex : String) : String :=
+  let r := plan.site
+  let (defs,nodes) := literalList "localNodes0" "Tarn.Kernel.Node" (r.nodes.map OrderedText.node)
+  let (spanDefs,spans) := literalList "child0Spans" "(Nat × Tarn.Tx.DAG.Span)"
+    (r.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
+  let (joinDefs,joins) := literalList "child0Joins" "(Nat × Tarn.Kernel.CState)"
+    (r.joins.map fun (pc,s) => s!"({pc},{OrderedText.state s})")
+  s!"def runtime0 : List Nat := Tarn.bytesOf {r.target.length} 0x{hex}\n" ++ defs ++ spanDefs ++ joinDefs ++
+  s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨⟨runtime0,{r.addr},{r.pc},{r.back},{r.count}," ++
+  s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{r.used},{spans},{joins}⟩," ++
+  s!"{plan.prefixSteps},{OrderedText.state plan.entry},{plan.skip},{plan.steps}⟩\n"
 
 private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
   let (spanDefs,spans) := literalList s!"child{i}Spans" "(Nat × Tarn.Tx.DAG.Span)"
@@ -1723,11 +1837,16 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
     let rows := ((← IO.FS.readFile (path ++ ".satellites")).trimAscii.toString.splitOn "\n")
     let row::children := rows | throw (IO.userError "missing return addresses")
     let some rets := (OrderedText.words row).mapM String.toNat? | throw (IO.userError "invalid return address")
-    let frames ← IO.ofExcept (children.mapM Returning.parse)
-    let (w,d,blocks,plan) ← IO.ofExcept (Returning.discoverFrames a w code frames rets sites)
+    let (w,d,blocks,plan) ← IO.ofExcept <| do
+      if let ([row],[back]) := (children,rets) then
+        if row.startsWith "array " then
+          let frame ← Returning.parseArray row
+          let (plan,d) ← Returning.discoverUpdate a w code frame back sites
+          return (w,d,[],Returning.arrayText plan frame.frame.hex)
+      Returning.discoverFrames a w code (← children.mapM Returning.parse) rets sites
     let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
     let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
-    return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.Procedure\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
+    return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.ArrayCaller\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
       render ns code "" w d (data := data) (sites := sites) (blocks := blocks) (more := more ++ under ++ plan))
   let hints ← headHints (path ++ ".heads") w
   let found (w : Witness) := return (w,← discoverWith hints a w code (layout [] [] image sites data) none a.body (cut 0 []) none)

@@ -1,0 +1,281 @@
+import Tarn.Tx.ArrayUpdate
+
+namespace Tarn.Tx.Procedure.ArrayCall
+open DAG Kernel
+
+/-- The child owns its code and a graph in the source numbering. The
+    caller supplies the original Grow interval, never a proposed body. -/
+structure Site where
+  target : List Nat
+  addr : Nat
+  pc : Nat
+  back : Nat
+  count : Nat
+  params : List Nat
+  copy : Bool
+  home : Nat
+  start : Nat
+  done_ : Nat
+  nodes : Nodes
+  used : List Nat
+  spans : Spans
+  joins : Joins
+
+def Site.header (r : Site) := 32*r.count + 32*r.params.length
+
+def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top : Nat) (body : Grow) :=
+  crossing code r.target r.pc base r.count r.addr r.copy r.params.length &&
+  EVM.isDest code r.pc && EVM.isDest code r.back &&
+  (g.take (top+1)).all (avoids body.binds) &&
+  (operands body).any (fun ids => projected g r.nodes r.copy r.header r.used (ids ++ r.params)) &&
+  check r.nodes (localWitness r.nodes) (layout r.spans r.joins) r.target
+    r.home r.count top r.start r.done_ body r.params
+
+/-- Never keep a fact about memory overwritten by the returned words. -/
+def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Grow)
+    (s : CState) : Option CState :=
+  match s.tags with
+  | .lit pc :: .lit back :: ts =>
+    let tail := drop r.params.length ts
+    let n := (w.low.takeWhile (avoids body.binds)).length
+    if pc = r.pc ∧ back = r.back ∧ DAG.opcode code s.pc = some (.jump,s.pc+1) ∧
+        DAG.operands g w ts r.params = true ∧ tail.all DAG.flat = true ∧ tail.all (lasting n) = true then
+      some ⟨back,tail,[]⟩
+    else none
+  | _ => none
+
+private theorem parameters {g f cd call e ids} (eq : Agrees g f cd call ids)
+    (gw : g.all wordy = true) (he : Bounded e) (params : List Nat)
+    (mem : ∀ i ∈ params, i ∈ ids) :
+    Rel (TagOk P call.toCall noLoops e f) (params.map Tag.is) (params.map (value g cd e)) := by
+  induction params with
+  | nil => trivial
+  | cons i xs ih =>
+    exact ⟨⟨eq e he i (mem _ List.mem_cons_self),value_lt gw he cd i⟩,
+      ih (fun _ h => mem _ (List.mem_cons_of_mem _ h))⟩
+
+theorem Site.call {g w code base top body s t cd} {r : Site} {ex : Extra}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (valid : r.valid g code base top body = true)
+    (jump : r.after g w code body s = some t)
+    (pin : cd.chain.codeAt r.addr = r.target) (real : cd.Padded)
+    (room : r.header + (if r.copy then cd.size else 0) < W)
+    (empty : ex.image = []) (args : ex.args = [])
+    (fs : List Nat) (z : Env → Prop) (k : Tail)
+    (fit : ∀ e, z e → Low g cd e fs ∧ (contents e).length = 32*r.count)
+    (next : ∀ d, Going g w (.first base) top code cd {ex with ret := d} t
+      (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.count) k) :
+    Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
+  intro e own m hz he hm hh
+  simp only [Site.valid,Bool.and_eq_true,Option.any_eq_true] at valid
+  obtain ⟨⟨⟨⟨⟨stub,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,checked⟩ := valid
+  unfold Site.after at jump
+  split at jump <;> try contradiction
+  rename_i pc ret ts tags
+  dsimp only at jump
+  split at jump <;> try contradiction
+  rename_i tests
+  obtain ⟨rfl,rfl,j,inputs,flat_,steady_⟩ := tests
+  cases jump
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨x,xs,hx,first,rest⟩ := rel_cons stack
+  obtain ⟨y,ys,hy,second,words⟩ := rel_cons rest
+  change x = r.pc at first
+  change y = r.back at second
+  obtain ⟨st,hy',tail⟩ := pop v inputs he words
+  rw [hy,hy',first,second] at hx
+  rw [DAG.opcode_eq] at j
+  rw [Extra.full,empty,args,List.append_nil,List.append_nil]
+  refine onward (m' := EVM.frame ⟨r.pc,r.back :: (r.params.map (value g cd e) ++ st),m.mem⟩ own ex.ret) ?_ ?_
+  · simp [EVM.step,EVM.frame,hm.1,j,hx,EVM.execute,dest]
+  have projection : projected g r.nodes r.copy r.header r.used ids = true := by
+    simp only [projected,List.all_append,Bool.and_eq_true] at proj ⊢
+    exact ⟨proj.1.1,proj.2⟩
+  obtain ⟨low,len⟩ := fit e hz
+  refine resumeUpdate (cursor := top) (l := layout r.spans r.joins) (home := r.home)
+    (start := r.start) (done_ := r.done_) (params := r.params)
+    (by rw [List.length_map]; exact stub) pin real (by rw [List.length_map]; exact room) back gw ops
+    (by rw [List.length_map]; exact projection) checked ?_ ?_ he hh len stable ?_
+  · intro x hx
+    obtain ⟨i,_,rfl⟩ := List.mem_map.mp hx
+    exact value_lt gw he cd i
+  · unfold input
+    rw [List.length_map]
+    exact parameters (projected_ok proj real room) gw he _ (fun _ h => List.mem_append_right _ h)
+  intro u ans mem update _ held _
+  have kept_ := kept_ok (low_fill gw low) update.same
+  have st' := lasting_stack (taken _ _) update.same steady_ (flat_stack lw flat_ tail)
+  have runs := next (wordsBytes ans) u own ⟨r.back,st,mem⟩ ⟨kept_,update.len.trans len⟩
+    update.bounded ⟨rfl,st',memOk_nil' _⟩ held
+  simpa only [Extra.full,empty,args,List.append_nil] using runs
+
+private def finishFlow (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (base : Nat) (xs : Lead) (o : DAG.Out) (p : Flow) (fs : List Nat) (stop : Stop) (size : Nat) (s : CState) :=
+  o.check g w code (atLit (xs.lies g w base stop size s)) (elem · fs) s fun r =>
+    (shut r).any fun t => checkFrom none g w l code p (kept g o.binds fs) t none
+
+private def following (g : Nodes) (cd : TxCall) (xs : Lead) (o : DAG.Out) (p : Flow) (k : Tail) (e : Env) :=
+  o.eval (value g cd) cd {} (fun a => xs.bytes (value g cd a) ++ contents a)
+    fun d u => p.eval (value g cd) cd {ret := d} k (refill u e.arr)
+
+private theorem finishFlow_ok {g w code base xs o fs stop size s cd d} {l : Layout} {p : Flow}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0) (quiet : p.deaf = true)
+    (ok : finishFlow g w l code base xs o p fs stop size s = true)
+    (z : Env → Prop) (low : ∀ a, z a → Low g cd a fs) (k e) :
+    Going g w (.first base) stop code cd {ret := d} s z (following g cd xs o p k e) := by
+  unfold following
+  rw [← Out.eval_ret _ cd {} d _ o (fun d u => p.eval (value g cd) cd {ret := d} k (refill u e.arr)) _
+    (fun _ => by funext a; rw [deaf_eval _ _ {} d p k quiet]) (fun _ => rfl)]
+  intro a own m hz he hm hh
+  refine Out.check_ok (ex := {ret := d}) v ok (fun _ h => low a hz _ (elem_in h)) he hm
+    (fun off len x n lies ho hn => ?_) fun ret t h _ u own' m' same hu ht _ => ?_
+  · cases off <;> try contradiction
+    cases ho
+    exact Lead.lies_ok v gw lies he hm hh.1.1 hh.2.1 hn
+  obtain ⟨t',exit,rest⟩ := Option.any_eq_true _ _ |>.mp h
+  exact shut_ok (z := (u = ·)) (a := e.arr) (z' := fun a => Low g cd a (kept g o.binds fs)) lw exit
+    (by rintro _ rfl; exact low_fill gw (kept_ok (low a hz) same))
+    (checkFrom_ok v cd {ret := ret} image.symm (by rw [data]; rfl) (by simp) p _ t' none _ k rest
+      (fun _ h => h) (by simp)) u own' m' rfl hu ht
+
+/-- Check the prefix up to the jump and the suffix from the matching
+    return PC. Neither contains the extracted interval. -/
+def Site.window (r : Site) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (base top skip steps : Nat) (rest : Grow) (xs : Lead) (o : DAG.Out) (p : Flow)
+    (fs : List Nat) (s : CState) : Bool :=
+  (rest.splitAt top skip).any fun (before,mid) =>
+    (mid.splitAt top steps).any fun (body,after) =>
+      let B := base+32*r.count+1
+      let way := l.way w code base
+      before.still && after.deaf && p.deaf && (g.take (top+1)).all (avoids before.binds) &&
+      r.valid g code base top body &&
+      before.check g w code base way (fun facts stop _ t =>
+        decide (stop = (top : Stop)) && (r.after g w code body t).any fun u =>
+          after.check g w code base way (finishFlow g w l code base xs o p)
+            ⟨none,B,[]⟩ (kept g body.binds facts) top B u none)
+        ⟨none,B,[]⟩ fs top B s none
+
+theorem Site.window_ok {g w code base top skip steps fs s} {rest : Grow} {xs : Lead} {o : DAG.Out} {p : Flow} {cd : TxCall} {l : Layout} {r : Site}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (pin : cd.chain.codeAt r.addr = r.target) (real : cd.Padded)
+    (room : r.header + (if r.copy then cd.size else 0) < W)
+    (ok : r.window g w l code base top skip steps rest xs o p fs s = true)
+    (z : Env → Prop) (fit : ∀ a, z a → Low g cd a fs ∧ (contents a).length = 32*r.count) (k e) :
+    Going g w (.first base) top code cd {} s z
+      (rest.eval (value g cd) cd {} (following g cd xs o p k e)) := by
+  simp only [Site.window,Option.any_eq_true,Prod.exists,Bool.and_eq_true] at ok
+  obtain ⟨before,mid,first,body,after,second,⟨⟨⟨⟨still,deaf⟩,quiet⟩,stable⟩,valid⟩,stepsOk⟩ := ok
+  intro a own m hz he hm held
+  have topEq : value g cd a top = base + 32*r.count := by rw [← (fit a hz).2]; exact held.1.1
+  have suffix : ∀ n, (l.way w code base).suffix = some n → 0 + 0 = n := by simp [Layout.way,image,data]
+  refine Grow.checkProcedure (ex := {}) (o := l.way w code base)
+    (B := base+32*r.count+1) v gw lw (way_ok v) fs top _ (a = ·) _ first (by simp [still])
+    stepsOk ?_ ?_ suffix a own m rfl he hm held
+  · rintro _ rfl
+    exact ⟨(fit a hz).1,by rw [(fit a hz).2]; exact Nat.lt_succ_self _⟩
+  intro d eq facts stop size t z' h seen
+  rw [eq still]
+  simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+  obtain ⟨rfl,u,jump,post⟩ := h
+  rw [← Grow.splitAt_eval second _ _ _ _ (by simp [deaf])]
+  intro b own' m' hb he' hm' held'
+  refine r.call v gw lw valid jump pin real room rfl rfl facts (b = ·) _ ?_ ?_ b own' m' rfl he' hm' held'
+  · rintro _ rfl
+    obtain ⟨⟨low,_⟩,_,arr,rfl,same⟩ := seen b hb
+    exact ⟨low,by
+      have t := steady (cd := cd) stable (Nat.lt_succ_self _) same
+      rw [fill_value gw,topEq] at t
+      exact Nat.add_left_cancel ((show value g cd b top = base + (contents b).length from held'.1.1).symm.trans t)⟩
+  intro ret
+  rw [← Grow.deaf_eval _ _ {} ret _ _ deaf]
+  refine Grow.check_ok (o := l.way w code base) (B := base+32*r.count+1) v gw lw (way_ok v)
+    after _ top u _ _ post (fun b hb => ⟨hb.1,by rw [hb.2]; exact Nat.lt_succ_self _⟩)
+    (fun d _ f t n u z h seen => finishFlow_ok v gw lw image data quiet h z (fun b hb => (seen b hb).1.1) k e) suffix
+
+structure Plan where
+  site : Site
+  prefixSteps : Nat
+  entry : CState
+  skip : Nat
+  steps : Nat
+
+def Plan.opening (plan : Plan) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) : Flow → Bool
+  | .built base start (.loop h top pace turn rest) xs o p =>
+    decide (nodeAt g h.count = some (.num plan.site.count)) &&
+    (begin g base start plan.entry).any fun s =>
+      (zeroLoop g w code base (l.way w code base) h top pace turn ⟨none,base+1,[]⟩ [] start (base+1) s).any
+        (plan.site.window g w l code base top plan.skip plan.steps rest xs o p (filledFacts g h []))
+  | _ => false
+
+theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flow}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (pin : cd.chain.codeAt plan.site.addr = plan.site.target) (real : cd.Padded)
+    (room : plan.site.header + (if plan.site.copy then cd.size else 0) < W)
+    (ok : plan.opening g w l code flow = true) (z : Env → Prop) (k : Tail) :
+    Resume w.low code cd {} plan.entry z (flow.run g cd {} k) := by
+  unfold Plan.opening at ok
+  split at ok <;> try contradiction
+  rename_i base start h top pace turn rest xs o p
+  simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨num,s,init,t,copy,window⟩ := ok
+  obtain ⟨pre,step⟩ := of_cond copy
+  simp only [Bool.and_eq_true] at pre
+  obtain ⟨⟨⟨⟨⟨_,zero⟩,small⟩,few_⟩,calm⟩,free⟩ := pre
+  obtain ⟨u,hu,copy⟩ := Option.bind_eq_some_iff.mp step
+  intro e own m hz he hm
+  let way := l.way w code base
+  have size : ∀ n, way.suffix = some n → 0 + 0 = n := by simp [way,Layout.way,image,data]
+  let result := following g cd xs o p k e
+  refine begin_ok v gw lw init (z := (e = ·))
+    (k := h.evalB (value g cd) (turn.run (value g cd) cd {}) (rest.eval (value g cd) cd {} result))
+    ?_ e own m rfl he hm
+  refine (way_ok (l := l) v).go rfl hu
+    (zeroCopy_ok (t0 := 0) (u0 := 0) v gw lw size zero small few_ calm free copy ?_ ?_)
+  · rintro _ ⟨_,rfl,rfl⟩
+    exact ⟨.nil,Nat.lt_succ_self _,Nat.lt_succ_self _,⟨rfl,by simp⟩,nofun⟩
+  refine Site.window_ok v gw lw image data pin real room window _ ?_ k e
+  rintro a ⟨⟨b,⟨_,rfl,rfl⟩,len⟩,_,inside⟩
+  rw [show value g cd (fill e []) h.count = plan.site.count from den_num _ _ _ _ _ num] at len
+  exact ⟨inside.1,len.trans (Nat.zero_add _)⟩
+
+def Plan.largest (plan : Plan) := if plan.site.copy then plan.site.header else 0
+
+def Plan.check (plan : Plan) (a : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
+  let front := a.body.take plan.prefixSteps
+  decide (l.image = 0 ∧ l.data = some 0 ∧ plan.site.header < W) &&
+  a.nodes.all wordy && w.low.all wordy && front.still &&
+  checkWith none a.nodes w l code front (cut 0 []) (some plan.entry) &&
+  plan.opening a.nodes w l code (a.body.drop plan.prefixSteps)
+
+theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
+    {code : List Nat} {cd : TxCall} {plan : Plan}
+    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
+    (ok : plan.check b w l code = true) (pin : cd.chain.codeAt plan.site.addr = plan.site.target)
+    (real : cd.Padded) (room : cd.size + plan.largest < W) (pre : Own) :
+    Runs cd pre code (source cd pre) := by
+  simp only [Plan.check,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨image,data,small⟩,gw⟩,lw⟩,still⟩,front⟩,body⟩ := ok
+  have fits : plan.site.header + (if plan.site.copy then cd.size else 0) < W := by
+    unfold Plan.largest at room
+    split <;> rename_i h <;> simp [h] at room ⊢ <;> omega
+  have run : Runs cd pre code (b.run cd pre) := by
+    unfold DAG.Entry.run DAG.Entry.runWith Flow.run
+    rw [← take_eval _ _ _ plan.prefixSteps _ _ (by simp [still])]
+    have ready := checkWith_ok v cd {} image.symm (by rw [data]; rfl) (by simp) _ _ _
+      (fun _ => True) ((b.body.drop plan.prefixSteps).run b.nodes cd {} (fun _ _ => .halts)) front
+      (by
+        intro d t h hd
+        cases h
+        rw [hd still]
+        exact opening_ok v gw lw image data pin real fits body _ _)
+      noEnv pre ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+    rwa [Extra.full_ret] at ready
+  rw [eq]
+  unfold DAG.Entry.run at run ⊢
+  rwa [same [] []] at run
+
+end Tarn.Tx.Procedure.ArrayCall

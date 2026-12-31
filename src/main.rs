@@ -1075,6 +1075,22 @@ struct ProcedureLayout {
     deployment: Option<(Vec<u8>, String)>,
 }
 
+/// Keep the original word certificate for the source interval. The
+/// child has its own stack, local spans and table offsets.
+fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
+    inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
+    if opt.remote_frame.is_none() || opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
+        return None;
+    }
+    let source = &kernel.source;
+    let (built, plan) = codegen::Structured::array_procedure(&source.graph, &source.outputs, text, opt)?;
+    let (frames, sites) = plan.witness(&built, "").ok()?;
+    let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
+    let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
+    let outline = codegen::Outlined { bodies: 1, calls: 1, unified: 1, sites, ..Default::default() };
+    Some(ProcedureLayout { built, words, outline, deployment: Some((plan.root, frames)) })
+}
+
 /// A caller may have no inline schedule. Each copy has its own word
 /// numbering, so move the winning code, site map and certificate together.
 fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen::Options,
@@ -1341,7 +1357,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
         let inline = layout.as_ref().map(|(built, _)| built);
-        if let Some(chosen) = procedure_layout(&kernel, &sites, opt, inline) {
+        if let Some(chosen) = procedure_layout(&kernel, &sites, opt, inline)
+            .or_else(|| array_layout(&kernel, &text, opt, inline)) {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));

@@ -6,7 +6,7 @@ import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
-import Tarn.Tx.Procedure
+import Tarn.Tx.ArrayCaller
 import Tarn.Tx.Following
 import Tarn.Tx.Resume
 import Tarn.Tx.OrderedText
@@ -625,7 +625,7 @@ private def addDeployed (plan : Procedure.Plan) (entry : CheckedEntry)
     proof ← `(Checked.cons (bs := ($program).drop $(quote (k+1))) $(named k "Check") $proof)
   return proof
 
-private def addDeployedClaim (plan : Procedure.Plan) (src : Name) (source account : Ident)
+private def addDeployedClaim (accounts : List (Nat × Nat)) (largest : Nat) (src : Name) (source account : Ident)
     (large : Bool) (proof : Term) : CommandElabM Unit := do
   if ← Resume.partly then Resume.stop
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
@@ -634,14 +634,14 @@ private def addDeployedClaim (plan : Procedure.Plan) (src : Name) (source accoun
   let mut value ← `($proof $eq $pre)
   if large then
     value ← `(at_code (P := fun c => Runs $cd $pre c ($source $cd $pre)) $(mkIdent `codeListed) $value)
-  for ((addr,_),i) in plan.accounts.zipIdx.reverse do
+  for ((addr,_),i) in accounts.zipIdx.reverse do
     let child := mkIdent (.mkSimple s!"runtime{i}")
     let pin := mkIdent (.mkSimple s!"pin{i}")
     goal ← `(∀ ($pin : ($cd).chain.codeAt $(quote addr) = $child), $goal)
     value ← `(fun $pin => $value)
   let (real,room) := (mkIdent `real,mkIdent `room)
   elabCommand (← `(theorem $(mkIdent `bytecode) : ∀ ($cd : TxCall) ($pre : Own)
-      ($real : ($cd).Padded) ($room : ($cd).size + $(quote plan.largest) < 2^256), $goal :=
+      ($real : ($cd).Padded) ($room : ($cd).size + $(quote largest) < 2^256), $goal :=
     fun $cd $pre $real $room => $value))
 
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
@@ -896,12 +896,25 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let large ← entry.value.large
   let account := runtime
   let runtime ← if large then addBytes runtime else pure runtime
+  let array := beside ++ `arrayPlan
+  if (← getEnv).contains array then
+    unless deployed.isNone && split.isNone && asked.isNone && count == 0 do
+      throwError "expected a raw array caller"
+    let name := mkCIdent array
+    let plan ← liftTermElabM do
+      unsafe Term.evalTerm Procedure.ArrayCall.Plan (mkConst ``Procedure.ArrayCall.Plan) name
+    let valid := mkIdent `program.entry.arrayCheck
+    Resume.obligation .block (entry.value.nodes.length + plan.site.nodes.length)
+      (← `(theorem $valid : ($name).check $body $w $l $runtime = true := by decide +kernel))
+    let proof ← `(fun eq => Procedure.ArrayCall.Plan.runs (plan := $name) eq $(entry.same)
+      $(mkIdent `upperCheck) $valid $(mkIdent `pin0) $(mkIdent `real) $(mkIdent `room))
+    return ← addDeployedClaim [(plan.site.addr,0)] plan.largest src source account large proof
   let blocks := beside ++ `blocks
   let xs ← if !(← getEnv).contains blocks then pure [(.stop,{entry := cut 0 []})] else liftTermElabM do
     let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
     unsafe Term.evalTerm (List (Exit × Info)) (mkApp (mkConst ``List [0]) type) (mkCIdent blocks)
   let proof ← addBlocks entry w l runtime labels witness (← evalBytes account) xs split deployed
-  if let some plan := deployed then addDeployedClaim plan src source account large proof
+  if let some plan := deployed then addDeployedClaim plan.accounts plan.largest src source account large proof
   else addClaims src source account l large proof
 
 end Tarn.Tx.DAG

@@ -2328,7 +2328,7 @@ def settles (w : Witness) (js ids : List Nat) (b : CState) : Bool :=
   let n := (w.low.takeWhile (avoids (ids.filter (!elem · js)))).length
   b.tags.all (lasting n) && keeps n b.mem b.mem
 
-private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') :
+theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') :
     ∀ {ts st}, ts.all (lasting n) = true → Stack g cd e ts st → Stack g cd e' ts st
   | [],[],_,_ => trivial
   | [],_::_,_,h => by cases h
@@ -4196,7 +4196,7 @@ private theorem store_open {gr stop z g w code cd ex s temp x y t k} (v : Valid 
     refine onward ?_ (next _ _ ⟨s.pc+1,rest,mem⟩ hz he ⟨rfl,hs,hm.2.2⟩ hh)
     cases temp <;> simp [storeOp] at dec <;> simp [EVM.step,frame,dec,EVM.execute,no,update]
 
-private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suffix}
+theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suffix}
     {ex : Extra} {up : Stand} {gr : Regions} {stop : Stop}
     (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
     (size : ∀ n, suffix = some n → ex.image.length + ex.args.length = n)
@@ -4206,7 +4206,8 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
     (copy : zeroCopy g w code suffix gr.lit stop h s = some t)
     (fit : ∀ e, z e → Inside g cd gr up fs stop B t0 u0 e)
     (next : Going g w gr {stop with top := at_} code cd ex t
-      (fun e => ReachB h.ids z e ∧ Inside g cd gr up (filledFacts g h fs) {stop with top := at_}
+      (fun e => (∃ a, z a ∧ (contents e).length = (contents a).length + 32 * value g cd a h.count) ∧
+        ReachB h.ids z e ∧ Inside g cd gr up (filledFacts g h fs) {stop with top := at_}
         (B+32*atMost (bare g) fs h.count) t0 u0 e) k) :
     Going g w gr stop code cd ex s z (h.evalB (value g cd) (body.run (value g cd) cd ex) k) := by
   intro e own m hz he hm hh
@@ -4254,7 +4255,10 @@ private theorem zeroCopy_ok {g w code cd h at_ pace body B t0 u0 fs s t z k suff
   have ts := filled_state (w := w) (pc := q+2) (mem' := mem') (bs := (lay u bs).arr) lw tid
     (rebind fr n hs) (rebind_mem fr n hm.2.2) (fun a ha => low a (by omega))
   refine zeroSteps d0 d1 d2 d3 d4 d5 d6 limit len <|
-    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨?_,?_⟩ bu ⟨rfl,⟨flat_ok lw rfl nd,ts.2.1⟩,stamp_ok _ ts.2.2⟩
+    next (lay u bs) own ⟨q+2,n::r,mem'⟩ ⟨⟨e,hz,by
+      change bs.length = _
+      unfold bs
+      rw [List.length_append,List.length_replicate]⟩,?_,?_⟩ bu ⟨rfl,⟨flat_ok lw rfl nd,ts.2.1⟩,stamp_ok _ ts.2.2⟩
       (held_on gw old ?_ ?_ fun a ha => low a (by omega))
   · rw [Head.ids,js]
     exact ⟨e,(lay u bs).arr,hz,same_refill same _⟩
@@ -4478,7 +4482,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       simp only [Bool.and_eq_true] at pre
       obtain ⟨⟨⟨⟨⟨_,zero⟩,small⟩,few_⟩,calm⟩,free⟩ := pre
       obtain ⟨u,hu,copy⟩ := Option.bind_eq_some_iff.mp step
-      refine way.go hb hu (zeroCopy_ok v gw lw tail zero small few_ calm free (hb ▸ copy) fit ?_)
+      refine way.go hb hu (zeroCopy_ok v gw lw tail zero small few_ calm free (hb ▸ copy) fit (Going.mono (fun _ hz => hz.2) ?_))
       refine run_ok v gw lw way rest ex tail _ gr _ _ _ _ t0 u0 _ _ _ out k hb restOk (fun _ h => h.2)
         (ends.mono (fun e r => ?_) fun d hd q => hd (Bool.and_eq_true_iff.mp q).2)
       exact reachB_reachB (xs := h.ids) (ys := rest.binds) (fun _ h => List.mem_append_left _ h)

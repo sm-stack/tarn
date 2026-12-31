@@ -1594,6 +1594,36 @@ def draw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) :
 def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
   return (← draw a g under).2.1
 
+/-- Bound an array procedure by complete source operations. A counted
+    turn is a single operation, including its own nested loops. -/
+private def Grow.arraySteps : Grow → Nat
+  | .peek 0 _ _ _ _ p | .poke 0 _ _ _ _ p | .read (.data ..) _ p => 1 + p.arraySteps
+  | .loop _ _ (.bytes 0) _ p => 1 + p.arraySteps
+  | _ => 0
+
+structure ArrayRegion where
+  fill : Nat
+  base : Nat
+  count : Nat
+  top : Nat
+  rest : Grow
+
+def ArrayRegion.line (r : ArrayRegion) := s!"PROC ARRAY {r.fill} {r.rest.arraySteps}"
+
+/-- The zero-fill index names the open buffer after tidying. Only an
+    outermost fixed buffer can own the scratch above its window. -/
+def Flow.arrayProcedures (g : Nodes) : Flow → List ArrayRegion
+  | .built base start (.loop h top pace turn rest) _ _ p =>
+    let more := p.arrayProcedures g
+    if let some (.num count) := g[h.count]? then
+      if count > 0 && zeroTurn g h start top pace turn && rest.arraySteps > 0 then
+        ⟨h.i,base,count,top,rest⟩ :: more
+      else more
+    else more
+  | .built _ _ _ _ _ p | .require _ _ p | .read _ _ p | .alias _ _ p | .loop _ _ p =>
+    p.arrayProcedures g
+  | _ => []
+
 scoped instance : Exports Arms where
   graph body := do
     let (a,g) ← lowerMany body

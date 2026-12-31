@@ -1,6 +1,7 @@
 //! Recover the local numbering of a word helper after tidying and CSE.
 //! A site proposes a boundary only. All operands must be accounted for,
 //! and the ordered witness still checks the arithmetic at every use.
+mod array;
 use super::*;
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use crate::words::Shared;

@@ -51,14 +51,48 @@ impl Procedure {
         args: usize,
         results: usize,
     ) -> Result<Self, String> {
-        Self::relocate(body, base, args, results, None)
+        Self::relocate(body, base, args, results, None, false)
     }
 
     /// Keep the array at the address used when laying out the local
     /// frame. The caller passes exactly the argument bytes.
     pub fn from_array(body: &[u8], base: usize, home: usize, count: usize) -> Result<Self, String> {
+        Self::array_frame(body, base, home, count, 0)
+    }
+
+    /// The result overwrites only the array. Scalar inputs follow the
+    /// last array word and are consumed on entry.
+    pub fn array_frame(body: &[u8], base: usize, home: usize, count: usize, args: usize) -> Result<Self, String> {
         let bytes = count.checked_mul(32).ok_or("invalid array size")?;
-        Self::relocate(body, base, 0, 0, Some(Window::new(home, bytes)?))
+        Self::relocate(body, base, args, 0, Some(Window::new(home, bytes)?), false)
+    }
+
+    /// A scheduled region owns its tables. Relocate only the recorded
+    /// operands after the child wrapper and branches have their final widths.
+    pub(crate) fn region(unit: &super::Structured, home: usize, count: usize, args: usize) -> Result<Self, String> {
+        if unit.objects || !unit.calls.is_empty() || !unit.rom.is_empty() || !unit.external_rom.is_empty() {
+            return Err("expected a standalone array region".into());
+        }
+        let bytes = count.checked_mul(32).ok_or("invalid array size")?;
+        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), !unit.refs.is_empty())?;
+        let end = child.code.len();
+        if end + unit.data.len() > CODE_LIMIT { return Err("array procedure exceeds account limit".into()); }
+        for &(at, offset) in &unit.refs {
+            let before = at.checked_sub(1).ok_or("invalid data reference")?;
+            let site = child.locations.get(&before).ok_or("non-instruction data reference")?;
+            if offset >= unit.data.len() { return Err("nonlocal data reference".into()); }
+            wide::patch(&mut child.code, site+1, end+offset)?;
+        }
+        child.code.extend(&unit.data);
+        Ok(child)
+    }
+
+    fn array_bytes(&self) -> usize {
+        self.window.map_or(0, |w| w.bytes)
+    }
+
+    fn input_bytes(&self) -> usize {
+        self.array_bytes() + 32 * self.args
     }
 
     fn relocate(
@@ -67,10 +101,13 @@ impl Procedure {
         args: usize,
         results: usize,
         window: Option<Window>,
+        linked_data: bool,
     ) -> Result<Self, String> {
         if body.first() != Some(&0x5b) || args > 1023 || results > 1023 || body.len() > CODE_LIMIT {
             return Err("invalid procedure frame".into());
         }
+        let array_bytes = window.map_or(0, |a| a.bytes);
+        let prefix = array_bytes.checked_add(32 * args).ok_or("procedure input overflow")?;
         let mut code = Vec::new();
         if let Some(array) = window {
             push(&mut code, array.bytes);
@@ -79,7 +116,7 @@ impl Procedure {
             code.push(0x37);
         }
         for j in (0..args).rev() {
-            push(&mut code, 32 * j);
+            push(&mut code, array_bytes + 32 * j);
             code.push(0x35);
         }
         let end = code.len() + 1;
@@ -90,7 +127,6 @@ impl Procedure {
         let mut previous = None;
         let mut pc = 0;
         let mut calldata = false;
-        let prefix = window.map_or(32 * args, |a| a.bytes);
         while pc < body.len() {
             let op = body[pc];
             let after = next(body, pc)?;
@@ -100,7 +136,8 @@ impl Procedure {
                 0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x5b | 0x5f..=0x9f | 0xfd => {
                     code.extend(&body[pc..after])
                 }
-                0x51 | 0x52 if window.is_some() => code.push(op),
+                0x20 | 0x51 | 0x52 if window.is_some() => code.push(op),
+                0x39 if linked_data => code.push(op),
                 0x35 => {
                     calldata = true;
                     // A literal offset can be relocated at compile time.
@@ -221,7 +258,7 @@ impl Procedure {
     /// appended. A word-only procedure accepts the ordinary padded call.
     pub fn prefix(&self) -> usize {
         if self.calldata {
-            self.window.map_or(32 * self.args, |a| a.bytes)
+            self.input_bytes()
         } else {
             0
         }
@@ -231,7 +268,7 @@ impl Procedure {
     /// scalar scratch window starts beyond all live memory. An array
     /// window starts at the argument and owns all space above it.
     pub fn stub(&self, pc: usize, scratch: usize) -> Result<Vec<u8>, String> {
-        let input = self.window.map_or(32 * self.args, |a| a.bytes);
+        let input = self.input_bytes();
         let output = self.window.map_or(32 * self.results, |a| a.bytes);
         scratch
             .checked_add(input.max(output))
@@ -239,7 +276,7 @@ impl Procedure {
         let mut code = vec![0x5b];
         for j in 0..self.args {
             code.push(0x90);
-            push(&mut code, scratch + 32 * j);
+            push(&mut code, scratch + self.array_bytes() + 32 * j);
             code.push(0x52);
         }
         if self.calldata {
@@ -278,6 +315,8 @@ pub struct Placement {
     pub procedures: BTreeMap<usize, Procedure>,
     pub scratch: usize,
     pub locations: BTreeMap<usize, usize>,
+    // Source fill, skipped steps and complete steps in the open buffer.
+    interval: Option<(u32, usize, usize, Vec<u32>)>,
 }
 
 /// A word-sized literal in a generated call wrapper. Decode only on
@@ -318,7 +357,7 @@ impl Procedure {
         let back = loop {
             let value = literal(code, pc)?;
             let after = next(code, pc)?;
-            if window.is_none() && code.get(after) == Some(&0x35) {
+            if code.get(after) == Some(&0x35) {
                 slots.push(value);
                 pc = after + 1;
                 continue;
@@ -330,15 +369,19 @@ impl Procedure {
             break value;
         };
         let args = slots.len();
-        if args > 1023 || slots.iter().rev().copied().ne((0..args).map(|i| i * 32)) {
+        let bytes = window.map_or(0, |w| w.bytes);
+        if args > 1023 || bytes.checked_add(32 * args).is_none()
+            || slots.iter().rev().copied().ne((0..args).map(|i| bytes + i * 32)) {
             return Err("invalid procedure arguments".into());
         }
         let mut calldata = false;
+        let mut reads_data = false;
         while pc < back {
             let end = next(code, pc)?;
             match code[pc] {
                 0x35 | 0x36 => calldata = true,
-                0x51 | 0x52 if window.is_some() => {}
+                0x20 | 0x51 | 0x52 if window.is_some() => {}
+                0x39 if window.is_some() => reads_data = true,
                 0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x56 | 0x57 | 0x5b | 0x5f..=0x9f | 0xfd => {}
                 _ => return Err("unexpected instruction in procedure body".into()),
             }
@@ -355,7 +398,9 @@ impl Procedure {
             }
             pc = next(code, pc)?;
             if let Some(array) = window {
-                if literal(code, pc)? != array.home || code[next(code, pc)?..] != [0xf3] {
+                let ret = next(code, pc)?;
+                if literal(code, pc)? != array.home || code.get(ret) != Some(&0xf3)
+                    || !reads_data && ret + 1 != code.len() {
                     return Err("invalid procedure array return".into());
                 }
                 break;
@@ -381,19 +426,39 @@ impl Procedure {
 }
 
 impl Placement {
+    pub(crate) fn array(caller: &mut super::Structured, child: Procedure, base: usize,
+        interval: (u32, usize, usize, Vec<u32>), limit: usize) -> Result<Self,String> {
+        let [ (at, _) ] = caller.calls[..] else { return Err("expected one region entry".into()) };
+        let start = caller.code.len();
+        wide::patch(&mut caller.code, at, start)?;
+        caller.code.extend(child.stub(start, base)?);
+        let root = super::super::try_link(caller.code.clone(), &[(0, caller)])?;
+        if root.len() > limit || child.code.len() > limit { return Err("array placement exceeds limit".into()); }
+        let prefix = Self::largest_prefix(&root, std::slice::from_ref(&child.code))?;
+        if prefix != child.prefix() { return Err("wrong array input prefix".into()); }
+        let (_,jump) = wide::target(&caller.code, at).ok_or("invalid array call")?;
+        Ok(Self { root, procedures: BTreeMap::from([(start,child)]), scratch: base,
+            locations: BTreeMap::from([(start,start),(jump+1,jump+1)]), interval: Some(interval) })
+    }
+
     /// Project the local entry labels onto the smaller root. A remote
     /// call ends a block, so only jumps to local bodies remain span hops.
     pub fn witness(&self, caller: &super::Structured, sites: &str) -> Result<(String, String), String> {
         let mut calls = BTreeMap::new();
         let mut rows = Vec::new();
         for (&start, child) in &self.procedures {
-            if child.window.is_some() {
-                return Err("an array call requires a buffer witness".into());
-            }
+            let kind = match (child.window, &self.interval) {
+                (Some(w), Some((fill, skip, steps, args))) if args.len() == child.args => {
+                    let params = args.iter().map(|id| format!("{id} ")).collect::<String>();
+                    format!("array {fill} {skip} {steps} {} {} {params}frame ", w.home, w.bytes/32)
+                }
+                (None,None) => String::new(),
+                _ => return Err("inconsistent procedure boundary".into()),
+            };
             let entry = child.locations[&0];
             let back = u16::from_be_bytes([child.code[entry - 2], child.code[entry - 1]]);
             let pc = self.locations[&start];
-            rows.push(format!("{pc} {} {} {} {} {entry} {back} {} {}", self.scratch,
+            rows.push(format!("{kind}{pc} {} {} {} {} {entry} {back} {} {}", self.scratch,
                 evmrun::to_hex(child.address()?.as_slice()), child.args, child.results,
                 child.calldata, evmrun::to_hex(&child.code)));
         }
@@ -637,6 +702,7 @@ impl super::Structured {
             procedures,
             scratch,
             locations,
+            interval: None,
         })
     }
 }
