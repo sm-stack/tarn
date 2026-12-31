@@ -1107,8 +1107,28 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let rec scalar (t : Expr) : Bool :=
       if let .forallE _ a b _ := t then a.isConstOf ``Nat && scalar b else t.isConstOf ``Nat
     let localDefs := decls.foldl NameSet.insert {}
-    let tuples ← decls.filterM fun n => do tupleHelper (← getConstInfo n)
-    let procedures := tuples ++ (← decls.filterM fun n => do wordHelper (← getConstInfo n))
+    -- The dispatcher also supplies ABI decoder definitions. Those
+    -- participate in simplification, outside the source call graph.
+    let candidates := decls.filter fun n => (env.getModuleIdxFor? n).all fun i =>
+      env.header.moduleNames[i.toNat]!.getRoot != `Tarn
+    -- A word signature alone does not imply a scalar graph. A helper
+    -- that reads a constant table needs the caller's ordered ROM check,
+    -- including when another helper hides the read.
+    let scalarBody (root : Name) : Bool := Id.run do
+      let mut pending := [root]
+      let mut seen : NameSet := {}
+      while let n :: rest := pending do
+        pending := rest
+        if seen.contains n then continue
+        seen := seen.insert n
+        let some info := env.find? n | continue
+        for c in info.value!.getUsedConstants do
+          if [``GetElem?.getElem!,``GetElem.getElem,``Surface.StdDo.uncheckedRead].contains c then return false
+          if localDefs.contains c then pending := c :: pending
+      return true
+    let valueHelpers ← candidates.filterM fun n => do
+      return (← valueHelper (← getConstInfo n)) && scalarBody n
+    let procedures := valueHelpers ++ (← candidates.filterM fun n => do actionHelper (← getConstInfo n))
     let decls := decls.filter (!procedures.contains ·)
     let (delayed,decls) := decls.partition fun n =>
       rulesABI.contains ``FromPure.start && (env.find? n).any fun info => info.type.isForall && scalar info.type
@@ -1124,15 +1144,15 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let effort ← IO.mkRef ({} : Effort)
     let links ← IO.mkRef ({} : NameMap Name)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
-      let tuple := !tuples.isEmpty && tuples.contains (e.getAppFn.constName?.getD .anonymous)
-      if !procedures.isEmpty && (tuple || !lifted || e.isAppOfArity ``FromPure.action 2 ||
+      let valueCall := !valueHelpers.isEmpty && valueHelpers.contains (e.getAppFn.constName?.getD .anonymous)
+      if !procedures.isEmpty && (valueCall || !lifted || e.isAppOfArity ``FromPure.action 2 ||
           (e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5)) then
-        let call := (if tuple || !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
+        let call := (if valueCall || !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
         if let some h := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
           unless (← getConstInfo h).type.getNumHeadForalls == call.getAppNumArgs do return .continue
           let proof := mkAppN (mkConst h) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
-          if tuple then return .done {expr := rhs, proof? := some proof}
+          if valueCall then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.

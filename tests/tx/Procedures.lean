@@ -171,3 +171,37 @@ run_cmd do
     for _ in [:6] do x := .proj ``Prod 1 x
   let pair := mkApp4 (mkConst ``Prod.mk [0,0]) (mkConst ``Nat) (mkConst ``Nat) x (mkRawNatLit 0)
   unless Tarn.Read.unpaired (.proj ``Prod 0 pair) == x do throwError "lost a shared argument"
+
+-- A value procedure inside an action with both a fixed array and
+-- calldata uses the same signature at each invocation.
+def blend (x y : Nat) : Nat := (x + y) * (x + 1) + y
+def iteration (xs : Array Nat) (off : Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut ys := xs
+    for j in [0:2] do
+      ys[j] := blend ys[j] (Tarn.Surface.loadWord (off + j * 32))
+    return ys
+
+def blendArray : Pure (List Nat) := tarn_do
+  unchecked do
+    let start := Array.replicate 2 0
+    let xs ← iteration start 0
+    let ys ← iteration xs 64
+    return [ys[0],ys[1]]
+
+def blendEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM blendArray)
+plain_kernel blendEntry
+
+example (xs : Array Nat) (off : Nat) :
+    Tarn.Tx.FromPure.action (iteration xs off) = blendEntry.procedures.iteration.body xs off :=
+  blendEntry.procedures.iteration.link0 xs off
+
+open Tarn.Tx.DAG in
+example (x y : Nat) (bounds : WordsInRange [x,y]) (e cd s) :
+    blendEntry.procedures.blend.program.enter [x,y] e cd s =
+      Tarn.Tx.Run.returns [blend x y] s :=
+  blendEntry.procedures.blend.link x y bounds e cd s
+
+#guard (procedure_bodies% blendEntry).length == 1
+/-- info: 'blendEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms blendEntry.stdCore

@@ -956,25 +956,25 @@ private partial def wordResult (t : Expr) : MetaM Bool := do
     return (← wordResult (t.getArg! 0)) && (← wordResult t.appArg!)
   return t.isConstOf ``Nat
 
-def tupleHelper (info : ConstantInfo) : MetaM Bool := do
+def valueHelper (info : ConstantInfo) : MetaM Bool := do
   unless info.levelParams.isEmpty && info.type.isForall do return false
   forallTelescope info.type fun xs result => do
-    unless (← whnfR result).isAppOfArity ``Prod 2 do return false
     unless ← wordResult result do return false
     xs.allM fun x => do return (← whnf (← inferType x)).isConstOf ``Nat
 
-initialize wordBodies : SimplePersistentEnvExtension Name NameSet ←
-  registerSimplePersistentEnvExtension { addEntryFn := NameSet.insert, addImportedFn := fun groups => groups.flatten.foldl NameSet.insert {} }
-
-/-- A pure helper has a separate equation at the action boundary. Its
-    arguments are ordinary variables, independent of the state and of the
-    continuation at any particular call. -/
-def wordHelper (info : ConstantInfo) : MetaM Bool := do
+/-- A pure action may close over the caller's calldata. The equation
+    keeps the context under the lift and quantifies over each array as
+    a value, so neither a live region nor a caller slot escapes. -/
+def actionHelper (info : ConstantInfo) : MetaM Bool := do
   unless info.levelParams.isEmpty && info.type.isForall &&
-      info.type.getForallBody.isAppOfArity ``Surface.Pure 1 &&
-      info.value?.any (·.getLambdaBody.isAppOfArity ``Surface.StdDo.run 2) do return false
+      info.type.getForallBody.isAppOfArity ``Surface.Pure 1 do return false
+  let some value := info.value? | return false
+  let body := value.getLambdaBody
+  unless body.isAppOfArity ``Surface.StdDo.run 2 || body.isAppOfArity ``Surface.Pure.withCall 2 do
+    return false
   forallTelescope info.type fun xs _ => xs.allM fun x => do
-    return (← whnf (← inferType x)).isConstOf ``Nat
+    let t ← whnf (← inferType x)
+    return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
 
 /-- Normalize the helper at symbolic arguments. The generated equation is
     used at each call under bind, including calls within a loop turn. -/

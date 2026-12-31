@@ -1,5 +1,6 @@
 /- Read word-valued natural-number states without assuming all naturals are
    words. Encode the states at every actual edge, with a proof of decoding. -/
+import Tarn.Surface.Read.Base
 import Tarn.Tx.WordState
 import Tarn.Tx.SignedLink
 
@@ -31,6 +32,10 @@ private theorem chooseBound (c a b : Nat) (ha : a < W) (hb : b < W) :
 partial def wordBound (v : Expr) : MetaM Expr := do
   let v := unpair v
   if let some n := v.getAppFn.constName? then
+    -- Only unfold a named procedure to construct its range proof.
+    -- Its application stays intact in the loop and in the source graph.
+    if (Read.wordBodies.getState (← getEnv)).contains n then
+      return ← wordBound ((← getConstInfo n).value!.beta v.getAppArgs)
     if let some p ← getProjectionFnInfo? n then
       if v.getAppNumArgs == p.numParams + 1 && v.appArg!.isAppOf p.ctorName then
         return ← wordBound (v.appArg!.getArg! (p.numParams + p.i))

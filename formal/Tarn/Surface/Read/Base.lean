@@ -16,6 +16,9 @@ namespace Tarn.Read
 
 open Lean Meta Elab Term Command
 
+initialize wordBodies : SimplePersistentEnvExtension Name NameSet ←
+  registerSimplePersistentEnvExtension { addEntryFn := NameSet.insert, addImportedFn := fun groups => groups.flatten.foldl NameSet.insert {} }
+
 def headForm (x : Expr) := limited .default (whnf x)
 def headFormAll (x : Expr) := limited .all (whnf x)
 def sameTerm (x y : Expr) := limited .default (isDefEq x y)

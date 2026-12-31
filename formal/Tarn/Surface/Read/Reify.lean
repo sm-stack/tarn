@@ -1461,6 +1461,7 @@ partial def ajoin (result cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Opti
 /-- Flatten the parameters and results of a shared helper in the array
     kernel. Read each body once per frame shape, including its checks. -/
 partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
+  let initial ← get
   let fail {α : Type} (why : String) : ReadM α :=
     throwError "the reader cannot read a call of {name}, a function kept as one (`internal`): {why}"
   let .defnInfo info ← getConstInfo name | fail "it is no definition"
@@ -1491,7 +1492,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
   -- the same, and comes back as it was: the code keeps what it knows of
   -- a region through a call only so.
   let live := (← get).live
-  let omitArrays := tarn.scalarFrames.get (← getOptions) || (← get).side || live.any (· ≥ acarriedFrom)
+  let omitArrays := initial.procedures.contains name || tarn.scalarFrames.get (← getOptions) || (← get).side || live.any (· ≥ acarriedFrom)
   let through := if omitArrays then #[] else live.filter (!handed.contains ·)
   given := given ++ through.map fun j => valA (varNo j)
   let pks := (← (takes.filterMap id).mapM (fun t => do kindsOf t)).flatten ++ Array.replicate through.size true
@@ -1524,6 +1525,16 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
       let mut outs ← vals resultType #[] (if may then v.appArg! else v)
       for a in more do outs := outs.push (valA (← arrNo #[] a))
       let inner ← get
+      -- Word signatures can hide ordered operations such as table
+      -- reads or checked arithmetic. Keep these in the caller. Restore
+      -- the argument bindings as well, since the caller re-reads them.
+      if initial.procedures.contains name then
+        unless inner.items.all fun
+          | .bind _ | .acall .. => true
+          | .wop op => op.isAppOf ``WOp.of
+          | _ => false do
+          set initial
+          return none
       let cut ← if tarn.projectArrays.get (← getOptions) then
           projectArrays inner.afns.size pks inner.items outs
         else pure none
