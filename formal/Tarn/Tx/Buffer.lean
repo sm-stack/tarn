@@ -1258,15 +1258,17 @@ theorem raised_bytes {n : Nat} (x : Nat) (pos : 0 < n) (le : n ≤ 32) :
 
 /-- MSTORE of node `y` at the end, whose first `n` bytes are kept: the last
     ones of node `x`. -/
-def putPart (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' n x y : Nat) (s : CState) : Option CState :=
+def putPart (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' n x y cap : Nat) (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
   let ts := drop 2 s.tags
-  if (0 < n ∧ n < 32) ∧ opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [stop,y] = true ∧
+  if (0 < n ∧ n < 32) ∧ opcode code pc = some (ofStock .mstore,pc+1) ∧ operands g w s.tags [stop,y] = true ∧
       raised (bare g) y x n = true ∧ plus (bare g) stop' stop n = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+    some ⟨pc+1,ts,remember flat s.mem⟩ else none
 
-theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (h : putPart g w code gr.lit stop.top stop' n x y s = some t)
+theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k cap} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (h : putPart g w code gr.lit stop.top stop' n x y cap s = some t)
     (small : ∀ e, z e → gr.at_ + (contents e).length + 32 < W)
+    (capOk : ∀ e, z e → gr.at_ + (contents e).length ≤ cap)
     (next : Going g w gr {stop with top := stop'} code cd ex t (Grown z fun e => contents e ++ bytesOf n (value g cd e x)) k) :
     Going g w gr stop code cd ex s z fun e own => k (lay e (contents e ++ bytesOf n (value g cd e x))) own := by
   intro e own m hz he hm hh
@@ -1286,7 +1288,9 @@ theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k} (v : 
   simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
   subst eq
   have len : (bytesOf n (value g cd e x)).length = n := bytesOf_length _ _
-  refine onward (m' := frame ⟨s.pc+1,rest,storeWord mem (value g cd e stop.top) (value g cd e y)⟩ own ex.ret) (step_next dec rfl)
+  have top := capOk e hz
+  refine PackedCall.boundedPc_ok (slot := 1) ex rfl (by rw [hstop]; exact top : value g cd e stop.top ≤ cap) ?_
+  refine onward (m' := frame ⟨(PackedCall.boundedPc code s.pc 1 cap)+1,rest,storeWord mem (value g cd e stop.top) (value g cd e y)⟩ own ex.ret) (step_next dec rfl)
     (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk => ?_) (held_on gw hh ?_ ?_ (fun k hk => storeWord_out _ _ _ (.inl (by rw [hstop]; omega)))))
   · exact storeWord_out _ _ _ (.inl (by rw [hstop]; omega))
   · rw [plus_ok v.given more,hstop]
@@ -3520,7 +3524,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .raw off len stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
       ((o.go s).bind (putRaw g w code base stop.top stop' off len B (stated (bare g) fs len))).any
         (check g w code base o p fin up fs {stop with top := stop'} (B+stated (bare g) fs len) · turn)
-  | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y)).any
+  | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y B)).any
       (check g w code base o p fin up fs {stop with top := stop'} (B+32) · turn)
   | .reply full len last stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
       ((o.go s).bind (putReply g w code base stop.top stop' full len last)).any
@@ -4378,7 +4382,9 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       split at hu <;> try contradiction
       rename_i ok
       exact Nat.le_of_lt ok.1.2
-    refine way.go hb ht (putPart_ok v gw lw (hb ▸ hu) (fun e hz => ?_) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
+    refine way.go hb ht (putPart_ok v gw lw (hb ▸ hu) (fun e hz => ?_)
+      (fun e hz => by have := (fit e hz).2.1; omega)
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
       (inside_grown (n := 32) gw fit fun e _ => by rw [List.length_append,bytesOf_length]; exact Nat.add_le_add_left few _)
       (ends.mono reachB_grown fun _ h => h)))
     have := (fit e hz).2.1

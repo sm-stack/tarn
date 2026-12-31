@@ -391,7 +391,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       | some t => leads g w code base o closing rest fin up (filledFacts (bare g) h (kept g [h.i] fs)) {stop with top := at_} t
       | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
         leads g w code base o closing rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
-  | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
+  | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y 0)).bind
       (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
       (leads g w code base o closing p fin up fs {stop with top := stop'})
@@ -818,7 +818,7 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
   | .raw off len stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
       (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len x.most (stated (bare g) x.fs len))).map
         ({x with stop := {x.stop with top := stop'}, most := x.most+stated (bare g) x.fs len, s := ·})) none
-  | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b)).map
+  | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b x.most)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .reply full len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
       (((o.go x.s).bind (putReply g w code base x.stop.top stop' full len last)).map

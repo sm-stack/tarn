@@ -858,7 +858,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop.top stop' off len 0 0) s
       on xs p fs {stop with top := stop'} t
     | .part n x y stop' p => do
-      let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop.top] (putPart g w code base stop.top stop' n x y) s
+      let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop.top] (putPart g w code base stop.top stop' n x y 0) s
       on xs p fs {stop with top := stop'} t
     | .reply full len last stop' p => do
       known len
