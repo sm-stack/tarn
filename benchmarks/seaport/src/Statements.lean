@@ -14,7 +14,11 @@ open Tarn.Tx
 theorem layoutLocked : Seaport.S.layout = include_str "../storage.lock.json" := rfl
 
 namespace Verified
-tx_segments Seaport.dispatch code witness cuts states
+-- The domain separator has two continuations. The final block handles
+-- both the activation error and the name.
+tx_segments Seaport.dispatch code witness cuts states [receive, fulfillBasicOrder, fulfillBasicOrder_efficient_6GL6yc,
+  incrementCounter, getOrderStatus, getCounter, information, informationCached, informationForked,
+  getContractOffererNonce, cancel, validate, getOrderHash, activateTstoreOrName]
 
 tx_encoded_call Seaport.dispatch code
 

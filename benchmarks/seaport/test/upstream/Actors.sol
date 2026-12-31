@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 // The accounts that Seaport calls, orders and signatures, and the comparison
 // itself. The conduits and their controller are the original ones.
 import {ConduitController} from "seaport-core/src/conduit/ConduitController.sol";
-import {AdditionalRecipient, BasicOrderParameters, OrderComponents} from "seaport-types/src/lib/ConsiderationStructs.sol";
+import {AdditionalRecipient, BasicOrderParameters, Order, OrderComponents} from "seaport-types/src/lib/ConsiderationStructs.sol";
 import {BasicOrderType} from "seaport-types/src/lib/ConsiderationEnums.sol";
 
 struct Log {
@@ -57,6 +57,9 @@ interface Seaport {
     function getContractOffererNonce(address) external view returns (uint256);
     function name() external view returns (string memory);
     function getOrderHash(OrderComponents calldata) external view returns (bytes32);
+    function cancel(OrderComponents[] calldata) external returns (bool);
+    function validate(Order[] calldata) external returns (bool);
+    function __activateTstore() external;
 }
 
 /// Answers in the way that `mode` says, to a token's caller, to one who asks a
@@ -195,6 +198,23 @@ contract Reenter {
     }
 }
 
+/// Makes a call and says what it cost.
+contract Relay {
+    bytes data;
+
+    constructor(bytes memory d) {
+        data = d;
+    }
+
+    function go(address to) external returns (uint256 used) {
+        bytes memory d = data;
+        used = gasleft();
+        (bool ok,) = to.call(d);
+        used -= gasleft();
+        require(ok, "relayed");
+    }
+}
+
 contract Actors {
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -204,6 +224,8 @@ contract Actors {
     // Without a build of Tarn those of the original are compared alone.
     uint256 builds = BUILDS;
     string rows;
+    // Calls that took all the gas of the original.
+    uint256 starved;
 
     uint256 constant sellerKey = 0xA11CE;
     uint256 constant thiefKey = 0xBAD;
@@ -425,54 +447,117 @@ contract Actors {
         require(!same("", buyer, price(p), call_(p)), "filled");
     }
 
-    /// The same call to each build, from the same state. A name asks for a row
-    /// of gas.
+    struct Result {
+        bool ok;
+        bool exhausted;
+        bytes32 answer;
+        bytes32 changes;
+        bytes32 balances;
+        uint256 gasUsed;
+    }
+
+    function observe(uint256 k, address from, uint256 value, bytes memory data) private returns (Result memory r) {
+        uint256 snap = vm.snapshotState();
+        vm.etch(address(seaport), codes[k]);
+        vm.record();
+        vm.recordLogs();
+        vm.prank(from, from);
+        uint256 left = gasleft();
+        bytes memory ret;
+        (r.ok, ret) = address(seaport).call{value: value, gas: 5_000_000}(data);
+        r.exhausted = !r.ok && left - gasleft() >= 5_000_000 && ret.length == 0;
+        r.gasUsed = vm.lastCallGas().gasTotalUsed;
+        Log[] memory logs = vm.getRecordedLogs();
+        (, bytes32[] memory writes) = vm.accesses(address(seaport));
+        // Foundry records logs and writes even in frames that rolled back.
+        if (!r.ok) (logs, writes) = (new Log[](0), new bytes32[](0));
+        r.answer = keccak256(abi.encode(ret, logs));
+        r.changes = stored(writes);
+        r.balances = ether_(from);
+        vm.revertToState(snap);
+    }
+
+    /// The same call to each build, from the same state. A name asks for a gas row.
     function same(string memory name, address from, uint256 value, bytes memory data) internal returns (bool) {
+        return compare(name, from, value, data, "");
+    }
+
+    function compare(string memory name, address from, uint256 value, bytes memory data, bytes memory original)
+        internal returns (bool)
+    {
         vm.deal(from, from.balance + value);
-        bytes32[3][BUILDS] memory seen;
-        bool[BUILDS] memory went;
+        Result memory upstream = observe(0, from, value, data);
         uint256[BUILDS] memory used;
-        uint256 bare = toStop(from, value, data);
-        for (uint256 k; k < builds; k++) {
-            uint256 snap = vm.snapshotState();
-            vm.etch(address(seaport), codes[k]);
-            vm.record();
-            vm.recordLogs();
-            vm.prank(from, from);
-            (bool ok, bytes memory ret) = address(seaport).call{value: value, gas: 5_000_000}(data);
-            went[k] = ok;
-            used[k] = vm.lastCallGas().gasTotalUsed;
-            Log[] memory logs = vm.getRecordedLogs();
-            (, bytes32[] memory writes) = vm.accesses(address(seaport));
-            seen[k] = [keccak256(abi.encode(ok, ret, logs)), stored(writes), ether_(from)];
-            vm.revertToState(snap);
-        }
+        used[0] = upstream.gasUsed;
         for (uint256 k = 1; k < builds; k++) {
+            Result memory result = observe(k, from, value, data);
+            used[k] = result.gasUsed;
+            Result memory expected = upstream;
+            // A corrupt length can exhaust the original while copying an order.
+            // Tarn can reject earlier, or never need the affected data. In that
+            // case a success must reproduce the original, unmutated order.
+            bool exhausted = k == TARN && upstream.exhausted && original.length != 0
+                && bytes4(data) == Seaport.validate.selector;
+            if (exhausted) {
+                starved++;
+                if (result.ok) {
+                    // The mutation tests encode a single order. Only a contract
+                    // order or the offerer's own call can ignore a bad length.
+                    uint256 heads = 4 + uint256(word(original, 4)) + 32;
+                    uint256 order = heads + uint256(word(original, heads));
+                    uint256 params = order + uint256(word(original, order));
+                    bool skipped = uint256(word(original, params + 128)) == 4;
+                    bool offerer = uint256(word(original, params)) == uint160(from);
+                    require(skipped || offerer, "unexpected validation");
+                    expected = observe(0, from, value, original);
+                }
+            }
             string memory where = string.concat(name, " of build ", vm.toString(k));
-            require(went[k] == went[0], string.concat("outcome: ", where));
-            require(seen[k][0] == seen[0][0], string.concat("answer or logs: ", where));
-            require(seen[k][1] == seen[0][1], string.concat("storage: ", where));
-            require(seen[k][2] == seen[0][2], string.concat("ether: ", where));
+            require(result.ok == expected.ok, string.concat("outcome: ", where));
+            if (!exhausted || result.ok) {
+                require(result.answer == expected.answer, string.concat("answer or logs: ", where));
+            }
+            require(result.changes == expected.changes, string.concat("storage: ", where));
+            require(result.balances == expected.balances, string.concat("ether: ", where));
         }
         if (bytes(name).length > 0) {
-            for (uint256 k; k < builds; k++) {
-                used[k] -= bare;
-            }
+            execution(from, value, data, used);
             rows = string.concat(rows, "| ", name, " |", cells(used), "\n");
             vm.writeFile(string.concat("out/gas-", vm.toString(uint256(uint32(msg.sig))), ".md"), rows);
         }
-        return went[0];
+        return upstream.ok;
     }
 
-    /// The gas of the same transaction to a contract that is only STOP.
-    function toStop(address from, uint256 value, bytes memory data) private returns (uint256 used) {
+    /// From what the transactions cost to what the calls cost. A transaction pays
+    /// 21,000 and 4 for each token of the calldata, or 10 for each if that is more
+    /// than all it did (EIP-7623). Where it is, the calls are measured in a relay.
+    function execution(address from, uint256 value, bytes memory data, uint256[BUILDS] memory used) private {
+        uint256 tokens;
+        for (uint256 i; i < data.length; i++) {
+            tokens += data[i] == 0 ? 1 : 4;
+        }
+        bool least;
+        for (uint256 k; k < builds; k++) {
+            if (used[k] <= 21_000 + 10 * tokens) least = true;
+        }
+        if (!least) {
+            for (uint256 k; k < builds; k++) {
+                used[k] -= 21_000 + 4 * tokens;
+            }
+            return;
+        }
+        require(value == 0 && from == buyer, "a row for the relay");
+        Relay relay = new Relay(data);
         uint256 snap = vm.snapshotState();
         vm.etch(address(seaport), hex"00");
-        vm.prank(from, from);
-        (bool ok,) = address(seaport).call{value: value, gas: 5_000_000}(data);
-        require(ok, "STOP");
-        used = vm.lastCallGas().gasTotalUsed;
+        uint256 bare = relay.go(address(seaport));
         vm.revertToState(snap);
+        for (uint256 k; k < builds; k++) {
+            snap = vm.snapshotState();
+            vm.etch(address(seaport), codes[k]);
+            used[k] = relay.go(address(seaport)) - bare;
+            vm.revertToState(snap);
+        }
     }
 
     /// The lowest of a row is in bold.
@@ -497,10 +582,13 @@ contract Actors {
         }
     }
 
-    /// What the slots hold that a build wrote. The original writes each once in
-    /// the same order, and so does Tarn.
+    /// What the slots hold that a build wrote, in the order of the first write to
+    /// each. `cancel` of the original writes its two flags one after the other.
     function stored(bytes32[] memory writes) private view returns (bytes32 h) {
         for (uint256 i; i < writes.length; i++) {
+            uint256 j;
+            while (writes[j] != writes[i]) j++;
+            if (j < i) continue;
             h = keccak256(abi.encode(h, writes[i], vm.load(address(seaport), writes[i])));
         }
     }
