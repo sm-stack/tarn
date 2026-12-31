@@ -520,6 +520,18 @@ private def prefixBlocks := program.blocks.take 2
 private theorem prefixOk :
     DAG.stretchOk program.nodes trace cuts localCode labels prefixBlocks 3 = true := by decide +kernel
 
+private def positions (i : Nat) := i+4
+private theorem maps : projected satelliteMul mulSite trace.low positions = true := by decide +kernel
+example : projected satelliteMul mulSite trace.low (·+3) = false := by decide +kernel
+example : projected satelliteMul {mulSite with results := [5]} trace.low positions = false := by decide +kernel
+example : projected satelliteMul mulSite [.num 13,.num 6,.num 7,.wvar 3,.wvar 4,.wvar 5,.op .add [4,5]]
+    positions = false := by decide +kernel
+
+private def located : Binding := ⟨mulSite,[4,5,6]⟩
+example : satelliteMul.bind trace labels 0 64 = some located := rfl
+private theorem boundSite : located.check satelliteMul trace cuts localCode labels 0 = true := by decide +kernel
+example : Binding.check ⟨mulSite,[4,5,7]⟩ satelliteMul trace cuts localCode labels 0 = false := by decide +kernel
+
 theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s : Own) :
     Runs cd s localCode (.pure [42,11] s) := by
   have v : DAG.Valid program.nodes trace := by
@@ -531,10 +543,7 @@ theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s
     rfl
   have blocks : DAG.Checked program.nodes trace cuts localCode labels cd program.blocks := by
     refine Tarn.Tx.Procedure.prepend (bs := [⟨.pass,.back⟩]) prefixBlocks prefixOk ?_
-    refine Site.attach childOk siteOk (by decide +kernel) pin (by change 64 < W; decide) ?_ .nil
-    intro e he env mem
-    exact mulEntry.procedures.Returning.product.link (e.word 4) (e.word 5)
-      (by simp [DAG.WordsInRange,he 4,he 5]) env _
+    exact Binding.attach childOk boundSite (by decide +kernel) pin (by change 64 < W; decide) .nil
   exact placed (source := logical) v (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl rfl blocks s
 

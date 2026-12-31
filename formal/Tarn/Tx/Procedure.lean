@@ -628,6 +628,117 @@ theorem placed {w : Witness} {l : Layout} {code : List Nat} {info : Trie Info}
   simpa only [List.append_nil] using (Program.mk g bs).runs_checked v start [] []
     image.symm (by rw [data]; rfl) cd s checked
 
+
+/-- The reader may append an effect marker after the last result. -/
+private def limit (p : Satellite) := p.outputs.foldl (fun n j => max n (j+1)) 0
+
+/-- Image of the child graph in a particular caller. Only the parameter
+    slots come from the call. All other nodes must have the same operation
+    and must refer to already matched operands. -/
+def projected (p : Satellite) (s : Site) (caller : Nodes) (to : Nat → Nat) : Bool :=
+  p.outputs.all (fun j => Nat.blt j (limit p)) &&
+  decide (s.results = p.outputs.map to) &&
+  (List.range (limit p)).all fun i =>
+    match nodeAt p.nodes i with
+    | some (.wvar j) => decide (s.params[j]? = some (to i))
+    | some (.num x) => decide (nodeAt caller (to i) = some (.num x))
+    | some (.op op xs) => allBelowB i xs && allBelowB (to i) (xs.map to) &&
+        decide (nodeAt caller (to i) = some (.op op (xs.map to)))
+    | _ => false
+
+private theorem mappedSlot {xs : List Nat} {f : Nat → Nat} {j y : Nat}
+    (h : xs[j]? = some y) (env : Kernel.Env) :
+    (assign env (List.range (xs.map f).length) (xs.map f)).word j = f y := by
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp h
+  let ys := xs.map f
+  have hj : j < ys.length := by simpa [ys] using lt
+  have r : j < (List.range ys.length).length := by simpa using hj
+  have h := assigned env _ ys (distinctSlots ys.length) List.length_range
+    ((List.range ys.length)[j],ys[j]) (by
+      rw [← List.getElem_zip (h := by simp; omega)]; exact List.getElem_mem _)
+  simpa [ys] using h
+
+theorem projected_link {p : Satellite} {s : Site} {caller : Nodes} {to : Nat → Nat}
+    (ok : projected p s caller to = true)
+    (cd input : TxCall) (e env : Kernel.Env) (own : Own) :
+    (Program.mk p.nodes [⟨.finish p.outputs,.stop⟩]).enter
+      (s.params.map (value caller cd e)) env input own =
+        Run.returns (s.results.map (value caller cd e)) own := by
+  unfold projected at ok
+  obtain ⟨left,all⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨out,returned⟩ := Bool.and_eq_true_iff.mp left
+  let xs := s.params.map (value caller cd e)
+  let childEnv := assign env (List.range xs.length) xs
+  have eq (i : Nat) (lt : i < (limit p)) :
+      value p.nodes input childEnv i = value caller cd e (to i) := by
+    induction i using Nat.strongRecOn with
+    | ind i ih =>
+      unfold value
+      have h := List.all_eq_true.mp all i (List.mem_range.mpr lt)
+      split at h <;> try contradiction
+      · rename_i j node
+        rw [den_wvar _ _ _ _ _ node]
+        exact mappedSlot (f := value caller cd e) (of_decide_eq_true h) env
+      · rename_i x node
+        rw [den_num _ _ _ _ _ node,den_num _ _ _ _ _ (of_decide_eq_true h)]
+      · rename_i op args node
+        obtain ⟨both,op'⟩ := Bool.and_eq_true_iff.mp h
+        obtain ⟨small,large⟩ := Bool.and_eq_true_iff.mp both
+        have before := allBelowB_sound _ small
+        rw [den_op _ _ _ _ _ node before,
+            den_op _ _ _ _ _ (of_decide_eq_true op') (allBelowB_sound _ large),List.map_map]
+        congr 1
+        clear h node out returned op' large both small
+        induction args with
+        | nil => rfl
+        | cons a as rest =>
+          obtain ⟨aLt,others⟩ := before
+          rw [List.map_cons,List.map_cons,rest others]
+          exact congrArg (· :: _) (ih a aLt (Nat.lt_trans aLt lt))
+  rw [of_decide_eq_true returned,List.map_map]
+  change Run.returns (p.outputs.map (value p.nodes input childEnv)) own = _
+  exact congrArg (fun ys => Run.returns ys own) (List.map_congr_left fun i hi =>
+    eq i (Nat.blt_eq.mp (List.all_eq_true.mp out i hi)))
+
+/-- A proposal for a call site is just its stack convention and a node
+    map. The kernel checks both against the actual caller and child. -/
+structure Binding where
+  site : Site
+  positions : List Nat
+
+def Binding.at_ (b : Binding) (i : Nat) := b.positions[i]?.getD 0
+
+/-- Walk backwards from returned words, recording a single caller node
+    for each operation of a shared child. No search over caller nodes. -/
+def Satellite.bind (p : Satellite) (w : Witness) (info : Trie Info) (label base : Nat) :
+    Option Binding := do
+  let site ← Site.discover p.arity p.outputs.length base (← info.get label)
+  let mut images := p.outputs.zip site.results
+  let mut positions := []
+  for i in (List.range (limit p)).reverse do
+    let image ← match ← nodeAt p.nodes i with
+      | .wvar j => site.params[j]?
+      | _ => images.lookup i
+    if let some (.op _ args) := nodeAt p.nodes i then
+      let some (.op _ actual) := nodeAt w.low image | none
+      images := args.zip actual ++ images
+    positions := image :: positions
+  return ⟨site,positions⟩
+
+def Binding.check (b : Binding) (p : Satellite) (w : Witness) (l : Layout)
+    (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
+  b.site.check p w l code info label && projected p b.site w.low b.at_
+
+theorem Binding.attach {b : Binding} {p : Satellite} {w : Witness} {l : Layout}
+    {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
+    (body : p.check = true) (site : b.check p w l code info bs.length = true)
+    (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
+    (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
+    (rest : Checked g w l code info cd bs) :
+    Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
+  obtain ⟨ok,link⟩ := Bool.and_eq_true_iff.mp site
+  exact Site.attach body ok words pin room (fun e _ env _ => projected_link link cd _ e env) rest
+
 end Body
 
 end Tarn.Tx.Procedure
