@@ -321,7 +321,10 @@ fn exit_code(said: &str) -> Option<u32> {
 /// Whether an export failed as the optimizer has no layout, which is its exit
 /// code 1. Only that may another goal replace.
 fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
-    !e.is::<Unfinished>() && !e.is::<diag::Failure>() && exit_code(&e.to_string()) == Some(1)
+    // A failure while asking for the method order can also have code 1.
+    // Only the bare, final noLayout diagnostic is a layout refusal.
+    !e.is::<Unfinished>() && !e.is::<diag::Failure>()
+        && e.to_string().trim_end().lines().last().and_then(|line| line.strip_prefix(EXITED)) == Some("1")
 }
 
 /// Whether there is no split of a code, which is what the script says itself.
@@ -343,34 +346,28 @@ fn large_entry(main: &Path, staged: bool) -> bool {
 /// C and Lean toolchain even when a trial has just replaced Main. Compile
 /// the project's large data initializers cheaply. Tarn keeps its release
 /// settings and its objects are shared by all projects using that checkout.
-fn build_exporter() -> Result<()> {
+fn build_exporter(dir: &Path) -> Result<()> {
     use std::io::Write;
     let _phase = crate::Phase::start("TxExport native build");
-    let mut config = tempfile::Builder::new().suffix(".toml").tempfile_in(".lake")?;
+    let mut config = tempfile::Builder::new().suffix(".toml").tempfile_in(dir.join(".lake"))?;
     writeln!(config, "moreLeancArgs = [\"-O0\"]")?;
-    writeln!(config, "{}", fs::read_to_string("lakefile.toml")?)?;
+    writeln!(config, "{}", fs::read_to_string(dir.join("lakefile.toml"))?)?;
     writeln!(config, "[[lean_exe]]\nname = \"TxExport\"\nsrcDir = \".lake\"")?;
-    run_command(lake_command().args(["--rehash", "-f"]).arg(config.path())
+    run_command(lake_command().current_dir(dir).args(["--rehash", "-f"]).arg(config.path())
         .args(["build", "TxExport"]).env("LEAN_ABORT_ON_PANIC", "1"))?;
     Ok(())
 }
 
-/// Only compilation may fall back, for example on hosts without a linker.
-/// Once the exporter starts its status and trace belong to `optimized`.
+/// A failed native build or export gives no evidence about the layout.
 fn export_command(native: bool) -> Result<Command> {
     let mut command = lake_command();
     command.arg("env");
     if native {
-        match build_exporter() {
-            Ok(()) => {
-                command.arg(format!(".lake/build/bin/TxExport{}", env::consts::EXE_SUFFIX));
-                return Ok(command);
-            }
-            Err(e) if e.is::<Unfinished>() => return Err(e),
-            Err(e) => eprintln!("Native TxExport failed to build, using the interpreter: {e}"),
-        }
+        build_exporter(Path::new("."))?;
+        command.arg(format!(".lake/build/bin/TxExport{}", env::consts::EXE_SUFFIX));
+    } else {
+        command.args(["lean", "--run", ".lake/TxExport.lean"]);
     }
-    command.args(["lean", "--run", ".lake/TxExport.lean"]);
     Ok(command)
 }
 
@@ -523,9 +520,17 @@ impl Project {
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         let mut project = manifest()?.ok_or("missing Tarn.toml")?;
         project.allow_oversize = o.allow_oversize;
-        project.strict_trials = o.strict_trials;
+        project.strict_trials = o.strict_trials || env::var(STRICT).as_deref() == Ok("1");
         project.fast = o.fast;
-        if matches!(cmd, "build" | "test") && !o.proof_only {
+        // Proof-only builds and audits compile missing artifacts. Load their
+        // profile inputs relative to the project before entering src/.
+        let needs_cases = match cmd {
+            "test" => true,
+            "build" if !o.proof_only => true,
+            "build" | "audit" if look.is_none() => project.missing_artifacts(Path::new("out")),
+            _ => false,
+        };
+        if needs_cases {
             project.validate_cases()?;
         }
         let src = Path::new("src");
@@ -844,12 +849,15 @@ impl Project {
         Ok((code, tail))
     }
 
+    fn missing_artifacts(&self, out: &Path) -> bool {
+        !out.join("Witness.hex").exists() || (self.constructor.is_some() && !out.join("Creation.hex").exists())
+    }
+
     /// Check the proof of the bytes under `out/`, building them if there are
     /// none. Returns the probe's report and the bytes that it speaks of: the
     /// runtime and, with a constructor, the creation code before arguments.
     fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
-        let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
-        let absent = created || !Path::new("../out/Witness.hex").exists();
+        let absent = self.missing_artifacts(Path::new("../out"));
         if absent {
             audit::tx_main(&self.entry, self.raw, fresh)?;
             self.build(self.asked(&Default::default()))?;
@@ -1089,6 +1097,84 @@ impl Project {
         Ok(log.contains("[turns] linked"))
     }
 
+    /// The export still has two files at this point. Profiles supply no
+    /// constructor arguments, so use the same zero words for both layouts.
+    fn turn_runtime(&self, out: &str) -> Result<Vec<u8>> {
+        let mut code = audit::input(&format!("{out}/Witness.hex"))?;
+        code.extend(audit::input(&format!("{out}/Embedded.hex"))?);
+        code.resize(self.deposit(code.len()), 0);
+        Ok(code)
+    }
+
+    /// Finish every comparison before rejecting a layout on gas. Even a
+    /// zero-weight case can expose a difference between completed calls.
+    fn turns_pay(&self, price: &tarn::codegen::Objective, allowance: usize,
+        methods: &[(String, u32)], first: &[u8], next: &[u8]) -> Result<bool> {
+        let mut calls = 0u64;
+        let mut gas = [0u128; 2];
+        let mut regressed = false;
+        let mut exhausted = [false; 2];
+        for case in &self.profiled {
+            let (weight, value, data) = case.heat_input(methods)?;
+            let value = value.parse()?;
+            let data = evmrun::from_hex(&data);
+            let name = &case.name;
+            let run = |layout: &str, code: &[u8]| -> Result<Option<evmrun::Outcome>> {
+                let out = evmrun::World::new(code).sending(value).call(&data);
+                if let Some(reason) = out.error.as_deref().filter(|_| !out.reverted) {
+                    if !reason.starts_with("OutOfGas") {
+                        return Err(diag::Failure::new(diag::Class::Internal,
+                            format!("[turns] profile {name}: {layout} execution halted: {reason}")).into());
+                    }
+                    eprintln!("  [turns] profile {name}: {layout} execution ran out of gas");
+                    return Ok(None);
+                }
+                Ok(Some(out))
+            };
+            let before = run("counted", first)?;
+            let after = run("unrolled", next)?;
+            exhausted[0] |= before.is_none();
+            exhausted[1] |= after.is_none();
+            let completed = match (before, after) {
+                (Some(before), Some(after)) => {
+                    if before.reverted != after.reverted || before.output != after.output {
+                        let answer = |out: &evmrun::Outcome| format!("{} 0x{}",
+                            if out.reverted { "revert" } else { "return" }, evmrun::to_hex(&out.output));
+                        return Err(diag::Failure::new(diag::Class::Internal, format!(
+                            "[turns] miscompile on profile {name}: counted loops {}, unrolled loops {}",
+                            answer(&before), answer(&after))).into());
+                    }
+                    regressed |= after.gas > before.gas;
+                    calls += weight;
+                    gas[0] += u128::from(weight) * u128::from(before.gas);
+                    gas[1] += u128::from(weight) * u128::from(after.gas);
+                    before
+                }
+                (Some(out), None) | (None, Some(out)) => out,
+                (None, None) => continue,
+            };
+            if let Some(mismatch) = case.expect(&completed)? {
+                return Err(diag::Failure::new(diag::Class::Workload,
+                    format!("[turns] profile {name} in Tarn.toml: {mismatch}")).into());
+            }
+        }
+        match exhausted {
+            [true, true] => return Err(diag::Failure::new(diag::Class::Workload,
+                "[turns] neither layout completes all profiles within the gas limit").into()),
+            [true, false] => return Ok(true),
+            [false, true] => return Ok(false),
+            _ => {}
+        }
+        // With no measured calls, bound final growth by the same allowance
+        // that the reader used to estimate the cost of copying a turn.
+        let better = if calls == 0 {
+            next.len().saturating_sub(first.len()) <= allowance
+        } else {
+            price.total(next.len(), calls, gas[1]) < price.total(first.len(), calls, gas[0])
+        };
+        Ok(first != next && !regressed && better)
+    }
+
     /// Trial and original are independently linked to the same source.
     /// Compare only explicit profiles. Test data is never executed here.
     fn specialized(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)],
@@ -1097,52 +1183,28 @@ impl Project {
         let price = Objective::gas(&Options { runs: asked.runs, byte_gas: self.fork.byte_gas(), ..Options::default() });
         let bytes = price.turn_bytes(weights);
         if self.fast || self.raw || asked.goal != Goal::Gas || bytes == 0 || self.fits_monolith(original.1).is_err()
-            || scouted(&original.0) || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS
+            || self.immutables > CODE_LIMIT / 32 || scouted(&original.0) || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS
             || !fs::read_to_string("../out/Witness.graph")?.contains("effect Head ") {
             return Ok(original);
         }
-        let first = audit::input("../out/Witness.hex")?;
-        let mut touched = false;
-        let mut trial = || -> Result<Option<(String, usize)>> {
-            if !self.set_turns(bytes)? { return Ok(None); }
-            touched = true;
-            let candidate = lay()?;
-            if scouted(&candidate.0) || self.deposit(candidate.1) > facets::limit().min(CODE_LIMIT)
-                || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS {
-                return Ok(None);
-            }
-            let next = audit::input("../out/Witness.hex")?;
-            if first == next { return Ok(None); }
-            let mut calls = 0u64;
-            let mut gas = [0u128; 2];
-            for case in &self.profiled {
-                let (weight, value, data) = case.heat_input(methods)?;
-                let value = value.parse()?;
-                let data = evmrun::from_hex(&data);
-                let run = |code| evmrun::World::new(code).sending(value).call(&data);
-                let (before, after) = (run(&first), run(&next));
-                if before.error != after.error || before.output != after.output || before.reverted != after.reverted
-                    || after.gas > before.gas { return Ok(None); }
-                calls += weight;
-                gas[0] += u128::from(weight) * u128::from(before.gas);
-                gas[1] += u128::from(weight) * u128::from(after.gas);
-            }
-            if calls > 0 && price.total(candidate.1, calls, gas[1]) >= price.total(original.1, calls, gas[0]) {
-                return Ok(None);
-            }
-            Ok(Some(candidate))
-        };
-        match trial() {
-            Ok(Some(done)) => {
+        let first = self.turn_runtime("../out")?;
+        if !self.set_turns(bytes)? {
+            self.set_turns(0)?;
+            return Ok(original);
+        }
+        match lay() {
+            Ok(done) if !scouted(&done.0) && self.deposit(done.1) <= facets::limit().min(CODE_LIMIT)
+                && fs::metadata("../out/Witness.lean")?.len() <= TURN_WITNESS
+                && self.turns_pay(&price, bytes, methods, &first, &self.turn_runtime("../out")?)? => {
                 write_new(TURN_PLAN, bytes.to_string())?;
                 return Ok(done);
             }
-            Err(e) if self.strict_trials => return Err(e),
-            Err(e) => eprintln!("  [turns] kept counted loops: {e}"),
-            Ok(None) => {}
+            Ok(_) => {}
+            Err(e) if !self.strict_trials && no_layout(&*e) => eprintln!("  [turns] kept counted loops: {e}"),
+            Err(e) => return Err(e),
         }
         self.set_turns(0)?;
-        if touched { lay() } else { Ok(original) }
+        lay()
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
@@ -1361,6 +1423,39 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Lake and a native linker"]
+    fn native_exporter_relinks_after_source_or_library_changes() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        write_new(dir.join("lean-toolchain"), include_str!("../../formal/lean-toolchain"))?;
+        write_new(dir.join("lakefile.toml"), "name = 'sample'\n[[require]]\nname = 'support'\npath = 'lib'\n[[lean_lib]]\nname = 'Main'\n")?;
+        write_new(dir.join("lib/lakefile.toml"), "name = 'support'\n[[lean_lib]]\nname = 'Support'\n")?;
+        let source = dir.join("Main.lean");
+        let library = dir.join("lib/Support.lean");
+        let driver = dir.join(".lake/TxExport.lean");
+        write_new(&library, "def suffix := \"a\"\n")?;
+        write_new(&source, "import Support\ndef answer := \"1\" ++ suffix\n")?;
+        write_new(&driver, "import Main\ndef main : IO Unit := IO.println answer\n")?;
+        let export = || -> Result<String> {
+            build_exporter(dir)?;
+            Ok(String::from_utf8(run_command(lake_command().current_dir(dir).args(["env", ".lake/build/bin/TxExport"]))?)?)
+        };
+        // Same length and mtime, so only a content change can invalidate it.
+        let replace = |file: &Path, from: &str, to: &str| -> Result<()> {
+            let time = file.metadata()?.modified()?;
+            fs::write(file, fs::read_to_string(file)?.replace(from, to))?;
+            fs::File::options().write(true).open(file)?.set_modified(time)?;
+            Ok(())
+        };
+        assert_eq!(export()?, "1a\n");
+        replace(&source, "1", "2")?;
+        assert_eq!(export()?, "2a\n");
+        replace(&library, "\"a\"", "\"b\"")?;
+        assert_eq!(export()?, "2b\n");
+        Ok(())
+    }
+
+    #[test]
     fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {
         let price = |line: &str| {
             let manifest = format!("name = \"a\"\nentry = \"main\"\n{line}");
@@ -1393,6 +1488,84 @@ mod tests {
 
     fn project(lines: &str) -> Project {
         toml::from_str(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).unwrap()
+    }
+
+    fn compare_turns(lines: &str, first: &str, next: &str) -> Result<bool> {
+        let mut p = project(lines);
+        p.validate_cases()?;
+        let price = tarn::codegen::Objective::gas(&Default::default());
+        p.turns_pay(&price, 2, &[], &evmrun::from_hex(first), &evmrun::from_hex(next))
+    }
+
+    #[test]
+    fn bounded_turns_check_answers_even_after_a_gas_regression() {
+        let profile = "[[profile]]\nname='call'";
+        let zero = "60205ff3";
+        let one = "60015f5260205ff3";
+        let revert = "5f5ffd";
+        for (first, next, reason) in [
+            (zero, one, "miscompile"),
+            ("00", revert, "miscompile"),
+            (revert, "60205ffd", "miscompile"),
+            ("00", "fe", "execution halted"),
+            ("fe", "00", "execution halted"),
+        ] {
+            let error = compare_turns(profile, first, next).unwrap_err();
+            let (message, class) = diag::report(&*error);
+            assert_eq!(class, Some(diag::Class::Internal));
+            assert!(message.contains("profile call") && message.contains(reason), "{message}");
+        }
+        // The candidate returns CALLVALUE, spending more to return zero
+        // on the first case. Its second answer differs even at zero weight.
+        let both = format!("{profile}\n[[profile]]\nname='paid'\nvalue=1\nweight=0");
+        let value = "345f5260205ff3";
+        assert!(!compare_turns(profile, zero, value).unwrap());
+        assert!(compare_turns(&both, zero, value).unwrap_err().to_string().contains("miscompile on profile paid"));
+        assert!(compare_turns(profile, value, zero).unwrap());
+    }
+
+    #[test]
+    fn bounded_turns_validate_the_profile_when_both_layouts_agree() {
+        let profile = "[[profile]]\nname='call'";
+        for (expected, code) in [("returns=[1]", "60205ff3"), ("revert='01'", "5f5ffd"), ("", "5f5ffd")] {
+            let error = compare_turns(&format!("{profile}\n{expected}"), code, code).unwrap_err();
+            let (message, class) = diag::report(&*error);
+            assert_eq!(class, Some(diag::Class::Workload));
+            assert!(message.contains("profile call") && message.contains("expected"), "{message}");
+        }
+        assert!(compare_turns(&format!("{profile}\nrevert=''"), "60006000fd", "5f5ffd").unwrap());
+        // A memory expansion that exceeds the transaction gas limit rules
+        // out just that layout.
+        let expensive = "5f63ffffffff5200";
+        assert!(!compare_turns(profile, "00", expensive).unwrap());
+        assert!(compare_turns(profile, expensive, "00").unwrap());
+        assert!(compare_turns(profile, expensive, expensive).is_err());
+    }
+
+    #[test]
+    fn bounded_turns_profile_the_embedded_image_before_immutable_words() -> Result<()> {
+        let mut p = project("immutables=1\n[[profile]]\nname='image'\nreturns=[42,0]");
+        p.validate_cases()?;
+        let dir = tempfile::tempdir()?;
+        // Copy the byte at offset 11 into the end of the first word.
+        // The second word comes from the immutable suffix.
+        write_new(dir.path().join("Witness.hex"), "6021600b601f3960405ff3")?;
+        write_new(dir.path().join("Embedded.hex"), "2a")?;
+        let code = p.turn_runtime(dir.path().to_str().unwrap())?;
+        assert_eq!(code.len(), 11 + 1 + 32);
+        let price = tarn::codegen::Objective::gas(&Default::default());
+        assert!(!p.turns_pay(&price, 2, &[], &code, &code)?);
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_turns_limit_final_growth_without_measured_calls() {
+        for lines in ["", "[[profile]]\nname='cold'\nweight=0"] {
+            assert!(compare_turns(lines, "0000", "00").unwrap());
+            assert!(!compare_turns(lines, "00", "00").unwrap());
+            assert!(compare_turns(lines, "00", "000000").unwrap());
+            assert!(!compare_turns(lines, "00", "00000000").unwrap());
+        }
     }
 
     #[test]

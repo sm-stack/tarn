@@ -86,7 +86,7 @@ pub(super) fn make(witness: &str, entry: &str) -> Result<()> {
         let (module, text) = turn_module(witness, entry, i);
         write_changed(&audit::module_path(&module).to_string_lossy(), &text)?;
         let log = progress::lake_build(&[&format!("+{module}")])?;
-        match required(&log, &module, "turns")? {
+        match required(&log, &module, "turns", Some(entry))? {
             0 => {}
             1 => continue,
             _ => return Err("invalid turn plan".into()),

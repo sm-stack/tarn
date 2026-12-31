@@ -39,6 +39,41 @@ fn library_repository(dir: &Path) -> String {
 }
 
 #[test]
+#[ignore = "requires make lean"]
+fn cold_proof_only_loads_file_profiles_without_declared_answers() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    super::fixture::package(root, "fixed", "dispatch", include_str!("../../tests/tx/fixed/src/Main.lean"));
+    // Keep the loop trial enabled even though only mix has a profile.
+    fs::write(root.join("Tarn.toml"), r#"name = "fixed"
+entry = "dispatch"
+optimizer_runs = 10000
+[weights]
+mix = 1
+[[profile]]
+name = "mix"
+calldata_file = "mix.bin"
+"#).unwrap();
+    let proof = ["build", "--proof-only"];
+    let missing = tarn(root, &proof, false);
+    assert!(missing.contains("calldata_file mix.bin"), "{missing}");
+
+    // The selector and argument must reach both layouts. Empty calldata
+    // would revert, and this profile requires a successful return.
+    let mut data = [0u8; 36];
+    data[..4].copy_from_slice(&evmrun::keccak(b"mix(uint256)")[..4]);
+    data[35] = 7;
+    fs::write(root.join("mix.bin"), data).unwrap();
+    let log = tarn(root, &proof, true);
+    assert!(log.contains("Verified fixed") && root.join("out/Witness.turns").is_file(), "{log}");
+
+    // Rechecking an existing proof needs no optimizer inputs.
+    fs::remove_file(root.join("mix.bin")).unwrap();
+    tarn(root, &proof, true);
+}
+
+#[test]
 fn a_fast_tx_export_is_for_testing_only() {
     // Arrange: an earlier build already has a deployable stamp.
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

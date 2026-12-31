@@ -338,6 +338,28 @@ impl Structured {
         self.take(&program, done, None).ok().flatten()
     }
 
+    /// The two size probes from `fit`, without searching prices or building
+    /// a witness. A scout only needs one layout inside its margin, so skip
+    /// unification when sharing identical copies already gets there.
+    pub fn scout_sizes(&self, objective: &Objective, cutoff: usize, unify: bool, region: Option<Entered>) -> Result<(usize, usize), Unshared> {
+        let alone = self.linked().len();
+        if self.fixed(region) { return Ok((alone, alone)); }
+        let mut whole = self.program(region)?;
+        let before = self.linked_as(&whole);
+        if before <= cutoff { return Ok((before, before)); }
+        let weights = weights(self, objective);
+        whole.passed(self, &weights);
+        let calls = weights.iter().sum::<u64>().max(1);
+        let measure = |unify| {
+            let mut program = whole.clone();
+            program.share(&mut Sharing { calls, unify, ..Sharing::all(objective) });
+            self.linked_as(&program)
+        };
+        let alike = measure(None);
+        let least = if unify && alike > cutoff { alike.min(measure(Some(&Shapes::of(&whole)))) } else { alike };
+        Ok((alike, least))
+    }
+
     /// Share no more than it takes for the linked code to have at most `limit`
     /// bytes, 0 for no limit: what the calls expected pay the least for. Past
     /// it a byte is worth what it takes, so the least price at which the code

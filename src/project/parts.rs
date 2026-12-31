@@ -41,8 +41,8 @@ pub(super) fn plan(log: &str, module: &str, phase: &str, entry: Option<&str>) ->
     Ok(found)
 }
 
-pub(super) fn required(log: &str, module: &str, phase: &str) -> Result<usize> {
-    plan(log, module, phase, None)?.ok_or_else(|| format!("missing {phase} plan for {module}").into())
+pub(super) fn required(log: &str, module: &str, phase: &str, entry: Option<&str>) -> Result<usize> {
+    plan(log, module, phase, entry)?.ok_or_else(|| format!("missing {phase} plan for {module}").into())
 }
 
 /// Sanity bound on reported module counts. A packed flat witness can
@@ -268,7 +268,7 @@ impl Parts {
     pub(super) fn make(&self) -> Result<()> {
         if inline(&self.witness) {
             let log = progress::lake_build(&[&format!("+{}", self.witness)])?;
-            if required(&log, &self.witness, "checks")? == 0 { return Ok(()); }
+            if required(&log, &self.witness, "checks", None)? == 0 { return Ok(()); }
             // Preserve the actual witness supplied to a proof-only build.
             let file = audit::module_path(&self.witness);
             let text = fs::read_to_string(&file)?;
@@ -344,7 +344,7 @@ impl Parts {
 fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -> Result<usize> {
     write(0)?;
     let module = part(0);
-    let count = required(&progress::lake_build(&[&format!("+{module}")])?, &module, "checks")?;
+    let count = required(&progress::lake_build(&[&format!("+{module}")])?, &module, "checks", None)?;
     for i in 1..=count { write(i)?; }
     for i in count+1..=MOST {
         let old = audit::module_path(&part(i));
@@ -600,13 +600,20 @@ mod tests {
     fn only_the_requested_producer_can_supply_a_plan() {
         let earlier = r#"info: M.lean:2:0: TarnPlan {"module":"W.Turns0","phase":"turns","entry":"f","count":1}"#;
         let final_ = r#"info: M.lean:2:0: TarnPlan {"module":"W.Turns1","phase":"turns","entry":"f","count":0}"#;
-        assert_eq!(required(&format!("{final_}\n{earlier}"), "W.Turns1", "turns").unwrap(), 0);
-        assert!(required(earlier, "W.Turns1", "turns").is_err());
-        assert!(required(&format!("{earlier}\n{earlier}"), "W.Turns0", "turns").is_err());
-        assert!(plan(earlier, "W.Turns0", "turns", Some("g")).unwrap().is_none());
-        assert!(required(earlier, "W.Turns0", "checks").is_err());
+        assert_eq!(required(&format!("{final_}\n{earlier}"), "W.Turns1", "turns", Some("f")).unwrap(), 0);
+        assert!(required(earlier, "W.Turns1", "turns", Some("f")).is_err());
+        assert!(required(&format!("{earlier}\n{earlier}"), "W.Turns0", "turns", Some("f")).is_err());
+        assert!(required(earlier, "W.Turns0", "checks", None).is_err());
         assert_eq!(last("Missing"), 0);
         assert!(hub("W", 0).ends_with("import W.Data\n"));
+    }
+
+    #[test]
+    fn a_turn_plan_for_another_entry_cannot_finish_the_batch() {
+        let log = r#"info: M.lean:2:0: TarnPlan {"module":"W.Turns0","phase":"turns","entry":"other","count":0}"#;
+        assert!(required(log, "W.Turns0", "turns", Some("dispatch")).is_err());
+        let both = format!("{log}\n{}", log.replace("other", "dispatch").replace("\"count\":0", "\"count\":1"));
+        assert_eq!(required(&both, "W.Turns0", "turns", Some("dispatch")).unwrap(), 1);
     }
 
     #[test]

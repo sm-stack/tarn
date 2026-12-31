@@ -181,6 +181,7 @@ test-programs:
 
 # Prebuild shared imports. check-tutorial and check-ethlib have separate targets.
 check-smoke: lean
+	cargo test --release --bin tarn -- --ignored --exact project::tx::tests::native_exporter_relinks_after_source_or_library_changes
 	TARN_STRICT_TRIALS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=$(CHECK_JOBS) --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
 
 check-abi:

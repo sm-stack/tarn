@@ -1738,6 +1738,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
         .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
         remove(&file(name, ext));
     }
+    if scout::far_region(path, region, old.bytes, opt, share) { return; }
     let lay = |path: &str, name: &str, opt: &codegen::Options| {
         let source = given_graph(path);
         let args = source.graph.nodes.iter().filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Param(_), ..))).count();
