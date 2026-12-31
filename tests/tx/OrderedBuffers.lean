@@ -367,3 +367,13 @@ open Tarn.Tx.DAG in
 
 /-- info: 'Tarn.Tx.DAG.belowMod_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.belowMod_ok
+
+-- A guarded read needs room for the entire table and a 32-byte copy.
+private def guardedRead (last len : Nat) :=
+  [0x80,0x60,last,0x10,0x5f,0x57,0x81,0x60,len,0x18,0x5f,0x57,0x60,20,0x01,0x5f,0x39,0x5f,0x51]
+open Tarn.Tx.DAG in
+#guard tableChecks (guardedRead 3 32) 0 4 == 12 && tableChecks (guardedRead 2 32) 0 4 == 0 &&
+  tableChecks (guardedRead 3 31) 0 4 == 0 && dataStart (guardedRead 3 32) 0 &&
+  dataStart ((guardedRead 3 32).drop 12) 0
+/-- info: 'Tarn.Tx.DAG.tableChecks_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.tableChecks_ok

@@ -75,4 +75,55 @@ theorem straight_ok {original cd : TxCall} {code page own ret out owner buffer r
           exact ⟨⟨rest,src⟩,stop,dst,go⟩
         · simpa only [List.length_cons,Nat.succ_sub_succ_eq_sub] using k
 
+/-- Check the flat table guards, the entire copy on each side and the
+    bytes of the remote image, including the final scratch window. -/
+def packedRead (code page data : List Nat) (pc p next dest base start upper addr : Nat) : Bool :=
+  decide (base + upper < W ∧ start + upper < W ∧ addr < 2^160 ∧ data ≠ []) &&
+    tableAt code data base start (upper+1) &&
+    (path code pc (Test.ceiling.ops 1 upper)).any fun m =>
+      (path code m (Test.equal.ops 2 32)).any fun n =>
+        decide (path code n [.push base,.add,.push 0,.codecopy] = some next) &&
+          (tableRead page p start addr).any fun stop => edge page stop dest
+
+/-- The packed program needs no assumption on the table index or the
+    copy length. They follow from the terminating ordered execution. -/
+theorem packedRead_ok {original cd : TxCall} {code page data own ret out owner buffer result}
+    {pc p next dest base start upper addr st mem fuel}
+    (invalid : EVM.isDest code 0 = false)
+    (pin : cd.chain.codeAt addr = data)
+    (ok : packedRead code page data pc p next dest base start upper addr = true)
+    (run : EVM.segment original code fuel (frame ⟨pc,st,mem⟩ owner buffer) = some (.done result))
+    (k : ∀ st' mem', EVM.segment original code (fuel-14)
+      (frame ⟨next,st',mem'⟩ owner buffer) = some (.done result) →
+      From cd page (frame ⟨dest,st',mem'⟩ own ret) out) :
+    From cd page (frame ⟨p,st,mem⟩ own ret) out := by
+  simp only [packedRead,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨⟨⟨flat,room,small,known⟩,bytes⟩,m,range,n,size,ops,stop,read,go⟩ := ok
+  obtain ⟨⟨offset,loc,limit⟩,r⟩ := Test.extract invalid range run
+  obtain ⟨⟨length,slot,same⟩,r⟩ := Test.extract invalid size r
+  change length = 32 at same
+  change offset ≤ upper at limit
+  subst length
+  match st with
+  | [] => contradiction
+  | [_] => contradiction
+  | x::y::rest =>
+    cases loc
+    cases slot
+    obtain ⟨a,u,ops⟩ := cons ops
+    obtain ⟨b,v,ops⟩ := cons ops
+    obtain ⟨c,w,ops⟩ := cons ops
+    obtain ⟨_,copy,ops⟩ := cons ops
+    cases ops
+    have r := advance (m' := frame ⟨a,base::offset::32::rest,mem⟩ owner buffer)
+      (step_next (i := .push base) u rfl) r
+    have r := advance (m' := frame ⟨b,(base+offset)::32::rest,mem⟩ owner buffer)
+      (step_next (i := .add) v (by simp only [execI,Nat.mod_eq_of_lt (by omega : base+offset < W)])) r
+    have r := advance (m' := frame ⟨c,0::(base+offset)::32::rest,mem⟩ owner buffer)
+      (step_next (i := .push 0) w rfl) r
+    have r := advance (m' := frame ⟨next,rest,copyCode code (base+offset) 0 32 mem⟩ owner buffer)
+      (step_next (i := .codecopy) copy rfl) r
+    rw [show fuel-5-5-1-1-1-1 = fuel-14 by omega] at r
+    exact tableRead_ok read bytes (by omega) (by omega) small pin known (edge_ok go (k _ _ r))
+
 end Tarn.Tx.PackedCall

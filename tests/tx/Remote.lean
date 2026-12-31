@@ -209,3 +209,19 @@ example (cd : TxCall) (mem : Nat → Nat) (own : Own) (n i len : Nat) (result : 
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.insert
 /-- info: 'Tarn.Tx.PackedCall.Test.extract' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.Test.extract
+
+-- The same four table bytes follow the guarded read and the remote STOP.
+-- The last index reads one byte followed by 31 bytes of padding.
+private def guardedCode (upper length : Nat) :=
+  [0x80,0x60,upper,0x10,0x5f,0x57,0x81,0x60,length,0x18,0x5f,0x57,
+   0x60,20,0x01,0x5f,0x39,0x5f,0x51,0,1,2,3,4]
+private def readPage := [0x60,1,0x01,0x5f,0x61,16,0,0x3c,0x5f,0x51,0]
+private def copiesTable (upper length last addr : Nat) :=
+  PackedCall.packedRead (guardedCode upper length) readPage [0,1,2,3,last] 0 0 17 8 20 1 3 addr
+example : copiesTable 3 32 4 4096 = true := by decide
+example : copiesTable 4 32 4 4096 = false := by decide
+example : copiesTable 3 31 4 4096 = false := by decide
+example : copiesTable 3 32 5 4096 = false := by decide
+example : copiesTable 3 32 4 4097 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.packedRead_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.packedRead_ok

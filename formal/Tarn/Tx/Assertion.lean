@@ -85,7 +85,7 @@ theorem Test.insert {test : Test} {code pc stop slot bound x cd own ret mem out}
   · simp only [EVM.step,frame,ex.fetch d,EVM.ofStock,EVM.execute,atSlot]
   · simp only [EVM.step,frame,ex.fetch j,EVM.ofStock,EVM.execute,Test.zero.mpr fact,ite_true]
 
-private theorem advance {cd code fuel m m' result}
+theorem advance {cd code fuel m m' result}
     (step : EVM.step cd code m = .next m')
     (run : EVM.segment cd code fuel m = some (.done result)) :
     EVM.segment cd code (fuel-1) m' = some (.done result) := by
