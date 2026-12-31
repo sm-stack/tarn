@@ -173,10 +173,10 @@ def epilogue (code : List Nat) (back n : Nat) : Bool :=
     let stop ← path code pc (PackedCall.stores 0 n)
     path code stop [.push (32*n),.push 0,.ret]).isSome
 
-theorem epilogue_ok {cd : TxCall} {code : List Nat} {back : Nat}
+theorem epilogue_ok {cd : TxCall} {code : List Nat} {back : Nat} {own : Own} {ret : List Nat}
     (ys : List Nat) (words : ∀ y ∈ ys, y < W)
     (ok : epilogue code back ys.length = true) (mem : Nat → Nat) :
-    From cd code (frame ⟨back,ys,mem⟩ EVM.blank []) (.pure ys EVM.blank) := by
+    From cd code (frame ⟨back,ys,mem⟩ own ret) (.pure ys own) := by
   obtain ⟨_,ok⟩ := Bool.and_eq_true_iff.mp ok
   obtain ⟨last,h⟩ := Option.isSome_iff_exists.mp ok
   obtain ⟨pc,d,h⟩ := Option.bind_eq_some_iff.mp h
@@ -188,8 +188,8 @@ theorem epilogue_ok {cd : TxCall} {code : List Nat} {back : Nat}
   obtain ⟨_,r,h⟩ := cons h
   let m := save mem 0 ys
   refine onward (step_next (i := .jumpdest) j rfl) (PackedCall.stores_ok ys mem s ?_)
-  refine onward (m' := frame ⟨a,[32*ys.length],m⟩ EVM.blank []) (step_next (i := .push _) p rfl) ?_
-  refine onward (m' := frame ⟨b,[0,32*ys.length],m⟩ EVM.blank []) (step_next (i := .push _) q rfl) ?_
+  refine onward (m' := frame ⟨a,[32*ys.length],m⟩ own ret) (step_next (i := .push _) p rfl) ?_
+  refine onward (m' := frame ⟨b,[0,32*ys.length],m⟩ own ret) (step_next (i := .push _) q rfl) ?_
   refine ⟨1,step_done (i := .ret) (out := .returns ys) r ?_⟩
   simp only [execI,m]
   rw [Nat.mul_mod_right,ite_eq_left rfl,Nat.mul_div_cancel_left _ (by decide : 0 < 32),outputSlots _ _ _ words]

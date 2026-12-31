@@ -382,4 +382,27 @@ example : bodyCheck (localGraph .add) (arithmetic 1) 8 13 [0,1] [1] ⟨4,[2]⟩ 
 
 /-- info: 'Tarn.Tx.Procedure.checkedCall' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.checkedCall
+
+-- A parent sends two arguments, then returns the sum supplied by the
+-- deployed child. No execution premise about the child is assumed.
+private def caller :=
+  let start := [0x5b,0x90,0x60,64,0x52,0x90,0x60,96,0x52,0x60,32,0x60,64,
+    0x60,64,0x60,64,0x60,128,0x5f,0x19,0xfa]
+  start ++ [0x61,0,start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,
+    0x60,64,0x51,0x90,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+theorem addViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 1)
+    (x y : Nat) (hx : x < W) (hy : y < W) (mem : Nat → Nat) (own : Own) :
+    From cd caller (frame ⟨0,[39,x,y],mem⟩ own []) (.pure [(x+y)%W] own) := by
+  let e : Kernel.Env := { Kernel.noEnv with word := fun j => if j = 0 then x else y }
+  have sum := Nat.mod_lt (x+y) (by decide : 0 < W)
+  refine checkedCall (xs := [x,y]) (ys := [(x+y)%W]) (st := []) (copy := false)
+    (base := 64) (start := 8) (done_ := 13) (params := [0,1]) (outputs := [2]) (span := ⟨4,[2]⟩)
+    (x := localGraph .add) (g := [.wvar 0,.wvar 1,.op .add [0,1]]) (e := e)
+    (by simp only [List.length_cons,List.length_nil]; decide +kernel) pin (by change 64 < W; decide) (by simp [hx,hy]) (by simp [sum])
+    (by decide +kernel) (by unfold DAG.Graph.Valid; decide +kernel) (by decide +kernel) ⟨⟨rfl,hx⟩,⟨rfl,hy⟩,trivial⟩ rfl ?_
+  exact epilogue_ok _ (by simp [sum]) (by simp only [List.append_nil,List.length_cons,List.length_nil]; decide +kernel) _
+
+/-- info: 'Returning.addViaSatellite' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms addViaSatellite
 end Returning
