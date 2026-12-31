@@ -88,6 +88,11 @@ const LIBRARY: &[Pin] = &[
         "68af0c97a20d54cd211679bf4d0a30bba45265d1b7256c7d32410c0e3633c259",
         Optional,
     ),
+    (
+        "Surface/CheckedDef",
+        "965e4ff06d96c7b2ad3fba48c41391d764fa0fac14f99ee36273cdb0b0370c2f",
+        Optional,
+    ),
 ];
 
 // These files implement the elaborators prohibited in user source.
@@ -109,7 +114,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/Checked",
-        "522676067eaa893bd181e9b813c1dcf978face2a4fd75686eda71edb44ab1a4f",
+        "a493f14f3c624dadc7dc65c6a5be84b67ff3f50cc1f14f4da9f40456c7b0ad1f",
         HashOnly,
     ),
     (
@@ -367,7 +372,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Signed",
-        "8b872e654ee903d83e1d034aa498340f6914f3ae6b4d642788d03fc83e918974",
+        "a3b189fbec47b6e0aa59463dd4535645fa525fb8409fd8423ebb2f8ff9e47839",
         Optional,
     ),
     (

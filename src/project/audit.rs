@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(sorted(tx(Role::Semantic)), sorted(semantic));
         assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/External", "Tx/Ghost", "Tx/Signed", "Tx/Typed"]);
         assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(),
-            ["Bn254", "Surface/Return", "Surface/Types"]);
+            ["Bn254", "Surface/Return", "Surface/Types", "Surface/CheckedDef"]);
         assert_eq!(pins::all().filter(|p| p.2 == Role::Plain).map(|p| p.0).collect::<Vec<_>>(),
             ["Surface/Word"]);
         assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [5, 4, 3, 22]), (pins::TX, [12, 17, 4, 78])] {
+        for (extra, counts) in [(&[][..], [5, 5, 3, 22]), (pins::TX, [12, 18, 4, 78])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));

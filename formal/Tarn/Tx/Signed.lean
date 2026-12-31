@@ -2,9 +2,9 @@
    the types, constants, casts, and the signed field of a storage word. The
    type itself is `IntN` in `Surface/Word`: a word that holds the number in
    two's complement, extended to 256 bits. Its checked `+`, `-`, `*`, `/` and
-   `%` are `signedAdd` to `signedMod` in `Surface/Checked`. -/
+   `%` are `signedAdd` to `signedMod` in `Surface/CheckedDef`. -/
 import Tarn.Tx.Actions
-import Tarn.Surface.Checked
+import Tarn.Surface.CheckedDef
 
 namespace Tarn.Tx
 
