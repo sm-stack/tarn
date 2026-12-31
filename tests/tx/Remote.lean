@@ -659,3 +659,6 @@ theorem countedRuns (cd : TxCall) (n : Nat) (h : n < W) (input : loadWord cd.dat
 /-- info: 'Tarn.Tx.Procedure.orderedCall' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.orderedCall
 end OrderedChild
+
+/-- info: 'Tarn.Tx.Procedure.Site.attachOrdered' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.Site.attachOrdered

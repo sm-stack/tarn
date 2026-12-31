@@ -551,24 +551,21 @@ private theorem giveWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
 
 /-- A returning procedure block consumes just its arguments. The link
     fixes the caller's result tags for every admitted environment. -/
-theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List Nat}
-    {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base addr start done_ slot : Nat}
-    {params results outputs : List Nat} {tail : List Tag}
-    {x : DAG.Graph} {nodes : Nodes} {span : DAG.Span}
+theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
+    {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base slot : Nat}
+    {params results : List Nat} {tail : List Tag}
     (image : l.image = 0) (data : l.data = some 0)
     (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),i.entry.mem⟩)
     (below : beneath base i.entry.mem = true)
     (goal : i.goal = some (results.map Tag.is ++ tail,i.entry.mem)) (changes : i.still = false)
     (ret : nodeAt w.low slot = some (.wvar i.link)) (hw : w.low.all wordy = true)
-    (ok : crossing code target pc base params.length results.length addr start done_ copy = true)
-    (pin : cd.chain.codeAt addr = target)
-    (room : 32 * params.length + (if copy then cd.size else 0) < W)
-    (v : Graph.Valid nodes x) (inputs : parameters nodes params.length = true)
-    (h : bodyCheck x target start done_ (List.range params.length) outputs span = true)
-    (link : ∀ e, Bounded e → ∀ env mem s,
-      (Program.mk nodes [⟨.finish outputs,.stop⟩]).enter (params.map (value w.low cd e)) env
-        (child copy cd addr mem base (params.map (value w.low cd e))) s =
-        Run.returns (results.map (value w.low cd e)) s) :
+    (call : ∀ e, Bounded e → ∀ mem own ret back st out,
+      let xs := params.map (value w.low cd e)
+      let ys := results.map (value w.low cd e)
+      (∀ x ∈ xs, x < W) → (∀ y ∈ ys, y < W) → EVM.isDest code back = true →
+      From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
+        (wordsBytes ys)) out →
+      From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out) :
     Follows g w l code cd (⟨.pass,.back⟩::bs) bs.length i := by
   intro ex k r z hi hd _ hr hk e own m hz he hm
   rw [entry] at hm
@@ -590,10 +587,7 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List
   rw [empty,DAG.evalFrom,ite_eq_left rfl]
   change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (k e own)
   rw [pcEq,eq,addrEq,es]
-  refine linkedCall (by simpa only [List.length_map] using ok) pin
-    (by simpa only [length,List.length_map] using room)
-    (words params) (words results) dest v (by simpa only [List.length_map] using inputs)
-    (by simpa only [List.length_map] using h) (fun env => link e he env m.mem) ?_
+  refine call e he m.mem own ex.ret r st _ (words params) (words results) dest ?_
   rw [← empty]
   exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,
     beneath_ok below (preserved copy cd m.mem base _ _) hm.2.2⟩
@@ -641,15 +635,20 @@ def Site.discover (arity results base : Nat) (i : Info) : Option Site := do
   if params.length != arity || returned.length != results || out.drop results != tail then none
   else some ⟨i.entry.pc,base,slot,params,returned,tail⟩
 
-def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
+def Site.interface (s : Site) (target : List Nat) (addr arity outputs start done_ : Nat) (copy : Bool)
+    (w : Witness) (l : Layout)
     (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
   (info.get label).any fun i =>
-    decide (l.image = 0 ∧ l.data = some 0 ∧ s.params.length = p.arity ∧
-      s.results.length = p.outputs.length ∧ i.entry = ⟨s.pc,.is s.slot :: (s.params.map Tag.is ++ s.tail),i.entry.mem⟩ ∧
+    decide (l.image = 0 ∧ l.data = some 0 ∧ s.params.length = arity ∧
+      s.results.length = outputs ∧ i.entry = ⟨s.pc,.is s.slot :: (s.params.map Tag.is ++ s.tail),i.entry.mem⟩ ∧
       beneath s.base i.entry.mem = true ∧
       i.goal = some (s.results.map Tag.is ++ s.tail,i.entry.mem) ∧ i.still = false ∧
       nodeAt w.low s.slot = some (.wvar i.link)) &&
-    crossing code p.code s.pc s.base p.arity s.results.length p.addr p.start p.done_ p.copy
+    crossing code target s.pc s.base arity s.results.length addr start done_ copy
+
+def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
+    (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
+  s.interface p.code p.addr p.arity p.outputs.length p.start p.done_ p.copy w l code info label
 
 theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
     {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
@@ -666,10 +665,48 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
   refine .procedure rfl ?_ rest
   intro i hi
   simp only [Satellite.check,Bool.and_eq_true] at body
-  simp only [Site.check,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
+  simp only [Site.check,Site.interface,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
   obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
-  exact remoteFollows image data entry below goal changes ret words (n.symm ▸ ok) pin
-    (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) (link n)
+  refine remoteFollows (copy := p.copy) image data entry below goal changes ret words ?_
+  intro e he mem own d back st out
+  dsimp only
+  intro small bounded dest k
+  exact linkedCall (start := p.start) (done_ := p.done_) (outputs := p.outputs) (span := p.span)
+    (by simpa only [List.length_map,n] using ok) pin
+    (by simpa only [length,List.length_map,n] using room) small bounded dest body.1.1
+    (by simpa only [List.length_map,n] using body.1.2)
+    (by simpa only [List.length_map,n] using body.2) (fun env => link n e he env mem) k
+
+/-- Attach an ordered child using the same caller interface as a span.
+    The child has its own graph and local jumps. Only its word equation
+    depends on the caller's numbering. -/
+theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
+    {code target : List Nat} {info : Trie Info} {cd : TxCall} {g nodes : Nodes} {bs : List Block}
+    {addr arity start done_ : Nat} {copy : Bool} {outputs : List Nat} {p : Flow}
+    (valid : Valid nodes localW)
+    (body : orderedBodyCheck nodes localW pieces target start done_ arity p outputs = true)
+    (site : s.interface target addr arity outputs.length start done_ copy w l code info bs.length = true)
+    (words : w.low.all wordy = true) (pin : cd.chain.codeAt addr = target)
+    (room : 32 * arity + (if copy then cd.size else 0) < W)
+    (link : s.params.length = arity → ∀ e, Bounded e → ∀ env mem own,
+      (Program.mk nodes [⟨p.splice (.finish outputs),.stop⟩]).enter
+        (s.params.map (value w.low cd e)) env
+          (child copy cd addr mem s.base (s.params.map (value w.low cd e))) own =
+        Run.returns (s.results.map (value w.low cd e)) own)
+    (rest : Checked g w l code info cd bs) :
+    Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
+  refine .procedure rfl ?_ rest
+  intro i hi
+  simp only [Site.interface,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
+  obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
+  refine remoteFollows (copy := copy) image data entry below goal changes ret words ?_
+  intro e he mem own d back st out
+  dsimp only
+  intro small bounded dest k
+  exact orderedCall (start := start) (done_ := done_) (l := pieces) (p := p) (outputs := outputs)
+    (by simpa only [List.length_map,n] using ok) pin
+    (by simpa only [length,List.length_map,n] using room) small bounded dest valid
+    (by simpa only [List.length_map,n] using body) (fun env => link n e he env mem) k
 
 /-- Reuse a complete local stretch before a returning procedure.
     Labels count every following block, including the already proved suffix. -/
