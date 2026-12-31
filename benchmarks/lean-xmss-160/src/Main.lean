@@ -1,72 +1,63 @@
-/- leanXMSS-160 verification on canonical Solidity calldata. Signing and
-   the one-use policy for leaf indices are outside this entry. -/
 import Tarn
-open Tarn.Surface
-open Tarn.Surface.Pure hiding foldRange mapRange
+open Tarn hiding dispatch
+open Tarn.Tx
 
-def node (x : Nat) : BytesN 20 := ⟨x⟩
-
--- Pair adjacent digits, then nibbles. Each byte sums to at most 12.
--- The largest prefix sum is 240, so multiplication has no byte carries.
+-- Pair adjacent digits and nibbles. The largest prefix sum is 240.
 def digitSum (digestWord : Nat) : Nat :=
-  let d := digestWord >>> 96
+  let d := wshr 96 digestWord
   let pairs := 0x3333333333333333333333333333333333333333
   let nibbles := 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
-  let x := (d &&& pairs) + ((d >>> 2) &&& pairs)
-  let y := (x &&& nibbles) + ((x >>> 4) &&& nibbles)
-  ((y * 0x0101010101010101010101010101010101010101) >>> 152) &&& 255
+  let x := wadd (wand d pairs) (wand (wshr 2 d) pairs)
+  let y := wadd (wand x nibbles) (wand (wshr 4 x) nibbles)
+  wand (wshr 152 (wmul y 0x0101010101010101010101010101010101010101)) 255
 
--- ADRSc starts with nine zero bytes, a tag and the big-endian leaf index.
-def header (tag e : Nat) : BytesN 14 := ⟨(tag <<< 176) ||| (e <<< 144)⟩
+-- Each complemented base-4 digit gives the remaining chain length.
+def endpoint (seed addr counts i : Nat) : Tx Nat := do
+  let start ← Core.callWord (wadd 348 (wmul 20 i))
+  let steps := wand (wshr (wsub 254 (wmul 2 i)) counts) 3
+  let mut h : Bytes32 := Word256.ofNat start
+  for j in [0:steps] do
+    let step := wadd (wsub 3 steps) j
+    h := Word256.ofNat (← Core.hashPacked [(seed,0,20), (addr,0,14), (wshl 224 i,0,7), (step,31,1), (h.val,0,20)])
+  return h.val
 
--- Complementing the digest makes each digit the number of remaining steps.
-def endpoint (cd : Call) (seed addr counts pos i : Nat) : Nat :=
-  let start := cd (pos + 20*i)
-  let steps := (counts >>> (254 - 2*i)) &&& 3
-  let step := fun j h => digest cd (node seed, (⟨addr⟩ : BytesN 14), Bytes7.ofU32 i,
-    Tarn.Surface.UInt8.ofNat j, node h)
-  let last := fun h => step 2 h
-  let two := fun h => last (step 1 h)
-  if steps = 0 then start else
-  if steps = 1 then last start else
-  if steps = 2 then two start else two (step 0 start)
+-- The prefix and all 80 chain endpoints form one 1,642-byte preimage.
+def leaf (seed addr counts : Nat) : Tx Nat := do
+  let mut buf := bytesOf 20 (wshr 96 seed) ++ bytesOf 14 (wshr 144 (wor (wshl 176 1) addr)) ++ bytesOf 8 0
+  for i in [0:80] do
+    let x ← endpoint seed addr counts i
+    buf := buf ++ bytesOf 20 (wshr 96 x)
+  hashBytes buf
 
--- Two packed arrays share a single 1,642-byte hash preimage.
-def leaf (cd : Call) (seed addr counts pos : Nat) : Nat :=
-  let lo := mapRange 40 fun i => node (endpoint cd seed addr counts pos i)
-  let hi := mapRange 40 fun i => node (endpoint cd seed addr counts pos (40+i))
-  digest cd (node seed, (⟨(1 <<< 176) ||| addr⟩ : BytesN 14), Bytes8.zero, lo, hi)
+def climb (seed e start : Nat) : Tx Nat := do
+  let mut h : Bytes32 := Word256.ofNat start
+  for i in [0:32] do
+    let sibling ← Core.callWord (wadd 1948 (wmul 20 i))
+    let right := wand e (wshl i 1)
+    let level := wadd i 1
+    let tree := wor (wshl 224 level) (wshl (wsub 192 level) e)
+    h := Word256.ofNat (← Core.hashPacked [(seed,0,20), (wshl 176 2,0,14), (tree,0,8),
+      (if right = 0 then h.val else sibling,0,20), (if right = 0 then sibling else h.val,0,20)])
+  return h.val
 
-def climb (cd : Call) (seed e pos start : Nat) : Nat :=
-  foldRange 0 32 start fun i h =>
-    let sibling := cd (pos + 20*i)
-    let right := (e &&& (1 <<< i)) != 0
-    digest cd (node seed, header 2 0, Bytes8.tree (i+1) e,
-      node (if right then sibling else h), node (if right then h else sibling))
+-- Domain separator for leanXMSS:160-v1.
+def frame : Nat := 0x00126c65616e584d53533a3136302d7631000000000000000000000000000000
 
--- 00 || 12 || "leanXMSS:160-v1" || three zero bytes.
-def frame : BytesN 20 :=
-  ⟨0x00126c65616e584d53533a3136302d7631000000000000000000000000000000⟩
+-- Upstream accepts only the canonical offsets, lengths and zero padding.
+def verify (pk msg sig : CallBytes) : Tx Bool := do
+  Core.req (decide ((← Core.callSize) = 2596)) []
+  Core.req (decide (pk.off = 132) && decide (msg.off = 228) && decide (sig.off = 324)) []
+  Core.req (decide (pk.len = 40) && decide (msg.len = 40) && decide (sig.len = 2264)) []
+  Core.req (decide (wshr 64 (← Core.callWord 172) = 0) && decide (wshr 64 (← Core.callWord 268) = 0) &&
+    decide (wshr 192 (← Core.callWord 2588) = 0)) []
+  let seed ← Core.callWord 132
+  let root ← Core.callWord 152
+  let index ← Core.callWord 324
+  let d ← Core.hashPacked [((← Core.callWord 328),0,20), (seed,0,20), (root,0,20), (frame,0,20),
+    ((← Core.callWord 228),0,32), ((← Core.callWord 260),0,8), (index,0,4)]
+  if digitSum d != 160 then return false
+  let e := wshr 224 index
+  let top ← climb seed e (← leaf seed (wshl 144 e) (wnot d))
+  return wshr 96 top == wshr 96 root
 
-def messageDigest (cd : Call) : Nat :=
-  digest cd (node (cd 328), node (cd 132), node (cd 152), frame, cd 228,
-    (⟨cd 260⟩ : Bytes8), high4 (cd 324))
-
-def accepts (cd : Call) : Nat :=
-  let d := messageDigest cd
-  if digitSum d = 160 then
-    let e := cd 324 >>> 224
-    let seed := cd 132
-    let top := climb cd seed e 1948 (leaf cd seed (e <<< 144) (Tarn.wnot d) 348)
-    ((top >>> 96) == (cd 152 >>> 96)).toNat
-  else 0
-
-def verify : Pure (List Nat) := do
-  require! (← callValue) == 0
-  require! (← calldataLength) == 2596
-  require! (← readU32 0) == 0xde8f50a1
-  let cd ← context
-  require! cd 4 == 96 && cd 36 == 192 && cd 68 == 288
-  require! cd 100 == 40 && cd 196 == 40 && cd 292 == 2264
-  require! (cd 172 >>> 64) == 0 && (cd 268 >>> 64) == 0 && (cd 2588 >>> 192) == 0
-  return [accepts cd]
+contract dispatch [verify]

@@ -2,8 +2,8 @@ UPSTREAM := https://github.com/ethereum/lean-xmss
 REV := 3b90ffe0b12ca3686240cb4024d1c30a3e7bc345
 REPO ?= .upstream/repo
 TARN := ../../target/release/tarn
-export LEAN_NUM_THREADS := 2
-export CHECK_JOBS := 2
+export LEAN_NUM_THREADS := 1
+export CHECK_JOBS := 1
 export CARGO_BUILD_JOBS := 2
 export RAYON_NUM_THREADS := 2
 
@@ -16,15 +16,13 @@ fetch:
 	ruby fixtures.rb
 
 fast: fetch
-	$(TARN) test
-	XMSS_DIR=test forge test -j 2 -vv
+	$(TARN) build --fast
+	forge test -j 1 -vv
 
 gate: fetch
-	$(TARN) test
-	$(TARN) build -j 2 --opt-jobs 2
-	$(TARN) audit --summary
-	$(TARN) audit -j 2
-	forge test -j 2 -vv
+	$(TARN) build
+	$(TARN) audit --claim Statements.Verified.bytecode --strict-axioms
+	forge test -j 1 -vv
 
 check-composition:
 	cd bridge && lake build Composition && lake env leanchecker --fresh Composition

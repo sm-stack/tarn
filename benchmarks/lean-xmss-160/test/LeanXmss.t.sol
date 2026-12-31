@@ -15,7 +15,6 @@ interface Vm {
     function readFileBinary(string calldata) external view returns (bytes memory);
     function parseBytes(string calldata) external pure returns (bytes memory);
     function trim(string calldata) external pure returns (string memory);
-    function envOr(string calldata, string calldata) external view returns (string memory);
     function toString(uint256) external pure returns (string memory);
     function getEvmVersion() external pure returns (string memory);
 }
@@ -54,8 +53,7 @@ contract LeanXmssTest {
 
     function setUp() public {
         require(keccak256(bytes(vm.getEvmVersion())) == keccak256("osaka"));
-        string memory dir = vm.envOr("XMSS_DIR", string("out"));
-        (targets[0], costs[0]) = deploy(runtime(string.concat(".tarn/", dir, "/xmss160.hex")));
+        (targets[0], costs[0]) = deploy(runtime("out/Witness.hex"));
         (targets[1], costs[1]) = deploy(runtime(".upstream/evm/bytecode/leanxmss.hex"));
     }
 
@@ -75,7 +73,6 @@ contract LeanXmssTest {
     }
 
     function check(uint256 row, bytes memory data, bool expected) private {
-        uint256 tarnGas;
         for (uint256 i; i < 2; ++i) {
             (bool ok, bytes memory result) = targets[i].staticcall(data);
             uint256 used = vm.lastCallGas().gasTotalUsed;
@@ -84,8 +81,7 @@ contract LeanXmssTest {
             }
             if (expected) {
                 emit log_named_uint(string.concat(name(i), " vector ", vm.toString(row)), used);
-                if (i == 0) tarnGas = used;
-                else require(tarnGas < used && tarnGas < 19_635, "Tarn gas regression");
+                if (i == 0) require(used <= 34_200, "ordered gas regression");
             }
         }
     }

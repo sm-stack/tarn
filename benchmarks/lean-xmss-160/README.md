@@ -8,54 +8,31 @@ The Lean specification, Python vectors and Geas runtime all come from
 under audit. It uses a height-32 tree, 20-byte nodes, FIPS 205 compressed
 addresses and WOTS+C with 80 base-4 digits and target sum 160.
 
-## Osaka measurements
+## Ordered execution
 
-Tarn uses **14,785 gas** on `key0_0`, 4,850 less than Geas (24.70%).
-The optimizer used rows 0 and 2. Tarn saves 29,437 gas (24.97%) across
-all six accepted calls. Forge reports callee execution through `vm.lastCallGas()`,
-excluding transaction, calldata and caller overhead. Upstream's [roughly 19.8k gas](https://github.com/ethereum/lean-xmss/tree/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345#readme)
-is a warm call on Prague, including caller overhead.
+The verifier appends 80 chain endpoints to one 42-byte prefix and hashes
+the resulting 1,642 bytes. A second loop checks the 32 authentication nodes.
+The compiler keeps both loops in the runtime. The earlier build specialized
+the chains and used a larger runtime to avoid repeated loop control.
 
-| Upstream vector | Tarn gas | Geas gas |
-| --- | ---: | ---: |
-| `key0_0` | 14,785 | 19,635 |
-| `key0_1` | 14,772 | 19,637 |
-| `key1_2` | 14,692 | 19,657 |
-| `key1_3` | 14,706 | 19,632 |
-| `key2_4` | 14,774 | 19,678 |
-| `second_randomizer` | 14,706 | 19,633 |
-| **Total** | **88,435** | **117,872** |
+On Osaka, the first valid vector (`key0_0`) uses 32,312 execution gas
+with 897 runtime bytes. The previous build used 14,785 gas and 8,653 bytes.
 
-| Runtime | Bytes | CREATE gas | SHA-256 of runtime bytes |
-| --- | ---: | ---: | --- |
-| Tarn | 8,653 | 1,764,927 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
-| Geas | 780 | 188,217 | `2ec3a8ce3312f84dc8423cda392df95d0b92a5129d6b686b343648a8a626883d` |
+Use `make gate` here after `make build` and `make lean` at the repository root.
+It extracts the pinned fixtures, proves `Statements.Verified.bytecode`,
+runs the strict claim audit and compares the deployed code with Geas.
+Both deployments use the same 10-byte init program. Forge checks the
+deployed code hash and the Osaka CREATE formula.
 
-The verifier shifts the leaf index and complements the digest once.
-Each two-bit digit now gives the remaining chain length directly.
-Inlining `endpoint` specializes all 80 shifts and address suffixes.
-Passing the start offsets to `leaf` and `climb` keeps calldata reads
-near their uses and avoids spilling the authentication path to memory.
-`tarn test --profile` reports 80 stride-16 switches and 15,923 bytes of EIP-170
-headroom. The larger runtime raises deployment cost.
-
-Both deployments use the same 10-byte init program. The harness checks
-the deployed code hash and the Osaka CREATE formula, including initcode
-metering, copying, memory expansion and code deposit. It subtracts 15 gas
-for the surrounding instructions emitted by solc 0.8.38.
-
-[Fixture extraction](fixtures.rb) preserves all 33 upstream expectations
-(6 true and 27 false). The harness also flips one bit at each of the
-2,344 payload byte positions of row 0 in isolation. Both runtimes return
-false on every mutation and revert without data on 16 malformed calls.
-For each accepted vector the suite requires Tarn to beat both the
-corresponding Geas measurement and 19,635 gas.
+The suite covers 33 upstream expectations (six true and 27 false), one
+mutation at each of 2,344 payload positions, and 16 malformed calls.
+Forge reports callee execution through `vm.lastCallGas()`, excluding
+transaction, calldata and caller overhead.
 
 ## Canonical Solidity ABI
 
 Use the upstream [ILeanXmss.sol](https://github.com/ethereum/lean-xmss/blob/3b90ffe0b12ca3686240cb4024d1c30a3e7bc345/evm/src/ILeanXmss.sol)
-interface. The raw Tarn entry checks the ABI itself, so its generated
-ABI JSON is empty. `verify(bytes,bytes,bytes)` takes zero value, selector
+interface. The typed handler checks the exact layout after decoding. `verify(bytes,bytes,bytes)` takes zero value, selector
 `0xde8f50a1`, offsets 96, 192 and 288, exact lengths and zero padding.
 The call occupies exactly 2,596 bytes including the selector.
 
@@ -71,7 +48,13 @@ The call occupies exactly 2,596 bytes including the selector.
 The final four rows form the 2,264-byte signature. A wrong digit sum or
 root yields the 32-byte word zero. A match yields one.
 
-## What the bridge proves
+## Historical bridge results
+
+The remaining bridge notes refer to the previous stateless runtime. The
+ordered compiler proves the entry against its bytecode. Connecting the new
+loop equations to the upstream specification and EthLib is separate work.
+
+### What the previous bridge proves
 
 [Sum](bridge/Sum.lean) proves that the parallel masks, additions and
 multiplication in `digitSum` sum exactly the first 80 base-4 digits.
@@ -98,7 +81,7 @@ The signer must use each leaf at most once and generate independent seeds
 for different keys. The verifier cannot enforce this policy. The execution
 proof does not establish ideal randomness for concrete Keccak.
 
-## Level 3 EthLib execution
+## Historical Level 3 EthLib execution
 
 [Composition.lean](bridge/Composition.lean) proves the following statements
 in `Bridge.Fusaka` using the [shared ABI codec](../../bridges/abi/README.md).
@@ -250,36 +233,3 @@ exited 0. The composition guards check these `#print axioms` results.
 'Bridge.Fusaka.frame_acceptance_encoded' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Bridge.Fusaka.frame_acceptance' depends on axioms: [propext, Classical.choice, Quot.sound]
 ```
-
-## Reproduce
-
-From the repository root with Rust, elan, Ruby and Foundry installed, run
-
-```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
-make build
-make lean
-export PATH="$PWD/target/release:$PATH"
-cd benchmarks/lean-xmss-160
-make fetch
-tarn check
-tarn test
-tarn build -j 2 --opt-jobs 2
-tarn test --profile
-tarn audit -j 2
-tarn audit --checker both -j 2  # requires leap-kernel
-forge test -j 2 -vv
-cd bridge
-lake exe cache get
-lake build
-lake env leanchecker --fresh Bridge
-```
-
-The isolated Lake project uses Lean 4.36.0. Its [contract wrapper](bridge/contract/lakefile.toml)
-loads the generated proof parts. The relative link `contract/Compiled.lean`
-points to the generated `src/Statements.lean` so upstream's
-`Statements.Security` and `Statements.Correctness` remain resolvable during
-fresh replay. Build the contract first. If a different runtime changes the
-number of proof parts, update the wrapper's globs from `src/Artifact.modules`.
-The [verification record](bridge/Verification.md) lists wall times, theorem
-names and Lean's axiom reports.
