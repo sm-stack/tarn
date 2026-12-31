@@ -605,19 +605,19 @@ private theorem parity_limit {cd : TxCall} (h : cd.chain.hash = parity) (L : Nat
 /-- The premises of the rules hold together, for the accounts 0 and 1 and with
     1 as the one that strangers do not harm. Every limit of 100% or more has its
     flag in a watched slot, which no call with a smaller one writes. -/
-theorem Proof.sites_hold : ∃ w : Site, w.Apart ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →
+theorem Proof.sites_hold : ∃ w : Site, SlotsApart w.spans ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →
     (Address.ofWord cd.sender).val % 2 = 0 → (Address.ofWord (cd.toCall 4)).val = 0 →
     (∀ who, accountOf cd = some who → who.val ∈ [0,1]) →
     w.Meets cd ∧ Stranger w ⟨1,by decide⟩ cd ∧ (∀ id a, w.market = marketAt cd id ∧ w.seat a = positionAt cd id a) ∧
       ∀ L, WAD.val ≤ L → L < W → hashPair cd L 5 ∈ w.extra := by
-  let w : Site := ⟨130,fun a => 1300 + 2 * (a % 2),[0,1],[1710,151]⟩
+  let w : Site := ⟨130,fun a => 1300 + 2 * (a % 2),[0,1],[1710,151],by decide,by decide,by decide⟩
   have slot (k : Nat) : w.Slot k ↔ k ∈ [1,130,131,132,1710,151,1300,1301,1302,1303] := by
     unfold Site.Slot
     simp only [w, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
     rw [show wadd 130 1 = 131 by decide, show wadd 130 2 = 132 by decide,
       show wadd (1300 + 2 * (0 % 2)) 1 = 1301 by decide, show wadd (1300 + 2 * (1 % 2)) 1 = 1303 by decide]
     constructor <;> intro h <;> omega
-  refine ⟨w,⟨by decide,by decide,by decide,⟨by decide,by decide⟩,by rw [slot]; decide⟩,rfl,
+  refine ⟨w,by unfold SlotsApart Site.spans Span.Apart; decide,rfl,
     fun cd h even zero named => ?_⟩
   have m (id : Nat) : marketAt cd id = 130 := parity_pair h (by decide) _
   have q (id a : Nat) : positionAt cd id a = 1300 + 2 * (a % 2) := by
@@ -670,7 +670,7 @@ theorem Proof.borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
 /-- `lltvSmallerThanWad` says something where `L` is 100% or more: all of its
     premises hold together there, for any such `L`. -/
 theorem Proof.lltv_premises (L : Nat) (big : WAD.val ≤ L) (lt : L < W) : ∃ (w : Site) (cd : TxCall) (s : Own),
-    w.Apart ∧ w.Meets cd ∧ (recipientOf s).val ∈ w.accounts ∧ hashPair cd L 5 ∈ w.extra ∧
+    SlotsApart w.spans ∧ w.Meets cd ∧ (recipientOf s).val ∈ w.accounts ∧ hashPair cd L 5 ∈ w.extra ∧
       s.slot (hashPair cd L 5) % W ≠ 1 := by
   obtain ⟨w,ap,on,all⟩ := sites_hold
   obtain ⟨meets,_,_,limits⟩ := all {borrower with chain.hash := parity, caller := 0} rfl (by decide) (by decide)

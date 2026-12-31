@@ -301,6 +301,9 @@ structure Site where
   seat : Nat → Nat
   accounts : List Nat
   extra : List Nat
+  market_lt : market < W
+  seat_lt : ∀ a ∈ accounts, seat a < W
+  extra_lt : ∀ q ∈ extra, q < W
 
 namespace Site
 
@@ -308,13 +311,11 @@ namespace Site
 def Slot (w : Site) (k : Nat) : Prop := k ∈ 1 :: w.market :: wadd w.market 1 :: wadd w.market 2 :: w.extra ∨
   ∃ a ∈ w.accounts, k = w.seat a ∨ k = wadd (w.seat a) 1
 
-/-- No two of the watched slots are the same, and the owner is in none. -/
-structure Apart (w : Site) : Prop where
-  market : w.market < W ∧ ∀ i, i < 3 → wadd w.market i ≠ 1
-  seats : ∀ a ∈ w.accounts, w.seat a < W
-  extra : ∀ q ∈ w.extra, q < W ∧ q ≠ 1 ∧ ∀ i, i < 3 → q ≠ wadd w.market i
-  accounts : ApartOn w.seat 2 w.accounts (1 :: w.market :: wadd w.market 1 :: wadd w.market 2 :: w.extra)
-  owner : ¬ w.Slot 0
+/-- One owner, one fee recipient, three market words, two words per
+    listed account and the additional flags named in the claim. -/
+def spans (w : Site) : List Span :=
+  ⟨0,1⟩ :: ⟨1,1⟩ :: ⟨w.market,3⟩ ::
+    (w.accounts.map fun a => ⟨w.seat a,2⟩) ++ w.extra.map (⟨·,1⟩)
 
 /-- What is asked of a call. It works on the watched market, or on one with
     none of the watched slots, and the account that it names in the watched one

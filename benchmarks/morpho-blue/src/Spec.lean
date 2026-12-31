@@ -220,7 +220,7 @@ theorem owner_stays {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : �
   @Proof.owner_stays w ap ok clean cd s c i o is
 
 section Rules
-variable {w : Site} (ap : w.Apart) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
+variable {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
   (s : Own) (c : w.Meets cd)
 include ap meets c
 
@@ -282,11 +282,11 @@ end
 
 end Rules
 
-theorem books_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) :
+theorem books_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) :
     Books w s ∧ Fair w s ∧ Covered w s :=
   @Proof.books_fresh w ap zero s empty
 
-theorem books_created {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (allowed : Allowed) (image args : List Nat)
+theorem books_created {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (allowed : Allowed) (image args : List Nat)
     (cd : TxCall) (s : Own) (empty : ∀ q, s.slot q = 0) :
     Run.wp allowed (create image args cd s) (Leaves fun t => Books w t ∧ Fair w t ∧ Covered w t) :=
   @Proof.books_created w ap zero allowed image args cd s empty
@@ -296,10 +296,10 @@ theorem lltv_created (allowed : Allowed) (image args : List Nat) (cd : TxCall) (
     Run.wp allowed (create image args cd s) (Leaves fun t => t.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :=
   @Proof.lltv_created allowed image args cd s empty L apart
 
-theorem solid_upheld (w : Site) (ap : w.Apart) : Upholds w.Meets (Solid w) dispatch :=
+theorem solid_upheld (w : Site) (ap : SlotsApart w.spans) : Upholds w.Meets (Solid w) dispatch :=
   @Proof.solid_upheld w ap
 
-theorem solid_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own)
+theorem solid_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (s : Own)
     (empty : ∀ q, q ≠ 0 → s.slot q = 0) : Solid w s :=
   @Proof.solid_fresh w ap zero s empty
 
@@ -427,19 +427,19 @@ theorem runtime_claim {allowed : Allowed} {post : Resolved → Prop} (cd : TxCal
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp allowed post := by
   tx_runtime h
 
-theorem runtime_books {w : Site} (ap : w.Apart) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd)
+theorem runtime_books {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd)
     (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator) (c : w.Meets cd) (i : Books w s) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok)) (Leaves (Books w)) := by
   tx_runtime (books_kept ap ok meets cd s c i)
 
-theorem runtime_borrowLessThanSupply {w : Site} (ap : w.Apart) (ok : TxCall → Bool)
+theorem runtime_borrowLessThanSupply {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool)
     (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall) (s : Own) (separator : Bytes32)
     (own : Deployed cd separator) (c : w.Meets cd) (i : Covered w s) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok))
       (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ borrowAssets t w.market ≤ supplyAssets t w.market) := by
   tx_runtime (borrowLessThanSupply ap ok meets cd s c i)
 
-theorem runtime_lltvSmallerThanWad {w : Site} (ap : w.Apart) (ok : TxCall → Bool)
+theorem runtime_lltvSmallerThanWad {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool)
     (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall) (s : Own) (separator : Bytes32)
     (own : Deployed cd separator) (c : w.Meets cd) (listed : (recipientOf s).val ∈ w.accounts) {L : Nat}
     (at_ : WAD.val ≤ L → hashPair cd L 5 ∈ w.extra) (i : s.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :
@@ -611,7 +611,7 @@ theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.has
     Clean w cd ∧ ∀ id who, w.market = marketAt cd id ∧ Apart (marketAt cd id) (positionAt cd id who) :=
   @Proof.premises_hold
 
-theorem sites_hold : ∃ w : Site, w.Apart ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →
+theorem sites_hold : ∃ w : Site, SlotsApart w.spans ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →
     (Address.ofWord cd.sender).val % 2 = 0 → (Address.ofWord (cd.toCall 4)).val = 0 →
     (∀ who, accountOf cd = some who → who.val ∈ [0,1]) →
     w.Meets cd ∧ Stranger w ⟨1,by decide⟩ cd ∧ (∀ id a, w.market = marketAt cd id ∧ w.seat a = positionAt cd id a) ∧
@@ -625,7 +625,7 @@ theorem borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
   @Proof.borrow_premises
 
 theorem lltv_premises (L : Nat) (big : WAD.val ≤ L) (lt : L < W) : ∃ (w : Site) (cd : TxCall) (s : Own),
-    w.Apart ∧ w.Meets cd ∧ (recipientOf s).val ∈ w.accounts ∧ hashPair cd L 5 ∈ w.extra ∧
+    SlotsApart w.spans ∧ w.Meets cd ∧ (recipientOf s).val ∈ w.accounts ∧ hashPair cd L 5 ∈ w.extra ∧
       s.slot (hashPair cd L 5) % W ≠ 1 :=
   @Proof.lltv_premises L big lt
 

@@ -715,6 +715,57 @@ private theorem cut_address (n : Nat) : Address.ofWord (n % 2^160) = Address.ofW
   rwa [address_word] at this
 
 namespace Site
+/-- No two of the watched slots are the same, and the owner is in none. -/
+structure Disjoint (w : Site) : Prop where
+  market : w.market < W ∧ ∀ i, i < 3 → wadd w.market i ≠ 1
+  seats : ∀ a ∈ w.accounts, w.seat a < W
+  extra : ∀ q ∈ w.extra, q < W ∧ q ≠ 1 ∧ ∀ i, i < 3 → q ≠ wadd w.market i
+  accounts : ApartOn w.seat 2 w.accounts (1 :: w.market :: wadd w.market 1 :: wadd w.market 2 :: w.extra)
+  owner : ¬ w.Slot 0
+
+/-- The old field-by-field facts follow from one finite footprint. -/
+theorem disjoint {w : Site} (h : SlotsApart w.spans) : w.Disjoint := by
+  obtain ⟨zero,h⟩ := List.pairwise_cons.mp h
+  obtain ⟨one,h⟩ := List.pairwise_cons.mp h
+  obtain ⟨market,h⟩ := List.pairwise_cons.mp h
+  obtain ⟨accounts,_,other⟩ := List.pairwise_append.mp h
+  have zm := zero ⟨w.market,3⟩ (by simp)
+  have om := one ⟨w.market,3⟩ (by simp)
+  have ze (q) (mem : q ∈ w.extra) := zero ⟨q,1⟩ (by simp [mem])
+  have oe (q) (mem : q ∈ w.extra) := one ⟨q,1⟩ (by simp [mem])
+  have me (q) (mem : q ∈ w.extra) := market ⟨q,1⟩ (by simp [mem])
+  have seat (a) (mem : a ∈ w.accounts) :
+      (⟨w.seat a,2⟩ : Span) ∈ (w.accounts.map fun x => (⟨w.seat x,2⟩ : Span)) :=
+    List.mem_map_of_mem mem
+  have home (a) (mem : a ∈ w.accounts) (i) (hi : i < 2) : wadd (w.seat a) i ≠ 0 :=
+    (zero _ (by exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ (seat a mem)))) 0
+      (Nat.zero_lt_succ _) i hi).symm
+  refine ⟨⟨w.market_lt,fun i hi => (om 0 (Nat.zero_lt_succ _) i hi).symm⟩,w.seat_lt,?_,⟨List.pairwise_map.mp accounts,?_⟩,?_⟩
+  · intro q mem
+    have e := first_slot (w.extra_lt q mem)
+    exact ⟨w.extra_lt q mem, e ▸ (oe q mem 0 (Nat.zero_lt_succ _) 0 (Nat.zero_lt_succ _)).symm,
+      fun i hi => e ▸ ((me q mem).symm 0 (Nat.zero_lt_succ _) i hi)⟩
+  · intro a mem i hi bad
+    have listed := List.mem_append_left (w.extra.map fun q => (⟨q,1⟩ : Span)) (seat a mem)
+    have far := (market _ listed).symm i hi
+    simp only [List.mem_cons] at bad
+    rcases bad with eq | eq | eq | eq | eq
+    · exact (one _ (List.mem_cons_of_mem _ listed) 0 (Nat.zero_lt_succ _) i hi).symm eq
+    · exact far 0 (Nat.zero_lt_succ _) (eq.trans (first_slot w.market_lt).symm)
+    · exact far 1 (by change 1 < 3; decide) eq
+    · exact far 2 (Nat.lt_succ_self _) eq
+    · exact other _ (seat a mem) _ (List.mem_map_of_mem eq) i hi 0 (Nat.zero_lt_succ _) (first_slot (w.extra_lt _ eq)).symm
+  · rintro (fixed | ⟨a,mem,e | e⟩)
+    · simp only [List.mem_cons] at fixed
+      rcases fixed with e | e | e | e | e
+      · exact absurd e (by decide)
+      · exact zm 0 (Nat.zero_lt_succ _) 0 (Nat.zero_lt_succ _) (e.trans (first_slot w.market_lt).symm)
+      · exact zm 0 (Nat.zero_lt_succ _) 1 (by change 1 < 3; decide) e
+      · exact zm 0 (Nat.zero_lt_succ _) 2 (Nat.lt_succ_self _) e
+      · exact ze 0 e 0 (Nat.zero_lt_succ _) 0 (Nat.zero_lt_succ _) rfl
+    · exact home a mem 0 (by decide) ((first_slot (w.seat_lt a mem)).trans e.symm)
+    · exact home a mem 1 (by decide) e.symm
+
 
 variable {w : Site} {s t : Own}
 
@@ -722,29 +773,29 @@ theorem Slot.fixed {k : Nat} (h : k ∈ 1 :: w.market :: wadd w.market 1 :: wadd
     .inl h
 
 /-- The words read the same where the watched slots do. -/
-theorem still_but (ap : w.Apart) (same : ∀ k, w.Slot k → k ≠ 1 → t.slot k % W = s.slot k % W)
+theorem still_but (ap : SlotsApart w.spans) (same : ∀ k, w.Slot k → k ≠ 1 → t.slot k % W = s.slot k % W)
     (recipient : recipientOf t = recipientOf s ∨ (recipientOf t).val ∈ w.accounts) : w.Still s t := by
-  have m0 := ap.market.2 0 (by decide)
-  rw [first_slot ap.market.1] at m0
-  refine ⟨recipient,fun q h => same q (.inl ?_) (ap.extra q h).2.1,fun a h => ?_,⟨?_,?_⟩,⟨?_,?_⟩,.inl ?_⟩
+  have m0 := (Site.disjoint ap).market.2 0 (by decide)
+  rw [first_slot (Site.disjoint ap).market.1] at m0
+  refine ⟨recipient,fun q h => same q (.inl ?_) ((Site.disjoint ap).extra q h).2.1,fun a h => ?_,⟨?_,?_⟩,⟨?_,?_⟩,.inl ?_⟩
   · simp [h]
-  · have g0 := ap.accounts.rest _ h 0 (by decide)
-    have g1 := ap.accounts.rest _ h 1 (by decide)
-    rw [first_slot (ap.seats a h)] at g0
+  · have g0 := (Site.disjoint ap).accounts.rest _ h 0 (by decide)
+    have g1 := (Site.disjoint ap).accounts.rest _ h 1 (by decide)
+    rw [first_slot ((Site.disjoint ap).seats a h)] at g0
     simp only [List.mem_cons, not_or] at g0 g1
     unfold words supplyShares borrowShares collateral
     rw [same (Position.supplyShares (w.seat a)) (.inr ⟨a,h,.inl rfl⟩) g0.1,
       same (Position.borrowShares (w.seat a)) (.inr ⟨a,h,.inr rfl⟩) g1.1]
   · unfold supplyTotal; rw [same (Market.totalSupplyShares w.market) (.inl (by simp [Market.totalSupplyShares])) m0]
   · unfold borrowTotal
-    rw [same (Market.totalBorrowShares w.market) (.inl (by simp [Market.totalBorrowShares])) (ap.market.2 1
+    rw [same (Market.totalBorrowShares w.market) (.inl (by simp [Market.totalBorrowShares])) ((Site.disjoint ap).market.2 1
         (by decide))]
   · unfold supplyAssets; rw [same (Market.totalSupplyAssets w.market) (.inl (by simp [Market.totalSupplyAssets])) m0]
   · unfold borrowAssets
-    rw [same (Market.totalBorrowAssets w.market) (.inl (by simp [Market.totalBorrowAssets])) (ap.market.2 1
+    rw [same (Market.totalBorrowAssets w.market) (.inl (by simp [Market.totalBorrowAssets])) ((Site.disjoint ap).market.2 1
         (by decide))]
-  · unfold feeOf; rw [same (Market.fee w.market) (.inl (by simp [Market.fee])) (ap.market.2 2 (by decide))]
-theorem still (ap : w.Apart) (same : ∀ k, w.Slot k → t.slot k % W = s.slot k % W) : w.Still s t :=
+  · unfold feeOf; rw [same (Market.fee w.market) (.inl (by simp [Market.fee])) ((Site.disjoint ap).market.2 2 (by decide))]
+theorem still (ap : SlotsApart w.spans) (same : ∀ k, w.Slot k → t.slot k % W = s.slot k % W) : w.Still s t :=
   still_but ap (fun k h _ => same k h) (.inl (by unfold recipientOf; rw [same 1 (.inl List.mem_cons_self)]))
 end Site
 
@@ -753,7 +804,7 @@ variable {w : Site} {s t : Own} {cd : TxCall}
 
 /-- The invariant of a site needs two things: that it reads the watched words
     alone, and that one step of interest or of a method keeps it. -/
-theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ s, I s → (recipientOf s).val ∈ w.accounts)
+theorem closed (ap : SlotsApart w.spans) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ s, I s → (recipientOf s).val ∈ w.accounts)
     (still : ∀ s t, I s → w.Still s t → I t)
     (moved : ∀ seen s t who, I seen → I s → w.Moved who s t →
       Accrued (bookOf s w.market (w.seat who.val)) (bookOf t w.market (w.seat who.val)) ∨ accountOf cd = some who ∧
@@ -763,7 +814,7 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
   have off {s t : Own} {k v : Nat} (free : ¬ w.Slot k) (is : t.slot = (s.sstore k v).slot) : w.Still s t :=
     Site.still ap fun x h => by rw [is, slot_other (q := k) fun e => free (e ▸ h)]
   have one : w.Slot 1 := .inl List.mem_cons_self
-  have seat0 {a : Nat} (h : a ∈ w.accounts) : wadd (w.seat a) 0 = w.seat a := first_slot (ap.seats a h)
+  have seat0 {a : Nat} (h : a ∈ w.accounts) : wadd (w.seat a) 0 = w.seat a := first_slot ((Site.disjoint ap).seats a h)
   -- A step on the market that the call names.
   have step {seen s t : Own} {who : Address} (j : I seen) (i : I s)
       (named : who.val ∈ w.accounts ∨ accountOf cd = some who)
@@ -776,26 +827,26 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
     rcases c.market with ⟨em,eq,on⟩ | ⟨fm,fq⟩
     · have mem : who.val ∈ w.accounts := named.elim (fun h => h) (on who)
       rw [em, eq _ mem] at rest change
-      have far (i : Nat) (lt : i < 2) := ap.accounts.rest _ mem i lt
+      have far (i : Nat) (lt : i < 2) := (Site.disjoint ap).accounts.rest _ mem i lt
       have f0 := far 0 (by decide)
       have f1 := far 1 (by decide)
       rw [seat0 mem] at f0
       simp only [List.mem_cons, not_or] at f0 f1
-      have q01 : w.seat who.val ≠ wadd (w.seat who.val) 1 := (second (ap.seats _ mem)).1
-      have m := second ap.market.1
+      have q01 : w.seat who.val ≠ wadd (w.seat who.val) 1 := (second ((Site.disjoint ap).seats _ mem)).1
+      have m := second (Site.disjoint ap).market.1
       refine moved seen s t who j i ⟨mem,?_,fun q h => ?_,fun a h ne => ?_⟩ (change ?_)
-      · have m0 := ap.market.2 0 (by decide)
-        rw [first_slot ap.market.1] at m0
+      · have m0 := (Site.disjoint ap).market.2 0 (by decide)
+        rw [first_slot (Site.disjoint ap).market.1] at m0
         unfold recipientOf
-        rw [rest 1 m0.symm (ap.market.2 1 (by decide)).symm (ap.market.2 2 (by decide)).symm (Ne.symm f0.1)
+        rw [rest 1 m0.symm ((Site.disjoint ap).market.2 1 (by decide)).symm ((Site.disjoint ap).market.2 2 (by decide)).symm (Ne.symm f0.1)
             (Ne.symm f1.1)]
-      · have m0 := (ap.extra q h).2.2 0 (by decide)
-        rw [first_slot ap.market.1] at m0
-        rw [rest q m0 ((ap.extra q h).2.2 1 (by decide)) ((ap.extra q h).2.2 2 (by decide))
+      · have m0 := ((Site.disjoint ap).extra q h).2.2 0 (by decide)
+        rw [first_slot (Site.disjoint ap).market.1] at m0
+        rw [rest q m0 (((Site.disjoint ap).extra q h).2.2 1 (by decide)) (((Site.disjoint ap).extra q h).2.2 2 (by decide))
           (fun e => f0.2.2.2.2 (e ▸ h)) (fun e => f1.2.2.2.2 (e ▸ h))]
-      · have g0 := ap.accounts.rest _ h 0 (by decide)
-        have g1 := ap.accounts.rest _ h 1 (by decide)
-        have n (i j : Nat) (hi : i < 2) (hj : j < 2) := ap.accounts.ne h mem ne hi hj
+      · have g0 := (Site.disjoint ap).accounts.rest _ h 0 (by decide)
+        have g1 := (Site.disjoint ap).accounts.rest _ h 1 (by decide)
+        have n (i j : Nat) (hi : i < 2) (hj : j < 2) := (Site.disjoint ap).accounts.ne h mem ne hi hj
         have n00 := n 0 0 (by decide) (by decide)
         have n01 := n 0 1 (by decide) (by decide)
         have n10 := n 1 0 (by decide) (by decide)
@@ -826,13 +877,13 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
         feeOf t (marketAt cd (idOf cd (paramsOf cd))) ≤ MAX_FEE.val) : w.Still s t := by
     rcases c.market with ⟨em,_⟩ | ⟨fm,_⟩
     · rw [em] at rest fee
-      have m := second ap.market.1
+      have m := second (Site.disjoint ap).market.1
       have two {k : Nat} (h : w.Slot k) (ne : k ≠ wadd w.market 2) : t.slot k = s.slot k := rest k h ne
       refine ⟨.inl ?_,fun q h => ?_,fun a h => ?_,⟨?_,?_⟩,⟨?_,?_⟩,fee⟩
-      · unfold recipientOf; rw [two one (ap.market.2 2 (by decide)).symm]
-      · rw [two (.inl (by simp [h])) ((ap.extra q h).2.2 2 (by decide))]
-      · have g0 := ap.accounts.rest _ h 0 (by decide)
-        have g1 := ap.accounts.rest _ h 1 (by decide)
+      · unfold recipientOf; rw [two one ((Site.disjoint ap).market.2 2 (by decide)).symm]
+      · rw [two (.inl (by simp [h])) (((Site.disjoint ap).extra q h).2.2 2 (by decide))]
+      · have g0 := (Site.disjoint ap).accounts.rest _ h 0 (by decide)
+        have g1 := (Site.disjoint ap).accounts.rest _ h 1 (by decide)
         rw [seat0 h] at g0
         simp only [List.mem_cons, not_or] at g0 g1
         unfold words supplyShares borrowShares collateral
@@ -866,7 +917,7 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
       · refine third (fun k h ne => rest k ne (far h)) (.inl (same (far ?_)))
         rw [em]; exact .inl (by simp)
       · exact Site.still ap fun k h => by rw [rest k (fun e => fm 2 (by decide) (e ▸ h)) (far h)]
-    | owner new is => exact still s t i (off ap.owner is)
+    | owner new is => exact still s t i (off (Site.disjoint ap).owner is)
     | recipient called is =>
       refine still s t i (Site.still_but ap (fun k _ ne => by rw [is, slot_other ne]) (.inr ?_))
       have new : recipientOf t = Address.ofWord (cd.toCall 4) := by
@@ -884,11 +935,11 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
         rw [is, slot_other fun e : x = allowedAt cd _ _ => a (e ▸ h), slot_other fun e : x = nonceAt cd _ => n
             (e ▸ h)])
   · rcases c.market with ⟨em,_⟩ | ⟨fm,_⟩
-    · rw [em]; exact ap.market.2 k lt
+    · rw [em]; exact (Site.disjoint ap).market.2 k lt
     · exact fun e => fm k lt (e ▸ one)
   · rcases c.market with ⟨_,eq,_⟩ | ⟨_,fq⟩
     · rw [eq _ (listed s i)]
-      exact fun e => ap.accounts.rest _ (listed s i) k lt (e ▸ List.mem_cons_self)
+      exact fun e => (Site.disjoint ap).accounts.rest _ (listed s i) k lt (e ▸ List.mem_cons_self)
     · exact fun e => fq _ (.inl (listed s i)) k lt (e ▸ one)
 end Site
 
@@ -905,9 +956,9 @@ private theorem Still.listed (h : w.Still s t) (r : (recipientOf s).val ∈ w.ac
 theorem books_still (h : w.Still s t) (i : Books w s) : Books w t :=
   ⟨h.listed i.recipient,i.supply.kept h.totals.1 fun a m => congrArg (·.1) (h.words a m),
     i.borrow.kept h.totals.2 fun a m => congrArg (·.2.1) (h.words a m)⟩
-theorem books_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Books w) cd ∧ Low (Books w) cd := by
+theorem books_closed (ap : SlotsApart w.spans) (c : w.Meets cd) : Closed (Books w) cd ∧ Low (Books w) cd := by
   refine closed ap c (fun _ i => i.recipient) (fun _ _ i h => books_still h i) fun seen s t who j i m h => ?_
-  have nodup := ap.accounts.distinct (by decide)
+  have nodup := (Site.disjoint ap).accounts.distinct (by decide)
   suffices supplyTotal t w.market + supplyShares s (w.seat who.val) = supplyTotal s w.market + supplyShares t
       (w.seat who.val) ∧
       borrowTotal t w.market + borrowShares s (w.seat who.val) = borrowTotal s w.market + borrowShares t
@@ -922,7 +973,7 @@ theorem books_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Books w) cd ∧ L
 
 theorem covered_still (h : w.Still s t) (i : Covered w s) : Covered w t :=
   ⟨h.listed i.recipient,by rw [h.assets.1, h.assets.2]; exact i.assets⟩
-theorem covered_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Covered w) cd ∧ Low (Covered w) cd := by
+theorem covered_closed (ap : SlotsApart w.spans) (c : w.Meets cd) : Closed (Covered w) cd ∧ Low (Covered w) cd := by
   refine closed ap c (fun _ i => i.recipient) (fun _ _ i h => covered_still h i) fun seen s t who j i m h => ?_
   have le := i.assets
   suffices borrowAssets t w.market ≤ supplyAssets t w.market from ⟨m.recipient ▸ i.recipient,this⟩
@@ -932,7 +983,7 @@ theorem covered_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Covered w) cd �
 
 theorem fair_still (h : w.Still s t) (i : Fair w s) : Fair w t :=
   ⟨h.listed i.recipient,h.fee.elim (fun e => e ▸ i.fee) fun le => le⟩
-theorem fair_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Fair w) cd ∧ Low (Fair w) cd := by
+theorem fair_closed (ap : SlotsApart w.spans) (c : w.Meets cd) : Closed (Fair w) cd ∧ Low (Fair w) cd := by
   refine closed ap c (fun _ i => i.recipient) (fun _ _ i h => fair_still h i) fun seen s t who j i m h => ?_
   suffices feeOf t w.market = feeOf s w.market from ⟨m.recipient ▸ i.recipient,this ▸ i.fee⟩
   rcases h with ⟨_,_,y⟩ | ⟨_,h⟩
@@ -941,7 +992,7 @@ theorem fair_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Fair w) cd ∧ Low
 
 theorem stays_still {q v : Nat} (mem : q ∈ w.extra) (h : w.Still s t) (i : Stays w q v s) : Stays w q v t :=
   ⟨h.listed i.recipient,(h.extra q mem).trans i.word⟩
-theorem stays_closed (ap : w.Apart) (c : w.Meets cd) {q v : Nat} (mem : q ∈ w.extra) :
+theorem stays_closed (ap : SlotsApart w.spans) (c : w.Meets cd) {q v : Nat} (mem : q ∈ w.extra) :
     Closed (Stays w q v) cd ∧ Low (Stays w q v) cd :=
   closed ap c (fun _ i => i.recipient) (fun _ _ i h => stays_still mem h i) fun _ _ _ _ _ i m _ =>
     ⟨m.recipient ▸ i.recipient,(m.extra q mem).trans i.word⟩
@@ -954,7 +1005,7 @@ theorem holds_still (mem : who.val ∈ w.accounts) (h : w.Still s t) (i : Holds 
   exact ⟨h.listed i.recipient,fun q m => h.extra q m ▸ i.flags q m,by rw [e.1, e.2.1, e.2.2]; exact i.words⟩
 /-- What strangers do to an account: it has no less supplied, owes no more and
     has no less collateral, unless it is liquidated. -/
-theorem holds_closed (ap : w.Apart) (c : w.Meets cd) (mem : who.val ∈ w.accounts) (stranger : Stranger w who cd)
+theorem holds_closed (ap : SlotsApart w.spans) (c : w.Meets cd) (mem : who.val ∈ w.accounts) (stranger : Stranger w who cd)
     (better : ∀ {a b c a' b' c'}, K a b c → a ≤ a' → b' ≤ b → c ≤ c' → K a' b' c')
     (liquidated : Prelude.selector cd.toCall = 0xd8eabcb8 → accountOf cd = some who →
       ∀ {a b c b' c'}, K a b c → b ≠ 0 → b' ≤ b → K a b' c') : Closed (Holds w who K) cd ∧ Low (Holds w who K) cd :=
@@ -991,22 +1042,22 @@ theorem holds_closed (ap : w.Apart) (c : w.Meets cd) (mem : who.val ∈ w.accoun
 end Site
 
 /-- Storage that reads the same. -/
-theorem Site.still_same {w : Site} (ap : w.Apart) {s t : Own} (same : Own.Same s t) : w.Still s t := by
+theorem Site.still_same {w : Site} (ap : SlotsApart w.spans) {s t : Own} (same : Own.Same s t) : w.Still s t := by
   refine Site.still ap fun k h => same.slot k ?_
   rcases h with h | ⟨a,mem,rfl | rfl⟩
   · simp only [List.mem_cons] at h
     rcases h with rfl | rfl | rfl | rfl | h
     · decide
-    · exact ap.market.1
+    · exact (Site.disjoint ap).market.1
     · exact Nat.mod_lt _ (by decide)
     · exact Nat.mod_lt _ (by decide)
-    · exact (ap.extra _ h).1
-  · exact ap.seats a mem
+    · exact ((Site.disjoint ap).extra _ h).1
+  · exact (Site.disjoint ap).seats a mem
   · exact Nat.mod_lt _ (by decide)
 
 /-- An invariant that the steps of each picked call keep holds after every
     call and every call that its callees make meanwhile. -/
-theorem every_call {w : Site} (ap : w.Apart) {I : Own → Prop} (still : ∀ {s t}, w.Still s t → I s → I t)
+theorem every_call {w : Site} (ap : SlotsApart w.spans) {I : Own → Prop} (still : ∀ {s t}, w.Still s t → I s → I t)
     (ok : TxCall → Bool) (closed : ∀ cd, ok cd = true → Closed I cd ∧ Low I cd) (cd : TxCall) (s : Own)
     (c : Closed I cd ∧ Low I cd) (i : I s) : Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves I) := by
   refine Run.wp_reentered (fun same => still (Site.still_same ap same)) (fun cd s i => ?_)
@@ -1028,7 +1079,7 @@ that its callees make to Morpho meanwhile. The names are those of the rules
 that Certora proves of the original. -/
 
 section Rules
-variable {w : Site} (ap : w.Apart) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
+variable {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
   (s : Own) (c : w.Meets cd)
 include ap meets c
 
@@ -1137,9 +1188,9 @@ end Rules
 
 /-- Before the first market is made, with the account 0, the first fee
     recipient, on the list. -/
-theorem Proof.books_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) :
+theorem Proof.books_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) :
     Books w s ∧ Fair w s ∧ Covered w s := by
-  have none {k : Nat} (h : w.Slot k) : s.slot k = 0 := empty k fun e => ap.owner (e ▸ h)
+  have none {k : Nat} (h : w.Slot k) : s.slot k = 0 := empty k fun e => (Site.disjoint ap).owner (e ▸ h)
   have to : (recipientOf s).val ∈ w.accounts := by
     unfold recipientOf; rw [empty 1 (by decide)]; exact zero
   refine ⟨⟨to,.empty ?_ fun a h => ?_,.empty ?_ fun a h => ?_⟩,⟨to,?_⟩,to,?_⟩
@@ -1157,7 +1208,7 @@ theorem Proof.books_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s
     rw [show s.slot (Market.totalBorrowAssets w.market) = 0 from none (.inl (by simp
         [Market.totalBorrowAssets]))]; exact Nat.zero_le _
 
-theorem Proof.books_created {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (allowed : Allowed) (image args : List Nat)
+theorem Proof.books_created {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (allowed : Allowed) (image args : List Nat)
     (cd : TxCall) (s : Own) (empty : ∀ q, s.slot q = 0) :
     Run.wp allowed (create image args cd s) (Leaves fun t => Books w t ∧ Fair w t ∧ Covered w t) :=
   construct_leaves allowed image args cd s empty fun t none _ => books_fresh ap zero t none
@@ -1213,20 +1264,20 @@ theorem dispatch_plain (cd : TxCall) (s : Own) :
     exact Tx.Plain.reads _
 
 /-- Every invariant above by itself, for the calls that `ok` picks. -/
-theorem Site.upholds {w : Site} (ap : w.Apart) {I : Own → Prop} {ok : TxCall → Prop}
+theorem Site.upholds {w : Site} (ap : SlotsApart w.spans) {I : Own → Prop} {ok : TxCall → Prop}
     (still : ∀ {s t}, w.Still s t → I s → I t) (closed : ∀ cd, ok cd → Closed I cd ∧ Low I cd) :
     Upholds ok I dispatch where
   same same := still (Site.still_same ap same)
   plain cd s _ := dispatch_plain cd s
   ends cd _ picked i := call_effects (closed cd picked).1 (closed cd picked).2 i
 
-private theorem unset_closed {w : Site} {cd : TxCall} (ap : w.Apart) (c : w.Meets cd) :
+private theorem unset_closed {w : Site} {cd : TxCall} (ap : SlotsApart w.spans) (c : w.Meets cd) :
     Closed (fun s => (recipientOf s).val ∈ w.accounts ∧ ∀ q ∈ w.extra, s.slot q % W ≠ 1) cd :=
   (Site.closed ap c (fun _ i => i.1) (fun _ _ i h =>
       ⟨h.recipient.elim (fun e => e ▸ i.1) id,fun q mem => h.extra q mem ▸ i.2 q mem⟩)
     fun _ _ _ _ _ i m _ => ⟨m.recipient ▸ i.1,fun q mem => m.extra q mem ▸ i.2 q mem⟩).1
 
-theorem Proof.solid_upheld (w : Site) (ap : w.Apart) : Upholds w.Meets (Solid w) dispatch := by
+theorem Proof.solid_upheld (w : Site) (ap : SlotsApart w.spans) : Upholds w.Meets (Solid w) dispatch := by
   tarn_invariant [Site.upholds ap (fun h i => ⟨Site.books_still h i.books,Site.fair_still h i.fair,Site.covered_still h i.covered,
     fun q mem => h.extra q mem ▸ i.flags q mem⟩) (fun cd c => ?_)]
   have b := Site.books_closed ap c
@@ -1236,10 +1287,10 @@ theorem Proof.solid_upheld (w : Site) (ap : w.Apart) : Upholds w.Meets (Solid w)
     b.2.1,fun s i => b.2.2 s i.books⟩
 
 /-- Before the first market is made. -/
-theorem Proof.solid_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own)
+theorem Proof.solid_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.accounts) (s : Own)
     (empty : ∀ q, q ≠ 0 → s.slot q = 0) : Solid w s :=
   have ⟨books,fair,covered⟩ := books_fresh ap zero s empty
   ⟨books,fair,covered,fun q mem => by
-    rw [empty q fun e => ap.owner (e ▸ .inl (by simp [mem]))]; decide⟩
+    rw [empty q fun e => (Site.disjoint ap).owner (e ▸ .inl (by simp [mem]))]; decide⟩
 
 end MorphoSpec
