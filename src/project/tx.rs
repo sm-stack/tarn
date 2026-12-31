@@ -390,6 +390,11 @@ fn scouted(trace: &str) -> bool {
     trace.lines().any(|line| line.starts_with(SCOUTED))
 }
 
+/// Either early exit can hide a fitting layout if the split is refused.
+fn skipped_search(trace: &str) -> bool {
+    scouted(trace) || trace.lines().any(|line| line.starts_with(crate::scout::SKIPPED_REGION))
+}
+
 /// Under `.lake`: the `join_after` that `contract` takes, which Main was last
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
@@ -1019,7 +1024,10 @@ impl Project {
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
         match lay(Asked { goal: Goal::Gas, ..asked }) {
             Ok((trace, size)) if self.fits_monolith(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
-            // Of two that do not fit the first says more: it was asked for.
+            // The gas attempt wrote the prices for splitting. Keep its estimate
+            // and its scout signal together so a refused split reopens it.
+            Ok((trace, size)) if skipped_search(&trace) => Ok((format!("{before}  [size] {why}: tried gas before splitting\n{trace}"), size)),
+            // Of two completed searches that do not fit the first says more.
             Ok(_) => first,
             Err(why) if no_layout(&*why) => first,
             // A search that ended otherwise says nothing of what there is.
@@ -1220,9 +1228,8 @@ impl Project {
             write_new("../out/Witness.trace", &trace)?;
             if self.allow_oversize || self.deposit(size) <= facets::limit() { break (trace, size); }
             if methods.is_empty() { methods = self.methods().unwrap_or_default(); }
-            let Cut::Refused(why) = self.cut(asked, &weights, &methods, &trace, size)? else { return Ok(()) };
-            let skipped = scouted(&trace) || trace.lines().any(|l| l.starts_with(crate::scout::SKIPPED_REGION));
-            if search == Search::Full || !skipped { return Err(why.into()); }
+            let Cut::Refused(why) = self.cut(asked, &weights, &methods, &trace, size, search)? else { return Ok(()) };
+            if search == Search::Full || !skipped_search(&trace) { return Err(why.into()); }
             // TxSplit overwrote Witness.graph and its prices. Regenerate both
             // from Main before trying the monolith or planning another split.
             eprintln!("  [split] {why}\n  [split] retrying the full search without scouting");
@@ -1272,7 +1279,7 @@ impl Project {
     /// The router and the facets of a code that is over the limit however much
     /// it shares. `trace` is of that code, which has `size` bytes.
     /// Return the reason for a layout refusal before installing any modules.
-    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<Cut> {
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize, search: Search) -> Result<Cut> {
         println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
@@ -1296,9 +1303,10 @@ impl Project {
             .replace("@FACET_ROOM@", &remote::room(limit, remote::Transfer::DelegateCall).to_string())
             .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
+        let mut command = lake_command();
+        if search == Search::Full { command.env(crate::scout::FULL_SEARCH, "1"); }
         let said = match optimized(
-            lake_command()
-                .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
+            command.args(["env", "lean", "--run", ".lake/TxSplit.lean"])
                 .arg(own_exe()?)
                 .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
                 .args(self.objective(asked, weights, false)),
@@ -1605,6 +1613,20 @@ mod tests {
         assert_eq!(both(seven, Err(none), Err(none)), Err(none.into()));
         // A build for gas is never made for size.
         assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
+    }
+
+    #[test]
+    fn a_gas_scout_after_an_oversize_build_for_size_keeps_its_estimate_and_signal() {
+        let p = project("opt = \"size\"");
+        for scout in ["  [split] scout 40000 B over 30720 B", "  [region] not kept: scout 40000 B over 30720 B"] {
+            let (trace, size) = p.within(p.asked(&Default::default()), |asked| match asked.goal {
+                Goal::Size => Ok(("size layout\nblocks 1".into(), 26000)),
+                Goal::Gas => Ok((scout.into(), 42000)),
+            }).unwrap();
+
+            assert_eq!(size, 42000);
+            assert!(trace.contains("size layout") && trace.contains(scout) && skipped_search(&trace), "{trace}");
+        }
     }
 
     #[test]

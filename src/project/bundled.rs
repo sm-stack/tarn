@@ -153,6 +153,9 @@ case " $* " in *" --fast 1 "*) kind=fast;; *" --replay 1 "*) kind=replay;; *) ki
 refuse() { echo refused >&2; exit 1; }
 once() { [ ! -e "$LOG.once" ] && touch "$LOG.once"; }
 schedule=../out/Witness.schedule
+if [ "$4 $kind" = "Witness full" ]; then
+  case " $* " in *" --scout "*) echo scout;; *) echo full;; esac >> "$LOG.router"
+fi
 if [ "$4 $kind" = "Witness replay" ]; then echo "replay $(cat $schedule)" >> "$LOG"; fi
 if [ "$MODE $4 $kind" = "back Witness full" ] && [ -e "$LOG.fits" ]; then refuse; fi
 if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
@@ -160,7 +163,7 @@ if [ "$MODE $4" = "facet Facet0" ] && once; then refuse; fi
 if [ -e "../out/$4.scout" ]; then exit 0; fi
 if [ "$4 $kind" = "Witness full" ]; then
   if [ -e "$LOG.fits" ]; then echo "back $(cat $schedule)" >> "$LOG"
-  elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le 736 ]; then
+  elif [ "$(tr -d '\n' < ../out/Witness.hex | wc -c)" -le "$((ROOM * 2))" ]; then
     touch "$LOG.fits"; echo "fits $(cat $schedule)" >> "$LOG"
   fi
 fi
@@ -185,7 +188,10 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
         String::from_utf8(out.stdout).unwrap()
     };
     // The split writes its script, and the one code has the price that it reads.
-    let log = build(&["build", "--no-verify"], "400");
+    let room = 320;
+    let limit = (room + 32).to_string(); // One immutable word follows the router.
+    let room = room.to_string();
+    let log = build(&["build", "--no-verify"], &limit);
     assert!(log.contains("[facets] the router, ") && log.contains("3 of 4 methods"), "{log}");
     build(&["build", "--no-verify"], "24576");
     let whole = fs::read(root.join("out/Witness.price")).unwrap();
@@ -198,8 +204,10 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
         fs::write(root.join("out/Witness.price"), &whole).unwrap();
         let log = root.join(format!("{mode}.log"));
         let out = lake(&root.join("src")).args(["env", "lean", "--run", ".lake/TxSplit.lean"]).arg(&between)
-            .args([&size.to_string(), "368", "400", "2", "--runs", "200", "--byte-gas", "1530", "--fit", "368"])
+            .args([&size.to_string(), &room, &limit, "2", "--runs", "200", "--byte-gas", "1530", "--fit", &room])
+            .env("ROOM", &room)
             .args(["--weight", "0xbff7a00b=100", "--weight", "0xb4bb58fb=2"])
+            .env("TARN_FULL_SEARCH", if mode == "recovery" { "1" } else { "0" })
             .env("TARN", env!("CARGO_BIN_EXE_tarn")).env("MODE", mode).env("LOG", &log).output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{mode}: {said}");
@@ -214,11 +222,19 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
 
     // Act
     let (kept, back, _) = split("none");
+    let (_, recovered, _) = split("recovery");
     let (refused, plain, _) = split("back");
     fs::write(&stale, "00").unwrap();
     let (facet, after_facet, facet_log) = split("facet");
     assert!(!stale.exists(), "a file of a refused facet stayed");
     let (shared, after_shared, shared_log) = split("shared");
+
+    // The first cut may scout. Every router on recovery needs a real layout.
+    let normal = fs::read_to_string(root.join("none.log.router")).unwrap();
+    let recovery = fs::read_to_string(root.join("recovery.log.router")).unwrap();
+    assert!(normal.starts_with("scout\n"), "{normal}");
+    assert!(!recovery.is_empty() && recovery.lines().all(|line| line == "full"), "{recovery}");
+    assert_eq!(back, recovered);
 
     // Assert: the views are in the router, or all three methods in the facet.
     let views = ["0x2c4e722e", "0x47799da8"];
@@ -238,7 +254,9 @@ fn a_router_that_methods_cannot_come_back_to_is_the_one_before() {
     // refused router left.
     for (log, refused_first) in [(facet_log, false), (shared_log, true)] {
         let of = |key: &str| log.lines().filter_map(|line| line.strip_prefix(key)).collect::<Vec<_>>();
-        let (fits, back, replayed) = (of("fits ")[0], of("back ")[0], of("replay "));
+        // The two views can return in separate rounds. Settlement starts
+        // with the schedule after the last successful refill.
+        let (fits, back, replayed) = (of("fits ")[0], *of("back ").last().unwrap(), of("replay "));
         assert_ne!(fits, back, "{log}");
         assert_eq!(replayed[0], if refused_first { back } else { fits }, "{log}");
         assert!(replayed.contains(&fits) && *replayed.last().unwrap() != back, "{log}");

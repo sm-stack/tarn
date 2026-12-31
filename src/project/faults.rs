@@ -39,6 +39,11 @@ case "$*" in
     echo graph > ../out/Witness.graph
     : > ../out/Witness.lean
     case "$*" in
+      *'--small 1'*)
+        echo "size ${TARN_FULL_SEARCH:-0}" >> ../exports
+        echo 000000000000000000 > ../out/Witness.hex
+        echo 'size layout'
+        echo 'blocks 1' ;;
       *'--scout '*)
         echo scout >> ../exports
         if test "$MODE" = region; then
@@ -49,28 +54,32 @@ case "$*" in
           echo '  [split] scout 12 B over 10 B'
         fi ;;
       *)
-        test "$TARN_FULL_SEARCH" = 1 && test ! -e ../out/Witness.scout && test ! -e ../out/Witness.hex || exit 2
+        test "$TARN_FULL_SEARCH" = 1 && test ! -e ../out/Witness.scout || exit 2
+        test "$MODE" = size || test ! -e ../out/Witness.hex || exit 2
         echo full >> ../exports
         if test "$MODE" = over; then echo 000000000000000000000000; else echo 00; fi > ../out/Witness.hex
         echo recovered
         echo 'blocks 1' ;;
     esac ;;
   *'--run .lake/TxSplit.lean '*)
-    echo split >> ../exports
+    echo "split ${TARN_FULL_SEARCH:-0}" >> ../exports
     echo ff > ../out/Witness.hex
     echo "uncaught exception: $FAILURE" >&2
     exit 1 ;;
   *) echo "unexpected Lake command $*" >&2; exit 2 ;;
 esac
 "#);
-        let output = command.env("TARN_SPLIT_LIMIT", "8").env("MODE", mode).env("FAILURE", failure)
-            .args(["build", "--no-verify"]).output().unwrap();
+        command.env_remove("TARN_FULL_SEARCH").env("TARN_SPLIT_LIMIT", "8").env("MODE", mode).env("FAILURE", failure)
+            .args(["build", "--no-verify"]);
+        if mode == "size" { command.args(["--opt", "size"]); }
+        let output = command.output().unwrap();
         let log = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), success, "{mode}: {log}");
         let bytes = tmp.path().join("out/Witness.hex");
         if success {
             assert_eq!(fs::read_to_string(bytes).unwrap().trim(), "00");
-            assert_eq!(fs::read_to_string(tmp.path().join("out/Witness.trace")).unwrap(), "recovered\nblocks 1\n");
+            let trace = fs::read_to_string(tmp.path().join("out/Witness.trace")).unwrap();
+            assert!(trace.ends_with("recovered\nblocks 1\n") && !trace.contains("scout"), "{trace}");
             assert!(!tmp.path().join("out/facets.json").exists());
         } else {
             assert!(!bytes.exists() && log.contains(failure), "{log}");
@@ -79,12 +88,14 @@ esac
     };
 
     // Both early exits get a second chance. A real failure gets none.
-    assert_eq!(run("witness", "tarn: the router has 12 B with no method left to move, and a code may have 8", true), "scout\nsplit\nfull\n");
-    assert_eq!(run("region", "a facet of one method has 15 B, and a code may have 8", true), "scout\nsplit\nfull\n");
-    assert_eq!(run("over", "no router within the limit", false), "scout\nsplit\nfull\nsplit\n");
+    assert_eq!(run("witness", "tarn: the router has 12 B with no method left to move, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    assert_eq!(run("region", "a facet of one method has 15 B, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    // Size misses by one byte both times. Gas only fits after the refused split.
+    assert_eq!(run("size", "no router within the limit", true), "size 0\nscout\nsplit 0\nsize 1\nfull\n");
+    assert_eq!(run("over", "no router within the limit", false), "scout\nsplit 0\nfull\nsplit 1\n");
     for why in ["the optimizer exited with 2, asked for Witness", "the optimizer exited with 101, asked for Facet0",
             "the optimizer exited with 137, asked for Witness", "cannot open Witness.price"] {
-        assert_eq!(run("witness", why, false), "scout\nsplit\n");
+        assert_eq!(run("witness", why, false), "scout\nsplit 0\n");
     }
 }
 
