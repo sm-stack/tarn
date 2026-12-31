@@ -332,6 +332,14 @@ fn scouted(trace: &str) -> bool {
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
+/// The automatic growth allowance for Main and the copy saved with
+/// the selected layout. Neither can authorize a change in semantics.
+const TURNS: &str = "turns";
+const TURN_PLAN: &str = "../out/Witness.turns";
+/// Bound the complete certificate as well as the copied source nodes.
+/// This includes live state at the cuts, which a term count cannot see.
+/// A 122 KiB witness with nested loops took 2.77 million KiB to check.
+const TURN_WITNESS: u64 = 128 * 1024;
 /// There too: the lock that Statements was last compiled with.
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
@@ -554,6 +562,8 @@ impl Project {
 
     /// Main reads the stamp during elaboration, including the first grade probe.
     pub(super) fn renew(&self, src: &Path) -> Result<()> {
+        let turns = fs::read_to_string(src.join(TURN_PLAN)).unwrap_or_default();
+        renew(&src.join(".lake"), TURNS, &turns, "Main")?;
         renew(&src.join(".lake"), READ, &self.join_key(), "Main")
     }
 
@@ -619,7 +629,7 @@ impl Project {
     /// The outputs of the layout, before any proof or Forge export.
     fn artifacts() -> Result<cache::Key> {
         let mut key = cache::Key::default();
-        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json"] {
+        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json", "Witness.turns"] {
             let path = Path::new("../out").join(file);
             if path.try_exists()? { key.file(path)?; }
         }
@@ -926,6 +936,8 @@ impl Project {
         // Invalidate the old mode before replacing any bytes, including
         // when a proof or audit has to build missing artifacts.
         write_new(MODE, if self.fast { FAST } else { "" })?;
+        if Path::new(TURN_PLAN).try_exists()? { fs::remove_file(TURN_PLAN)?; }
+        renew(Path::new(".lake"), TURNS, "", "Main")?;
         self.compile(asked)?;
         if !self.fast { Self::artifacts()?.save(Path::new(MODE))?; }
         Ok(())
@@ -947,6 +959,71 @@ impl Project {
         // Case weights are u64. Preserve nonzero weights on the u32 wire.
         let scale = peak.div_ceil(u64::from(u32::MAX));
         Ok(counts.into_iter().map(|(id, n)| (id, n.div_ceil(scale) as u32)).collect())
+    }
+
+    /// A clean proof build must read the same entry as the layout. Lake
+    /// tracks Main's Lean inputs but does not track this compiler decision.
+    fn set_turns(&self, bytes: usize) -> Result<bool> {
+        let key = if bytes == 0 { String::new() } else { bytes.to_string() };
+        renew(Path::new(".lake"), TURNS, &key, "Main")?;
+        let log = progress::lake_build(&["+Main"])?;
+        Ok(log.contains("[turns] linked"))
+    }
+
+    /// Trial and original are independently linked to the same source.
+    /// Compare only explicit profiles. Test data is never executed here.
+    fn specialized(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)],
+        original: (String, usize), lay: impl Fn() -> Result<(String, usize)>) -> Result<(String, usize)> {
+        use tarn::codegen::{Objective, Options};
+        let price = Objective::gas(&Options { runs: asked.runs, byte_gas: self.fork.byte_gas(), ..Options::default() });
+        let bytes = price.turn_bytes(weights);
+        if self.fast || self.raw || asked.goal != Goal::Gas || bytes == 0 || self.fits_monolith(original.1).is_err()
+            || scouted(&original.0) || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS
+            || !fs::read_to_string("../out/Witness.graph")?.contains("effect Head ") {
+            return Ok(original);
+        }
+        let first = audit::input("../out/Witness.hex")?;
+        let mut touched = false;
+        let mut trial = || -> Result<Option<(String, usize)>> {
+            if !self.set_turns(bytes)? { return Ok(None); }
+            touched = true;
+            let candidate = lay()?;
+            if scouted(&candidate.0) || self.deposit(candidate.1) > facets::limit().min(CODE_LIMIT)
+                || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS {
+                return Ok(None);
+            }
+            let next = audit::input("../out/Witness.hex")?;
+            if first == next { return Ok(None); }
+            let mut calls = 0u64;
+            let mut gas = [0u128; 2];
+            for case in &self.profiled {
+                let (weight, value, data) = case.heat_input(methods)?;
+                let value = value.parse()?;
+                let data = evmrun::from_hex(&data);
+                let run = |code| evmrun::World::new(code).sending(value).call(&data);
+                let (before, after) = (run(&first), run(&next));
+                if before.error != after.error || before.output != after.output || before.reverted != after.reverted
+                    || after.gas > before.gas { return Ok(None); }
+                calls += weight;
+                gas[0] += u128::from(weight) * u128::from(before.gas);
+                gas[1] += u128::from(weight) * u128::from(after.gas);
+            }
+            if calls > 0 && price.total(candidate.1, calls, gas[1]) >= price.total(original.1, calls, gas[0]) {
+                return Ok(None);
+            }
+            Ok(Some(candidate))
+        };
+        match trial() {
+            Ok(Some(done)) => {
+                write_new(TURN_PLAN, bytes.to_string())?;
+                return Ok(done);
+            }
+            Err(e) if self.strict_trials => return Err(e),
+            Err(e) => eprintln!("  [turns] kept counted loops: {e}"),
+            Ok(None) => {}
+        }
+        self.set_turns(0)?;
+        if touched { lay() } else { Ok(original) }
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
@@ -981,6 +1058,7 @@ impl Project {
                 }
             }
         } else { full()? };
+        let (trace, size) = self.specialized(asked, &weights, &methods, (trace, size), full)?;
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
             if methods.is_empty() { methods = self.methods().unwrap_or_default(); }

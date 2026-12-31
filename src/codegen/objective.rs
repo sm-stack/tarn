@@ -273,6 +273,21 @@ impl Objective {
         within(first) && (self.max_regress > 0 || within(kept))
     }
 
+    /// Maximum extra bytes a literal turn can buy by dropping its
+    /// counter increment, comparison and back edge. Before source linking
+    /// the method owning each loop is unknown. Use the coldest method.
+    pub fn turn_bytes(&self, weights: &[(u32, u32)]) -> usize {
+        let calls = weights.iter().map(|&(_, n)| u64::from(n)).sum::<u64>().max(1);
+        let heat = weights.iter().map(|&(id, _)| Heat::weight(weights, Some(id))).min().unwrap_or(1);
+        let mut lo = 0;
+        let mut hi = crate::pack::CODE_LIMIT as isize;
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if self.gain(mid, calls, heat, 20) < 0 { lo = mid; } else { hi = mid - 1; }
+        }
+        lo as usize
+    }
+
     /// What is gained where `saved` bytes go and `heat` of `calls` calls each
     /// pay `gas` more. Above 0 it is worth it.
     pub fn gain(&self, saved: isize, calls: u64, heat: u64, gas: u32) -> i128 {
@@ -286,6 +301,16 @@ impl Objective {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_growth_is_bought_by_the_coldest_method() {
+        let opt = Options { runs: 1000, byte_gas: 200, ..Options::default() };
+        let obj = Objective::gas(&opt);
+        assert_eq!(obj.turn_bytes(&[]), 99);
+        assert_eq!(obj.turn_bytes(&[(1, 3), (2, 1)]), 24);
+        assert_eq!(obj.turn_bytes(&[(1, 1), (2, 0)]), 0);
+        assert_eq!(Objective::size(&opt).turn_bytes(&[]), 0);
+    }
 
     fn by(runs: u64, byte_gas: u64) -> Options {
         Options { runs, byte_gas, ..Options::default() }

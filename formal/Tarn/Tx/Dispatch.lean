@@ -1,3 +1,4 @@
+import Tarn.Tx.Unroll
 import Tarn.Prelude
 import Tarn.Tx.ExternalProof
 import Tarn.Tx.Reader
@@ -178,13 +179,14 @@ elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fa
   let mut parts := #[]
   for s in selectors, m in methods, f in fs do parts := parts.push ⟨s,last m.1,f⟩
   if let some x := recv then parts := parts.push ⟨0,link ++ `receive,x.raw[1]⟩
-  Read.readEntry (sub `specialized) link parts
+  let chosen ← liftTermElabM <| Specialize.link name
+  Read.readEntry (sub chosen) link parts
   unless (← get).messages.hasErrors do
-    elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
-    elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))
-    let run ← liftTermElabM <| DAG.runOf (name ++ `specialized.stdCore) (sub `read)
+    elabCommand (← `(abbrev $(sub `ap) := $(sub (chosen ++ `ap))))
+    elabCommand (← `(abbrev $(sub `read) := $(sub (chosen ++ `read))))
+    let run ← liftTermElabM <| DAG.runOf (name ++ chosen ++ `stdCore) (sub `read)
     elabCommand (← `(theorem $(sub `stdCore) : $id = $run :=
-      Eq.trans $(sub `specialized.same) $(sub `specialized.stdCore)))
+      Eq.trans $(sub (chosen ++ `same)) $(sub (chosen ++ `stdCore))))
     elabCommand (← `(theorem $(sub `run_eq) (cd : TxCall) (pre : Own) :
       $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))
