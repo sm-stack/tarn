@@ -342,4 +342,28 @@ example : restore [0x60,64,0x51,0x91] 0 64 1 = none := by decide +kernel
 #guard_msgs in #print axioms Tarn.Tx.Procedure.invoke
 /-- info: 'Tarn.Tx.Procedure.shifted_input' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.shifted_input
+
+-- The wrappers exchange one argument. The second body also returns the
+-- original calldata size, with the argument prefix subtracted.
+private def echo := [0x5f,0x35,0x61,0,7,0x5b,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+private def withSize := [0x5f,0x35,0x61,0,12,0x5b,0x60,32,0x36,0x03,0x90,0x56,
+  0x5b,0x5f,0x52,0x60,32,0x52,0x60,64,0x5f,0xf3]
+
+private def stub (copy : Bool) (failed := 0xfd) : List Nat :=
+  let start := [0x5b,0x90,0x60,64,0x52] ++ (if copy then [0x36,0x5f,0x60,96,0x37] else []) ++
+    [0x60,if copy then 64 else 32,0x60,64,0x60,32] ++ (if copy then [0x36,0x01] else []) ++
+    [0x60,64,0x60,128,0x5f,0x19,0xfa]
+  start ++ [0x61,0,start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,0x5b] ++
+    (if copy then [0x60,96,0x51,0x90] else []) ++ [0x60,64,0x51,0x90,0x56]
+
+example : crossing (stub false) echo 0 64 1 1 128 5 7 false = true := by decide +kernel
+example : crossing (stub true) withSize 0 64 1 2 128 5 12 true = true := by decide +kernel
+example : crossing (stub true 0xf3) withSize 0 64 1 2 128 5 12 true = false := by decide +kernel
+example : crossing (stub true) withSize 0 64 1 2 128 5 12 false = false := by decide +kernel
+example : crossing (stub false) echo 0 64 1 1 129 5 7 false = false := by decide +kernel
+example : crossing (stub false) echo 0 64 1 1 128 5 6 false = false := by decide +kernel
+
+/-- info: 'Tarn.Tx.Procedure.crossing_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.crossing_ok
 end Returning

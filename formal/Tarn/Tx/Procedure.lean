@@ -153,4 +153,183 @@ theorem invoke {cd : TxCall} {code target : List Nat} {base addr pc after dest s
   refine restore_ok ys m (result _ _ words) loads (onward ?_ k)
   simp only [EVM.step,frame,exit,EVM.execute,to_,ite_true,m]
 
+private theorem outputSlots (ys : List Nat) (mem : Nat → Nat) (base : Nat)
+    (words : ∀ y ∈ ys, y < W) :
+    readWords (save mem base ys) base ys.length = ys := by
+  induction ys generalizing mem base with
+  | nil => rfl
+  | cons y ys ih =>
+    rw [save,List.length_cons,readWords,ih _ _ (fun a ha => words a (List.mem_cons_of_mem _ ha))]
+    congr 1
+    refine Eq.trans (Kernel.loadWord_congr (g := storeWord mem base y) ?_) ?_
+    · exact fun i hi => before _ _ _ _ (by omega)
+    · rw [Kernel.loadWord_store_same,Nat.mod_eq_of_lt (words y List.mem_cons_self)]
+
+/-- The child returns the result stack in the same order the parent
+    restores. The body may leave any memory behind. -/
+def epilogue (code : List Nat) (back n : Nat) : Bool :=
+  EVM.isDest code back && (do
+    let pc ← path code back [.jumpdest]
+    let stop ← path code pc (PackedCall.stores 0 n)
+    path code stop [.push (32*n),.push 0,.ret]).isSome
+
+theorem epilogue_ok {cd : TxCall} {code : List Nat} {back : Nat}
+    (ys : List Nat) (words : ∀ y ∈ ys, y < W)
+    (ok : epilogue code back ys.length = true) (mem : Nat → Nat) :
+    From cd code (frame ⟨back,ys,mem⟩ EVM.blank []) (.pure ys EVM.blank) := by
+  obtain ⟨_,ok⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨last,h⟩ := Option.isSome_iff_exists.mp ok
+  obtain ⟨pc,d,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨stop,s,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_,j,d⟩ := cons d
+  cases d
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨_,r,h⟩ := cons h
+  let m := save mem 0 ys
+  refine onward (step_next (i := .jumpdest) j rfl) (PackedCall.stores_ok ys mem s ?_)
+  refine onward (m' := frame ⟨a,[32*ys.length],m⟩ EVM.blank []) (step_next (i := .push _) p rfl) ?_
+  refine onward (m' := frame ⟨b,[0,32*ys.length],m⟩ EVM.blank []) (step_next (i := .push _) q rfl) ?_
+  refine ⟨1,step_done (i := .ret) (out := .returns ys) r ?_⟩
+  simp only [execI,m]
+  rw [Nat.mul_mod_right,ite_eq_left rfl,Nat.mul_div_cancel_left _ (by decide : 0 < 32),outputSlots _ _ _ words]
+
+/-- The relocated body starts at its own destination. Its continuation
+    is a local PC even when the original caller has other live words. -/
+def prologue (code : List Nat) (arity back : Nat) : Option Nat := do
+  let pc ← path code 0 (PackedCall.loads 0 arity)
+  path code pc [.push back]
+
+theorem satellite {cd : TxCall} {code : List Nat} {copy : Bool} {addr base start back : Nat}
+    {mem : Nat → Nat} {xs ys : List Nat}
+    (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W)
+    (enter : prologue code xs.length back = some start)
+    (exit : epilogue code back ys.length = true)
+    (body : EVM.isDest code back = true →
+      (∀ m, From (child copy cd addr mem base xs) code
+        (frame ⟨back,ys,m⟩ EVM.blank []) (.pure ys EVM.blank)) →
+      From (child copy cd addr mem base xs) code
+        (frame ⟨start,back::xs,fun _ => 0⟩ EVM.blank []) (.pure ys EVM.blank)) :
+    Runs (child copy cd addr mem base xs) EVM.blank code (.pure ys EVM.blank) := by
+  obtain ⟨pc,l,h⟩ := Option.bind_eq_some_iff.mp enter
+  obtain ⟨_,p,h⟩ := cons h
+  cases h
+  refine PackedCall.loads_ok xs (fun _ => 0) (fun i hi => ?_) l ?_
+  · rw [Nat.zero_add]
+    exact arguments copy addr base xs mem small i hi
+  refine onward (step_next (i := .push back) p rfl) ?_
+  exact body (Bool.and_eq_true_iff.mp exit).1 (epilogue_ok ys words exit)
+
+/-- Check the stub through the last instruction before STATICCALL. Only
+    a body reading original input needs the copy and the size addition. -/
+def prepare (code : List Nat) (pc base argc results addr : Nat) (copy : Bool) : Option Nat := do
+  let pc ← path code pc [.jumpdest]
+  let pc ← path code pc (storeArgs base argc)
+  let pc ← path code pc (if copy then [.cdsize,.push 0,.push (base+32*argc),.cdcopy] else [])
+  let pc ← path code pc [.push (32*results),.push base,.push (32*argc)]
+  let pc ← path code pc (if copy then [.cdsize,.add] else [])
+  path code pc [.push base,.push addr,.push 0,.not]
+
+theorem prepare_ok {cd : TxCall} {code own ret out mem} {pc stop base addr back results : Nat}
+    {copy : Bool} {xs st : List Nat}
+    (room : length copy cd xs < W)
+    (h : prepare code pc base xs.length results addr copy = some stop)
+    (k : From cd code (frame ⟨stop,(W-1)::addr::base::length copy cd xs::base::(32*results)::back::st,
+      request copy cd mem base xs⟩ own ret) out) :
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
+  obtain ⟨_,d,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_,j,d⟩ := cons d
+  cases d
+  obtain ⟨_,s,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨begin_,c,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨finishArgs,args,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨last,t,h⟩ := Option.bind_eq_some_iff.mp h
+  refine onward (step_next (i := .jumpdest) j rfl) (storeArgs_ok xs mem s ?_)
+  let m := request copy cd mem base xs
+  let r := back :: st
+  let n := 32*xs.length
+  let l := length copy cd xs
+  let kept := base :: (32*results) :: r
+  have finish : From cd code (frame ⟨last,l::kept,m⟩ own ret) out := by
+    obtain ⟨a,p,h⟩ := cons h
+    obtain ⟨b,q,h⟩ := cons h
+    obtain ⟨e,u,h⟩ := cons h
+    obtain ⟨_,w,h⟩ := cons h
+    cases h
+    refine onward (m' := frame ⟨a,base::l::kept,m⟩ own ret) (step_next (i := .push _) p rfl) ?_
+    refine onward (m' := frame ⟨b,addr::base::l::kept,m⟩ own ret) (step_next (i := .push _) q rfl) ?_
+    refine onward (m' := frame ⟨e,0::addr::base::l::kept,m⟩ own ret) (step_next (i := .push _) u rfl) ?_
+    exact onward (step_next (i := .not) w rfl) k
+  have pushes : From cd code (frame ⟨begin_,r,m⟩ own ret) out := by
+    obtain ⟨a,p,args⟩ := cons args
+    obtain ⟨b,q,args⟩ := cons args
+    obtain ⟨f,u,args⟩ := cons args
+    cases args
+    refine onward (m' := frame ⟨a,(32*results)::r,m⟩ own ret) (step_next (i := .push _) p rfl) ?_
+    refine onward (m' := frame ⟨b,kept,m⟩ own ret) (step_next (i := .push _) q rfl) ?_
+    refine onward (m' := frame ⟨finishArgs,n::kept,m⟩ own ret) (step_next (i := .push _) u rfl) ?_
+    cases copy
+    · cases t; exact finish
+    obtain ⟨a,p,t⟩ := cons t
+    obtain ⟨_,q,t⟩ := cons t
+    cases t
+    change n + cd.size < W at room
+    refine onward (m' := frame ⟨a,cd.size::n::kept,m⟩ own ret)
+      (step_next (i := .cdsize) p (by simp only [execI,Nat.mod_eq_of_lt (by omega : cd.size < W)])) ?_
+    refine onward (step_next (i := .add) q ?_) finish
+    simp only [execI,Nat.add_comm cd.size n,Nat.mod_eq_of_lt room]
+    rfl
+  cases copy
+  · cases c; exact pushes
+  obtain ⟨a,p,c⟩ := cons c
+  obtain ⟨b,q,c⟩ := cons c
+  obtain ⟨f,u,c⟩ := cons c
+  obtain ⟨_,w,c⟩ := cons c
+  cases c
+  let saved := save mem base xs
+  change n + cd.size < W at room
+  refine onward (m' := frame ⟨a,cd.size::r,saved⟩ own ret)
+    (step_next (i := .cdsize) p (by simp only [execI,r,saved,Nat.mod_eq_of_lt (by omega : cd.size < W)])) ?_
+  refine onward (m' := frame ⟨b,0::cd.size::r,saved⟩ own ret) (step_next (i := .push _) q rfl) ?_
+  refine onward (m' := frame ⟨f,(base+n)::0::cd.size::r,saved⟩ own ret) (step_next (i := .push _) u rfl) ?_
+  refine onward (step_next (i := .cdcopy) w ?_) pushes
+  simp only [execI,m,request,ite_true,pack,n,saved]
+  congr 2
+  funext i
+  simp only [copyData,EVM.write,Nat.zero_add]
+
+/-- Check one returning call boundary on both deployed accounts. The
+    return PC on the parent's stack is independent of the child's PC. -/
+def crossing (code target : List Nat) (pc base argc results addr start done_ : Nat) (copy : Bool) : Bool :=
+  decide (addr < 2^160 ∧ Precompile.ofAddr addr = none ∧ target ≠ []) &&
+    EVM.Satellite.independent target 0 &&
+    decide (prologue target argc done_ = some start) && epilogue target done_ results &&
+    (prepare code pc base argc results addr copy).any fun site =>
+      (DAG.opcode code site).any fun (op,after) =>
+        decide (op = .staticcall) && status code after (after+11) &&
+        (restore code (after+12) base results).any fun stop =>
+          (DAG.opcode code stop).any fun (last,_) => decide (last = .jump)
+
+theorem crossing_ok {cd : TxCall} {code target : List Nat} {copy : Bool}
+    {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
+    (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
+    (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
+    (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
+    (body : EVM.isDest target done_ = true →
+      (∀ m, From (child copy cd addr mem base xs) target
+        (frame ⟨done_,ys,m⟩ EVM.blank []) (.pure ys EVM.blank)) →
+      From (child copy cd addr mem base xs) target
+        (frame ⟨start,done_::xs,fun _ => 0⟩ EVM.blank []) (.pure ys EVM.blank))
+    (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
+      (wordsBytes ys)) out) :
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
+  simp only [crossing,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,DAG.opcode_eq] at ok
+  obtain ⟨⟨⟨⟨⟨lt,plain,known⟩,safe⟩,enter⟩,leave⟩,site,send,⟨op,after⟩,call,⟨⟨isCall,reply⟩,
+    stop,loads,⟨last,jump⟩,exit,isJump⟩⟩ := ok
+  change op = .staticcall at isCall
+  change last = .jump at isJump
+  subst op last
+  exact prepare_ok room send (invoke call lt plain pin known safe
+    (satellite small words enter leave body) words reply loads exit to_ k)
+
 end Tarn.Tx.Procedure
