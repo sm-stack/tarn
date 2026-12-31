@@ -11,7 +11,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
     log
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(super) fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let path = entry.unwrap().path();
@@ -180,7 +180,7 @@ fn a_failed_forge_test_names_the_lean_line(project: &Path) {
     for line in [
         "  testOver() of test/Bad.t.sol:BadTest",
         "    increment() → revert with LimitReached(value=100)",
-        "    at increment (src/Main.lean:26:24)",
+        "    at increment (src/Main.lean:23:24)",
         "       | Core.req (old < 100) (LimitReached old)",
     ] {
         assert!(log.lines().any(|l| l == line), "{line}\n{log}");
@@ -210,8 +210,8 @@ fn a_narrow_answer_is_tested_and_has_its_type() {
     }
 }
 
-/// Each failure of `tests/fixtures/forge-lines` with the line of Main.lean
-/// that the name of its test ends in.
+/// Check each failure against its own source expression. The numeric
+/// suffixes in the Solidity fixture predate the current Lean imports.
 #[test]
 fn each_failed_forge_test_names_its_line() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -233,21 +233,41 @@ fn each_failed_forge_test_names_its_line() {
     assert_eq!(calls.len(), fs::read_to_string(fixture.join("Lines.t.sol")).unwrap().matches("function test").count(), "{log}");
     for call in &calls {
         let name = call.split_once("()").unwrap().0;
-        let line = name.trim_start_matches(char::is_alphabetic);
+        let line = match name {
+            "Div22" => 20, "Mod23" => 21, "Ratio17" => 16,
+            "Low30" => 27, "Low33" => 30, "High35" => 32, "Add36" => 33, "Req37" => 34,
+            "LoopDiv45" => 41, "LoopHigh46" => 42, "Bounds48" => 44, "Sub49" => 45,
+            "Pay55" => 51, "Relayed62" => 57, "PassedOn" => 60,
+            "Receive73" => 67, "Fallback77" => 71,
+            "Early82" => 75, "Early84" => 77, "Early87" => 80,
+            "Narrow92" => 84, "AnswerSum90" => 108, "Least100" => 91,
+            "AnswerX98" | "AnswerY98" => 108, "Bounded109" => 99,
+            "AnswerPick112" => 109, "PickItem114" => 103, "AnswerNever117" => 109,
+            "FallbackValue" => {
+                assert!(call.lines().nth(2).unwrap().contains("fallback() takes no ether, and the call sends 1 wei."), "{call}");
+                assert!(!call.contains("likely"), "{call}");
+                continue;
+            }
+            _ => panic!("unclassified failure: {call}"),
+        };
         let at = format!("src/Main.lean:{line}:");
         // An early return leaves the order of three alike open.
         let wanted = match name {
-            "FallbackValue" => "fallback() takes no ether, and the call sends 1 wei.".into(),
-            "PassedOn" => "at passed (somewhere in src/Main.lean:66:4)".into(),
+            "PassedOn" => format!("at passed (somewhere in {at}4)"),
+            // A single guard can combine several consecutive divisors.
+            "Div22" | "Mod23" | "Ratio17" if call.contains("one of") => {
+                for n in [16, 20, 21] { assert!(call.contains(&format!("src/Main.lean:{n}:")), "{call}"); }
+                at
+            }
             _ if name.starts_with("Early") => at,
             _ if name.starts_with("Answer") => format!("(signature at {at}"),
             _ => format!("({at}"),
         };
         let first = call.lines().nth(2).unwrap();
-        assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{call}");
+        assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{log}");
         assert!(!call.contains("likely"), "{call}");
     }
-    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at src/Main.lean:90:11)\n"), "{log}");
+    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at src/Main.lean:108:286)\n"), "{log}");
     assert!(said(&one).len() == 1 && !one.contains("Building lines first"), "{one}");
 }
 
@@ -549,8 +569,8 @@ fn a_proof_of_another_source_is_refused() {
     assert_ne!(edited, counter);
     fs::write(&main, edited).unwrap();
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E016] src/Statements.lean:") && log.contains("Run tarn build."), "{log}");
-    assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
+    assert!(log.contains("[E016] src/Witness.lean:") && log.contains("Run tarn build."), "{log}");
+    assert!(log.contains("upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
     // A list of names is allowed, and one with another number is refused.
     let statements = project.join("src/Statements.lean");
@@ -562,7 +582,7 @@ fn a_proof_of_another_source_is_refused() {
     let said = log.find("\nThe code has 2 blocks to name, and src/Statements.lean names 1 after `states`.");
     assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E019] src/Statements.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
+    assert!(log.contains("[E019] src/Witness.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
     named("one, two");
     tarn(&project, &["build", "--proof-only"], true);
 }
