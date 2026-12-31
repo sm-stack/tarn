@@ -1159,6 +1159,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // would discard the common calling convention and price the copies
     // as inline code again. A failed trial leaves the full search open.
     let mut helpers = None;
+    let mut deployment = None;
     let trial = if ordered && opt.unify && !opt.small && opt.max_regress == 0
         && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
             .any(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))) {
@@ -1258,13 +1259,24 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, layout, mode)).0 else { continue };
                     let bytes = new.linked().len();
                     println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
-                    if bytes > opt.witness_limit || !better(&new, &built) { continue; }
+                    let oversized = built.linked().len() > opt.witness_limit;
+                    if !oversized && bytes > opt.witness_limit { continue; }
+                    if (!oversized || deployment.is_some() && bytes > opt.witness_limit) && !better(&new, &built) { continue; }
+                    let remote = if bytes <= opt.witness_limit { None } else {
+                        let Some(base) = opt.remote_frame else { continue };
+                        if opt.marked || !new.under.is_empty() { continue; }
+                        let Ok(plan) = new.place_procedures(base, opt.witness_limit) else { continue };
+                        let Ok((text, local)) = plan.witness(&new, &done.sites) else { continue };
+                        done.sites = local;
+                        Some((plan.root, text))
+                    };
                     if !new.under.is_empty() {
                         if shared.graph.opens() == kernel.source.graph.opens() && redraw.as_ref().is_none_or(|old| better(&new, old)) {
                             redraw = Some(new);
                         }
                         continue;
                     }
+                    deployment = remote;
                     done.unified = done.bodies;
                     helpers = Some((before,done));
                     selected = true;
@@ -1291,7 +1303,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let over = opt.over || ordered && limit > 0 && before > limit;
     // Remote boundaries are found on the direct CFG. Outlined return
     // addresses would introduce indirect jumps across those boundaries.
-    let pack = ordered && before > opt.witness_limit && opt.remote_frame.is_some();
+    let pack = ordered && deployment.is_none() && built.linked().len() > opt.witness_limit && opt.remote_frame.is_some();
     let fitted = if pack { Ok(Fitted::AsItIs) }
         else if let Some((_, done)) = helpers { Ok(Fitted::Shared(done)) }
         else if ordered { share_code(&mut built, opt, None) }
@@ -1355,7 +1367,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if !built.external_rom.is_empty() {
         write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
     }
-    let code = if pack {
+    let satellites = format!("{outdir}/{name}.satellites");
+    remove(&satellites);
+    let code = if let Some((root, text)) = deployment {
+        remove(&format!("{outdir}/{name}.packed"));
+        write(satellites, text);
+        root
+    } else if pack {
         let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
             .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
         let pages: Vec<_> = accounts.pages.iter().map(|p| {

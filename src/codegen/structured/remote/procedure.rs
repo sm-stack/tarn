@@ -337,6 +337,44 @@ impl Procedure {
 }
 
 impl Placement {
+    /// Project the local entry labels onto the smaller root. A remote
+    /// call ends a block, so only jumps to local bodies remain span hops.
+    pub fn witness(&self, caller: &super::Structured, sites: &str) -> Result<(String, String), String> {
+        let mut calls = BTreeMap::new();
+        let mut rows = Vec::new();
+        for (&start, child) in &self.procedures {
+            if child.calldata {
+                return Err("a returning word graph cannot read the original input".into());
+            }
+            let entry = child.locations[&0];
+            let back = u16::from_be_bytes([child.code[entry - 2], child.code[entry - 1]]);
+            let pc = self.locations[&start];
+            rows.push(format!("{pc} {} {} {} {} {entry} {back} {}", self.scratch,
+                evmrun::to_hex(child.address()?.as_slice()), child.args, child.results,
+                evmrun::to_hex(&child.code)));
+        }
+        for &(at, _) in &caller.calls {
+            let jump = at + 2;
+            let dest = u16::from_be_bytes([caller.code[at], caller.code[at+1]]) as usize;
+            if self.procedures.contains_key(&dest) {
+                let back = *self.locations.get(&(jump+1)).ok_or("missing continuation")?;
+                calls.insert(jump, back.to_string());
+            }
+        }
+        if calls.is_empty() { return Err("missing procedure calls".into()); }
+        let mut local = String::new();
+        for line in sites.lines() {
+            let (pc, depth) = line.split_once(' ').ok_or("missing site depth")?;
+            let pc = pc.parse::<usize>().map_err(|_| "invalid site location")?;
+            if calls.contains_key(&pc) || self.procedures.contains_key(&pc) { continue; }
+            if let Some(moved) = self.locations.get(&pc) {
+                local.push_str(&format!("{moved} {depth}\n"));
+            }
+        }
+        rows.insert(0, calls.into_values().collect::<Vec<_>>().join(" "));
+        Ok((rows.join("\n") + "\n", local))
+    }
+
     /// Check each returning call against its deployed child, including the
     /// failure branch, scratch offsets, optional calldata copy and address.
     pub fn largest_prefix(root: &[u8], children: &[Vec<u8>]) -> Result<usize, String> {

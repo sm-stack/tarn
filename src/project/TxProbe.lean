@@ -708,7 +708,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
 /-- Report on `target` as Main gives it, reading Main from `root`. An export
     also needs what `solidity` says, and with `locked` what `lock` does. -/
 def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat) × Option Bundle))
-    (exported locked := false) : IO Unit := do
+    (exported locked returning := false) : IO Unit := do
   let env ← load root
   let names (modules : Array ModuleIdx) := modules.map (env.header.moduleNames[·.toNat]!)
   imports `Tarn.Tx.Dispatch (← frontend env)
@@ -722,7 +722,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
     -- `guarded` names what the constructor of a router is made of.
     let more := match bundle with
       | none => []
-      | some (_,_,some _) => [`Tarn.Tx.PageSegments]
+      | some (_,_,some _) => if returning then [`Tarn.Tx.Procedure, `Tarn.Tx.Segments] else [`Tarn.Tx.PageSegments]
       | some _ => `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
     for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ more do
       unless (env.getModuleIdx? n).any within.contains do stop s!"Statements must import {n}"

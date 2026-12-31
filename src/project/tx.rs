@@ -5,6 +5,32 @@ use std::collections::BTreeMap;
 
 const PLACED: &str = "../out/Witness.placed";
 
+const SATELLITES: &str = "../out/Witness.satellites";
+
+/// Adopt only a returning layout for which the generator produced the
+/// checked block interfaces. Recompute all deployment addresses here.
+fn install_procedures(name: &str) -> Result<()> {
+    let text = fs::read_to_string(SATELLITES)?;
+    let children = text.lines().skip(1).map(|row| {
+        let (_, hex) = row.rsplit_once(' ').ok_or("missing procedure code")?;
+        bytes(hex)
+    }).collect::<Result<Vec<_>>>()?;
+    let root = audit::input("../out/Witness.hex")?;
+    let prefix = tarn::codegen::Placement::largest_prefix(&root, &children)?;
+    if children.is_empty() || prefix != 0 {
+        return Err("expected returning word procedures".into());
+    }
+    let code: Vec<_> = children.iter().map(Vec::as_slice).collect();
+    let creation = deploy::creation(&root, &code)?;
+    let addresses = packed::write_accounts(name, &root, &creation, &code)?;
+    write_changed(PLACED, &serde_json::to_string(&addresses[1..])?)?;
+    Ok(())
+}
+
+pub(super) fn returning() -> bool {
+    Path::new(PLACED).is_file()
+}
+
 /// A returning layout records only the deployed addresses in order.
 /// The audit derives the entire interface from the runtime files.
 fn placed() -> Result<Option<Vec<String>>> {
@@ -1002,6 +1028,7 @@ impl Project {
         let log = progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
         facets::remove(&self.module("Bundled"))?;
         parts::remove(&self.module("Witness"))?;
+        if Path::new(PLACED).try_exists()? { fs::remove_file(PLACED)?; }
         let staged = staged::prepare_source(&log, &self.module("Witness"), &self.entry)?;
         let workload = !self.raw && (!self.test.is_empty() || !self.profiled.is_empty());
         let mut methods = if workload || !self.weights.is_empty() { self.methods()? } else { Vec::new() };
@@ -1058,6 +1085,9 @@ impl Project {
             fs::remove_file("../out/Embedded.hex")?;
             println!("{} built out/Witness.hex and {} packed accounts", self.name, layout.count()-1);
             return Ok(());
+        }
+        if Path::new(SATELLITES).try_exists()? {
+            install_procedures(&self.name)?;
         }
         parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, staged.is_some())?;
         if tail.is_empty() {

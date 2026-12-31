@@ -419,3 +419,48 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     let log = tarn(dir,&["audit"],false);
     assert!(log.contains("wrong kernel type"), "{log}");
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn returning_words_use_one_checked_satellite_for_four_callers() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'returning'\nentry = 'dispatch'\n").unwrap();
+    let mut main = String::from("import Tarn\nopen Tarn.Surface\nopen scoped Tarn.Surface.WordOps\n\ndef combine (a b : Nat) : Nat :=\n");
+    for i in 0..54 {
+        let op = if i % 2 == 0 { "*" } else { "+" };
+        main.push_str(&format!("  let a := a {op} b\n"));
+    }
+    main.push_str("  a
+
+def act : Pure (List Nat) := tarn_do
+  let a ← Pure.loadWord 0
+  let b ← Pure.loadWord 32
+  let c ← Pure.loadWord 64
+  let d ← Pure.loadWord 96
+  return [combine a b, combine c d, combine b c, combine d a]
+
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
+plain_kernel dispatch
+");
+    fs::write(dir.join("src/Main.lean"), main).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
+    let run = |args: &[&str], success| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).args(args)
+            .env("TARN_SPLIT_LIMIT", "160").env("TARN_PARTS", "0,48").output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.success(), success, "{args:?}\n{log}");
+        log
+    };
+    run(&["build", "--fast"], true);
+    let addresses: Vec<String> = serde_json::from_slice(&fs::read(dir.join("out/Witness.placed")).unwrap()).unwrap();
+    assert_eq!(addresses.len(), 1);
+    assert!(!dir.join("out/Witness.packed").exists());
+    run(&["build", "--proof-only"], true);
+    let log = run(&["audit"], true);
+    assert!(log.contains("Packed calls require cd.size + 0 < 2^256"), "{log}");
+    assert!(log.contains("fresh Tx replay passed"), "{log}");
+    let _changed = Changed::of(dir, &[("out/sat_0.hex", "602035", "604035")]);
+    run(&["audit"], false);
+}

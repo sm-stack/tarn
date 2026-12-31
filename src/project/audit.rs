@@ -415,7 +415,7 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>, locked
     }
     let (report, seal) = tx::probe_after(
         &modules,
-        &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export} {locked}"),
+        &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export} {locked} {}", tx::returning()),
         || replay::Seal::of(loaded, core.parent().ok_or("missing Tarn package root")?),
     )?;
     // A build can run a dependency's code and fetch it, so check and scan

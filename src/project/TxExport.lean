@@ -251,7 +251,8 @@ def main (args : List String) : IO Unit := do
     let drawn ← IO.mkRef none
     let frame ← IO.mkRef []
     let packedFile := "../out/Witness.packed"
-    drop [packedFile]
+    let satelliteFile := "../out/Witness.satellites"
+    drop [packedFile,satelliteFile]
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
@@ -276,6 +277,15 @@ def main (args : List String) : IO Unit := do
     if ← far.get then return none
     drop ["../out/Witness.under"]
     let some (a,skipped) ← drawn.get | throw (.otherError 1 "missing ordered graph")
+    if ← System.FilePath.pathExists satelliteFile then
+      try
+        timed "Lean witness (returning procedures)" fun _ =>
+          Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "@NAMESPACE@" start.asks under (some 0)
+        return some a.body.methods.length
+      catch why =>
+        let said ← refusal strict "the returning procedures" why
+        IO.println s!"  [procedures] no deployment: {said}"
+        optimize (args ++ (← frame.get) ++ ["--unify","0"])
     if ← System.FilePath.pathExists packedFile then
       timed "Lean witness (flat frame)" fun _ =>
         Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "Verified.Flat" start.asks under (some 0)
