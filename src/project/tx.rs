@@ -3,6 +3,18 @@
 use super::*;
 use std::collections::BTreeMap;
 
+const PLACED: &str = "../out/Witness.placed";
+
+/// A returning layout records only the deployed addresses in order.
+/// The audit derives the entire interface from the runtime files.
+fn placed() -> Result<Option<Vec<String>>> {
+    if !Path::new(PLACED).try_exists()? { return Ok(None); }
+    if packed::built() || Path::new("../out/facets.json").try_exists()? {
+        return Err("conflicting account layouts".into());
+    }
+    Ok(Some(serde_json::from_str(&fs::read_to_string(PLACED)?)?))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Fork {
@@ -623,10 +635,15 @@ impl Project {
             let path = Path::new("../out").join(file);
             if path.try_exists()? { key.file(path)?; }
         }
-        if packed::built() {
-            key.file("../out/Witness.packed")?;
+        let closed = if let Some(addresses) = placed()? {
+            Some((PLACED, addresses.len()))
+        } else if packed::built() {
+            Some(("../out/Witness.packed", packed::Layout::read()?.count()-1))
+        } else { None };
+        if let Some((layout, count)) = closed {
+            key.file(layout)?;
             key.file("../out/bundle.json")?;
-            for i in 0..packed::Layout::read()?.count()-1 {
+            for i in 0..count {
                 key.file(format!("../out/sat_{i}.hex"))?;
                 key.file(format!("../out/sat_{i}.creation.hex"))?;
             }
@@ -784,6 +801,16 @@ impl Project {
 
     /// The facets of the last build, if it is a router with some.
     fn bundle(&self) -> Result<Option<audit::Bundle>> {
+        if let Some(addresses) = placed()? {
+            let mut named = Vec::new();
+            for (i, address) in addresses.into_iter().enumerate() {
+                let code = audit::input(&format!("../out/sat_{i}.hex"))?;
+                let init = audit::input(&format!("../out/sat_{i}.creation.hex"))?;
+                audit::compare(&init, &tarn::pack::init_code(&code)?)?;
+                named.push((address, code));
+            }
+            return Ok(Some(audit::Bundle::procedures(named)?));
+        }
         if packed::built() { return Ok(Some(packed::Layout::read()?.bundle()?)); }
         facets::read()?.map(|named| audit::Bundle::new(self.module("Bundled"), named, self.constructor.is_some())).transpose()
     }

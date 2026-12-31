@@ -311,6 +311,9 @@ pub(super) struct Bundle {
     pub(super) guarded: bool,
     /// Closed STATICCALL pages and ROM, as opposed to DELEGATECALL facets.
     pub(super) packed: bool,
+    /// The generated layout selects a single decoder. Reject a malformed
+    /// call without retrying the other calling convention.
+    prefix: fn(&[u8], &[Vec<u8>]) -> std::result::Result<usize, String>,
 }
 
 impl Bundle {
@@ -332,7 +335,15 @@ impl Bundle {
         if named.is_empty() {
             return Err("a router without facets".into());
         }
-        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded, packed: false })
+        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded, packed: false,
+            prefix: tarn::codegen::Accounts::largest_prefix })
+    }
+
+    pub(super) fn procedures(named: Vec<(String, Vec<u8>)>) -> Result<Self> {
+        let mut bundle = Self::new("Verified".into(), named, false)?;
+        bundle.packed = true;
+        bundle.prefix = tarn::codegen::Placement::largest_prefix;
+        Ok(bundle)
     }
 
     /// Where the proxy of every chain deploys `code`.
@@ -366,7 +377,7 @@ impl Bundle {
     /// hash that its account has and its code.
     fn term(&self, root: &[u8]) -> Result<String> {
         let bound = if self.packed {
-            let n = tarn::codegen::Accounts::largest_prefix(root, &self.facets)?;
+            let n = (self.prefix)(root, &self.facets)?;
             println!("  Packed calls require cd.size + {n} < 2^256");
             format!("some {n}")
         } else {
@@ -569,6 +580,25 @@ mod tests {
         for name in ["Tarn.Tx.Spec.Upholds", "Tarn.Tx.Spec.Auto"] {
             assert!(refusal(name, &library, true).starts_with(&format!("unpinned import {name}")));
         }
+    }
+
+    #[test]
+    fn the_returning_bundle_checks_the_actual_call_and_only_the_copied_prefix() {
+        use tarn::codegen::RemoteProcedure;
+        let words = RemoteProcedure::from_frame(&[0x5b, 0x91, 0x01, 0x90, 0x56], 0, 2, 1).unwrap();
+        let size = RemoteProcedure::from_frame(&[0x5b, 0x36, 0x90, 0x56], 0, 1, 2).unwrap();
+        let named = |p: &RemoteProcedure| (Bundle::address(&p.code).unwrap(), p.code.clone());
+        let mut root = words.stub(0, 128).unwrap();
+        let local = Bundle::procedures(vec![named(&words)]).unwrap();
+        assert!(local.term(&root).unwrap().contains("some 0"));
+        root.extend(size.stub(root.len(), 128).unwrap());
+        let bundle = Bundle::procedures(vec![named(&words), named(&size)]).unwrap();
+        assert!(bundle.term(&root).unwrap().contains("some 32"));
+        assert!(local.term(&root).is_err());
+        let copy = root.iter().rposition(|&b| b == 0x37).unwrap();
+        root[copy] = 0x50;
+        assert!(bundle.term(&root).is_err());
+        assert!(Bundle::procedures(vec![named(&size), named(&size)]).is_err());
     }
 
     #[test]
