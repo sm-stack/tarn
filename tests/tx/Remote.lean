@@ -120,3 +120,11 @@ example : PackedCall.mappedJump (branch 5 0x56) (mapped 6 4) 66000 67000 66005 f
 example : PackedCall.mappedJump (branch 6 0x56) (mapped 6 4) 66000 67000 66005 false = true := by decide
 /-- info: 'Tarn.Tx.PackedCall.mappedJump_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.mappedJump_ok
+
+-- Both images must end at or before the first byte of a zero fill.
+example : PackedCall.zeroFill [1,2] [0x60,4,0x90,0x39] 0 4 = some 4 := by decide
+example : PackedCall.zeroFill [1,2,3,4,5] [0x60,4,0x90,0x39] 0 4 = none := by decide
+example : PackedCall.zeroFill [1,2] [0x60,4,0x90,0x39,1] 0 4 = none := by decide
+example : PackedCall.zeroFill [1,2] [0x60,4,0x91,0x39] 0 4 = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.zeroFill_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.zeroFill_ok

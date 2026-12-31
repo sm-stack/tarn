@@ -107,6 +107,36 @@ theorem tableRead_ok {cd : TxCall} {page code data own ret out}
   refine onward (m' := frame ⟨site,addr::0::off::32::st,mem⟩ own ret) (step_next (i := .push addr) s rfl) ?_
   exact onward (relocated ok inBounds dec small pin known) k
 
+/-- A zero fill is a CODECOPY past both images. A literal that is only
+    past the end of the smaller page could copy actual table bytes in
+    the original program. Check both lengths and the stack permutation. -/
+def zeroFill (code page : List Nat) (pc off : Nat) : Option Nat :=
+  if code.length ≤ off ∧ page.length ≤ off then path page pc [.push off,.swap 1,.codecopy]
+  else none
+
+theorem zeroFill_ok {cd code page own ret out pc off stop dst len st mem}
+    (h : zeroFill code page pc off = some stop)
+    (k : From cd page (frame ⟨stop,st,copyCode code off dst len mem⟩ own ret) out) :
+    From cd page (frame ⟨pc,dst::len::st,mem⟩ own ret) out := by
+  unfold zeroFill at h
+  split at h <;> try contradiction
+  rename_i bounds
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,s,h⟩ := cons h
+  obtain ⟨_,c,h⟩ := cons h
+  cases h
+  have bytes : EVM.bytesFrom page off = EVM.bytesFrom code off := by
+    funext i
+    simp only [EVM.bytesFrom,List.getD_eq_getElem?_getD,
+      List.getElem?_eq_none (by omega : code.length ≤ off+i),
+      List.getElem?_eq_none (by omega : page.length ≤ off+i)]
+  refine onward (m' := frame ⟨a,off::dst::len::st,mem⟩ own ret) (step_next (i := .push off) p rfl) ?_
+  refine onward (m' := frame ⟨b,dst::off::len::st,mem⟩ own ret) (step_next (i := .swap 1) s rfl) ?_
+  refine onward (step_next (i := .codecopy) c ?_) k
+  change execI cd.toCall page .codecopy stop ⟨b,dst::off::len::st,mem⟩ = .next ⟨stop,st,EVM.write mem dst len (EVM.bytesFrom code off)⟩
+  rw [← bytes]
+  rfl
+
 def stores (base : Nat) : Nat → List Instr
   | 0 => []
   | n+1 => .push base :: .mstore :: stores (base+32) n
