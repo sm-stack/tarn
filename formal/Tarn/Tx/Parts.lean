@@ -101,11 +101,6 @@ ends in `pass` with what is known there as its goal (`Goal.join`), and what
 comes after starts from that. A choice, a loop and a `branch` go on in parts of
 their own. -/
 
-/-- What `follow` shows of `p` and `q` in the entries `a` and `b`. -/
-def Match.Follows (m : Match) (a b : Entry) (js : Goal) (p : Flow) (st : Seen) (q : Flow) : Prop :=
-  CtxOk a.nodes m.a → CtxOk b.nodes m.b → DAG.named 0 a.nodes = true → DAG.named 0 b.nodes = true →
-    (p.buffered = true → a.nodes.all wordy = true ∧ b.nodes.all wordy = true) → ∀ cd, Matched a.nodes b.nodes m cd js p st q
-
 /-- The first `n` steps, up to an end or a `choose`. -/
 def Flow.take : Flow → Nat → Flow
   | _,0 => .pass
@@ -319,6 +314,50 @@ theorem follows_turns {t : Seen} (h : m.rounds pl st t p q = true)
     (rest ha hb hn hn' (fun h => words (.inr h)) cd) ex k k' e e' s (f.visits (graphs ha hb cd e e') _ _) ends
 
 end follows
+
+/-- A long arithmetic interval before a single step can be visited in
+    several declarations. No step can skip a visit or change the state
+    passed to the continuation. -/
+def Plan.remaining : Plan → Plan
+  | .step _ _ skip next other => .step 0 0 skip next other
+  | .done => .done
+
+def Flow.visitsFirst : Flow → Bool
+  | .method _ | .pass | .relay _ => false
+  | _ => true
+
+theorem follows_visited (a b : Entry) (m : Match) (js : Goal) (p : Flow) (pl : Plan)
+    (st u : Seen) (q : Flow) (first : p.visitsFirst = true)
+    (v : m.visits pl.size pl.lo st = u)
+    (h : follow m js p pl.remaining u q = true) :
+    m.Follows a b js p st q := by
+  apply follows_of (pl := pl)
+  have ev : m.visits pl.remaining.size pl.remaining.lo u = m.visits pl.size pl.lo st := by
+    rw [v]
+    cases pl <;> rfl
+  have en : pl.remaining.next = pl.next := by cases pl <;> rfl
+  have eo : pl.remaining.other = pl.other := by cases pl <;> rfl
+  have es : pl.remaining.skip = pl.skip := by cases pl <;> rfl
+  cases p <;> first | contradiction | simpa only [follow,ev,en,eo,es] using h
+
+theorem body_of_check (m : Match) (arity : Nat) (a b : Entry) (t : Tidy)
+    (ok : m.bodyCheck arity a b t = true) : m.BodyFollows arity a b := by
+  simp only [Match.bodyCheck,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨same,st,params,h⟩ := ok
+  exact ⟨same,st,params,follows_of h⟩
+
+def Match.parameters (m : Match) (arity : Nat) (st : Seen) : Bool :=
+  let js := List.range arity
+  decide (js.map m.at_ = js) && (m.boths js {}).any (fun s => st.under s)
+
+theorem body_of_parts (m : Match) (arity : Nat) (a b : Entry) (st : Seen)
+    (ok : m.parameters arity st = true) (h : m.Follows a b (.turn [] []) a.body st b.body) :
+    m.BodyFollows arity a b := by
+  simp only [Match.parameters,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨same,s,params,le⟩ := ok
+  refine ⟨same,s,params,?_⟩
+  intro ha hb hn hn' words cd ex k k' e e' own f ends
+  exact h ha hb hn hn' words cd ex k k' e e' own (f.under le) ends
 
 theorem same_follow {a b : Entry} (m : Match) (_ : Tidy) (fits : m.fits a b = true)
     (h : m.Follows a b (.turn [] []) a.body {} b.body) : b.Same a := by

@@ -152,11 +152,20 @@ open Tarn.Tx.DAG in
 private def parameterOrder : Except String Bool := do
   let a : Entry := ⟨[.wvar 0,.wvar 1,.wvar 2,.wvar 3],.finish [2,0]⟩
   let r ← Tidying.guess a (arity := 3)
-  return tidyBodyOk 3 a r.entry r.tidy &&
+  let m := r.tidy.paired a r.entry
+  let some start := m.boths [0,1,2] {} | throw "missing parameter prefix"
+  return m.parameters 3 start && !m.parameters 2 start &&
+    tidyBodyOk 3 a r.entry r.tidy &&
     !tidyBodyOk 3 a {r.entry with body := .finish [0,2]} r.tidy &&
     !tidyBodyOk 3 a r.entry {r.tidy with to := [some 1,some 0,some 2,some 3]}
 
 #guard parameterOrder.toOption == some true
+
+-- The parent consumes a checked body proof for both direct and split checks.
+/-- info: 'Tarn.Tx.DAG.body_of_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.body_of_parts
+/-- info: 'Tarn.Tx.DAG.follows_visited' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.follows_visited
 
 #guard (procedure_bodies% mixEntry) == mixEntry.read.procedureBodies
 #guard (procedure_bodies% selectedEntry).length == 1

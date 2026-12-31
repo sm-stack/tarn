@@ -1,19 +1,21 @@
 import Tarn.Tx.Reader.Specialize
-import Tarn.Tx.TidyProof
+import Tarn.Tx.BufferMatch
 
 namespace Tarn.Tx.DAG
 open Lean
 
+deriving instance ToExpr for Seen
+deriving instance ToExpr for Goal
 deriving instance ToExpr for Plan
 deriving instance ToExpr for Tidy
 
 def WordsInRange (xs : List Nat) := ∀ x ∈ xs, x < W
 
-theorem linkTidied (a b : Entry) (t : Tidy) (m : Match) (xs : List Nat)
-    (fits : m.fits a b = true) (ok : m.bodyCheck xs.length a b t = true) (words : WordsInRange xs)
+theorem linkTidied (a b : Entry) (m : Match) (xs : List Nat)
+    (fits : m.fits a b = true) (ok : m.BodyFollows xs.length a b) (words : WordsInRange xs)
     (e : Kernel.Env) (cd : TxCall) (s : Own) (r : Run)
     (h : a.program.enter xs e cd s = r) : b.program.enter xs e cd s = r :=
-  (tidyBody_eval a b t m xs fits ok words e cd s).trans h
+  (tidyBody_eval a b m xs fits ok words e cd s).trans h
 
 end Tarn.Tx.DAG
 
@@ -79,6 +81,74 @@ private partial def components (type x : Expr) : MetaM (List Expr) := do
   unless t.isAppOfArity ``Prod 2 do return [x]
   return (← components (t.getArg! 0) (.proj ``Prod 0 x)) ++ (← components t.appArg! (.proj ``Prod 1 x))
 
+/-- A helper uses the same structural split as an entry. Each leaf
+    becomes a closed kernel check before the parent assembles its proof. -/
+private def bodyParts (name : Name) (arity : Nat) (a b : DAG.Entry) (m : DAG.Match)
+    (t : DAG.Tidy) (limit : Nat) : MetaM Expr := do
+  let first := mkConst (name ++ `source)
+  let second := mkConst (name ++ `tidied)
+  let paired := mkConst (name ++ `tidyMatch)
+  let n := mkRawNatLit arity
+  let some initial := m.boths (List.range arity) {} | throwError "invalid procedure parameters"
+  let index ← IO.mkRef 0
+  let prove (test rhs : Expr) : MetaM Expr := do
+    let i ← index.modifyGet fun i => (i+1,i+1)
+    let key := name ++ Name.mkSimple s!"tidyCheck{i}"
+    if let some e ← addWithin (.thmDecl {name := key, type := ← mkEq test rhs,
+                                           value := ← mkEqRefl rhs, levelParams := []}) then throw e
+    return mkConst key
+  let check (test : Expr) := prove test (mkConst ``Bool.true)
+  let rec go (js : DAG.Goal) (p : DAG.Flow) (plan : DAG.Plan) (st : DAG.Seen) (q : DAG.Flow)
+      (split : DAG.Split) : MetaM Expr := do
+    let args := #[first,second,paired,toExpr js,toExpr p,toExpr plan,toExpr st,toExpr q]
+    let part (theoremName : Name) := mkAppN (mkConst theoremName) args
+    match split with
+    | .whole | .buffer .. =>
+      let test (pl : DAG.Plan) (s : DAG.Seen) := mkApp6 (mkConst ``DAG.follow) paired (toExpr js)
+        (toExpr p) (toExpr pl) (toExpr s) (toExpr q)
+      if plan.size ≤ DAG.Obligation.visited || !p.visitsFirst then
+        return mkApp (part ``DAG.follows_of) (← check (test plan st))
+      let mut pos := 0
+      let mut cursor := st
+      let mut proof := none
+      while pos < plan.size do
+        let size := min DAG.Obligation.visited (plan.size - pos)
+        let next := m.visits size (plan.lo + pos) cursor
+        let h ← prove (mkApp4 (mkConst ``DAG.Match.visits) paired (toExpr size)
+          (toExpr (plan.lo + pos)) (toExpr cursor)) (toExpr next)
+        proof ← match proof with
+          | none => pure (some h)
+          | some prev => pure (some (mkAppN (mkConst ``DAG.BufferMatch.visits_join)
+              #[paired,toExpr st,toExpr next,toExpr plan.lo,toExpr pos,toExpr size,toExpr cursor,prev,h]))
+        pos := pos + size
+        cursor := next
+      return mkAppN (mkConst ``DAG.follows_visited) (args.pop ++ #[toExpr cursor,toExpr q,
+        ← mkEqRefl (mkConst ``Bool.true),proof.get!,← check (test plan.remaining cursor)])
+    | .cut count on rest =>
+      let h ← check (mkAppN (mkConst ``DAG.Match.cuts) #[paired,toExpr count,toExpr p,toExpr plan,toExpr st,toExpr q,toExpr on])
+      let tail ← go js (p.drop count.1) (DAG.Plan.drop p count.1 plan) on (q.drop count.2) rest
+      return mkApp4 (part ``DAG.follows_cut) (toExpr on) (toExpr count) h tail
+    | .fork yes no =>
+      let h ← check (mkApp5 (mkConst ``DAG.Match.forks) paired (toExpr st) (toExpr plan) (toExpr p) (toExpr q))
+      return mkApp3 (part ``DAG.follows_fork) h
+        (← go js (p.onto true) plan.next (m.side true p plan st) (q.onto true) yes)
+        (← go js (p.onto false) plan.other (m.side false p plan st) (q.onto false) no)
+    | .meet yes no rest =>
+      let h ← check (mkApp5 (mkConst ``DAG.Match.parts) paired (toExpr plan) (toExpr st) (toExpr p) (toExpr q))
+      let met := m.met plan st
+      return mkApp4 (part ``DAG.follows_meet) h
+        (← go (.join met) (p.arm true) plan.next (m.side true p plan st) (q.arm true) yes)
+        (← go (.join met) (p.arm false) plan.other.next (m.side false p plan st) (q.arm false) no)
+        (← go js (p.onto true) plan.other.other met (q.onto true) rest)
+    | .turns on turn rest =>
+      let h ← check (mkApp6 (mkConst ``DAG.Match.rounds) paired (toExpr plan) (toExpr st) (toExpr on) (toExpr p) (toExpr q))
+      return mkApp4 (part ``DAG.follows_turns) (toExpr on) h
+        (← go (p.ends q) p.inside plan.next (m.within true on p) q.inside turn)
+        (← go js (p.onto true) plan.other (m.within false on p) (q.onto true) rest)
+  let params ← check (mkApp3 (mkConst ``DAG.Match.parameters) paired n (toExpr initial))
+  let parts ← go (.turn [] []) a.body t.plan initial b.body (m.split limit a.body t.plan initial b.body)
+  return mkApp6 (mkConst ``DAG.body_of_parts) paired n first second (toExpr initial) params |> (mkApp · parts)
+
 /-- Both arithmetic and ordered procedures have independent graphs,
     parameter-preserving tidy plans and kernel-checked body equations. -/
 private def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (tidy : DAG.Tidy) : MetaM Unit := do
@@ -115,16 +185,24 @@ private def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (ti
     if let some e ← addWithin (.thmDecl {name := n, type := ← mkEq test on,
                                           value := ← mkEqRefl on, levelParams := []}) then throw e
   check (name ++ `tidyFits) (mkApp3 (mkConst ``DAG.Match.fits) (mkConst both) (mkConst first) (mkConst second))
-  check ok (mkApp5 (mkConst ``DAG.Match.bodyCheck) (mkConst both) (mkRawNatLit arity)
-    (mkConst first) (mkConst second) (mkConst plan))
+  let size := nodes.length
+  let steps := raw.body.steps
+  let limit := min DAG.Obligation.portion (max 1 (DAG.Obligation.visited * steps / max 1 size))
+  let params := #[mkConst both,mkRawNatLit arity,mkConst first,mkConst second]
+  let proof ← if size ≤ DAG.Obligation.visited && steps ≤ limit then do
+      let test := mkAppN (mkConst ``DAG.Match.bodyCheck) (params.push (mkConst plan))
+      check ok test
+      pure (mkAppN (mkConst ``DAG.body_of_check) (params ++ #[mkConst plan,mkConst ok]))
+    else bodyParts name arity raw tidied m tidy limit
+  let type := mkAppN (mkConst ``DAG.Match.BodyFollows) params
+  if let some e ← addWithin (.thmDecl {name := name ++ `tidyBody, type, value := proof, levelParams := []}) then throw e
 
 private def finishBody (name : Name) (xs : Array Expr) (runOf : Expr → Expr → Expr) : MetaM Unit := do
   let inputs := natList xs.toList
   let first := name ++ `source
   let second := name ++ `tidied
   let program := name ++ `program
-  let plan := name ++ `plan
-  let ok := name ++ `tidyCheck0
+  let ok := name ++ `tidyBody
   let link := name ++ `link1
   withLocalDeclD `bounds (mkApp (mkConst ``DAG.WordsInRange) inputs) fun bounds =>
     withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
@@ -134,7 +212,7 @@ private def finishBody (name : Name) (xs : Array Expr) (runOf : Expr → Expr �
       let run := mkAppN (mkConst ``DAG.Program.enter) #[mkConst program,inputs,e,cd,s]
       let end_ := runOf cd s
       let source := mkAppN (mkConst link) (xs ++ #[e,cd,s])
-      let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,
+      let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,
         mkConst (name ++ `tidyMatch),inputs,mkConst (name ++ `tidyFits),mkConst ok,bounds,e,cd,s,end_,source]
       let type ← mkForallFVars args (← mkEq run end_)
       let value ← mkLambdaFVars args proof

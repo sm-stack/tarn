@@ -2162,22 +2162,32 @@ def tidyBodyOk (arity : Nat) (a b : Entry) (t : Tidy) : Bool :=
   let m := t.paired a b
   m.fits a b && m.bodyCheck arity a b t
 
+/-- What `follow` shows of `p` and `q` in the entries `a` and `b`. -/
+def Match.Follows (m : Match) (a b : Entry) (js : Goal) (p : Flow) (st : Seen) (q : Flow) : Prop :=
+  CtxOk a.nodes m.a → CtxOk b.nodes m.b → DAG.named 0 a.nodes = true → DAG.named 0 b.nodes = true →
+    (p.buffered = true → a.nodes.all wordy = true ∧ b.nodes.all wordy = true) → ∀ cd, Matched a.nodes b.nodes m cd js p st q
+
+/-- A checked parameter prefix and a proof for the body starting there.
+    The proof may be assembled from separate branches or intervals. -/
+def Match.BodyFollows (m : Match) (arity : Nat) (a b : Entry) : Prop :=
+  let js := List.range arity
+  js.map m.at_ = js ∧ ∃ st, m.boths js {} = some st ∧ m.Follows a b (.turn [] []) a.body st b.body
+
 /-- The caller supplies the same words to both versions of a procedure.
     No facts about the caller's other slots are needed. -/
-theorem tidyBody_eval (a b : Entry) (t : Tidy) (m : Match) (xs : List Nat)
-    (fits : m.fits a b = true) (ok : m.bodyCheck xs.length a b t = true) (words : ∀ x ∈ xs, x < W)
+theorem tidyBody_eval (a b : Entry) (m : Match) (xs : List Nat)
+    (fits : m.fits a b = true) (ok : m.BodyFollows xs.length a b) (words : ∀ x ∈ xs, x < W)
     (e : Kernel.Env) (cd : TxCall) (s : Own) :
     b.body.run b.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s =
     a.body.run a.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s := by
   simp only [Match.fits,Bool.and_eq_true] at fits
   obtain ⟨⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩,w⟩ := fits
-  simp only [Match.bodyCheck,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
   obtain ⟨same,st,params,h⟩ := ok
   have f := assign_ok (m := m) (cd := cd) (e := e) (e' := e)
     ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ xs (List.length_range) words Fits.start params
   rw [same] at f
-  exact (follow_ok (m := m) ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ (worded_ok ⟨ga,ta⟩ ⟨gb,tb⟩ w)
-    _ _ _ _ _ _ _ _ _ _ h f fun _ _ _ _ => rfl).symm
+  exact (h ⟨ga,ta⟩ ⟨gb,tb⟩ na nb (worded_ok ⟨ga,ta⟩ ⟨gb,tb⟩ w)
+    cd _ _ _ _ _ s f fun _ _ _ _ => rfl).symm
 
 def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m (.turn [] []) a.body t.plan {} b.body
 
