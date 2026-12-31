@@ -592,6 +592,13 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   let named (k : Nat) (what : String) : Ident :=
     let name := ((marks.find? (·.1 == (k,true))).map (·.2.getId)).getD (`program ++ .mkSimple s!"at{k}")
     mkIdent (name.appendAfter what)
+  -- Each continuation after a call belongs to the same caller. A
+  -- shared body can have several layouts, one per caller stack depth.
+  let procedure (k : Nat) : Name :=
+    if exits[k]? matches some .back then `program.shared else
+    let method := marks.reverse.find? fun ((i,own),_) => own && i ≤ k
+    (method.map fun m => `program ++ m.2.getId).getD `program.entry
+  let obligation (k : Nat) (kind : String) := mkIdent (procedure k ++ .mkSimple s!"{kind}{k}")
   let (names,infos) := (mkIdent `program,mkIdent `infos)
   let here ← getCurrNamespace
   for (b,i) in blocks, k in [0:n] do
@@ -638,11 +645,11 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
       k := k+1
       continue
     let mut (size,sum) := (1,cost k)
-    while k+size < n && sum + cost (k+size) ≤ (if large then most else portion) do
+    while k+size < n && procedure (k+size) == procedure k && sum + cost (k+size) ≤ (if large then most else portion) do
       (size,sum) := (size+1,sum+cost (k+size))
     let ids := (List.range size).map (k + ·)
     if size == 1 then
-      let proof := named k "Check"
+      let proof := obligation k "block"
       let parts : Part := ((found[k]?.bind (·.get)).map Found.parts).getD .whole
       match parts with
       | .whole => Resume.obligation .block sum (← `(theorem $proof : $(← check k) = true := by decide +kernel))
@@ -653,12 +660,13 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         let own := named k "Layout"
         let apart := (xs[k]?).any (·.2.joins.isSome)
         if apart then elabCommand (← `(noncomputable def $own : Layout := ($info).layout $l))
-        let body ← addParts (named k "").getId ⟨entry.name,w,cond apart own l,code⟩
+        let body ← addParts (obligation k "path").getId ⟨entry.name,w,cond apart own l,code⟩
           (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x
         Resume.glue (← `(theorem $proof : $(← check k) = true :=
           block_of $at_ $body (by decide +kernel) (by decide +kernel)))
+      Resume.glue (← `(theorem $(named k "Check") : $(← check k) = true := $proof))
     else if let some last := ids.getLast? then
-      let whole := mkIdent (.mkSimple s!"blocksCheck{k}")
+      let whole := obligation k "blocks"
       let all ← ids.dropLast.foldrM (fun k acc => do `($(← check k) && $acc)) (← check last)
       Resume.obligation .block sum (← `(theorem $whole : $all = true := by decide +kernel))
       let mut rest : Term := whole

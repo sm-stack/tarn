@@ -20,17 +20,39 @@ private def shard : CommandElabM Nat := return (← getOptions).get `tarn.shard 
 def fanout : CommandElabM Bool := return (← getOptions).contains `tarn.shard
 def partly := fanout
 
-/-- The cursor belongs to this invocation of tx_segments, including the
-    commands issued by Regional. It is discarded when the command ends. -/
-private def cursor : CommandElabM (Nat × Nat) := do
-  let opts ← getOptions
-  return (opts.get `tarn.currentShard 1,opts.get `tarn.usedWeight 0)
+/-- Keep a procedure's consecutive declarations together if they fit
+    in one sibling. Only an oversized body needs an interval boundary
+    inside it. Independent declarations at the root pack individually. -/
+def partition (limit : Nat) (tasks : Array Scheduled) : Array (Array Scheduled) := Id.run do
+  let mut bins := #[]
+  let mut current := #[]
+  let mut used := 0
+  let mut start := 0
+  while h : start < tasks.size do
+    let owner := tasks[start].name.getPrefix
+    let mut total := tasks[start].weight
+    let mut stop := start + 1
+    while !owner.isAnonymous && (tasks[stop]?).any (·.name.getPrefix == owner) do
+      total := total + ((tasks[stop]?).map (·.weight)).getD 0
+      stop := stop + 1
+    if total ≤ limit && used + total > limit then
+      bins := bins.push current
+      current := #[]
+      used := 0
+    for task in tasks.extract start stop do
+      if used > 0 && used + task.weight > limit then
+        bins := bins.push current
+        current := #[]
+        used := 0
+      current := current.push task
+      used := used + task.weight
+    start := stop
+  return bins.push current
 
-private def selectShard (weight : Nat) : CommandElabM Nat := do
-  let (index,used) ← cursor
-  let (i,w) := if used > 0 && used + weight > (← budget) then (index+1,weight) else (index,used+weight)
-  modifyScope fun s => {s with opts := (s.opts.set `tarn.currentShard i).set `tarn.usedWeight w}
-  return i
+private def plan : CommandElabM (Array (Array Scheduled)) := do
+  let space ← getCurrNamespace
+  let limit ← budget
+  return partition limit ((jobs.getState (← getEnv)).filter fun j => j.space == space && j.budget == limit)
 
 def missing (name : Name) : CommandElabM Bool := do
   let env ← getEnv
@@ -48,9 +70,8 @@ def checkShard : CommandElabM Bool := do
   let i ← shard
   if i == 0 then return false
   let space ← getCurrNamespace
-  let weight ← budget
-  let tasks := (jobs.getState (← getEnv)).filter fun j => j.space == space && j.budget == weight && j.index == i
-  if tasks.isEmpty then throwError "no checks for shard {i} of {space} at weight {weight}"
+  let some tasks := (← plan)[i-1]? | throwError "no checks for shard {i} of {space}"
+  if tasks.isEmpty then throwError "empty check shard {i} of {space}"
   for t in tasks do t.job.run
   return true
 
@@ -63,20 +84,18 @@ def upTo (x : CommandElabM Unit) : CommandElabM Unit := withScope id do
   try x catch
     | .error at_ m =>
       unless m.hasTag (· == `tarn.endData) do throw (.error at_ m)
-      let (bins,used) ← cursor
-      let fits := bins == 1 && used ≤ (← budget)
-      let space ← getCurrNamespace
-      if fits then
-        for t in jobs.getState (← getEnv) do
-          if t.space == space && t.budget == (← budget) then t.job.run
-      report "checks" .anonymous (if fits then 0 else bins)
+      let bins ← plan
+      let head := bins.getD 0 #[]
+      let fits := bins.size == 1 && head.foldl (fun n t => n + t.weight) 0 ≤ (← budget)
+      if fits then for task in head do task.job.run
+      report "checks" .anonymous (if fits then 0 else bins.size)
     | e => throw e
 
 private def schedule (name : Name) (job : Job) (kind : Kind) (n : Nat) : CommandElabM Unit := do
   unless ← missing name do return
   if ← fanout then
     let weight := kind.weight n
-    let task : Scheduled := ⟨← getCurrNamespace,name,kind,weight,← budget,← selectShard weight,job⟩
+    let task : Scheduled := ⟨← getCurrNamespace,name,kind,weight,← budget,job⟩
     modifyEnv fun env => jobs.addEntry env task
     return
   job.run

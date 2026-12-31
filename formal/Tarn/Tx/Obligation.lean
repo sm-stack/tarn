@@ -85,7 +85,6 @@ structure Scheduled where
   kind : Kind
   weight : Nat
   budget : Nat
-  index : Nat
   job : Job
 
 initialize jobs : SimplePersistentEnvExtension Scheduled (Array Scheduled) ←
