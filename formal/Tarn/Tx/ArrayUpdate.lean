@@ -17,7 +17,7 @@ private def inputs (fixed : Bool) : Grow → Option (List Nat)
     return h.count :: (h.xs ++ (← inputs fixed b) ++ (← inputs fixed p))
   | .take front _ (.hash _) p => do
     return front.lead.args ++ front.extra.map Prod.fst ++ (← inputs fixed p)
-  | .built _ _ _ b front (.hash _) p => do
+  | .built _ _ _ b front (.hash _) p | .built _ _ _ b front .close p => do
     return front.lead.args ++ (← inputs false b) ++ (← inputs fixed p)
   | _ => none
 
@@ -266,9 +266,11 @@ private theorem update {g f} {cd call : TxCall} (chain : cd.chain = call.chain) 
     simp only [Grow.run,Out.eval,← lead_eq header he,← extra_eq suffix he,← chain]
     exact y ex o k s
   case built start room wide b front out p ib ip =>
-    cases out <;> try cases ops
-    rename_i j
-    rw [inputs] at ops
+    have kinds : out = .close ∨ ∃ j, out = .hash j := by
+      cases out <;> first | cases ops | simp
+    have ops : (do
+        return front.lead.args ++ (← inputs false b) ++ (← inputs fixed p)) = some ids := by
+      rcases kinds with rfl | ⟨j,rfl⟩ <;> exact ops
     obtain ⟨xs,hx,ops⟩ := Option.bind_eq_some_iff.mp ops
     obtain ⟨ys,hy,ops⟩ := Option.bind_eq_some_iff.mp ops
     cases ops
@@ -287,6 +289,19 @@ private theorem update {g f} {cd call : TxCall} (chain : cd.chain = call.chain) 
       rw [ha.lower]
       unfold initial
       split <;> rfl
+    rcases kinds with rfl | ⟨j,rfl⟩
+    · have changed : Updated (b.binds ++ Out.close.binds) e (refill a e.arr) fixed :=
+        ⟨ha.bounded,bytes,rfl,fun _ => rfl,by simp only [Out.binds,List.append_nil]; exact same_refill ha.same e.arr⟩
+      obtain ⟨u,hu,x,y⟩ := rest _ changed.bounded bytes
+      unfold Writes at l r
+      dsimp only [initial,across] at l r lower
+      refine ⟨u,changed.chain hu (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _),?_,?_⟩
+      · intro ex o k s
+        simp only [Grow.run,l,Out.eval,lower]
+        exact x ex o k s
+      · intro ex o k s
+        simp only [Grow.run,r,Out.eval,lower]
+        exact y ex o k s
     have agree : Agrees g f cd call front.lead.args :=
       fun v hv i hi => eq v hv i (by simp [hi])
     have header := lead_eq agree ha.bounded
@@ -300,7 +315,7 @@ private theorem update {g f} {cd call : TxCall} (chain : cd.chain = call.chain) 
     have back (n : Nat) :
         (if wide.isNone && front.across then e.arr else unders (bindWord a j n)) = e.arr := lower
     unfold Writes at l r
-    dsimp only [initial,across] at l r
+    dsimp only [initial,across] at l r lower
     refine ⟨u,changed.chain hu (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _),?_,?_⟩
     · intro ex o k s
       simp only [Grow.run,l,Out.eval,back]
@@ -417,9 +432,10 @@ theorem resumeUpdate {g f cd code target} {base addr pc stop back start done_ co
     (to_ : EVM.isDest code back = true)
     (gw : g.all wordy = true) (ops : operands body = some ids)
     (projection : projected g f copy (32*count + 32*xs.length) used ids = true)
-    (ok : check f (localWitness f) l target home count cursor start done_ body params = true)
+    {words : Witness} (localOk : Valid f words)
+    (ok : check f words l target home count cursor start done_ body (params.map words.atN) = true)
     (small : ∀ x ∈ xs, x < W)
-    (args : Rel (TagOk P (input copy cd mem base (32*count) addr xs).toCall noLoops e f) (params.map Tag.is) xs)
+    (args : Rel (TagOk P (input copy cd mem base (32*count) addr xs).toCall noLoops e words.low) ((params.map words.atN).map Tag.is) xs)
     (bounded : Bounded e) (held : Held g cd (.first base) (stop : Nat) e mem)
     (len : (contents e).length = 32*count)
     (stable : (g.take (stop+1)).all (avoids body.binds) = true)
@@ -444,7 +460,7 @@ theorem resumeUpdate {g f cd code target} {base addr pc stop back start done_ co
     exact steady stable (Nat.lt_succ_self _) hu.same
   have data := argument held copy addr xs
   rw [len] at data
-  have runs := check_ok (localValid f) ok (slots _ _ _ _ _ _ small) args bounded len data
+  have runs := check_ok localOk ok (slots _ _ _ _ _ _ small) args bounded len data
   rw [child] at runs
   exact crossing_ok (failure := none) stub pin room to_ runs top words (next u ys · hu words)
 

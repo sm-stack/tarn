@@ -24,7 +24,7 @@ impl Window {
 
 /// A proposal for the checker. The locations relate instruction boundaries
 /// of the original procedure to their deployed counterparts.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Procedure {
     pub code: Vec<u8>,
     pub locations: BTreeMap<usize, usize>,
@@ -310,6 +310,8 @@ impl Procedure {
     }
 }
 
+type ArrayInterval = (u32, usize, usize, Vec<u32>);
+
 /// Complete procedure placements keyed by the entry PC in the original
 /// checked layout. All remaining instructions retain their original order.
 pub struct Placement {
@@ -318,7 +320,7 @@ pub struct Placement {
     pub scratch: usize,
     pub locations: BTreeMap<usize, usize>,
     // Source fill, skipped steps and complete steps in the open buffer.
-    interval: Option<(u32, usize, usize, Vec<u32>)>,
+    intervals: BTreeMap<usize, ArrayInterval>,
 }
 
 /// A word-sized literal in a generated call wrapper. Decode only on
@@ -428,19 +430,35 @@ impl Procedure {
 }
 
 impl Placement {
-    pub(crate) fn array(caller: &mut super::Structured, child: Procedure, base: usize,
-        interval: (u32, usize, usize, Vec<u32>), limit: usize) -> Result<Self,String> {
-        let [ (at, _) ] = caller.calls[..] else { return Err("expected one region entry".into()) };
-        let start = caller.code.len();
-        wide::patch(&mut caller.code, at, start)?;
-        caller.code.extend(child.stub(start, base)?);
+    pub(crate) fn arrays(caller: &mut super::Structured, children: Vec<(Procedure, ArrayInterval)>,
+        base: usize, limit: usize) -> Result<Self,String> {
+        if children.is_empty() || caller.calls.len() != children.len() {
+            return Err("wrong number of array entries".into());
+        }
+        let mut procedures = BTreeMap::new();
+        let mut locations = BTreeMap::new();
+        let mut intervals = BTreeMap::new();
+        let mut calls = caller.calls.clone();
+        calls.sort_unstable();
+        for ((at,_),(child,interval)) in calls.into_iter().zip(children) {
+            if child.code.len() > limit { return Err("array child exceeds limit".into()); }
+            let start = caller.code.len();
+            wide::patch(&mut caller.code, at, start)?;
+            caller.code.extend(child.stub(start, base)?);
+            let (_,jump) = wide::target(&caller.code, at).ok_or("invalid array call")?;
+            locations.insert(start,start);
+            locations.insert(jump+1,jump+1);
+            intervals.insert(start,interval);
+            procedures.insert(start,child);
+        }
         let root = super::super::try_link(caller.code.clone(), &[(0, caller)])?;
-        if root.len() > limit || child.code.len() > limit { return Err("array placement exceeds limit".into()); }
-        let prefix = Self::largest_prefix(&root, std::slice::from_ref(&child.code))?;
-        if prefix != child.prefix() { return Err("wrong array input prefix".into()); }
-        let (_,jump) = wide::target(&caller.code, at).ok_or("invalid array call")?;
-        Ok(Self { root, procedures: BTreeMap::from([(start,child)]), scratch: base,
-            locations: BTreeMap::from([(start,start),(jump+1,jump+1)]), interval: Some(interval) })
+        if root.len() > limit { return Err("array caller exceeds limit".into()); }
+        let children: Vec<_> = procedures.values().map(|p| p.code.clone()).collect();
+        let prefix = Self::largest_prefix(&root, &children)?;
+        if Some(prefix) != procedures.values().map(Procedure::prefix).max() {
+            return Err("wrong array input prefix".into());
+        }
+        Ok(Self { root, procedures, scratch: base, locations, intervals })
     }
 
     /// Project the local entry labels onto the smaller root. A remote
@@ -449,7 +467,7 @@ impl Placement {
         let mut calls = BTreeMap::new();
         let mut rows = Vec::new();
         for (&start, child) in &self.procedures {
-            let kind = match (child.window, &self.interval) {
+            let kind = match (child.window, self.intervals.get(&start)) {
                 (Some(w), Some((fill, skip, steps, args))) if args.len() == child.args => {
                     let params = args.iter().map(|id| format!("{id} ")).collect::<String>();
                     format!("array {fill} {skip} {steps} {} {} {params}frame ", w.home, w.bytes/32)
@@ -704,7 +722,7 @@ impl super::Structured {
             procedures,
             scratch,
             locations,
-            interval: None,
+            intervals: BTreeMap::new(),
         })
     }
 }

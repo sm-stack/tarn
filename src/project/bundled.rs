@@ -468,11 +468,33 @@ plain_kernel dispatch
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn fixed_update_returns_to_the_original_array() {
+    returning_updates("196", 1, &format!("{}    xs[1] := a
+    let a := xs[loadWord 64 &&& 3]
+{}", mix(29), mix(14)));
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn two_array_updates_check_both_accounts() {
+    returning_updates("351", 2, &format!("{}    xs[1] := a
+    require! xs[loadWord 96 &&& 3] == 0
+    for i in [0:2] do
+      xs[i] := xs[i] + 2
+    let a := xs[1]
+{}    xs[2] := a
+    let a := xs[loadWord 64 &&& 3]
+", mix(48), mix(46)));
+}
+
+fn mix(n: usize) -> String {
+    "    let a := a * b\n    let a := a + b\n".repeat(n)
+}
+
+fn returning_updates(limit: &str, count: usize, steps: &str) {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = project();
     let dir = tmp.path();
     fs::write(dir.join("Tarn.toml"), "name = 'returning'\nentry = 'dispatch'\n").unwrap();
-    let mix = |n| "    let a := a * b\n    let a := a + b\n".repeat(n);
     let main = format!("import Tarn
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
@@ -482,31 +504,31 @@ def act : Pure (List Nat) := Pure.withCall <| tarn_do
     let mut xs := Array.replicate 4 (0 : Nat)
     let b := loadWord 32
     let a := loadWord 0
-{}    xs[1] := a
-    let a := xs[loadWord 64 &&& 3]
-{}    return [a]
+{steps}    return [a]
 
 def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
 plain_kernel dispatch
-", mix(29), mix(14));
+");
     fs::write(dir.join("src/Main.lean"), main).unwrap();
     fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
     let run = |args: &[&str], success| {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).args(args)
-            .env("TARN_SPLIT_LIMIT", "196").output().unwrap();
+            .env("TARN_SPLIT_LIMIT", limit).output().unwrap();
         let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert_eq!(out.status.success(), success, "{args:?}\n{log}");
         log
     };
     run(&["build", "--fast"], true);
     let frames = fs::read_to_string(dir.join("out/Witness.satellites")).unwrap();
-    assert!(frames.lines().nth(1).unwrap().starts_with("array "));
+    assert_eq!(frames.lines().skip(1).count(), count);
+    assert!(frames.lines().skip(1).all(|s| s.starts_with("array ")));
     assert!(!dir.join("out/Witness.packed").exists());
     let proof = run(&["build", "--proof-only"], true);
     assert!(proof.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{proof}");
     let log = run(&["audit"], true);
     assert!(log.contains("Packed calls require cd.size + 128 < 2^256"), "{log}");
     assert!(log.contains("fresh Tx replay passed"), "{log}");
-    let _changed = Changed::of(dir, &[("out/sat_0.hex", "60805f5f37", "60605f5f37")]);
+    let last = format!("out/sat_{}.hex", count - 1);
+    let _changed = Changed::of(dir, &[(&last, "60805f5f37", "60605f5f37")]);
     run(&["audit"], false);
 }

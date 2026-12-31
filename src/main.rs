@@ -1087,7 +1087,8 @@ fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
     let (frames, sites) = plan.witness(&built, "").ok()?;
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
     let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
-    let outline = codegen::Outlined { bodies: 1, calls: 1, unified: 1, sites, ..Default::default() };
+    let count = plan.procedures.len();
+    let outline = codegen::Outlined { bodies: count, calls: count, unified: count, sites, ..Default::default() };
     Some(ProcedureLayout { built, words, outline, deployment: Some((plan.root, frames)) })
 }
 

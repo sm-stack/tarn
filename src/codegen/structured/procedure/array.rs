@@ -68,7 +68,10 @@ pub(crate) struct ArrayBody {
     pub base: usize,
     pub count: usize,
     pub args: Vec<u32>,
-    caller: (FGraph, u32),
+    before: u32,
+    last: u32,
+    bypass: HashMap<u32, u32>,
+    removed: BTreeSet<u32>,
     child: (FGraph, u32),
 }
 
@@ -111,7 +114,7 @@ fn project(
 }
 
 impl ArrayBody {
-    fn extract(graph: &FGraph, root: u32, steps: &[Step], c: &Candidate) -> Option<Self> {
+    fn extract(graph: &FGraph, steps: &[Step], c: &Candidate) -> Option<Self> {
         let Candidate {
             fill,
             start,
@@ -141,7 +144,6 @@ impl ArrayBody {
         let last = steps[end - 1].id;
         let first = steps[start].id;
         let mut body = graph.clone();
-        let mut caller = graph.clone();
         let mut exit = body.node(effect(Back, Some(last), &[]));
         let mut bypass = HashMap::new();
         for step in steps[start..end].iter().rev() {
@@ -224,32 +226,7 @@ impl ArrayBody {
             return None;
         };
         *pred = Some(open);
-        // Replace the final edge, never a scalar use of that edge.
-        for node in &mut caller.nodes {
-            *node = node.reading(|x| *bypass.get(&x).unwrap_or(&x));
-        }
-        caller.nodes[last as usize] = effect(Enter, Some(before), &args);
-        let root = *bypass.get(&root).unwrap_or(&root);
-        let caller = project(
-            &caller,
-            root,
-            FGraph::over(graph.modulus),
-            HashMap::new(),
-            |i| i == last || i < first || !used.contains(&i),
-        )?;
-        for n in &caller.0.nodes {
-            let inputs = if let FNode::Effect(_, args, _) = n {
-                args.words()
-            } else {
-                n.reads()
-            };
-            if inputs
-                .iter()
-                .any(|&i| matches!(caller.0.nodes[i as usize], FNode::Effect(Enter, ..)))
-            {
-                return None;
-            }
-        }
+        used.retain(|&id| id >= first && id != last);
         let length = |slice: &[Step]| {
             slice
                 .iter()
@@ -263,7 +240,10 @@ impl ArrayBody {
             base: base as usize,
             count,
             args,
-            caller,
+            before,
+            last,
+            bypass,
+            removed: used,
             child: (local, output),
         })
     }
@@ -295,33 +275,108 @@ fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, Stri
     Ok(built)
 }
 
-impl ArrayBody {
-    fn deploy(&self, opt: &Options) -> Result<(Structured, Placement), String> {
-        let body = unit(&self.child, opt).map_err(|e| format!("child: {e}"))?;
-        let args = self.args.len();
-        let procedure = RemoteProcedure::region(&body, self.base, self.count, args)?;
-        let region = Callee {
-            args,
-            peak: (args + 1).max(7),
-            gas: body.gas.try_into().map_err(|_| "procedure gas overflow")?,
-        };
-        let mut caller = unit(
-            &self.caller,
-            &Options {
-                region: Some(region),
-                ..*opt
-            },
-        )
-        .map_err(|e| format!("caller: {e}"))?;
-        let plan = Placement::array(
-            &mut caller,
-            procedure,
-            self.base,
-            (self.fill, self.skip, self.steps, self.args.clone()),
-            opt.witness_limit,
-        )?;
-        Ok((caller, plan))
+// Edit all predecessors in the original numbering before projecting.
+// A scalar input must still have a producer after every earlier cut.
+fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<(FGraph, u32)> {
+    let mut parent = graph.clone();
+    let mut bypass = HashMap::new();
+    for c in calls.iter().rev() {
+        for (&close, &rest) in &c.bypass {
+            bypass.insert(close, *bypass.get(&rest).unwrap_or(&rest));
+        }
+        parent.nodes[c.last as usize] = effect(Enter, Some(c.before), &c.args);
     }
+    let replace = |x| *bypass.get(&x).unwrap_or(&x);
+    for node in &mut parent.nodes {
+        *node = node.reading(replace);
+    }
+    let pair = project(
+        &parent,
+        replace(root),
+        FGraph::over(graph.modulus),
+        HashMap::new(),
+        |i| calls.iter().all(|c| !c.removed.contains(&i)),
+    )?;
+    for n in &pair.0.nodes {
+        let inputs = if let FNode::Effect(_, args, _) = n {
+            args.words()
+        } else {
+            n.reads()
+        };
+        if inputs
+            .iter()
+            .any(|&i| matches!(pair.0.nodes[i as usize], FNode::Effect(Enter, ..)))
+        {
+            return None;
+        }
+    }
+    Some(pair)
+}
+
+// Compile a candidate once. A valid child can still be needed when
+// the remaining caller is too large even to encode its jump targets.
+struct Compiled {
+    body: ArrayBody,
+    child: RemoteProcedure,
+    gas: u32,
+}
+
+impl ArrayBody {
+    fn compile(self, opt: &Options) -> Result<Compiled, String> {
+        let built = unit(&self.child, opt)?;
+        let child = RemoteProcedure::region(&built, self.base, self.count, self.args.len())?;
+        if child.code.len() > opt.witness_limit {
+            return Err("array child exceeds limit".into());
+        }
+        let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
+        Ok(Compiled {
+            body: self,
+            child,
+            gas,
+        })
+    }
+}
+
+fn deploy(
+    graph: &FGraph,
+    root: u32,
+    calls: &[&Compiled],
+    opt: &Options,
+) -> Result<(Structured, Placement), String> {
+    let first = &calls.first().ok_or("missing array procedure")?.body;
+    let args = first.args.len();
+    let mut children = Vec::new();
+    let mut gas = 0;
+    let mut pos = 0;
+    for call in calls {
+        let c = &call.body;
+        if c.fill != first.fill || c.args.len() != args || c.skip < pos {
+            return Err("incompatible array entries".into());
+        }
+        pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
+        gas = gas.max(call.gas);
+        children.push((
+            call.child.clone(),
+            (c.fill, c.skip, c.steps, c.args.clone()),
+        ));
+    }
+    let region = Callee {
+        args,
+        peak: (args + 1).max(7),
+        gas,
+    };
+    let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
+    let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
+    let mut built = unit(
+        &parent,
+        &Options {
+            region: Some(region),
+            ..*opt
+        },
+    )
+    .map_err(|e| format!("caller: {e}"))?;
+    let plan = Placement::arrays(&mut built, children, first.base, opt.witness_limit)?;
+    Ok((built, plan))
 }
 
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
@@ -411,30 +466,56 @@ impl Structured {
             return None;
         }
         let steps = spine(graph, root)?;
+        let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
         for c in candidates(graph, &steps, text) {
-            // Each layout schedules the full caller. Do not try every
-            // prefix of an already rejected interval.
-            if tried.contains(&c.end) {
+            // Bound the search per source run, so one unschedulable
+            // loop cannot consume the budget of every other interval.
+            if tried.contains(&c.end)
+                || kept.iter().any(|k| {
+                    k.body.fill == steps[c.fill].id
+                        && k.body.before < steps[c.end - 1].id
+                        && steps[c.start - 1].id < k.body.last
+                })
+            {
                 continue;
             }
-            let Some(body) = ArrayBody::extract(graph, root, &steps, &c) else {
+            let Some(body) = ArrayBody::extract(graph, &steps, &c) else {
                 continue;
             };
+            if caller(graph, root, &[&body]).is_none() {
+                continue;
+            }
             tried.insert(c.end);
-            match body.deploy(opt) {
-                Ok(pair) => return Some(pair),
-                Err(why) if std::env::var_os("TARN_TIME").is_some() => {
-                    println!(
-                        "  [array] fill {}, {}+{}: {why}",
-                        body.fill, body.skip, body.steps
-                    )
+            let fill = body.fill;
+            let skip = body.skip;
+            let size = body.steps;
+            let log = |why: &str| {
+                if std::env::var_os("TARN_TIME").is_some() {
+                    println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
-                Err(_) => {}
+            };
+            let ready = match body.compile(opt) {
+                Ok(r) => r,
+                Err(why) => {
+                    log(&why);
+                    continue;
+                }
+            };
+            let mut calls: Vec<_> = kept
+                .iter()
+                .filter(|k| k.body.fill == fill && k.body.args.len() == ready.body.args.len())
+                .collect();
+            if calls.iter().any(|k| k.child.code == ready.child.code) {
+                continue;
             }
-            if tried.len() == 3 {
-                break;
+            calls.push(&ready);
+            calls.sort_by_key(|c| c.body.skip);
+            match deploy(graph, root, &calls, opt) {
+                Ok(pair) => return Some(pair),
+                Err(why) => log(&why),
             }
+            kept.push(ready);
         }
         None
     }
@@ -457,6 +538,55 @@ mod tests {
     fn automatic(graph: &str) -> Option<(Structured, Placement)> {
         let src = crate::graph::parse(graph);
         Structured::array_procedure(&src.graph, &src.outputs, graph, &options())
+    }
+
+    #[test]
+    fn two_updates_return_in_order_across_a_guard() {
+        let text = "U 1
+U 60
+effect Open(96) -
+effect ZeroWords 2 0 1
+            W 0
+effect Put 3 1 4
+effect Check 5 0
+effect Peek 6 1
+            wadd 7 0
+effect Put 7 1 8
+effect Peek 9 1
+effect Return 10 10
+            O 11
+PROC ARRAY 3 1
+PROC ARRAY 3 2 2 7
+";
+        let source = crate::graph::parse(text);
+        let g = &source.graph;
+        let root = source.outputs[0];
+        let steps = spine(g, root).unwrap();
+        let mut calls: Vec<_> = candidates(g, &steps, text)
+            .iter()
+            .filter_map(|c| ArrayBody::extract(g, &steps, c))
+            .filter(|b| b.args.is_empty())
+            .map(|b| b.compile(&options()).unwrap())
+            .collect();
+        calls.sort_by_key(|c| c.body.skip);
+        let [a, b] = &calls[..] else {
+            panic!("expected two array intervals")
+        };
+        let (built, plan) = deploy(g, root, &[a, b], &options()).unwrap();
+        let (rows, _) = plan.witness(&built, "").unwrap();
+        let mut lines = rows.lines();
+        assert_eq!(lines.next().unwrap().split_whitespace().count(), 2);
+        assert!(lines.next().unwrap().starts_with("array 3 0 1 "));
+        assert!(lines.next().unwrap().starts_with("array 3 2 2 "));
+        assert!(deploy(g, root, &[b, a], &options()).is_err());
+        assert!(deploy(g, root, &[a, a], &options()).is_err());
+        let mut world = evmrun::World::new(&plan.root);
+        for child in plan.procedures.values() {
+            world.deploy(child.address().unwrap(), &child.code);
+        }
+        let result = world.call(&U256::from(41).to_be_bytes::<32>());
+        assert_eq!(result.error, None);
+        assert_eq!(result.output, U256::from(42).to_be_bytes::<32>());
     }
 
     #[test]
@@ -559,9 +689,9 @@ mod tests {
             skip: 4,
             weight: 0,
         };
-        let body = ArrayBody::extract(g, root, &steps, &c).unwrap();
+        let body = ArrayBody::extract(g, &steps, &c).unwrap();
         assert_eq!(body.args, [9, 10]);
-        let (_, plan) = body.deploy(&options()).unwrap();
+        let (_, plan) = deploy(g, root, &[&body.compile(&options()).unwrap()], &options()).unwrap();
         let child = plan.procedures.values().next().unwrap();
         let mut world = evmrun::World::new(&plan.root);
         world.deploy(child.address().unwrap(), &child.code);
@@ -579,7 +709,6 @@ mod tests {
         let steps = spine(g, root).unwrap();
         let body = ArrayBody::extract(
             g,
-            root,
             &steps,
             &Candidate {
                 fill: 1,
@@ -591,7 +720,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(body.args, [4]);
-        let (caller, plan) = body.deploy(&options()).unwrap();
+        let (caller, plan) =
+            deploy(g, root, &[&body.compile(&options()).unwrap()], &options()).unwrap();
         let (text, _) = plan.witness(&caller, "").unwrap();
         assert!(text
             .lines()

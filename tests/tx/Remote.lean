@@ -1006,7 +1006,7 @@ private def stub : List Nat := [0x5b,0x90,0x60,128,0x52,0x60,32,0x60,96,0x60,64,
 private def row := s!"array 3 1 1 96 1 11 frame 0 96 80 1 0 12 18 false {child}"
 private def certify (text : String) (code := stub) : Except String Nat := do
   let a ← Returning.parseArray text
-  let (_,_,d) ← Returning.arrayCertificate source a code
+  let (_,_,_,d) ← Returning.arrayCertificate source a code
   return d.spans.length
 
 #guard (certify row).toOption == some 2
@@ -1025,7 +1025,7 @@ private def caller : List Nat :=
 private def frame := row.replace "frame 0 " "frame 35 "
 private def deployed (code : List Nat) (text : String) (back := 25) : Except String Nat := do
   let r ← Returning.parseArray text
-  let (_,d) ← Returning.discoverUpdate source (Procedure.localWitness nodes) code r back []
+  let (_,d) ← Returning.discoverUpdates source (Procedure.localWitness nodes) code [r] [back] []
   return d.spans.length
 #guard (deployed caller frame).toOption == some 5
 #guard (deployed caller frame 26).toOption.isNone
@@ -1037,20 +1037,33 @@ private def deployed (code : List Nat) (text : String) (back := 25) : Except Str
 private def pieces := layout [(0,⟨2,[]⟩),(15,⟨2,[]⟩),(19,⟨2,[]⟩),(25,⟨2,[]⟩),(29,⟨4,[]⟩)] [] 0 [] (some 0)
 private def site : Procedure.ArrayCall.Site :=
   ⟨Tarn.bytesOf 24 0x60205f6060376020356100125b90606052565b60206060f3,128,35,25,1,[11],false,96,12,18,
-    (nodes.set 3 (.num 1)).set 6 (.num 128),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[]⟩
-private def plan : Procedure.ArrayCall.Plan := ⟨site,0,cut 0 [],1,1⟩
+    (nodes.set 3 (.num 1)).set 6 (.num 128),Procedure.localWitness ((nodes.set 3 (.num 1)).set 6 (.num 128)),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[]⟩
+private def proposal (s : Procedure.ArrayCall.Site) : Procedure.ArrayCall.Plan := ⟨1,0,cut 0 [],[⟨s,1,1⟩]⟩
+private def plan := proposal site
 private def accepts (p : Procedure.ArrayCall.Plan) :=
   p.check source (Procedure.localWitness nodes) pieces caller
 
-example : accepts {plan with site := {site with used := [2]}} = false := by decide +kernel
-example : accepts {plan with site := {site with back := 35}} = false := by decide +kernel
-example : accepts {plan with site := {site with params := [12]}} = false := by decide +kernel
+example : accepts (proposal {site with used := [2]}) = false := by decide +kernel
+example : accepts (proposal {site with back := 35}) = false := by decide +kernel
+example : accepts (proposal {site with params := [12]}) = false := by decide +kernel
+
+-- The entry has only one store. A second call cannot reuse the same
+-- update, even with a valid child and a valid first jump.
+example : accepts {plan with calls := plan.calls ++ plan.calls} = false := by decide +kernel
+
+private def conditional := Returning.arrayWords selectNodes
+example : upper selectNodes conditional = true := by decide +kernel
+example : upper selectNodes {conditional with ids := [0,1,2,0]} = false := by decide +kernel
+
+example (cd : TxCall) (wrong : cd.chain.codeAt 129 ≠ site.target) :
+    ¬Procedure.ArrayCall.deployed cd [⟨site,1,1⟩,⟨{site with addr := 129},0,1⟩] :=
+  fun h => wrong h.2.2.2.1
 
 theorem returned (cd : TxCall) (real : cd.Padded) (room : cd.size + plan.largest < W)
     (pin : cd.chain.codeAt 128 = site.target) (pre : Own) :
     Runs cd pre caller (source.run cd pre) :=
   Procedure.ArrayCall.Plan.runs (a := source) (b := source) (plan := plan) (l := pieces) rfl
-    (fun _ _ => rfl) (Procedure.localValid nodes) (by decide +kernel) pin real room pre
+    (fun _ _ => rfl) (Procedure.localValid nodes) (by decide +kernel) ⟨Procedure.localValid _,pin,trivial⟩ real room pre
 
 /-- info: 'ArrayInterval.returned' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms returned

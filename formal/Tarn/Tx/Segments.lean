@@ -904,11 +904,21 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     let plan ← liftTermElabM do
       unsafe Term.evalTerm Procedure.ArrayCall.Plan (mkConst ``Procedure.ArrayCall.Plan) name
     let valid := mkIdent `program.entry.arrayCheck
-    Resume.obligation .block (entry.value.nodes.length + plan.site.nodes.length)
+    let mut pins ← `(True.intro)
+    for i in (List.range plan.calls.length).reverse do
+      let some c := plan.calls[i]? | throwError "missing array interval"
+      let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
+      let words := mkIdent (`program ++ .mkSimple s!"callee{i}" ++ `upperCheck)
+      Resume.obligation .nodes c.site.nodes.length
+        (← `(theorem $words : Valid ($interval).site.nodes ($interval).site.words :=
+          upper_ok (by decide +kernel)))
+      pins ← `(And.intro $words (And.intro $(mkIdent (.mkSimple s!"pin{i}")) $pins))
+    let weight := plan.calls.foldl (fun n c => n + c.site.nodes.length) entry.value.nodes.length
+    Resume.obligation .block weight
       (← `(theorem $valid : ($name).check $body $w $l $runtime = true := by decide +kernel))
     let proof ← `(fun eq => Procedure.ArrayCall.Plan.runs (plan := $name) eq $(entry.same)
-      $(mkIdent `upperCheck) $valid $(mkIdent `pin0) $(mkIdent `real) $(mkIdent `room))
-    return ← addDeployedClaim [(plan.site.addr,0)] plan.largest src source account large proof
+      $(mkIdent `upperCheck) $valid $pins $(mkIdent `real) $(mkIdent `room))
+    return ← addDeployedClaim (plan.calls.map fun c => (c.site.addr,0)) plan.largest src source account large proof
   let blocks := beside ++ `blocks
   let xs ← if !(← getEnv).contains blocks then pure [(.stop,{entry := cut 0 []})] else liftTermElabM do
     let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
