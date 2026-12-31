@@ -292,6 +292,50 @@ fn no_split(e: &(dyn std::error::Error + 'static)) -> bool {
     !e.is::<Unfinished>() && !e.is::<diag::Failure>()
 }
 
+/// An elaborated entry includes the lifted program. On small entries the
+/// native link alone can cost as much as running the interpreter. A staged
+/// entry spreads that program over several modules outside Main.
+fn large_entry(main: &Path, staged: bool) -> bool {
+    staged || fs::metadata(main).is_ok_and(|m| m.len() >= 16 * 1024 * 1024)
+}
+
+/// Add one executable to a private copy of the checked package description.
+/// Lake keeps the package root, lock file and build directory. Rehashing
+/// tracks the driver, transitive oleans (including staged imports), generated
+/// C and Lean toolchain even when a trial has just replaced Main. Compile
+/// the project's large data initializers cheaply. Tarn keeps its release
+/// settings and its objects are shared by all projects using that checkout.
+fn build_exporter() -> Result<()> {
+    use std::io::Write;
+    let _phase = crate::Phase::start("TxExport native build");
+    let mut config = tempfile::Builder::new().suffix(".toml").tempfile_in(".lake")?;
+    writeln!(config, "moreLeancArgs = [\"-O0\"]")?;
+    writeln!(config, "{}", fs::read_to_string("lakefile.toml")?)?;
+    writeln!(config, "[[lean_exe]]\nname = \"TxExport\"\nsrcDir = \".lake\"")?;
+    run_command(lake_command().args(["--rehash", "-f"]).arg(config.path())
+        .args(["build", "TxExport"]).env("LEAN_ABORT_ON_PANIC", "1"))?;
+    Ok(())
+}
+
+/// Only compilation may fall back, for example on hosts without a linker.
+/// Once the exporter starts its status and trace belong to `optimized`.
+fn export_command(native: bool) -> Result<Command> {
+    let mut command = lake_command();
+    command.arg("env");
+    if native {
+        match build_exporter() {
+            Ok(()) => {
+                command.arg(format!(".lake/build/bin/TxExport{}", env::consts::EXE_SUFFIX));
+                return Ok(command);
+            }
+            Err(e) if e.is::<Unfinished>() => return Err(e),
+            Err(e) => eprintln!("Native TxExport failed to build, using the interpreter: {e}"),
+        }
+    }
+    command.args(["lean", "--run", ".lake/TxExport.lean"]);
+    Ok(command)
+}
+
 /// Run a script that starts the optimizer. Its error says whose it is: that of
 /// an optimizer that was stopped from outside is `Unfinished`, and any other
 /// but a refusal (1) or a file that failed (2) is a bug of Tarn. A `panic!` of
@@ -886,17 +930,17 @@ impl Project {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
         let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
         if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
-        let mut command = lake_command();
+        let mut command = export_command(native)?;
+        let _phase = crate::Phase::start("TxExport");
         command.env_remove("TARN_HEAT_PROFILE");
         if let Some(path) = profile { command.env("TARN_HEAT_PROFILE", path); }
         let trace = optimized(
-            command.args(["env", "lean", "--run", ".lake/TxExport.lean"])
-                .arg(own_exe()?)
+            command.arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
@@ -1074,9 +1118,10 @@ impl Project {
             Some(file)
         };
         let profile = file.as_ref().map(|f| f.path());
-        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile));
+        let native = large_entry(Path::new(".lake/build/lib/lean/Main.olean"), staged.is_some());
+        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile, native));
         let (trace, size) = if self.fast {
-            match self.lay_out(asked, &weights, true, profile) {
+            match self.lay_out(asked, &weights, true, profile, native) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
                 Err(why) if !no_layout(&*why) => return Err(why),
                 _ => {
@@ -1244,6 +1289,19 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_large_or_staged_entries_pay_for_the_native_link() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(8 << 20).unwrap();
+        assert!(!large_entry(file.path(), false));
+        assert!(large_entry(file.path(), true));
+        file.as_file().set_len(56 << 20).unwrap();
+        assert!(large_entry(file.path(), false));
+        let command = export_command(false).unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["--keep-toolchain", "env", "lean", "--run", ".lake/TxExport.lean"]);
+    }
 
     #[test]
     fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {
