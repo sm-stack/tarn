@@ -912,43 +912,61 @@ example : epilogue child 10 2 = false := by decide +kernel
 
 private def code := stub false ++ [0x5b,0x60,32,0x60,64,0xf3]
 
-/-- The array lives above a private caller prefix. Check both accounts
-    and read the returned array from its original location. -/
-theorem echo (cd : TxCall) (pin : cd.chain.codeAt 128 = child) (mem : Nat → Nat)
-    (e : Kernel.Env) (x : Nat) (hx : x < W) (own : Own)
-    (held : Held [.num 96] cd (.first 64) (0 : Nat) e mem)
-    (one : contents e = wordsBytes [x]) :
-    From cd code (frame ⟨0,[(stub false).length,42],mem⟩ own []) (.pure [x] own) := by
-  have len : (contents e).length = 32 := by rw [one,wordsBytes_length]; rfl
-  have top : value [.num 96] cd e 0 = 64 + 32 * [x].length := Kernel.den_num _ _ _ _ _ rfl
-  have read (m : Nat → Nat) (base : Nat) (h : bytesAt m base 32 = contents e) : loadWord m base = x := by
-    unfold loadWord
-    rw [h,one,show wordsBytes [x] = bytesOf 32 x by simp [wordsBytes],Kernel.beNat_bytesOf]
-    exact Nat.mod_eq_of_lt hx
-  refine crossing_ok (copy := false) (base := 64) (ys := [x]) (failure := none)
-    (by simp only [List.length_cons,List.length_nil]; decide +kernel) pin
-    (by change 32 < W; decide) (by decide +kernel) ?_ top one ?_
-  · refine enter (count := 1) (back := 10) (start := 8) (by decide +kernel) ?_
-    intro m copy
-    have bytes := argument held false 128
-    rw [len] at bytes
-    have out := leave (cd := callee false cd mem 64 32 128) (code := child) (count := 1)
-      (back := 10) (mem := m) (by decide +kernel)
-    rw [readWords,read _ _ (copy.trans bytes),readWords] at out
-    refine onward (m' := frame ⟨9,[10],m⟩ EVM.blank []) (step_next (i := .jumpdest) rfl rfl) ?_
-    exact onward (by rfl) out
-  intro m ok _
-  have bytes := ok.2.1
-  rw [len] at bytes
-  refine onward (m' := frame ⟨28,[42],m⟩ own (wordsBytes [x])) (step_next (i := .jumpdest) rfl rfl) ?_
-  refine onward (m' := frame ⟨30,[32,42],m⟩ own (wordsBytes [x])) (step_next (i := .push 32) rfl rfl) ?_
-  refine onward (m' := frame ⟨32,[64,32,42],m⟩ own (wordsBytes [x])) (step_next (i := .push 64) rfl rfl) ?_
-  refine ⟨1,step_done (i := .ret) (out := .returns [x]) rfl ?_⟩
-  change Step.done (.returns [loadWord m 64]) = _
-  rw [read m 64 bytes]
+private def nodes : Nodes := [.num 0,.num 1,.num 32,.num 7]
+private def body : Grow := .poke 0 0 1 0 3 (.done 2)
+private def target (v : Nat) : List Nat :=
+  [0x60,32,0x5f,0x5f,0x37,0x61,0,14,0x5b,0x60,v,0x5f,0x52,0x56,0x5b,0x60,32,0x5f,0xf3]
+private def found (v count : Nat) :=
+  Returning.discoverArray nodes (Procedure.localWitness nodes) (target v) count 2 8 14 body
+private def pieces := layout [(8,⟨3,[]⟩),(13,⟨0,[]⟩)]
 
-/-- info: 'ArrayBoundary.echo' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms echo
+#guard ((found 7 1).toOption.map fun d => d.spans.map fun x => (x.1,x.2.steps)) == some [(8,3),(13,0)]
+#guard (found 8 1).toOption.isNone
+#guard (found 7 2).toOption.isNone
+
+example : check nodes (Procedure.localWitness nodes) pieces (target 8) 1 2 8 14 body = false := by decide +kernel
+example : check nodes (Procedure.localWitness nodes) pieces (target 7) 1 2 8 13 body = false := by decide +kernel
+
+/-- The child overwrites a word in its local array. Check both accounts
+    and read the returned word from its original location. -/
+theorem update (cd : TxCall) (pin : cd.chain.codeAt 128 = target 7) (mem : Nat → Nat)
+    (e : Kernel.Env) (he : Bounded e) (own : Own)
+    (held : Held [.num 96] cd (.first 64) (0 : Nat) e mem)
+    (len : (contents e).length = 32) :
+    From cd code (frame ⟨0,[(stub false).length,42],mem⟩ own []) (.pure [7] own) := by
+  have top : value [.num 96] cd (lay e (wordsBytes [7])) 0 = 64 + 32 * [7].length :=
+    Kernel.den_num _ _ _ _ _ rfl
+  refine checkedCall (copy := false) (ys := [7]) (failure := none)
+    (l := pieces) (cursor := 2) (start := 8) (done_ := 14) (body := body)
+    (by decide +kernel) pin (by change 32 < W; decide) (by decide +kernel)
+    (Procedure.localValid nodes) (by decide +kernel) he held len ?_ top rfl ?_
+  · intro call _
+    have zero : value nodes call e 0 = 0 := Kernel.den_num _ _ _ _ _ rfl
+    have seven : value nodes call e 3 = 7 := Kernel.den_num _ _ _ _ _ rfl
+    change output (splice (contents e) (32 * value nodes call e 0) (bytesOf 32 (value nodes call e 3))) _ = _
+    rw [zero,seven]
+    have eq : splice (contents e) (32*0) (bytesOf 32 7) = wordsBytes [7] := by
+      simp only [splice,Nat.mul_zero,List.take_zero,List.nil_append,Kernel.bytesOf_length,Nat.zero_add,
+        List.drop_eq_nil_of_le (Nat.le_of_eq len),List.append_nil,len,
+        List.take_of_length_le (Nat.le_of_eq (Kernel.bytesOf_length _ _))]
+      rfl
+    rw [eq,output_words (by simp; decide)]
+    rfl
+  intro m ok _
+  have bytes : bytesAt m 64 32 = wordsBytes [7] := ok.2.1
+  have read : loadWord m 64 = 7 := by
+    unfold loadWord
+    rw [bytes]
+    decide +kernel
+  refine onward (m' := frame ⟨28,[42],m⟩ own (wordsBytes [7])) (step_next (i := .jumpdest) rfl rfl) ?_
+  refine onward (m' := frame ⟨30,[32,42],m⟩ own (wordsBytes [7])) (step_next (i := .push 32) rfl rfl) ?_
+  refine onward (m' := frame ⟨32,[64,32,42],m⟩ own (wordsBytes [7])) (step_next (i := .push 64) rfl rfl) ?_
+  refine ⟨1,step_done (i := .ret) (out := .returns [7]) rfl ?_⟩
+  change Step.done (.returns [loadWord m 64]) = _
+  rw [read]
+
+/-- info: 'ArrayBoundary.update' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms update
 /-- info: 'Tarn.Tx.Procedure.ArrayCall.calldata' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.ArrayCall.calldata
 end ArrayBoundary

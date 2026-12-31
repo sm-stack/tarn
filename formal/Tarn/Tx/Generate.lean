@@ -1556,6 +1556,21 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
     throw s!"invalid ordered procedure at PC {start}"
   return found
 
+/-- Follow each array effect in local memory and include the last span
+    up to the jump back to the child's return wrapper. -/
+def discoverArray (g : Nodes) (w : Witness) (code : List Nat)
+    (count cursor start back : Nat) (body : Grow) : Except String Discovery := do
+  let l := layout []
+  let finish := fun fs last size s => do
+    let (xs,t) ← reach w code l s
+    unless Procedure.ArrayCall.finish code back cursor fs last size t do
+      throw s!"invalid array return at PC {t.pc}"
+    return {spans := xs : Discovery}
+  let found ← (grown [] g w code l 0 finish none body [] cursor (cut start [.lit back]) none).mapError (·.said)
+  unless Procedure.ArrayCall.check g w (layout found.spans found.joins) code count cursor start back body do
+    throw s!"invalid array procedure at PC {start}"
+  return found
+
 /-- Resolve all local spans and joins before emitting a deployment.
     The caller supplies the child program and its local result indices. -/
 def certificate (f : Frame) (a : Entry) (outputs : List Nat) :

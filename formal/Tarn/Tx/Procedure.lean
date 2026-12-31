@@ -627,19 +627,83 @@ theorem enter {cd : TxCall} {code : List Nat} {count back start : Nat} {out : Ru
   intro i hi
   simp [m,copyData,hi]
 
-theorem leave {cd : TxCall} {code : List Nat} {count back : Nat} {mem : Nat → Nat}
+theorem leave {own : Own} {cd : TxCall} {code : List Nat} {count back : Nat} {mem : Nat → Nat}
     (ok : epilogue code back count = true) :
-    From cd code (frame ⟨back,[],mem⟩ EVM.blank []) (Run.returns (readWords mem 0 count) EVM.blank) := by
+    From cd code (frame ⟨back,[],mem⟩ own []) (Run.returns (readWords mem 0 count) own) := by
   obtain ⟨_,h⟩ := Option.isSome_iff_exists.mp (Bool.and_eq_true_iff.mp ok).2
   obtain ⟨a,j,h⟩ := cons h
   obtain ⟨b,p,h⟩ := cons h
   obtain ⟨c,q,h⟩ := cons h
   obtain ⟨_,r,h⟩ := cons h
-  refine onward (m' := frame ⟨a,[],mem⟩ EVM.blank []) (step_next (i := .jumpdest) j rfl) ?_
-  refine onward (m' := frame ⟨b,[32*count],mem⟩ EVM.blank []) (step_next (i := .push _) p rfl) ?_
-  refine onward (m' := frame ⟨c,[0,32*count],mem⟩ EVM.blank []) (step_next (i := .push _) q rfl) ?_
+  refine onward (m' := frame ⟨a,[],mem⟩ own []) (step_next (i := .jumpdest) j rfl) ?_
+  refine onward (m' := frame ⟨b,[32*count],mem⟩ own []) (step_next (i := .push _) p rfl) ?_
+  refine onward (m' := frame ⟨c,[0,32*count],mem⟩ own []) (step_next (i := .push _) q rfl) ?_
   refine ⟨1,step_done (i := .ret) (out := .returns (readWords mem 0 count)) r ?_⟩
   simp only [execI,Nat.mul_mod_right,ite_true,Nat.mul_div_cancel_left _ (by decide : 0 < 32)]
+
+def finish (code : List Nat) (back cursor : Nat) (_ : List Nat) (last : Stop) (_ : Nat) (t : CState) : Bool :=
+  decide (last = (cursor : Stop) ∧ t.tags = [.lit back] ∧
+    DAG.opcode code t.pc = some (.jump,t.pc+1))
+
+/-- A fixed-array procedure starts and finishes with the same cursor.
+    The full body, including each loop turn, uses the buffer checker. -/
+def check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (count cursor start back : Nat) (body : Grow) : Bool :=
+  decide (l.data = none ∧ nodeAt g cursor = some (.num (32*count)) ∧
+    prologue code count back = some start) && epilogue code back count &&
+    g.all wordy && w.low.all wordy && body.still &&
+    body.check g w code 0 (l.way w code 0) (finish code back cursor)
+      ⟨none,32*count+1,[]⟩ [] cursor (32*count+1) (cut start [.lit back]) none
+
+theorem check_ok {g w l code count cursor start back body} {cd : TxCall} {e : Env}
+    (v : Valid g w) (ok : check g w l code count cursor start back body = true)
+    (bounded : Bounded e) (len : (contents e).length = 32 * count)
+    (input : bytesAt cd.data 0 (32*count) = contents e) :
+    Runs cd EVM.blank code
+      (body.eval (value g cd) cd {} (fun a => output (contents a)) e EVM.blank) := by
+  simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨data,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
+  have endAt : ∀ a, value g cd a cursor = 32 * count := fun _ => den_num _ _ _ _ _ top
+  refine enter entry ?_
+  intro mem copy
+  have held : Held g cd (.first 0) (cursor : Nat) e mem := by
+    refine ⟨⟨?_,nofun⟩,?_,fun _ => nofun,nofun⟩
+    · change value g cd e cursor = 0 + (contents e).length
+      rw [endAt,len,Nat.zero_add]
+    rw [len]
+    exact copy.trans input
+  have run := Grow.check_ok (ex := {}) (B := 32*count+1) (o := l.way w code 0)
+    (fin := finish code back cursor) v gw lw (way_ok v) body [] cursor _
+    (e = ·) (fun a => output (contents a)) steps
+    (by rintro _ rfl; exact ⟨Low.nil,by rw [Nat.zero_add,len]; exact Nat.lt_succ_self _⟩)
+    (by
+      intro d same fs stop size t z hf _ a own m _ _ at_ filled
+      obtain ⟨rfl,tags,j⟩ := of_decide_eq_true hf
+      rw [DAG.opcode_eq] at j
+      have pc := at_.1
+      have stack := at_.2.1
+      rw [tags] at stack
+      obtain ⟨x,xs,eq,hx,tail⟩ := rel_cons stack
+      change x = back at hx
+      cases xs <;> try contradiction
+      rw [hx] at eq
+      have cursorEq : value g cd a cursor = 0 + (contents a).length := filled.1.1
+      rw [endAt,Nat.zero_add] at cursorEq
+      have bytes : bytesAt m.mem 0 (contents a).length = contents a := filled.2.1
+      rw [← cursorEq] at bytes
+      dsimp only
+      rw [← bytes,output_mem,Nat.mul_mod_right,ite_eq_left rfl,
+          Nat.mul_div_cancel_left _ (by decide : 0 < 32)]
+      rw [same still, Extra.full_ret]
+      have dest := (Bool.and_eq_true_iff.mp exit).1
+      refine onward (m' := frame ⟨back,[],m.mem⟩ own []) ?_ ?_
+      · simp [EVM.step,frame,pc,j,eq,EVM.execute,dest]
+      exact leave exit)
+    (by simp [Layout.way,data])
+    e EVM.blank ⟨start,[back],mem⟩ rfl bounded
+    ⟨rfl,⟨rfl,trivial⟩,memOk_nil' _⟩ held
+  rw [Extra.full_ret] at run
+  exact run
 
 private theorem restored (mem : Nat → Nat) (base : Nat) (ys : List Nat) :
     bytesAt (answered mem base ys) base (wordsBytes ys).length = wordsBytes ys := by
@@ -754,6 +818,31 @@ theorem crossing_ok {g : Nodes} {cd : TxCall} {code target : List Nat} {base add
   intro m held low
   refine onward ?_ (k m held low)
   simp only [EVM.step,frame,exit,EVM.execute,to_,ite_true]
+
+/-- Connect the child's checked local update to the caller's new
+    array. The source equation carries both success and rejection. -/
+theorem checkedCall {g localG : Nodes} {cd : TxCall} {code target : List Nat}
+    {base addr pc stop back start done_ cursor : Nat} {copy : Bool} {mem : Nat → Nat}
+    {ys st ret : List Nat} {own out} {before after : Env} {w l body}
+    {failure : Option (List Nat)}
+    (stub : crossing code target pc base ys.length addr copy = true)
+    (pin : cd.chain.codeAt addr = target) (room : 32*ys.length + (if copy then cd.size else 0) < W)
+    (to_ : EVM.isDest code back = true)
+    (v : Valid localG w) (ok : check localG w l target ys.length cursor start done_ body = true)
+    (bounded : Bounded before) (held : Held g cd (.first base) (stop : Nat) before mem)
+    (len : (contents before).length = 32 * ys.length)
+    (link : ∀ call, call = callee copy cd mem base (32*ys.length) addr →
+      body.eval (value localG call) call {} (fun a => output (contents a)) before EVM.blank =
+        resume failure (Run.returns ys EVM.blank))
+    (end_ : value g cd after stop = base + 32 * ys.length) (result : contents after = wordsBytes ys)
+    (k : ∀ m, Held g cd (.first base) stop after m → (∀ i, i < base → m i = mem i) →
+      From cd code (frame ⟨back,st,m⟩ own (wordsBytes ys)) out) :
+    From cd code (frame ⟨pc,back::st,mem⟩ own ret) (resume failure out) := by
+  have input := argument held copy addr
+  rw [len] at input
+  have runs := check_ok v ok bounded len input
+  rw [link _ rfl] at runs
+  exact crossing_ok stub pin room to_ runs end_ result k
 
 end ArrayCall
 
