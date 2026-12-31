@@ -134,8 +134,12 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     // The names of that test, where nothing says that they are the library's.
     let main = fs::read_to_string(root.join("src/Main.lean")).unwrap();
     let made = main.lines().find(|l| l.starts_with("tx_constructor create ")).unwrap();
-    refused(&[("src/Main.lean", "import Tarn\n\nopen Tarn hiding dispatch",
-        "import Tarn.Tx.Dispatch\nimport Tarn.Tx.Image\nimport Tarn.Precompiles\nimport Tarn.Tx.StdInline\n\nopen Tarn"), ("src/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
+    // Preserve the public aliases used by the generated modules while
+    // removing the constructor commands from the transitive imports.
+    let without = include_str!("../../formal/Tarn.lean").replace(
+        "import Tarn.Tx.Constructor", "import Tarn.Tx.Dispatch\nimport Tarn.Tx.Image");
+    refused(&[("src/Main.lean", "import Tarn\n", &without),
+        ("src/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
         ("src/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("src/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
         ("src/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
         "Statements must import Tarn.Tx.Constructor");
