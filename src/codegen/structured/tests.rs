@@ -4169,25 +4169,34 @@ fn uniform_schedules_preserve_order_failures_and_witnesses() {
 #[test]
 fn project_uniform_schedules_match_across_worker_counts() {
     let (low, words) = alike(5, 2);
-    let plain = Options { project: true, shapes: false, ..Options::default() };
-    let trials = [
-        plain,
-        Options { beam: 0, ..plain },
-        Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
-        Options { objects: true, bare: true, arm_forms: [2; ARMS], ..plain },
-    ];
-    let run = |workers| {
+    // TxExport passes --fit, --witness-limit and --zero-offset to lean.
+    // The CLI leaves project false, even with --objects. Also test library
+    // callers that enable project and thus can emit relocatable frames.
+    let run = |project, objects, workers| {
+        let plain = Options {
+            project, objects, runs: 200, byte_gas: crate::codegen::GLAMSTERDAM_BYTE,
+            fit: 24_576, witness_limit: 24_576, zero_offset: Some(65535), shapes: false,
+            ..Options::default()
+        };
+        let trials = [
+            plain,
+            Options { beam: 0, ..plain },
+            Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+            Options { bare: true, arm_forms: [2; ARMS], ..plain },
+        ];
         let analysis = Analysis::new(low.clone());
         analysis.emit(&words.places, &plain, 0).unwrap();
         assert_eq!(analysis.uniform_jobs(workers), workers);
         let results = analysis.uniform_with(&words.places, &trials, 0, workers);
         assert!(results[0].is_some() && results[1].is_none() && results[2].is_some());
-        assert!(results[3].as_ref().unwrap().objects);
+        assert_eq!(results[3].as_ref().unwrap().objects, project && objects);
         results.into_iter().map(|layout| layout.map(|built| (
             built.linked(), built.plan.join("\n"), built.model(), built.caller_end, built.notes,
         ))).collect::<Vec<_>>()
     };
-    assert_eq!(run(1), run(2));
+    for (project, objects) in [(false, false), (false, true), (true, false), (true, true)] {
+        assert_eq!(run(project, objects, 1), run(project, objects, 2), "project={project} objects={objects}");
+    }
 }
 
 #[test]

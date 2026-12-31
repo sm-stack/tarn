@@ -2571,6 +2571,8 @@ fn tx_code_over_the_size_limit_is_for_measuring_only() {
     // 32 B are too few for any router, which only its layouts say.
     words(767);
     let log = tarn(root, &build, false);
+    assert_eq!(log.matches("retrying the full search without scouting").count(), 1, "{log}");
+    assert!(!root.join("out/Witness.scout").exists());
     for said in ["exceeds EIP-170 (24576 B)", "--allow-oversize", "No split into facets", "no method left to move"] {
         assert!(log.contains(said), "{said}\n{log}");
     }

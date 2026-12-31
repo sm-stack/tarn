@@ -37,6 +37,27 @@ pub fn no_split(size: usize, limit: usize, why: &str) -> String {
     format!("{over}{NO_SPLIT}{why}")
 }
 
+/// Expected refusals from the planner and TxSplit's router and facet
+/// size checks. The planner runs as a child and prints a CLI diagnostic.
+pub(super) fn refused(why: &str) -> bool {
+    let line = why.lines().next().unwrap_or_default();
+    let line = line.strip_prefix("tarn: ").unwrap_or(line);
+    if let Some(layout) = line.strip_prefix("the optimizer exited with 1, asked for ") {
+        let name = layout.split_once(':').map_or(layout, |(name, _)| name);
+        return name == "Witness" || name.strip_prefix("Facet").is_some_and(|n| n.parse::<usize>().is_ok());
+    }
+    matches!(line, "no router within the limit" | "the router shares code with the addresses of its facets"
+        | "the length of the router does not settle with the addresses of its facets"
+        | "a test of the table compares nothing" | "a test of the table compares otherwise"
+        | "a test of the table names no selector" | "the table has fewer methods"
+        | "no receive" | "receive is another choice")
+        || line.starts_with("the router has ") && (line.contains(" B with no method left to move,")
+            || line.contains(" B with the addresses of its facets,"))
+        || line.starts_with("a facet of one method has ")
+        || line.starts_with("no place for the marks of Facet")
+        || line.starts_with("marked Facet") && line.ends_with(" exceeds the runtime limit")
+}
+
 /// Whether the last build is a router and facets.
 pub fn built() -> bool {
     Path::new(BUILT).exists()

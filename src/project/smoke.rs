@@ -540,6 +540,31 @@ fn the_scout_calls_a_code_too_large_only_past_a_quarter_over_the_limit() {
 }
 
 #[test]
+fn scout_keeps_a_loop_that_fits_after_modular_simplification() {
+    // The sum at the exit is masked to seven bits. Without the loop's
+    // lazy_mod rewrite even the smallest probe includes a large modulus.
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("entry.graph"), "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\nU 7f\nD 3 16\nU d16ffe3d20d176b2a7d92533fe20d047\n\
+        wmod 17 18\neffect Return 4 19\neffect Select 4 6 15 20\nO 21\n").unwrap();
+    let build = |out: &str, flags: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(tmp.path())
+            .args(["lean", "entry.graph", out, "Witness", "--fit", "43"]).args(flags).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        let dir = tmp.path().join(out);
+        assert!(!dir.join("Witness.scout").exists(), "discarded a fitting loop");
+        fs::read_to_string(dir.join("Witness.hex")).unwrap()
+    };
+
+    let full = build("full", &[]);
+    let scouted = build("probed", &["--scout", "43"]);
+
+    assert!(full.trim().len() / 2 <= 43);
+    assert_eq!(scouted, full);
+}
+
+#[test]
 fn oversized_scout_skips_witness_and_both_region_searches() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -576,6 +601,16 @@ fn oversized_scout_skips_witness_and_both_region_searches() {
     let trace = compare(51_928, 8);
     assert!(trace.contains("not kept: scout") && !trace.contains("layouts for"), "{trace}");
     for ext in ["hex", "lean", "plan"] { assert!(!dir.join(format!("Shared.{ext}")).exists()); }
+
+    // Recovery after a failed split must reach both full searches even
+    // though the exporter's ordinary regional comparison has no --scout.
+    let recovered = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+        .env("TARN_FULL_SEARCH", "1").env("TARN_TIME", "1")
+        .args(["lean", "Shared.graph", ".", "Shared", "--fit", "8", "--region", "Shared.region.graph",
+            "--beside", "Witness.price"]).output().unwrap();
+    assert!(recovered.status.success(), "{}", String::from_utf8_lossy(&recovered.stderr));
+    let trace = String::from_utf8(recovered.stdout).unwrap();
+    assert!(!trace.contains("[scout]") && trace.contains("layouts for gas") && trace.contains(" B at the least,"), "{trace}");
 
     // At exactly 125% there is no probe. Above it a region that saves the
     // contract must get the identical full search and witness.
@@ -637,6 +672,16 @@ fn tx_schedules_match_across_worker_counts() {
         let files = ["hex", "plan", "gas", "price"].map(|ext| fs::read(dir.join(jobs).join(format!("Witness.{ext}"))).unwrap());
         (String::from_utf8(out.stdout).unwrap(), files)
     };
+    // Default gas flags from TxExport and the low-level --objects variant.
+    // Both take the CLI's project=false path through each_method.
+    for objects in [false, true] {
+        let mut flags = vec!["--verify-ir", "--witness-limit", "24576", "--runs", "200", "--byte-gas", "1530",
+            "--fit", "24576", "--scout", "24576", "--zero-offset", "65535"];
+        if objects { flags.extend(["--objects", "1"]); }
+        let one = run("1", &flags);
+        assert!(one.0.contains("each method"), "{}", one.0);
+        assert_eq!(one, run("2", &flags), "objects={objects}");
+    }
     let one = run("1", &["--small", "1"]);
     let four = run("4", &["--small", "1", "--record", "1"]);
 

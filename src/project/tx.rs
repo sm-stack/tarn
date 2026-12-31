@@ -31,6 +31,18 @@ pub(super) enum Goal {
     Size,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    Fast,
+    Scout,
+    Full,
+}
+
+enum Cut {
+    Installed,
+    Refused(String),
+}
+
 /// What a build takes: the runs a byte is spread over and the goal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked {
@@ -289,10 +301,19 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
         && e.to_string().trim_end().lines().last().and_then(|line| line.strip_prefix(EXITED)) == Some("1")
 }
 
-/// Whether there is no split of a code, which is what the script says itself.
-/// Any other end of it is a bug or an interruption.
-fn no_split(e: &(dyn std::error::Error + 'static)) -> bool {
-    !e.is::<Unfinished>() && !e.is::<diag::Failure>()
+/// Only a refused layout or a split that cannot fit is evidence for
+/// retrying the monolith. Never retry a crash, I/O or checker failure.
+fn split_refused(e: &(dyn std::error::Error + 'static)) -> bool {
+    if e.is::<Unfinished>() || e.is::<diag::Failure>() { return false; }
+    let said = e.to_string();
+    if let Some((_, why)) = said.rsplit_once("uncaught exception: ") {
+        return facets::refused(why.trim_end());
+    }
+    // TxSplit must re-open the constructor in a separate module. These
+    // restrictions are reported at elaboration, before its main runs.
+    said.lines().any(|line| line.contains("TxSplit.lean:") && line.contains("error: the constructor ")
+        && (line.ends_with(" of a contract with facets has to come from tx_constructor")
+            || line.contains("of a contract with facets is read in another module, where the private ")))
 }
 
 /// An elaborated entry includes the lifted program. On small entries the
@@ -938,13 +959,14 @@ impl Project {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], search: Search, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
-        let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
-        if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
+        let scout = if self.allow_oversize || self.raw || search != Search::Scout { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
+        if Path::new(SCOUT).try_exists()? { fs::remove_file(SCOUT)?; }
         let mut command = export_command(native)?;
         let _phase = crate::Phase::start("TxExport");
+        if search == Search::Full { command.env(crate::scout::FULL_SEARCH, "1"); }
         command.env_remove("TARN_HEAT_PROFILE");
         if let Some(path) = profile { command.env("TARN_HEAT_PROFILE", path); }
         let trace = optimized(
@@ -952,7 +974,7 @@ impl Project {
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
-                .args(self.objective(asked, weights, fast))
+                .args(self.objective(asked, weights, search == Search::Fast))
                 .args(scout),
             self.strict_trials,
         )?;
@@ -985,7 +1007,7 @@ impl Project {
         let first = lay(asked);
         let (before, why) = match &first {
             _ if asked.goal == Goal::Gas => return first,
-            // It looked at the layouts for size, and no goal has smaller ones.
+            // Try splitting first. A refused split reopens both searches.
             Ok((trace, _)) if scouted(trace) => return first,
             Ok((trace, size)) => match self.fits_monolith(*size) {
                 Ok(()) => return first,
@@ -1181,23 +1203,32 @@ impl Project {
         };
         let profile = file.as_ref().map(|f| f.path());
         let native = large_entry(Path::new(".lake/build/lib/lean/Main.olean"), staged.is_some());
-        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile, native));
-        let (trace, size) = if self.fast {
-            match self.lay_out(asked, &weights, true, profile, native) {
+        let lay = |search| self.within(asked, |asked| self.lay_out(asked, &weights, search, profile, native));
+        let mut layout = if self.fast {
+            match self.lay_out(asked, &weights, Search::Fast, profile, native) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
                 Err(why) if !no_layout(&*why) => return Err(why),
                 _ => {
                     println!("  [fast] no fitting first layout. Searching all layouts before splitting.");
-                    full()?
+                    lay(Search::Scout)?
                 }
             }
-        } else { full()? };
-        let (trace, size) = self.specialized(asked, &weights, &methods, (trace, size), full)?;
-        write_new("../out/Witness.trace", &trace)?;
-        if self.deposit(size) > facets::limit() && !self.allow_oversize {
+        } else { lay(Search::Scout)? };
+        let mut search = Search::Scout;
+        let (trace, size) = loop {
+            let (trace, size) = self.specialized(asked, &weights, &methods, layout, || lay(search))?;
+            write_new("../out/Witness.trace", &trace)?;
+            if self.allow_oversize || self.deposit(size) <= facets::limit() { break (trace, size); }
             if methods.is_empty() { methods = self.methods().unwrap_or_default(); }
-            return self.cut(asked, &weights, &methods, &trace, size);
-        }
+            let Cut::Refused(why) = self.cut(asked, &weights, &methods, &trace, size)? else { return Ok(()) };
+            let skipped = scouted(&trace) || trace.lines().any(|l| l.starts_with(crate::scout::SKIPPED_REGION));
+            if search == Search::Full || !skipped { return Err(why.into()); }
+            // TxSplit overwrote Witness.graph and its prices. Regenerate both
+            // from Main before trying the monolith or planning another split.
+            eprintln!("  [split] {why}\n  [split] retrying the full search without scouting");
+            search = Search::Full;
+            layout = lay(search)?;
+        };
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
             // The names are for the reader alone, and asking takes a second.
@@ -1240,7 +1271,8 @@ impl Project {
 
     /// The router and the facets of a code that is over the limit however much
     /// it shares. `trace` is of that code, which has `size` bytes.
-    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<()> {
+    /// Return the reason for a layout refusal before installing any modules.
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<Cut> {
         println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
@@ -1264,18 +1296,22 @@ impl Project {
             .replace("@FACET_ROOM@", &remote::room(limit, remote::Transfer::DelegateCall).to_string())
             .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
-        let said = optimized(
+        let said = match optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
                 .arg(own_exe()?)
                 .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
                 .args(self.objective(asked, weights, false)),
             self.strict_trials,
-        ).map_err(|why| {
-            // What it tried last is no build either.
-            let _ = fs::remove_file("../out/Witness.hex");
-            if no_split(&*why) { facets::no_split(self.deposit(size), limit, &why.to_string()).into() } else { why }
-        })?;
+        ) {
+            Ok(said) => said,
+            Err(why) => {
+                // What it tried last is no build either.
+                if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
+                if !split_refused(&*why) { return Err(why); }
+                return Ok(Cut::Refused(facets::no_split(self.deposit(size), limit, &why.to_string())));
+            }
+        };
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
         println!("{}", with_names(&trace, methods));
@@ -1308,7 +1344,7 @@ impl Project {
         if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
             println!("The code is a router and facets now. src/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of src/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
         }
-        Ok(())
+        Ok(Cut::Installed)
     }
 
     /// Lay out the prologue for the runtime just built. It runs once and no
@@ -1572,7 +1608,7 @@ mod tests {
     }
 
     #[test]
-    fn a_code_that_the_scout_calls_too_large_is_not_searched_for_gas_again() {
+    fn a_scouted_size_build_goes_to_the_split_before_another_search() {
         // Arrange
         let p = project("opt = \"size\"");
         let trace = "  [dispatch] by selector\n  [split] scout 40000 B over 30720 B\n";
@@ -1602,6 +1638,19 @@ mod tests {
         for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
             assert!(toml::from_str::<Project>(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
         }
+    }
+
+    #[test]
+    fn only_facet_layout_and_constructor_refusals_reopen_the_search() {
+        let refused = |message: &str| {
+            let error: Box<dyn std::error::Error> = message.to_owned().into();
+            split_refused(&*error)
+        };
+        assert!(refused("uncaught exception: the optimizer exited with 1, asked for Facet0: no layout"));
+        assert!(refused(".lake/TxSplit.lean:401:14: error: the constructor create of a contract with facets has to come from tx_constructor"));
+        assert!(!refused("uncaught exception: the optimizer exited with 1, asked for the order of the methods"));
+        assert!(!refused(".lake/TxSplit.lean:401:14: error: unknown identifier"));
+        assert!(!refused("uncaught exception: jump at PC 7"));
     }
 
     #[test]
