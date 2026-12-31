@@ -320,3 +320,23 @@ open Tarn.Tx.DAG in
 
 /-- info: 'Tarn.Tx.DAG.belowReverse_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.belowReverse_ok
+
+-- The optimizer must retain a dynamic ROM comparison inside a buffer,
+-- even when no instruction consumes the comparison at runtime.
+def indexedBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut a := Array.replicate 4 (0 : Nat)
+    for i in [0:4] do
+      a[i] := loadWord (32*i)
+    let mut total := 0
+    for i in [0:3] do
+      total := total + a[selectedIndex 4 i]
+    return [total]
+
+def indexed : Tx (List Nat) := Tarn.Tx.View.toTx (liftM indexedBody)
+plain_kernel indexed
+open Tarn.Tx.DAG in
+#guard (lowerMany indexed.ap).toOption.any fun (a,g) =>
+  (draw a g []).toOption.any fun (b,h,_) =>
+    (runtimeGraph b h).nodes.zipIdx.any fun (line,j) =>
+      line.startsWith "effect Data(" && readFacts b.nodes (.data [2,1,0,3] 0) j [] == [j+2]

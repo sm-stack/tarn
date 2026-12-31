@@ -569,6 +569,12 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           if let .op .iszero [test] := n then
             if k == test+1 && (w.src[test]? matches some (.op .lt _)) then
               modify fun w => {w with held := t :: w.held}
+          -- A ROM read is followed by its exclusive bound and comparison.
+          -- Neither has a runtime consumer. readFacts checks the entries.
+          if let .op .lt [read,limit] := n then
+            if limit == read+1 && k == limit+1 && (w.src[limit]? matches some (.num _)) &&
+                w.src[read]? == some (.wvar read) then
+              modify fun w => {w with held := t :: w.held}
           if ends.contains k && counts.contains k then
             let t ← match n with
               | .num v => push (.num v)
