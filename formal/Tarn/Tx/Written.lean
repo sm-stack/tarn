@@ -492,6 +492,29 @@ private theorem one_more (ws : List Nat) (x : Nat) : wordsBytes (ws ++ [x]) = wo
     turns write and those of the regions under it. -/
 abbrev Grows := List Nat → List Nat → (Nat → List Nat) → Own → Run
 
+/-- The graph adds a cursor to the state of a loop that appends raw bytes.
+    Any cursor works for the source equation. The memory check separately
+    verifies the offsets used by each write. -/
+theorem packedLoop [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat) (start : List Nat)
+    (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Own → Run} {R : Grows}
+    (hb : ∀ i ys bs us (next : τ × List Nat → Own → Run) (k : Grows),
+      (∀ a z xs s, next (a,xs) s = k (z :: Carried.words a) xs us s) →
+      ∀ s, turn i (Carried.make ys.tail,bs) next cd s = B i ys bs us k s)
+    (hr : ∀ ys bs us s, rest (Carried.make ys.tail,bs) cd s = R ys bs us s) :
+    loop n (init,start) turn rest cd s =
+      DAG.grow B R n n (z :: Carried.words init) start (fun _ => []) s := by
+  unfold loop
+  generalize (fun _ => [] : Nat → List Nat) = us
+  suffices ∀ r a z bs s, loopFrom n turn rest cd r (a,bs) s =
+      DAG.grow B R n r (z :: Carried.words a) bs us s from this n init z start s
+  intro r
+  induction r with
+  | zero => intro a z bs s; rw [loopFrom,DAG.grow,← hr _ bs us,List.tail_cons,Carried.law]
+  | succ r ih =>
+    intro a z bs s
+    rw [loopFrom,DAG.grow,← hb _ _ bs us (loopFrom n turn rest cd r) _ ih,List.tail_cons,Carried.law]
+
 theorem grown [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
     (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
     {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Own → Run} {R : Grows}

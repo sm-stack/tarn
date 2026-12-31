@@ -87,6 +87,10 @@ inductive Arms where
   | bytes (shape : List Nat) (body : Ap)
   /-- Bytes that a revert has. -/
   | reverts (shape : List Nat) (body : Ap)
+  /-- A loop with a fixed byte prefix and a carried byte cursor. -/
+  | packed (pre : Ap) (slot : Nat) (widths : List Nat) (body rest : Arms)
+  /-- The last step of a turn appends these fixed-width pieces. -/
+  | append (widths : List Nat) (body : Ap)
   /-- As `loop`, where turns also write one list or two, which they or `rest`
       hand over. -/
   | grow (pre : Ap) (slot lists : Nat) (body rest : Arms)
@@ -778,17 +782,17 @@ private def Flow.landing (js : List Nat) : Flow → Flow
 /-- As `DAG.handings`, up to where the list can be needed no more. -/
 private def Arms.handings : Arms → List Use
   | .bytes shape p | .reverts shape p => DAG.handings p ++ handing shape
-  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p => DAG.handings p
+  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .append _ p | .quit _ p | .pass p => DAG.handings p
   | .sel p a b => DAG.handings p ++ a.handings ++ b.handings
   -- The list of a `grow` is its own, and a join closes the one that is open.
   | .loop p _ a b | .more p _ _ _ a b => DAG.handings p ++ a.handings ++ b.handings
   | .upon p slot _ a b => DAG.handings p ++ (a.handings ++ b.handings).filter (·.kind != onKind slot)
-  | .grow p .. | .join p .. => DAG.handings p
+  | .packed p .. | .grow p .. | .join p .. => DAG.handings p
 
 /-- Whether an element of a table is read or written on some way. -/
 private def Arms.indexes (k : Nat) : Arms → Bool
-  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes k p
-  | .sel p a b | .loop p _ a b | .more p _ _ _ a b | .upon p _ _ a b | .grow p _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
+  | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next _ p | .append _ p | .quit _ p | .pass p | .bytes _ p | .reverts _ p => DAG.indexes k p
+  | .sel p a b | .loop p _ a b | .more p _ _ _ a b | .upon p _ _ a b | .packed p _ _ a b | .grow p _ _ a b => DAG.indexes k p || a.indexes k || b.indexes k
   | .join p _ _ a b c => DAG.indexes k p || a.indexes k || b.indexes k || c.indexes k
 
 /-- Whether list `k`, or the table that is one, is needed on some way. -/
@@ -810,6 +814,7 @@ where
 def Arms.swaps : Arms → List Bool
   | .sel _ a b | .loop _ _ a b | .upon _ _ _ a b | .more _ _ _ _ a b => a.swaps ++ b.swaps
   | .join _ _ _ a b c => a.swaps ++ b.swaps ++ c.swaps
+  | .packed _ _ _ a b => a.swaps ++ b.swaps
   | .grow _ _ lists body rest => (if lists == 2 then [rest.order.head? == some 6] else []) ++ body.swaps ++ rest.swaps
   | _ => []
 
@@ -828,7 +833,7 @@ private def Arms.steady : Arms → Bool
 private def Arms.quits : Arms → Bool
   | .quit .. => true
   | .sel _ a b => a.quits || b.quits
-  | .loop _ _ _ p | .upon _ _ _ _ p | .more _ _ _ _ _ p | .grow _ _ _ _ p | .join _ _ _ _ _ p => p.quits
+  | .loop _ _ _ p | .upon _ _ _ _ p | .more _ _ _ _ _ p | .packed _ _ _ _ p | .grow _ _ _ _ p | .join _ _ _ _ _ p => p.quits
   | _ => false
 
 /-- What the ends of these turns do with list `k` of their loop. -/
@@ -1009,6 +1014,10 @@ private def leaving (r : Listing) (who : String) (o : Out) (lead : Lead) : Emit 
   let id ← b.line who
   b.then_ o (pure (id,.pass))
 
+private def putFixed (start : Nat) (widths values : List Nat) : Emit (Nat × (Grow → Grow)) := do
+  unless widths.length == values.length do throw "a byte loop needs a value per piece"
+  puts start ((widths.zip values).map fun (n,x) => [if n == 32 then 0 else 32+n,x])
+
 -- `turn` is there inside a loop. A turn's arms end at the back edge, so none
 -- of them is a method. Nor is one that ends at a join, `inner`. With `apart` an
 -- open list of that kind is not closed here: a turn goes on with it, or another
@@ -1038,6 +1047,18 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let [to] := xs | throw "SELFDESTRUCT takes an address"
       let id ← effect "SelfDestruct" [to]
       return (id,.destroys to)) env body
+  | .append widths body => graph apart (fun _ ys => do
+      let some t := turn | throw "a byte append ends outside a loop"
+      t.kept
+      let some r := (← get).list | throw "a turn has no buffer"
+      let (own,xs) := ys.splitAt (ys.length - widths.length)
+      let (stop,steps) ← putFixed r.stop widths xs
+      let ys := stop::own
+      unless ys.length == t.js.length do throw "a byte loop changes its state shape"
+      let up ← effect "Carry" [t.up]
+      let zs ← ys.mapM fun y => effect "Carry" [y]
+      let id ← effect "Next" (up::zs)
+      return (id,(← aside steps) (.next t.js ys))) env body
   | .next list body => graph apart (fun _ ys => do
       let some t := turn | throw "a turn ends outside a loop"
       let mut all := ys
@@ -1136,6 +1157,19 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let b ← built apart shape xs
       let id ← b.line "Revert"
       b.then_ .revert (pure (id,.pass))) env body
+  | .packed pre slot widths body rest => graph apart (fun ctx xs => do
+      if (← get).list.isSome then throw openly
+      let some n := xs.getLast? | throw "a byte loop has a count"
+      let (own,head) := xs.dropLast.splitAt (xs.length - 1 - widths.length)
+      let (base,ground) ← openAt 0
+      let (stop,steps) ← putFixed ground widths head
+      let (id,f) ← within steps (fun js =>
+          (js.drop 1,{js, up := 0, carries := some true, kind := some 3},{base, ground, stop := js.headD 0}))
+        ctx slot (stop::own) n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
+        fun ctx => lowerArms turn inner closes ctx rest
+      let (g,some (_,l,o,next)) ← f.steps (← get).asides none | throw "a byte loop must hand its buffer over"
+      if (← get).list.isSome then closed base
+      return (id,.built base ground g l o next)) env pre
   | .grow pre slot lists body rest => graph apart (fun ctx xs => do
       if (← get).list.isSome then throw openly
       let some n := xs.getLast? | throw "a loop has a count"
