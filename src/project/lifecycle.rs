@@ -165,6 +165,7 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     fs::write(&main, untyped).unwrap();
     let log = tarn(&project, &["build"], false);
     assert!(!log.contains("built out/Witness.hex") && !exported(), "{log}");
+    assert!(!project.join("src/.lake/exported").exists());
     assert!(log.contains("[E019] src/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
@@ -727,4 +728,38 @@ fn a_test_export_is_refused_by_deploy() {
     assert!(!files.iter().any(marked));
     assert!(tarn(&project, &["test"], true).contains("Testing the proved build"));
     assert!(tarn(&project, &["deploy", "41"], true).contains("Script ran successfully"));
+}
+
+#[test]
+fn manifest_calls_get_a_fresh_abi_without_forge() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // Keep the manifest's two successful calls and bounds revert. The
+    // current table reader needs bounded words on every loop edge.
+    super::fixture::package(root, "ForwardArray", "contract", r#"import Tarn
+open Tarn.Tx Tarn.Surface
+
+def lane (index : U256) : Tx U256 := tarn_do
+  let mut a : Array U256 := Array.replicate 4 0
+  a ← Checked.set a 2 42
+  a ← Checked.set a 3 3
+  Checked.get a index.val
+
+contract [lane]
+"#);
+    let cases = include_str!("../../tests/array/forward/Tarn.toml")
+        .replacen("fn =", "call =", 1);
+    fs::write(root.join("Tarn.toml"), cases).unwrap();
+
+    for cold in [true, false] {
+        let log = tarn(root, &["test"], true);
+        assert_eq!(log.contains("Building ForwardArray first"), cold, "{log}");
+        for case in ["replaced middle lane", "ordinary lane", "out of bounds"] {
+            assert!(log.contains(&format!("{case}: passed")), "{log}");
+        }
+    }
+    assert!(root.join("out/ForwardArray.abi.json").is_file());
+    assert!(!root.join("out/ForwardArrayDeploy.sol").exists());
+    assert!(!root.join("src/.lake/exported").exists());
 }

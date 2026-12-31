@@ -536,6 +536,9 @@ impl Project {
             env::set_current_dir(root)?;
             checked?;
         }
+        // The entry probe already compiles Main. A rejected build must not
+        // leave the previous deployment files or either export stamp behind.
+        if cmd == "build" { project.remove_export(src)?; }
         progress::announce(src);
         project.renew(src)?;
         project.raw = raw_entry(src, &project.entry)?;
@@ -669,8 +672,6 @@ impl Project {
     /// Compile, then check the proof of the bytes and export them. The first
     /// step alone is `unproved`, and `proof_only` the others.
     fn make(&self, o: &cli::Options) -> Result<()> {
-        // Of the bytes before. After a refusal there is none.
-        self.remove_export()?;
         // The source may be edited while Lean reads it.
         let source = self.source()?;
         if !o.proof_only {
@@ -777,6 +778,7 @@ impl Project {
                 println!("Building {} first", self.name);
                 self.build(self.asked(o))?;
                 if forge { self.export(false)?; }
+                else { self.write_case_abi()?; }
                 if let Some(key) = self.stamp(source, self.fast)? { key.save(Path::new(TESTED))?; }
             }
         }
@@ -982,10 +984,12 @@ impl Project {
         Ok(())
     }
 
-    fn remove_export(&self) -> Result<()> {
-        if Path::new(TESTED).try_exists()? { fs::remove_file(TESTED)?; }
-        if Path::new(EXPORTED).try_exists()? { fs::remove_file(EXPORTED)?; }
-        foundry::tx_remove(&self.name, Path::new("../out"))
+    fn remove_export(&self, src: &Path) -> Result<()> {
+        for stamp in [TESTED, EXPORTED] {
+            let path = src.join(stamp);
+            if path.try_exists()? { fs::remove_file(path)?; }
+        }
+        foundry::tx_remove(&self.name, &src.join("../out"))
     }
 
     /// The generated module `name` as a Lean name.
@@ -1079,7 +1083,7 @@ impl Project {
     }
 
     fn build(&self, asked: Asked) -> Result<()> {
-        self.remove_export()?;
+        self.remove_export(Path::new("."))?;
         // Invalidate the old mode before replacing any bytes, including
         // when a proof or audit has to build missing artifacts.
         write_new(MODE, if self.fast { FAST } else { "" })?;

@@ -336,6 +336,18 @@ impl Project {
         self.test.iter().chain(&self.profiled).try_for_each(Case::validate)
     }
 
+    /// Named manifest calls need the table even without a Forge project.
+    /// Bind just the ABI to the test stamp, without a deployment library.
+    pub(super) fn write_case_abi(&self) -> Result<()> {
+        if self.test.iter().any(|c| c.function.is_some()) {
+            let report = inspect::interface(&self.entry, self.constructor.as_deref())?;
+            let (abi, _) = interface::abi(&report, self.constructor.is_some())?;
+            let file = Path::new("../out").join(&foundry::tx_files(&self.name)[0]);
+            write_new(file, serde_json::to_string_pretty(&abi)? + "\n")?;
+        }
+        Ok(())
+    }
+
     pub(super) fn run_cases(&self, code: &[u8]) -> Result<()> {
         let mut tests = self.test.clone();
         if tests.iter().any(|c| c.function.is_some()) {
