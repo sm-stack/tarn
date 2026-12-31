@@ -1099,7 +1099,7 @@ impl<'a> Emitter<'a> {
                 join.costs.push(at.cost + 8);
                 return Ok(());
             }
-            let cost = self.return_tail(last).ok_or("expected a terminal return")?;
+            let cost = self.return_tail(last).ok_or_else(|| format!("expected a terminal return in region {region}, last operation {last} is {:?}", self.low.ops[last]))?;
             use crate::graph::{Effect::*, Taker};
             if matches!(self.low.ops[last], LOp::Effect(Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert), ..)) {
                 self.whole.reverts.push(join.costs.len());

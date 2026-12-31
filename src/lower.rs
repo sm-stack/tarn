@@ -449,6 +449,18 @@ pub struct LoopLow {
     pub exact: Vec<bool>,
 }
 
+impl LoopLow {
+    /// A word-only helper is total if every operation it can reach is
+    /// total. This permits an ordered mask to consume its projection.
+    /// The call still has its ordinary stack and memory clobbers.
+    fn total(&self) -> bool {
+        self.count.is_none() && self.body.requires.is_empty() && self.body.ran.is_empty()
+            && self.body.stop_at.is_none() && self.body.held.is_empty()
+            && self.body.ops.iter().all(|op| matches!(op, LOp::LoopOut(..)) || op.traits().speculatable)
+            && self.body.loops.iter().all(Self::total)
+    }
+}
+
 #[derive(Clone)]
 pub struct Lowered {
     /// Live operations only, in dependency order.
@@ -1092,13 +1104,20 @@ fn lower_graph(
         }
         for id in 0..n {
             guarded[id] |= takes_reduced(&ops[id], word[id]).into_iter().any(|(v,_)| guarded[v as usize]);
+            if let LOp::LoopOut(l, _) = ops[id] {
+                guarded[id] |= g.loops[l as usize].init.iter().any(|&v| guarded[v as usize]);
+            }
         }
     }
     if masks || ordered {
         for (id, op) in ops.iter().enumerate() {
             if ordered {
-                effect[id] = !sequenced[id] && ((!op.traits().speculatable && !matches!(op, LOp::Ite(..)))
-                    || op.reads(word[id]).iter().any(|&(x, _)| effect[x as usize]));
+                effect[id] = !sequenced[id] && match *op {
+                    LOp::LoopOut(l, _) => loops[l as usize].as_ref().is_none_or(|call|
+                        !call.total() || call.init.iter().any(|&x| effect[x as usize])),
+                    _ => (!op.traits().speculatable && !matches!(op, LOp::Ite(..)))
+                        || op.reads(word[id]).iter().any(|&(x, _)| effect[x as usize]),
+                };
             }
             if let LOp::Ite(_, x, y) = *op {
                 guarded[id] |= effect[x as usize] || effect[y as usize];
@@ -1747,6 +1766,19 @@ impl Lowered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_total_word_calls_can_supply_an_ordered_mask() {
+        let branches = |body: &str, input: &str| {
+            let text = format!("B\nWV 0\n{body}\nN 1\nW 0\n{input}\nwcall 0 0 1\nZ 0\nT 3 2 0\neffect Return - 4\nO 5\n");
+            let p = crate::graph::parse(&text);
+            let low = lower_structured(&p.graph, &p.outputs, &p.bodies, &[]);
+            low.ops.iter().any(|op| matches!(op, LOp::Ite(..)))
+        };
+        assert!(!branches("wmul 0 0", "W 32"));
+        assert!(branches("wmul 0 0\nQ 0", "W 32"));
+        assert!(branches("wmul 0 0", "keccak 0"));
+    }
 
     #[test]
     fn dead_procedure_arguments_have_no_dense_slots() {
