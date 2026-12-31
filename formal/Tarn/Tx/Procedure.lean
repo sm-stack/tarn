@@ -2,6 +2,7 @@
    The return PC and the caller's other stack slots stay in this account. -/
 import Tarn.Tx.Transfer
 import Tarn.Tx.Link
+import Tarn.Tx.Regions
 
 namespace Tarn.Tx.Procedure
 open EVM (From frame)
@@ -592,6 +593,36 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
   obtain ⟨⟨image,data,n,_,entry,goal,changes,ret⟩,ok⟩ := site
   exact remoteFollows image data entry goal changes ret words (n.symm ▸ ok) pin
     (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) link
+
+/-- Reuse a complete local stretch before a returning procedure.
+    Labels count every following block, including the already proved suffix. -/
+theorem prepend {w : Witness} {l : Layout} {code : List Nat} {info : Trie Info}
+    {cd : TxCall} {g : Nodes} {bs : List Block} (localBlocks : List Block)
+    (ok : stretchOk g w l code info localBlocks (localBlocks.length + bs.length) = true)
+    (rest : Checked g w l code info cd bs) :
+    Checked g w l code info cd (localBlocks ++ bs) := by
+  induction localBlocks with
+  | nil => exact rest
+  | cons b tail ih =>
+    rw [List.length_cons,Nat.succ_add,stretchOk,Bool.and_eq_true] at ok
+    exact .cons (by simpa using ok.1) (ih ok.2)
+
+/-- The original program can retain its source call graph. Local
+    inlining and a returning deployment use the same wiring equation. -/
+theorem placed {w : Witness} {l : Layout} {code : List Nat} {info : Trie Info}
+    {cd : TxCall} {g : Nodes} {source bs : List Block}
+    (v : Valid g w) (names : named 0 g = true)
+    (src : wired g.length (extras g.length source) source (source.length-1) .pass = true)
+    (ok : wired g.length (extras g.length bs) bs (bs.length-1) .pass = true)
+    (expanded : spliced g.length bs (bs.length-1) .pass = spliced g.length source (source.length-1) .pass)
+    (start : (Program.mk g bs).starts info = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (checked : Checked g w l code info cd bs) (s : Own) :
+    Runs cd s code ((Program.mk g source).run cd s) := by
+  unfold Program.run
+  rw [← Program.selective names ok src expanded]
+  simpa only [List.append_nil] using (Program.mk g bs).runs_checked v start [] []
+    image.symm (by rw [data]; rfl) cd s checked
 
 end Body
 
