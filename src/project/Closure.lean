@@ -279,6 +279,102 @@ partial def undecoded (routes : Array (Name × String)) : Expr → List String
     own.toList ++ undecoded routes rest
   | _ => []
 
+/-- Inspect project predicates as data. Stop at the library boundary. Track
+    the actual argument, so a hash independent of the binder does not count. -/
+private def project (env : Environment) (n : Name) : Bool :=
+  match env.getModuleIdxFor? n with
+  | none => false
+  | some i => ![`Init, `Std, `Lean, `Tarn].contains env.header.moduleNames[i.toNat]!.getRoot
+
+private partial def usesHash (env : Environment) (x : FVarId) (e : Expr) (seen : NameSet := {}) : Bool := Id.run do
+  unless e.containsFVar x do return false
+  if let some n := e.getAppFn.constName? then
+    if [`Tarn.Tx.hashPair, `Tarn.keccakOf, `Tarn.Chain.hash].contains n then return true
+    if project env n && !seen.contains n then
+      if let some (.defnInfo d) := env.find? n then
+        if usesHash env x (d.value.beta e.getAppArgs) (seen.insert n) then return true
+  match e with
+  | .app f a | .lam _ f a _ | .forallE _ f a _ => return usesHash env x f seen || usesHash env x a seen
+  | .letE _ _ v b _ => return usesHash env x (b.instantiate1 v) seen
+  | .mdata _ b | .proj _ _ b => return usesHash env x b seen
+  | _ => return false
+
+private def keyArg (x : FVarId) (e : Expr) : Bool :=
+  let e := e.consumeMData
+  e == .fvar x || ((e.isAppOf `Tarn.Address.val || e.isAppOf `Tarn.Word256.val) && e.appArg! == .fvar x)
+
+/-- A list membership, upper bound or named account restricts the key.
+    Both sides of a disjunction must restrict it. -/
+private partial def restricted (x : FVarId) (t : Expr) : Bool :=
+  let t := t.consumeMData
+  let args := t.getAppArgs
+  if t.isAppOfArity ``Or 2 then restricted x args[0]! && restricted x args[1]!
+  else if t.isAppOfArity ``And 2 then restricted x args[0]! || restricted x args[1]!
+  else if t.isAppOfArity ``Membership.mem 5 then
+    args[1]!.isAppOf ``List && !args[3]!.containsFVar x && keyArg x args[4]!
+  else if t.isAppOf ``LT.lt || t.isAppOf ``LE.le then
+    args.size ≥ 2 && keyArg x args[args.size-2]! && !args.back!.containsFVar x
+  else if let some (_,l,r) := t.eq? then
+    let named := fun a b => (keyArg x a || (a.isAppOf ``Option.some && keyArg x a.appArg!)) && !b.containsFVar x
+    named l r || named r l
+  else false
+
+private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := {}) : MetaM (Array String) := do
+  let e := e.consumeMData.headBeta
+  if e.isForall then
+    return ← forallTelescope e fun xs body => do
+      let mut bad := #[]
+      for x in xs do
+        let t ← inferType x
+        if ← isProp t then
+          bad := bad ++ (← unbounded env t seen)
+        else if [`Nat, `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.Word256].any t.isAppOf then
+          if ← xs.anyM (fun y => do return restricted x.fvarId! (← inferType y)) then continue
+          if usesHash env x.fvarId! body || (← xs.anyM fun y => do return usesHash env x.fvarId! (← inferType y)) then
+            bad := bad.push (toString (← ppExpr x))
+      return bad ++ (← unbounded env body seen)
+  if e.isAppOf ``And || e.isAppOf ``Or || e.isAppOf ``Iff then
+    return (← unbounded env e.getAppArgs[0]! seen) ++ (← unbounded env e.getAppArgs[1]! seen)
+  if e.isAppOf ``Not then return ← unbounded env e.appArg! seen
+  if let .letE _ _ v b _ := e then return ← unbounded env (b.instantiate1 v) seen
+  let some n := e.getAppFn.constName? | return #[]
+  if !project env n || seen.contains n then return #[]
+  match env.find? n with
+  | some (.defnInfo d) => unbounded env (d.value.beta e.getAppArgs) (seen.insert n)
+  | some (.inductInfo d) =>
+    let mut out := #[]
+    for ctor in d.ctors do
+      let t := (← getConstInfo ctor).type
+      let fields := e.getAppArgs[:d.numParams].foldl (fun b a => b.bindingBody!.instantiate1 a) t
+      out := out ++ (← unbounded env fields (seen.insert n))
+    return out
+  | _ => return #[]
+
+private def hashPremises (env : Environment) (type : Expr) : MetaM (Array String) :=
+  forallTelescope type fun xs _ => do
+    let mut found := #[]
+    for x in xs do
+      let t ← inferType x
+      unless ← isProp t do continue
+      for b in ← unbounded env t do
+        found := found.push s!"{← ppExpr x} (binder {b})"
+    return found
+
+/-- Select only actual public theorem declarations of this module. -/
+def publicClaims (m : Name) : MetaM Unit := do
+  let env ← importModules #[{module := m}] {}
+  let some i := env.getModuleIdx? m | throwError "missing module {m}"
+  let mut names := #[]
+  for c in env.header.moduleData[i.toNat]!.constants do
+    let .thmInfo t := c | continue
+    let n := t.name
+    if isPrivateName n || n.isInternalDetail || n.hasMacroScopes || isAuxRecursor env n ||
+        isNoConfusion env n || (env.getProjectionFnInfo? n).isSome then continue
+    if n.getString! == "eq_def" && env.contains n.getPrefix then continue
+    if ← withEnv env (Meta.isEqnThm n) then continue
+    names := names.push n.toString
+  IO.println s!"PublicClaims {(toJson (names.qsort (· < ·))).compress}"
+
 def run (claims : List (Name × List Name)) : MetaM Unit := do
   let (env, thm) ← resolve claims
   let classes := classes env
@@ -295,7 +391,8 @@ def run (claims : List (Name × List Name)) : MetaM Unit := do
     return (← binders env classes thm.type, ← forks env thm.name thm.type)
   let rows (cs : Array (ConstantInfo × Name)) := cs.mapM fun (c, by_) => row env classes c by_
   let routes := routes env
-  let report := Json.mkObj [("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
+  let hashes ← withEnv env (hashPremises env thm.type)
+  let report := Json.mkObj [("hashes", toJson hashes), ("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
     ("said", said), ("forks", toJson (at_.map fun (fork, by_) => #[fork, by_])),
     ("undecoded", toJson (closure.toList.flatMap fun (c, _) => match c with | .defnInfo v => undecoded routes v.value | _ => [])),
     ("modules", toJson modules), ("closure", toJson (← rows closure)),

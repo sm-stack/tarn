@@ -7,6 +7,19 @@ and definitions reached from the theorem's type. Repeat with your spec
 theorem and `--strict-axioms`. A claim report follows definitions without
 replaying proofs. Its import list also covers code that can act at elaboration.
 
+To audit every public theorem declared in the facade, run
+`tarn audit --claims Spec --strict-axioms`. The inventory comes from the
+compiled module. Imported proof helpers and private theorems stay out of
+that inventory. The audit still follows their use in each proof.
+
+A hash depending on an unbounded key in a premise triggers a warning,
+or a refusal under `--strict-axioms`. The check follows project definitions
+and proposition fields. It recognizes list membership, upper bounds and
+keys fixed by an equality. A bound on the hash result does not bound the key.
+Write the finite footprint with `SlotsApart`, or include the possibility of
+a collision in the conclusion. This syntactic check cannot establish that
+arbitrary premises hold together. Give concrete witnesses as well.
+
 For a stateful entry the theorem typically says
 
 ```lean

@@ -1759,6 +1759,34 @@ theorem Verified.chosen (p : Prop) : p ∨ ¬p := Classical.em p
 }
 
 #[test]
+fn claims_inventory_and_hash_premises() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    fs::write(tmp.path().join("src/Spec.lean"), r#"import Main
+open Tarn.Tx
+def key (cd : TxCall) (a : Nat) := hashPair cd a 3
+structure Global (cd : TxCall) : Prop where
+  disjoint : ∀ a, key cd a ≠ 0
+private theorem hidden : True := True.intro
+theorem broad (cd : TxCall) (_bad : Global cd) : True := True.intro
+theorem finite (cd : TxCall) (xs : List Nat) (_ok : ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem bounded (cd : TxCall) (n : Nat) (_h : ∀ a, a < n → key cd a ≠ 0) : True := True.intro
+theorem named (cd : TxCall) (xs : List Nat) (account : Option Tarn.Address)
+    (_h : ∀ a : Tarn.Address, a.val ∈ xs ∨ account = some a → key cd a.val ≠ 0) : True := True.intro
+theorem badBound (cd : TxCall) (_h : ∀ a, key cd a < 12 → key cd a ≠ 0) : True := True.intro
+theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
+"#).unwrap();
+    let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 6, "{log}");
+    assert_eq!(log.matches("hash under an unbounded binder").count(), 2, "{log}");
+    assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
+    assert!(!log.contains("Claim hidden"));
+    let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--strict-axioms"], false);
+    assert!(bad.contains("unbounded binder in premise _bad"), "{bad}");
+    tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--strict-axioms"], true);
+}
+
+#[test]
 fn claim_closure_enters_definitions_and_instances() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = claims_project();

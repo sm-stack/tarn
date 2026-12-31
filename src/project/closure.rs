@@ -24,7 +24,7 @@ use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::{BTreeMap, BTreeSet}, fmt::Write};
 
-const USAGE: &str = "expected audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]";
+const USAGE: &str = "expected audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms] or audit --claims <Module> [--strict-axioms]";
 
 const STRICT: &[&str] = &["propext", "Quot.sound"];
 const CHOICE: &str = "Classical.choice";
@@ -53,6 +53,7 @@ const FORK: &str = "EthLib.Base.Fork";
 pub(super) struct Request(Vec<Asked>);
 
 struct Asked {
+    all: bool,
     name: String,
     strict: bool,
 }
@@ -79,14 +80,19 @@ struct Setting<'a> {
 
 /// None if these are the arguments of another form of audit.
 pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
-    if !args.iter().any(|a| a == "--claim" || a == "--strict-axioms") {
+    if !args.iter().any(|a| a == "--claim" || a == "--claims" || a == "--strict-axioms") {
         return Ok(None);
     }
     let (mut names, mut strict) = (Vec::<String>::new(), false);
+    let mut all = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
-            "--claim" => {
+            "--claims" if names.is_empty() => {
+                all = true;
+                names.push(rest.next().ok_or(USAGE)?.clone());
+            }
+            "--claim" if !all => {
                 let name = rest.next().ok_or(USAGE)?;
                 if names.contains(name) {
                     return Err(format!("--claim {name} is given twice. {USAGE}").into());
@@ -98,14 +104,53 @@ pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
         }
     }
     // Every part goes into Lean source as a string.
-    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_'!?".contains(c));
-    if names.is_empty() || names.iter().any(|name| name.split('.').count() < 2 || !name.split('.').all(plain)) {
+    if names.is_empty() || names.iter().any(|name| (!all && !name.contains('.')) || !valid_name(name)) {
         return Err(USAGE.into());
     }
     // A claim about generated code is one of the compiler's, which never
     // needs choice.
-    let compilers = |name: &str| name.split('.').any(|s| matches!(s, "Verified" | "Created" | "Bundled"));
-    Ok(Some(Request(names.into_iter().map(|name| Asked { strict: strict || compilers(&name), name }).collect())))
+    Ok(Some(Request(names.into_iter().map(|name| Asked { all, strict: strict || compiler(&name), name }).collect())))
+}
+
+fn valid_name(name: &str) -> bool {
+    name.split('.').all(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_'!?".contains(c)))
+}
+
+fn compiler(name: &str) -> bool {
+    name.split('.').any(|s| matches!(s, "Verified" | "Created" | "Bundled"))
+}
+
+impl Asked {
+    fn modules(&self, dirs: &[PathBuf]) -> Vec<(String, String)> {
+        if !self.all {
+            return modules(&self.name, dirs);
+        }
+        let file = format!("{}.lean", self.name.replace('.', "/"));
+        if dirs.iter().any(|d| d.join(&file).is_file()) {
+            vec![(self.name.clone(), String::new())]
+        } else {
+            vec![]
+        }
+    }
+}
+
+/// Query compiled declarations after the usual source and shadow checks.
+/// Never splice a returned name into the probe before validating it.
+fn public_claims(module: &str, strict: bool) -> Result<Vec<Asked>> {
+    write_changed(".lake/Closure.lean", &format!(
+        "{}\nrun_cmd liftTermElabM (Closure.publicClaims \"{module}\".toName)\n", include_str!("Closure.lean")))?;
+    let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
+    let line = text.lines().rev().find_map(|s| s.strip_prefix("PublicClaims ")).ok_or("missing theorem inventory")?;
+    let names: Vec<String> = serde_json::from_str(line)?;
+    if names.is_empty() {
+        return Err(format!("{module} declares no public theorems").into());
+    }
+    names.into_iter().map(|n| {
+        if !valid_name(&n) {
+            return Err(format!("cannot audit theorem name {n:?} in {module}").into());
+        }
+        Ok(Asked { all: false, strict: strict || compiler(&n), name: format!("{module}.{n}") })
+    }).collect()
 }
 
 /// Each module that `name` can begin with and that has a source in `dirs`, with
@@ -207,6 +252,7 @@ struct Said {
 
 #[derive(Deserialize)]
 struct Report {
+    hashes: Vec<String>,
     claim: Constant,
     statement: String,
     said: Said,
@@ -660,7 +706,7 @@ impl Request {
         refuse_shadows(&dirs, &toolchain)?;
         let mut placed = vec![];
         for asked in &self.0 {
-            let modules = modules(&asked.name, &dirs);
+            let modules = asked.modules(&dirs);
             if modules.is_empty() {
                 return Err(format!("no module of this package begins {}. {USAGE}", asked.name).into());
             }
@@ -677,6 +723,18 @@ impl Request {
         // Object files without a source count too.
         refuse_shadows(&origin::search_path(Path::new("."), "LEAN_PATH")?, &toolchain)?;
         let setting = Setting { root: root.canonicalize()?, active, dirs, price, cleared };
+        // Keep the module fixed. A namespace below it may itself be a module.
+        let expanded;
+        if let [one] = &placed[..] {
+            if one.asked.all {
+                let module = &one.asked.name;
+                expanded = public_claims(module, one.asked.strict)?;
+                placed = expanded.iter().map(|asked| Placed {
+                    asked,
+                    modules: vec![(module.clone(), asked.name[module.len() + 1..].to_string())],
+                }).collect();
+            }
+        }
         let (mut errors, mut said) = (vec![], BTreeMap::new());
         for (i, claim) in placed.iter().enumerate() {
             if i > 0 {
@@ -700,7 +758,7 @@ impl Request {
         env::set_current_dir("src")?;
         lakefile::check(Path::new("."))?;
         let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
-        let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs)).map(|(m, _)| m).collect();
+        let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| asked.modules(&dirs)).map(|(m, _)| m).collect();
         let modules: Vec<_> = modules.iter().map(String::as_str).collect();
         if audit::look_imports(&modules).is_ok() {
             project.clear(&modules)?;
@@ -760,7 +818,16 @@ impl Placed<'_> {
             "Modules that Lake found up to date were not compiled again. Remove .lake first where others built them."
         });
         let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| strict);
-        Ok(pins.chain(error).collect())
+        let mut errors = pins.chain(error).collect::<Vec<_>>();
+        for premise in &report.hashes {
+            let message = format!("{} has a hash under an unbounded binder in premise {premise}", report.claim.name);
+            println!("  {} {message}. Use finite spans or state a collision in the conclusion.",
+                if strict { "REFUSED" } else { "WARNING" });
+            if strict {
+                errors.push(message);
+            }
+        }
+        Ok(errors)
     }
 }
 
@@ -798,6 +865,50 @@ mod tests {
         ] {
             let Request(asked) = parse(args).unwrap().unwrap();
             assert_eq!(asked.iter().map(|a| (&*a.name, a.strict)).collect::<Vec<_>>(), claims, "{args}");
+        }
+    }
+
+    /// A ground layout check, independent of the symbolic hash in Lean.
+    #[test]
+    fn sample_market_spans_with_keccak() {
+        let word = |n: u8| {
+            let mut w = [0u8; 32];
+            w[31] = n;
+            w
+        };
+        let hash = |key: [u8; 32], base: [u8; 32]| evmrun::keccak(&[key, base].concat());
+        let mut used = BTreeSet::from([word(0), word(1)]);
+        let mut insert = |mut q: [u8; 32], width: usize| {
+            for _ in 0..width {
+                assert!(used.insert(q), "overlapping storage word {q:?}");
+                for byte in q.iter_mut().rev() {
+                    *byte = byte.wrapping_add(1);
+                    if *byte != 0 { break; }
+                }
+            }
+        };
+        for oracle in [3, 4] {
+            let id = evmrun::keccak(&[word(1), word(2), word(oracle), word(5), word(6)].concat());
+            insert(hash(id, word(3)), 3);
+            insert(hash(id, word(8)), 5);
+            for owner in [0, 1, 2] {
+                insert(hash(word(owner), hash(id, word(2))), 2);
+            }
+        }
+        assert_eq!(used.len(), 30);
+    }
+
+    #[test]
+    fn claims_selects_exactly_one_facade() {
+        for args in ["--claims Spec", "--claims A.Spec --strict-axioms", "--strict-axioms --claims Spec"] {
+            let Request(names) = parse(args).unwrap().unwrap();
+            assert_eq!(names.len(), 1);
+            assert!(names[0].all);
+            assert_eq!(names[0].strict, args.contains("--strict-axioms"));
+        }
+        for args in ["--claims", "--claims Spec.", "--claims Spec --claim A.f", "--claims Spec --claims Other",
+            "--claims Spec.X/Other", "--claims ../A", "--claims Spec --strict-axioms --strict-axioms"] {
+            assert!(parse(args).is_err(), "{args}");
         }
     }
 
@@ -849,7 +960,7 @@ mod tests {
         let literal = |length: usize, number: &str| serde_json::json!({ "text": "bytesOf", "bytes": { "length": length, "number": number } });
         let mut json = serde_json::json!({
             "claim": at("f", "theorem"), "statement": "", "modules": [{ "name": MACHINE, "olean": "", "core": false }], "closure": [at("Tarn.EVM.Runs", "def")],
-            "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
+            "hashes": [], "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
             "said": { "head": ["Tarn.EVM.Runs", "def"], "names": false, "binders": [
                 binder("cd", false, false, None, serde_json::Value::Null),
                 binder("pin", true, true, None, serde_json::json!({ "hex": "a1", "at": "161",
@@ -915,7 +1026,7 @@ mod tests {
         });
         let module = |name: &str| serde_json::json!({ "name": name, "olean": "", "core": false });
         let mut report: Report = serde_json::from_value(serde_json::json!({
-            "claim": at("f", 0), "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "claim": at("f", 0), "statement": "", "hashes": [], "axioms": [], "forks": [], "undecoded": [],
             "said": { "head": null, "names": false, "binders": [] },
             "modules": [module(MACHINE), module("Tarn.Tx.Tree"), module(CLAIMS)],
             "closure": [at("Tarn.EVM.Runs", 0), at("Tarn.Tx.Own", 1)],
@@ -939,7 +1050,7 @@ mod tests {
     fn hash_only_reading_counts_definitions_but_not_imports_or_projections() {
         let mut report: Report = serde_json::from_value(serde_json::json!({
             "claim": {"name": "f", "kind": "theorem", "via": "", "lines": null, "module": 0},
-            "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "statement": "", "hashes": [], "axioms": [], "forks": [], "undecoded": [],
             "said": { "head": null, "names": false, "binders": [] },
             "modules": [{"name": "Tarn.Surface.PreludeSpec", "olean": "", "core": false}],
             "closure": [{"name": "Tarn.Prelude.Slice.val", "kind": "projection", "via": "f", "lines": null, "module": 0}],
@@ -968,7 +1079,7 @@ mod tests {
         let module = |name: &str| serde_json::json!({ "name": name, "olean": "", "core": false });
         let claim = "Tarn.Tx.Tx.OnSuccess";
         let report: Report = serde_json::from_value(serde_json::json!({
-            "claim": at("f", "theorem", None, 0), "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "claim": at("f", "theorem", None, 0), "statement": "", "hashes": [], "axioms": [], "forks": [], "undecoded": [],
             "said": { "head": [claim, "def"], "names": false, "binders": [] },
             "modules": [module(CLAIMS), module("Tarn.Machine")],
             "closure": [at(claim, "def", Some((2, 3)), 0), at("Tarn.Tx.Tx.OnSuccess.match_1", "def", None, 0),
@@ -998,7 +1109,7 @@ mod tests {
         let say = |reached: &[(&str, &str, Owner)]| {
             let at = |name: &str, module: usize| serde_json::json!({ "name": name, "kind": "def", "via": "f", "lines": null, "module": module });
             let report: Report = serde_json::from_value(serde_json::json!({
-                "claim": at("f", 0), "statement": "", "axioms": [], "forks": [], "undecoded": [], "said": { "head": null, "names": false, "binders": [] },
+                "claim": at("f", 0), "statement": "", "hashes": [], "axioms": [], "forks": [], "undecoded": [], "said": { "head": null, "names": false, "binders": [] },
                 "modules": reached.iter().map(|(_, module, _)| serde_json::json!({ "name": module, "olean": "", "core": false })).collect::<Vec<_>>(),
                 "closure": reached.iter().enumerate().map(|(i, (name, ..))| at(name, i)).collect::<Vec<_>>(),
             })).unwrap();
@@ -1047,6 +1158,7 @@ mod tests {
     #[test]
     fn only_the_toolchains_three_axioms_are_allowed() {
         let report = |name: &str, core| Report {
+            hashes: vec![],
             claim: Constant { name: "f".into(), kind: "theorem".into(), via: String::new(), lines: None, module: 0 },
             statement: String::new(),
             said: Said::default(),
