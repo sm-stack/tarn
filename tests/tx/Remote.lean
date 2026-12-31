@@ -385,11 +385,13 @@ example : bodyCheck (localGraph .add) (arithmetic 1) 8 13 [0,1] [1] ⟨4,[2]⟩ 
 
 -- A parent sends two arguments, then returns the sum supplied by the
 -- deployed child. No execution premise about the child is assumed.
-private def caller :=
+private def stubAt (pc : Nat) :=
   let start := [0x5b,0x90,0x60,64,0x52,0x90,0x60,96,0x52,0x60,32,0x60,64,
     0x60,64,0x60,64,0x60,128,0x5f,0x19,0xfa]
-  start ++ [0x61,0,start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,
-    0x60,64,0x51,0x90,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+  start ++ [0x61,0,pc+start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,
+    0x60,64,0x51,0x90,0x56]
+
+private def caller := stubAt 0 ++ [0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
 
 theorem addViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 1)
     (x y : Nat) (hx : x < W) (hy : y < W) (mem : Nat → Nat) (own : Own) :
@@ -438,33 +440,50 @@ theorem mulViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2)
 /-- info: 'Returning.mulViaSatellite' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms mulViaSatellite
 
-private def parent : DAG.Witness :=
-  ⟨[.wvar 0,.wvar 1,.op .mul [0,1],.wvar 2],[],[],[],[],[]⟩
+-- The entry passes two literals to the same ordinary call rule as a
+-- local procedure. The continuation returns the resulting stack word.
+private def program : DAG.Program :=
+  ⟨[.wvar 0,.wvar 1,.op .mul [0,1],.wvar 3,.num 6,.num 7,.num 9],
+   [⟨.pass,.call 0 1 [3,0,1] [6,4,5]⟩,⟨.finish [2],.stop⟩,⟨.pass,.back⟩]⟩
 
-private def signature : DAG.Info :=
-  { entry := ⟨0,[.is 3,.is 0,.is 1],[]⟩, goal := some ([.is 2],[]), link := 2 }
+private def localCode : List Nat :=
+  [0x60,7,0x60,6,0x60,9,0x60,16,0x56,0x5b,0x5f,0x52,0x60,32,0x5f,0xf3] ++
+    stubAt 16
 
--- The returned word is the parent's product. Every admissible caller
--- gets it at its own return address, with the child's return buffer.
-theorem remoteBlock (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) :
-    DAG.Checked parent.low parent (DAG.layout [] (data := some 0)) caller
-      (DAG.index [signature]) cd [⟨.pass,.back⟩] := by
-  refine .procedure rfl ?_ .nil
-  intro i hi
-  have : signature = i := Option.some.inj hi
-  subst i
-  let g := mulEntry.procedures.Returning.product.tidied.nodes
-  refine remoteFollows (pc := 0) (slot := 3) (params := [0,1]) (results := [2]) (tail := [])
-    (copy := false) (base := 64) (start := 8) (done_ := 13) (outputs := [2]) (span := ⟨4,[2]⟩)
-    (x := ⟨DAG.index g,g.length⟩) (nodes := g) rfl rfl rfl rfl rfl rfl (by decide +kernel)
-    (by decide +kernel) pin (by change 64 < W; decide) (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
-    (by dsimp only [g]; decide +kernel) (by dsimp only [g]; decide +kernel) ?_
-  intro e he
-  exact mulEntry.procedures.Returning.product.link (e.word 0) (e.word 1)
-    (by simp [DAG.WordsInRange,he 0,he 1])
+private def trace : DAG.Witness := ⟨program.nodes,List.range program.nodes.length,[],[],[],[]⟩
 
-/-- info: 'Returning.remoteBlock' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms remoteBlock
-/-- info: 'Tarn.Tx.DAG.Program.runs_checked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms DAG.Program.runs_checked
+private def cuts := DAG.layout [(0,⟨4,[]⟩),(9,⟨5,[]⟩)] (data := some 0)
+private def labels := DAG.index (α := DAG.Info)
+  [{ entry := ⟨16,[.is 3,.is 0,.is 1],[]⟩, goal := some ([.is 2],[]), link := 3, params := [3,0,1] },
+   { entry := ⟨9,[.is 2],[]⟩, deaf := true },
+   { entry := ⟨0,[],[]⟩, out := some ⟨8,[.lit 16,.lit 9,.lit 6,.lit 7],[]⟩ }]
+
+theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s : Own) :
+    Runs cd s localCode (.pure [42] s) := by
+  have v : DAG.Valid program.nodes trace := by
+    refine ⟨DAG.bare_ok _,DAG.bare_ok _,fun cd e i _ hi => ?_⟩
+    have same : trace.atN i = i := by
+      have lt : i < (List.range program.nodes.length).length := by simpa using hi
+      simp only [DAG.Witness.atN,trace,Kernel.mw,DAG.index_get _ _ lt,List.getElem?_eq_getElem lt,List.getElem_range]
+    rw [same]
+    rfl
+  have blocks : DAG.Checked program.nodes trace cuts localCode labels cd program.blocks := by
+    refine .cons (by decide +kernel) (.cons (by decide +kernel) (.procedure rfl ?_ .nil))
+    intro i hi
+    have : ({ entry := ⟨16,[.is 3,.is 0,.is 1],[]⟩, goal := some ([.is 2],[]), link := 3, params := [3,0,1] } : DAG.Info) = i :=
+      Option.some.inj hi
+    subst i
+    let g := mulEntry.procedures.Returning.product.tidied.nodes
+    refine remoteFollows (pc := 16) (slot := 3) (params := [0,1]) (results := [2]) (tail := [])
+      (copy := false) (base := 64) (start := 8) (done_ := 13) (outputs := [2]) (span := ⟨4,[2]⟩)
+      (x := ⟨DAG.index g,g.length⟩) (nodes := g) rfl rfl rfl rfl rfl rfl (by decide +kernel)
+      (by decide +kernel) pin (by change 64 < W; decide) (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
+      (by dsimp only [g]; decide +kernel) (by dsimp only [g]; decide +kernel) ?_
+    intro e he
+    exact mulEntry.procedures.Returning.product.link (e.word 0) (e.word 1)
+      (by simp [DAG.WordsInRange,he 0,he 1])
+  exact program.runs_checked v (by decide +kernel) [] [] rfl rfl cd s blocks
+
+/-- info: 'Returning.pinnedResult' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pinnedResult
 end Returning
