@@ -194,7 +194,7 @@ fn factor(
     objective: &Objective,
     mode: ProcedureTrial,
 ) -> Option<(FGraph, Vec<Body>)> {
-    if !shared.graph.loops.is_empty() || !shared.bodies.is_empty() || shared.low.is_some() {
+    if !flat.ran.is_empty() {
         return None;
     }
     let mut graph = shared.graph.clone();
@@ -261,7 +261,7 @@ fn factor(
     // results are replaced. An inner operation folded across the boundary
     // can stay inline. Never introduce a forward edge to a sibling.
     chosen.sort_by_key(|(shape, _)| shape.procedure);
-    let mut bodies = Vec::new();
+    let mut bodies = shared.bodies.clone();
     let mut skipped_parent = false;
     let mut children = HashMap::<u32, (u32, &WordSite)>::new();
     for (shape, calls) in &chosen {
@@ -306,7 +306,7 @@ fn factor(
     }
     // Without a nested site the substantial trial is identical.
     if matches!(mode, ProcedureTrial::Leaves) && !skipped_parent { return None; }
-    (!bodies.is_empty()).then_some((graph, bodies))
+    (bodies.len() > shared.bodies.len()).then_some((graph, bodies))
 }
 
 fn install(graph: &mut FGraph, body: u32, init: Vec<u32>, results: &[u32]) {
@@ -332,8 +332,8 @@ impl Analysis {
             &graph,
             &shared.outputs,
             &bodies,
-            &[],
-            crate::lower::Choices { jumps: false, regions: false },
+            &shared.requires,
+            crate::lower::Choices { jumps: false, regions: shared.low.is_some() },
         );
         shared.gather(&mut low);
         Some(self.relowered(low))
@@ -343,7 +343,12 @@ impl Analysis {
 /// The call layout has fewer operations than its witness. Preserve the
 /// correspondence of surviving operations, including the loop head hints.
 fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> {
-    let mut out = Places::default();
+    let mut out = Places {
+        regions: original.regions,
+        scalar_state: original.scalar_state,
+        shifts: original.shifts.clone(),
+        ..Default::default()
+    };
     let mut to = HashMap::new();
     let mut prior = Vec::<u32>::new();
     for (k, &node) in low.origin.iter().enumerate() {
@@ -376,78 +381,112 @@ fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> 
             out.offsets.insert(op, offset);
         }
     }
-    fn frames(out: &mut Places, low: &Lowered, numbers: crate::lower::Numbers) {
-        out.number = numbers.of;
-        for (lp, nums) in low.loops.iter().zip(numbers.inner) {
-            let mut child = Places { node: (0..lp.body.ops.len() as u32).collect(), ..Default::default() };
-            frames(&mut child, &lp.body, nums);
-            out.inner.push(child);
+    for (&id, &entry) in &original.entries {
+        if let Some(&op) = to.get(&id) {
+            out.entries.insert(op, entry);
         }
     }
-    frames(&mut out, low, crate::lower::Numbering::default().of(low));
+    // A pre-existing turn keeps its own region and witness indices. A
+    // fresh arithmetic body uses local numbering. Both receive frame
+    // numbers from the same traversal of the new call graph.
+    fn frames(out: &mut Places, low: &Lowered, numbers: crate::lower::Numbers) -> Option<()> {
+        out.number = numbers.of;
+        if out.inner.is_empty() {
+            out.inner = low.loops.iter().map(|lp| Places {
+                node: (0..lp.body.ops.len() as u32).collect(), ..Default::default()
+            }).collect();
+        }
+        if out.inner.len() != low.loops.len() || out.node.len() != low.ops.len() { return None; }
+        for ((lp, child), nums) in low.loops.iter().zip(&mut out.inner).zip(numbers.inner) {
+            frames(child, &lp.body, nums)?;
+        }
+        Some(())
+    }
+    for (i, lp) in low.loops.iter().enumerate() {
+        let op = low.ops.iter().position(|op| matches!(*op, LOp::LoopOut(l, _) if l as usize == i))?;
+        out.inner.push(match old.ops[prior[op] as usize] {
+            LOp::LoopOut(l, _) => {
+                let earlier = old.loops.get(l as usize)?;
+                if earlier.number != lp.number || earlier.body.ops != lp.body.ops { return None; }
+                original.inner.get(l as usize)?.clone()
+            }
+            _ => Places { node: (0..lp.body.ops.len() as u32).collect(), ..Default::default() },
+        });
+    }
+    frames(&mut out, low, crate::lower::Numbering::default().of(low))?;
     Some(out)
 }
 
 impl Structured {
-    /// Straight arithmetic procedures enter with the continuation on top.
-    /// Both jumps cross a span boundary. Check that each callee has a
-    /// single straight return before advertising its sites to the checker.
-    fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
+    /// Local branches keep the enclosing return address. Nested calls
+    /// suspend it until their own continuation. A loop must reach its
+    /// head with the same height and return slot on every visit.
+    pub(super) fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
         let mut frames = BTreeMap::new();
         gather(low, places, &mut frames);
         let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| (at + 2, id)).collect();
         let mut entries = BTreeSet::new();
         let mut sites = BTreeSet::new();
-        for &(at, _) in &self.calls {
+        for &(at, id) in &self.calls {
             let pc = u16::from_be_bytes(self.code.get(at..at + 2)?.try_into().ok()?) as usize;
             if self.code.get(at + 2) != Some(&0x56) || self.code.get(pc) != Some(&0x5b) {
                 return None;
             }
             sites.insert((at + 2, 0));
-            if !entries.insert(pc) {
-                continue;
-            }
-            sites.insert((pc, 0));
-            let mut cursor = pc + 1;
-            // Depth of the outer return address. At a nested continuation
-            // the checker must distinguish every caller of this procedure.
-            let mut above = 0usize;
-            loop {
-                let op = *self.code.get(cursor)?;
-                if op == 0x56 {
-                    sites.insert((cursor, 0));
-                    let Some(id) = calls.get(&cursor) else {
-                        if above != 0 {
-                            return None;
+            if !entries.insert(pc) { continue; }
+            let &(body, _, args, _) = frames.get(&id)?;
+            let mut todo = vec![(pc, depth::Frame { height: args + 1, above: 0 })];
+            let mut visited = HashMap::new();
+            let mut returns = false;
+            while let Some((mut cursor, mut frame)) = todo.pop() {
+                let mut dest = None;
+                loop {
+                    if let Some(old) = visited.insert(cursor, frame) {
+                        if old != frame { return None; }
+                        break;
+                    }
+                    let op = *self.code.get(cursor)?;
+                    let next = cursor + 1 + outline::push_len(op);
+                    if op == 0x5b {
+                        sites.insert((cursor, frame.above));
+                    }
+                    if let Some(callee) = calls.get(&cursor) {
+                        let &(child, _, args, _) = frames.get(callee)?;
+                        let resume = |n: usize| n.checked_sub(args + 2)?.checked_add(child.outputs.len());
+                        frame.above = resume(frame.above)?;
+                        frame.height = resume(frame.height)?;
+                        if self.code.get(next) != Some(&0x5b) { return None; }
+                        todo.push((next, frame));
+                        break;
+                    }
+                    if op == 0x56 && frame.above == 0 {
+                        if frame.height != body.outputs.len() + 1 { return None; }
+                        returns = true;
+                        sites.insert((cursor, 0));
+                        break;
+                    }
+                    if op == 0xfd { break; }
+                    if matches!(op, 0x00 | 0xf3 | 0xfe | 0xff) { return None; }
+                    if matches!(op, 0x56 | 0x57) {
+                        let target = dest?;
+                        if self.code.get(target) != Some(&0x5b) { return None; }
+                        sites.insert((cursor, frame.above));
+                        frame.step(op).ok()?;
+                        todo.push((target, frame));
+                        if op == 0x57 {
+                            sites.insert((next, frame.above));
+                            todo.push((next, frame));
                         }
                         break;
-                    };
-                    let &(child, _, args, _) = frames.get(id)?;
-                    above = above.checked_sub(args + 2)? + child.outputs.len();
-                    cursor += 1;
-                    if self.code.get(cursor) != Some(&0x5b) {
-                        return None;
                     }
-                    sites.insert((cursor, above));
-                    cursor += 1;
-                    continue;
+                    frame.step(op).ok()?;
+                    dest = (0x60..=0x62).contains(&op).then(|| {
+                        self.code[cursor+1..next].iter().fold(0usize, |n, &b| n * 256 + b as usize)
+                    });
+                    cursor = next;
                 }
-                if matches!(op, 0x00 | 0x57 | 0x5b | 0xf3 | 0xfd..=0xff) {
-                    return None;
-                }
-                above = match op {
-                    0x80..=0x8f => above + 1,
-                    0x90..=0x9f => {
-                        let k = (op - 0x8f) as usize;
-                        if above == 0 { k } else if above == k { 0 } else { above }
-                    }
-                    _ => {
-                        let (take, give) = depth::words(op)?;
-                        above.checked_sub(take)? + give
-                    }
-                };
-                cursor += 1 + outline::push_len(op);
             }
+            if !returns { return None; }
         }
         if entries.is_empty() {
             return None;

@@ -21,41 +21,6 @@ fn patch(code: &mut [u8], at: usize, label: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Stack height and distance to the unique return address, measured from
-/// the top. A back edge must restore both before it can enter a loop.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Frame {
-    height: usize,
-    above: usize,
-}
-
-impl Frame {
-    fn step(&mut self, op: u8) -> Result<(), String> {
-        let (take, give) = depth::words(op).ok_or("unknown procedure instruction")?;
-        let below = self
-            .height
-            .checked_sub(take)
-            .ok_or("procedure reads the caller stack")?;
-        match op {
-            0x80..=0x8f if take != self.above + 1 => self.above += 1,
-            0x90..=0x9f => {
-                if self.above == 0 {
-                    self.above = take - 1;
-                } else if self.above == take - 1 {
-                    self.above = 0;
-                }
-            }
-            _ if take <= self.above => self.above = self.above - take + give,
-            _ => return Err("procedure consumes its return address".into()),
-        }
-        self.height = below + give;
-        if self.height > 1024 {
-            return Err("procedure exceeds stack limit".into());
-        }
-        Ok(())
-    }
-}
-
 impl Procedure {
     /// Local branches use the absolute addresses of the original frame.
     /// Parameter words and return words are in physical stack order.
@@ -135,7 +100,7 @@ impl Procedure {
         }
         let mut todo = vec![(
             0,
-            Frame {
+            depth::Frame {
                 height: args + 1,
                 above: 0,
             },

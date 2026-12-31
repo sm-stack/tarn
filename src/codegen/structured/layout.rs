@@ -63,7 +63,13 @@ impl Heat {
 }
 
 pub(super) fn procedure_heat(analysis: &Analysis, places: &Places, opt: &Options) -> Option<Heat> {
-    let low = analysis.tree.get_or_init(|| variants::ordered_tree(&analysis.low)).as_ref().ok()?;
+    // Match emit_unit_as. Only explicit effect edges form an ordered
+    // tree. A counted word frame can have independent requirements.
+    let low = if analysis.low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
+        analysis.tree.get_or_init(|| variants::ordered_tree(&analysis.low)).as_ref().ok()?
+    } else {
+        &analysis.low
+    };
     let r = regions_of(low, Variant::default()).ok()?;
     Some(Heat::for_frame(Frame { low, ..Frame::from(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
 }

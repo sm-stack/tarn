@@ -2,6 +2,41 @@
 //! is visited once, in callee-first order. The peak includes all its callees.
 use super::*;
 
+/// Stack height and distance to the unique return address, measured from
+/// the top. A back edge must restore both before it can enter a loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Frame {
+    pub height: usize,
+    pub above: usize,
+}
+
+impl Frame {
+    pub fn step(&mut self, op: u8) -> Result<(), String> {
+        let (take, give) = words(op).ok_or("unknown procedure instruction")?;
+        let below = self
+            .height
+            .checked_sub(take)
+            .ok_or("procedure reads the caller stack")?;
+        match op {
+            0x80..=0x8f if take != self.above + 1 => self.above += 1,
+            0x90..=0x9f => {
+                if self.above == 0 {
+                    self.above = take - 1;
+                } else if self.above == take - 1 {
+                    self.above = 0;
+                }
+            }
+            _ if take <= self.above => self.above = self.above - take + give,
+            _ => return Err("procedure consumes its return address".into()),
+        }
+        self.height = below + give;
+        if self.height > 1024 {
+            return Err("procedure exceeds stack limit".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Summary {
     pub inputs: usize,

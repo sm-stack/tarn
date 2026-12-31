@@ -4826,3 +4826,43 @@ fn a_complete_procedure_can_move_without_its_callers() {
     }
     assert!(built.place_procedures(128, 16).is_err());
 }
+
+#[test]
+fn procedure_sites_follow_a_counted_back_edge_and_nested_calls() {
+    let text = "B\nWV 0\nU 1\nwadd 0 1\nN 2\n\
+                B\nWV 0\nWV 1\nwcall 0 0 0\nN 2 1\n\
+                B\nWV 0\nWV 1\nWL 1 1 0 0 1\nN 2\n\
+                W 0\nW 32\nwcall 2 0 0 1\nwcall 2 0 2 1\nO 2 3\n";
+    let (low, words, built) = laid(text);
+    let outline = built.procedure_sites(&low, &words.places).unwrap();
+    assert_eq!((outline.bodies, outline.calls), (2, 3));
+    for n in [0u64, 1, 7] {
+        let (out, _) = traced(&built, &[11,n]);
+        assert_eq!(out.error, None);
+        let expected = [11+n,11+2*n].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+        assert_eq!(out.output, expected);
+    }
+}
+
+#[test]
+fn factoring_keeps_an_existing_loop_and_its_requirement() {
+    use crate::words::{AtOnce, Shared};
+    let mut text = String::from("B\nWV 0\nU 1\nwadd 0 1\nN 2\nW 0\nW 32\nWL 0 1 0 0\n");
+    let mut last = 2;
+    for i in 3..19 {
+        text += &format!("wadd {last} 0\n");
+        last = i;
+    }
+    text += "O 10 18\nQ 0:42\nPROC 1 2 2 0 10\nPROC 1 2 10 0 18\n";
+    let src = crate::graph::parse(&text);
+    let shared = Shared::of(&src.graph, &src.outputs, &src.bodies, &src.requires, true, AtOnce::Nowhere).unwrap();
+    let (low, words, flat) = laid(&text);
+    let (built, proof) = Analysis::new(low)
+        .emit_procedures(&shared, &WordSite::read(&text), &words.places, &Options::default(), ProcedureTrial::All).unwrap();
+    assert_eq!((proof.bodies, proof.calls), (1, 2));
+    for input in [[0,1],[11,0],[11,7]] {
+        let run = |code: &Structured| traced(code, &input).0;
+        let (a,b) = (run(&built), run(&flat));
+        assert_eq!((a.error, a.output), (b.error, b.output));
+    }
+}
