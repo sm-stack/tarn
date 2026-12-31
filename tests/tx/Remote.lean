@@ -635,13 +635,14 @@ example : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [0] = fal
 
 private def entry : Program := ⟨nodes,[⟨counted.splice (.finish [3]),.stop⟩]⟩
 
+private theorem valid : DAG.Valid nodes w := by
+  refine ⟨bare_ok _,bare_ok _,fun _ _ i _ hi => ?_⟩
+  change i < 6 at hi
+  have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
+  rcases this with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
+
 theorem countedRuns (cd : TxCall) (n : Nat) (h : n < W) (input : loadWord cd.data 0 = n) :
     Runs cd EVM.blank (childCode 8) (entry.enter [n] Kernel.noEnv cd EVM.blank) := by
-  have valid : DAG.Valid nodes w := by
-    refine ⟨bare_ok _,bare_ok _,fun _ _ i _ hi => ?_⟩
-    change i < 6 at hi
-    have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
-    rcases this with rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
   have go := orderedBodyCheck_ok (xs := [n]) (cd := cd) valid countedOk (by simpa using h)
   have enter : prologue (childCode 8) 1 28 = some 5 := by decide +kernel
   unfold prologue at enter
@@ -658,6 +659,98 @@ theorem countedRuns (cd : TxCall) (n : Nat) (h : n < W) (input : loadWord cd.dat
 #guard_msgs in #print axioms countedRuns
 /-- info: 'Tarn.Tx.Procedure.orderedCall' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Procedure.orderedCall
+
+-- The final index becomes a new binding in the caller. The suspended
+-- stack and memory remain valid.
+private def post (cd : TxCall) (e : Kernel.Env) :=
+  bindWord e 3 (value nodes cd e 0)
+
+theorem countedHandoff {low : Nodes} (cd : TxCall) (i : Info) (binds : i.binds = [3])
+    (mem : i.entry.mem = []) :
+    Handoff nodes low cd counted i [] (post cd) := by
+  constructor
+  · intro e _ ex k own
+    simp only [post,counted,Flow.eval,Head.eval,Head.env,Head.back,Head.left,
+      Head.flag,Bool.cond_false,assign,carry,List.map_nil]
+    generalize value nodes cd e 0 = n
+    suffices h : ∀ r, DAG.iterate (fun _ _ next s => next [] s)
+        (fun _ s => k (bindWord e 3 n) s) n r [] own = k (bindWord e 3 n) own from h n
+    intro r
+    induction r with
+    | zero => rfl
+    | succ _ ih => exact ih
+  · intro e he j
+    by_cases hj : j = 3
+    · subst j
+      rw [post,bound_at]
+      exact value_lt (by decide +kernel) he cd 0
+    · unfold post
+      rw [(same_bind e 3 (value nodes cd e 0)).word (by simpa using hj : j ∉ [3])]
+      exact he _
+  · intro e _
+    rw [binds]
+    exact same_bind _ _ _
+  · intro e _ st h
+    cases st <;> first | trivial | contradiction
+  · intro e _ m h
+    rw [mem] at h ⊢
+    exact acrossCall_ok (same_bind e 3 (value nodes cd e 0)) h
+
+/-- info: 'OrderedChild.countedHandoff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms countedHandoff
+
+private def stub :=
+  let start := [0x5b,0x90,0x60,64,0x52,0x60,32,0x60,64,0x60,32,0x60,64,0x60,128,0x5f,0x19,0xfa]
+  start ++ [0x61,0,start.length+11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd,0x5b,
+    0x60,64,0x51,0x90,0x56]
+
+private def label : Info :=
+  { entry := ⟨0,[.is 6,.is 0],[]⟩, goal := some ([.is 3],[]), link := 6, params := [6], binds := [3] }
+
+private def site : Site := ⟨0,64,6,[0],[3],[]⟩
+private def caller : Witness := {w with low := nodes ++ [.wvar 6]}
+private def cuts := layout [] [] (data := some 0)
+
+private theorem countedLink (n : Nat) (env : Kernel.Env) (cd : TxCall) (own : Own) :
+    entry.enter [n] env cd own = Run.returns [n] own := by
+  change (counted.splice (.finish [3])).eval (value nodes cd) cd {}
+    (fun _ _ => .halts) (bindWord env 0 n) own = _
+  rw [splice_eval _ _ (.finish [3]) _ counted _ (by decide +kernel)]
+  simp only [counted,Flow.eval,Head.eval,Head.env,Head.back,Head.left,
+    Head.flag,Bool.cond_false,assign,carry,List.map_nil]
+  have first : value nodes cd (bindWord env 0 n) 0 = n :=
+    (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).trans (bound_at _ _ _)
+  rw [first]
+  suffices h : ∀ r, DAG.iterate (fun _ _ next s => next [] s)
+      (fun _ s => Run.returns [value nodes cd (bindWord (bindWord env 0 n) 3 n) 3] s)
+      n r [] own = Run.returns [n] own from h n
+  intro r
+  induction r with
+  | zero =>
+    have last : value nodes cd (bindWord (bindWord env 0 n) 3 n) 3 = n :=
+      (Kernel.den_wvar _ _ _ _ _ (j := 3) rfl).trans (bound_at _ _ _)
+    rw [DAG.iterate,last]
+  | succ _ ih => exact ih
+
+theorem countedAttached (cd : TxCall) (pin : cd.chain.codeAt 128 = childCode 8) :
+    Checked nodes caller cuts stub (index [label]) cd [⟨counted,.back⟩] := by
+  refine Site.attachOrdered (s := site) (post := post cd) (copy := false)
+    (arity := 1) (by decide +kernel) ?_ valid countedOk (by decide +kernel)
+    (by decide +kernel) pin (by change 32 < W; decide) ?_ .nil
+  · intro i hi
+    change some label = some i at hi
+    cases hi
+    exact countedHandoff cd label rfl rfl
+  · intro _ e _ env mem own
+    have last : value caller.low cd (post cd e) 3 = value nodes cd e 0 :=
+      (Kernel.den_wvar _ _ _ _ _ (j := 3) rfl).trans (bound_at _ _ _)
+    have first : value caller.low cd e 0 = value nodes cd e 0 :=
+      (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).trans (Kernel.den_wvar _ _ _ _ _ (j := 0) rfl).symm
+    simp only [site,List.map_cons,List.map_nil,first,last]
+    exact countedLink _ _ _ _
+
+/-- info: 'OrderedChild.countedAttached' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms countedAttached
 end OrderedChild
 
 /-- info: 'Tarn.Tx.Procedure.Site.attachOrdered' depends on axioms: [propext, Quot.sound] -/

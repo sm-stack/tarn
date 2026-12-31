@@ -549,11 +549,28 @@ private theorem giveWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
   | nil => exact h
   | cons i _ ih => exact ⟨⟨rfl,value_lt hw he cd i⟩,ih⟩
 
+/-- The caller's view of a pure procedure. A loop may bind new
+    values. Its return must preserve the suspended part of the stack
+    and every memory fact promised by the calling convention. -/
+structure Handoff (g low : Nodes) (cd : TxCall) (p : Flow) (i : Info)
+    (tail : List Tag) (post : Env → Env) : Prop where
+  eval : ∀ e, Bounded e → ∀ ex k own, p.eval (value g cd) cd ex k e own = k (post e) own
+  bounded : ∀ e, Bounded e → Bounded (post e)
+  same : ∀ e, Bounded e → Same i.binds e (post e)
+  stack : ∀ e, Bounded e → ∀ st, Stack low cd e tail st → Stack low cd (post e) tail st
+  memory : ∀ e, Bounded e → ∀ mem, Holding low cd e i.entry.mem mem →
+    Holding low cd (post e) i.entry.mem mem
+
+theorem Handoff.pass {g low cd i tail} : Handoff g low cd .pass i tail id :=
+  ⟨fun _ _ _ _ _ => rfl,fun _ he => he,fun _ _ => Same.refl _ _,
+   fun _ _ _ h => h,fun _ _ _ h => h⟩
+
 /-- A returning procedure block consumes just its arguments. The link
     fixes the caller's result tags for every admitted environment. -/
 theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
     {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base slot : Nat}
-    {params results : List Nat} {tail : List Tag}
+    {params results : List Nat} {tail : List Tag} {p : Flow} {post : Env → Env}
+    (effect : Handoff g w.low cd p i tail post)
     (image : l.image = 0) (data : l.data = some 0)
     (entry : i.entry = ⟨pc,.is slot :: (params.map Tag.is ++ tail),i.entry.mem⟩)
     (below : beneath base i.entry.mem = true)
@@ -561,12 +578,12 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
     (ret : nodeAt w.low slot = some (.wvar i.link)) (hw : w.low.all wordy = true)
     (call : ∀ e, Bounded e → ∀ mem own ret back st out,
       let xs := params.map (value w.low cd e)
-      let ys := results.map (value w.low cd e)
+      let ys := results.map (value w.low cd (post e))
       (∀ x ∈ xs, x < W) → (∀ y ∈ ys, y < W) → EVM.isDest code back = true →
       From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
         (wordsBytes ys)) out →
       From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out) :
-    Follows g w l code cd (⟨.pass,.back⟩::bs) bs.length i := by
+    Follows g w l code cd (⟨p,.back⟩::bs) bs.length i := by
   intro ex k r z hi hd _ hr hk e own m hz he hm
   rw [entry] at hm
   have empty : ex.full code = code := by
@@ -578,19 +595,22 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code : List Nat}
   obtain ⟨back,stack,eq,hb,hs⟩ := rel_cons hm.2.1
   have addrEq : back = r := (hb.1.trans (den_wvar _ _ _ _ _ ret)).trans (is e hz)
   obtain ⟨st,es,ht⟩ := takeWords params hs
-  have words (ids : List Nat) : ∀ x ∈ ids.map (value w.low cd e), x < W := by
+  have words {env : Env} (bounded : Bounded env) (ids : List Nat) : ∀ x ∈ ids.map (value w.low cd env), x < W := by
     intro x hx
     obtain ⟨j,_,rfl⟩ := List.mem_map.mp hx
-    exact value_lt hw he cd j
+    exact value_lt hw bounded cd j
   have pcEq : m.pc = pc := hm.1
-  have next := hk (wordsBytes (results.map (value w.low cd e))) _ goal (by simp [changes])
+  have after := effect.bounded e he
+  have next := hk (wordsBytes (results.map (value w.low cd (post e)))) _ goal (by simp [changes])
   rw [empty,DAG.evalFrom,ite_eq_left rfl]
-  change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (k e own)
+  rw [effect.eval e he]
+  change EVM.From cd code (EVM.frame ⟨m.pc,m.stack,m.mem⟩ own ex.ret) (k (post e) own)
   rw [pcEq,eq,addrEq,es]
-  refine call e he m.mem own ex.ret r st _ (words params) (words results) dest ?_
+  refine call e he m.mem own ex.ret r st _ (words he params) (words after results) dest ?_
   rw [← empty]
-  exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,
-    beneath_ok below (preserved copy cd m.mem base _ _) hm.2.2⟩
+  exact next (post e) own ⟨_,_,_⟩ ⟨e,hz,effect.same e he⟩ after
+    ⟨rfl,giveWords results hw after (effect.stack e he st ht),
+    beneath_ok below (preserved copy cd m.mem base _ _) (effect.memory e he m.mem hm.2.2)⟩
 
 /-- A child is checked once, in its own numbering. Neither the calling
     label nor the caller's stack depth occurs in this obligation. -/
@@ -667,7 +687,7 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
   simp only [Satellite.check,Bool.and_eq_true] at body
   simp only [Site.check,Site.interface,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
   obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
-  refine remoteFollows (copy := p.copy) image data entry below goal changes ret words ?_
+  refine remoteFollows (copy := p.copy) Handoff.pass image data entry below goal changes ret words ?_
   intro e he mem own d back st out
   dsimp only
   intro small bounded dest k
@@ -682,7 +702,9 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
     depends on the caller's numbering. -/
 theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
     {code target : List Nat} {info : Trie Info} {cd : TxCall} {g nodes : Nodes} {bs : List Block}
-    {addr arity start done_ : Nat} {copy : Bool} {outputs : List Nat} {p : Flow}
+    {addr arity start done_ : Nat} {copy : Bool} {outputs : List Nat} {p source : Flow} {post : Env → Env}
+    (quiet : source.deaf = true)
+    (effect : ∀ i, info.get bs.length = some i → Handoff g w.low cd source i s.tail post)
     (valid : Valid nodes localW)
     (body : orderedBodyCheck nodes localW pieces target start done_ arity p outputs = true)
     (site : s.interface target addr arity outputs.length start done_ copy w l code info bs.length = true)
@@ -692,14 +714,14 @@ theorem Site.attachOrdered {s : Site} {w localW : Witness} {l pieces : Layout}
       (Program.mk nodes [⟨p.splice (.finish outputs),.stop⟩]).enter
         (s.params.map (value w.low cd e)) env
           (child copy cd addr mem s.base (s.params.map (value w.low cd e))) own =
-        Run.returns (s.results.map (value w.low cd e)) own)
+        Run.returns (s.results.map (value w.low cd (post e))) own)
     (rest : Checked g w l code info cd bs) :
-    Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
-  refine .procedure rfl ?_ rest
+    Checked g w l code info cd (⟨source,.back⟩::bs) := by
+  refine .procedure quiet ?_ rest
   intro i hi
   simp only [Site.interface,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
   obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
-  refine remoteFollows (copy := copy) image data entry below goal changes ret words ?_
+  refine remoteFollows (copy := copy) (effect i hi) image data entry below goal changes ret words ?_
   intro e he mem own d back st out
   dsimp only
   intro small bounded dest k
