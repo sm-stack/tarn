@@ -86,6 +86,28 @@ location and the dependency that led to each. Constructors, projections and
 recursors are covered by their type. This list is informational even under
 `--strict-axioms`. Read each listed definition and any project dependencies.
 
+### Statement measurements
+
+The counts below compare the library at `bba52390` with the closed Tier 2.
+For the two compiled claims, run `tarn audit --claim Statements.Verified.bytecode`
+in the project after building it. Count distinct statement constants in
+hash-only modules, even if several share one line.
+
+| Project | Measurement | Before | After |
+| --- | --- | ---: | ---: |
+| `tests/erc20` | Compiled claim | 85 | 0 |
+| `benchmarks/curve-stableswap` | Compiled claim | 106 | 17 |
+| `benchmarks/morpho-blue` | Statement type only | 102 | 0 |
+
+The ERC-20 regression in `make check-smoke` checks the zero count. Curve
+still reaches 14 constants in `Surface/StdDo` and three in
+`Surface/PreludeSpec` through its Pure helpers.
+
+For Morpho, the available region witness failed to rebuild the theorem.
+The measurement follows the same definition closure from the runtime
+proposition in `Tx/Segments`, using Morpho's dispatch, code and one immutable
+word. It provides no proof of the Morpho bytecode.
+
 ## EIP checklist for `Machine.lean`
 
 Compare these rules and assumptions with the deployment fork. The checklist

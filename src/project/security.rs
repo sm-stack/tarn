@@ -2098,14 +2098,55 @@ fn strict_claims_refuse_a_statement_over_an_unpinned_module() {
     assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
 }
 
-/// The compiler's claims about the projects whose witnesses are committed:
-/// arrays, ecrecover and constructors. All they say is under a pin.
+/// Build in isolation so the witness and its loop plan come from the same
+/// export. The plan in out/Witness.turns is absent from a clean checkout.
+fn built_token(name: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let from = root.join("tests").join(name);
+    fs::create_dir(project.join("src")).unwrap();
+    for file in ["Tarn.toml", "storage.lock.json", "src/lean-toolchain", "src/Main.lean", "src/Statements.lean"] {
+        fs::copy(from.join(file), project.join(file)).unwrap();
+    }
+    let lake = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
+    let local = format!("path = {:?}", root.join("formal"));
+    fs::write(project.join("src/lakefile.toml"), lake.replace("path = \"../../../formal\"", &local)).unwrap();
+
+    tarn(project, &["build", "--no-verify"], true);
+    tmp
+}
+
+/// Keep the ERC-20 reading list closed without imposing that requirement
+/// on other claims.
+#[test]
+#[ignore = "requires make lean"]
+fn erc20_bytecode_reaches_no_hash_only_constants() {
+    let _guard = super::lake_guard();
+    let tmp = built_token("erc20");
+    let project = tmp.path();
+    let log = tarn(project, &["audit", "--claim", "Statements.Verified.bytecode"], true);
+
+    assert!(log.contains("No constant of the statement is in a hash-only module."), "{log}");
+    assert_eq!(granted(&log, "axioms"), ["[propext, Quot.sound]"]);
+    for module in ["Surface.Word", "Surface.Types", "Surface.CheckedDef", "Surface.AbiRead", "Surface.Dispatch", "SolidityABI"] {
+        assert!(closure_lines(&log, &format!("Tarn.{module}"), "pinned") > 0);
+    }
+}
+
+/// The compiler's claims about arrays, ecrecover and constructors.
+/// All they say is under a pin.
 #[test]
 fn the_compilers_claims_are_all_under_pins() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
-    for project in ["batch", "erc721", "permit"] {
+    let _guard = super::lake_guard();
+    let batch = built_token("batch");
+    for (project, dir) in [
+        ("batch", batch.path()),
+        ("erc721", Path::new("tests/erc721")),
+        ("permit", Path::new("tests/permit")),
+    ] {
         for claim in ["Verified", "Created"] {
-            let log = tarn(&Path::new("tests").join(project), &["audit", "--claim", &format!("Statements.{claim}.bytecode")], true);
+            let log = tarn(dir, &["audit", "--claim", &format!("Statements.{claim}.bytecode")], true);
             assert!(log.starts_with(&format!("Claim {claim}.bytecode  src/Statements.lean:")), "{log}");
             assert!(closure_lines(&log, "Tarn.Machine", "pinned") > 0);
             assert!(closure_lines(&log, "Main", "project") > 0);
@@ -2115,7 +2156,7 @@ fn the_compilers_claims_are_all_under_pins() {
             assert!(granted(&log, "machine")[0].starts_with("reaches Tarn.EVM.Runs, "), "{log}");
             assert!(granted(&log, "price fork")[0].starts_with("Glamsterdam, 1530 gas"), "{log}");
             if (project, claim) == ("erc721", "Verified") {
-                let code = from_hex(fs::read_to_string("tests/erc721/src/Witness.hex").unwrap().trim());
+                let code = from_hex(fs::read_to_string(dir.join("src/Witness.hex")).unwrap().trim());
                 let installed = format!("Verified.code ({} bytes, SHA-256 {:x}) ++ ", code.len(), Sha256::digest(&code));
                 assert!(granted(&log, "code")[0].contains(&installed), "{log}");
             }
