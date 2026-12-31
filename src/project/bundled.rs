@@ -551,6 +551,22 @@ fn a_kept_partition_is_laid_out_as_it_was() {
     let edited = output();
     assert!(!build(&["--no-cache"]).contains(kept));
     assert!(edited == output());
+    // Model edits that made the saved facet too large or left too much
+    // code on the router. The previous table is still a matching one.
+    let path = root.join(".tarn/cache/facets.json");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let ids: Vec<_> = saved["facets"].as_array().unwrap().iter()
+        .flat_map(|g| g.as_array().unwrap()).cloned().collect();
+    assert!(ids.len() > 1);
+    for group in [ids.as_slice(), &ids[..1]] {
+        let mut previous = saved.clone();
+        previous["graph"] = "previous graph".into();
+        previous["facets"] = serde_json::json!([group]);
+        fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+        let log = build(&[]);
+        assert!(log.contains("the kept partition no longer fits") && !log.contains(kept), "{log}");
+        assert!(edited == output());
+    }
     fs::write(&source,&original).unwrap();
     assert!(!build(&["--rebalance-facets"]).contains(kept));
     assert!(first == output());
