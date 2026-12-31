@@ -727,6 +727,17 @@ impl Program {
             && !((at..at + 12).any(|k| op(k) == 0xf3) && (at.saturating_sub(12)..at + 12).any(|k| op(k) == 0x5f && op(k + 1) == 0x51))
     }
 
+    /// Inside an existing procedure only straight-line fragments can
+    /// become callees. They contain no labels, calls or control edges,
+    /// so each extraction adds a new leaf to the call graph.
+    fn leaf(&self, at: usize) -> bool {
+        let step = &self.steps[at];
+        matches!(step.item, Item::Code(_) | Item::Data(Site::Ref(_) | Site::Rom(_)))
+            && !step.item.ends() && step.item.op() != 0x57
+            && step.above.is_some_and(|n| n < REGION)
+            && self.steps.get(at + 1).and_then(|s| s.above).is_some_and(|n| n < REGION)
+    }
+
     /// Follow two stretches side by side.
     fn alike(&self, p: usize, q: usize) -> Alike {
         let mut found = Alike::default();
@@ -734,7 +745,7 @@ impl Program {
         let mut i = 0;
         while i < most {
             let (Some(a), Some(b)) = (self.steps.get(p + i), self.steps.get(q + i)) else { break };
-            if a.above.is_some() || b.above.is_some() { break; }
+            if (a.above.is_some() && !self.leaf(p + i)) || (b.above.is_some() && !self.leaf(q + i)) { break; }
             match (&a.item, &b.item) {
                 (Item::Hop, _) | (_, Item::Hop) => break,
                 (&Item::Push(x), &Item::Push(y)) => {
@@ -874,7 +885,7 @@ impl Program {
     fn round(&mut self, sharing: &mut Sharing, done: &mut Outlined) -> bool {
         let mut seeds: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
         for at in 0..self.steps.len().saturating_sub(SEED) {
-            if self.steps[at].above.is_some() || !self.parts(at) { continue; }
+            if (self.steps[at].above.is_some() && !self.leaf(at)) || !self.parts(at) { continue; }
             let mut key = Vec::new();
             for step in &self.steps[at..at + SEED] {
                 match &step.item {
@@ -936,10 +947,17 @@ impl Program {
             for (k, copy) in copies.iter().enumerate() {
                 let mut call = Vec::new();
                 let back = body.back.then(|| self.label());
-                if let Some(back) = back { call.push(plain(Item::Push(back))); }
+                // A nested call changes the depth of the outer return
+                // address. Restore its recorded depth at the continuation.
+                let outer = self.steps[copy.from].above;
+                if let Some(back) = back { call.push(Step { item: Item::Push(back), above: outer }); }
                 if body.named { call.push(plain(Item::Code(push_bytes(U256::from(k))))); }
-                call.extend([plain(Item::Push(entry)), plain(Item::Hop)]);
-                if let Some(back) = back { call.push(plain(Item::Dest(back))); }
+                call.push(Step { item: Item::Push(entry), above: outer.map(|n| n+1) });
+                call.push(plain(Item::Hop));
+                if let Some(back) = back {
+                    let above = outer.and_then(|_| self.steps[copy.from + len].above);
+                    call.push(Step { item: Item::Dest(back), above });
+                }
                 edits.push((copy.from..copy.from + len, call, self.by[copy.from]));
             }
             bodies.push(Step { item: Item::Dest(entry), above: (body.back || body.named).then_some(0) });
@@ -1539,6 +1557,21 @@ pub(super) mod tests {
     /// The label that the `k`th push of one in the code is of.
     fn pushed(program: &Program, k: usize) -> usize {
         program.steps.iter().filter_map(|step| if let Item::Push(label) = step.item { Some(label) } else { None }).nth(k).unwrap()
+    }
+
+    #[test]
+    fn two_callers_share_a_leaf_inside_their_procedure() {
+        // The two larger copies move first. Their common subexpression
+        // can then move once more, with distinct outer continuations.
+        let leaf = "7f112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00 01 6007 02 6005 01";
+        let large = "7f50112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        let pair = format!("{leaf} {large} 02 {leaf} 7f60112233445566778899aabbccddeeff00112233445566778899aabbccddeeff 01");
+        let source = format!("5f35 {pair} 6010 01 {pair} {RETURN}");
+        let (p, done) = outlined(&source, &[words(&[1]),words(&[42])], 6);
+        assert!(done.bodies >= 2, "{:?}", p.steps);
+        assert!(p.steps.windows(4).any(|w| w[2].item == Item::Hop
+            && w[0].above.is_some() && w[3].above.is_some()
+            && matches!(w[3].item, Item::Dest(_))));
     }
 
     #[test]

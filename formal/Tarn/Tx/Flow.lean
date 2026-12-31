@@ -211,13 +211,23 @@ def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) (sites : List (Nat
    js.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,image,
    sites.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,data⟩
 
+/-- When a shared instruction calls another body, its return label
+    identifies the inner site but several callers can reach that site.
+    Keep the enclosing literal addresses as part of the lookup key. The
+    low 16 bits remain the PC for the layout writer. -/
+private def Layout.context (l : Layout) (s : CState) (back : Nat) : Nat :=
+  if (l.sites.get back).isNone then back else
+  s.tags.foldl (fun key t => match t with
+    | .lit r => if r < 65536 then key * 65537 + r + 1 else key
+    | _ => key) back
+
 /-- What the layout says of a state goes by its PC. In shared code it goes by
     the literal at the return address too: each use has words of its own. -/
 def Layout.key (l : Layout) (s : CState) : Nat :=
   match l.sites.get s.pc with
   | none => s.pc
   | some n => match s.tags.drop n with
-    | .lit r :: _ => r * 65536 + s.pc
+    | .lit r :: _ => l.context s r * 65536 + s.pc
     | _ => s.pc
 
 /-- Long straight-line runs are checked with small local instruction tables.

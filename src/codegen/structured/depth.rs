@@ -130,7 +130,9 @@ impl From<&str> for Unfit {
 /// which `sites` finds on the stack. A jump goes to the literal on top.
 pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unfit> {
     let sites: HashMap<usize, usize> = sites.iter().copied().collect();
-    let mut seen: HashMap<(usize, Option<usize>), usize> = HashMap::new();
+    // An inner return PC identifies its site in the parent, which can
+    // itself have several callers. Visit each chain of returns.
+    let mut seen = HashMap::new();
     let mut todo = vec![(0, Vec::<Option<usize>>::new())];
     let mut peak = 0;
     while let Some((mut pc, mut stack)) = todo.pop() {
@@ -138,10 +140,12 @@ pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unf
             let back = sites.get(&pc).and_then(|above| stack.iter().rev().nth(*above).copied().flatten());
             // Ends are met at several heights: the highest counts. A cycle
             // that grows ends at the limit.
-            match seen.get(&(pc, back)) {
-                Some(&height) if height >= stack.len() => break,
-                _ => seen.insert((pc, back), stack.len()),
-            };
+            let outer = if back.is_some_and(|r| sites.contains_key(&r)) {
+                stack.iter().flatten().copied().filter(|&r| code.get(r) == Some(&0x5b)).collect::<Vec<_>>()
+            } else { Vec::new() };
+            let height = seen.entry((pc, back, outer)).or_insert(None);
+            if height.is_some_and(|h| h >= stack.len()) { break; }
+            *height = Some(stack.len());
             let (take, give) = words(op).ok_or_else(|| format!("unknown stack effect of opcode {op:#x} at pc {pc}"))?;
             let below = stack.len().checked_sub(take).ok_or_else(|| format!("stack underflow at pc {pc}"))?;
             let top = stack.last().copied().flatten();
@@ -332,4 +336,18 @@ fn depth_counts_hidden_callers_and_skips_immediates() {
         .unwrap_err()
         .contains("1024"));
     assert!(straight(&[0x5b, 0x5f, 0x61, 0, 0, 0x56], 0).is_err());
+}
+
+#[test]
+fn shared_depth_checks_every_outer_continuation() {
+    // Two calls to a parent at 12. The parent calls a leaf at 20,
+    // always returning to 18. Only the second outer site enters without a return slot.
+    let mut code = [0x60, 5, 0x60, 12, 0x56, 0x5b, 0x60, 11, 0x60, 12, 0x56, 0x5b,
+                    0x5b, 0x60, 18, 0x60, 20, 0x56, 0x5b, 0x56, 0x5b, 0x56];
+    let sites = [(12, 0), (13, 0), (15, 1), (17, 0), (18, 0), (19, 0), (20, 0), (21, 0)];
+    // At 11 the machine falls into the parent without a return address.
+    // The error must be found even after the first visit to the leaf.
+    assert!(shared(&code, &sites).is_err());
+    code[6] = 0x00;
+    assert!(shared(&code, &sites).is_ok());
 }

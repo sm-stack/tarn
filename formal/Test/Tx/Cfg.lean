@@ -9,6 +9,12 @@ import Tarn.Tx.Regions
 namespace Test.Tx.Cfg
 open Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
 
+-- Two paths into one parent, both of which call the same leaf.
+private def nestedLayout := layout [] [] 0 [(12,0),(25,1)]
+#guard nestedLayout.key ⟨12,[.lit 25,.lit 70],[]⟩ != nestedLayout.key ⟨12,[.lit 25,.lit 71],[]⟩
+#guard nestedLayout.key ⟨12,[.lit 25,.lit 70],[]⟩ % 65536 == 12
+#guard nestedLayout.key ⟨25,[.lit 9,.lit 70],[]⟩ == 70 * 65536 + 25
+
 /-- What is proposed for each block, the first one first. -/
 private def table (is : List Info) : Trie Info :=
   is.reverse.zipIdx.foldl (fun t (i,n) => t.put (n+1) n i) .nil
