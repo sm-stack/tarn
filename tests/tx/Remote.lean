@@ -463,7 +463,7 @@ theorem mulViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2)
     (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
     (by change parameters g 2 = true; dsimp only [g]; decide +kernel)
     (by simp only [List.length_cons,List.length_nil,g]; decide +kernel)
-    (mulEntry.procedures.Returning.product.link x y small) ?_
+    (fun e => mulEntry.procedures.Returning.product.link x y small e _) ?_
   exact epilogue_ok _ (by simp [bound]) (by change epilogue caller 39 1 = true; decide +kernel) _
 
 /-- info: 'Returning.mulViaSatellite' depends on axioms: [propext, Quot.sound] -/
@@ -487,6 +487,26 @@ private def labels := DAG.index (α := DAG.Info)
    { entry := ⟨9,[.is 2],[]⟩, deaf := true },
    { entry := ⟨0,[],[]⟩, out := some ⟨8,[.lit 16,.lit 9,.lit 6,.lit 7],[]⟩ }]
 
+private noncomputable def satelliteMul : Satellite :=
+  let g := mulEntry.procedures.Returning.product.tidied.nodes
+  ⟨arithmetic 2,128,false,2,8,13,g,⟨DAG.index g,g.length⟩,[2],⟨4,[2]⟩⟩
+
+private def mulSite : Site := ⟨16,64,3,[0,1],[2],[]⟩
+private def discover (arity results : Nat) :=
+  (labels.get 0).bind (Site.discover arity results 64)
+example : discover 2 1 = some mulSite := rfl
+example : discover 1 1 = none := rfl
+example : discover 2 2 = none := rfl
+example : discover 3 1 = none := rfl
+
+private theorem childOk : satelliteMul.check = true := by decide +kernel
+private theorem siteOk : mulSite.check satelliteMul trace cuts localCode labels 0 = true := by decide +kernel
+
+example : {satelliteMul with outputs := [1]}.check = false := by decide +kernel
+example : {mulSite with slot := 1}.check satelliteMul trace cuts localCode labels 0 = false := by decide +kernel
+example : {mulSite with params := [1,0]}.check satelliteMul trace cuts localCode labels 0 = false := by decide +kernel
+example : mulSite.check {satelliteMul with addr := 129} trace cuts localCode labels 0 = false := by decide +kernel
+
 theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s : Own) :
     Runs cd s localCode (.pure [42] s) := by
   have v : DAG.Valid program.nodes trace := by
@@ -497,20 +517,11 @@ theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s
     rw [same]
     rfl
   have blocks : DAG.Checked program.nodes trace cuts localCode labels cd program.blocks := by
-    refine .cons (by decide +kernel) (.cons (by decide +kernel) (.procedure rfl ?_ .nil))
-    intro i hi
-    have : ({ entry := ⟨16,[.is 3,.is 0,.is 1],[]⟩, goal := some ([.is 2],[]), link := 3, params := [3,0,1] } : DAG.Info) = i :=
-      Option.some.inj hi
-    subst i
-    let g := mulEntry.procedures.Returning.product.tidied.nodes
-    refine remoteFollows (pc := 16) (slot := 3) (params := [0,1]) (results := [2]) (tail := [])
-      (copy := false) (base := 64) (start := 8) (done_ := 13) (outputs := [2]) (span := ⟨4,[2]⟩)
-      (x := ⟨DAG.index g,g.length⟩) (nodes := g) rfl rfl rfl rfl rfl rfl (by decide +kernel)
-      (by decide +kernel) pin (by change 64 < W; decide) (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
-      (by dsimp only [g]; decide +kernel) (by dsimp only [g]; decide +kernel) ?_
-    intro e he
+    refine .cons (by decide +kernel) (.cons (by decide +kernel) ?_)
+    refine Site.attach childOk siteOk (by decide +kernel) pin (by change 64 < W; decide) ?_ .nil
+    intro e he env mem
     exact mulEntry.procedures.Returning.product.link (e.word 0) (e.word 1)
-      (by simp [DAG.WordsInRange,he 0,he 1])
+      (by simp [DAG.WordsInRange,he 0,he 1]) env _
   exact program.runs_checked v (by decide +kernel) [] [] rfl rfl cd s blocks
 
 /-- info: 'Returning.pinnedResult' depends on axioms: [propext, Quot.sound] -/

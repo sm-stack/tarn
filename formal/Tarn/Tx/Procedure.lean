@@ -448,12 +448,13 @@ theorem linkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
     (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
     (v : Graph.Valid g x) (inputs : parameters g xs.length = true)
     (h : bodyCheck x target start done_ (List.range xs.length) outputs span = true)
-    (link : ∀ e call s, (Program.mk g [⟨.finish outputs,.stop⟩]).enter xs e call s = Run.returns ys s)
+    (link : ∀ e s, (Program.mk g [⟨.finish outputs,.stop⟩]).enter xs e
+        (child copy cd addr mem base xs) s = Run.returns ys s)
     (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
       (wordsBytes ys)) out) :
     From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
   refine checkedCall ok pin room small words to_ v h (arguments_ok _ inputs small) ?_ k
-  exact (RunWith.pure.inj (link noEnv (child copy cd addr mem base xs) EVM.blank)).1
+  exact (RunWith.pure.inj (link noEnv EVM.blank)).1
 
 private theorem takeWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
     {stack : List Nat} (ids : List Nat)
@@ -474,7 +475,7 @@ private theorem giveWords {g : Nodes} {cd : TxCall} {e : Env} {tail : List Tag}
   | nil => exact h
   | cons i _ ih => exact ⟨⟨rfl,value_lt hw he cd i⟩,ih⟩
 
-/-- A returning arithmetic block consumes just its arguments. The link
+/-- A returning procedure block consumes just its arguments. The link
     fixes the caller's result tags for every admitted environment. -/
 theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List Nat}
     {cd : TxCall} {bs : List Block} {i : Info} {copy : Bool} {pc base addr start done_ slot : Nat}
@@ -489,8 +490,9 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List
     (room : 32 * params.length + (if copy then cd.size else 0) < W)
     (v : Graph.Valid nodes x) (inputs : parameters nodes params.length = true)
     (h : bodyCheck x target start done_ (List.range params.length) outputs span = true)
-    (link : ∀ e, Bounded e → ∀ env call s,
-      (Program.mk nodes [⟨.finish outputs,.stop⟩]).enter (params.map (value w.low cd e)) env call s =
+    (link : ∀ e, Bounded e → ∀ env mem s,
+      (Program.mk nodes [⟨.finish outputs,.stop⟩]).enter (params.map (value w.low cd e)) env
+        (child copy cd addr mem base (params.map (value w.low cd e))) s =
         Run.returns (results.map (value w.low cd e)) s) :
     Follows g w l code cd (⟨.pass,.back⟩::bs) bs.length i := by
   intro ex k r z hi hd _ hr hk e own m hz he hm
@@ -516,9 +518,80 @@ theorem remoteFollows {g : Nodes} {w : Witness} {l : Layout} {code target : List
   refine linkedCall (by simpa only [List.length_map] using ok) pin
     (by simpa only [length,List.length_map] using room)
     (words params) (words results) dest v (by simpa only [List.length_map] using inputs)
-    (by simpa only [List.length_map] using h) (link e he) ?_
+    (by simpa only [List.length_map] using h) (fun env => link e he env m.mem) ?_
   rw [← empty]
   exact next e own ⟨_,_,_⟩ ⟨e,hz,Same.refl _ _⟩ he ⟨rfl,giveWords results hw he ht,memOk_nil' _⟩
+
+/-- A child is checked once, in its own numbering. Neither the calling
+    label nor the caller's stack depth occurs in this obligation. -/
+structure Satellite where
+  code : List Nat
+  addr : Nat
+  copy : Bool
+  arity : Nat
+  start : Nat
+  done_ : Nat
+  nodes : Nodes
+  graph : DAG.Graph
+  outputs : List Nat
+  span : DAG.Span
+
+def Satellite.check (p : Satellite) : Bool :=
+  graphOk p.nodes p.graph.nodes p.graph.size && parameters p.nodes p.arity &&
+    bodyCheck p.graph p.code p.start p.done_ (List.range p.arity) p.outputs p.span
+
+/-- The return PC and any suspended stack words remain in the parent.
+    Different parent labels can refer to the same checked child. -/
+structure Site where
+  pc : Nat
+  base : Nat
+  slot : Nat
+  params : List Nat
+  results : List Nat
+  tail : List Tag
+
+/-- Recover the calling convention from the checked block interface.
+    A result cannot consume stack words below the argument frame. -/
+def Site.discover (arity results base : Nat) (i : Info) : Option Site := do
+  let .is slot :: args := i.entry.tags | none
+  let some (out,[]) := i.goal | none
+  let word : Tag → Option Nat
+    | .is j => some j
+    | _ => none
+  let params ← (args.take arity).mapM word
+  let returned ← (out.take results).mapM word
+  let tail := args.drop arity
+  if params.length != arity || returned.length != results || out.drop results != tail then none
+  else some ⟨i.entry.pc,base,slot,params,returned,tail⟩
+
+def Site.check (s : Site) (p : Satellite) (w : Witness) (l : Layout)
+    (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
+  (info.get label).any fun i =>
+    decide (l.image = 0 ∧ l.data = some 0 ∧ s.params.length = p.arity ∧
+      s.results.length = p.outputs.length ∧ i.entry = ⟨s.pc,.is s.slot :: (s.params.map Tag.is ++ s.tail),[]⟩ ∧
+      i.goal = some (s.results.map Tag.is ++ s.tail,[]) ∧ i.still = false ∧
+      nodeAt w.low s.slot = some (.wvar i.link)) &&
+    crossing code p.code s.pc s.base p.arity s.results.length p.addr p.start p.done_ p.copy
+
+theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
+    {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
+    (body : p.check = true) (site : s.check p w l code info bs.length = true)
+    (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
+    (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
+    (link : ∀ e, Bounded e → ∀ env mem own,
+      (Program.mk p.nodes [⟨.finish p.outputs,.stop⟩]).enter
+        (s.params.map (value w.low cd e)) env
+          (child p.copy cd p.addr mem s.base (s.params.map (value w.low cd e))) own =
+        Run.returns (s.results.map (value w.low cd e)) own)
+    (rest : Checked g w l code info cd bs) :
+    Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
+  refine .procedure rfl ?_ rest
+  intro i hi
+  simp only [Satellite.check,Bool.and_eq_true] at body
+  simp only [Site.check,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
+  obtain ⟨⟨image,data,n,_,entry,goal,changes,ret⟩,ok⟩ := site
+  exact remoteFollows image data entry goal changes ret words (n.symm ▸ ok) pin
+    (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) link
 
 end Body
 
