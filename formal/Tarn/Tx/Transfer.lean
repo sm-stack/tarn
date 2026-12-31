@@ -468,43 +468,98 @@ def loadOps (header : Nat) := shiftOps header ++ [.cdload]
 
 def copyOps (header : Nat) := .swap 1 :: (shiftOps header ++ [.swap 1,.cdcopy])
 
-theorem loadOps_ok {cd : TxCall} {addr data header code own ret out pc stop offset st mem}
-    (real : cd.Padded) (room : header+cd.size < W)
-    (same : ∀ i, i < cd.size → data (header+i) = cd.data i)
-    (small : offset < W)
-    (h : path code pc (loadOps header) = some stop)
-    (k : From (EVM.callee cd addr data 0 (header+cd.size)) code
-      (frame ⟨stop,cd.word offset::st,mem⟩ own ret) out) :
-    From (EVM.callee cd addr data 0 (header+cd.size)) code
-      (frame ⟨pc,offset::st,mem⟩ own ret) out := by
-  obtain ⟨a,p,h⟩ := append h
-  obtain ⟨_,q,h⟩ := cons h
-  cases h
-  refine shiftOps_ok p (onward (step_next (i := .cdload) q ?_) k)
-  simp only [execI,Call.word,at_word real room same small]
+/-- The view of the original input at any depth of a chain of pages.
+    The immediate caller can change at each crossing. The chain, visible
+    bytes and size are relative to the original entry throughout. -/
+structure Input (original cd : TxCall) (header : Nat) : Prop where
+  real : original.Padded
+  chain : cd.chain = original.chain
+  size : cd.size = header + original.size
+  room : header + original.size < W
+  data : ∀ i, i < original.size → cd.data (header+i) = original.data i
+  read : ∀ offset, offset < W → ∀ i,
+    cd.data ((if header = 0 then offset else shifted header offset) + i) = original.data (offset+i)
 
-theorem copyOps_ok {cd : TxCall} {addr data header code own ret out pc stop offset dst len st mem}
-    (real : cd.Padded) (room : header+cd.size < W)
-    (same : ∀ i, i < cd.size → data (header+i) = cd.data i)
-    (small : offset < W)
-    (h : path code pc (copyOps header) = some stop)
-    (k : From (EVM.callee cd addr data 0 (header+cd.size)) code
-      (frame ⟨stop,st,copyData cd.data offset dst len mem⟩ own ret) out) :
-    From (EVM.callee cd addr data 0 (header+cd.size)) code
-      (frame ⟨pc,dst::offset::len::st,mem⟩ own ret) out := by
-  obtain ⟨a,p,h⟩ := cons h
-  obtain ⟨b,q,h⟩ := append h
-  obtain ⟨c,r,h⟩ := cons h
-  obtain ⟨_,s,h⟩ := cons h
-  cases h
-  refine onward (m' := frame ⟨a,offset::dst::len::st,mem⟩ own ret) (step_next (i := .swap 1) p rfl)
-    (shiftOps_ok q ?_)
-  refine onward (m' := frame ⟨c,dst::shifted header offset::len::st,mem⟩ own ret)
-    (step_next (i := .swap 1) r rfl) (onward (step_next (i := .cdcopy) s ?_) k)
-  have copied : copyData (EVM.callee cd addr data 0 (header+cd.size)).data
-      (shifted header offset) dst len mem = copyData cd.data offset dst len mem := by
+theorem Input.root {cd : TxCall} (real : cd.Padded) : Input cd cd 0 :=
+  ⟨real,rfl,by simp,by simpa using real.1,by simp,by simp⟩
+
+theorem Input.child {original cd header} (v : Input original cd header)
+    (addr base : Nat) (st : List Nat) (mem : Nat → Nat)
+    (fits : base+32*st.length+original.size < W) :
+    Input original (EVM.callee cd addr (pack mem base st original) 0
+      (base+32*st.length+original.size)) (base+32*st.length) := by
+  refine ⟨v.real,v.chain,rfl,fits,?_,?_⟩
+  · intro i hi
+    simp only [EVM.callee,Nat.zero_add,Nat.add_lt_add_iff_left,ite_eq_left hi,
+      payload v.real mem base st i hi,Nat.mod_eq_of_lt (v.real.2.1 i)]
+  · intro off small i
+    have h := at_byte v.real fits (payload v.real mem base st) small addr i
+    split
+    · rename_i zero
+      rw [show shifted (base+32*st.length) off = off by
+        rw [zero]
+        unfold shifted wadd wsub wlt wor
+        change (W + 0 - (if (0+off)%W < 0 then 1 else 0))%W ||| (0+off)%W = off
+        rw [Nat.zero_add,Nat.mod_eq_of_lt small,ite_eq_right (Nat.not_lt_zero _),
+          Nat.add_zero,Nat.sub_zero,Nat.mod_self,Nat.zero_or]] at h
+      exact h
+    · exact h
+
+def inputLoad (header : Nat) := if header = 0 then [Instr.cdload] else loadOps header
+def inputCopy (header : Nat) := if header = 0 then [Instr.cdcopy] else copyOps header
+
+theorem loadOps_ok {original cd : TxCall} {header code own ret out pc stop offset st mem}
+    (v : Input original cd header) (small : offset < W)
+    (h : path code pc (inputLoad header) = some stop)
+    (k : From cd code (frame ⟨stop,original.word offset::st,mem⟩ own ret) out) :
+    From cd code (frame ⟨pc,offset::st,mem⟩ own ret) out := by
+  have eq : cd.word (if header = 0 then offset else shifted header offset) = original.word offset := by
+    unfold Call.word loadWord
+    congr 1
+    exact Kernel.bytesAt_congr _ _ _ fun i _ => congrArg (· % 256) (v.read offset small i)
+  unfold inputLoad at h
+  split at h
+  · rename_i z
+    rw [ite_eq_left z] at eq
+    obtain ⟨_,dec,h⟩ := PackedCall.cons h
+    cases h
+    rw [← eq] at k
+    exact onward (step_next (i := .cdload) dec rfl) k
+  · rename_i z
+    rw [ite_eq_right z] at eq
+    obtain ⟨_,p,q⟩ := append h
+    obtain ⟨_,dec,q⟩ := PackedCall.cons q
+    cases q
+    rw [← eq] at k
+    exact shiftOps_ok p (onward (step_next (i := .cdload) dec rfl) k)
+
+theorem copyOps_ok {original cd : TxCall} {header code own ret out pc stop offset dst len st mem}
+    (v : Input original cd header) (small : offset < W)
+    (h : path code pc (inputCopy header) = some stop)
+    (k : From cd code (frame ⟨stop,st,copyData original.data offset dst len mem⟩ own ret) out) :
+    From cd code (frame ⟨pc,dst::offset::len::st,mem⟩ own ret) out := by
+  have copied : copyData cd.data (if header = 0 then offset else shifted header offset) dst len mem =
+      copyData original.data offset dst len mem := by
     funext i
-    simp only [copyData,at_byte real room same small]
-  simp only [execI,copied]
+    simp only [copyData,v.read offset small]
+  rw [← copied] at k
+  unfold inputCopy at h
+  split at h
+  · rename_i z
+    rw [ite_eq_left z] at k
+    obtain ⟨_,dec,h⟩ := cons h
+    cases h
+    exact onward (step_next (i := .cdcopy) dec rfl) k
+  · rename_i z
+    rw [ite_eq_right z] at k
+    obtain ⟨a,p,h⟩ := cons h
+    obtain ⟨b,q,h⟩ := append h
+    obtain ⟨c,r,h⟩ := cons h
+    obtain ⟨_,s,h⟩ := cons h
+    cases h
+    refine onward (m' := frame ⟨a,offset::dst::len::st,mem⟩ own ret) (step_next (i := .swap 1) p rfl)
+      (shiftOps_ok q ?_)
+    exact onward (m' := frame ⟨c,dst::shifted header offset::len::st,mem⟩ own ret)
+      (step_next (i := .swap 1) r rfl) (onward (step_next (i := .cdcopy) s rfl) k)
 
 end Tarn.Tx.PackedCall
