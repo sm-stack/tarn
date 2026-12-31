@@ -126,9 +126,10 @@ def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : 
     | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
   let mut rest : Array (String × String) := #[]
   for i in again ++ within.filter (!main.contains ·) do
-    -- One that only imports others has nothing to replay.
-    if env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     let n := env.header.moduleNames[i.toNat]!
+    -- The replay driver requires the root last, even when Statements
+    -- only imports the final claim and checks its dependencies.
+    if n != root && env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
   IO.println s!"Tx replay {(toJson rest).compress}"
 
