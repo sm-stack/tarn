@@ -1270,8 +1270,20 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     let remote = if bytes <= opt.witness_limit { None } else {
                         let Some(base) = opt.remote_frame else { continue };
                         if opt.marked || !new.under.is_empty() { continue; }
-                        let Ok(plan) = new.place_procedures(base, opt.witness_limit) else { continue };
-                        let Ok((text, local)) = plan.witness(&new, &done.sites) else { continue };
+                        let plan = match new.place_procedures(base, opt.witness_limit) {
+                            Ok(plan) => plan,
+                            Err(why) => {
+                                println!("  [procedures, {mode:?}] placement rejected: {why}");
+                                continue;
+                            }
+                        };
+                        let (text, local) = match plan.witness(&new, &done.sites) {
+                            Ok(witness) => witness,
+                            Err(why) => {
+                                println!("  [procedures, {mode:?}] witness rejected: {why}");
+                                continue;
+                            }
+                        };
                         done.sites = local;
                         Some((plan.root, text))
                     };

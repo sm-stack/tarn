@@ -210,7 +210,7 @@ pub struct Raise {
 
 #[derive(Clone)]
 pub struct Structured {
-    /// Three-byte jump and table operands before partitioning a large ordered program.
+    /// The ordered entry uses three-byte operands. Appended frames keep their own widths.
     wide_offsets: bool,
     /// Lowered index and stack words, top first, for ordered loop discovery.
     pub head_stacks: Vec<Vec<u32>>,
@@ -906,7 +906,8 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
     };
     for &(start, part) in parts {
         for &(at, offset) in &part.refs {
-            patch(start, at, data.len().saturating_add(offset), part.wide_offsets)?;
+            let wide = part.wide_offsets && wide::operand(&part.code, at).ok_or("invalid table operand")?.len() == 3;
+            patch(start, at, data.len().saturating_add(offset), wide)?;
         }
         data.extend(&part.data);
     }

@@ -438,15 +438,17 @@ impl Structured {
     pub(super) fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
         let mut frames = BTreeMap::new();
         gather(low, places, &mut frames);
-        let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| (at + 2, id)).collect();
+        let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| {
+            Some((wide::operand(&self.code, at)?.end, id))
+        }).collect::<Option<_>>()?;
         let mut entries = BTreeSet::new();
         let mut sites = BTreeSet::new();
         for &(at, id) in &self.calls {
-            let pc = u16::from_be_bytes(self.code.get(at..at + 2)?.try_into().ok()?) as usize;
-            if self.code.get(at + 2) != Some(&0x56) || self.code.get(pc) != Some(&0x5b) {
+            let (pc, jump) = wide::target(&self.code, at)?;
+            if self.code.get(jump) != Some(&0x56) || self.code.get(pc) != Some(&0x5b) {
                 return None;
             }
-            sites.insert((at + 2, 0));
+            sites.insert((jump, 0));
             if !entries.insert(pc) { continue; }
             let &(body, _, args, _) = frames.get(&id)?;
             let mut todo = vec![(pc, depth::Frame { height: args + 1, above: 0 })];

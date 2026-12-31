@@ -4660,6 +4660,33 @@ fn ordered_program_relocates_tables_past_push2_before_packing() {
 }
 
 #[test]
+fn wide_procedure_layout_resolves_loop_labels_once() {
+    let layout = |n| {
+        let table = vec!["1"; n].join(",");
+        let graph = format!("W 0\nU 0\neffect Data({table}) - 1\neffect Carry 2 1\neffect Carry 3 1\neffect Head 4 3 4\n\
+            W 32\nS 3 6\nU 1\nwadd 3 8\nwadd 4 0\neffect Carry 5 9\neffect Carry 11 10\neffect Next 12 11 12\n\
+            effect Quit 5 4\nS 3 0\neffect Select 5 15 13 14\neffect Return 5 4 2\neffect Select 5 7 16 17\nO 18\n");
+        let (low, words) = lowered_with_stops(&graph, true);
+        emit_structured(&low, &words.places, &Options::default(), 0).unwrap()
+    };
+    let small = layout(2);
+    let large = layout(65536);
+    assert!(large.wide_offsets);
+    let head = |b: &Structured| {
+        let lp = b.heat.heads.values().next().unwrap();
+        (lp.header, lp.body.unwrap())
+    };
+    let (header, body) = head(&large);
+    assert!(header > head(&small).0);
+    assert_eq!(large.code[header], 0x5b);
+    assert_eq!(large.code[body], small.code[head(&small).1]);
+    let input = [6, 4].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+    let expected = evmrun::World::new(&small.linked()).call(&input).output;
+    assert_eq!(expected.len(), 64);
+    assert_eq!(evmrun::World::new(&large.linked()).call(&input).output, expected);
+}
+
+#[test]
 fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
     use crate::words::{AtOnce, Shared};
     let trial = |bound: &str, input: &[(u64, u64)], runs| {
@@ -4790,9 +4817,7 @@ fn a_loop_keeps_an_invariant_used_only_by_procedure_arguments() {
     }
 }
 
-#[test]
-fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
-    use crate::words::{AtOnce, Shared};
+fn nested_procedure_calls() -> (String, Vec<WordSite>) {
     let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
     let mut sites = Vec::new();
     for (x, y, start) in [(0, 1, 4), (2, 3, 84)] {
@@ -4806,6 +4831,36 @@ fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
             sites.push(WordSite::parse(&format!("PROC {proc} 2 {x} {y} {result}")).unwrap());
         }
     }
+    (text, sites)
+}
+
+#[test]
+fn large_ordered_tables_keep_procedure_entries_and_return_addresses() {
+    use crate::words::{AtOnce, Shared};
+    let (mut text, sites) = nested_procedure_calls();
+    let table = vec![U256::MAX.to_string(); 2048].join(",");
+    text += &format!("effect Data({table}) - 0\neffect Data(42,73) 164 0\neffect Return 165 83 163 164 165\nO 166\n");
+    let src = crate::graph::parse(&text);
+    let shared = Shared::of(&src.graph, &src.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
+    let (low, words, inline) = laid(&text);
+    let (built, proof) = Analysis::new(low)
+        .emit_procedures(&shared, &sites, &words.places, &Options::default(), ProcedureTrial::All).unwrap();
+    assert!(built.wide_offsets);
+    assert_eq!((proof.bodies, proof.calls), (2, 3));
+    let code = built.linked();
+    assert!(built.calls.iter().any(|&(at, _)| code[at - 1] == 0x62));
+    assert!(built.calls.iter().any(|&(at, _)| code[at - 1] == 0x61));
+    let input = [1, 13, 17, 19].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+    let expected = evmrun::World::new(&inline.linked()).call(&input).output;
+    assert_eq!(expected.len(), 128);
+    assert_eq!(expected[127], 73);
+    assert_eq!(evmrun::World::new(&code).call(&input).output, expected);
+}
+
+#[test]
+fn nested_word_procedures_share_the_child_and_keep_the_parent_return() {
+    use crate::words::{AtOnce, Shared};
+    let (mut text, sites) = nested_procedure_calls();
     text += "effect Return - 83 163\nO 164\n";
     let source = crate::graph::parse(&text);
     let shared = Shared::of(&source.graph, &source.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
@@ -4982,4 +5037,50 @@ fn a_hot_turn_stores_its_stable_hash_prefix_at_entry() {
     assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x20).count(), 16);
     // One prefix store, a varying suffix on each turn, and the return.
     assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x52).count(), 18, "{:?} {code:x?}", low.ops);
+}
+
+#[test]
+fn placement_moves_a_procedure_from_beyond_the_two_byte_address_space() {
+    let (_, _, mut built) = laid("W 0\neffect Return - 0\nO 1\n");
+    built.code = vec![0x5f];
+    built.plan = Plan::default();
+    built.wide_offsets = true;
+    built.jumps.clear();
+    built.calls.clear();
+    let mut sites = String::new();
+    for id in 0..4 {
+        let pc = built.code.len();
+        built.code.extend([0x62, 0, 0, 0, 0x62, 0, 0, 0, 0x56, 0x5b]);
+        wide::patch(&mut built.code, pc + 1, pc + 9).unwrap();
+        built.jumps.push(pc + 1);
+        built.calls.push((pc + 5, id));
+        sites += &format!("{} 0\n", pc + 8);
+    }
+    built.code.extend([0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+    for &(at, id) in &built.calls {
+        let start = built.code.len();
+        wide::patch(&mut built.code, at, start).unwrap();
+        built.plan.lines_mut().push(PlanLine::Numbered {
+            head: "FN", id, rest: format!("{start} 1 1"),
+        });
+        built.code.extend([0x5b, 0x90, 0x60, id as u8 + 1, 0x01]);
+        for _ in 0..650 {
+            built.code.push(0x7f);
+            built.code.extend([0x5b; 32]);
+            built.code.push(0x50);
+        }
+        built.code.extend([0x90, 0x56]);
+    }
+    // Each child fits independently. A child and the other three
+    // stubs together still exceed this account budget.
+    let plan = built.place_procedures(128, 22_160).unwrap();
+    assert_eq!(plan.procedures.len(), 4);
+    assert!(*plan.procedures.keys().last().unwrap() > 65535);
+    let (witness, _) = plan.witness(&built, &sites).unwrap();
+    assert_eq!(witness.lines().next().unwrap(), "10 20 30 40");
+    let mut world = evmrun::World::new(&plan.root);
+    for child in plan.procedures.values() {
+        world.deploy(child.address().unwrap(), &child.code);
+    }
+    assert_eq!(world.call(&[]).output, U256::from(10).to_be_bytes::<32>());
 }

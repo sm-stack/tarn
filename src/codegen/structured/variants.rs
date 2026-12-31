@@ -238,9 +238,8 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         main.relocs.extend(function.built.relocs.iter().map(|r| RelocSite { frame: start, ..r.moved(start) }));
         main.code.extend(&function.built.code);
         for &at in function.built.jumps.iter().filter(|_| !main.objects) {
-            let target = ((main.code[start + at] as usize) << 8 | main.code[start + at + 1] as usize) + base + start;
-            let target = u16::try_from(target).map_err(|_| "frame jump exceeds PUSH2")?;
-            main.code[start+at..start+at+2].copy_from_slice(&target.to_be_bytes());
+            let (target, _) = wide::target(&main.code, start + at).ok_or("invalid frame jump")?;
+            wide::patch(&mut main.code, start + at, base + start + target)?;
         }
         // Retain relocation sites when the finished layout is partitioned.
         main.jumps.extend(function.built.jumps.iter().map(|at| start + at));
@@ -253,8 +252,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
     if main.objects { return Ok(main); }
     for &(at, number) in main.calls.iter().filter(|(_, number)| *number != region::NUMBER) {
         let entry = *entries.get(&number).ok_or("missing function entry")?;
-        let entry = u16::try_from(entry).map_err(|_| "call exceeds PUSH2")?;
-        main.code.get_mut(at..at+2).ok_or("invalid call relocation")?.copy_from_slice(&entry.to_be_bytes());
+        wide::patch(&mut main.code, at, entry)?;
     }
     Ok(main)
 }

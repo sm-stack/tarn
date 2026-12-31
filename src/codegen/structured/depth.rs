@@ -97,7 +97,7 @@ pub(super) fn frame(
     let mut edges = Edges::default();
     for &(at, number) in &unit.calls {
         edges.calls.insert(
-            at + 2,
+            wide::operand(&unit.code, at).ok_or("invalid procedure operand")?.end,
             *done.get(&number).ok_or("missing callee stack summary")?,
         );
     }
@@ -193,7 +193,7 @@ pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unf
                     stack.resize(below + give, None);
                 }
             }
-            if (0x5f..=0x61).contains(&op) {
+            if (0x5f..=0x62).contains(&op) {
                 let bytes = code.get(pc + 1..pc + 1 + len).ok_or("a push past the end")?;
                 *stack.last_mut().expect("the word pushed") = Some(bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b)));
             }

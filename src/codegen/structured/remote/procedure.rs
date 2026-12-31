@@ -1,6 +1,7 @@
 //! A returning procedure has a local jump ABI and a closed STATICCALL ABI.
 //! Only its parameters cross the account boundary. Keep the caller's stack
 //! prefix and return address in the caller, above its live memory.
+use super::super::wide;
 use super::{address, depth, next, push, shift, size, Address, BTreeMap};
 use crate::pack::CODE_LIMIT;
 
@@ -325,8 +326,7 @@ impl Placement {
                 child.calldata, evmrun::to_hex(&child.code)));
         }
         for &(at, _) in &caller.calls {
-            let jump = at + 2;
-            let dest = u16::from_be_bytes([caller.code[at], caller.code[at+1]]) as usize;
+            let (dest, jump) = wide::target(&caller.code, at).ok_or("invalid returning call")?;
             if self.procedures.contains_key(&dest) {
                 let back = *self.locations.get(&(jump+1)).ok_or("missing continuation")?;
                 calls.insert(jump, back.to_string());
@@ -401,7 +401,7 @@ impl super::Structured {
     /// The resulting proposal still needs a proof of every account.
     pub fn place_procedures(&self, floor: usize, limit: usize) -> Result<Placement, String> {
         use super::super::{try_link, PlanLine};
-        if self.objects || self.wide_offsets || !self.external_rom.is_empty() {
+        if self.objects || !self.external_rom.is_empty() {
             return Err("expected linked local procedures".into());
         }
         let limit = limit.min(CODE_LIMIT);
@@ -453,7 +453,9 @@ impl super::Structured {
             if p.code.len() > limit {
                 continue;
             }
-            let bytes = p.stub(start, scratch)?.len();
+            // The fixed-width success jump belongs to the deployed
+            // account. The unplaced entry may still be beyond PUSH2.
+            let bytes = p.stub(0, scratch)?.len();
             if bytes >= end - start {
                 continue;
             }
@@ -479,7 +481,10 @@ impl super::Structured {
             need = need.saturating_sub(saved);
         }
         if need > 0 {
-            return Err("no fitting procedure placement".into());
+            return Err(format!(
+                "moving {} procedures leaves the caller {need} B over the {limit} B limit",
+                chosen.len()
+            ));
         }
         let mut root = Vec::new();
         let mut locations = BTreeMap::new();
@@ -515,8 +520,8 @@ impl super::Structured {
             .chain(self.calls.iter().map(|c| c.0))
         {
             let Some(site) = relocated(at) else { continue };
-            let target = u16::from_be_bytes([linked[at], linked[at + 1]]) as usize;
-            patch(&mut root, site, moved(target)?)?;
+            let (target, _) = wide::target(&linked, at).ok_or("invalid branch relocation")?;
+            wide::patch(&mut root, site, moved(target)?)?;
         }
         for &at in &self.thin {
             if let Some(site) = relocated(at) {
@@ -532,8 +537,8 @@ impl super::Structured {
             .chain(self.rom.iter().flat_map(|p| p.1.iter().copied()))
         {
             let site = relocated(at).ok_or("procedure reads local data")?;
-            let target = u16::from_be_bytes([linked[at], linked[at + 1]]) as usize;
-            patch(
+            let (target, _) = wide::target(&linked, at).ok_or("invalid table relocation")?;
+            wide::patch(
                 &mut root,
                 site,
                 target.checked_sub(shift).ok_or("invalid data target")?,

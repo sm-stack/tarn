@@ -1267,7 +1267,11 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         lp.count.map(|count| (turns_of(l, count, n) - 1) * i128::from(e.turns[l]))).sum::<i128>();
     let samples = i128::from(counts.end - counts.start);
     let gas_at = (counts.map(at).sum::<i128>() / samples).clamp(0, i128::from(u64::MAX)) as u64;
-    let wide = wide::widen(&mut e)?;
+    // The main frame addresses its tables past all procedure bodies.
+    let following = if function.is_none() && !e.calls.is_empty() {
+        functions.values().map(|f| f.built.code.len() + f.built.data.len()).sum()
+    } else { 0 };
+    let wide = wide::widen(&mut e, following)?;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
