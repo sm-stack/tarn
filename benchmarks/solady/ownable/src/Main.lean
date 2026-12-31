@@ -9,7 +9,7 @@ open Tarn.Tx Owned
 
 contract dispatch [
   transferOwnership, renounceOwnership, requestOwnershipHandover, cancelOwnershipHandover,
-  completeOwnershipHandover, owner, ownershipHandoverExpiresAt]
+  completeOwnershipHandover, owner "owner()(address)", ownershipHandoverExpiresAt]
 
 def construct (first : Address) : Tx Unit := setFirst first
 
