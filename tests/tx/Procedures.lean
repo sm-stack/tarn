@@ -55,7 +55,9 @@ example (x y : Nat) : fetchPair x y = dispatch.procedures.fetchPair.body x y :=
 
 def pairWords (a b : Nat) : Nat × Nat := (a+b,a*b)
 
-def mix (x y : Nat) : Nat × Nat :=
+abbrev TwoWords := Nat × Nat
+
+def mix (x y : Nat) : TwoWords :=
   let (a,b) := pairWords x y
   pairWords b a
 

@@ -957,9 +957,9 @@ private partial def wordResult (t : Expr) : MetaM Bool := do
   return t.isConstOf ``Nat
 
 def tupleHelper (info : ConstantInfo) : MetaM Bool := do
-  unless info.levelParams.isEmpty && info.type.isForall &&
-      info.type.getForallBody.isAppOfArity ``Prod 2 do return false
+  unless info.levelParams.isEmpty && info.type.isForall do return false
   forallTelescope info.type fun xs result => do
+    unless (← whnfR result).isAppOfArity ``Prod 2 do return false
     unless ← wordResult result do return false
     xs.allM fun x => do return (← whnf (← inferType x)).isConstOf ``Nat
 
