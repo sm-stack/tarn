@@ -422,3 +422,36 @@ open Tarn.Tx.DAG in
     let some a := lines[← addr.toNat?]? | none
     if a.startsWith "U " then some a else none
   return addresses == #["U 3a0","U 420"] && lines.contains "U 80"
+
+-- The helper sees the same updated table directly and through a
+-- captured read of the stored loop result.
+def sumCells (s : Array Nat) (x : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut total := 0
+    for j in [0:8] do
+      total := total + s[j] * x
+    return total
+
+def sharedStoreBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut s := Array.replicate 40 (0 : Nat)
+    for i in [0:8] do
+      s[i] := loadWord (32*i)
+    let mut x := loadWord 0
+    let mut y := loadWord 32
+    for _ in [0:8] do
+      x := x * x
+      y := y + x
+    s[12] := y
+    let z ← sumCells s s[12]
+    return [z,s[12]]
+def sharedStore : Tx (List Nat) := Tarn.Tx.View.toTx (liftM sharedStoreBody)
+plain_kernel sharedStore
+/-- info: 'sharedStore.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms sharedStore.stdCore
+
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let some (a,g) := (lowerMany sharedStore.ap).toOption | return false
+  let some (_,m,_) := (draw a g []).toOption | return false
+  return (m.nodes.filter (·.startsWith "effect Put ")).length == 3

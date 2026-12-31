@@ -487,7 +487,18 @@ private partial def memoryPart (size : Option Expr) (below : List Expr) (check :
     return .continue
   return (← Simp.main e ctx (methods := {pre})).1
 
+/-- A loop result can occur both as a word and rebuilt from its value
+    and bound. Reduce the structure eta expansion before sharing writes,
+    so a single update passed through both views has one successor. -/
+private def wordEta (e : Expr) : Expr :=
+  e.replace fun t => do
+    _root_.guard (t.isAppOfArity ``Word256.mk 3)
+    let v := t.getArg! 1
+    _root_.guard (v.isAppOfArity ``Word256.val 2 && v.getArg! 0 == t.getArg! 0)
+    return v.appArg!
+
 def memory (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result := do
+  let e := wordEta e
   let ctx ← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false}
   -- A single allocation size stays fixed through every set and turn.
   let size : Option Expr := do
