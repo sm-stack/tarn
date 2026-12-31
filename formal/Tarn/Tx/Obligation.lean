@@ -9,7 +9,7 @@ namespace Obligation
 
 def portion := 80
 def stretch := 512
-def factStretch := 24
+def factStretch := 192
 def visited := 1024
 def bufferVisits := 384
 def bufferSteps := 16
@@ -38,15 +38,16 @@ def Kind.weight (kind : Kind) (n : Nat) : Nat :=
   match kind with
   | .basic => 1
   | .graph => 1 + n / 64
-  | .words => 1 + n / 16
-  | .facts | .page => max 1 n
+  | .words => 1 + n / 48
+  | .facts => 1 + n / 12
+  | .page => max 1 n
   | .nodes => 1 + n / 128
   | .block => 1 + n / 30
   -- A path retains the live buffer stack and its shared jump spans.
   -- Bound the number of such reductions in a sibling independently
   -- of how few instructions remain before the next call.
-  | .path => 16
-  | .buffer => 12
+  | .path => 8
+  | .buffer => 3
 
 /-- Cached imports can replay their own plans. The driver accepts only
     the requested producer, phase and entry. Zero is a completed batch. -/
@@ -92,6 +93,11 @@ structure Scheduled where
 
 initialize jobs : SimplePersistentEnvExtension Scheduled (Array Scheduled) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+/-- Save the unelaborated path join alongside its checks. A later join
+    replays this syntax in the kernel without rediscovering every jump. -/
+initialize paths : SimplePersistentEnvExtension (Name × Syntax) (Array (Name × Syntax)) ←
+  registerSimplePersistentEnvExtension {addEntryFn := Array.push, addImportedFn := Array.flatten}
 
 end Resume
 end Tarn.Tx.DAG

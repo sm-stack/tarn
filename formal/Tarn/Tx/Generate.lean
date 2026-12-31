@@ -1812,7 +1812,7 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
   return (plan,d,rows.reverse)
 
 private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFrame) (rows : List ArrayRows) : String × String := Id.run do
-  let mut lists := ""
+  let mut accounts := ""
   let mut defs := ""
   let mut intervals := []
   for c in plan.calls, frame in frames, row in rows, i in [:plan.calls.length] do
@@ -1826,12 +1826,19 @@ private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFram
     let (siteDefs,sites) := literalList s!"child{i}Sites" "(Nat × Nat)" (frame.sites.map toString)
     let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (row.names.map toString)
     let (usedDefs,used) := literalList s!"child{i}Used" "Nat" (r.used.map toString)
-    lists := lists ++ nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs
-    defs := defs ++ s!"def runtime{i} : List Nat := Tarn.bytesOf {r.target.length} 0x{frame.frame.hex}\n" ++
-      s!"def interval{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨runtime{i},{r.addr},{r.pc},{r.back},{r.count}," ++
-      s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{used},layout {spans} {joins} 0 {sites} (some 0),Tarn.Tx.Procedure.ArrayCall.numbering {names}⟩,{c.skip},{c.steps}⟩\n"
-    intervals := s!"interval{i}" :: intervals
-  return (lists, defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
+    let lists := nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs
+    let fields := s!"{r.addr},{r.pc},{r.back},{r.count},{r.params},{r.copy},{r.home},{r.start},{r.done_}"
+    let interval (name code graph cert used spans joins sites names : String) :=
+      s!"def {name}{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨{code},{fields},{graph},{cert},{used}," ++
+      s!"layout {spans} {joins} 0 {sites} (some 0),Tarn.Tx.Procedure.ArrayCall.numbering {names}⟩,{c.skip},{c.steps}⟩\n"
+    -- The caller needs only the return convention. The join substitutes
+    -- the checked site, including its graph, code and operand projection.
+    defs := defs ++ interval "frame" "[]" "[]" "⟨[],[],[],[],[],[]⟩" "[]" "[]" "[]" "[]" "[]"
+    intervals := s!"frame{i}" :: intervals
+    accounts := accounts ++ "/- Returning account. -/\n" ++ limits ++ "\n/- Witness lists. -/\n" ++
+      lists ++ "/- End witness lists. -/\n" ++ s!"def runtime{i} : List Nat := Tarn.bytesOf {r.target.length} 0x{frame.frame.hex}\n" ++
+      interval "interval" s!"runtime{i}" nodes words used spans joins sites names
+  return (accounts, defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
     s!"{OrderedText.state plan.entry},{OrderedText.list intervals.reverse}⟩\n")
 
 private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
@@ -1968,6 +1975,11 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
       return (w,d,b,"",p)
     let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
     let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
+    unless lists.isEmpty do
+      let header := "import Tarn.Tx.ArrayCaller\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
+        s!"namespace {ns}\n{limits}\n" ++ more ++ under ++ plan ++ lists ++ s!"end {ns}\n"
+      return ← IO.FS.writeFile (path ++ ".lean") (header ++ "/- Returning caller. -/\n" ++
+        render ns code "" w d (data := data) (sites := sites))
     return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.ArrayCaller\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
       render ns code "" w d (data := data) (sites := sites) (blocks := blocks) (literals := lists) (more := more ++ under ++ plan))
   let hints ← headHints (path ++ ".heads") w

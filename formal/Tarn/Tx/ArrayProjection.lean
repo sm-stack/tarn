@@ -31,13 +31,13 @@ theorem Numbering.initial {len : Length} {e} (r : Numbering) (he : Bounded e) (h
   ⟨he,h,fun _ eq => congrArg e.word eq.symm⟩
 
 /-- The exact saturating addition used by the returning wrapper. -/
-private def shiftedRead (c : Ctx) (header x j : Nat) :=
-  decide (x < j-4 ∧ 6 ≤ j ∧ c.node (j-6) = some (.num header) ∧ c.node (j-5) = some (.num 0) ∧
-    c.node (j-4) = some (.op .add [j-6,x]) ∧ c.node (j-3) = some (.op .lt [j-4,j-6]) ∧
-    c.node (j-2) = some (.op .sub [j-5,j-3]) ∧ c.node (j-1) = some (.op .or [j-2,j-4]) ∧
-    c.node j = some (.read (j-1)))
+private def shiftedRead (node : Nat → Option Kernel.Node) (header x j : Nat) :=
+  decide (x < j-4 ∧ 6 ≤ j ∧ node (j-6) = some (.num header) ∧ node (j-5) = some (.num 0) ∧
+    node (j-4) = some (.op .add [j-6,x]) ∧ node (j-3) = some (.op .lt [j-4,j-6]) ∧
+    node (j-2) = some (.op .sub [j-5,j-3]) ∧ node (j-1) = some (.op .or [j-2,j-4]) ∧
+    node j = some (.read (j-1)))
 
-private theorem shiftedRead_ok {g header x j} (h : shiftedRead (bare g) header x j = true)
+private theorem shiftedRead_ok {g header x j} (h : shiftedRead (bare g).node header x j = true)
     (call : TxCall) (e : Env) :
     value g call e j = loadWord call.data (PackedCall.shifted header (value g call e x)) := by
   obtain ⟨hx,hj,a,b,c,d,f,k,l⟩ := of_decide_eq_true h
@@ -67,28 +67,48 @@ theorem usedBy_mem {xs i} (h : usedBy (members xs) i = true) : i ∈ xs := by
     rw [Nat.testBit_or,Nat.testBit_two_pow,Bool.or_eq_true,decide_eq_true_eq] at h
     exact List.mem_cons.mpr (h.imp Eq.symm ih)
 
-def projected (len : Length) (g f : Nodes) (copy : Bool) (header : Nat) (used ids : List Nat)
-    (r : Numbering := {}) : Bool :=
-  let a := bare g
-  let b := bare f
-  let set := members used
-  ids.all (usedBy set) && used.all fun i =>
+def projectedRow (len : Length) (a b : Nat → Option Kernel.Node) (copy : Bool) (header set : Nat)
+    (r : Numbering) (i : Nat) : Bool :=
     let j := r.move i
-    match a.node i with
-    | some (.wvar x) => decide ((r.back (r.move x) = x ∧ b.node j = some (.wvar (r.move x))) ∨
-        x = len.slot ∧ b.node j = some (.num len.count))
-    | some (.num x) => decide (b.node j = some (.num x))
-    | some (.word off) => decide (copy = true ∧ header+off < W ∧ b.node j = some (.word (header+off)))
+    match a i with
+    | some (.wvar x) => decide ((r.back (r.move x) = x ∧ b j = some (.wvar (r.move x))) ∨
+        x = len.slot ∧ b j = some (.num len.count))
+    | some (.num x) => decide (b j = some (.num x))
+    | some (.word off) => decide (copy = true ∧ header+off < W ∧ b j = some (.word (header+off)))
     | some (.read x) => copy && decide (x < i) && usedBy set x && shiftedRead b header (r.move x) j
-    | some .size => decide (copy = true ∧ 2 ≤ j ∧ b.node (j-2) = some (.num header) ∧
-        b.node (j-1) = some .size ∧ b.node j = some (.op .sub [j-1,j-2]))
+    | some .size => decide (copy = true ∧ 2 ≤ j ∧ b (j-2) = some (.num header) ∧
+        b (j-1) = some .size ∧ b j = some (.op .sub [j-1,j-2]))
     | some (.ite c x y) =>
       allBelowB i [c,x,y] && [c,x,y].all (usedBy set) &&
-      allBelowB j [r.move c,r.move x,r.move y] && decide (b.node j = some (.ite (r.move c) (r.move x) (r.move y)))
+      allBelowB j [r.move c,r.move x,r.move y] && decide (b j = some (.ite (r.move c) (r.move x) (r.move y)))
     | some n@(.op _ xs) | some n@(.keccak xs) | some n@(.hash xs _) =>
       allBelowB i xs && xs.all (usedBy set) && allBelowB j (xs.map r.move) &&
-        decide (b.node j = some (Tidying.rename r.move n))
+        decide (b j = some (Tidying.rename r.move n))
     | _ => false
+
+def projectedAt (len : Length) (a b : Nat → Option Kernel.Node) (copy : Bool) (header : Nat) (used ids : List Nat)
+    (r : Numbering := {}) : Bool :=
+  let set := members used
+  ids.all (usedBy set) && used.all (projectedRow len a b copy header set r)
+
+def projected (len : Length) (g f : Nodes) (copy : Bool) (header : Nat) (used ids : List Nat)
+    (r : Numbering := {}) : Bool :=
+  projectedAt len (bare g).node (bare f).node copy header used ids r
+
+/-- A validated graph supplies precisely the guarded lookups of the list. -/
+theorem checkedNodes {g : Nodes} {t : DAG.Graph} (h : t.Valid g) :
+    t.bare.node = (bare g).node := by
+  funext i
+  rcases t with ⟨nodes,size⟩
+  simp only [DAG.Graph.Valid,graphOk,Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨valid,rfl⟩ := h
+  change (if i < g.length then nodes.get i else none) = (if i < g.length then (index g).get i else none)
+  by_cases lt : i < g.length
+  · rw [ite_eq_left lt,ite_eq_left lt]
+    obtain ⟨nd,found⟩ := nodeAt_lt g i lt
+    have idx := (Bool.and_eq_true_iff.mp (index_ok g)).1
+    simpa using (holds_get g 0 i nd valid found).trans (holds_get g 0 i nd idx found).symm
+  · rw [ite_eq_right lt,ite_eq_right lt]
 
 variable {len : Length} {r : Numbering}
 
@@ -116,7 +136,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
         rw [List.map_cons,List.map_cons,List.map_cons,tail rest others]
         exact congrArg (· :: _) (ih j lt (usedBy_mem seen))
     unfold value at mapEq ⊢
-    dsimp only at h
+    dsimp only [projectedRow] at h
     split at h <;> try contradiction
     · rename_i j node
       rw [den_wvar _ _ _ _ _ (ctx_node a node)]

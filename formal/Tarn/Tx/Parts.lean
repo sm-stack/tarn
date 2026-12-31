@@ -9,6 +9,52 @@ import Tarn.Tx.Obligation
 namespace Tarn.Tx.DAG
 open Kernel
 
+/-- Every entry of an ordered frame is a word. For an unchanged word
+    variable, a bound on the index replaces a walk down that frame. -/
+def wordFact (t : Tries) (slots k : Nat) : Bool :=
+  match t.facts.get k with
+  | some (.node ⟨x,.is i,[]⟩) =>
+    match t.low.bare.node x with
+    | some (.wvar j) => decide (j < slots ∧ t.mid.bare.node i = some (.wvar j))
+    | _ => false
+  | _ => false
+
+private theorem wordSlot {j n : Nat} (lt : j < n) : nth? (List.replicate n W) j = some W := by
+  induction n generalizing j with
+  | zero => omega
+  | succ n ih =>
+    rw [List.replicate_succ]
+    cases j with
+    | zero => rfl
+    | succ j => exact ih (Nat.lt_of_succ_lt_succ lt)
+
+private theorem wordFact_ok {t : Tries} {w : Witness} {k : Nat}
+    (h : wordFact t (w.mid.length + w.ids.length) k = true) :
+    factOk P w.frame t.mid.bare t.low.bare t.facts k = true := by
+  unfold wordFact at h
+  split at h <;> try contradiction
+  rename_i x i fact
+  split at h <;> try contradiction
+  rename_i j low
+  obtain ⟨lt,mid⟩ := of_decide_eq_true h
+  simp only [factOk,fact,factAt,low,readsOk,ruleOk,mid,Witness.frame,wordSlot lt,
+    beq_self_eq_true,decide_true,Bool.true_or,Bool.true_and]
+
+def wordFacts (t : Tries) (w : Witness) (lo : Nat) : Nat → Bool
+  | 0 => true
+  | n+1 =>
+    (wordFact t (w.mid.length + w.ids.length) (lo+n) ||
+      factOk P w.frame t.mid.bare t.low.bare t.facts (lo+n)) && wordFacts t w lo n
+
+theorem wordFacts_ok {t w lo n} (h : wordFacts t w lo n = true) :
+    Stretch.facts.ok t w lo n = true := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [wordFacts,Bool.and_eq_true,Bool.or_eq_true] at h
+    exact Bool.and_eq_true_iff.mpr ⟨h.1.elim wordFact_ok id,ih h.2⟩
+
+
 /-! ### A trie of a list -/
 
 /-- From `lo` on `t` holds `n` nodes of `g`, and the rest after them. -/
@@ -1056,6 +1102,34 @@ theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up 
     exact next
   | _ => cases h
 
+/-- The address proof reads the source graph. The memory operation
+    reads the lowered graph and the operand map. Check these separately
+    from the instruction path on large frames. -/
+def Grow.cellGuard (g : Nodes) (base : Nat) (up : Stand) (x : Stage) : Grow → Bool
+  | .peek d i n a j _ => up.calm g [j] && up.cell g base x.fs x.stop d a i n
+  | .poke d i n a _ _ => up.cell g base x.fs x.stop d a i n
+  | _ => false
+
+def Grow.cellStep (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (x : Stage)
+    (t : CState) : Grow → Option Stage
+  | .peek _ _ _ a j _ => (peekAt g w x.stop code a j t).map ({x with fs := kept g [j] x.fs, s := ·})
+  | .poke _ _ _ a y _ => (pokeAt g w code base a y x.most t).map ({x with s := ·})
+  | _ => none
+
+theorem Grow.cell_ok {t y}
+    (guarded : p.cellGuard g base up x = true)
+    (path : l.below w code base hops x.s = some t)
+    (step : p.cellStep g w code base x t = some y)
+    (next : grows g w l code base fin up turn (p.onto true) y = true) :
+    grows g w l code base fin up turn p x = true := by
+  apply Grow.strides_ok _ next
+  cases p <;> try cases guarded
+  all_goals
+    simp only [Grow.strides,Layout.way,path,Option.bind_some]
+    simp only [Grow.cellGuard] at guarded
+    rw [guarded]
+    exact step
+
 theorem Grow.walks_ok : ∀ {ds : List Bool} {p : Grow} {x y : Stage}, p.walks g w l code base fin up turn ds x = some y →
     grows g w l code base fin up turn (p.along ds) y = true → grows g w l code base fin up turn p x = true
   | [],_,_,_,h,rest => by cases h; exact rest
@@ -1177,6 +1251,7 @@ def most := Obligation.instructions
 /-- The parts of a check of the steps that fill a region. -/
 inductive Fill where
   | whole
+  | cell (t : CState) (y : Stage) (rest : Fill)
   | via (path : List CState) (t : CState)
   | ending (b : Span) (cuts : List Cursor) (t : CState)
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
@@ -1269,23 +1344,24 @@ private def directCuts (l : Layout) (w : Witness) (code : List Nat) (s : CState)
     not take is in one part with all that follow it. -/
 partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
     (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) (p : Grow) (x : Stage) : Option (Found Fill) := do
+  let wide := g.length > Obligation.stagedNodes
   let span := l.length w code hops
   let own := 2 + span x.s
   let on (beside : Nat) := (p.strides g w l code base fin up turn true x).bind fun y =>
     (Found.fill most g w l code base fin up turn (p.onto true) y).map (·.under true (own+beside) y most)
   match p with
   | .next .. | .leave .. =>
-    if own > most then
+    if wide || own > most then
       let mut path := []
       let mut cur := x.s
       for _ in [:hops-1] do
         let some next := heldHop l w code base cur | break
         path := next :: path
         cur := next
-      unless path.isEmpty do
+      if !path.isEmpty || (wide && own < 2 * strideSize) then
         let t ← l.below w code base (hops-path.length) cur
         _root_.guard (p.endsAt g w code turn x t)
-        return ⟨own,own,.via path.reverse t⟩
+        return ⟨own,if wide then most+1 else own,.via path.reverse t⟩
     if let some (b,cuts,t) := directCuts l w code x.s (some base) then
       if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
     _root_.guard (grows g w l code base fin up turn p x)
@@ -1309,7 +1385,13 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     if own + c.total ≤ most then return ← on (span back.head + c.total)
     let e ← Found.fill most g w l code base fin up turn rest y
     return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
-  | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
+  | .peek .. | .poke .. =>
+    unless wide do return ← on 0
+    let t ← l.below w code base hops x.s
+    let y ← p.cellStep g w code base x t
+    let rest ← Found.fill most g w l code base fin up turn (p.onto true) y
+    return ⟨own,own+rest.total,.cell t y rest.parts⟩
+  | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
   | .built _ _ none b f out rest =>
     -- A terminal child has no continuation to recover with leads.
     -- Check this arm in place so its siblings still admit cuts.

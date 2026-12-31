@@ -116,6 +116,73 @@ theorem Window.last {a : Window} {g w l code rest x} (quiet : a.tail.deaf = true
   rw [Window.runs,windows]
   exact Bool.and_eq_true_iff.mpr ⟨quiet,post⟩
 
+/-- The roots and each range of their dependencies use the same
+    membership set. The join checks that it describes the supplied IDs. -/
+def Site.covers (r : Site) (set : Nat) (body : Grow) :=
+  (operands body).any fun ids => (ids ++ r.params).all (usedBy set)
+
+def Site.rows (r : Site) (src dst : DAG.Graph) (slot set : Nat) :=
+  r.used.map (projectedRow ⟨slot,r.count⟩ src.bare.node dst.bare.node r.copy r.header set r.names)
+
+theorem Site.projectAt_ok {r : Site} {src dst : DAG.Graph} {g slot body set}
+    (a : src.Valid g) (b : dst.Valid r.nodes) (eq : members r.used = set)
+    (roots : r.covers set body = true) (rows : (r.rows src dst slot set).all id = true) :
+    r.projection g slot body = true := by
+  subst set
+  unfold Site.rows at rows
+  rw [checkedNodes a,checkedNodes b,List.all_map] at rows
+  unfold Site.covers at roots
+  unfold Site.projection
+  cases h : operands body with
+  | none => simp [h] at roots
+  | some ids =>
+    rw [h] at roots
+    exact Bool.and_eq_true_iff.mpr ⟨roots,rows⟩
+
+/-- A range can end inside PUSH data. Its result is the number of
+    bytes the next range must skip before decoding an instruction. -/
+def scan : List Nat → Nat → Nat → Option Nat
+  | _,skip,0 => some skip
+  | [],_,_+1 => none
+  | _::xs,skip+1,n+1 => scan xs skip n
+  | op::xs,0,n+1 => match EVM.decode (op::xs) with
+    | some (.sload,_) | some (.tload,_) | some (.selfbalance,_) => none
+    | _ => scan xs (EVM.dataLen op) n
+
+theorem scan_ok {code skip n next} (h : scan code skip n = some next)
+    (tail : EVM.Satellite.independent (code.drop n) next = true) :
+    EVM.Satellite.independent code skip = true := by
+  induction n generalizing code skip with
+  | zero => rw [scan] at h; cases h; exact tail
+  | succ n ih =>
+    cases code with
+    | nil => cases h
+    | cons op xs =>
+      cases skip with
+      | succ skip => rw [scan] at h; exact ih (code := xs) (skip := skip) h tail
+      | zero =>
+        rw [scan] at h
+        rw [EVM.Satellite.independent]
+        split at h <;> simp_all only [List.drop_succ_cons,reduceCtorEq]
+
+/-- Apart from the independent-code check the wrapper inspects only
+    whether the deployed image is empty. -/
+theorem Site.crossing_ok {r : Site} {code base}
+    (image : EVM.Satellite.independent r.target 0 = true)
+    (nonempty : r.target ≠ [])
+    (stub : crossing code [0] r.pc base r.count r.addr r.copy r.params.length = true) :
+    crossing code r.target r.pc base r.count r.addr r.copy r.params.length = true := by
+  simp only [crossing,Bool.and_eq_true,decide_eq_true_eq] at stub ⊢
+  exact ⟨⟨⟨stub.1.1.1,stub.1.1.2.1,nonempty⟩,image⟩,stub.2⟩
+
+theorem Site.boundary_ok {r : Site} {g : Nodes} {code base top slot body}
+    (safe : (Length.mk slot r.count).safe body = true)
+    (call : crossing code r.target r.pc base r.count r.addr r.copy r.params.length = true)
+    (dest : EVM.isDest code r.pc = true) (back : EVM.isDest code r.back = true)
+    (stable : (g.take (top+1)).all (avoids body.binds) = true) :
+    r.boundary g code base top slot body = true := by
+  simp only [Site.boundary,safe,call,dest,back,stable,Bool.and_self]
+
 def Site.cursor (r : Site) (a : Window) := r.names.move a.top
 
 def Site.args (r : Site) := (r.params.map r.names.move).map r.words.atN

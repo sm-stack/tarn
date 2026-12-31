@@ -297,7 +297,9 @@ private def addUpper (owner : Name) (src : Term) (nodes : Nodes) (w : Ident) (wi
       let name := mkIdent (owner ++ .mkSimple s!"{kind}Check{i}")
       let lo := i*stretch
       let n := min stretch (size-lo)
-      Resume.obligation (if kind == `facts then .facts else .nodes) n (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
+      let proofTerm ← if kind == `facts then `(wordFacts_ok (by decide +kernel)) else `(by decide +kernel)
+      Resume.obligation (if kind == `facts then .facts else .nodes) n (← `(theorem $name :
+        ($what).ok $tries $w $(quote lo) $(quote n) = true := $proofTerm))
       proof := some (← match proof with
         | none => `($name)
         | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
@@ -397,7 +399,7 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
     let id ← fresh "Part"
     -- Each check reduces a path from the block root and its live buffer stack.
     -- Bound the number of these reductions retained by a single sibling.
-    Resume.obligation .path 1 (← `(theorem $id : $type := by decide +kernel))
+    Resume.obligation .path 1 (← `(kernel_rfl $id : $type))
     return id
   let part (type : Term) := do claim (← `($type = true))
   let literal (type : Name) (x : Expr) : CommandElabM Term := do
@@ -431,13 +433,22 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       | none => claim (← `(series ($w).graph $code (($span).steps % strideSize) 0 $u = some $stop))
     for h in checks, j in [:checks.length] do
       run ← if held.isSome then `(held_step (n := $(quote j)) $h $run) else `(series_step (n := $(quote j)) $h $run)
-    let ends ← claim (← `(($l).sites.get ($stop).pc ≠ some 0))
+    let ends ← fresh "Part"
+    Resume.run (← `(theorem $ends : ($l).sites.get ($stop).pc ≠ some 0 := by decide +kernel))
     let proof ← match held with
       | some base => `(held_next (l := $l) (w := $w) (code := $code) (base := $base) (s := $s) (b := $span) (t := $stop) $found $run $ends)
       | none => `(direct_next $found $run $ends)
     return (stop,proof)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
     | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
+    | .cell t y rest => do
+      let stop ← literal ``Kernel.CState (toExpr t)
+      let at_ ← stage y
+      let guardProof ← part (← `(($p).cellGuard $g $base $up $x))
+      let path ← claim (← `(Layout.below $l $w $code $base hops ($x).s = some $stop))
+      let step ← claim (← `(($p).cellStep $g $w $code $base $x $stop = some $at_))
+      let next ← fill base fin up turn (← `(($p).onto true)) at_ rest
+      `(Grow.cell_ok $guardProof $path $step $next)
     | .via path t => do
       let stop ← literal ``Kernel.CState (toExpr t)
       let mut cur ← `(($x).s)
@@ -532,7 +543,7 @@ deriving instance ToExpr for Cut
 
 private def checked (name : Name) (test : Term) : CommandElabM Term := do
   let id := mkIdent name
-  Resume.obligation .path 1 (← `(theorem $id : $test = true := by decide +kernel))
+  Resume.obligation .path 1 (← `(kernel_rfl $id : $test = true))
   return id
 
 private def equation (name : Name) (lhs rhs : Term) : CommandElabM Term := do
@@ -563,28 +574,84 @@ private def indexedInterval (beside : Name) (i : Nat) (r : Site) : CommandElabM 
 
 /-- Child and caller use exactly the same path splitter. -/
 private def bufferPath (owner : Name) (a : Shared) (base fin up p x : Term)
-    (found : Option (Found Fill)) : CommandElabM Term := do
-  let some path := found | throwError "cannot trace buffer path {owner}"
+    (found : Unit → Option (Found Fill)) : CommandElabM Term := do
   let run := mkIdent (owner ++ `walk)
-  if ← Resume.missing run.getId then
+  if (← Resume.missing run.getId) && !(← Resume.replayPath run.getId) then
+    let some path := found () | throwError "cannot trace buffer path {owner}"
     let proof ← addParts (owner ++ `step) a (.buffer base fin up p x path.parts)
-    Resume.glue (← `(theorem $run :
+    Resume.savePath run.getId (← `(theorem $run :
       grows $(a.nodes) $(a.witness) $(a.layout) $(a.code) $base $fin $up none $p $x = true := $proof))
   return run
 
+/-- Use the same 256-byte suffixes as addBytes. Each sibling only
+    decodes its own range, even if the previous range ends in PUSH data. -/
+private def independentCode (owner : Name) (bytes : List Nat) : CommandElabM Term := do
+  let stride := 8 * stretch
+  let mut rest := bytes
+  let mut skip := 0
+  let mut checks := []
+  for i in [:bytes.length / stride] do
+    let some next := Procedure.ArrayCall.scan rest skip stride | throwError "unsafe procedure image"
+    let suffix := if i == 0 then `codeList else Name.mkSimple s!"codeList{i*stride/256}"
+    let code := mkIdent (owner ++ suffix)
+    let id ← equation (owner ++ Name.mkSimple s!"image{i}")
+      (← `(Procedure.ArrayCall.scan $code $(quote skip) $(quote stride))) (← `(some $(quote next)))
+    checks := id :: checks
+    rest := rest.drop stride
+    skip := next
+  let i := checks.length
+  let suffix := if i == 0 then `codeList else Name.mkSimple s!"codeList{i*stride/256}"
+  let code ← if rest.isEmpty then `(([] : List Nat)) else `($(mkIdent (owner ++ suffix)))
+  let mut proof ← checked (owner ++ `imageEnd) (← `(EVM.Satellite.independent $code $(quote skip)))
+  for h in checks do proof ← `(Procedure.ArrayCall.scan_ok $h $proof)
+  return proof
+
+private def arrayBoundary (owner : Name) (a b site g code : Term) (bytes : List Nat) : CommandElabM Term := do
+  let safe ← checked (owner ++ `lengthSafe) (← `((Procedure.ArrayCall.Length.mk ($a).slot ($site).count).safe $b))
+  let image ← independentCode owner bytes
+  let stub ← checked (owner ++ `stub) (← `(Procedure.ArrayCall.crossing $code [0] ($site).pc
+    ($a).base ($site).count ($site).addr ($site).copy ($site).params.length))
+  let call ← `(Procedure.ArrayCall.Site.crossing_ok (r := $site) $image (by decide +kernel) $stub)
+  let dest ← checked (owner ++ `destination) (← `(EVM.isDest $code ($site).pc))
+  let back ← checked (owner ++ `returnDest) (← `(EVM.isDest $code ($site).back))
+  let stable ← checked (owner ++ `stable) (← `((($g).take (($a).top+1)).all (avoids ($b).binds)))
+  `(Procedure.ArrayCall.Site.boundary_ok (r := $site) (top := ($a).top) $safe $call $dest $back $stable)
+
+private def projectionRows (owner : Name) (site a b : Term) (used : List Nat)
+    (src valid : Name) : CommandElabM Term := do
+  let set ← constantOf (owner ++ `membership) (members used)
+  let eq ← equation (owner ++ `membersEq) (← `(Procedure.ArrayCall.members ($site).used)) set
+  let roots ← checked (owner ++ `roots) (← `(($site).covers $set $b))
+  let dst := mkIdent (owner ++ `tries)
+  let rows ← `(($site).rows $(mkCIdent src) ($dst).src ($a).slot $set)
+  let mut tail : Option Term := none
+  for i in (List.range (max 1 ((used.length + stretch - 1) / stretch))).reverse do
+    let lo := quote (i*stretch)
+    let name := owner ++ Name.mkSimple s!"projection{i}"
+    match tail with
+    | none => tail := some (← checked name (← `((($rows).drop $lo).all id)))
+    | some rest =>
+      let h ← checked name (← `(((($rows).drop $lo).take $(quote stretch)).all id))
+      tail := some (← `(all_drop (l := $rows) (lo := $lo) $(quote stretch) $h $rest))
+  let some proof := tail | throwError "missing graph projection"
+  `(Procedure.ArrayCall.Site.projectAt_ok (r := $site) (slot := ($a).slot)
+    $(mkCIdent valid) $(mkIdent (owner ++ `srcGraph0)) $eq $roots $proof)
+
 private def childPath (owner : Name) (a b site g code : Term)
-    (win : Window) (body : Grow) (r : Site) (limit : Nat) : CommandElabM Term := do
+    (win : Window) (body : Grow) (r : Site) (limit : Nat) (graph : Option (Name × Name)) : CommandElabM Term := do
   let p ← constantOf (owner ++ `body) (r.localBody body)
   let lhs ← equation (owner ++ `mapped) (← `(($site).localBody $b)) p
   let bytes := mkIdent (owner ++ `codeList)
-  let boundary ← checked (owner ++ `boundary) (← `(($site).boundary $g $code ($a).base ($a).top ($a).slot $b))
-  let projection ← checked (owner ++ `projection) (← `(($site).projection $g ($a).slot $b))
+  let boundary ← arrayBoundary owner a b site g code r.target
+  let projection ← match graph with
+    | some (src,valid) => projectionRows owner site a b r.used src valid
+    | none => checked (owner ++ `projection) (← `(($site).projection $g ($a).slot $b))
   let carries ← checked (owner ++ `carries) (← `(($site).carries ($a).slot $b))
   let wrapper ← checked (owner ++ `wrapper) (← `(($site).framed $a $p))
   let fin ← `(Procedure.ArrayCall.finish $bytes ($site).done_ (($site).cursor $a))
   let terms : Shared := ⟨← `(($site).nodes),← `(($site).words),← `(($site).layout),bytes⟩
   let proof ← bufferPath owner terms (← `(($site).home)) fin (← `(($site).up)) p (← `(($site).stage $a))
-    (Found.fill limit r.nodes r.words r.layout r.target r.home (Procedure.ArrayCall.finish r.target r.done_ (r.cursor win))
+    (fun _ => Found.fill limit r.nodes r.words r.layout r.target r.home (Procedure.ArrayCall.finish r.target r.done_ (r.cursor win))
       r.up none (r.localBody body) (r.stage win))
   let id := mkIdent (owner ++ `valid)
   Resume.glue (← `(theorem $id : ($site).valid $g $code ($a).base ($a).top ($a).slot $b = true :=
@@ -620,7 +687,7 @@ private def arrayPaths (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry :
   let mut steps := []
   for c in plan.calls, i in [:plan.calls.length] do
     let owner := `program ++ .mkSimple s!"before{i}"
-    let interval := mkIdent (childOwner i ++ `interval)
+    let interval := mkIdent (.mkSimple s!"frame{i}")
     let site ← `(($interval).site)
     let (rest,x) := state
     let some cut := win.splitAt c rest | throwError "invalid array interval {i}"
@@ -632,11 +699,11 @@ private def arrayPaths (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry :
     let safe ← checked (owner ++ `safe) (← `(($b).safe $a $interval $g))
     let fin ← `(($b).resume $a $site $g $w $code $next)
     let pre ← bufferPath owner terms (← `(($a).base)) fin (← `(($a).up)) (← `(($b).before)) (← `(($a).stage $at_))
-      (Found.fill limit nodes words lay bytes win.base (cut.resume win c.site nodes words bytes y)
+      (fun _ => Found.fill limit nodes words lay bytes win.base (cut.resume win c.site nodes words bytes y)
         win.up none cut.before (win.stage x))
-    let child ← childPath (childOwner i)
-      a (← `(($b).body)) site g code win cut.body c.site limit
-    let step ← `(Procedure.ArrayCall.Window.step (x := $at_) (y := $next) $split $safe $child $pre)
+    let child := mkIdent (childOwner i ++ `valid)
+    let actual := mkIdent (childOwner i ++ `interval)
+    let step ← `(Procedure.ArrayCall.Window.step (c := $actual) (x := $at_) (y := $next) $split $safe $child $pre)
     steps := step :: steps
     state := (cut.after,y)
     at_ := next
@@ -644,12 +711,74 @@ private def arrayPaths (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry :
   let quiet ← checked `program.entry.quiet (← `(($a).tail.deaf))
   let fin ← `(($a).finish $g $w $l $code)
   let post ← bufferPath `program.afterCalls terms (← `(($a).base)) fin (← `(($a).up)) cur (← `(($a).stage $at_))
-    (Found.fill limit nodes words lay bytes win.base (win.finish nodes words lay bytes)
+    (fun _ => Found.fill limit nodes words lay bytes win.base (win.finish nodes words lay bytes)
       win.up none state.1 (win.stage state.2))
   let mut run ← `(Procedure.ArrayCall.Window.last (a := $a) (x := $at_) $quiet $post)
   for step in steps do run ← `($step $run)
-  Resume.glue (← `(theorem $valid : ($name).check $e $w $l $code = true :=
-    Procedure.ArrayCall.Plan.assemble $ready $front $start $run))
+  Resume.glue (← `(theorem $valid : ($(mkIdent `program.entry.indexed)).check $e $w $l $code = true :=
+    Procedure.ArrayCall.Plan.assemble (plan := $(mkIdent `program.entry.indexed)) $ready $front $start $run))
+
+/-- Only the source, caller image and cuts are common to the accounts.
+    The caller proves the cuts against the source in arrayPaths. -/
+private structure Frames where
+  entry : CheckedEntry
+  window : Window
+  bodies : Array Grow
+  code : Ident
+
+private initialize frames : SimplePersistentEnvExtension (Name × Frames) (Array (Name × Frames)) ←
+  registerSimplePersistentEnvExtension {addEntryFn := Array.push, addImportedFn := Array.flatten}
+
+private def sharedFrames : CommandElabM (Option Frames) := do
+  let space ← getCurrNamespace
+  return ((frames.getState (← getEnv)).find? (·.1 == space)).map Prod.snd
+
+elab "tx_frames " source:ident runtime:ident : command => Read.withRoom (serial := true) <| Resume.upTo do
+  if ← Resume.checkShard then return
+  let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
+  Read.finishLink src
+  let here ← getCurrNamespace
+  let under ← if !(← getEnv).contains (here ++ `under) then pure [] else liftTermElabM do
+    unsafe Term.evalTerm (List Nat) (toTypeExpr (List Nat)) (mkCIdent (here ++ `under))
+  let entry ← addEntry (mkIdent (`_root_ ++ src ++ `read)) (under := under)
+  let code ← if ← entry.value.large then addBytes runtime else pure runtime
+  unless ← Resume.fanout do return
+  let plan ← liftTermElabM do
+    unsafe Term.evalTerm Procedure.ArrayCall.Plan (mkConst ``Procedure.ArrayCall.Plan) (mkCIdent (here ++ `arrayPlan))
+  let .built base _ (.loop h top _ _ rest) lead out tail := entry.value.body.drop plan.prefixSteps
+    | throwError "missing array window"
+  let win : Window := ⟨base,top,h.i,plan.count,lead,out,tail⟩
+  discard <| constantOf `program.entry.window win
+  let mut bodies := #[]
+  let mut cur := rest
+  for c in plan.calls, i in [:plan.calls.length] do
+    let some b := win.splitAt c cur | throwError "invalid array interval {i}"
+    discard <| constantOf (`program ++ .mkSimple s!"before{i}" ++ `cut) b
+    bodies := bodies.push b.body
+    cur := b.after
+  modifyEnv fun env => frames.addEntry env (here,⟨entry,win,bodies,code⟩)
+  Resume.stop
+
+elab "tx_account " idx:num : command => Read.withRoom (serial := true) <| Resume.upTo do
+  if ← Resume.checkShard then return
+  let i := idx.getNat
+  let some shared ← sharedFrames | throwError "missing caller interface"
+  let some body := shared.bodies[i]? | throwError "unknown returning account {i}"
+  let here ← getCurrNamespace
+  let raw := mkCIdent (here ++ .mkSimple s!"interval{i}")
+  let c ← liftTermElabM do unsafe Term.evalTerm Interval (mkConst ``Interval) raw
+  let interval ← indexedInterval here i c.site
+  let owner := childOwner i
+  let words := mkIdent (owner ++ `words)
+  elabCommand (← `(noncomputable def $words : Witness := ($interval).site.words))
+  let site ← `(($interval).site)
+  addUpper owner (← `(($site).nodes)) c.site.nodes words c.site.words
+  let b := mkIdent (`program ++ .mkSimple s!"before{i}" ++ `cut)
+  let indexed := max c.site.nodes.length c.site.words.facts.length > stretch || (← forced).isSome
+  discard <| childPath owner (mkIdent `program.entry.window) (← `(($b).body)) site
+    (← `(($(shared.entry.name)).nodes)) shared.code shared.window body c.site ((← forced).getD most)
+    (if indexed then shared.entry.graph else none)
+  if ← Resume.fanout then Resume.stop
 
 end ArrayPaths
 
@@ -976,7 +1105,8 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     | .error e => throwErrorAt source "the order of {src}: {e}"
     | .ok r => pure (some (← Sharing.addAsked read a r ((← forced).getD portion),t))
   let start := (asked.map (·.1.name)).getD read
-  let (entry,split) ← if !(← getEnv).contains (beside ++ `regions) then do
+  let (entry,split) ← if let some shared ← sharedFrames then pure (shared.entry,none)
+    else if !(← getEnv).contains (beside ++ `regions) then do
       let under ← if !(← getEnv).contains (beside ++ `under) then pure [] else liftTermElabM do
         unsafe Term.evalTerm (List Nat) (toTypeExpr (List Nat)) (mkCIdent (beside ++ `under))
       pure (← addEntry (mkIdent (`_root_ ++ start)) (asked.map (·.1.value)) (under := under),none)
@@ -1034,7 +1164,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   -- number that a code is costs the more to cut the longer it is.
   let large ← entry.value.large
   let account := runtime
-  let runtime ← if large then addBytes runtime else pure runtime
+  let runtime ← if let some shared ← sharedFrames then pure shared.code else if large then addBytes runtime else pure runtime
   let array := beside ++ `arrayPlan
   if (← getEnv).contains array then
     unless deployed.isNone && split.isNone && asked.isNone && count == 0 do
@@ -1046,21 +1176,18 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     let mut pins ← `(True.intro)
     let mut calls ← `([])
     for i in (List.range plan.calls.length).reverse do
-      let some c := plan.calls[i]? | throwError "missing array interval"
-      let interval ← indexedInterval beside i c.site
-      calls ← `($interval :: $calls)
       let owner := childOwner i
+      let interval := mkIdent (owner ++ `interval)
+      calls ← `($interval :: $calls)
       let words := mkIdent (owner ++ `upperCheck)
-      let localWords := mkIdent (owner ++ `words)
-      elabCommand (← `(noncomputable def $localWords : Witness := ($interval).site.words))
-      addUpper owner (← `(($interval).site.nodes)) c.site.nodes localWords c.site.words
       let pin := mkIdent (.mkSimple s!"pin{i}")
       let listed := mkIdent (owner ++ `codeListed)
       pins ← `(And.intro $words (And.intro (Eq.trans $pin (Eq.symm $listed)) $pins))
     let indexed := mkIdent `program.entry.indexed
-    elabCommand (← `(noncomputable def $indexed : Procedure.ArrayCall.Plan := {$name with calls := $calls}))
-    let name := indexed
+    unless ← Resume.fanout do
+      elabCommand (← `(noncomputable def $indexed : Procedure.ArrayCall.Plan := {$name with calls := $calls}))
     arrayPaths name plan entry w l runtime witness (← evalBytes account) valid
+    let name := indexed
     let proof ← `(fun eq => Procedure.ArrayCall.Plan.runs (plan := $name) eq $(entry.same)
       $(mkIdent `upperCheck) $valid $pins $(mkIdent `real) $(mkIdent `room))
     return ← addDeployedClaim (plan.calls.map fun c => (c.site.addr,0)) plan.largest src source account large proof

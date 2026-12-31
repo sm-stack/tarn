@@ -155,10 +155,10 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
   · simp [EVM.step,EVM.frame,hm.1,j,hx,EVM.execute,dest]
   let names := r.names
   have projection : projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used ids names = true := by
-    simp only [projected,List.all_append,Bool.and_eq_true] at proj ⊢
+    simp only [projected,projectedAt,List.all_append,Bool.and_eq_true] at proj ⊢
     exact ⟨proj.1.1,proj.2⟩
   have member : ∀ i ∈ r.params, i ∈ r.used := by
-    simp only [projected,List.all_append,Bool.and_eq_true] at proj
+    simp only [projected,projectedAt,List.all_append,Bool.and_eq_true] at proj
     exact fun i h => usedBy_mem (List.all_eq_true.mp proj.1.2 i h)
   obtain ⟨low,len,live⟩ := fit e hz
   refine resumeUpdate (m := names) (cursor := names.move top) (l := r.layout) (home := r.home)

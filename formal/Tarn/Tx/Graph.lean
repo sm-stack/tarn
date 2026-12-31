@@ -10,44 +10,40 @@ open Kernel
 
 abbrev Nodes := List Kernel.Node
 
-/-- Every second element, from the first on or from the second. -/
-def halve {α : Type} : List α → Bool → List α
-  | [],_ => []
-  | a::l,b => cond b (a :: halve l false) (halve l true)
+/-- Prepending shifts the odd positions to the right subtree. The
+    new left subtree holds the old root followed by the even positions.
+    This avoids allocating lists for every level of the trie. -/
+private def prepend {α : Type} : Trie α → Option α → Trie α
+  | .nil,a => .node a .nil .nil
+  | .node v l r,a => .node a (prepend r v) l
 
-private def build {α : Type} : Nat → List α → Trie α
-  | n+1,a::l => .node (some a) (build n (halve l true)) (build n (halve l false))
-  | _,_ => .nil
+private noncomputable def prependRec {α : Type} (t : Trie α) : Option α → Trie α :=
+  Trie.rec (fun a => .node a .nil .nil) (fun v l _ _ ih a => .node a (ih v) l) t
 
-/-- `halve` and `build` by their recursors. The kernel takes one step for an
-    element, and only for what a lookup needs. -/
-private noncomputable def halve' {α : Type} (l : List α) : Bool → List α :=
-  List.rec (fun _ => []) (fun a _ ih b => cond b (a :: ih false) (ih true)) l
+private noncomputable def indexList {α : Type} (xs : List α) : Trie α :=
+  List.rec .nil (fun x _ t => prependRec t (some x)) xs
 
-private noncomputable def build' {α : Type} (n : Nat) : List α → Trie α :=
-  Nat.rec (fun _ => .nil) (fun _ ih l => List.casesOn l .nil fun a l =>
-    .node (some a) (ih (halve' l true)) (ih (halve' l false))) n
+private def fromList {α : Type} (xs : List α) : Trie α :=
+  xs.foldr (fun a t => prepend t (some a)) .nil
 
-@[csimp] private theorem halve_eq : @halve' = @halve := by
-  funext α l
-  induction l with
+@[csimp] private theorem indexList_eq : @indexList = @fromList := by
+  funext α xs
+  have step (t : Trie α) : prependRec t = prepend t := by
+    induction t with
+    | nil => funext a; rfl
+    | node v l r _ ih =>
+      funext a
+      change Trie.node a (prependRec r v) l = _
+      rw [ih]; rfl
+  induction xs with
   | nil => rfl
-  | cons a l ih => funext b; show cond b (a :: halve' l false) (halve' l true) = _; rw [ih]; rfl
-
-@[csimp] private theorem build_eq : @build' = @build := by
-  funext α n
-  induction n with
-  | zero => funext l; rfl
-  | succ n ih =>
-    funext l
-    cases l with
-    | nil => rfl
-    | cons a l =>
-      show Trie.node (some a) (build' n (halve' l true)) (build' n (halve' l false)) = _
-      rw [ih,halve_eq]; rfl
+  | cons x xs ih =>
+    change prependRec (indexList xs) (some x) = _
+    rw [step,ih]
+    rfl
 
 /-- The trie with element `i` at position `i`. -/
-def index {α : Type} (xs : List α) : Trie α := build' xs.length xs
+def index {α : Type} (xs : List α) : Trie α := indexList xs
 
 def bare (g : Nodes) : Ctx := ⟨index g,g.length,.nil,0,[],[]⟩
 
@@ -113,41 +109,36 @@ The kernel builds `index xs` anew in each declaration that looks into it. A
 `Tries` has them as literals: three are checked once to be of their graphs,
 `ids` once to be the index, and the others are proposals like the lists. -/
 
-private theorem halve_get {α : Type} : ∀ (l : List α) (b : Bool) (i : Nat), (halve l b)[i]? = l[2*i + cond b 0 1]?
-  | [],_,_ => by simp [halve]
-  | _::_,true,0 => rfl
-  | _::l,true,i+1 => by
-    show (halve l false)[i]? = _
-    rw [halve_get l false i]; simp [Nat.mul_add]
-  | _::l,false,i => by
-    show (halve l true)[i]? = _
-    rw [halve_get l true i]; simp
+private theorem prepend_at {α : Type} (t : Trie α) (x : Option α) :
+    (prepend t x).get 0 = x := by cases t <;> rfl
 
-private theorem halve_length {α : Type} : ∀ (l : List α) (b : Bool), (halve l b).length ≤ l.length
-  | [],_ => Nat.le_refl _
-  | _::l,true => Nat.succ_le_succ (halve_length l false)
-  | _::l,false => Nat.le_succ_of_le (halve_length l true)
+private theorem prepend_next {α : Type} (t : Trie α) (x : Option α) (i : Nat) :
+    (prepend t x).get (i+1) = t.get i := by
+  induction t generalizing i x with
+  | nil => simp [prepend,Trie.get]
+  | node v l r _ ih =>
+    cases i with
+    | zero => exact prepend_at r v
+    | succ i =>
+      simp only [prepend,Trie.get,show Nat.beq (i+1) 0 = false from rfl,
+        show Nat.beq (i+1+1) 0 = false from rfl,Bool.cond_false]
+      by_cases h : (i+1)%2 = 1
+      · rw [show Nat.beq ((i+1+1)%2) 1 = false from beq_eq_false_iff_ne.mpr (show (i+1+1)%2 ≠ 1 by omega),
+          show Nat.beq ((i+1)%2) 1 = true from beq_iff_eq.mpr h,
+          Bool.cond_false,Bool.cond_true,show (i+1+1)/2-1 = (i+1)/2 by omega]
+      · rw [show Nat.beq ((i+1)%2) 1 = false from beq_eq_false_iff_ne.mpr h,
+          show Nat.beq ((i+1+1)%2) 1 = true from beq_iff_eq.mpr (show (i+1+1)%2 = 1 by omega),
+          Bool.cond_true,Bool.cond_false,show (i+1+1)/2 = (i+1)/2-1+1 by omega,ih]
 
-private theorem build_get {α : Type} : ∀ (n : Nat) (xs : List α) (i : Nat), xs.length ≤ n → (build n xs).get i = xs[i]?
-  | 0,[],_,_ | _+1,[],_,_ => rfl
-  | n+1,a::l,i,h => by
-    have le (b) := Nat.le_trans (halve_length l b) (Nat.le_of_succ_le_succ h)
-    simp only [build,Trie.get]
-    rw [build_get n _ _ (le true),build_get n _ _ (le false),halve_get,halve_get]
-    match i with
-    | 0 => rfl
-    | i+1 =>
-      rw [show Nat.beq (i+1) 0 = false from rfl]
-      simp only [Bool.cond_false,Bool.cond_true,List.getElem?_cons_succ]
-      cases e : Nat.beq ((i+1)%2) 1 <;> simp only [Bool.cond_false,Bool.cond_true]
-      · have := Nat.ne_of_beq_eq_false e
-        congr 1; omega
-      · have := Nat.eq_of_beq_eq_true e
-        congr 1; omega
-
-theorem index_get {α : Type} (xs : List α) (i : Nat) (_ : i < xs.length) : (index xs).get i = xs[i]? := by
-  rw [index,build_eq]
-  exact build_get _ xs i (Nat.le_refl _)
+theorem index_get {α : Type} (xs : List α) (i : Nat) (lt : i < xs.length) : (index xs).get i = xs[i]? := by
+  rw [index,indexList_eq,fromList]
+  induction xs generalizing i with
+  | nil => cases lt
+  | cons a xs ih =>
+    rw [List.foldr_cons]
+    cases i with
+    | zero => exact prepend_at _ _
+    | succ i => exact (prepend_next ..).trans (ih i (Nat.lt_of_succ_lt_succ lt))
 
 theorem index_ok (g : Nodes) : Kernel.graphOk g (index g) g.length = true := by
   have go : ∀ (xs : Nodes) (t : Trie Kernel.Node) (n : Nat), (∀ i, i < xs.length → t.get (n+i) = xs[i]?) →

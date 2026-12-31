@@ -13,6 +13,32 @@ example : independent [0x60,0x54,0x5b,0x54] 0 = false := by decide
 example : independent [0x60,3,0x56,0x5b,0x5c] 0 = false := by decide
 example : independent [0x47] 0 = false := by decide
 
+-- The scan resumes halfway through a PUSH. Treating the first payload
+-- byte as an opcode, or skipping the following instruction, is rejected.
+section
+open Procedure.ArrayCall
+private def crossingBytes := [0x62,0x47,0x54,0x5c,0x00]
+example : independent crossingBytes 0 = true :=
+  scan_ok (n := 2) (next := 2) (by decide +kernel) (by decide +kernel)
+example : scan crossingBytes 0 2 ≠ some 3 := by decide +kernel
+example : scan [0x54,0x5c,0x47] 2 3 = none := by decide +kernel
+example : scan [0x54,0x5c,0x00] 2 4 = none := by decide +kernel
+end
+
+section
+open DAG
+private def indexedWord (i j : Nat) : Witness :=
+  ⟨[.wvar i],[0],[.wvar j],[0],[.node ⟨0,.is 0,[]⟩],[0]⟩
+private def validWord (i j : Nat) :=
+  let w := indexedWord i j
+  wordFacts (w.tries w.mid) w 0 1
+example : validWord 1 1 = true := by decide +kernel
+example : validWord 1 0 = false := by decide +kernel
+-- The original rule admits the slot exactly at the end of the frame.
+example : validWord 2 2 = true := by decide +kernel
+example : validWord 3 3 = false := by decide +kernel
+end
+
 -- A complete closed step with the callee proved by an ordinary Runs.
 theorem callsStop (cd : TxCall) (pin : cd.chain.codeAt 4096 = [0]) (own : Own)
     (mem : Nat → Nat) :

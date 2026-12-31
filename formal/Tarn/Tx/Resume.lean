@@ -52,7 +52,22 @@ def partition (limit : Nat) (tasks : Array Scheduled) : Array (Array Scheduled) 
 private def plan : CommandElabM (Array (Array Scheduled)) := do
   let space ← getCurrNamespace
   let limit ← budget
-  return partition limit ((jobs.getState (← getEnv)).filter fun j => j.space == space && j.budget == limit)
+  let env ← getEnv
+  -- A shared interface may already have discharged its own obligations.
+  return partition limit ((jobs.getState env).filter fun j =>
+    j.space == space && j.budget == limit && !env.contains (space ++ j.name))
+
+def savePath (name : Name) (c : Syntax) : CommandElabM Unit := do
+  if ← fanout then
+    let key := (← getCurrNamespace) ++ name
+    modifyEnv fun env => paths.addEntry env (key,c)
+  else elabCommand c
+
+def replayPath (name : Name) : CommandElabM Bool := do
+  let key := (← getCurrNamespace) ++ name
+  let some (_,c) := (paths.getState (← getEnv)).find? (·.1 == key) | return false
+  elabCommand c
+  return true
 
 def missing (name : Name) : CommandElabM Bool := do
   let env ← getEnv
