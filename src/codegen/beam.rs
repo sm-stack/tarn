@@ -129,7 +129,8 @@ impl State {
 /// Before `op`, a stack longer than `Options::places` sends away what it
 /// can of the slots a SWAP reaches that `op` does not read, until it is
 /// not: a copy nothing reads is dropped, and else the value whose next
-/// read (`next`) is furthest ahead is stored at the lowest place free.
+/// read (`next`) is furthest ahead goes to the lowest free place. The
+/// release-first trial discounts distance by the price of the spill.
 /// So what the operations soon read stays within a DUP's reach. `kept` says
 /// where a value can lie, by what runs before its last read.
 fn evict(
@@ -153,9 +154,18 @@ fn evict(
             .map(|depth| len - 1 - depth)
             .filter(|&at| free(at));
         let gone = reach.clone().find(|&at| dead(at));
-        let Some(at) = gone.or_else(|| reach.filter(|&at| state.free_place(kept(state.stack[at])).is_some()).max_by_key(|&at| (next(state.stack[at]), at))) else {
-            break;
+        let victim = |at: usize| {
+            let v = state.stack[at];
+            let slot = state.free_place(kept(v))?;
+            // A distant read gives the slot on the stack to more intervening
+            // instructions. Charge repeated reloads against that benefit.
+            let distance = next(v);
+            let penalty = if opt.remat {
+                super::objective::Residency(opt).spill(MemoryMap::slot(opt.kept_from, slot.into()), need[v as usize])
+            } else { 1 };
+            Some(((distance as u128 * u128::from(u64::MAX)) / penalty.max(1), std::cmp::Reverse(penalty), distance, at))
         };
+        let Some(at) = gone.or_else(|| reach.filter_map(victim).max().map(|key| key.3)) else { break };
         if at < len - 1 {
             state.stack.swap(at, len - 1);
             bytes.push(0x8f + (len - 1 - at) as u8);
@@ -468,13 +478,12 @@ fn run_past(
         });
         let strict = strict.filter(|strict| *strict != dup_ok);
 
+        let next = |v: u32| {
+            reads.get(&v)
+                .and_then(|at| at.get(at.partition_point(|&x| x <= i)).copied())
+                .map_or(usize::MAX, |at| at - i)
+        };
         if opt.places > 0 {
-            let next = |v: u32| {
-                reads
-                    .get(&v)
-                    .and_then(|at| at.iter().copied().find(|&at| at > i))
-                    .unwrap_or(usize::MAX)
-            };
             beam = beam
                 .into_iter()
                 .map(|state| evict(state, op, need, &next, &kept, opt))
@@ -581,12 +590,6 @@ fn run_past(
                 places: opt.places.min(17 - op.req.len()),
                 ..*opt
             };
-            let next = |v: u32| {
-                reads
-                    .get(&v)
-                    .and_then(|at| at.iter().copied().find(|&at| at > i))
-                    .unwrap_or(usize::MAX)
-            };
             for from in &beam {
                 let state = evict(from.clone(), op, need, &next, &kept, &room)?;
                 if let Some((mut stack, gas, mut bytes)) =
@@ -663,7 +666,7 @@ fn run_past(
             }
         }
         if best.is_empty() {
-            // Preserve evicted values in their slots. Use the free suffix
+            // Preserve evicted values in their slots. Use the free slots
             // for a deterministic permutation when even the operand set
             // alone exceeds DUP16 (e.g. a wide internal call). Over a buffer
             // with bytes the slots are those below it.
@@ -695,17 +698,11 @@ fn run_past(
                             target.push(v);
                         }
                     }
-                    let first = state.mem.iter().map(|&(_, i)| i as usize + 1).max().unwrap_or(0);
-                    let end = first + state.stack.len();
-                    if over.is_some_and(|buffer| end > usize::from(buffer.places)) { continue; }
-                    let base = MemoryMap::slot(opt.kept_from, first);
-                    let Some((cost, mut bytes)) =
-                        MemoryMap::restack(base, &state.stack, &target, &imms, &places)
-                    else {
-                        continue;
-                    };
+                    let Some((cost, mut bytes, end)) = MemoryMap::restack_in(
+                        opt.kept_from, &state.stack, &target, &imms, &places, &state.mem,
+                    ) else { continue };
+                    if over.is_some_and(|buffer| end > buffer.places) { continue; }
                     let mut from = state.clone();
-                    let end = u16::try_from(end).map_err(|_| "restack exceeds spill slot limit")?;
                     from.top = from.top.max(end);
                     if over.is_some() { from.below = from.below.max(end); }
                     stack.extend(op.result);

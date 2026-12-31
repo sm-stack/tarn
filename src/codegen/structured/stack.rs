@@ -342,6 +342,11 @@ impl<'a> Emitter<'a> {
             crate::codegen::beam::look_ahead(at.stack.iter().filter_map(|&v| Some((v, next(v)?))).collect());
         }
         let opt = &Options { sweep: self.sweeps, ..if self.in_body { self.body_opt } else { *self.opt } };
+        let mut local = *opt;
+        if opt.pressure && !opt.objects {
+            local.runs = self.heat.runs(opt.runs, self.here);
+        }
+        let opt = &local;
         let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
         let ops = if self.pool.is_empty() && (at.parked.is_empty() || self.in_body) { ops } else {
@@ -349,8 +354,11 @@ impl<'a> Emitter<'a> {
             for op in &mut loaded {
                 for (j, c) in op.imms.iter().enumerate() {
                     if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
-                        op.places.resize(op.imms.len(), None);
-                        op.places[j].get_or_insert(addr);
+                        let price = super::super::objective::Residency(opt);
+                        if price.memory(addr) < price.immediate(*c) {
+                            op.places.resize(op.imms.len(), None);
+                            op.places[j].get_or_insert(addr);
+                        }
                     }
                 }
                 if self.in_body { continue; }

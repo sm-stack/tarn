@@ -1,7 +1,7 @@
 //! Schedule straight runs of pure instructions and optional memory reads.
-//! Writes, compound operations, calls and control always delimit runs.
+//! Writes delimit pure runs. A separate pass can stage closed-call inputs.
 //! Value names belong to the stack search. Witnesses stay with their ops.
-use super::{run_with, Op, Options, State, IMM};
+use super::{objective::Residency, run_with, Op, Options, State, IMM};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -98,10 +98,104 @@ fn order(run: &[Op]) -> Vec<usize> {
     result
 }
 
+/// A ready instruction has no uncomputed inputs. Prefer the one that
+/// retires the most live words. A word used twice by one instruction
+/// retires once, and a read beyond the run keeps it live. Source order
+/// breaks ties. A value can change a ready reader's score only once.
+fn release_first(run: &[Op], need: &[u32]) -> Option<Vec<usize>> {
+    use std::collections::{BinaryHeap, HashSet};
+    let mut made = HashSet::new();
+    let mut readers = HashMap::<u32, Vec<usize>>::new();
+    let mut pending = vec![0; run.len()];
+    let mut score = vec![0; run.len()];
+    for (i, op) in run.iter().enumerate() {
+        for v in op.values() {
+            let uses = readers.entry(v).or_default();
+            if uses.last() != Some(&i) && made.contains(&v) { pending[i] += 1; }
+            uses.push(i);
+        }
+        let id = op.result?;
+        if readers.contains_key(&id) || !made.insert(id) { return None; }
+    }
+    let mut ready = BinaryHeap::new();
+    let mut left = HashMap::new();
+    for (&v, uses) in &mut readers {
+        let local = uses.len() == need[v as usize] as usize;
+        uses.dedup();
+        if local {
+            if uses.len() == 1 { score[uses[0]] += 1; }
+            // XOR out each completed reader. When one remains the
+            // accumulator is its index, without rescanning the fanout.
+            left.insert(v, (uses.len(), uses.iter().fold(0, |a, &b| a ^ b)));
+        }
+    }
+    for (i, &deps) in pending.iter().enumerate() {
+        if deps == 0 { ready.push((score[i], Reverse(i))); }
+    }
+    let mut order = Vec::with_capacity(run.len());
+    while let Some((rank, Reverse(i))) = ready.pop() {
+        if rank != score[i] { continue; }
+        order.push(i);
+        let op = &run[i];
+        for (k, &v) in op.req.iter().enumerate() {
+            if op.req[..k].contains(&v) { continue; }
+            if let Some((count, last)) = left.get_mut(&v) {
+                *count -= 1;
+                *last ^= i;
+                if *count == 1 {
+                    score[*last] += 1;
+                    if pending[*last] == 0 { ready.push((score[*last], Reverse(*last))); }
+                }
+            }
+        }
+        for &j in readers.get(&op.result?).into_iter().flatten() {
+            pending[j] -= 1;
+            if pending[j] == 0 { ready.push((score[j], Reverse(j))); }
+        }
+    }
+    (order.len() == run.len()).then_some(order)
+}
+
+/// Only move an input store identified by the lowerer. The two call
+/// forms use different bases. Keep the exact address computed for each.
+fn input_word(op: &Op) -> Option<(u32, usize)> {
+    let [value, dest] = op.req[..] else { return None };
+    let t = op.traits?;
+    if t.cost != super::CostClass::Dynamic
+        || !t.writes.intersects(super::MemDomain::PRECOMPILE_SCRATCH)
+        || t.buffer.is_some() || t.opens.is_some()
+        || op.tail != [0x52] || op.result.is_some() || op.call.is_some() || op.wit.is_some()
+        || op.places.iter().any(Option::is_some) || dest & IMM == 0 { return None; }
+    let addr: usize = (*op.imms.get((dest & !IMM) as usize)?).try_into().ok()?;
+    addr.is_multiple_of(32).then_some((value, addr))
+}
+
+/// End the stack live range at the producer. Cross only pure instructions
+/// and disjoint input words. Any load, call or buffer boundary stops us.
+fn stage_inputs(plan: &mut [Op]) -> bool {
+    let mut changed = false;
+    for i in 0..plan.len() {
+        let Some((v, addr)) = input_word(&plan[i]) else { continue };
+        if v & IMM != 0 { continue; }
+        let mut to = i;
+        while to > 0 {
+            let prev = &plan[to - 1];
+            if prev.result == Some(v) || prev.traits.is_some_and(|t| t.buffer.is_some() || t.opens.is_some()) { break; }
+            if !movable(prev, false) && input_word(prev).is_none_or(|(_, at)| at == addr) { break; }
+            to -= 1;
+        }
+        if to < i {
+            plan[to..=i].rotate_right(1);
+            changed = true;
+        }
+    }
+    changed
+}
+
 // Split a long live range by redoing one cheap instruction. Its input
 // must already be live at the later use. Give the *early* copy a local
 // number so the last copy still supplies all uses beyond this segment.
-fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>) {
+fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>, opt: &Options) {
     let mut uses: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, op) in run.iter().enumerate() {
         for v in op.values() {
@@ -113,11 +207,12 @@ fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>) 
         let op = &run[i];
         let v = op.result.unwrap();
         let Some(reads) = uses.get(&v) else { continue };
+        let price = Residency(opt);
         if read(op)
+            || op.call.is_some()
             || op.values().any(|a| a as usize >= first)
-            || op.gas > 3
             || op.values().count() > 1
-            || op.imms.iter().any(|c| c.byte_len() > 2)
+            || price.make(op) > price.spill(opt.kept_from, 1)
         {
             continue;
         }
@@ -150,7 +245,7 @@ fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>) 
     }
 }
 
-pub(super) fn schedule(
+fn scheduled(
     ops: &[Op],
     beam: Vec<State>,
     need: &mut Vec<u32>,
@@ -169,7 +264,7 @@ pub(super) fn schedule(
         }
         let mut sorted: Vec<_> = order(run).into_iter().map(|i| run[i].clone()).collect();
         if opt.remat && run.len() >= 14 {
-            split(&mut sorted, &mut names, first, &mut plan);
+            split(&mut sorted, &mut names, first, &mut plan, opt);
         } else {
             plan.append(&mut sorted);
         }
@@ -189,6 +284,7 @@ pub(super) fn schedule(
         p,
         &Options {
             pressure: false,
+            remat: false,
             ..*opt
         },
         tidy,
@@ -202,6 +298,66 @@ pub(super) fn schedule(
     }
     counts.truncate(first);
     *need = counts;
+    Ok(states)
+}
+
+/// Keep the ordinary order as a fallback. Only try to release words
+/// earlier where a spill was needed or a closed call can take them now.
+/// The trial has the same outer limit and at most one more beam's work.
+pub(super) fn schedule(
+    ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool,
+) -> Result<Vec<State>, String> {
+    use super::work_done;
+    let closed = ops.iter().any(|op| input_word(op).is_some());
+    if !closed && opt.places == 0 { return scheduled(ops, beam, need, p, opt, tidy); }
+    let mut left = need.clone();
+    let start = work_done();
+    let usual = scheduled(ops, beam.clone(), need, p, opt, tidy);
+    let spent = work_done().saturating_sub(start);
+    if work_done() >= opt.limit || !closed && usual.as_ref().is_ok_and(|states| states.iter().all(|s| s.top == 0)) {
+        return usual;
+    }
+
+    let mut plan = Vec::with_capacity(ops.len());
+    let mut changed = false;
+    let pure = |op: &Op| movable(op, opt.read_schedule);
+    for run in ops.chunk_by(|a, b| pure(a) == pure(b)) {
+        let order = (run.len() >= 2 && pure(&run[0])).then(|| release_first(run, &left)).flatten();
+        if let Some(order) = order {
+            changed |= order.iter().copied().ne(0..run.len());
+            plan.extend(order.into_iter().map(|i| run[i].clone()));
+        } else {
+            plan.extend_from_slice(run);
+        }
+        for v in run.iter().flat_map(Op::values) { left[v as usize] -= 1; }
+    }
+    if closed { changed |= stage_inputs(&mut plan); }
+    if !changed && !opt.remat { return usual; }
+    let trial = Options {
+        pressure: false,
+        remat: true,
+        limit: opt.limit.min(work_done().saturating_add(spent)),
+        ..*opt
+    };
+    for v in plan.iter().flat_map(Op::values) { left[v as usize] += 1; }
+    let Ok(other) = run_with(&plan, beam, &mut left, p, &trial, tidy) else { return usual };
+    if work_done() > trial.limit { return usual; }
+    *need = left;
+    let Ok(mut states) = usual else { return Ok(other) };
+    let price = Residency(opt);
+    // The beam charges the emitted tail (including mandatory table
+    // reads), any rematerialized operands, and the actual spill traffic.
+    let rank = |s: &State| (price.price(s.byte_len(), s.cost.into()), s.cost, s.top);
+    // A cheaper prefix must not make the continuation more expensive.
+    // Retain the exit layouts and order the caller already searched.
+    for old in &mut states {
+        if let Some(candidate) = other.iter().filter(|s|
+            s.cost <= old.cost && s.top <= old.top && s.below <= old.below
+                && s.stack == old.stack && s.mem == old.mem
+        ).min_by_key(|s| rank(s)) {
+            if rank(candidate) < rank(old) { *old = candidate.clone(); }
+        }
+    }
     Ok(states)
 }
 
@@ -340,7 +496,7 @@ mod tests {
         ops.push(op(16, &[0, 1]));
         assert!(ops.iter().all(|op| movable(op, true)));
         let (mut names, mut plan) = (vec![], vec![]);
-        split(&mut ops, &mut names, 17, &mut plan);
+        split(&mut ops, &mut names, 17, &mut plan, &Options::default());
         assert_eq!(names, [0]);
         assert_eq!(plan.iter().filter(|op| read(op)).count(), 1);
         assert_eq!(plan[16].tail, [0x60, 7]);
@@ -352,11 +508,64 @@ mod tests {
         ops.extend((5..18).map(|i| op(i, &[i - 1, 0])));
         ops.extend([op(18, &[2, 3]), op(19, &[0, 18])]);
         let (mut names, mut plan) = (vec![], vec![]);
-        split(&mut ops, &mut names, 20, &mut plan);
+        split(&mut ops, &mut names, 20, &mut plan, &Options::default());
         assert_eq!(names, [2]);
         assert_eq!(plan[0].result, Some(20));
         assert_eq!(plan[2].req, [20, 3]);
         assert_eq!(plan[16].wit, Some(2));
         assert_eq!(plan[17].req, [2, 3]);
+    }
+
+    #[test]
+    fn release_first_counts_the_last_reader_once_and_respects_dependencies() {
+        let ops = [op(4, &[0, 1]), op(5, &[2, 3]), op(6, &[4, 0]), op(7, &[5, 5])];
+        // 0 survives the first addition, and 5 is consumed twice at once.
+        assert_eq!(release_first(&ops, &[2, 1, 1, 1, 1, 2, 1, 1]).unwrap(), [1, 0, 2, 3]);
+        // A use of 2 beyond the run makes the first two additions tie.
+        assert_eq!(release_first(&ops, &[2, 1, 2, 1, 1, 2, 1, 1]).unwrap(), [0, 2, 1, 3]);
+        assert!(release_first(&[op(3, &[4]), op(4, &[1])], &[0, 1, 0, 1, 1]).is_none());
+    }
+
+    fn input(v: u32, at: u32) -> Op {
+        let mut traits = crate::lower::LOp::WAdd(0, 1).traits();
+        traits.cost = super::super::CostClass::Dynamic;
+        traits.writes = super::super::MemDomain::PRECOMPILE_SCRATCH;
+        Op {
+            result: None, wit: None, traits: Some(traits), imms: vec![at.try_into().unwrap()],
+            commutes: false, tail: vec![0x52], ..op(0, &[v, IMM])
+        }
+    }
+
+    #[test]
+    fn a_budgeted_schedule_can_store_each_sum_as_it_is_made() {
+        let ops = [op(4, &[2, 3]), op(5, &[0, 1]), input(4, 0), input(5, 32)];
+        let start = State { stack: vec![0, 1, 2, 3], cost: 0, code: None, mem: vec![], top: 0, below: 0 };
+        let opt = Options { pressure: true, ..Options::default() };
+        let mut need = vec![1; 6];
+        let (ordinary, work) = super::super::worked(||
+            scheduled(&ops, vec![start.clone()], &mut need.clone(), u32::MAX, &opt, true).unwrap());
+        let run = |limit, need: &mut Vec<u32>| super::super::worked(||
+            schedule(&ops, vec![start.clone()], need, u32::MAX, &Options { limit, ..opt }, true).unwrap());
+        let (bounded, _) = run(work, &mut need.clone());
+        assert_eq!(bounded[0].bytes(), ordinary[0].bytes());
+        let (chosen, _) = run(u64::MAX, &mut need);
+        assert_eq!(need, [0; 6]);
+        assert!(chosen[0].cost < ordinary[0].cost);
+        assert_eq!(chosen[0].bytes(), [1, 0x5f, 0x52, 1, 0x60, 32, 0x52]);
+    }
+
+    #[test]
+    fn staging_a_closed_call_stops_at_a_memory_read() {
+        let (tail, kind) = super::super::closed_call(2, 2);
+        let mut call = Op { tail, ..op(6, &[]) };
+        call.relocate(kind, 0, call.tail.len());
+        let mut plan = vec![op(3, &[1, 2]), op(4, &[1, 2]), input(3, 0), input(4, 32), call];
+        assert!(stage_inputs(&mut plan));
+        assert_eq!(plan[1].req, [3, IMM]);
+        assert_eq!(plan[3].req, [4, IMM]);
+        let load = Op { tail: vec![0x51], ..op(5, &[1]) };
+        plan.insert(1, load);
+        assert!(!stage_inputs(&mut plan));
+        assert_eq!(plan[1].result, Some(5));
     }
 }

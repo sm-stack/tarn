@@ -5,23 +5,23 @@ use super::*;
 pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut Vec<u8>, depth: usize,
     base: usize, transient: usize, p: u32) -> Result<(), LayoutError> {
     // The terminator operands are still on the machine stack. If a
-    // reload cannot rotate past them, park them above every live slot.
+    // reload cannot rotate past them, park them outside the live slots.
     if depth > 16 && !state.mem.is_empty() {
-        let first = state.mem.iter().map(|&(_, s)| s as usize + 1).max().unwrap_or(0);
-        let end = first.checked_add(depth).and_then(|n| u16::try_from(n).ok())
-            .ok_or_else(|| LayoutError::StackDepth("temporary spills exceed slot limit".into()))?;
-        let slots = first..end as usize;
-        state.top = state.top.max(end);
-        for i in slots.clone() {
-            bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
+        let slots: Vec<_> = MemoryMap::vacancies(&state.mem).take(depth).collect();
+        if slots.len() != depth { return Err(LayoutError::StackDepth("temporary spills exceed slot limit".into())); }
+        state.top = state.top.max(slots[depth - 1] + 1);
+        for &i in &slots {
+            let addr = MemoryMap::slot(base, i.into());
+            bytes.extend(push_bytes(U256::from(addr)));
             bytes.push(0x52);
-            state.cost += 6;
+            state.cost += if addr == 0 { 5 } else { 6 };
         }
         finish_spills(state, stack, bytes, 0, base, transient, p)?;
-        for i in slots.rev() {
-            bytes.extend(push_bytes(U256::from(MemoryMap::slot(base, i))));
+        for &i in slots.iter().rev() {
+            let addr = MemoryMap::slot(base, i.into());
+            bytes.extend(push_bytes(U256::from(addr)));
             bytes.push(0x51);
-            state.cost += 6;
+            state.cost += if addr == 0 { 5 } else { 6 };
         }
         return Ok(());
     }
@@ -31,7 +31,7 @@ pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut
         if addr < transient && v != p { return true; }
         bytes.extend(push_bytes(U256::from(addr)));
         bytes.push(0x51);
-        state.cost += 6;
+        state.cost += if addr == 0 { 5 } else { 6 };
         for d in (1..=depth).rev() {
             bytes.push(0x8f + d as u8);
             state.cost += 3;

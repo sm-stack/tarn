@@ -114,12 +114,33 @@ impl MemoryMap {
         self.pool = bottom..bottom;
     }
 
-    /// Spill from the top, so even a bottom word beyond SWAP16 can
-    /// participate. Slots are reusable immediately after reconstruction.
+    /// A temporary lives only until the permutation is complete. Fill holes
+    /// left by earlier last uses, preserving every still-live spill.
+    pub(in crate::codegen) fn vacancies(live: &[(u32, u16)]) -> impl Iterator<Item = u16> {
+        let used: HashSet<_> = live.iter().map(|&(_, slot)| slot).collect();
+        (0..u16::MAX).filter(move |slot| !used.contains(slot))
+    }
+
+    /// Spill from the top, so even a bottom word beyond SWAP16 can participate.
     pub(in crate::codegen) fn restack(base: usize, start: &[u32], wanted: &[u32],
         imms: &[U256], places: &[Option<usize>]) -> Option<(u32, Vec<u8>)> {
+        Self::restack_in(base, start, wanted, imms, places, &[]).map(|(gas, code, _)| (gas, code))
+    }
+
+    /// Return the high water mark of the actual stores. Prefix words,
+    /// duplicates and dead words do not need slots of their own.
+    pub(in crate::codegen) fn restack_in(base: usize, start: &[u32], wanted: &[u32],
+        imms: &[U256], places: &[Option<usize>], live: &[(u32, u16)]) -> Option<(u32, Vec<u8>, u16)> {
         if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
-        let slot = |i: usize| push_bytes(U256::from(MemoryMap::slot(base, i)));
+        let mut free = Self::vacancies(live);
+        let mut slots = HashMap::new();
+        let mut top = 0;
+        let access = |bytes: &mut Vec<u8>, index: u16, op| {
+            let addr = Self::slot(base, index.into());
+            bytes.extend(push_bytes(U256::from(addr)));
+            bytes.push(op);
+            if addr == 0 { 5 } else { 6 }
+        };
 
         // Leave the common prefix on the stack. Spill just the suffix,
         // plus prefix values too deep to duplicate after rebuilding.
@@ -132,10 +153,12 @@ impl MemoryMap {
         let mut bytes = Vec::new();
         let mut cost = 0;
         for i in (keep..start.len()).rev() {
-            if wanted[keep..].contains(&start[i]) {
-                bytes.extend(slot(i));
-                bytes.push(0x52);
-                cost += 6;
+            let v = start[i];
+            if !slots.contains_key(&v) && wanted[keep..].contains(&v) {
+                let slot = free.next()?;
+                slots.insert(v, slot);
+                top = slot + 1;
+                cost += access(&mut bytes, slot, 0x52);
             } else {
                 bytes.push(0x50);
                 cost += 2;
@@ -146,7 +169,7 @@ impl MemoryMap {
                 if let Some(Some(addr)) = places.get((v & !IMM) as usize) {
                     bytes.extend(push_bytes(U256::from(*addr)));
                     bytes.push(0x51);
-                    cost += 6;
+                    cost += if *addr == 0 { 5 } else { 6 };
                     continue;
                 }
                 let n = *imms.get((v & !IMM) as usize)?;
@@ -156,14 +179,10 @@ impl MemoryMap {
                 bytes.push(0x80 + depth as u8);
                 cost += 3;
             } else {
-                let i = start.iter().rposition(|&x| x == v)?;
-                if i < keep { return None; }
-                bytes.extend(slot(i));
-                bytes.push(0x51);
-                cost += 6;
+                cost += access(&mut bytes, *slots.get(&v)?, 0x51);
             }
         }
-        Some((cost, bytes))
+        Some((cost, bytes, top))
     }
 
     pub(super) fn constant(&mut self) -> usize {
@@ -300,5 +319,34 @@ mod tests {
         assert!(map.verify(3, 256).unwrap_err().contains("pool"));
         map.windows = 160;
         assert!(map.verify(3, 224).unwrap_err().contains("spills"));
+    }
+
+    #[test]
+    fn restacking_reuses_dead_slots_and_preserves_the_live_one() {
+        // The old value at slot 1 must survive both disjoint permutations.
+        let live = [(8, 1)];
+        let mut code = vec![0x60, 88, 0x60, 64, 0x52];
+        for (a, b) in [(10, 11), (12, 13)] {
+            code.extend([0x60, a, 0x60, b, 0x60, a, 0x5f]);
+            let (cost, moves, end) = MemoryMap::restack_in(32, &[1, 2, 1, 3], &[2, 1], &[], &[], &live).unwrap();
+            assert_eq!((end, cost), (3, 28));
+            code.extend(moves);
+            code.extend([0x50, 0x50]);
+        }
+        code.extend([0x60, 96, 0x60, 32, 0xf3]);
+        let out = evmrun::World::new(&code).call(&[]);
+        assert_eq!(out.error, None);
+        assert_eq!([out.output[31], out.output[63], out.output[95]], [12, 88, 13]);
+    }
+
+    #[test]
+    fn a_live_prefix_needs_no_scratch_and_zero_addresses_cost_one_less() {
+        let start: Vec<_> = (0..20).collect();
+        let mut wanted = start.clone();
+        wanted.swap(18, 19);
+        let (cost, _, end) = MemoryMap::restack_in(0, &start, &wanted, &[], &[], &[]).unwrap();
+        assert_eq!((cost, end), (22, 2));
+        let (cost, _, end) = MemoryMap::restack_in(0, &start, &start, &[], &[], &[]).unwrap();
+        assert_eq!((cost, end), (0, 0));
     }
 }

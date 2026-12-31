@@ -64,6 +64,16 @@ impl Heat {
         objective.total(bytes, calls, gas.saturating_mul(share.into()))
     }
 
+    /// Amortize a local choice over this method's share of calls and
+    /// the enclosing turns. Counted bodies already scale their runs.
+    pub fn runs(&self, runs: u64, at: usize) -> u64 {
+        let visits = u128::from(runs) * u128::from(self.at(at));
+        let Some(id) = self.active else { return visits.min(u64::MAX.into()) as u64 };
+        let calls = self.weights.iter().map(|w| u128::from(w.1)).sum::<u128>().max(1);
+        let share = u128::from(Self::weight(self.weights, Some(id)));
+        visits.saturating_mul(share).div_ceil(calls).min(u64::MAX.into()) as u64
+    }
+
     pub fn trips(&self, head: usize) -> u64 {
         self.heads.get(&head).and_then(|lp| lp.trips).unwrap_or(TURNS)
     }
@@ -146,6 +156,53 @@ impl Heat {
         // (notably the ABI length check) supplies no frequency estimate.
         // Keep the bound during propagation: a derived count may be tighter.
         u64::try_from(hi[count as usize]).ok().filter(|&n| n < u64::MAX)
+    }
+}
+
+/// Cost of keeping a word available for this stretch. The emitter has
+/// scaled runs by Heat. The frame accounts separately for the maximum
+/// memory expansion, which is paid once even in a loop.
+pub(super) struct Residency<'a>(pub &'a Options);
+
+impl Residency<'_> {
+    pub fn price(&self, bytes: usize, gas: u64) -> u128 {
+        let opt = self.0;
+        if opt.small { return bytes as u128; }
+        (bytes as u128 * u128::from(opt.byte_gas)).saturating_add(u128::from(gas) * u128::from(opt.runs))
+    }
+
+    /// A store or load includes the address. A slot already containing
+    /// the word costs no store, and DUP needs no address.
+    pub fn memory(&self, addr: usize) -> u128 {
+        self.price(1 + super::push_bytes(U256::from(addr)).len(), if addr == 0 { 5 } else { 6 })
+    }
+
+    /// Cost to make another copy from its operands, including the
+    /// instruction tail (also for a relocated code-table read). The
+    /// scheduler separately checks whether replay is legal.
+    pub fn make(&self, op: &super::Op) -> u128 {
+        op.req.iter().fold(self.price(op.tail.len(), op.gas.into()), |total, &v| {
+            let input = if v & super::IMM == 0 { self.price(1, 3) } else {
+                let k = (v & !super::IMM) as usize;
+                match op.places.get(k).copied().flatten() {
+                    Some(at) => self.memory(at),
+                    None => self.immediate(op.imms[k]),
+                }
+            };
+            total.saturating_add(input)
+        })
+    }
+
+    /// Extra cost of storing this live word instead of leaving it on the
+    /// stack. Its last stack use can consume it without a DUP.
+    pub fn spill(&self, addr: usize, reads: u32) -> u128 {
+        self.memory(addr).saturating_mul(u128::from(reads) + 1)
+            .saturating_sub(self.price(1, 3).saturating_mul(u128::from(reads.saturating_sub(1))))
+    }
+
+    pub fn immediate(&self, value: U256) -> u128 {
+        let (bytes, gas) = super::push_const(value, (!self.0.objects).then_some(self.0.runs), self.0.small);
+        self.price(bytes.len(), gas.into())
     }
 }
 
@@ -289,5 +346,16 @@ mod tests {
         assert!(gas.gain(40, 1, 9, 33) > 0 && gas.gain(40, 1, 10, 33) < 0);
         assert!(gas.at(3060).gain(40, 1, 10, 33) > 0);
         assert!(gas.gain(-1, 1, 0, 33) < 0);
+    }
+
+    #[test]
+    fn residency_compares_the_same_word_in_a_cold_arm_and_a_hot_loop() {
+        let heat = Heat { weights: &[(1, 1), (2, 9)], active: Some(1), frequency: vec![1, 200], ..Default::default() };
+        let cold = by(heat.runs(200, 0), 200);
+        let hot = by(heat.runs(200, 1), 200);
+        let word = U256::from_be_bytes([0x45; 32]);
+        assert!(Residency(&cold).memory(32) < Residency(&cold).immediate(word));
+        assert!(Residency(&hot).memory(32) > Residency(&hot).immediate(word));
+        assert!(Residency(&hot).spill(32, 1) < Residency(&hot).spill(32, 4));
     }
 }
