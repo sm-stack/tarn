@@ -49,6 +49,9 @@ fn semantic_files_also_exclude_lemmas_and_tactics() {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
+        if role == pins::Role::Proved && stem != "Check" {
+            source::bounds(&name, &good).unwrap();
+        }
         if role != pins::Role::Proved {
             let scan = match role {
                 pins::Role::Semantic => source::semantic,
@@ -75,6 +78,25 @@ fn semantic_files_also_exclude_lemmas_and_tactics() {
     }
 }
 
+#[test]
+fn both_tiers_reject_termination_tactics() {
+    let recursive = "def f (n : Nat) : Nat := if n = 0 then 0 else f (n - 1)\ntermination_by n\ndecreasing_by omega";
+    for scan in [source::semantic, source::optional, source::plain] {
+        let error = scan("Test.lean", recursive).unwrap_err();
+        assert_eq!(error, "Test.lean:3: prohibited Lean token decreasing_by");
+    }
+    source::library("Test.lean", recursive).unwrap();
+}
+
+#[test]
+fn plain_rejects_derived_instances() {
+    let derived = "inductive Flag where | off | on\n  deriving DecidableEq";
+    let error = source::plain("Test.lean", derived).unwrap_err();
+    assert_eq!(error, "Test.lean:2: prohibited Lean token deriving");
+    source::semantic("Test.lean", derived).unwrap();
+    source::optional("Test.lean", derived).unwrap();
+    source::plain("Test.lean", "-- deriving DecidableEq\ndef label := \"decreasing_by\"").unwrap();
+}
 
 #[test]
 fn only_tier_two_binder_defaults_may_use_decide() {

@@ -39,6 +39,13 @@ pub fn plain(name: &str, source: &str) -> Result<(), String> {
     check(Path::new(name), source, Policy::Plain)
 }
 
+/// Check declaration tokens at any depth, including after modifiers and
+/// comments. The bounds modules can contain proofs but no definitions.
+#[cfg(test)]
+pub(super) fn bounds(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Bounds)
+}
+
 #[derive(PartialEq)]
 enum Policy {
     Standard,
@@ -46,6 +53,8 @@ enum Policy {
     Semantic,
     Optional,
     Plain,
+    #[cfg(test)]
+    Bounds,
 }
 
 fn check(file: &Path, source: &str, policy: Policy) -> Result<(), String> {
@@ -472,14 +481,22 @@ impl Lexer<'_> {
         // make code of comments (`doc.verso`).
         let reads = token.ends_with("_parser")
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
-        let extends = matches!(self.policy, Policy::Unpinned | Policy::Plain)
-            && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
+        #[cfg(test)]
+        if self.policy == Policy::Bounds && matches!(token,
+            "def" | "abbrev" | "structure" | "inductive" | "coinductive" | "class" | "instance" | "deriving" | "example"
+        ) {
+            return self.refuse(at, &format!("prohibited Lean token {token}"));
+        }
+        // A deriving clause also creates instances.
+        let extends = (matches!(self.policy, Policy::Unpinned | Policy::Plain)
+            && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance"))
+            || (self.policy == Policy::Plain && token == "deriving");
         // Only the complete default `:= by decide)` is elaborated at the
         // call site. A proof in a definition or a named argument is not.
         let auto = matches!(self.policy, Policy::Optional | Policy::Plain)
             && last == Last::BinderDefault && token == "by" && self.at == at + 2 && self.follows(" decide)");
         let proof = matches!(self.policy, Policy::Semantic | Policy::Optional | Policy::Plain)
-            && matches!(token, "theorem" | "lemma" | "by") && !auto;
+            && matches!(token, "theorem" | "lemma" | "by" | "decreasing_by") && !auto;
         if bare || operator || enabled || reads || extends || proof || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }

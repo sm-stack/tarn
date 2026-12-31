@@ -688,16 +688,42 @@ mod tests {
         }
     }
 
+    fn lemmas_only(text: &str) -> bool {
+        // Scan every declaration, even on lines that look like proof steps.
+        if source::bounds("bounds", text).is_err() {
+            return false;
+        }
+        let mut theorem = false;
+        for line in text.lines() {
+            match line.split_whitespace().next() {
+                Some("theorem") => theorem = true,
+                None | Some("import" | "namespace" | "end" | "/-" | "/--") => {}
+                _ if line.starts_with(char::is_whitespace) => {}
+                _ => return false,
+            }
+        }
+        theorem
+    }
+
+    #[test]
+    fn bounds_reject_indented_definitions() {
+        let proof = "namespace Bounds\n  theorem ok : True := by\n    exact True.intro";
+        assert!(lemmas_only(&format!("{proof}\nend Bounds")));
+        for indent in ["", "  ", "\t", "  \t"] {
+            for decl in ["def hidden := 1", "private def hidden := 1", "abbrev Hidden := Nat", "/- ok -/ def hidden := 1"] {
+                let text = format!("{proof}\n{indent}{decl}\nend Bounds");
+                assert!(!lemmas_only(&text), "{text}");
+            }
+        }
+    }
+
     /// A file of lemmas has no definition, and the soundness of the checker is a
     /// theorem over the machine that Proof/Machine relates to `Runs`.
     #[test]
     fn what_is_called_proved_is_no_definition_or_has_a_soundness_proof() {
         let read = |stem: &str| fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
-        let commands = |stem: &str| read(stem).lines().filter_map(|l| l.split_whitespace().next().filter(|_| !l.starts_with(' ')).map(str::to_owned)).collect::<Vec<_>>();
         for stem in ["Proof/WordBounds", "Proof/TypedBounds", "Proof/TxBounds"] {
-            let bounds = commands(stem);
-            assert!(bounds.iter().any(|c| c == "theorem"), "{stem}");
-            assert!(bounds.iter().all(|c| matches!(c.as_str(), "import" | "namespace" | "theorem" | "end" | "/-" | "/--")), "{stem}: {bounds:?}");
+            assert!(lemmas_only(&read(stem)), "{stem}");
         }
         assert!(read("Proof/Sound").contains("import Tarn.Check\n"));
         // No file of definitions reads the checker.
