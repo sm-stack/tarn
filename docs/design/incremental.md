@@ -32,3 +32,20 @@ overflows or a facet needs a different split, the driver searches again.
 A fresh partition can have different gas costs. Use `tarn test --rebalance-facets`
 or `tarn build --no-verify --rebalance-facets` to search from scratch.
 Plain `tarn build` always chooses the partition from source alone.
+
+## Worker limits
+
+The optimizer reads the first positive value of `TARN_JOBS` and
+`RAYON_NUM_THREADS`, up to eight. By default it uses the available CPUs up
+to four on machines with less than 32 GiB of memory and eight otherwise.
+Independent variants and method layouts share the slots. The driver compares
+their results and prints their decisions in trial order. A timed run can
+report different numbers of repeated searches as workers reuse local tables.
+
+Proof checks for the same data can run side by side. Below 12 GiB of RAM, or
+when memory size is unknown, the driver runs one at a time. From 12 GiB it
+runs two and from 24 GiB it runs four. An explicit `LEAN_NUM_THREADS` caps
+this number. The driver finishes the shared data before launching siblings
+and waits for every sibling before joining their proofs. Each proof still
+passes through the kernel. The join checks the entry and names against the
+record in Data before elaborating the proof in Statements.
