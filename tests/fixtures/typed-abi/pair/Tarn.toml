@@ -1,4 +1,5 @@
 name = "pair"
+entry = "dispatch"
 
 [[test]]
 name = "two words"

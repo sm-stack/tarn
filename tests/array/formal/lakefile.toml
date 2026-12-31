@@ -1,9 +1,0 @@
-name = "array"
-defaultTargets = ["Arr"]
-
-[[require]]
-name = "tarn"
-path = "../../../formal"
-
-[[lean_lib]]
-name = "Arr"

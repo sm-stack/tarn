@@ -4,7 +4,6 @@ open Tarn.Surface
 section
 open scoped Tarn.Surface.WordOps
 
--- The gas comparison measures a bare entry with no selector check.
 def bitLength (x : U256) : Nat := 256 - leadingZeros x.val
 
 def bitLengthEntry (x : U256) : Pure Nat := tarn_do
@@ -121,3 +120,8 @@ theorem same_length (x : Nat) (hx : x < Tarn.W) : bitLength ⟨x, hx⟩ = scan25
 /-- info: 'same_length' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms same_length
+
+def lengthOf (x : U256) : Pure U256 :=
+  pure (Tarn.Word256.ofNat (Tarn.wsub 256 (Tarn.wclz x.val)))
+
+contract Length [lengthOf "bitLength(uint256)(uint256)"]

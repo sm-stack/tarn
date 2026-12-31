@@ -11,7 +11,7 @@ contract MixedTest {
         target = MixedDeploy.deploy();
     }
 
-    function testStaticRoutes() external view {
+    function testStaticRoutes() external {
         require(target.next(41) == 42);
         (uint256 sum, uint256 product) = target.pair(7, 8);
         require(sum == 15 && product == 56);
@@ -20,7 +20,7 @@ contract MixedTest {
         require(!target.equal(bytes32("a"), bytes32("b")));
     }
 
-    function testDynamicRoutes() external view {
+    function testDynamicRoutes() external {
         uint256[] memory xs = new uint256[](3);
         xs[1] = type(uint256).max;
         xs[2] = 9;

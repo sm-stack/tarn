@@ -1,21 +1,18 @@
 import Tarn
-open scoped Tarn.Surface.Unchecked
-open Tarn
+open Tarn hiding dispatch
+open Tarn.Tx
 
-open scoped Tarn.Prelude in
 error! InvalidProof
 
-def increment (x : U256) : May U256 := kernel_do
-  if x < 1 then revert! InvalidProof
-  return x + 1
+def increment (x : U256) : Tx U256 := do
+  Core.req (decide (x.val ≠ 0)) InvalidProof
+  return Word256.ofNat (wadd x.val 1)
 
-def equal (x y : Bytes32) : May Bool := kernel_do
-  return x == y
+def equal (x y : Bytes32) : Surface.Pure Bool := pure (x == y)
+def recipient (a : Address) : Surface.Pure Address := pure a
 
-def recipient (a : Address) : May Address := kernel_do
-  return a
+def combine (a b : U256) : Tx U256 := do
+  Core.req (decide (a.val < 97) && decide (b.val < 97)) []
+  return Word256.ofNat (wmod (wsub (wadd (wadd (wmul a.val b.val) a.val) 97) b.val) 97)
 
-def combine (a b : Fp 97) : May (Fp 97) := kernel_do
-  return a * b + a - b
-
-contract [increment "increment(uint256)(uint256)", equal "equal(bytes32,bytes32)(bool)", recipient "recipient(address)(address)", combine "combine(uint256,uint256)(uint256)"]
+contract dispatch [increment, equal, recipient, combine]

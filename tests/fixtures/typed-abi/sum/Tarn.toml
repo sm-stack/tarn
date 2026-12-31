@@ -1,4 +1,5 @@
 name = "sum"
+entry = "SumTable"
 
 [[test]]
 name = "three elements"

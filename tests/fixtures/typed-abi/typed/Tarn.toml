@@ -1,4 +1,5 @@
 name = "typed"
+entry = "dispatch"
 
 [[test]]
 name = "wrap"

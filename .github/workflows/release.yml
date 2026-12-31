@@ -129,8 +129,8 @@ jobs:
             goals: check-shard-tx-a
           - name: the other stateful projects
             goals: check-shard-tx-b
-          - name: stateless suites & examples
-            goals: check-shard-stateless
+          - name: runtime comparisons & examples
+            goals: check-shard-runtime
           - name: high-level fixtures & tutorial
             goals: check-shard-fixtures
     steps:

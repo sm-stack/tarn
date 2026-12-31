@@ -1,36 +1,20 @@
 import Tarn
-open Tarn
-open Tarn.Prelude (CallBytes)
-
-inductive RlpItem where
-  | bytes (s : CallBytes)
-  | list (s : CallBytes)
-
-section
-variable [CallCtx]
+open Tarn Tarn.Tx
 
 -- One canonical short item. Lists are framed without decoding their children.
-def parseShort (s : CallBytes) : Option RlpItem :=
-  let tag := s.readByte 0
-  let tail : CallBytes := ⟨wadd s.off 1, wsub s.len 1⟩
-  if s.len = 0 then none
-  else if tag < 128 then
-    if s.len = 1 then some (.bytes s) else none
-  else if tag < 184 then
-    if tail.len ≠ wsub tag 128 then none
-    else if tail.len = 1 ∧ tail.readByte 0 < 128 then none
-    else some (.bytes tail)
-  else if tag < 192 then none
-  else if tag < 248 ∧ tail.len = wsub tag 192 then some (.list tail)
-  else none
+def parse (s : CallBytes) : Tx U256 := do
+  Core.req (decide (s.len ≠ 0)) []
+  let word ← argument s.off
+  let tag := wbyte 0 word.val
+  let n := wsub s.len 1
+  if tag < 128 then
+    Core.req (decide (n = 0)) []
+    return 1
+  if tag < 184 then
+    Core.req (decide (n = wsub tag 128)) []
+    if n = 1 then Core.req (decide (128 ≤ wbyte 1 word.val)) []
+    return Word256.ofNat n
+  Core.req (decide (192 ≤ tag) && decide (tag < 248) && decide (n = wsub tag 192)) []
+  return Word256.ofNat (wadd 256 n)
 
-def parse (s : CallBytes) : May Nat := kernel_do
-  match parseShort s with
-  | none => throw []
-  | some item =>
-    match item with
-    | .bytes b => return b.len
-    | .list l => return wadd 256 l.len
-end
-
-contract [parse "parse(bytes)(uint256)"]
+contract RlpTable [parse "parse(bytes)(uint256)"]

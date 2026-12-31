@@ -1,15 +1,16 @@
 import Tarn
-open scoped Tarn.Surface.Unchecked
-open Tarn
+open Tarn hiding dispatch
+open Tarn.Tx
 
 structure Totals where
-  sum : U256
-  product : U256
+  sum : Nat
+  product : Nat
 
-def pair (a b : U256) : May (U256 × U256) := kernel_do
-  return (a, b)
+def pair (a b : U256) : Tx (List Nat) := pure [a.val, b.val]
 
-def totals (a b : U256) : May Totals := kernel_do
-  return ⟨a + b, a * b⟩
+def totals (a b : U256) : Tx (List Nat) :=
+  let t : Totals := ⟨wadd a.val b.val, wmul a.val b.val⟩
+  pure [t.sum, t.product]
 
-contract [pair "pair(uint256,uint256)(uint256,uint256)", totals "totals(uint256,uint256)(uint256,uint256)"]
+contract dispatch [pair "pair(uint256,uint256)(uint256,uint256)",
+  totals "totals(uint256,uint256)(uint256,uint256)"]

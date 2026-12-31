@@ -39,7 +39,7 @@ jobs:
       tx_a2: ${{ steps.filter.outputs.tx_a2 }}
       tx_b1: ${{ steps.filter.outputs.tx_b1 }}
       tx_b2: ${{ steps.filter.outputs.tx_b2 }}
-      stateless: ${{ steps.filter.outputs.stateless }}
+      runtime: ${{ steps.filter.outputs.runtime }}
       frontends: ${{ steps.filter.outputs.frontends }}
       fixtures: ${{ steps.filter.outputs.fixtures }}
       morpho: ${{ steps.filter.outputs.morpho }}
@@ -59,7 +59,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           tx="tx_a1 tx_a2 tx_b1 tx_b2"
-          shards="rust_a rust_b $tx stateless fixtures"
+          shards="rust_a rust_b $tx runtime fixtures"
           large="frontends morpho univ3 solady"
           want=" "
           if [ "$EVENT_NAME" != "pull_request" ]; then
@@ -91,7 +91,7 @@ jobs:
                 # Each has a job of its own.
                 benchmarks/morpho-blue/*|benchmarks/uniswap-v3/*|benchmarks/solady/*) jobs= ;;
                 # `tarn check` of each, and the Rust tests that read some.
-                benchmarks/*) jobs="stateless frontends rust_a rust_b" ;;
+                benchmarks/*) jobs="runtime frontends rust_a rust_b" ;;
               esac
               want="$want$jobs "
             done <<< "$changed"
@@ -384,10 +384,10 @@ jobs:
       - name: Compare the scout with the full search
         run: make check-scout
 
-  stateless:
-    name: "Check: stateless suites, examples & benchmark frontends"
+  runtime:
+    name: "Check: runtime comparisons, examples & benchmark frontends"
     needs: [changes, build-lean]
-    if: needs.changes.outputs.stateless == 'true'
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -398,7 +398,7 @@ jobs:
       - *lean-cache
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check-shard-stateless
+        run: /usr/bin/time -v make check-shard-runtime
       # For a change under benchmarks/ and by hand. nightly.yml builds six of these.
       - name: Check all benchmark frontends (tarn check, with peak RSS)
         if: needs.changes.outputs.frontends == 'true'
@@ -593,7 +593,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, rust-b3, rust-b4, tx-a1, tx-a2, tx-b1, tx-b2, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
+    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, rust-b3, rust-b4, tx-a1, tx-a2, tx-b1, tx-b2, tx-gas, runtime, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

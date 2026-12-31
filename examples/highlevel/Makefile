@@ -1,4 +1,4 @@
-# The cross-project proofs and byte comparisons live with the test harness.
-.PHONY: check bench
-check bench:
-	$(MAKE) -C ../../tests/fixtures $@
+.PHONY: check
+check:
+	../../target/release/tarn test
+	cd merklePath && ../../../target/release/tarn test

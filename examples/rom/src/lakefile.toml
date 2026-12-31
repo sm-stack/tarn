@@ -1,10 +1,10 @@
 name = "twiddle"
-defaultTargets = ["Main"]
+defaultTargets = ["Statements"]
 
 [[require]]
 name = "tarn"
 path = "../../../formal"
 
 [[lean_lib]]
-name = "Main"
-roots = ["Artifact", "DryRun", "Export", "Main", "Planned", "Refined", "Statements"]
+name = "Statements"
+roots = ["Main", "Statements", "Witness"]

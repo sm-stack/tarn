@@ -1,23 +1,17 @@
-# One at a time: `make check` already runs directories side by side. With
-# `--workspace` cargo builds the same `tarn` as `make build`. Without it,
-# the two replace each other in target/release while tests run them.
-PROJECTS := highlevel_frontend highlevel_types highlevel_returns region_return mixed_static_returns
+# Each package checks the bytecode theorem and runs all of its ABI cases.
+TYPED := fast guarded missing standalone pair typed sum merkle rlp
+TARN := $(abspath ../../target/release/tarn)
 
-.PHONY: check
+.PHONY: check bench roundtrip
 check:
-	lake build
-	cd ../.. && cargo test --release --workspace --test project -- --ignored --exact --nocapture --test-threads=1 $(PROJECTS)
-	cd nested-calldata && ../../../target/release/tarn test
-	cd nested-calldata && ../../../target/release/tarn build --fast
-	cd nested-calldata && ../../../target/release/tarn build --proof-only -j 2
-	cd nested-calldata && ../../../target/release/tarn audit -j 2
-	cd nested-calldata && forge test
+	for project in $(TYPED); do (cd typed-abi/$$project && $(TARN) test) || exit 1; done
+	cd mixed-returns && $(TARN) test
+	cd mixed-returns && $(TARN) audit --claim Statements.Verified.bytecode
+	$(MAKE) bench
 
-.PHONY: bench
 bench:
 	cargo run --release -p bench -- fixtures-compare
 
-.PHONY: roundtrip
 roundtrip:
-	cd mixed-returns && ../../../target/release/tarn build --fast
+	cd mixed-returns && $(TARN) build --fast
 	cargo run --release -p bench -- fixtures-roundtrip

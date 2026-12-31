@@ -1,14 +1,14 @@
 name = "fast"
-entry = "target"
+entry = "dispatch"
 
 [[test]]
 name = "small"
-selector = "00000000"
+selector = "bc87c0b2"
 args = [1, 2]
 returns = [6765201]
 
 [[test]]
 name = "high byte"
-selector = "00000000"
+selector = "bc87c0b2"
 args = [256, 0]
 returns = [359049783034881]

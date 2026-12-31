@@ -1,5 +1,5 @@
 name = "twiddle"
-entry = "products"
+entry = "Twiddle"
 
 [[test]]
 name = "first and last"

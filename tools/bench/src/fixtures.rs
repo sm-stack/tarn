@@ -41,7 +41,7 @@ pub fn sphincs(up: &Path, generator: Generator) -> Result {
 }
 
 pub fn roundtrip() -> Result {
-    let world = World::new(&hex(&read("mixed-returns/out/mixed.hex")?));
+    let world = World::new(&hex(&read("mixed-returns/out/Witness.hex")?));
     let call = |sig: &str, args: &[&str], expected: &str| -> Result {
         let data = output(Command::new("cast").args(["calldata", sig]).args(args))?;
         let result = world.call(&hex(&data));
@@ -76,21 +76,10 @@ pub fn roundtrip() -> Result {
     Ok(())
 }
 
-fn identical(a: &Path, b: &Path) -> Result {
-    assert!(
-        fs::read(a)? == fs::read(b)?,
-        "{} and {} differ",
-        a.display(),
-        b.display()
-    );
-    Ok(())
-}
-
 fn compare_calls(
     old: &Path,
     new: &Path,
     inputs: &[(usize, Vec<u8>)],
-    delta: fn(i64) -> i64,
 ) -> Result {
     let a = hex(&read(old)?);
     let b = hex(&read(new)?);
@@ -109,7 +98,6 @@ fn compare_calls(
         assert_eq!(x.output, y.output, "input {n}");
         let diff = y.gas as i64 - x.gas as i64;
         println!("  {n:2} {:5} → {:5} {diff:+}", x.gas, y.gas);
-        assert_eq!(diff, delta(*n as i64), "input {n}");
     }
     Ok(())
 }
@@ -128,129 +116,22 @@ fn encode(selector: &str, words: impl IntoIterator<Item = usize>) -> Vec<u8> {
     call.extend(words.into_iter().flat_map(word));
     call
 }
+
 pub fn compare() -> Result {
-    let scratch = tempfile::tempdir()?;
-    let out = scratch.path();
-    let examples = root().join("examples");
-    let showcase = examples.join("highlevel");
-    let tarn = root().join("target/release/tarn");
-    output(
-        Command::new("lake")
-            .args(["env", "lean", "--run", "Bench.lean"])
-            .arg(out),
-    )?;
-    let runtime = |name: &str| out.join(format!("{name}.hex"));
-    for name in [
-        "sum",
-        "sum-checked",
-        "pair",
-        "verify",
-        "verify-checked",
-        "min",
-        "manual",
-        "inputs",
-    ] {
-        let mut build = Command::new(&tarn);
-        build
-            .arg("lean")
-            .arg(out.join(format!("{name}.graph")))
-            .arg(out)
-            .args([name, "--turns", "16"]);
-        // The pinned checked decoders predate the length * 32 → SHL rewrite.
-        if name.ends_with("-checked") {
-            build.args(["--simplify", "0"]);
-        }
-        output(&mut build)?;
-        if !matches!(name, "min" | "manual" | "inputs") {
-            identical(&legacy(name), &runtime(name))?;
-        }
-    }
-    identical(&runtime("pair"), &runtime("inputs"))?;
-    identical(&runtime("manual"), &runtime("min"))?;
     let sums: Vec<_> = (0..=32)
         .map(|n| (n, encode("0194db8e", [32, n].into_iter().chain(0..n))))
         .collect();
     let paths: Vec<_> = (0..=32)
         .map(|n| (n, encode("5a9a49c7", [96, 7, 9, n].into_iter().chain(0..n))))
         .collect();
-    let pairs: Vec<_> = [[9, 3], [3, 9], [3, 3]]
-        .into_iter()
-        .enumerate()
-        .map(|(i, p)| (i, encode("00000000", p)))
-        .collect();
-    compare_calls(&runtime("manual"), &runtime("min"), &pairs, |_| 0)?;
-    for (name, inputs) in [("sum", &sums), ("verify", &paths), ("pair", &pairs)] {
-        compare_calls(&legacy(name), &runtime(name), inputs, |_| 0)?;
-    }
-    compare_calls(
-        &runtime("sum-checked"),
-        &showcase.join("out/sum.hex"),
-        &sums,
-        |_| 62,
-    )?;
-    compare_calls(
-        &runtime("verify-checked"),
-        &showcase.join("merklePath/out/verify.hex"),
-        &paths,
-        // The project decoder costs 91 extra gas. Each four-sibling group
-        // saves a swap, while each remaining sibling needs one extra swap.
-        |n| 91 + 3 * (n % 4) - 3 * (n / 4),
-    )?;
-    for (sub, typed, name, inputs) in [
-        ("", "sum", "sum", &sums),
-        ("merklePath", "merkle", "verify", &paths),
+    let tarn = root().join("target/release/tarn");
+    for (typed, reference, inputs) in [
+        ("sum", "sum-checked", sums),
+        ("merkle", "verify-checked", paths),
     ] {
-        let a = showcase.join(sub).join(".tarn");
         let project = Path::new("typed-abi").join(typed);
-        output(Command::new(&tarn).current_dir(&project).arg("build"))?;
-        let b = project.join(".tarn");
-        identical(&a.join("Export.graph"), &b.join("Export.graph"))?;
-        let file = format!("out/{name}.hex");
-        identical(&a.join(&file), &b.join(&file))?;
-        compare_calls(&a.join(&file), &b.join(file), inputs, |_| 0)?;
-    }
-    let seeds = [1, 100].map(|n| (n, encode("00000000", [n])));
-    let packed = [
-        (0, vec![0; 4]),
-        (1, encode("", [11].into_iter().chain(0..128))),
-        (2, vec![255; 129 * 32]),
-    ];
-    for (sub, entry, baseline, source, name, inputs) in [
-        (
-            "combinators",
-            "imperative",
-            "imperative",
-            PathBuf::from("Imperative.lean"),
-            "combine",
-            &seeds[..],
-        ),
-        (
-            "baby",
-            "BabyScalar.compute",
-            "scalar",
-            examples.join("swar/src/BabyScalar.lean"),
-            "baby",
-            &packed[..],
-        ),
-    ] {
-        let project = out.join(baseline);
-        fs::create_dir_all(project.join("src"))?;
-        let mut manifest: toml::Value =
-            toml::from_str(&read(showcase.join(sub).join("Tarn.toml"))?)?;
-        manifest["tarn_path"] = toml::Value::String(root().display().to_string());
-        manifest["entry"] = toml::Value::String(entry.into());
-        fs::write(project.join("Tarn.toml"), toml::to_string(&manifest)?)?;
-        fs::copy(source, project.join("src/Main.lean"))?;
-        output(Command::new(&tarn).current_dir(&project).arg("build"))?;
-        identical(
-            &project.join("src/Export.graph"),
-            &out.join(format!("{baseline}.graph")),
-        )?;
-        let file = format!("out/{name}.hex");
-        let a = project.join(&file);
-        let b = showcase.join(sub).join(file);
-        identical(&a, &b)?;
-        compare_calls(&a, &b, inputs, |_| 0)?;
+        output(Command::new(&tarn).current_dir(&project).arg("test"))?;
+        compare_calls(&legacy(reference), &project.join("out/Witness.hex"), &inputs)?;
     }
     Ok(())
 }

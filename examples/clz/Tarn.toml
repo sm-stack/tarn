@@ -1,5 +1,5 @@
 name = "length"
-entry = "bitLengthEntry"
+entry = "Length"
 
 [[test]]
 name = "zero"
