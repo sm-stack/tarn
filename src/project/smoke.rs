@@ -540,6 +540,56 @@ fn the_scout_calls_a_code_too_large_only_past_a_quarter_over_the_limit() {
 }
 
 #[test]
+fn oversized_scout_skips_witness_and_both_region_searches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("Witness.graph"), TWO_WRITES).unwrap();
+    fs::write(dir.join("Shared.graph"), TWO_WRITES.replace("SStore", "Enter")).unwrap();
+    fs::write(dir.join("Shared.region.graph"),
+        "effect Param(0) -\neffect Param(1) 0\neffect SStore 1 0 1\neffect Back 2\nO 3\n").unwrap();
+    let run = |name: &str, flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env("TARN_TIME", "1")
+            .args(["lean", &format!("{name}.graph"), ".", name]).args(flags).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // Both halves of the exporter's early split protocol must report over.
+    for name in ["Witness", "Shared"] {
+        let mut flags = vec!["--fit", "8", "--scout", "8"];
+        if name == "Shared" { flags.extend(["--region", "Shared.region.graph"]); }
+        let trace = run(name, &flags);
+        assert!(trace.contains("[scout]") && !trace.contains(", each method:"), "{trace}");
+        assert!(!dir.join(format!("{name}.hex")).exists());
+        let report = fs::read_to_string(dir.join(format!("{name}.scout"))).unwrap();
+        let sizes: Vec<usize> = report.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        assert!(matches!(sizes[..], [least, 10, _] if least > 10), "{report}");
+    }
+
+    // A direct regional comparison has no --scout. Clear stale outputs even
+    // when the probe makes both the gas and size searches unnecessary.
+    let compare = |bytes: usize, limit: usize| {
+        fs::write(dir.join("Witness.price"), format!("bytes {bytes}\nover 1\n")).unwrap();
+        run("Shared", &["--fit", &limit.to_string(), "--region", "Shared.region.graph", "--beside", "Witness.price"])
+    };
+    for ext in ["hex", "lean", "plan"] { fs::write(dir.join(format!("Shared.{ext}")), "stale").unwrap(); }
+    let trace = compare(51_928, 8);
+    assert!(trace.contains("not kept: scout") && !trace.contains("layouts for"), "{trace}");
+    for ext in ["hex", "lean", "plan"] { assert!(!dir.join(format!("Shared.{ext}")).exists()); }
+
+    // At exactly 125% there is no probe. Above it a region that saves the
+    // contract must get the identical full search and witness.
+    let artifacts = || ["hex", "gas", "plan", "sites"].map(|ext| fs::read(dir.join(format!("Shared.{ext}"))).unwrap());
+    let near = compare(1250, 1000);
+    assert!(!near.contains("[scout]") && near.contains("layouts for gas"), "{near}");
+    let expected = artifacts();
+    let rescued = compare(51_928, 1000);
+    assert!(rescued.contains("[scout]") && rescued.contains("layouts for gas"), "{rescued}");
+    assert_eq!(artifacts(), expected);
+    assert!(!compare(51_928, 0).contains("[scout]"));
+}
+
+#[test]
 fn a_search_makes_the_same_code_whether_the_scout_is_asked_or_not() {
     // Arrange
     let tmp = tempfile::tempdir().unwrap();

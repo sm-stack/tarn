@@ -125,13 +125,21 @@ impl Analysis {
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        let jobs = Self::workers().min(trials.len());
+        self.uniform_with(places, trials, base, Self::workers())
+    }
+
+    // Project frames and relocations belong to each emission. The ordered
+    // tree must have interned its parts before workers take their snapshots.
+    // Keep budgets on the caller and sample loop heat in form order.
+    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+        let sampling = self.profile.as_ref().is_some_and(|(profile, keys)| !keys.is_empty() && profile.samples.get().is_none());
+        if effort::limited() || self.tree.get().is_none() || sampling { 1 } else { workers }
+    }
+
+    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize) -> Vec<Option<Structured>> {
+        let jobs = self.uniform_jobs(workers).min(trials.len());
         let emit = |opt| worked(|| self.emit(places, opt, base)).0.ok();
-        // Keep a process-wide budget on its original thread. The ordered
-        // tree must already have interned its parts before taking a snapshot.
-        if jobs < 2 || effort::limited() || self.tree.get().is_none() || trials.iter().any(|o| o.project) {
-            return trials.iter().map(emit).collect();
-        }
+        if jobs < 2 { return trials.iter().map(emit).collect(); }
 
         let parts = Parts::since(0);
         let count = repeats::counting();

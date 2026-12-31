@@ -4167,6 +4167,30 @@ fn uniform_schedules_preserve_order_failures_and_witnesses() {
 }
 
 #[test]
+fn project_uniform_schedules_match_across_worker_counts() {
+    let (low, words) = alike(5, 2);
+    let plain = Options { project: true, shapes: false, ..Options::default() };
+    let trials = [
+        plain,
+        Options { beam: 0, ..plain },
+        Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+        Options { objects: true, bare: true, arm_forms: [2; ARMS], ..plain },
+    ];
+    let run = |workers| {
+        let analysis = Analysis::new(low.clone());
+        analysis.emit(&words.places, &plain, 0).unwrap();
+        assert_eq!(analysis.uniform_jobs(workers), workers);
+        let results = analysis.uniform_with(&words.places, &trials, 0, workers);
+        assert!(results[0].is_some() && results[1].is_none() && results[2].is_some());
+        assert!(results[3].as_ref().unwrap().objects);
+        results.into_iter().map(|layout| layout.map(|built| (
+            built.linked(), built.plan.join("\n"), built.model(), built.caller_end, built.notes,
+        ))).collect::<Vec<_>>()
+    };
+    assert_eq!(run(1), run(2));
+}
+
+#[test]
 fn each_arm_of_a_dispatch_knows_its_selector_and_its_code() {
     let (low, words) = alike(5, 2);
     let built = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
@@ -4314,6 +4338,21 @@ fn a_region_is_entered_from_each_depth_and_goes_back() {
         assert_eq!(slot(U256::from(3)), if there == 0 { U256::ZERO } else { second });
         assert_eq!(slot(U256::from(8)), if way == 2 { U256::from(5) } else { U256::ZERO });
     }
+}
+
+#[test]
+fn regional_scout_sizes_match_both_full_sharing_probes() {
+    let (region, callee, given) = entered(&alike_text(6, 8, "Enter"), REGION, 2);
+    let objective = Objective::gas(&Options { weights: &[(3, 1000)], ..Options::default() });
+    let entry = Some((&region, callee));
+    let least = |unify| {
+        let mut full = given.clone();
+        let Fitted::TooLarge(least) = full.fit(&objective, 1, unify, entry).unwrap() else { panic!("fits in one byte") };
+        least.bytes
+    };
+    let shared = least(Unify::Cheaper);
+    assert_eq!(given.scout_sizes(&objective, 1, false, entry).unwrap(), (shared, shared));
+    assert_eq!(given.scout_sizes(&objective, 1, true, entry).unwrap(), (shared, least(Unify::Last)));
 }
 
 #[test]
