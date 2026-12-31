@@ -10,14 +10,15 @@ pub(super) fn matches(stack: &[u32], op: &Op) -> bool {
         return false;
     }
     let top = &stack[stack.len() - k..];
-    if top == &op.req[..] {
-        return true;
+    let mut n = k;
+    if op.commutes && k >= 2 && top[k-1] == op.req[k-2] && top[k-2] == op.req[k-1] {
+        n -= 2;
     }
-    op.commutes
-        && k >= 2
-        && top[..k - 2] == op.req[..k - 2]
-        && top[k - 2] == op.req[k - 1]
-        && top[k - 1] == op.req[k - 2]
+    while n > 0 {
+        n -= 1;
+        if top[n] != op.req[n] { return false; }
+    }
+    true
 }
 
 /// Consuming the operands must leave a copy of every value still needed
