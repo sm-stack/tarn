@@ -1218,6 +1218,14 @@ theorem Grow.cell_ok {t y}
     rw [guarded]
     exact step
 
+/-- The intermediate stage of a split walk is checked on both sides. -/
+theorem Grow.walks_cons {d ds y z}
+    (first : p.strides g w l code base fin up turn d x = some y)
+    (rest : (p.onto d).walks g w l code base fin up turn ds y = some z) :
+    p.walks g w l code base fin up turn (d :: ds) x = some z := by
+  rw [Grow.walks, first, Option.bind_some]
+  exact rest
+
 theorem Grow.walks_ok : ∀ {ds : List Bool} {p : Grow} {x y : Stage}, p.walks g w l code base fin up turn ds x = some y →
     grows g w l code base fin up turn (p.along ds) y = true → grows g w l code base fin up turn p x = true
   | [],_,_,_,h,rest => by cases h; exact rest
@@ -1507,7 +1515,7 @@ inductive Fill where
   | cell (t : CState) (y : Stage) (rest : Fill)
   | via (path : List CState) (t : CState)
   | ending (b : Span) (cuts : List Cursor) (t : CState)
-  | walk (ds : List Bool) (x : Stage) (rest : Fill)
+  | walk (ds : List Bool) (first x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
   | nest (x y : Stage) (up : Stand) (body rest : Fill)
   | turn (t j u : CState) (x y : Stage) (up : Stand) (back : Turn) (turn rest : Fill)
@@ -1549,10 +1557,10 @@ def before (a : Found) (yes : Bool) (n : Nat) (x : Spot) (most := most) : Found 
 
 /-- The same in an open region. -/
 def under (a : Found Fill) (yes : Bool) (n : Nat) (x : Stage) (most : Nat) : Found Fill :=
-  let far : Found Fill := ⟨n,a.total+n,.walk [yes] x a.parts⟩
+  let far : Found Fill := ⟨n,a.total+n,.walk [yes] x x a.parts⟩
   if a.cost + n > most then far else match a.parts with
   | .whole => ⟨a.cost+n,a.total+n,.whole⟩
-  | .walk ds y rest => ⟨a.cost+n,a.total+n,.walk (yes::ds) y rest⟩
+  | .walk ds _ y rest => ⟨a.cost+n,a.total+n,.walk (yes::ds) x y rest⟩
   | _ => far
 
 end Found

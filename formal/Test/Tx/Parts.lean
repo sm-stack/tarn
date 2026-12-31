@@ -46,6 +46,57 @@ run_cmd do
 
 end Equations
 
+namespace Literals
+
+-- One cell at 64, index 0, length 1, end 96. Change just the end node.
+private def source : Nodes := [.num 64, .num 0, .num 1, .num 96]
+private def table (last : Nat) : Graph :=
+  ⟨.node (some (.num 64))
+    (.node (some (.num 0)) (.node (some (.num last)) .nil .nil) .nil)
+    (.node (some (.num 1)) .nil .nil), 4⟩
+private def up : Stand := {most := 128}
+private def stage : Stage := ⟨[], {top := 3}, 128, cut 0 []⟩
+private def put : Grow := .poke 0 1 2 0 0 (.done 0)
+
+kernel_all accepted : [rightIndex : index source = (table 96).nodes,
+  rightGuard : put.cellGuardIn (table 96).bare source 64 up stage = true]
+kernel_part rightIndex : accepted 0
+kernel_part rightGuard : accepted 1
+
+private def words : Witness := ⟨[],[],[],[],[],[]⟩
+private theorem checked : Indexed source words (table 96) words.graph (index words.ids) := by
+  have v : (table 96).Valid source := rfl
+  exact ⟨bare_of_index v rightIndex, Graph.size_of_valid v, rfl, rfl⟩
+
+example : put.cellGuard source 64 up stage = true := Indexed.guard checked rightGuard
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badIndex -/
+#guard_msgs in
+kernel_all changedNode : [badIndex : index source = (table 97).nodes,
+  sameGuard : put.cellGuardIn (table 96).bare source 64 up stage = true]
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badGuard -/
+#guard_msgs in
+kernel_all wrongTable : [sameIndex : index source = (table 96).nodes,
+  badGuard : put.cellGuardIn (table 97).bare source 64 up stage = true]
+
+-- The first stride hands off exactly the state consumed by the suffix.
+private def clearTwice : Grow := .clear 0 (.clear 0 (.done 0))
+private def cleared : Stage := {stage with stop := {top := 0}}
+
+kernel_rfl firstStride : clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some cleared
+kernel_rfl suffixWalk : (clearTwice.onto true).walks source words (layout []) [] 64 nowhere up none [true] cleared = some cleared
+
+example : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,true] stage = some cleared :=
+  Grow.walks_cons firstStride suffixWalk
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.wrongStage -/
+#guard_msgs in
+kernel_all wrongCut : [wrongStage :
+  clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some stage]
+
+end Literals
+
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
 private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
 private def witness : Witness :=
