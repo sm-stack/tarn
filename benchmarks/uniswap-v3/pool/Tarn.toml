@@ -1,0 +1,19 @@
+name = "univ3pool"
+entry = "dispatch"
+constructor = "create"
+immutables = 7
+optimizer_runs = 200
+
+# How often a method is called against one that is not listed. A guess: most
+# calls of a pool are swaps. Over the limit of a deployed code, what is called
+# least is what pays for it.
+[weights]
+swap = 100
+mint = 10
+burn = 10
+collect = 10
+slot0 = 10
+initialize = 0
+increaseObservationCardinalityNext = 0
+setFeeProtocol = 0
+collectProtocol = 0
