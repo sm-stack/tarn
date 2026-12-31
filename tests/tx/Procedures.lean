@@ -265,3 +265,19 @@ example (off len : Nat) :
 
 /-- info: 'guardedEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms guardedEntry.stdCore
+
+-- An operation first numbered in the long arm is unavailable to its
+-- sibling. Both arms compute the same sum at different graph positions.
+open Tarn.Tx.DAG in
+private def pathLocalWords : Except String Bool := do
+  let long : Tarn.E := (List.range 72).foldl (fun x i => .op2 .add x (.num i)) (.var 0)
+  let sum : Tarn.E := .op2 .add (.var 0) (.num 431)
+  let arms : Arms := .sel (.ret [.w (.var 0)])
+    (.leaf (.ret [.w long,.w sum])) (.leaf (.ret [.w sum,.w (.var 0)]))
+  let (source,_,_) ← lowerBodies #[] arms 1
+  let .choose _ (.method (.finish [_,x])) (.method (.finish [y,_])) := source.body
+    | throw "expected two result paths"
+  let r ← Tidying.guess source (arity := 1)
+  return x != y && tidyBodyOk 1 source r.entry r.tidy
+
+#guard pathLocalWords.toOption == some true

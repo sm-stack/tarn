@@ -1193,6 +1193,15 @@ private partial def finishWords (xs : List Nat) : Emit (Nat × Flow) := do
   let id ← effect "Return" xs
   return (id,.finish xs)
 
+/-- Only the incoming arithmetic dominates a sibling branch or a loop
+    exit. Keep the emitted nodes and procedure sites, but restore the
+    incoming value numbers before lowering the next path. -/
+private def onPath (emit : Emit (Nat × Flow)) : Emit (Nat × Flow) := do
+  let words := (← get).words
+  let result ← emit
+  modify ({· with words})
+  return result
+
 -- `turn` is there inside a loop. A turn's arms end at the back edge, so none
 -- of them is a method. Nor is one that ends at a join, `inner`. With `apart` an
 -- open list of that kind is not closed here: a turn goes on with it, or another
@@ -1280,7 +1289,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let inits := xs.dropLast
       if let some r := (← get).list then
         return ← within id (fun js => (js,{js, up := 0, beside := some r.stop, kind := some r.kind},r)) ctx slot inits n
-          (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body) fun ctx => do
+          (fun t ctx => onPath (lowerArms (some t) inner (fun _ => true) ctx body)) fun ctx => do
             let after := lowerArms turn inner apart ctx rest
             if r.size.isNone || body.handings.any (·.kind == r.kind) || apart r.kind || rest.needs r.kind then after else unused after
       let start ← appendLine (.num 0) (← liftM (exportKernelNode (.num 0)))
@@ -1294,7 +1303,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let head ← effect "Head" (i::js)
       let test ← node (.op .lt [i,n])
       let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
-      let (a,y) ← lowerArms (some {js := gone ++ js, up, quits := if quits then some (start,one) else none}) inner closes ctx body
+      let (a,y) ← onPath (lowerArms (some {js := gone ++ js, up, quits := if quits then some (start,one) else none}) inner closes ctx body)
       modify fun g => {g with last := some head}
       let (b,k) ← lowerArms turn inner closes ctx rest
       modify fun g => {g with last := some head}
@@ -1308,14 +1317,14 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let (own,xs) := inits.splitAt (inits.length - words)
       let (r,steps) ← r.extend (xs.map fun x => [0,x])
       within steps (fun js => (js.drop 1,{js, up := 0, carries := some true, kind},{r with stop := js.headD 0, put := []}))
-        ctx slot (r.stop::own) n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
+        ctx slot (r.stop::own) n (fun t ctx => onPath (lowerArms (some t) inner (fun _ => true) ctx body))
         fun ctx => lowerArms turn inner apart ctx rest) env pre
   | .upon pre slot table body rest => graph (fun k => apart k || k != onKind slot && (body.needs k || rest.needs k)) (fun ctx xs => do
       let some n := xs.getLast? | throw "a loop has a count"
       let some parent := (← get).list | throw "a list lies on no other"
       let room := (body.handings ++ rest.handings).foldl (fun n u =>
         if u.kind == onKind slot then max n u.before else if u.kind == parent.kind then max n u.after else n) 0
-      upon table room ctx slot xs.dropLast n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
+      upon table room ctx slot xs.dropLast n (fun t ctx => onPath (lowerArms (some t) inner (fun _ => true) ctx body))
         fun ctx => lowerArms turn inner (fun k => k != onKind slot && apart k) ctx rest) env pre
   | .bytes shape body => graph (fun k => apart k || (handing shape).any (·.kind == k)) (fun _ xs => do
       let b ← built apart shape xs
@@ -1333,7 +1342,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let (stop,steps) ← putFixed ground widths head
       let (id,f) ← within steps (fun js =>
           (js.drop 1,{js, up := 0, carries := some true, kind := some 3},{base, ground, stop := js.headD 0}))
-        ctx slot (stop::own) n (fun t ctx => lowerArms (some t) inner (fun _ => true) ctx body)
+        ctx slot (stop::own) n (fun t ctx => onPath (lowerArms (some t) inner (fun _ => true) ctx body))
         fun ctx => lowerArms turn inner closes ctx rest
       let (g,some (_,l,o,next)) ← f.steps (← get).asides none | throw "a byte loop must hand its buffer over"
       if (← get).list.isSome then closed base
@@ -1382,7 +1391,7 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
           ({· with list := some ⟨base,start_,at_,[],kind,some (roof,room),none⟩, low := some ⟨base,ground,js.getD 1 0,[],under,none,none⟩})
         else ({· with list := some {base, ground, stop := at_, size := if carries then none else some i}})
       modify there
-      let (a,y) ← lowerArms (some {js, up, carries, kind := some kind}) inner (fun _ => true) ctx body
+      let (a,y) ← onPath (lowerArms (some {js, up, carries, kind := some kind}) inner (fun _ => true) ctx body)
       modify fun g => there {g with last := some head}
       let open_ := !table && after.isEmpty
       let (b,k) ← if table && !rest.needs 3 then unused (lowerArms turn inner closes ctx rest)
@@ -1412,9 +1421,9 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
       let [x] := xs | throw "expected the test of an `if`"
       if (← get).list.isSome then throw openly
       let prev := (← get).last
-      let (a,y) ← lowerArms none true closes ctx yes
+      let (a,y) ← onPath (lowerArms none true closes ctx yes)
       modify fun g => {g with last := prev}
-      let (b,n) ← lowerArms none true closes ctx no
+      let (b,n) ← onPath (lowerArms none true closes ctx no)
       modify fun g => {g with last := prev}
       discard <| effect "Join" [x,a,b]
       let js ← (List.range count).mapM fun _ => effect "Joined" []
@@ -1437,17 +1446,17 @@ private def lowerArms (turn : Option Around) (inner : Bool) (apart : Nat → Boo
         let first := a != 0 && b ≤ a
         let {low,under, ..} ← get
         let back : Emit Unit := modify ({· with last := prev, list := some r, low, under})
-        let y := lowerArms turn inner (fun k => apart k || !first) ctx yes
-        let n := lowerArms turn inner (fun k => apart k || first) ctx no
+        let y := onPath (lowerArms turn inner (fun k => apart k || !first) ctx yes)
+        let n := onPath (lowerArms turn inner (fun k => apart k || first) ctx no)
         let (y,n) ← if !apart r.kind && first then do let n ← n; back; pure (← y,n)
           else do let y ← y; back; pure (y,← n)
         modify ({· with last := prev, list := if apart r.kind then some r else none, low := if apart r.kind then low else none})
         let id ← effect "Select" [x,y.1,n.1]
         return (id,.choose x y.2 n.2)
       let prev := (← get).last
-      let (a,y) ← lowerArms turn inner closes ctx yes
+      let (a,y) ← onPath (lowerArms turn inner closes ctx yes)
       modify fun g => {g with last := prev}
-      let (b,n) ← lowerArms turn inner closes ctx no
+      let (b,n) ← onPath (lowerArms turn inner closes ctx no)
       modify fun g => {g with last := prev}
       let id ← effect "Select" [x,a,b]
       -- An error is a way out of the arm it is in, and no arm of its own.
