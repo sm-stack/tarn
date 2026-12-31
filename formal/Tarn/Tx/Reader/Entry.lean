@@ -1,0 +1,255 @@
+import Tarn.Tx.Reader.Specialize
+
+namespace Tarn.Read
+open Lean Meta Elab Command Tx
+
+/-- How many nodes of a graph one declaration looks up in its trie. -/
+private def lookups := DAG.Obligation.lookups
+
+/-- What follows the first `n` of the list `xs`, as it is written there. -/
+private def behind : Nat → Expr → MetaM Expr
+  | 0,xs => return xs
+  | n+1,xs => do
+    let xs ← if xs.isAppOfArity ``List.cons 3 then pure xs else whnfD xs
+    unless xs.isAppOfArity ``List.cons 3 do throwError "expected the nodes of a graph"
+    behind n xs.appArg!
+
+/-- Prove `name`: the trie `graph` is of `nodes`, `size` of them. More than
+    `lookups` are looked up in several declarations. What one of them leaves
+    is a definition, so that the next starts there and not at the first node. -/
+def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
+  let add (name : Name) (type is : Expr) : MetaM Unit := do
+    let value ← mkExpectedTypeHint (← mkEqRefl (mkConst ``Bool.true)) (← mkEq is (mkConst ``Bool.true))
+    if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
+  let type := mkApp2 (mkConst ``DAG.Graph.Valid) nodes graph
+  let trie := mkApp (mkConst ``DAG.Graph.nodes) graph
+  if size ≤ lookups then
+    return ← add name type (mkApp3 (mkConst ``Kernel.graphOk) nodes trie (mkApp (mkConst ``DAG.Graph.size) graph))
+  let part (i : Nat) := name.appendAfter (toString i)
+  let count := (size + lookups - 1) / lookups
+  let some hi := (← whnfD (mkApp (mkConst ``DAG.Graph.size) graph)).rawNatLit? | throwError "expected the size of a graph"
+  let hi := mkRawNatLit hi
+  let list := toTypeExpr (List Kernel.Node)
+  let on := mkConst ``Bool.true
+  let holds (xs : Expr) (i : Nat) : MetaM Expr := mkAppM ``Trie.holds #[trie,xs,mkRawNatLit (i*lookups)]
+  let mut xs := nodes
+  let mut steps := #[]
+  for i in [0:count-1] do
+    let rest := (part i).str "rest"
+    addDecl (.defnDecl {name := rest, levelParams := [], type := list, value := ← behind lookups xs,
+                        hints := .regular 0, safety := .safe})
+    let n := mkRawNatLit lookups
+    let after ← mkAppM ``List.drop #[n,xs]
+    let next := (part i).str "next"
+    if let some e ← addWithin (.thmDecl {name := next, levelParams := [], type := ← mkEq after (mkConst rest),
+                                         value := mkApp2 (mkConst ``Eq.refl [1]) list (mkConst rest)}) then throw e
+    let is ← holds (← mkAppM ``List.take #[n,xs]) i
+    add (part i) (← mkEq is on) is
+    let more := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) on
+    steps := steps.push (mkAppN (mkConst ``DAG.lists_next) #[trie,xs,mkConst rest,mkRawNatLit (i*lookups),hi,n,
+      mkConst next,mkConst (part i),more])
+    xs := mkConst rest
+  let last := (count-1)*lookups
+  let length := mkApp2 (mkConst ``Nat.add) (mkRawNatLit last) (← mkAppM ``List.length #[xs])
+  let is ← mkAppM ``Bool.and #[← holds xs (count-1),← mkAppM ``Nat.beq #[length,hi]]
+  add (part (count-1)) (← mkEq is on) is
+  let all := steps.foldr mkApp (mkAppN (mkConst ``DAG.lists_last) #[trie,xs,mkRawNatLit last,hi,mkConst (part (count-1))])
+  let value := mkApp3 (mkConst ``DAG.graph_of) nodes graph all
+  if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
+
+/-- Define `name` as the entry of the arms `ap`. More than `lookups` nodes are
+    definitions of their own, each with the next behind it: Lean's compiler goes
+    about six calls deeper for every element of a list that is written out. For
+    the body it goes deeper with every part, and less than one call for each. -/
+def addRead (name ap : Name) : MetaM Nat := do
+  let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
+    | .ok (entry,_) => pure entry
+    | .error msg => throwError msg
+  let add ← addProposal name entry
+  let node := toTypeExpr Kernel.Node
+  let nodes := entry.nodes.toArray
+  let mut rest := toExpr ([] : List Kernel.Node)
+  for i in (List.range ((nodes.size + lookups - 1) / lookups)).reverse do
+    rest := (nodes.extract (i*lookups) ((i+1)*lookups)).foldr (fun n xs => mkApp3 (mkConst ``List.cons [0]) node (toExpr n) xs) rest
+    if nodes.size > lookups then
+      let part := name ++ Name.mkSimple s!"nodes{i}"
+      add part (toTypeExpr (List Kernel.Node)) rest
+      rest := mkConst part
+  add name (mkConst ``DAG.Entry) (mkApp2 (mkConst ``DAG.Entry.mk) rest (toExpr entry.body))
+  return nodes.size
+
+/-- The nodes of `read` as a trie, that it holds them, and its lists. -/
+private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
+  let entry ← entryValue read
+  let name := read ++ `graph
+  let value := mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index entry.nodes)) (mkRawNatLit entry.nodes.length)
+  addDecl (.defnDecl {name, levelParams := [], type := mkConst ``DAG.Graph, value := ShareCommon.shareCommon value,
+                      hints := .regular 0, safety := .safe})
+  let nodes := mkApp (mkConst ``DAG.Entry.nodes) (mkConst read)
+  let valid := read ++ `valid
+  addValid valid nodes (mkConst name) entry.nodes.length
+  let arms ← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst (read.getPrefix ++ `ap))
+  return (mkConst name,mkConst valid,{nodes := entry.nodes.toArray, part := read ++ `tableProof, loops := ← IO.mkRef (swapped (Flow.lists entry.body) arms.swaps)})
+
+private def liftedEntry (value : Expr) : Bool :=
+  let used := value.getUsedConstants
+  used.contains ``View.toTx && used.contains ``liftM
+
+private def joins (source : Name) (lifted := false) : MetaM Bool := do
+  let value := (← getConstInfo source).value!
+  -- Lifted entries compare whole turns in independent declarations.
+  -- Tracking each write as well would expand the same environments twice.
+  if lifted then return (value.find? (·.isConstOf ``Link.joined)).isSome
+  -- For typed methods, follow nested loops a step at a time.
+  return (value.find? fun e =>
+    e.isConstOf ``Link.joined || e.isConstOf ``Link.poke || ((e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5) &&
+      ((e.getArg! 3).find? fun t => t.isConstOf ``Link.loop || t.isConstOf ``Link.filled).isSome)).isSome
+
+private def linkCreate (name source : Name) : MetaM Unit := do
+  let list := toTypeExpr (List Nat)
+  let lhs := mkConst source
+  let read := mkConst (name ++ `read)
+  Meta.resetCache
+  let (graph,ok,lists) ← addGraph (name ++ `read)
+  let whole ← joins source
+  let proof ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args =>
+    withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
+    withLocalDeclD `hash (← mkArrow list (mkConst ``Nat)) fun hash =>
+    withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
+    withLocalDeclD `pre (mkConst ``Own) fun pre => do
+      let data := mkApp3 (mkConst ``Extra.mk) (toExpr ([] : List Nat)) image args
+      let run := (← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,graph,cd,hash,pre,data])).map (·.headBeta)
+      let h ← linkAction cd hash eq lists pre (mkApp2 lhs image args)
+        (if whole then run.map ({run := ·, part := name ++ `link, whole}) else none)
+      mkLambdaFVars #[image,args,cd,hash,eq,pre] h
+  let type ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args => do
+    mkForallFVars #[image,args] (← mkEq (mkApp2 (mkConst name) image args)
+      (mkApp3 (mkConst ``DAG.Entry.runWith) read image args))
+  let value := mkApp5 (mkConst ``DAG.linkedWith) read graph ok lhs proof
+  if let some e ← addWithin (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []}) then throw e
+
+/-- How many immutable words the entry has. Every read names it. -/
+private def dataWords (e : Expr) : MetaM (Option Expr) := do
+  let some t := e.find? (·.isAppOfArity ``immutable 2) | return none
+  let n := t.getArg! 0
+  if (e.find? fun t => t.isAppOfArity ``immutable 2 && t.getArg! 0 != n).isSome then
+    throwError "an entry reads one immutables! block"
+  return some n
+
+/-- The definition of the initcode that follows the code, if a creation
+    runs one. There is one image, so all of them name the same. -/
+private def embedded (e : Expr) : MetaM (Option Name) := do
+  let some t := e.find? (·.isAppOfArity ``embed 2) | return none
+  let .const c _ := t.getArg! 0 | throwError "embedded initcode is a definition of its own, not {t.getArg! 0}"
+  if (e.find? fun t => t.isAppOfArity ``embed 2 && !(t.getArg! 0).isConstOf c).isSome then
+    throwError "an entry embeds one initcode"
+  return some c
+
+private def linkEntry (name source : Name) (link : Name) (doors : Array Door)
+    (bodyOnly := false) : MetaM Unit := do
+  let lhs := mkConst source
+  let words ← dataWords (← getConstInfo source).value!
+  let read := mkConst (name ++ `read)
+  let image ← embedded (← getConstInfo source).value!
+  let whole ← joins source (doors.isEmpty && liftedEntry (← getConstInfo name).value!)
+  let nil := toExpr ([] : List Nat)
+  let rhs := match words,image with
+    | none, none => mkApp (mkConst ``DAG.Entry.run) read
+    | some n, none => mkApp2 (mkConst ``DAG.Entry.runData) read n
+    | none, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
+    | some n, some c => mkApp3 (mkConst ``DAG.Entry.runBoth) read (mkConst c) n
+  let some (graph,ok,proof) ← actionProof name source link doors words image whole bodyOnly addGraph | return
+  let linked := match words,image with
+    | none, none => mkAppN (mkConst ``DAG.linked) #[read,graph,ok,lhs,proof]
+    | some n, none => mkAppN (mkConst ``DAG.linkedData) #[read,graph,ok,n,lhs,proof]
+    | none, some c => mkAppN (mkConst ``DAG.linkedImage) #[read,graph,ok,mkConst c,lhs,proof]
+    | some n, some c => mkAppN (mkConst ``DAG.linkedBoth) #[read,graph,ok,mkConst c,n,lhs,proof]
+  Meta.resetCache
+  let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
+  Meta.resetCache
+  checkEquation (name ++ `stdCore) (mkConst name) rhs pr
+
+private def finishEntry (name source link : Name) (doors : Array Door) : CommandElabM Unit := do
+  let id := mkIdent (`_root_ ++ name)
+  let body := mkIdent (`_root_ ++ name ++ `read)
+  liftTermElabM <| withCurrHeartbeats <| linkEntry name source link doors
+  let eq := mkIdent (`_root_ ++ name ++ `stdCore)
+  let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
+  let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
+  elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
+      $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+
+/-- Read the entry `f` and prove its equation. The link of each method in
+    `doors` is a theorem of its own. -/
+def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #[]) : CommandElabM Unit := do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let .defnInfo info ← getConstInfo name | throwUnsupportedSyntax
+  let create := info.type.isArrow && info.type.getNumHeadForalls == 2 &&
+    info.type.getForallBody.isAppOf ``Tx && (← liftTermElabM <| forallTelescope info.type fun xs _ =>
+      xs.allM fun x => do isDefEq (← inferType x) (toTypeExpr (List Nat)))
+  unless create || info.type.isAppOf ``Tx do throwUnsupportedSyntax
+  let used := info.value.getUsedConstants
+  let wrappers := accessors.getState (← getEnv)
+  let normalize : CommandElabM Name := do
+    if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,``Core.tableGet,
+        ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static,``Tx.create].any used.contains then do
+      if liftedEntry info.value then
+        elabCommand (← `(section))
+        try
+          elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
+          specializeTx name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
+            ``FromPure.digestArray,``FromPure.prefixRange,``FromPure.hashes,``FromPure.slices,``FromPure.readWord,``FromPure.digest_eq,``FromPure.packedNat,``FromPure.wordsNat,``List.map_cons,``List.map_nil,
+            ``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
+            ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,
+            ``FromPure.eq_nat,``FromPure.le_nat,``FromPure.lt_nat,``FromPure.ne_nat,
+            ``FromPure.load32,``FromPure.load16,``FromPure.little32,``FromPure.little64,``FromPure.little128,``FromPure.received_eq,``FromPure.byteAt,``FromPure.size,``FromPure.range,``FromPure.argument_eq,``FromPure.packed]
+        finally
+          elabCommand (← `(end))
+      else specializeTx name #[] #[]
+      pure (name ++ `specialized)
+    else pure name
+  let reify (source : Name) : CommandElabM (Option Nat) := do
+    liftTermElabM <| withCurrHeartbeats <| checkControl source
+    let normalized := mkIdent (`_root_ ++ source)
+    let ap := mkIdent (`_root_ ++ name ++ `ap)
+    let numbers := doors.map fun d => (quote d.selector : TSyntax `num)
+    let methods := doors.map fun d => (⟨d.at_⟩ : Ident)
+    elabCommand (← `(set_option maxRecDepth 131072 in def $ap : DAG.Arms := ordered_ap% $normalized [$[$numbers $methods],*]))
+    if (← get).messages.hasErrors then return none
+    let size ← liftTermElabM <| withCurrHeartbeats <| addRead (name ++ `read) (name ++ `ap)
+    if (← get).messages.hasErrors then return none
+    if create then
+      -- Wrappers are normalized before, by tx_constructor.
+      unless source == name do throwError "use tx_constructor for typed constructor arguments"
+      if (← liftTermElabM <| embedded (← getConstInfo source).value!).isSome then
+        throwError "a constructor cannot embed initcode, its image is the runtime"
+      liftTermElabM <| linkCreate name source
+      return none
+    return some size
+  stageEntry name (doors.isEmpty && link.isNone && liftedEntry info.value) normalize reify fun source =>
+    finishEntry name source (link.getD (name ++ `link)) doors
+
+private def continuations : Continuations :=
+  ⟨fun f => readEntry f, fun n s l ds only => linkEntry n s l ds only, finishEntry⟩
+
+def finishLink := continuations.finishLink
+
+elab "tx_actions " f:ident : command => continuations.checkActions f
+elab "tx_turns " f:ident : command => continuations.stageTurns f
+elab "tx_link " f:ident : command => withRoom (serial := true) do
+  finishLink (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f)
+elab "tx_continue " f:ident : command => continuations.resumeEntry f
+
+elab "plain_kernel " f:ident : command => withRoom (readEntry f) (serial := true)
+
+/-- The bytes that have to follow the code of an entry, for the exporter. -/
+elab "embedded_image% " f:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  let image ← if pending name (← getEnv) then
+      embedded (← getConstInfo (name ++ `specialized)).value!
+    else DAG.runImage (name ++ `stdCore)
+  return match image with
+    | some c => mkConst c
+    | none => toExpr ([] : List Nat)
+
+end Tarn.Read

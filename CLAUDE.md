@@ -390,7 +390,7 @@ The default runtime is `out/Witness.hex`.
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
    It refuses a router and its facets.
 
-Tx audit checks **95 pins**. The HashOnly pins include shared proof modules that introduce syntax or
+Tx audit checks **104 pins**. The HashOnly pins include shared proof modules that introduce syntax or
 instances. Eighteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
