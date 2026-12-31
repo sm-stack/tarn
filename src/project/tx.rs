@@ -484,10 +484,15 @@ impl Project {
         project.allow_oversize = o.allow_oversize;
         project.strict_trials = o.strict_trials || env::var(STRICT).as_deref() == Ok("1");
         project.fast = o.fast;
-        // An audit can also run the optimizer when the artifacts are absent.
-        // Load profile inputs relative to the project before entering src/.
-        let audit_build = cmd == "audit" && look.is_none() && project.missing_artifacts(Path::new("out"));
-        if (matches!(cmd, "build" | "test") && !o.proof_only) || audit_build {
+        // Proof-only builds and audits compile missing artifacts. Load their
+        // profile inputs relative to the project before entering src/.
+        let needs_cases = match cmd {
+            "test" => true,
+            "build" if !o.proof_only => true,
+            "build" | "audit" if look.is_none() => project.missing_artifacts(Path::new("out")),
+            _ => false,
+        };
+        if needs_cases {
             project.validate_cases()?;
         }
         let src = Path::new("src");
