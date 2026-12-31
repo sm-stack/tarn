@@ -176,6 +176,17 @@ def registerMethod (decl : Name) (stx : Syntax) (signature : Option String) : Co
           if i == 0 && (t.isConstOf ``Call || t.isConstOf ``CallCtx || t.isConstOf ``ChainCtx) then continue
           if let some ty := inputs[i]? then
             if t.isConstOf ``Nat then checkNatInput ty
+            -- The decoder returns only an offset and length. Check the
+            -- element type before the polymorphic adapter loses its unit.
+            let element := match ty with
+              | "bytes" => some (mkApp (mkConst ``Tarn.Fp) (mkRawNatLit 256))
+              | "uint256[]" => some (mkConst ``U256)
+              | "bytes32[]" => some (mkConst ``Bytes32)
+              | "address[]" => some (mkConst ``Address)
+              | _ => none
+            if let some a := element then
+              unless ← isDefEq t (mkApp (mkConst ``CallArray) a) do
+                throwErrorAt stx "incompatible calldata element type for ABI argument {ty}"
           i := i + 1
       pure sig
     else do

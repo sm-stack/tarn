@@ -249,7 +249,10 @@ private def strays (j e : Expr) : MetaM Bool := do
     let .forallE _ _ to _ ← whnfR (← x.getType) | return false
     return (← isEntry to) || (← whnfR to).isForall
 
-def replies (e : Expr) : Bool := (e.find? fun e => [``Link.asked,``Link.made,``Link.probe,``Tx.recover,``Tx.precompile].any e.isAppOf).isSome
+/-- Calls which replace the last reply, in a branch or a loop body. -/
+def replies (e : Expr) : Bool :=
+  (e.find? fun x => [``Link.asked, ``Link.made, ``Link.probe, ``Tx.recover, ``Tx.precompile,
+    ``Tx.precompileSlice, ``Tx.precompileReply, ``Tx.precompileSliceReply].any x.isAppOf).isSome
 
 /-- A join in an entry: right at the `if` whose sides both lead there, or
     gone. `lane` says how to carry another type than U256. -/

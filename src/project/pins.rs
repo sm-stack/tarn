@@ -118,7 +118,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/SurfaceAbi",
-        "6e9e17d7b944fbdf7d7372c1f9412798a40097bf8c015fbe09e9e1c738ad9b5a",
+        "fa343102e0071b6e10c5bb2067366411ea98d21ba8dc056957da21751b19cbe4",
         HashOnly,
     ),
     (
@@ -421,7 +421,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "b768a565fe3f4e68a932aac25c82638a376f6db7396420cdd2da0539272eab25",
+        "2ebc5a49dbb71d67d4b4e9d4369752130847b88267612a27ac7c344240677eef",
         HashOnly,
     ),
     (

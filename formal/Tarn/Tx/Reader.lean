@@ -1330,8 +1330,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let breaks := t.isAppOf ``Link.filled
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
-    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Link.probe,``Tx.recover,``Tx.precompile,``Tx.precompileSlice,``Tx.precompileReply,``Tx.precompileSliceReply].any e.isAppOf).isSome
-    if calls && (usesReply turn || usesReply rest) then
+    if Joining.replies turn && (usesReply turn || usesReply rest) then
       throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     if let some words ← tabled? type then
       let table := partOf init 1

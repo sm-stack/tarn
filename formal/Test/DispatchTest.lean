@@ -18,6 +18,32 @@ contract repeated [identityN "identityN(uint256)(uint256)"]
 #guard_msgs in
 contract conflicting [identityN "renamed(uint256)(uint256)"]
 
+-- Dynamic arguments all carry an offset and a length. The element type
+-- determines the length unit and which values the decoder must validate.
+def countWords (xs : CallArray U256) : Pure U256 := pure (.ofNat xs.len)
+def countDigests (xs : CallArray Bytes32) : View U256 := pure (.ofNat xs.len)
+def countBytes (xs : Tarn.Tx.CallBytes) : Tx U256 := pure (.ofNat xs.len)
+def countAddresses (xs : CallArray Address) : Tx U256 := pure (.ofNat xs.len)
+
+/-- error: incompatible calldata element type for ABI argument bytes -/
+#guard_msgs in contract wrongBytes [countWords "countWords(bytes)(uint256)"]
+/-- error: incompatible calldata element type for ABI argument uint256[] -/
+#guard_msgs in contract wrongWords [countDigests "countDigests(uint256[])(uint256)"]
+/-- error: incompatible calldata element type for ABI argument bytes32[] -/
+#guard_msgs in contract wrongDigests [countAddresses "countAddresses(bytes32[])(uint256)"]
+/-- error: incompatible calldata element type for ABI argument address[] -/
+#guard_msgs in contract wrongAddresses [countBytes "countBytes(address[])(uint256)"]
+
+contract matching [countWords "countWords(uint256[])(uint256)",
+  countDigests "countDigests(bytes32[])(uint256)", countBytes "countBytes(bytes)(uint256)",
+  countAddresses "countAddresses(address[])(uint256)"]
+
+open Lean in
+run_cmd do
+  for f in [``Tx.precompile, ``Tx.precompileSlice, ``Tx.precompileReply, ``Tx.precompileSliceReply] do
+    unless Joining.replies (mkApp (mkConst f) (mkConst ``Precompile.sha256)) do
+      throwError "missing reply check for {f}"
+
 abbrev first : External.Method := sample.methods[0]
 abbrev second : External.Method := sample.methods[1]
 
