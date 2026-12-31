@@ -67,7 +67,7 @@ pub(super) fn manifest() -> Result<Option<Project>> {
 /// Inspect the selected declaration only after checking the package and
 /// refreshing the elaborator configuration. Raw entries have no ABI table.
 fn raw_entry(src: &Path, entry: &str) -> Result<bool> {
-    run_command(lake_command().current_dir(src).args(["build", "+Main"]))?;
+    progress::lake_build_in(src, &["+Main"])?;
     lakefile::check(src)?;
     let driver = include_str!("Entry.lean").replace("@ENTRY@", entry);
     write_new(src.join(".lake/Entry.lean"), driver)?;

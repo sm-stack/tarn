@@ -1,4 +1,4 @@
-//! The life of a stateful project outside this repository: `init --tx`,
+//! The life of a stateful project outside this repository: `init`,
 //! `check`, `build`, `audit`, `test` and `deploy`, with the library as a path
 //! and as a git dependency, and the hints for a first contract's mistakes.
 use super::{tarn_command as tarn, LAKE};
@@ -270,14 +270,14 @@ fn the_style_guide_says_what_tarn_does() {
     let source = project.join("src/Main.lean");
     let (rest, table) = main.split_once("\ncontract ").unwrap();
     let upto = |text: &str, start: &str| text.split_once(start).unwrap().0.to_owned();
-    let withdraw = "@[external \"withdraw(uint256)\"]";
+    let withdraw = "def withdraw";
 
     // Act and assert: the pieces are those of the whole, and the one before
     // compiles as well.
-    for piece in after.split("\n\n").chain(storage.split("\n\n")) {
+    for piece in after.split_once("\ncontract ").unwrap().0.split("\n\n").chain(storage.split("\n\n")) {
         assert!(main.contains(piece.trim_end()), "not in the contract:\n{piece}");
     }
-    fs::write(&source, format!("{}{before}\ncontract {table}", upto(rest, withdraw))).unwrap();
+    fs::write(&source, format!("{}{}\ncontract {table}", upto(rest, withdraw), before.split_once("\ncontract ").unwrap().0)).unwrap();
     tarn(&project, &["check"], true);
 
     // Each row of the table, in place of the body of `feeBps`.
@@ -298,8 +298,8 @@ fn the_style_guide_says_what_tarn_does() {
     ];
     assert_eq!(rows.len(), refused.len(), "{rows:?}");
     for (says, (helper, body)) in rows.into_iter().zip(refused) {
-        fs::write(&source, format!("{}{helper}@[external \"probe()(uint256)\"]\ndef probe : Tx U256 := tarn_do\n  \
-            let old ← Till.feeBps.get\n  {body}\n  return new\n\ncontract dispatch [probe]\n", upto(rest, "/-! ### The shell -/"))).unwrap();
+        fs::write(&source, format!("{}{helper}def probe : Tx U256 := tarn_do\n  \
+            let old ← Till.feeBps.get\n  {body}\n  return new\n\ncontract dispatch [probe \"probe()(uint256)\"]\n", upto(rest, "/-! ### The shell -/"))).unwrap();
         let log = tarn(&project, &["check"], false);
         assert!(log.contains(says), "{says}\n{log}");
     }
@@ -315,6 +315,7 @@ fn the_style_guide_says_what_tarn_does() {
     assert!(log.contains("  Tarn.EVM.Runs  Tarn/Machine.lean:") && log.contains("Classical.choice is not used"), "{log}");
 
     tarn(tmp.path(), &["init", "plain", "--local"], true);
+    fs::write(tmp.path().join("plain/Tarn.toml"), "name = 'plain'\n").unwrap();
     fs::write(tmp.path().join("plain/src/Main.lean"), pure).unwrap();
     tarn(&tmp.path().join("plain"), &["check"], true);
 }
@@ -370,7 +371,7 @@ fn the_tutorial_works_to_the_letter() {
     let log = shell(&project, claim);
     assert!(log.contains("Classical.choice is not used"), "{log}");
 
-    // 5. Read a vault. The copy names the library as `init --tx` does.
+    // 5. Read a vault. The copy names the library as `init` does.
     let (enter, rest) = vault.split_once("\ntarn check\n").unwrap();
     let makefile = fs::read_to_string(root.join("examples/vault/Makefile")).unwrap();
     let recipe = format!("commands:\n\ttarn check\n\t{}\n", rest.replace('\n', "\n\t"));
@@ -380,12 +381,12 @@ fn the_tutorial_works_to_the_letter() {
     for file in ["Tarn.toml", "src/lean-toolchain", "src/lakefile.toml", "src/Main.lean"] {
         fs::copy(root.join("examples/vault").join(file), copy.join(file)).unwrap();
     }
-    edit(&copy.join("src/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("src").display())));
+    edit(&copy.join("src/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("formal").display())));
     let log = shell(tmp.path(), &format!("{enter}\ntarn check"));
     assert!(log.contains("Checked vault"), "{log}");
 }
 
-/// Each is a mistake in the Main.lean that `init --tx` wrote, with the code
+/// Each is a mistake in the Main.lean that `init` wrote, with the code
 /// that the hint asks for in its place where that is short.
 #[test]
 fn mistakes_in_a_first_contract_get_a_hint_that_works() {
@@ -423,19 +424,18 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     owned("owner = Address.ofWord sender");
     tarn(&project, &["check"], true);
 
-    // A helper of the file is opened by itself, and one of another file is not.
+    // Check local and imported helpers, including explicit inlining.
     let helper = "def next (old : U256) : Tx U256 := tarn_do\n  let new ← old + (1 : U256)\n  return new\n";
     let called = counter.replace(sum, "  let new ← next old\n");
     fs::write(&main, called.replace(method, &format!("{helper}\n{method}"))).unwrap();
     tarn(&project, &["check"], true);
-    let head = "import Tarn.Tx.Dispatch\n";
+    let head = "import Tarn\n";
     fs::create_dir(project.join("src/Main")).unwrap();
     fs::write(project.join("src/Main/Helpers.lean"), format!("{head}open Tarn Tarn.Tx\n{helper}")).unwrap();
     let imported = called.replace(head, &format!("{head}import Main.Helpers\n"));
     assert_ne!(imported, called);
     fs::write(&main, &imported).unwrap();
-    let log = refused("write `tx_inline <helper>` before contract");
-    assert!(log.contains("next (") && log.contains("contract reads `increment` here"), "{log}");
+    tarn(&project, &["check"], true);
     fs::write(&main, imported.replace("contract dispatch", "tx_inline next\ncontract dispatch")).unwrap();
     tarn(&project, &["check"], true);
     let again = "def again : Nat → U256 → Tx U256\n  | 0, x => pure x\n  | n+1, x => again n x\n";
@@ -544,7 +544,7 @@ fn the_price_of_a_byte_under_either_fork_gives_one_code() {
         fs::copy(from.join(file), project.join(file)).unwrap();
     }
     let lakefile = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
-    let library = format!("path = \"{}\"", root.join("src").display());
+    let library = format!("path = \"{}\"", root.join("formal").display());
     assert!(lakefile.contains("path = \"../../../formal\""), "{lakefile}");
     fs::write(project.join("src/lakefile.toml"), lakefile.replace("path = \"../../../formal\"", &library)).unwrap();
     let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap();

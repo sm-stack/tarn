@@ -169,7 +169,12 @@ fn own_notes(errors: &str) -> String {
 /// line now and then in a log. Returns the log. The error is that of
 /// `run_command`, with the lines of the log that `own_lines` keeps.
 pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
+    lake_build_in(Path::new("."), targets)
+}
+
+pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
     let mut cmd = lake_command();
+    cmd.current_dir(dir);
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
     let mut stderr = child.stderr.take().ok_or("lake has no standard error")?;
