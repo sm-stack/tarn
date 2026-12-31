@@ -155,23 +155,33 @@ def sound (g : Nodes) (bs : List Block) : Bool := bs.all (!·.exit.calls) || g.a
 The shape is that of `Proof/Call`: `enters` and `returns` are its `callOk`,
 `backs` its `retOk`, and `Follows` of the first label is its `FnCode`.
 
-Two of its rules have no counterpart here yet, and are left for phase U7:
-- The stack has no frame rule (`Through.under`). The words that a caller keeps
-  below the return address are parameters too, so each depth has a label.
-- Memory has none either (`gone`, `memOk_land`). A region is entered with
-  nothing known of memory, and afterwards the caller knows what the region says
-  of it and nothing of its own earlier writes. -/
-
-/-- Each slot of a region holds a parameter, and the caller has its argument
-    there. -/
-def seats (g : Nodes) (w : Witness) (ps xs : List Nat) : List Tag → List Tag → Bool
-  | [],[] => true
-  | a::as,b::bs => (ps.zip xs).any (fun (p,x) => decide (b = .is (w.atN p)) &&
-      decide ((bare w.low).node (w.atN p) = some (.wvar p)) && operands g w [a] [x]) && seats g w ps xs as bs
-  | _,_ => false
+The exit checks the entire stack, including suspended caller words.
+Stable stack and memory tags can cross a call without becoming formal
+parameters. Each stack depth still has a separate label. -/
 
 /-- No node up to `i` reads one of the words `ids`. -/
 def lasts (g : Nodes) (ids : List Nat) (i : Nat) : Bool := below (fun k => !elem k ids) (i+1) (words g 0)
+
+/-- Memory tags that survive the simultaneous assignment of arguments.
+    A hidden write must still shadow every earlier store at that address. -/
+def acrossCall (g : Nodes) (ps : List Nat) : Tag → Bool
+  | .lit _ | .word _ => true
+  | .is i | .val i _ => lasts g ps i
+  | _ => false
+
+/-- A procedure can use a caller word unchanged, or recover the
+    number of a literal pushed by the caller. -/
+def retains (g : Nodes) (ps : List Nat) (a b : Tag) : Bool :=
+  (decide (a = b) && acrossCall g ps a) || match a,b with
+  | .lit c,.is i => decide (c < W ∧ (bare g).node i = some (.num c))
+  | _,_ => false
+
+/-- Every remaining slot receives its declared argument. -/
+def seats (g : Nodes) (w : Witness) (ps xs : List Nat) : List Tag → List Tag → Bool
+  | [],[] => true
+  | a::as,b::bs => (retains w.low ps a b || (ps.zip xs).any (fun (p,x) => decide (b = .is (w.atN p)) &&
+      decide ((bare w.low).node (w.atN p) = some (.wvar p)) && operands g w [a] [x])) && seats g w ps xs as bs
+  | _,_ => false
 
 /-- A slot where the region goes back, for the caller. It is what the region
     says of it, or the caller's own argument where nothing up to that was bound
@@ -185,13 +195,6 @@ def unseats (g : Nodes) (w : Witness) (ids ps xs : List Nat) : List Tag → List
         | .word o => decide ((bare w.low).node (w.atN x) = some (.word o))
         | _ => false) && unseats g w ids ps xs as bs
   | _,_ => false
-
-/-- Memory tags that survive the simultaneous assignment of arguments.
-    A hidden write must still shadow every earlier store at that address. -/
-def acrossCall (g : Nodes) (ps : List Nat) : Tag → Bool
-  | .lit _ | .word _ => true
-  | .is i | .val i _ => lasts g ps i
-  | _ => false
 
 /-- The JUMP to the first label `f` of a region. The parameters are different
     words, the region binds none of them again, and it may keep memory
@@ -388,25 +391,38 @@ private theorem lasts_ok {ids i cd e e'} (h : lasts g ids i = true) (s : Same id
   rw [lasts,below_words (q := avoids ids) (fun nd => by cases nd <;> rfl)] at h
   exact steady h (Nat.lt_succ_self i) s
 
-theorem acrossCall_ok {ids cd e e' ws mem} (same : Same ids e e')
-    (h : Holding g cd e ws mem) : Holding g cd e' (remember (acrossCall g ids) ws) mem := by
-  refine remember_ok (fun t x keep hx => ?_) h
+private theorem stableTag {ids e e' t x} {cd : TxCall} (same : Same ids e e')
+    (keep : acrossCall g ids t = true) (hx : TagOk P cd.toCall noLoops e g t x) :
+    TagOk P cd.toCall noLoops e' g t x := by
   cases t <;> try contradiction
   · exact hx
-  · exact ⟨hx.1.trans (lasts_ok keep same).symm,hx.2⟩
-  · exact ⟨hx.1.trans (lasts_ok keep same).symm,hx.2⟩
+  · exact ⟨hx.1.trans (lasts_ok (cd := cd) keep same).symm,hx.2⟩
+  · exact ⟨hx.1.trans (lasts_ok (cd := cd) keep same).symm,hx.2⟩
   · exact hx
+
+theorem acrossCall_ok {ids cd e e' ws mem} (same : Same ids e e')
+    (h : Holding g cd e ws mem) : Holding g cd e' (remember (acrossCall g ids) ws) mem := by
+  exact remember_ok (fun _ _ => stableTag (cd := cd) same) h
 
 /-- The parameters in the slots of the region have the values of the arguments. -/
 private theorem seats_ok {ps xs cd e e'} (v : Valid g w) (he : Bounded e) (he' : Bounded e')
-    (is : ∀ p ∈ ps.zip xs, e'.word p.1 = value g cd e p.2) :
+    (same : Same ps e e') (is : ∀ p ∈ ps.zip xs, e'.word p.1 = value g cd e p.2) :
     ∀ {as bs st}, seats g w ps xs as bs = true → Stack w.low cd e as st → Stack w.low cd e' bs st
   | [],[],st,_,h => by cases st <;> first | trivial | contradiction
   | [],_::_,_,h,_ | _::_,[],_,h,_ => by cases h
   | a::as,b::bs,st,h,hs => by
     obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
     obtain ⟨x,r,rfl,hx,ht⟩ := rel_cons hs
-    refine ⟨?_,seats_ok v he he' is h2 ht⟩
+    refine ⟨?_,seats_ok v he he' same is h2 ht⟩
+    rcases Bool.or_eq_true_iff.mp h1 with stable|h1
+    · unfold retains at stable
+      rcases Bool.or_eq_true_iff.mp stable with kept|lit
+      · obtain ⟨eq,keep⟩ := Bool.and_eq_true_iff.mp kept
+        cases of_decide_eq_true eq
+        exact stableTag (cd := cd) same keep hx
+      split at lit <;> try contradiction
+      obtain ⟨small,node⟩ := of_decide_eq_true lit
+      exact ⟨hx.trans (den_num _ _ _ _ _ (ctx_node v.low node)).symm,hx ▸ small⟩
     obtain ⟨p,mem,h⟩ := List.any_eq_true.mp h1
     simp only [Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨⟨rfl,node⟩,ok⟩ := h
@@ -512,7 +528,7 @@ theorem enters_ok {cd} {ex : Extra} {f : Info} {ps xs fs s z k} (v : Valid g w) 
   have lt : Bounded (assign e ps (handed (value g cd e) xs)) := args_lt he
   refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨pc.symm,?_,?_⟩)
   · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
-  · exact seats_ok v he lt (bound_to sm he nd len) slots hs
+  · exact seats_ok v he lt (same_assign e ps _) (bound_to sm he nd len) slots hs
   · rcases mem with clean | kept
     · rw [clean]; exact memOk_nil' _
     · rw [kept]; exact acrossCall_ok (same_assign e ps _) hm.2.2
