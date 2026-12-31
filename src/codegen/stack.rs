@@ -636,3 +636,10 @@ fn settle_search_in(
     }
     None
 }
+
+/// The deep memo affects visit limits inside a bounded trial. Never
+/// discard it while such a trial can still consult it.
+pub(super) fn finish_frame() {
+    SEARCH.with_borrow_mut(search::Search::release_large);
+    if !crate::effort::limited() { DEEP.take(); }
+}

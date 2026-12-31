@@ -119,6 +119,12 @@ pub(super) struct Search {
 }
 
 impl Search {
+    pub(super) fn release_large(&mut self) {
+        if self.words.capacity() > 256 * 1024 {
+            *self = Self::default();
+        }
+    }
+
     /// Keep all three buffers across searches to avoid allocator churn.
     pub(super) fn reset(&mut self, start: &[u32]) {
         self.stats = super::counting().then(Census::default);

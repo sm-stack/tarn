@@ -283,9 +283,9 @@ thread_local! {
 
 pub(super) type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
-/// How many operations, each of every state it ended in, `FOUND` holds before
-/// it is emptied.
-const FOUND_LIMIT: usize = 4_000_000;
+/// Per thread. The largest measured table was 160 MiB on Morpho Blue.
+/// Charge shared prefixes once per entry and never admit a partial result.
+const FOUND_LIMIT: usize = 192 << 20;
 
 /// All that the search of `ops` from `beam` depends on, as two hashes. Which
 /// form another arm has is no part of it, nor what the layout does later.
@@ -354,12 +354,14 @@ pub(super) fn run_with(
         }
         FOUND.with(|runs| {
             let (runs, size) = &mut *runs.borrow_mut();
-            if *size > FOUND_LIMIT {
+            let charge = bytes(&entry);
+            if charge > FOUND_LIMIT { return; }
+            if *size + charge > FOUND_LIMIT {
                 runs.clear();
                 *size = 0;
             }
-            *size += ops.len() * found.as_ref().map_or(1, Vec::len);
-            runs.insert(key, entry);
+            if let Some(old) = runs.insert(key, entry) { *size -= bytes(&old); }
+            *size += charge;
         });
         found
     } else {
@@ -844,7 +846,7 @@ fn bytes(found:&Found) -> usize {
 }
 
 pub fn found_bytes() -> usize {
-    FOUND.with_borrow(|(map,_)|map.values().map(bytes).sum())
+    FOUND.with_borrow(|(_, size)| *size)
 }
 
 // One state per (stack, memory), so the comparison is total. Memory

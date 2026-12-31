@@ -239,3 +239,9 @@ pub(super) struct Frame<'a> {
 impl<'a> From<&'a Lowered> for Frame<'a> {
     fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, cache: None } }
 }
+
+impl Drop for Analysis {
+    fn drop(&mut self) {
+        crate::codegen::stack::finish_frame();
+    }
+}

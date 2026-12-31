@@ -927,6 +927,7 @@ impl Kernel {
             if hits + misses > 0 { trace!("  [probe] {label} arm cache hits={hits} misses={misses}"); }
         }
         if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
+        drop(laid.all);
         let changed = gas != laid.winner;
         let (early, before) = early.unzip();
         schedules::keep(key, Kept { early: before.filter(|before| *before != laid.winner), winner: laid.winner, gas: changed.then_some(gas) });
