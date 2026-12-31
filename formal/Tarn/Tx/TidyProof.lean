@@ -624,7 +624,12 @@ theorem Fits.pair (hg : Graphs cd m A B) (h : Fits m st A B) {i t} (e : m.pair s
       · rename_i o' ys
         simp only [Bool.and_eq_true,decide_eq_true_eq] at e
         obtain ⟨⟨rfl,ly⟩,e⟩ := e
-        rw [hg.op' n' ly,h.likes e]
+        rw [hg.op' n' ly]
+        rcases Bool.or_eq_true_iff.mp e with same | flipped
+        · rw [h.likes same]
+        simp only [Bool.and_eq_true,decide_eq_true_eq] at flipped
+        rw [← h.likes flipped.2,Kernel.map_swap2,
+          o.eval_comm flipped.1.1 (by rw [List.length_map,flipped.1.2])]
       · rename_i v
         obtain ⟨s,e⟩ := Bool.and_eq_true_iff.mp e
         rw [hg.num' n']; exact h.told hg (all_seen s) (any_beq e)

@@ -139,7 +139,16 @@ private def pure_ (i : Nat) (plain : Bool) (p : Path) : Walk Path := do
   if n matches .wvar _ then return p
   if let some v := w.m.own p.st i then bound i v
   let m := (← get).m
-  let same ← own i (rename (if plain then m.at_ else image m p.st) n) p
+  let named := rename (if plain then m.at_ else image m p.st) n
+  -- Reuse a commuted operation only if it dominates this use. Never
+  -- change the ordered operand list of a node kept for a later rule.
+  let preferred := match named with
+    | .op op args =>
+      let other := Kernel.Node.op op (Kernel.swap2 args)
+      if !plain && op.comm && args.length == op.arity &&
+          p.table.any (·.1 == other) then other else named
+    | _ => named
+  let same ← own i preferred p
   let mut found := same
   -- Two loads of the same literal offset need one name: a witness for
   -- the second read would already be consumed by the first CALLDATALOAD.

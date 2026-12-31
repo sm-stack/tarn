@@ -196,7 +196,9 @@ def pair (i t : Nat) : Bool :=
   | some (.hash xs c),some (.hash ys d) => decide (c = d) && allBelowB i xs && allBelowB t ys &&
       Kernel.all2 (m.like st) xs ys
   | some (.op o xs),some y => allBelowB i xs && ((match y with
-      | .op o' ys => decide (o = o') && allBelowB t ys && Kernel.all2 (m.like st) xs ys
+      | .op o' ys => decide (o = o') && allBelowB t ys &&
+        (Kernel.all2 (m.like st) xs ys || (o.comm && decide (xs.length = o.arity) &&
+          Kernel.all2 (m.like st) (Kernel.swap2 xs) ys))
       | .num v => xs.all (bit st.seen) && (m.told st o xs).any (Nat.beq v)
       | _ => false) || (xs.all (bit st.seen) && m.leaves st t o xs) ||
       (bit st.seen i && m.cut st 24 i (W-1) t))
