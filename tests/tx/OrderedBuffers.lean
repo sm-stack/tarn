@@ -377,3 +377,24 @@ open Tarn.Tx.DAG in
   dataStart ((guardedRead 3 32).drop 12) 0
 /-- info: 'Tarn.Tx.DAG.tableChecks_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tableChecks_ok
+
+-- A scalar captured from a parent region before a child loop still
+-- denotes the original read when the child returns its own frame.
+def savedParentBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut p := Array.replicate 8 (0 : Nat)
+    for j in [0:8] do p[j] := loadWord (32*j)
+    let mut a := Array.replicate 4 (0 : Nat)
+    for j in [0:4] do a[j] := p[j]
+    let mut acc := 0
+    for i in [0:8] do
+      let x := p[i]
+      let mut total := x
+      for j in [0:4] do total := total + a[j]
+      acc := acc + (total + x)
+      for j in [0:4] do a[j] := total + a[j]
+    return [acc,a[0]]
+def savedParent : Tx (List Nat) := Tarn.Tx.View.toTx (liftM savedParentBody)
+plain_kernel savedParent
+/-- info: 'savedParent.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms savedParent.stdCore

@@ -167,6 +167,18 @@ structure CheckedEntry where
   /-- Its nodes as a trie and that it holds them, for a large one. -/
   graph : Option (Name × Name) := none
 
+/-- Keep the two graph traversals independent, even for one large buffer.
+    Only the join needs to know how the slices fit together. -/
+private def checkWords (base : Name) (c : Term) (size : Nat) : CommandElabM Term := do
+  let mut h : Term ← `((rfl : allWords $c 0 = true))
+  for lo in [0:size:512] do
+    let count := min 512 (size-lo)
+    let test := mkIdent (base.appendIndexAfter lo)
+    Resume.weighted (1 + count / 16) (← `(theorem $test :
+      BufferMatch.wordRange $c $(quote lo) $(quote count) = true := by decide +kernel))
+    h ← `(BufferMatch.words_next (lo := $(quote lo)) (n := $(quote count)) $test $h)
+  return h
+
 /-- The entry that is checked in place of `read`, and that it runs as `read`
     does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
     compared with it, where there is one. For a region, `value`
@@ -221,8 +233,18 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
     let proof ← followed both tidy fused tidied m r.tidy ⟨a.nodes,body⟩ r.entry ((← forced).getD portion)
     let fits := mkIdent `tidyFits
     let fitCheck := mkIdent `fitCheck
-    Resume.weighted (1 + nodes.length / 64) (← `(theorem $fitCheck :
-      (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true := by decide +kernel))
+    if body.buffered then
+      let namedCheck := mkIdent `tidiedNamed
+      Resume.weighted (1 + nodes.length / 64) (← `(theorem $namedCheck :
+        named 0 ($tidied).nodes = true := by decide +kernel))
+      let left ← checkWords `fusedWords (← `(($both).a)) a.nodes.length
+      let right ← checkWords `tidiedWords (← `(($both).b)) nodes.length
+      Resume.glue (← `(theorem $fitCheck :
+        (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true :=
+        Bool.and_eq_true_iff.mpr ⟨$namedCheck, BufferMatch.worded_of (m := $both) (a := ($fused).body) $left $right⟩))
+    else
+      Resume.weighted (1 + nodes.length / 64) (← `(theorem $fitCheck :
+        (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true := by decide +kernel))
     Resume.glue (← `(theorem $fits : ($both).fits $fused $tidied = true :=
       fits_of (a := $fused) (b := $tidied) $valid $valid' $names $fitCheck))
     Resume.glue (← `(theorem $tidies : ($tidied).Same $read := fun image args =>

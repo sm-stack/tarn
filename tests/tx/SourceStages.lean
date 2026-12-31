@@ -47,6 +47,7 @@ tx_continue stagedEntry
 tx_continue stagedEntry
 tx_continue stagedEntry
 tx_actions stagedEntry
+tx_turns stagedEntry
 tx_link stagedEntry
 
 /-- info: 'stagedEntry.stdCore' depends on axioms: [propext, Quot.sound] -/

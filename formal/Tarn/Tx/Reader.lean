@@ -1892,8 +1892,8 @@ private structure Lists where
   now : List Listed := []
   /-- The scalar turn for which the stack already has fresh names. -/
   abstracted : Option Expr := none
-  /-- The unchanged table expected by a surrounding scalar continuation. -/
-  beside : Option Expr := none
+  /-- Equalities for the unchanged regions of enclosing scalar loops. -/
+  frames : List Expr := []
 
 /-- Transport the byte equations of each live region into a child loop. -/
 private def suspendedLists (suspended : List Listed) (us below : Expr) (skip : Option Nat := none) : MetaM (List Listed) := do
@@ -2052,8 +2052,30 @@ private def restoreStack (us orig : Expr) : MetaM (Option Expr) := do
       return some eq
   return none
 
+/-- A scalar loop between a table write and its continuation gives the
+    unchanged regions fresh parameters. Transport the saved stack, keeping
+    the new bytes of the write and the values of earlier reads intact. -/
+private def resumeTable (frames : List Expr) (proof : Expr) : MetaM Expr := do
+  let mut h := proof
+  for same in frames.reverse do
+    let some (_,_,old) := (← inferType same).eq? | continue
+    let rhs := (← inferType h).appArg!
+    let #[_,top,tail,s] := rhs.getAppArgs | continue
+    let change ← withLocalDeclD `v (← inferType old) fun v => do
+      let (front,back) := if top == old then (v,tail)
+        else if tail.isAppOfArity ``DAG.setRegion 3 && tail.getArg! 0 == old then
+          (top,mkApp3 tail.getAppFn v (tail.getArg! 1) tail.appArg!)
+        else (top,tail)
+      if front == top && back == tail then return none
+      let k := rhs.appFn!.appFn!.appFn!
+      return some (← mkLambdaFVars #[v] (mkApp3 k front back s))
+    if let some k := change then
+      h ← mkEqTrans h (← mkCongrArg k (← mkEqSymm same))
+  return h
+
 /-- The end of a turn that goes on with its table. -/
-private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
+private def tableTurn (lists : Lists) (e s : Expr) : MetaM Expr := do
+  let now := lists.now
   let #[_,next,a] := e.getAppArgs | throwError "expected the end of a turn"
   if pairOfTables (e.getArg! 0).appArg! then
     let some h ← (← getLCtx).findDeclM? fun d => do
@@ -2066,7 +2088,7 @@ private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
       return (bs,t)
     let (bs,t) ← current (partOf pair 0)
     let (ts,u) ← current (partOf pair 1)
-    return mkAppN h #[partOf a 0,t.xs,u.xs,bs,ts,s,t.is,t.len,u.is,u.len]
+    return ← resumeTable lists.frames (mkAppN h #[partOf a 0,t.xs,u.xs,bs,ts,s,t.is,t.len,u.is,u.len])
   let some (h,grows) ← (← getLCtx).findDeclM? fun d => do
       let type ← instantiateMVars d.type
       return if (type.isAppOf ``Link.Kept || type.isAppOf ``Link.KeptBelow || type.isAppOf ``Link.Pushed) && type.appFn!.appArg! == next then
@@ -2077,6 +2099,7 @@ private def tableTurn (now : List Listed) (e s : Expr) : MetaM Expr := do
   let some {bs, us, table := some t, ..} := now.find? (fun r => r.table.any (·.xs == xs)) | throwError oldTable
   let proof := mkAppN h (#[partOf a 0,xs,bs] ++ more ++ #[s,t.is,t.len])
   let kind ← inferType h
+  if kind.isAppOf ``Link.KeptBelow then return ← resumeTable lists.frames proof
   unless kind.isAppOf ``Link.Kept do return proof
   let orig := kind.getArg! 3
   if us == orig then return proof
@@ -2379,7 +2402,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     -- stack before binding a turn and transport all its byte equations.
     -- A scalar captured before the loop keeps the original memory, even
     -- when its expression contains the same table as the current turn.
-    unless l.bs.isFVar && l.us.isFVar && (l.table.isNone || (l.apart && !more.isEmpty) || lists.beside == some l.bs || words.isSome || lists.abstracted == some src) do
+    unless l.bs.isFVar && l.us.isFVar && (l.table.isNone || words.isSome || lists.abstracted == some src) do
       return ← withLocalDeclD `bs (toTypeExpr (List Nat)) fun bs => do
         withLocalDeclD `us (← inferType l.us) fun us => do
         withLocalDeclD `same (← mkEq bs l.bs) fun same => do
@@ -2390,7 +2413,8 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
             | throwError "a list of unknown bytes"
           let indexed ← mkEqTrans same was
           let top := {l with bs, us, table, indexed := some indexed, all := mkApp2 (mkConst ``DAG.topped) bs us}
-          let h ← linkAction cd hash eq {lists with now := top::below, abstracted := some src} s src
+          let frames := same::under::lists.frames
+          let h ← linkAction cd hash eq {lists with now := top::below, abstracted := some src, frames} s src
           return mkApp4 (← mkLambdaFVars #[bs,us,same,under] h) l.bs l.us (← mkEqRefl l.bs) (← mkEqRefl l.us)
     let (bs,us) := (l.bs,l.us)
     let nat := mkConst ``Nat
@@ -2421,7 +2445,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           withLocalDeclD `o goes fun o => do
           withLocalDeclD `hn (← leads next k) fun hn => do
           withLocalDeclD `ho (← leads out o) fun ho => withLocalDeclD `s own fun s => do
-            let h ← linkAction cd hash eq {lists with now := lists.now.map around, beside := some bs} s (turn.beta #[i,make ys,next,out])
+            let h ← linkAction cd hash eq {lists with now := lists.now.map around} s (turn.beta #[i,make ys,next,out])
             let to ← checked [next,out] h none
             return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,← mkLambdaFVars #[i,ys,next,out,k,o,hn,ho,s] h)
         let (R,hr) ← withLocalDeclD `s own fun s => do
@@ -2643,7 +2667,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
   if e.isAppOf ``Link.leave then
-    if (← tabled? (e.getArg! 0)).isSome then return ← tableTurn lists.now e s
+    if (← tabled? (e.getArg! 0)).isSome then return ← tableTurn lists e s
     if (← listed? (e.getArg! 0)).isSome then return ← grownTurn lists.now e s
     if !lists.now.isEmpty then if let some h ← besideTurn? lists.now e s then return h
   -- The graph's run asks before each copy of a reply whether there are so many
@@ -4287,33 +4311,84 @@ private def appendPiece (e : Kernel.Env) (bs : List Nat) : Kernel.Env :=
 /-- Cut a wide turn at the carried words and individual table writes.
     The two sides use different environment projections. Reducing an
     entire turn by reflexivity keeps all preceding writes and arithmetic
-    reductions alive for every word. Only unfold the list spine here. -/
-private partial def compareFrame (base : Name) (lhs rhs : Expr) : MetaM Expr := do
+    reductions alive for every word. Split again at an arithmetic
+    operator if a single word still has a large expression. -/
+private partial def compareFrame (fresh : MetaM Name) (memo : IO.Ref (Std.HashMap (Expr × Expr) Expr))
+    (lhs rhs : Expr) (depth := 0) : MetaM Expr := do
   if lhs == rhs then return ← mkEqRefl lhs
-  let save (proof : Expr) := do hoist (← unused base) (← mkEq lhs rhs) proof
+  if let some proof := (← memo.get)[(lhs,rhs)]? then return proof
+  let save (proof : Expr) := do
+    -- Keep a few arithmetic steps in one proof. Each checked boundary
+    -- releases the kernel's reduction cache. The type annotation keeps
+    -- congruence from rechecking the leaves against the entire turn.
+    let expected ← mkEq lhs rhs
+    let h ← if depth % 4 == 0 then hoist (← fresh) expected proof
+      else pure (mkExpectedPropHint proof expected)
+    memo.modify (·.insert (lhs,rhs) h)
+    return h
+  let type ← inferType lhs
   let list := toTypeExpr (List Nat)
-  let (a,b) ← if (← inferType lhs) == list then do
+  let width ← lhs.numObjs
+  let other ← rhs.numObjs
+  -- Large shared terms need only the outer operators separated. Small
+  -- words with costly environment projections benefit from finer cuts.
+  let scalar := type.isConstOf ``Nat && ((width > 1024 && depth < 8) ||
+    (width > 96 && width ≤ 1024 && other > 4096 && depth < 80))
+  -- Stop arithmetic reduction at the operator. A carried word can
+  -- itself be a large expression over several table projections.
+  let ops := [``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.mod, ``Nat.div, ``Nat.land, ``Nat.lor, ``Nat.xor]
+  let (a,b) ← if type == list || scalar then do
       let expose (t : Expr) := withCanUnfoldPred (fun _ c =>
-        pure (![ ``DAG.splice, ``Tarn.bytesOf, ``Tarn.bytesAt ].contains c.name)) (whnf t)
+        pure (!([ ``DAG.splice, ``Tarn.bytesOf, ``Tarn.bytesAt, ``DAG.cellOf, ``_root_.ite ] ++ ops).contains c.name)) (whnf t)
       pure (← expose lhs, ← expose rhs)
     else pure (lhs,rhs)
+  let branch := scalar && a.isAppOfArity ``_root_.ite 5
   let f := a.getAppFn
   unless f == b.getAppFn && a.getAppNumArgs == b.getAppNumArgs &&
-      (f.isFVar || f.isConstOf ``DAG.splice || f.isConstOf ``List.cons) && a.isApp do
+      (f.isFVar || f.isConstOf ``DAG.splice || f.isConstOf ``List.cons ||
+       f.isConstOf ``Tarn.bytesOf || f.isConstOf ``DAG.cellOf || branch || (scalar && f.constName?.any ops.contains)) && a.isApp do
     return ← save (← mkEqRefl lhs)
-  let skip := if f.isConstOf ``List.cons then 1 else 0
+  let skip := if branch then 3 else if f.isConstOf ``List.cons then 1 else 0
   let xs := a.getAppArgs
   let ys := b.getAppArgs
   let mut proof ← mkEqRefl (mkAppN f xs[:skip])
   for i in [skip:xs.size] do
-    proof ← mkCongr proof (← compareFrame base xs[i]! ys[i]!)
+    proof ← mkCongr proof (← compareFrame fresh memo xs[i]! ys[i]! (if scalar then depth+1 else depth))
   save proof
+
+/-- Paths through the two operands of each iterator or branch identify
+    the equations independently of which ones an earlier module finished.
+    Reopen the telescope against this visit's variables. The parent proof
+    is still checked with the actual arguments and conclusion. -/
+private structure TurnSlice where
+  base : Name
+  used : IO.Ref Nat
+  limit : Nat
+
+private def TurnSlice.reuse (name : Name) (lhs rhs : Expr) : MetaM Expr := do
+  let c ← Closure.mkValueTypeClosure (← mkEq lhs rhs) (← mkEqRefl lhs) (zetaDelta := false)
+  unless c.type == (← getConstInfo name).type do
+    throwError "the imported turn {name} does not match this entry"
+  return mkAppN (mkConst name c.levelArgs.toList) c.exprArgs
+
+-- Equality of the test suffices regardless of how it was decided.
+private theorem sameTest (α : Type) (p q : Prop) (d : Decidable p) (e : Decidable q)
+    (h : p = q) : @_root_.ite α p d = @_root_.ite α q e := by
+  subst q
+  rw [Subsingleton.elim d e]
 
 /-- Compare the two runs down to one turn at a time. Reducing a concrete
     trip count while looking for a common head can execute the entire
     prefix of a table computation. Keep each iterator abstract until both
     sides agree on the turn and the continuation. -/
-private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := do
+private partial def compareTurns (slice : TurnSlice) (path : Nat) (lhs rhs : Expr) : MetaM Expr := do
+  let name := slice.base.appendIndexAfter path
+  if (← getEnv).contains name then return ← TurnSlice.reuse name lhs rhs
+  let index ← IO.mkRef 0
+  let fresh : MetaM Name := do
+    let i := (← index.get) + 1
+    index.set i
+    return (name ++ `frame).appendIndexAfter i
   -- Keep the preceding environment shared across consecutive writes.
   -- Reducing the recursor with the entire environment and continuations
   -- in scope can copy all the earlier splices at each step.
@@ -4382,29 +4457,37 @@ private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := 
         if u.getAppFn == o || u.getAppFn == r then return ← view t.headBeta
         return t
   let prove (h : Expr) := do
-    hoist (← unused base) (← mkEq lhs rhs) h
+    let checked ← hoist name (← mkEq lhs rhs) h
+    if slice.limit != 0 && path != 1 then
+      let cost := 1 + (← index.get) + (← h.numObjs) / 512
+      slice.used.modify (· + cost)
+      if (← slice.used.get) ≥ slice.limit then
+        throw (.error .missing (.tagged `tarn.turns "more loop equations"))
+    return checked
   -- Scalar loops and branches inside a table turn need the same
   -- treatment even if this particular continuation opens no table.
-  let wide := (← lhs.numObjs) ≥ 1024
+  let wide := (← lhs.numObjs) ≥ 192
   unless wide || (lhs.find? fun t => t.isAppOf ``DAG.grow || t.isAppOf ``DAG.iterate ||
       t.isAppOf ``_root_.ite).isSome do return ← prove (← mkEqRefl lhs)
   let a ← view lhs
   let b := ShareCommon.shareCommon' (← view rhs)
   if wide && a.getAppFn.isFVar && a.getAppFn == b.getAppFn then
-    return ← prove (← compareFrame base a b)
+    return ← prove (← compareFrame fresh (← IO.mkRef {}) a b)
   let loop := a.isAppOf ``DAG.grow || a.isAppOf ``DAG.iterate
   unless (loop || a.isAppOfArity ``_root_.ite 5) && a.getAppFn == b.getAppFn && a.getAppNumArgs == b.getAppNumArgs do
     return ← prove (← mkEqRefl lhs)
   let xs := a.getAppArgs
   let ys := b.getAppArgs
   let offset := if loop then 0 else 3
-  let mut h ← mkEqRefl (mkAppN a.getAppFn xs[:offset])
+  -- Visit both subtrees before emitting any declarations for their
+  -- parent. A batch may finish at either child and revisit the parent.
+  let mut children := #[]
   for j in [offset:offset+2] do
     let x := xs[j]!
     let y := ys[j]!
     let n := if loop then (if a.isAppOf ``DAG.grow then 6 else 4) - 2 * j else 0
     let g ← forallBoundedTelescope (← inferType x) n fun args _ => do
-      let mut g ← compareTurns base (x.beta args) (y.beta args)
+      let mut g ← compareTurns slice (2*path + (j-offset)) (x.beta args) (y.beta args)
       -- Supply both functions explicitly. Inferring them by unification
       -- reduces the very iterators that this comparison keeps abstract.
       for i in (List.range args.size).reverse do
@@ -4415,7 +4498,21 @@ private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := 
         let family := mkLambda `_ .default t (← inferType (mkApp l v))
         g := mkApp5 (mkConst ``funext [1,1]) t family l r (← mkLambdaFVars #[v] g)
       return g
-    h ← mkCongr h g
+    children := children.push g
+  -- A test can refer to an earlier table read. Comparing it as
+  -- part of the parent would retain its entire arithmetic reduction
+  -- alongside the proofs of both continuations.
+  let mut h ← if !loop && xs[1]!.isAppOfArity ``Eq 3 && ys[1]!.isAppOfArity ``Eq 3 &&
+      (xs[1]!.getArg! 0).isConstOf ``Nat && (ys[1]!.getArg! 0).isConstOf ``Nat then do
+    let p := xs[1]!
+    let q := ys[1]!
+    let memo ← IO.mkRef {}
+    let mut eq ← mkEqRefl (mkApp p.getAppFn (mkConst ``Nat))
+    for i in [1:3] do
+      eq ← mkCongr eq (← compareFrame fresh memo (p.getArg! i) (q.getArg! i))
+    pure (mkApp6 (mkConst ``sameTest) xs[0]! p q xs[2]! ys[2]! eq)
+  else mkEqRefl (mkAppN a.getAppFn xs[:offset])
+  for g in children do h ← mkCongr h g
   for z in xs[offset+2:] do h ← mkCongrFun h z
   prove h
 
@@ -4460,7 +4557,9 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door)
           let mid := (← inferType h).appArg!
           if (mid.find? (·.isAppOf ``DAG.grow)).isSome then
             let h ← if staged then pure h else hoist (← unused (link ++ `body)) (← inferType h) h
-            pure (eqTrans (mkApp2 lhs cd pre) mid target h (← compareTurns (link ++ `turn) mid target))
+            let slice : TurnSlice := { base := link ++ `turn, used := ← IO.mkRef 0,
+                                       limit := (← getOptions).get `tarn.turnLimit 0 }
+            pure (eqTrans (mkApp2 lhs cd pre) mid target h (← compareTurns slice 1 mid target))
           else pure h
         else pure h
       mkLambdaFVars args h
@@ -4504,6 +4603,18 @@ elab "tx_actions " f:ident : command => withRoom (serial := true) do
   if (pendingLinks.getState env).contains name && !env.contains (name ++ `link.actions) then
     liftTermElabM <| withCurrHeartbeats <|
       linkEntry name (name ++ `specialized) (name ++ `link) #[] (bodyOnly := true)
+
+/-- Check a bounded batch of turns. A later module imports the completed
+    equations, skipping their entire subtrees. Only the last invocation
+    can produce the equation for the entry itself. -/
+elab "tx_turns " f:ident : command => withRoom (serial := true) do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  withScope (fun s => {s with opts := s.opts.set `tarn.turnLimit 512}) do
+    try finishLink name catch
+      | .error at_ m =>
+        unless m.hasTag (· == `tarn.turns) do throw (.error at_ m)
+        logInfo m!"Tx more turns {← getMainModule}"
+      | e => throw e
 
 elab "tx_link " f:ident : command => withRoom (serial := true) do
   finishLink (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f)

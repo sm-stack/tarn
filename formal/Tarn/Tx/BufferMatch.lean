@@ -3,18 +3,40 @@ import Tarn.Tx.Parts
 namespace Tarn.Tx.DAG
 namespace BufferMatch
 
+/-- Check a slice of a graph without reducing any preceding lookups. -/
+def wordRange (c : Kernel.Ctx) (lo : Nat) : Nat → Bool
+  | 0 => true
+  | n+1 => (match c.node (lo+n) with | some x => wordy x | none => false) && wordRange c lo n
+
+theorem words_next {c : Kernel.Ctx} {lo n : Nat} (part : wordRange c lo n = true)
+    (prev : allWords c lo = true) : allWords c (lo+n) = true := by
+  induction n with
+  | zero => exact prev
+  | succ n ih =>
+    rw [wordRange, Bool.and_eq_true] at part
+    rw [Nat.add_succ, allWords, Bool.and_eq_true]
+    exact ⟨part.1, ih part.2⟩
+
+theorem worded_of {m : Match} {a : Flow} (x : allWords m.a m.a.nodes = true)
+    (y : allWords m.b m.b.nodes = true) : m.worded a = true := by
+  simp [Match.worded, x, y]
+
+abbrev Carried := Option (Nat × List Nat × List Nat)
+
 /-- Unprocessed tails of a stack of fixed buffers. Each close returns to
     the two continuations of its parent, with the same checked node map. -/
 inductive Pending where
   | last (js : Goal) (pl : Plan) (p q : Flow)
-  | more (p q : Grow) (parent : Pending)
+  | more (p q : Grow) (t : Carried) (parent : Pending)
 
 def Pending.resume (m : Match) : Pending → Seen → Bool
   | .last js pl p q,st => follow m js p pl.next (m.visits pl.other.size pl.other.lo st) q
-  | .more p q k,st => p.copies m.pairing (k.resume m) q none st
+  | .more (.built _ _ _ _ l o p) (.built _ _ _ _ r u q) t k,st =>
+    m.pairing.hands (p.copies m.pairing (k.resume m) q t) l.lead r.lead o u st
+  | .more ..,_ => false
 
-def agree (m : Match) (k : Pending) (p q : Grow) (st : Seen) :=
-  p.copies m.pairing (k.resume m) q none st
+def agree (m : Match) (k : Pending) (t : Carried) (p q : Grow) (st : Seen) :=
+  p.copies m.pairing (k.resume m) q t st
 
 def closing : Flow → Bool
   | .built _ _ _ ⟨none,[]⟩ .close _ => true
@@ -22,10 +44,10 @@ def closing : Flow → Bool
 
 def outer (js : Goal) (pl : Plan) (p q : Flow) : Pending := .last js pl (p.onto true) (q.onto true)
 
-variable {m : Match} {k : Pending} {p q : Grow} {st u : Seen}
+variable {t : Carried} {m : Match} {k : Pending} {p q : Grow} {st u : Seen}
 
 theorem start {a b : Flow} {js pl} (h : closing a && closing b = true)
-    (body : agree m (outer js pl a b) a.fills b.fills (m.visits pl.size pl.lo st) = true) :
+    (body : agree m (outer js pl a b) none a.fills b.fills (m.visits pl.size pl.lo st) = true) :
     follow m js a pl st b = true := by
   have ⟨ha,hb⟩ := Bool.and_eq_true_iff.mp h
   unfold closing at ha hb
@@ -34,26 +56,52 @@ theorem start {a b : Flow} {js pl} (h : closing a && closing b = true)
   exact body
 
 def childOk : Grow → Grow → Bool
-  | .built _ _ w _ l .close _, .built _ _ w' _ l' .close _ =>
-    decide (l.lead = ⟨none,[]⟩ ∧ l'.lead = ⟨none,[]⟩) && l'.across == l.across && Bool.beq w'.isSome w.isSome
+  | .built _ _ w _ l _ _, .built _ _ w' _ l' _ _ =>
+    l'.across == l.across && Bool.beq w'.isSome w.isSome
   | _,_ => false
 
 theorem child (h : childOk p q = true)
-    (body : agree m (.more p.afterChild q.afterChild k) p.child q.child st = true) :
-    agree m k p q st = true := by
+    (body : agree m (.more p q t k) none p.child q.child st = true) :
+    agree m k t p q st = true := by
   unfold childOk at h
   split at h <;> try contradiction
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  rw [agree,Grow.copies]
-  simp only [h.1.1.1,h.1.1.2,h.1.2,h.2,Bool.true_and]
-  exact body
+  rw [agree, Grow.copies]
+  exact Bool.and_eq_true_iff.mpr ⟨h,body⟩
+
+/-- The parent resumes after the child has handed over its bytes.
+    In particular the hash result becomes a new pair of bound words. -/
+def resume (c : Pairing Seen) (st : Seen) : Grow → Grow → Option Seen
+  | .built _ _ _ _ l o _, .built _ _ _ _ r v _ =>
+    let s := c.wants (l.lead.args ++ o.args) (r.lead.args ++ v.args) st
+    cond (decide (r.lead = l.lead.map (c.at_ s)) && (l.lead.args ++ o.args).all (c.has s))
+      (match o,v with
+       | .close,.close => some s
+       | .hash j,.hash j' => c.both s j j'
+       | _,_ => none) none
+  | _,_ => none
+
+theorem resume_ok (h : resume m.pairing st p q = some u)
+    (rest : agree m k t p.afterChild q.afterChild u = true) :
+    Pending.resume m (.more p q t k) st = true := by
+  unfold resume at h
+  split at h <;> try contradiction
+  obtain ⟨pre,h⟩ := of_cond h
+  rw [Pending.resume]
+  unfold Pairing.hands
+  apply Bool.and_eq_true_iff.mpr
+  refine ⟨pre, ?_⟩
+  split at h <;> try contradiction
+  · cases h
+    exact rest
+  · simp only [h,Option.any_some]
+    exact rest
 
 def ends : Grow → Grow → Bool
   | .done _,.done _ => true
   | _,_ => false
 
 theorem done (h : ends p q = true)
-    (tail : k.resume m st = true) : agree m k p q st = true := by
+    (tail : k.resume m st = true) : agree m k none p q st = true := by
   unfold ends at h
   split at h <;> try contradiction
   exact tail
@@ -71,13 +119,12 @@ def ids : Grow → List Nat
   | .loop h .. => h.js
   | _ => []
 
-def turn (m : Match) (k : Pending) (p q : Grow) (n : Nat) (u : Seen) :=
-  p.inside.copies m.pairing (k.resume m) q.inside (some (n,ids p,ids q)) u
+def turn (p q : Grow) (n : Nat) : Carried := some (n,ids p,ids q)
 
 theorem loop {n} (h : enter m.pairing st p q = some (n,u))
-    (body : turn m k p q n u = true)
-    (rest : agree m k (p.onto true) (q.onto true) u = true) :
-    agree m k p q st = true := by
+    (body : agree m k (turn p q n) p.inside q.inside u = true)
+    (rest : agree m k t (p.onto true) (q.onto true) u = true) :
+    agree m k t p q st = true := by
   unfold enter at h
   split at h <;> try contradiction
   obtain ⟨pre,h⟩ := of_cond h
@@ -87,25 +134,98 @@ theorem loop {n} (h : enter m.pairing st p q = some (n,u))
   simp only [pre,hv,Option.any_some,Bool.true_and]
   exact Bool.and_eq_true_iff.mpr ⟨body,rest⟩
 
+def fork (c : Pairing Seen) (s : Seen) : Grow → Grow → Option Seen
+  | .fork i _ _,.fork j _ _ =>
+    let st := c.wants [i] [j] s
+    cond (decide (j = c.at_ st i) && c.has st i) (some st) none
+  | _,_ => none
+
+theorem fork_ok (h : fork m.pairing st p q = some u)
+    (yes : agree m k t (p.onto true) (q.onto true) u = true)
+    (no : agree m k t (p.onto false) (q.onto false) u = true) :
+    agree m k t p q st = true := by
+  unfold fork at h
+  split at h <;> try contradiction
+  obtain ⟨pre,h⟩ := of_cond h
+  cases h
+  rw [agree,Grow.copies]
+  exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨pre,yes⟩,no⟩
+
 def step (c : Pairing Seen) (s : Seen) : Grow → Grow → Option Seen
   | .require i d _,.require i' d' _ =>
     let st := c.wants [i] [i'] s
     cond (decide (i' = c.at_ st i ∧ d' = d) && c.has st i) (some st) none
-  | .poke d i n _ a _,.poke d' i' n' _ a' _ =>
-    let st := c.wants [i,a,n] [i',a',n'] s
-    cond (decide (d' = d ∧ i' = c.at_ st i ∧ a' = c.at_ st a ∧ n' = c.at_ st n) && c.has st i && c.has st a)
-      (some st) none
+  | .poke d i n _ x _,.poke d' i' n' _ x' _ =>
+    let st := c.wants [i,x,n] [i',x',n'] s
+    cond (decide (d' = d ∧ i' = c.at_ st i ∧ x' = c.at_ st x ∧ n' = c.at_ st n) && c.has st i && c.has st x) (some st) none
+  | .put x _ _,.put x' _ _ =>
+    let st := c.wants [x] [x'] s
+    cond (decide (x' = c.at_ st x) && c.has st x) (some st) none
+  | .under x _ _,.under x' _ _ =>
+    let st := c.wants [x] [x'] s
+    cond (decide (x' = c.at_ st x) && c.has st x) (some st) none
+  | .write t x y _,.write t' x' y' _ =>
+    let st := c.wants [x,y] [x',y'] s
+    cond (decide (t' = t ∧ x' = c.at_ st x ∧ y' = c.at_ st y) && c.has st x && c.has st y) (some st) none
+  | .raw off len _ _,.raw off' len' _ _ =>
+    let st := c.wants [off,len] [off',len'] s
+    cond (decide (off' = c.at_ st off ∧ len' = c.at_ st len) && c.has st off && c.has st len) (some st) none
+  | .bytes off len _ _ _,.bytes off' len' _ _ _ =>
+    let st := c.wants [off,len] [off',len'] s
+    cond (decide (off' = c.at_ st off ∧ len' = c.at_ st len) && c.has st off && c.has st len) (some st) none
+  | .part n x _ _ _,.part n' x' _ _ _ =>
+    let st := c.wants [x] [x'] s
+    cond (decide (n' = n ∧ x' = c.at_ st x) && c.has st x) (some st) none
+  | .reply full len _ _ _,.reply full' len' _ _ _ =>
+    let st := c.wants [len] [len'] s
+    cond (decide (full' = full ∧ len' = c.at_ st len) && c.has st len) (some st) none
+  | .read q j _,.read q' j' _ =>
+    let st := c.wants q.args q'.args s
+    cond (decide (q' = q.map (c.at_ st)) && q.args.all (c.has st)) (c.both st j j') none
+  | .look q j _,.look q' j' _ =>
+    let st := c.wants q.args q'.args s
+    cond (decide (q' = q.map (c.at_ st)) && q.args.all (c.has st)) (c.both st j j') none
+  | .said off j _,.said off' j' _ =>
+    let st := c.wants [off] [off'] s
+    cond (decide (off' = c.at_ st off) && c.has st off) (c.both st j j') none
+  | .peek d i n _ j _,.peek d' i' n' _ j' _ =>
+    let st := c.wants [i,n] [i',n'] s
+    cond (decide (d' = d ∧ i' = c.at_ st i ∧ n' = c.at_ st n) && c.has st i) (c.both st j j') none
   | _,_ => none
 
 theorem step_ok (h : step m.pairing st p q = some u)
-    (rest : agree m k (p.onto true) (q.onto true) u = true) : agree m k p q st = true := by
+    (rest : agree m k t (p.onto true) (q.onto true) u = true) : agree m k t p q st = true := by
   unfold step at h
   split at h <;> try contradiction
   all_goals
     obtain ⟨pre,h⟩ := of_cond h
-    cases h
     rw [agree,Grow.copies]
-    exact Bool.and_eq_true_iff.mpr ⟨pre,rest⟩
+    apply Bool.and_eq_true_iff.mpr
+    refine ⟨pre, ?_⟩
+    first
+    | cases h; exact rest
+    | simp only [h, Option.any_some]; exact rest
+
+/-- One checked span of sequential reads, writes or guards. -/
+def advance (c : Pairing Seen) : Nat → Seen → Grow → Grow → Option Seen
+  | 0,s,_,_ => some s
+  | n+1,s,p,q => (step c s p q).bind fun v => advance c n v (p.onto true) (q.onto true)
+
+def past : Nat → Grow → Grow
+  | 0,p => p
+  | n+1,p => past n (p.onto true)
+
+theorem advance_ok {n} (h : advance m.pairing n st p q = some u)
+    (rest : agree m k t (past n p) (past n q) u = true) : agree m k t p q st = true := by
+  induction n generalizing st p q with
+  | zero =>
+    change some st = some u at h
+    cases h
+    exact rest
+  | succ n ih =>
+    rw [advance] at h
+    obtain ⟨v,hv,h⟩ := Option.bind_eq_some_iff.mp h
+    exact step_ok hv (ih h rest)
 
 theorem visits_join {i a b : Nat} {mid : Seen}
     (first : m.visits a i st = mid) (last : m.visits b (i+a) mid = u) :
