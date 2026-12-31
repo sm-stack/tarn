@@ -1072,54 +1072,11 @@ takes a second or two, and a source that is accepted does not pay for it. A
 value that nothing reads yet can be named at its first use. After 30 seconds
 the search stops, and the error names the function alone.
 
-`Tarn.toml` is checked before the first trial: the values of each test and
-profile, their files, the methods they name and `build.frames`.
-
-`make lean` also builds `formal/.lake/build/bin/tarn-gen-worker`. Tarn
-uses the executable when present. Set `TARN_GEN_WORKER=1` to require it
-and build it on demand, or `TARN_GEN_WORKER=0` to run the generator with
-`lake env lean`. The reader exports the kernel as data once per source
-placement. Each native process handles one request at a time and keeps
-the last decoded kernel. Proof files still go through Lean verification.
-
-The pool starts processes on demand, up to the smallest of `--opt-jobs`,
-`-j` and two. Tarn retries a broken connection once and retires a worker
-after a request if its resident memory exceeds `TARN_GEN_WORKER_RSS_MB`
-(default 1536 MiB). This bounds retained memory between requests. Set
-`TARN_BUILD_TRACE=1` to see worker PIDs, elapsed time and RSS. Changes to
-the worker binary or the Lean library invalidate cached trials.
-
-### What a rebuild repeats
-
-`tarn build` keeps two kinds of results in `src/cache`.
-
-- With the same sources, `Tarn.toml`, compiler and library, and an intact
-  `out`, nothing runs (`cache hit`).
-- With other sources that export the same graph, frames and ABI, the export
-  runs and the trials, their measurements and the proof trials do not
-  (`same graph, search reused`). A comment, a blank line, a lemma and a
-  field of `Tarn.toml` that names a theorem are such edits. The spans in
-  `out` are written again, so that reports name the lines of now.
-
-A search is kept only if each trial has its answer: a layout or proof, a
-refusal, or the end of its budget. After one with an internal error or a
-trial that did not finish, the next build searches again. It takes what the
-others made from the cache, so only the missing trials run.
-
-Where the cheapest layout had no proof, the cache keeps it for `--no-verify` and
-the one that was taken for `tarn build`, which does not try the refused ones again.
-
-After an edit outside comments, Tarn also repeats every export that the
-search had read beside the plain one, for inlining and for the library's
-equations. If one of them differs, the search runs in full. The output is
-the one a build with `--no-cache` gives.
-
-The build then takes over the proof text as well if the edit was of
-comments and blank lines. Lean checks it again whenever the compiled export
-changed, which it does when a declaration moves to another line. `tarn
-audit` replays every module as before. Tarn itself keeps no result of a
-check. Lake does: `tarn build` does not check a proof module again that
-Lake finds up to date, and only `tarn audit` does.
+`tarn build` validates the manifest cases before it elaborates the entry.
+Lake builds `Main` first. The ordered reader exports the graph and the
+optimizer writes its layout. The witness generator then writes
+`src/Witness.lean`. The kernel checks the proof in `src/Statements.lean`.
+Use `tarn build --proof-only` to check an existing layout.
 
 ### Lake dependencies
 
@@ -1127,29 +1084,12 @@ Lake resolves the package declared in `src/lakefile.toml`. Use a trusted
 checkout or the official repository at a pinned revision. Keep compiler options
 out of the Lake file. The audit checks its keys and the toolchain before building.
 
-To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
-`benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
-`benchmarks/nitro-p384/hinted` and `tests/fixtures/control-arrays/bundle`.
-From the repository root run
-`cargo test --release --bin tarn worker::tests -- --ignored --nocapture --test-threads=1`.
-The comparison checks all files produced by each bundle trial and reports
-median latency over five runs per generator after one warmup each.
-
-`make stress` runs six reproducible contracts with the native generator.
-Use `make stress SEEDS=5` to reproduce one case, `SEEDS=2,5,9` for a list
-or `SEEDS=0..11` for all twelve branch and loop combinations (inclusive).
-Each case runs a strict build and verifies both the winning layout and
-a second layout with explicit optimizer flags. Nested loops and expanded
-reverting branches use split proofs. Seed 0 also compares the winning
-proof byte for byte with `#eval`.
-The Cargo target is `cargo test --release --test stress -- --ignored --nocapture`
-and accepts the same values through `TARN_STRESS_SEEDS`.
-
-For projects without explicit frames, the optimizer can also share a
-repeated arithmetic helper defined in `src/Main.lean`. For split array
-projects it can inline a leaf in one caller while keeping it shared
-elsewhere. `tarn test --profile` reports gas by linked frame, including
-dispatch and call stubs. `tarn build --fast` leaves these alternatives out.
+`make stress` runs six reproducible contracts. Use `make stress SEEDS=5`
+to reproduce one case, `SEEDS=2,5,9` for a list or `SEEDS=0..11` for all
+twelve branch and loop combinations. Each case proves the layouts for gas
+and size, then compares return and revert data in revm. The Cargo target
+`cargo test --release --test stress -- --ignored --nocapture` accepts
+the same selection through `TARN_STRESS_SEEDS`.
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Tarn tries [partitioning](#build-and-deploy-a-bundle),
@@ -1936,8 +1876,8 @@ of several times. The loop around may write a list, and so may the one inside
 ([Bytes and arrays that a method writes](#bytes-and-arrays-that-a-method-writes)).
 A `return` inside a loop is refused.
 
-Definitions of the same file that a method uses need no mark. For a helper from
-another module write `tx_inline <helper>` before `contract`. A helper that
+A method can use helpers from its own module or another module. To request
+inlining explicitly, write `tx_inline <helper>` before `contract`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
