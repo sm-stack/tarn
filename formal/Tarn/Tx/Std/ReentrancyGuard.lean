@@ -7,7 +7,7 @@
    cannot change the storage of a contract that holds the lock. That holds
    only where every method that writes takes the same lock. `Locked` is an
    assumption of a claim that uses it and not a result of this file. -/
-import Tarn.Tx.Schema
+import Tarn.Tx.Encode
 
 namespace Tarn.Tx.Std.ReentrancyGuard
 open Surface
@@ -41,9 +41,3 @@ def unlocked (lock : Nat) (held : List Nat := reentered) : Tx Unit := do
   Core.req (taken = 0) held
 
 end Tarn.Tx.Std.ReentrancyGuard
-
-tx_inline Tarn.Tx.Std.ReentrancyGuard.reentered
-tx_inline Tarn.Tx.Std.ReentrancyGuard.enter
-tx_inline Tarn.Tx.Std.ReentrancyGuard.leave
-tx_inline Tarn.Tx.Std.ReentrancyGuard.guarded
-tx_inline Tarn.Tx.Std.ReentrancyGuard.unlocked

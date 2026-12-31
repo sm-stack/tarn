@@ -45,14 +45,20 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 #[test]
 fn semantic_files_also_exclude_lemmas_and_tactics() {
     let hole = concat!("sor", "ry");
-    for &(stem, _, role) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Optional | pins::Role::Proved)) {
+    for &(stem, _, role) in pins::all().chain(pins::TX).filter(|p| p.2 != pins::Role::HashOnly) {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
-        if role == pins::Role::Semantic {
-            source::semantic(&name, &good).unwrap();
+        if role != pins::Role::Proved {
+            let scan = match role {
+                pins::Role::Semantic => source::semantic,
+                pins::Role::Optional => source::optional,
+                pins::Role::Plain => source::plain,
+                _ => unreachable!(),
+            };
+            scan(&name, &good).unwrap();
             for token in ["theorem", "lemma", "by", "macro", "syntax", "elab", "initialize", "run_cmd"] {
-                let error = source::semantic(&name, &format!("{good}\n{token} x\n")).unwrap_err();
+                let error = scan(&name, &format!("{good}\n{token} x\n")).unwrap_err();
                 assert!(error.ends_with(&format!("prohibited Lean token {token}")), "{error}");
             }
         }
@@ -69,6 +75,29 @@ fn semantic_files_also_exclude_lemmas_and_tactics() {
     }
 }
 
+
+#[test]
+fn only_tier_two_binder_defaults_may_use_decide() {
+    let binder = "def f (n : Nat) (_h : n < (2^8) := by decide) := n";
+    assert!(source::semantic("test", binder).is_err());
+    for scan in [source::optional, source::plain] {
+        scan("test", binder).unwrap();
+        for proof in [
+            "def f : True := by decide",
+            "def f : True := (by decide)",
+            "def f := g (h := by decide)",
+            "def f := (let h : True := by decide; h)",
+            "def f (_h : True := by decide +kernel) := 0",
+            "def f (_h : True := by exact True.intro) := 0",
+            "def f (_h : True := by decide) : True := by decide",
+        ] {
+            assert!(scan("test", proof).unwrap_err().ends_with("token by"), "{proof}");
+        }
+    }
+    let instance = "@[default_instance 110] instance : Inhabited Nat := ⟨0⟩";
+    source::optional("test", instance).unwrap();
+    assert!(source::plain("test", instance).is_err());
+}
 
 #[test]
 fn audit_rejects_each_modified_pin_in_another_checkout() {
@@ -144,6 +173,38 @@ fn tier_one_import_closure_is_exactly_semantic_and_init() {
     let mut actual: Vec<_> = imports.lines().collect();
     actual.sort();
     assert_eq!(actual, expected);
+}
+
+/// Start from every Tier 2 file, including the shared surface modules.
+/// Check the transitive imports of the three bounds files as well.
+#[test]
+fn tier_two_import_closure_stays_within_the_tiers_bounds_and_init() {
+    use pins::Role;
+    let _guard = super::lake_guard();
+    let mut roots = vec![];
+    let mut allowed = std::collections::BTreeSet::from(["Init".to_owned()]);
+    for &(name, _, role) in pins::all().chain(pins::TX) {
+        let module = format!("Tarn.{}", name.replace('/', "."));
+        if matches!(role, Role::Optional | Role::Plain) {
+            roots.push(module.clone());
+        } else if role != Role::Semantic && !matches!(name, "Proof/WordBounds" | "Proof/TypedBounds" | "Proof/TxBounds") {
+            continue;
+        }
+        allowed.insert(module);
+    }
+    assert_eq!(roots.len(), 21);
+    let output = Command::new("lean").current_dir("formal")
+        .args(["--run", "../src/project/PreludeImports.lean", "--all"]).args(&roots)
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let imports = String::from_utf8(output.stdout).unwrap();
+    let reached = imports.lines().collect::<std::collections::BTreeSet<_>>();
+    for name in &reached {
+        assert!(allowed.contains(*name), "unexpected Tier 2 import {name}");
+    }
+    for name in roots.iter().map(String::as_str).chain(["Init", "Tarn.Proof.WordBounds", "Tarn.Proof.TypedBounds", "Tarn.Proof.TxBounds"]) {
+        assert!(reached.contains(name), "missing {name}");
+    }
 }
 
 #[test]

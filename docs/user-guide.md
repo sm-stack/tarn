@@ -2962,13 +2962,16 @@ constructor, and a proxy's runtime typically differs from its implementation.
 
 A full audit compares decoded bytes with `Verified.code`, checks
 `src/Statements.lean` and replays the proofs with Lean's `leanchecker`.
-Compare the 107 library hashes with your reviewed checkout and record the
+Compare the 114 library hashes with your reviewed checkout and record the
 runtime hash. The report groups pins under `Tier 1: core compiler semantics`,
 `Tier 2: typed surface, ABI, spec and library definitions` and supply-chain
-integrity. Tier 1 also excludes theorem declarations, lemmas and tactic proofs.
+integrity. Both tiers exclude theorem declarations, lemmas and tactic proofs.
+Tier 2 permits a binder default of the form `:= by decide)` checked at the
+call site. See the [TCB reading guide](tcb-guide.md) for the import rules
+and how to review constants in hash-only modules.
 
 The source scan checks project Lean files under `src/`, both tiers and the
-two proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`
+four proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`
 and `term_elab`, including terms inside interpolated strings. It also
 refuses what would change how a source is read, a parser attribute, the option
 `doc.verso` or a header with `prelude` for example, and a string whose reading depends on the parser: bind
@@ -2977,7 +2980,7 @@ the library, so write `0#(w)` for a width `w`. A command or an attribute that ru
 code of the project while Lean compiles or imports it is refused as well:
 `simproc`, `register_option` and `@[init]` for example. `init` stays free as a
 name.
-The six plain library files for fields, calldata and standard modules
+The ten `Plain` files for words, ABI, fields, calldata and standard modules
 also have restrictions on syntax, instances and attributes. Elaborators
 such as `Tx/Immutable` and `Tx/Constructor` are covered by exact hashes.
 The separate axiom check requires `[propext, Quot.sound]` for

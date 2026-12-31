@@ -33,10 +33,12 @@ For a particular theorem, follow the reached definitions in the claim report.
 | 1. Deployment and bundles | `Tx/{ImageDef,Bundle}` | 114 |
 | **Tier 1: core compiler semantics** | **12 files** | **1,641** |
 | 2. Field arithmetic and return encoders | [Bn254](../formal/Tarn/Bn254.lean), [Surface/Return](../formal/Tarn/Surface/Return.lean) | 79 |
-| 2. Typed actions, ABI encoding and dispatch | `Tx/{Typed,Encode,External}` | 283 |
-| 2. Specifications and signed words | `Tx/{Answers,Claims,Ghost,Signed}` | 329 |
-| 2. Fields, calldata and standard library | `Tx/{Field,Place,Std}`, `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` | 501 |
-| **Tier 2: typed surface, ABI, spec and library definitions** | **15 files** | **1,192** |
+| 2. Word types, operations and checked arithmetic | `Surface/{Word,Types,CheckedDef}` | 323 |
+| 2. ABI reads, dispatch and codec | `Surface/{AbiRead,Dispatch}`, `SolidityABI` | 508 |
+| 2. Typed actions, ABI encoding and dispatch | `Tx/{Typed,Encode,External}` | 279 |
+| 2. Specifications and signed words | `Tx/{Answers,Claims,Ghost,Signed}` | 318 |
+| 2. Fields, calldata and standard library | `Tx/{Field,Place,Std}`, `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` | 487 |
+| **Tier 2: typed surface, ABI, spec and library definitions** | **21 files** | **1,994** |
 
 Tier 1 defines execution and the meaning of source operations over plain words.
 Its transitive imports are the twelve files below and Lean's implicit `Init`.
@@ -68,13 +70,21 @@ Compare the two big-endian encodings in `Lang`. `bytesOf 32` reverses the low
 bytes, while `wordBytes` extracts each byte from high to low. Check their use
 in `hashPair` in `Tx/Run` and the precompile inputs in `Tx/Precompiles`.
 
-Next follow the claim into Tier 2. Start with `Tx/Typed` for typed reads and
-constructors, `Tx/Encode` for argument layout and `Tx/External` for dispatch.
-Review the remaining modules in the table as reached. A contract can also
-depend on definitions in `HashOnly` modules, including `Surface/Types`,
-`Surface/Dispatch`, `SolidityABI`, `Surface/Checked` and `Surface/PreludeSpec`.
-Read those definitions and any project dependencies shown in the claim report.
-Moving a declaration between tiers leaves its contribution to the claim intact.
+Next follow the claim into Tier 2. Its imports stay within the two tiers,
+`Proof/{WordBounds,TypedBounds,TxBounds}` and Lean's implicit `Init`.
+Start with `Surface/Word` for representations, `Surface/Types` for operations
+and `Surface/CheckedDef` for overflow, division and panic payloads. For a
+selector, follow `Tx/External` through `Surface/Dispatch` and `Surface/AbiRead`
+and compare with the codec in `SolidityABI`. Check `Tx/Typed` for reads and
+constructor arguments and `Tx/Encode` for call data. Review the remaining
+modules in the table as reached. The standard library registers its inline
+helpers separately in `Tx/StdInline`.
+
+The statement can also use definitions outside this import graph. The claim
+report counts constants in `HashOnly` modules and shows their kind, source
+location and the dependency that led to each. Constructors, projections and
+recursors are covered by their type. This list is informational even under
+`--strict-axioms`. Read each listed definition and any project dependencies.
 
 ## EIP checklist for `Machine.lean`
 
@@ -114,20 +124,22 @@ A stuck step supplies no evidence for `Runs`. A halt is an explicit outcome.
 
 ## Integrity and replay
 
-Full audit checks source origins and all **107 SHA-256 pins**. The build uses
-the same inventory. The 31 shared pins and 76 additional pins group imports
+Full audit checks source origins and all **114 SHA-256 pins**. The build uses
+the same inventory. The 36 shared pins and 78 additional pins group imports
 independently of the two tiers. The unified library root is checked separately.
 
-- Both tiers undergo token scanning. Tier 1 also rejects `theorem`, `lemma`
-  and `by` outside comments and strings. Tests check each direct import and
-  parse the full import graph with Lean. The seven `Plain` pins, including
-  `Tx/Encode`, also prohibit instances and attributes.
-- Two `Proved` pins also undergo token scanning. [Check](../formal/Tarn/Check.lean)
+- Both tiers reject `theorem`, `lemma` and tactic proofs. The sole Tier 2
+  exception is a binder default ending in `:= by decide)`, as in
+  `IntN.ofInt`. Lean checks it at the call site. Tests check the direct
+  imports and parse the transitive graph with Lean. The ten `Plain` pins
+  also prohibit instances and attribute commands.
+- Four `Proved` pins undergo token scanning. [Check](../formal/Tarn/Check.lean)
   (986 lines) supports Tier 1. [Proof/Sound](../formal/Tarn/Proof/Sound.lean)
   proves checker soundness and [Proof/Machine](../formal/Tarn/Proof/Machine.lean)
-  connects it to the execution model. `Proof/WordBounds` (64 lines) supplies
-  lemmas. These 1,050 lines are outside the semantic totals.
-- The 78 `HashOnly` pins cover frontend code and proof production, including
+  connects it to the execution model. `Proof/WordBounds` (64 lines),
+  `Proof/TypedBounds` (79) and `Proof/TxBounds` (14) supply only lemmas.
+  These 1,143 lines are outside the semantic totals.
+- The 77 `HashOnly` pins cover frontend code and proof production, including
   elaborators that can run during a build. These pins and the proved pins
   protect the supply chain. A hash cannot establish a theorem.
 - Full audit checks compiler axioms against `[propext, Quot.sound]` and

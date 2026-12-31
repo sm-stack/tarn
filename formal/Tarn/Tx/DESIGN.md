@@ -97,7 +97,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 107 pins | `tarn audit`, 107 pins |
+| Audit | `tarn audit`, 114 pins | `tarn audit`, 114 pins |
 | Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -116,6 +116,8 @@ one is named as such. Every constant that is neither pinned nor Lean's is
 listed under WARNING with its place and the constant that led to it. That
 includes this library's own unpinned modules, such as Frame. An axiom or
 opaque constant in the statement is named wherever it comes from.
+A separate count and list show statement constants in hash-only modules.
+These entries are informational even under `--strict-axioms`.
 
 `definitions` stands before `closure`, with the text of the few definitions that carry
 the meaning of a claim: those of `Claims` and, by name, `Runs`, `Run.wp`,
@@ -699,8 +701,8 @@ are checked U256 actions. Both arithmetic failures revert with the full
    checks with the source equation for all calls and initial states.
 6. From the fixture's Lake package, `tarn audit --entry dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
-   dependencies and fresh replay. It reports the 31 shared pins and
-   76 additional SHA-256 pins for the kernel language, checked
+   dependencies and fresh replay. It reports the 36 shared pins and
+   78 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,

@@ -32,7 +32,7 @@ export function TcbCard() {
         </summary>
         <p>
           Full audit verifies {pinCount} files including the {pinnedFiles.length} shared pins
-          below. Two proved files and 78 hash-only files protect supply-chain integrity.
+          below. Four proved files and 77 hash-only files protect supply-chain integrity.
           Lean checks the compiler proof under <code>[propext, Quot.sound]</code>.
         </p>
         <table aria-label="Shared SHA-256 pinned files">

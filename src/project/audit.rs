@@ -69,8 +69,9 @@ fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, Str
         }
         match role {
             Role::Semantic => source::semantic(&name, std::str::from_utf8(&source)?)?,
-            Role::Optional | Role::Proved => source::library(&name, std::str::from_utf8(&source)?)?,
-            Role::Plain => source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?,
+            Role::Optional => source::optional(&name, std::str::from_utf8(&source)?)?,
+            Role::Proved => source::library(&name, std::str::from_utf8(&source)?)?,
+            Role::Plain => source::plain(&name, std::str::from_utf8(&source)?)?,
             Role::HashOnly => {}
         }
         hashes.push((name, actual, role));
@@ -660,27 +661,31 @@ mod tests {
         assert_eq!(reached, modules);
     }
 
-    /// A stateful statement is read without a proof between its definitions. The
-    /// bounds needed to construct typed words are in lemma files.
-    /// Of the files of `Tx` that have their hash alone, such a file imports none
-    /// but `Schema`, for a standard module.
+    /// Every edge from Tier 2, including through the bounds lemmas, stays
+    /// within this set. The Lean header test also checks implicit imports.
     #[test]
-    fn the_definitions_of_a_stateful_statement_stand_without_their_proofs() {
-        let mut lemmas = vec![];
-        for stem in [tx(Role::Optional), tx(Role::Plain)].concat() {
-            for line in fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap().lines() {
-                if let Some((_, rest)) = line.split_once("theorem ").filter(|(before, _)| ["", "private "].contains(before)) {
-                    lemmas.push(rest.split_whitespace().next().unwrap().to_owned());
-                }
-                if let Some(module) = line.strip_prefix("import Tarn.Tx.") {
-                    let read = format!("Tx/{}", module.replace('.', "/"));
-                    let alone = pins::TX.iter().all(|&(pin, _, role)| pin != read || role == Role::HashOnly) && read != "Tx/Tree";
-                    assert!(!alone || stem.starts_with("Tx/Std/") && read == "Tx/Schema", "{stem} imports {read}");
+    fn tier_two_imports_only_definitions_and_word_bounds() {
+        let allowed = pins::all().chain(pins::TX)
+            .filter(|&&(name, _, role)| matches!(role, Role::Semantic | Role::Optional | Role::Plain)
+                || matches!(name, "Proof/WordBounds" | "Proof/TypedBounds" | "Proof/TxBounds"))
+            .map(|&(name, _, role)| (format!("Tarn.{}", name.replace('/', ".")), role))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for (module, role) in &allowed {
+            let path = format!("formal/{}.lean", module.replace('.', "/"));
+            let text = fs::read_to_string(&path).unwrap();
+            match role {
+                Role::Optional => source::optional(&path, &text).unwrap(),
+                Role::Plain => source::plain(&path, &text).unwrap(),
+                _ => {}
+            }
+            for line in text.lines() {
+                let mut words = line.split_whitespace();
+                if words.next() == Some("import") {
+                    let target = words.next().expect("missing import name");
+                    assert!(target == "Init" || allowed.contains_key(target), "{module} imports {target}");
                 }
             }
         }
-        lemmas.sort_unstable();
-        assert!(lemmas.is_empty(), "{lemmas:?}");
     }
 
     /// A file of lemmas has no definition, and the soundness of the checker is a
@@ -705,7 +710,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [5, 8, 3, 20]), (pins::TX, [12, 21, 4, 76])] {
+        for (extra, counts) in [(&[][..], [5, 8, 3, 20]), (pins::TX, [12, 21, 4, 77])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));
@@ -747,16 +752,16 @@ mod tests {
             let error = audited(stem, role, &hole).unwrap_err();
             assert!(error.contains(&format!("{stem}.lean:")) && error.contains("prohibited Lean token"), "{error}");
         }
-        for stem in tx(Role::Semantic) {
+        for &(stem, _, role) in pins::TX.iter().filter(|p| matches!(p.2, Role::Semantic | Role::Optional | Role::Plain)) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             let ok = format!("{text}\n/- by /- lemma -/ theorem -/\ndef label := \"by\" -- lemma\n");
-            audited(stem, Role::Semantic, &ok).unwrap();
+            audited(stem, role, &ok).unwrap();
             for (added, token) in [
                 ("theorem t : True := True.intro", "theorem"),
                 ("lemma t : True := True.intro", "lemma"),
                 ("def x : Nat := by exact 0", "by"),
             ] {
-                let error = audited(stem, Role::Semantic, &format!("{text}\n{added}\n")).unwrap_err();
+                let error = audited(stem, role, &format!("{text}\n{added}\n")).unwrap_err();
                 assert!(error.contains(&format!("prohibited Lean token {token}")), "{error}");
             }
         }
@@ -795,7 +800,7 @@ mod tests {
     #[test]
     fn the_standard_modules_are_ordinary_definitions() {
         let commands = [
-            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "tx_inline",
+            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure",
         ];
         for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();

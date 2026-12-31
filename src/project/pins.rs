@@ -7,14 +7,13 @@ use Role::*;
 pub enum Role {
     /// Tier 1 compiler semantics, scanned by `source::semantic`.
     Semantic,
-    /// Tier 2 typed surface, ABI and spec definitions, scanned by `source::library`.
+    /// Tier 2 definitions with instances, scanned by `source::optional`.
     Optional,
     /// A checker with a proof of its own, or lemmas alone: what a theorem says
     /// does not rest on them. Scanned by `source::library` too.
     Proved,
-    /// As `Optional`, and ordinary definitions and nothing else. Scanned by
-    /// `source::unpinned`, as an import without a pin is: no instance and no
-    /// attribute.
+    /// Tier 2 definitions without instances or attribute commands.
+    /// Scanned by `source::plain`.
     Plain,
     /// Elaborators and proof production. The hash is all it has.
     HashOnly,
@@ -452,17 +451,17 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Std/Ownable",
-        "2f638678059b5c1d182b16137b8c65f90bf90361b2ae3e0a05a802ccd1ab7df0",
+        "67cb69abc7deb2799205d65667199a4f885f7f5d172810f8f8540b14d6b419ee",
         Plain,
     ),
     (
         "Tx/Std/ReentrancyGuard",
-        "b889d4b7ad15353f376ea782a6429a85b1cfb8be9400ae16447ed52f60669c8c",
+        "6a81504bc94b07d6500d97393b3b39d704ce17e411bebd6dbc5bcf4c1aa47568",
         Plain,
     ),
     (
         "Tx/Std/SafeERC20",
-        "6896a6a46bcf4a99a8aa93753ad96f6a7237e63ef33ca0b7bc31ddec358ecda0",
+        "4739b8bb57925f4ad53604125c257f7bab4dc8e8f4c8434f0fc37c8486f2ba4d",
         Plain,
     ),
     (
@@ -604,5 +603,10 @@ pub const TX: &[Pin] = &[
         "Proof/TxBounds",
         "cb11168ba07f25e19a0564e2da58255f145d7150acc3a0e9e1fdaddd0b8dd823",
         Proved,
+    ),
+    (
+        "Tx/StdInline",
+        "a4d1e7eea3cb22a74f38bcc6ce9a6c2ec8b90f3fc5985d9b0d524d40666624e7",
+        HashOnly,
     ),
 ];

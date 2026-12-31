@@ -29,16 +29,28 @@ pub fn semantic(name: &str, source: &str) -> Result<(), String> {
     check(Path::new(name), source, Policy::Semantic)
 }
 
+/// Tier 2 may supply a caller-side decision as a binder default. Plain
+/// definitions also have the extension restrictions of unpinned imports.
+pub fn optional(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Optional)
+}
+
+pub fn plain(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Plain)
+}
+
 #[derive(PartialEq)]
 enum Policy {
     Standard,
     Unpinned,
     Semantic,
+    Optional,
+    Plain,
 }
 
 fn check(file: &Path, source: &str, policy: Policy) -> Result<(), String> {
     let text = source.chars().collect();
-    Lexer { file, text, at: 0, policy, last: Last::Start, list: 0, attribute: false, message: false }.code(false)
+    Lexer { file, text, at: 0, policy, last: Last::Start, binders: vec![], list: 0, attribute: false, message: false }.code(false)
 }
 
 /// The tokens of Lean, Std and the library with more than one character that no
@@ -103,6 +115,9 @@ enum Last {
     Start,
     Dot,
     Attribute,
+    OpenParen,
+    BinderName,
+    BinderDefault,
     /// `s!`, `m!` or `f!`: a string after it is interpolated.
     Interpolates,
     /// Another word with `!`: a string after it may be.
@@ -119,6 +134,9 @@ struct Lexer<'a> {
     at: usize,
     policy: Policy,
     last: Last,
+    /// For each open parenthesis, whether it began with `(name :` and
+    /// has yet to see a default at that depth.
+    binders: Vec<bool>,
     /// The open brackets of `@[..]` or `attribute [..]`.
     list: usize,
     /// It is the list of `attribute`.
@@ -233,6 +251,19 @@ impl Lexer<'_> {
         let start = self.at;
         self.at += symbol.chars().count();
         self.last = match symbol {
+            "(" => {
+                self.binders.push(false);
+                Last::OpenParen
+            }
+            ")" => {
+                self.binders.pop();
+                Last::Other
+            }
+            ":" if last == Last::BinderName => {
+                if let Some(binder) = self.binders.last_mut() { *binder = true; }
+                Last::Other
+            }
+            ":=" if self.binders.last_mut().is_some_and(std::mem::take) => Last::BinderDefault,
             _ if symbol.ends_with('.') => Last::Dot,
             _ => Last::Other,
         };
@@ -423,6 +454,7 @@ impl Lexer<'_> {
             "module" if last == Last::Start => Last::Start,
             "s!" | "m!" | "f!" if !name && last != Last::Dot => Last::Interpolates,
             _ if word.ends_with('!') => Last::Bang,
+            _ if last == Last::OpenParen && !name => Last::BinderName,
             _ => Last::Other,
         };
         Ok(true)
@@ -440,9 +472,14 @@ impl Lexer<'_> {
         // make code of comments (`doc.verso`).
         let reads = token.ends_with("_parser")
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
-        let extends = self.policy == Policy::Unpinned
+        let extends = matches!(self.policy, Policy::Unpinned | Policy::Plain)
             && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        let proof = self.policy == Policy::Semantic && matches!(token, "theorem" | "lemma" | "by");
+        // Only the complete default `:= by decide)` is elaborated at the
+        // call site. A proof in a definition or a named argument is not.
+        let auto = matches!(self.policy, Policy::Optional | Policy::Plain)
+            && last == Last::BinderDefault && token == "by" && self.at == at + 2 && self.follows(" decide)");
+        let proof = matches!(self.policy, Policy::Semantic | Policy::Optional | Policy::Plain)
+            && matches!(token, "theorem" | "lemma" | "by") && !auto;
         if bare || operator || enabled || reads || extends || proof || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
