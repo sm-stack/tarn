@@ -30,19 +30,19 @@ def addLiteral (n : Nat) := wadd n literal
 def useLiteral (n : Nat) : Pure Nat := tarn_do
   return addLiteral n
 
-plain_kernel useLiteral
+run_cmd do discard <| Tarn.Read.StdDo.equation ``useLiteral
 
-/-- info: 'StdDoTest.useLiteral.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms useLiteral.outcome
+/-- info: 'StdDoTest.useLiteral.stdCore' depends on axioms: [Quot.sound] -/
+#guard_msgs in #print axioms useLiteral.stdCore
 
 def nested (x y den : U256) : Pure U256 := tarn_do
   let q ← (x * y) / den
   return q
 
-plain_kernel nested
+run_cmd do discard <| Tarn.Read.StdDo.equation ``nested
 
-/-- info: 'StdDoTest.nested.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms nested.outcome
+/-- info: 'StdDoTest.nested.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms nested.stdCore
 
 example (cd : Call) : nested 6 7 3 cd = .ok 14 := by
   simp only [nested.stdCore, Ap.coreSeq, Ap.coreCall]
@@ -62,15 +62,11 @@ def step (y coeff linear d : U256) : Pure U256 := tarn_do
   let next ← (y * y + coeff) / (y + y + linear - d)
   return next
 
-plain_kernel step
-
 -- Exercise all five operators with a checked left, right or both operands.
 def mixed (x y : U256) : Pure U256 := tarn_do
   let a ← ((((x + y + x) - y) * x) / y) % x
   let b ← y + (x - (y * (x / (y % (x + y)))))
   return ← ((((a + x) + (b + y)) - (x * y)) * (x + y)) / (x + y) % (y + a)
-
-plain_kernel mixed
 
 -- Keep a checked helper as a separate frame and lift its result.
 @[internal] def remainder (x y : U256) : Pure U256 := tarn_do
@@ -80,13 +76,11 @@ def caller (x y : U256) : Pure U256 := tarn_do
   let z ← remainder x y
   return ← z + (x * y)
 
-plain_kernel caller
-
 def wrap (x y : U256) : Pure U256 := tarn_do
   unchecked do
     return x + y
 
-plain_kernel wrap
+run_cmd do discard <| Tarn.Read.StdDo.equation ``wrap
 
 example (cd : Call) : wrap ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ cd = .ok 0 := by
   simp only [wrap.stdCore, Ap.coreRet]
@@ -97,7 +91,7 @@ def update (i j : Nat) : Pure Nat := tarn_do
   xs ← xs.set i 7
   return ← xs[j]
 
-plain_kernel update
+run_cmd do discard <| Tarn.Read.StdDo.equation ``update
 
 example (cd : Call) : update 1 1 cd = .ok 7 := by
   simp only [update.stdCore, Ap.coreSeq, Ap.coreSet, Ap.coreGet]
@@ -112,15 +106,6 @@ example (cd : Call) : update 1 4 cd = .error (panicPayload 0x32) := by
   rfl
 
 -- Only the registered ranges have reader equations.
-def arrayLoop (x : Nat) : Pure Nat := tarn_do
-  let mut y := x
-  for i in #[1, 2, 3] do y := wadd y i
-  return y
-
-/-- error: legacy do-loop/ForIn is unsupported in 'StdDoTest.arrayLoop', use tarn_do -/
-#guard_msgs in
-plain_kernel arrayLoop
-
 /--
 @ +2:2...7
 error: Tarn: unbounded loops are unsupported, use a bounded for loop
@@ -159,7 +144,7 @@ example (p : Bool) : Pure Bool := tarn_do
 -- An effectful left operand runs unconditionally before short-circuiting.
 def shortLhsOr (x y : U256) (p : Nat) : Pure Bool := tarn_do
   return (← x + y) == 0 || p == 1
-plain_kernel shortLhsOr
+run_cmd do discard <| Tarn.Read.StdDo.equation ``shortLhsOr
 
 example (cd : Call) : shortLhsOr ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ 1 cd = .error (panicPayload 0x11) := by
   simp only [shortLhsOr.stdCore, Ap.coreSeq, Ap.coreCall, Ap.coreRet]
@@ -167,7 +152,7 @@ example (cd : Call) : shortLhsOr ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ 1
 
 def shortLhsAnd (x y : U256) (p : Nat) : Pure Bool := tarn_do
   return (← x + y) == 0 && p == 1
-plain_kernel shortLhsAnd
+run_cmd do discard <| Tarn.Read.StdDo.equation ``shortLhsAnd
 
 example (cd : Call) : shortLhsAnd ⟨2^255, by decide⟩ ⟨2^255, by decide⟩ 0 cd = .error (panicPayload 0x11) := by
   simp only [shortLhsAnd.stdCore, Ap.coreSeq, Ap.coreCall, Ap.coreRet]
@@ -259,8 +244,6 @@ def write (i : Nat) : Pure Nat := tarn_do
   xs[i] := 0
   return ← xs[i]
 
-plain_kernel write
-
 /--
 @ +2:2...8
 error: Tarn: unbounded loops are unsupported, use a bounded for loop
@@ -293,7 +276,7 @@ def strides (n : Nat) : Pure Nat := tarn_do
       a := wadd a i
       b := wadd b a
   return wadd z (wadd a b)
-plain_kernel strides
+run_cmd do discard <| Tarn.Read.StdDo.equation ``strides
 
 set_option backward.do.legacy true in
 def stridesOld (n : Nat) : Pure Nat := tarn_do
@@ -307,18 +290,17 @@ def stridesOld (n : Nat) : Pure Nat := tarn_do
       a := wadd a i
       b := wadd b a
   return wadd z (wadd a b)
-plain_kernel stridesOld
+run_cmd do discard <| Tarn.Read.StdDo.equation ``stridesOld
 
 example : strides = stridesOld := by rw [strides.stdCore, stridesOld.stdCore]
 
-/-- info: 'StdDoTest.stridesOld.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms stridesOld.outcome
+/-- info: 'StdDoTest.stridesOld.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms stridesOld.stdCore
 
 def noState (n : Nat) : Pure Nat := tarn_do
   for i in [0:4] do
     require! i != n, [123]
   return n
-plain_kernel noState
 
 def memory (n : Nat) : Pure Nat := tarn_do
   let mut xs := Array.replicate 4 0
@@ -328,7 +310,6 @@ def memory (n : Nat) : Pure Nat := tarn_do
       if i == n then break
   unchecked do
     return xs[1]
-plain_kernel memory
 
 example (cd : Call) : memory 0 cd = .ok 0 := by with_unfolding_all rfl
 example (cd : Call) : memory 1 cd = .ok 2 := by with_unfolding_all rfl
@@ -340,7 +321,6 @@ def tuple (n : Nat) : Pure Nat := tarn_do
   let _ ← Pure.loadWord 4
   if z == 3 then return a
   return z
-plain_kernel tuple
 
 def fallback (o : Option Nat) : Pure Nat := tarn_do
   let some x ← pure o | return 10
@@ -363,7 +343,6 @@ def explicit (n : Nat) : May (List Nat) := kernel_do
     a := wadd a z
     b := wadd b a
   return [z, a, b]
-plain_kernel explicit
 
 set_option backward.do.legacy true in
 def sumId (n : Nat) : Nat := Id.run kernel_do
@@ -376,10 +355,6 @@ def sumId (n : Nat) : Nat := Id.run kernel_do
 
 def runId (n : Nat) : May (List Nat) := kernel_do
   return [sumId n]
-plain_kernel runId
-
-/-- info: 'StdDoTest.runId.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runId.outcome
 
 -- In legacy do a term-level unchecked block must have a local return.
 set_option backward.do.legacy true in
@@ -394,7 +369,6 @@ def lowStride (n : Nat) : May (List Nat) := kernel_do
   for i in [2:7:2] do
     z := wadd z i
   return [z]
-plain_kernel lowStride
 example : lowStride 1 = .ok [13] := by with_unfolding_all rfl
 
 -- Refinement can inline a Pure into an entry with an explicit Call.
@@ -403,9 +377,6 @@ def appliedLoop (cd : Call) (n : Nat) : May (List Nat) :=
     let mut x := n
     for i in [0:4] do x := wadd x i
     return [x] : Pure (List Nat)) cd
-plain_kernel appliedLoop
-/-- info: 'StdDoTest.appliedLoop.outcome' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms appliedLoop.outcome
 
 -- Range indices are natural numbers even beyond the largest word.
 def offset (lo hi : Nat) : Pure Nat := tarn_do
@@ -422,7 +393,6 @@ example (cd : Call) : offset (2^256) (2^256 + 1) cd = .ok (2^256) := by
 def matchProd (x : Nat) : Pure Nat := tarn_do
   match (x, x) with
   | (a, b) => return wadd a b
-plain_kernel matchProd
 
 -- Element type abbreviations such as Field384.Limb := Nat stay readable as arrays.
 abbrev Limb := Nat
@@ -435,7 +405,6 @@ def limbArrayRead (x : Nat) : Pure Limb := tarn_do
       let v : Limb := table[0]
       pos := wadd pos v
     return pos
-plain_kernel limbArrayRead
 
 def sharedTable (x : Nat) : Pure Nat := tarn_do
   let table := #[x, 1, 2, 3]
@@ -444,7 +413,6 @@ def sharedTable (x : Nat) : Pure Nat := tarn_do
     for i in [0:2] do
       acc := wadd acc (wadd table[i] table[wadd i 1])
     return acc
-plain_kernel sharedTable
 
 def readLane (xs : Array Nat) (i : Nat) : Pure Nat := tarn_do
   let some w ← Tarn.Core.preArray .bls12G1Msm xs 0 xs.size i | revert! stringPayload "msm"
@@ -455,18 +423,6 @@ def fourLanes (xs : Array Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
 
 def sharedInput (x : Nat) : Pure (Nat × Nat × Nat × Nat) := tarn_do
   return ← fourLanes #[x, 2, 3, 4, 5]
-plain_kernel sharedInput
-
--- Both programs should allocate one input buffer outside any loop.
-private def bufferLoopFlags : Ap → List Bool
-  | .ret _ => []
-  | .arr _ (.anew ..) k => false :: bufferLoopFlags k
-  | .loop _ _ _ _ _ _ b _ k => (bufferLoopFlags b).map (fun _ => true) ++ bufferLoopFlags k
-  | .join _ a b _ _ k => bufferLoopFlags a ++ bufferLoopFlags b ++ bufferLoopFlags k
-  | .arr _ _ k | .word _ _ k | .req _ _ _ _ k | .call _ _ _ _ k => bufferLoopFlags k
-
-#guard bufferLoopFlags sharedTable.raw == [false]
-#guard bufferLoopFlags sharedInput.raw == [false]
 
 -- A table of numerals is read where it is used. Named across a branch it would
 -- be a second array in the state of the code below, which has no layout.
@@ -478,7 +434,6 @@ def branchTable (x : Nat) : Pure Nat := tarn_do
     else s[1] := x
     s[0] := table[x]
     return wadd s[0] s[1]
-plain_kernel branchTable
 
 -- So is one of words.
 def branchWords (x : Nat) : Pure Nat := tarn_do
@@ -489,7 +444,6 @@ def branchWords (x : Nat) : Pure Nat := tarn_do
     else s[1] := x
     s[0] := table[x].val
     return wadd s[0] s[1]
-plain_kernel branchWords
 
 -- One entry that is computed keeps the array named: see sharedTable.
 def branchComputed (x : Nat) : Pure Nat := tarn_do
@@ -500,18 +454,6 @@ def branchComputed (x : Nat) : Pure Nat := tarn_do
     else s[1] := x
     s[0] := table[x]
     return wadd s[0] s[1]
-plain_kernel branchComputed
-
--- The arrays bound above the first branch.
-private def aboveBranch : Ap → Nat
-  | .arr _ _ k => aboveBranch k + 1
-  | .word _ _ k | .req _ _ _ _ k | .call _ _ _ _ k => aboveBranch k
-  | .ret _ | .join .. | .loop .. => 0
-
-#guard aboveBranch branchTable.raw == 1
-#guard aboveBranch branchWords.raw == 1
--- The buffer of the table and its three writes.
-#guard aboveBranch branchComputed.raw == 5
 
 run_meta do
   let nat := Lean.mkConst ``Nat
@@ -539,7 +481,6 @@ run_meta do
 def natBeqReturn (x : Nat) : Pure Bool := tarn_do
   if x = 0 then return false
   else return x == 1
-plain_kernel natBeqReturn
 
 -- Pure := bindings must not silently capture checked actions as delayed thunks.
 /--
@@ -573,13 +514,11 @@ example (x y : U256) : Pure U256 := tarn_do
 def nestedPureLet (x y : U256) : Pure Nat := tarn_do
   let z := wadd (← x + y).val 1
   return z
-plain_kernel nestedPureLet
 
 set_option backward.do.legacy true in
 def nestedPureLetLegacy (x y : U256) : Pure Nat := tarn_do
   let z := wadd (← x + y).val 1
   return z
-plain_kernel nestedPureLetLegacy
 
 -- Reset synthInstanceCache across Pure's wrapping Nat (+) removal/restoration.
 section NatCache
@@ -604,7 +543,6 @@ section PureName
 def pureRet (x : U256) : Pure U256 := tarn_do
   let y ← pure x
   return y
-plain_kernel pureRet
 
 /--
 error: Type mismatch

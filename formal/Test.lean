@@ -1,6 +1,4 @@
-import Test.ApPassTest
 import Test.DocSnippets
-import Test.FrameLengthTest
 import Test.KernelLimit
 import Test.ForwardTest
 import Test.CoreTest
@@ -10,16 +8,8 @@ import Test.NewtonSpecTest
 import Test.SpecTest
 import Test.StdDoTest
 import Test.StdlibTest
-import Test.AlgebraTest
-import Test.FactsTest
-import Test.GenTreeTest
 import Test.PrecompileTest
 import Test.PreludeTest
-import Test.ReadTest
-import Test.RefineArrTest
-import Test.RegionTest
-import Test.RelationsTest
-import Test.SatelliteTest
 import Test.SurfaceAbiTest
 import Test.SurfaceSafetyTest
 import Test.SwarTest
@@ -67,4 +57,3 @@ import Test.Tx.Vector
 import Test.Tx.Words
 import Test.Tx.Written
 import Test.TypesTest
-import Test.WordCopyTest

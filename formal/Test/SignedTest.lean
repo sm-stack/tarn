@@ -21,35 +21,31 @@ run_cmd do
 
 error! Negative (small : I128) (large : I256)
 
-def signedPair (x : I128) (y : I256) : May (I128 × I256) := kernel_do
+def signedPair (x : I128) (y : I256) : Tx (List Nat) := do
   if y < 0 then throw (Negative x y)
-  return (x / 2, y >>> 1)
+  return [(x / 2).val, (y >>> 1).val]
 
-def smaller (x : I128) (y : I256) : I256 :=
+def smaller (x : I128) (y : I256) : Pure I256 :=
   let a : I256 := ⟨x.val, x.bound⟩
-  if a ≤ y then a else y
+  pure (if a ≤ y then a else y)
 
 def lanes (a b : IntN 8) := (a % b, decide (a > b))
-plain_kernel lanes
 
-contract router [signedPair, smaller]
-plain_kernel router.entry
-
-/-- info: 'Tarn.SignedTest.router.entry.specialized.same' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms router.entry.specialized.same
+contract router [signedPair "signedPair(int128,int256)(int128,int256)", smaller]
 
 private def response (cd : Call) : Bool × List Nat :=
-  match router.entry cd with
-  | .ok words => (true, words)
-  | .error bytes => (false, bytes)
+  match router ⟨cd,0,false,0,⟨0,0,1,0,0,0,0,0,0,0,fun _ => 0,fun _ => 0,0⟩⟩
+      ⟨⟨fun _ => 0,fun _ => 0,0⟩,[]⟩ with
+  | .pure words _ => (true, words)
+  | .reverts bytes => (false, bytes)
+  | _ => (false, [1])
 
 private def input (selector : Nat) (args : List Nat) : Call :=
   let bytes := selectorBytes selector ++ args.flatMap wordBytes
   ⟨fun i => bytes[i]?.getD 0, bytes.length, 0, { hash := fun _ => 0 }⟩
 
-example : response (input 0xe39bd805 [W-7,6]) = (true, [2,0,0,W-3,3]) := by decide +kernel
-example : response (input 0xa5b1610b [W-7,W-6]) = (true, [1,0,0,W-7,0]) := by decide +kernel
+example : response (input 0xe39bd805 [W-7,6]) = (true, [W-3,3]) := by decide +kernel
+example : response (input 0xa5b1610b [W-7,W-6]) = (true, [W-7]) := by decide +kernel
 example : response (input 0xa5b1610b [2^127,0]) = (false, []) := by decide +kernel
 example : response (input 0xe39bd805 [W-2^127-1,0]) = (false, []) := by decide +kernel
 example : response (input 0xe39bd805 [1,W-1]) = (false, (Negative 1 (-1))) := by decide +kernel

@@ -1,4 +1,4 @@
-import Tarn.Surface.Library
+import Tarn.Prelude
 import Tarn.Swar.Pack4x64
 import Tarn.Swar.BinPack
 import Tarn.Swar.Fields
@@ -44,17 +44,17 @@ theorem zip4_eq {op : Nat → Nat → Nat} {x y z : Nat} (hz : z < 2^256)
 
 end Proof
 
-@[tarn_fact] theorem range4_of_guard {p x : Nat} (hp : p ≤ 2^63)
+theorem range4_of_guard {p x : Nat} (hp : p ≤ 2^63)
     (hx : x < 2^256) (guarded : inRange4 p x ≠ 0) : InRange4 p x :=
   (inRange_ok (k := 63) (n := 4) rfl (by decide) hp hx).mp guarded
 
-@[tarn_refine ←] theorem addLanes4_eq {p x y : Nat} (hp : p ≤ 2^62)
+theorem addLanes4_eq {p x y : Nat} (hp : p ≤ 2^62)
     (hx : x < 2^256) (hy : y < 2^256) (a : InRange4 p x) (b : InRange4 p y) :
     addMod4 p x y = addLanes4 p x y :=
   Proof.zip4_eq (z := addMod4 p x y) (op := Mod.add p)
     (Nat.mod_lt _ (Nat.two_pow_pos _)) (fun _ hi => addMod4_ok hp hx hy a b hi)
 
-@[tarn_refine ←] theorem xorLanes4_eq {x y : Nat} (hx : x < 2^256) (hy : y < 2^256) :
+theorem xorLanes4_eq {x y : Nat} (hx : x < 2^256) (hy : y < 2^256) :
     addBin x y = xorLanes4 x y := by
   apply Proof.zip4_eq (op := wxor) (Nat.xor_lt_two_pow hx hy)
   intro i _
@@ -110,7 +110,7 @@ theorem rounds {s n : Nat} (f : Nat → Nat) (hs : s < 16)
     rw [step, sv, ih g hg]
 end Proof
 
-@[tarn_refine ←] theorem scaleRounds4_eq {n s a b c d : Nat} (hn : n < 9) (hs : s < 16)
+theorem scaleRounds4_eq {n s a b c d : Nat} (hn : n < 9) (hs : s < 16)
     (ha : a < 4294967296) (hb : b < 4294967296) (hc : c < 4294967296) (hd : d < 4294967296) :
     split4 (packedRounds4 n s (join4 (a,b,c,d))) = scaleRounds4 n s (a,b,c,d) := by
   let f (i : Nat) := if i = 0 then a else if i = 1 then b else if i = 2 then c else d

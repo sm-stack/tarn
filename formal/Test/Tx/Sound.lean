@@ -145,9 +145,9 @@ theorem Sym.addrOK_lt (e : Env) (a : Sym) (h : a.addrOK = true) : a.den e < 2^16
 
 private theorem forkValStep {P : Prop} (cd : Call) (code : List Nat) (pc next d v : Nat)
     (st : List Nat) (mem : Nat → Nat) (hd : isDest code d = true)
-    (taken : Chosen v true →
+    (taken : v ≠ 0 →
       execI cd code .jumpi next ⟨pc, d :: v :: st, mem⟩ = .next ⟨d, st, mem⟩ → P)
-    (fall : Chosen v false →
+    (fall : v = 0 →
       execI cd code .jumpi next ⟨pc, d :: v :: st, mem⟩ = .next ⟨next, st, mem⟩ → P) : P := by
   by_cases hz : v = 0
   · exact fall hz (by simp only [execI, hz, ite_true])

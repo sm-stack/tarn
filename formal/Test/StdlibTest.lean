@@ -23,7 +23,6 @@ example : (Checked.mod 17 3 : May Nat) = .ok 2 := rfl
 def failWith (code : Nat) : May (List Nat) := kernel_do
   if code = 0 then revertString! "invalid"
   evmPanic! code
-plain_kernel failWith
 example : failWith 17 = .error overflow := rfl
 example : failWith 0 = .error (stringPayload "invalid") := rfl
 
@@ -32,7 +31,6 @@ def checkedMath (x y : U256) : May U256 := kernel_do
   let b ← Checked.sub a y
   let c ← Checked.mul b y
   Checked.div c y
-plain_kernel checkedMath
 
 def checks (x y : Nat) : Pure (List Nat) := tarn_do
   if y == 0 then evmPanic! 0x12
@@ -40,7 +38,6 @@ def checks (x y : Nat) : Pure (List Nat) := tarn_do
   if z = 2 then evmPanic! 0x11
   if z = 1 then revertString! "é"
   return [z]
-plain_kernel checks
 
 private def blank (len : Nat) : Call := ⟨fun _ => 0, len, 0, {hash := fun _ => 0}⟩
 example : checks 8 3 (blank 0) = .error overflow := by rfl'
@@ -55,7 +52,6 @@ example : reverse64 0x0123456789abcdef = 0xefcdab8967452301 := rfl
 example : reverse128 0x0102030405060708090a0b0c0d0e0f10 = 0x100f0e0d0c0b0a090807060504030201 := rfl
 example : reverse256 0x0102 = 0x0201 <<< 240 := rfl
 def reverseWord (x : Nat) := reverse256 x
-plain_kernel reverseWord
 
 buffer! State [valid : 1, point : 4, cache : 128]
 example : State.size = 133 := rfl
@@ -77,15 +73,12 @@ buffer! Bad [a : 0]
 def workspace (i x : Nat) : Pure (List Nat) := tarn_do
   let a ← State.write State.zeros (State.point i) x
   return [← State.read a (State.point 2)]
-plain_kernel workspace
 
 def direct (i x : Nat) : Pure (List Nat) := tarn_do
   let mut a := Array.replicate 133 0
   unchecked do
     a[wadd 1 i] := x
     return [a[3]!]
-plain_kernel direct
-example : workspace.kernel = direct.kernel := rfl
 
 table! squares : Array Nat := (Array.range 5).map (fun i => i*i)
 example : squares = (Array.range 5).map (fun i => i*i) := squares_eq
@@ -96,9 +89,6 @@ example : ∀ i, i < squares.size → squares[i]! < 17 := squares_lt
 example : squares = #[0,1,4,9,16] := rfl
 def lookup (i : Nat) : May (List Nat) := pure [squares[i]!]
 def literal (i : Nat) : May (List Nat) := pure [(#[0,1,4,9,16] : Array Nat)[i]!]
-plain_kernel lookup
-plain_kernel literal
-example : lookup.kernel = literal.kernel := rfl
 
 /-- error: a literal array has fewer than 2^32 entries, each below 2^256 -/
 #guard_msgs in
@@ -110,7 +100,6 @@ packedLayout! Header [n : u8, group keys : 2 * 4, group rows : n max 3 * 16,
 
 def unpack : Pure (List Nat) := Header.parse fun h => tarn_do
   return [h.keys 1, h.rows 0, h.tag, h.tail, ← le32 (h.keys 1), ← le128 (h.rows 0)]
-plain_kernel unpack
 
 private def packet (len n : Nat) : Call :=
   ⟨fun i => if i == 0 then n else if i == 5 then 7 else if i == 9 then 8 else
@@ -169,10 +158,9 @@ end Tarn.StdlibTest
 -- Exercise direct returns as well as operations bound inside a do block.
 namespace Tarn.CheckedTest
 open Tarn.Surface
-def product (a b : U256) : May U256 := Checked.mul a b
-def quotient (a b : U256) : Pure U256 := Checked.div a b
+def product (a b : U256) : Pure U256 := tarn_do return ← a * b
+def quotient (a b : U256) : Pure U256 := tarn_do return ← a / b
 contract router [product, quotient]
-plain_kernel router.entry
 end Tarn.CheckedTest
 
 namespace LibraryFrameTest
@@ -180,7 +168,4 @@ open Tarn Tarn.Surface
 attribute [internal] Tarn.Surface.ByteSwap.reverse32
 def swapped : Pure (List Nat) := tarn_do
   return [ByteSwap.reverse32 (← Pure.loadWord 0)]
-set_option tarn.scalarFrames true in
-plain_kernel swapped
-example : swapped.fns.length = 1 := by decide +kernel
 end LibraryFrameTest

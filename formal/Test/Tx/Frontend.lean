@@ -85,11 +85,7 @@ contract looping [each "each(uint256)(uint256)", loop "loop()(uint256)"]
 
 def bump (x : U256) : Tx U256 := Conditions.next x
 
-/--
-@ +1:48...52
-error: unsupported Tx primitive Conditions.next (Test.Tx.Conditions
--/
-#guard_msgs (substring := true, positions := true) in
+-- Imported methods elaborate both directly and after an explicit inline request.
 contract closed [each "each(uint256)(uint256)", bump "bump(uint256)(uint256)"]
 
 tx_inline Conditions.next

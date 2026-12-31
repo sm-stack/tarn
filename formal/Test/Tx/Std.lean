@@ -5,7 +5,7 @@ import Tarn.Tx.Rules
 import Tarn.Tx.Frame
 
 namespace Test.Std
-open Tarn hiding dispatch
+open Tarn
 open Tarn.Tx Tarn.Tx.Std
 
 storage! Slots { low : U128, high : U128, owner : Address, open_ : Bool, all : U256, by_ : Mapping Address U256 }
