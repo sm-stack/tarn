@@ -36,29 +36,28 @@ If `tarn` is not on `PATH`:
 
 ## Quick Workflow
 
-Commit the Lake package in `src/` alongside `Tarn.toml` and the Foundry test.
+Commit the Lake package in `src/` alongside `Tarn.toml` and any Foundry tests.
 
 ```sh
 tarn init mycontract && cd mycontract  # add --local when using a tarn built from source
 tarn doctor         # verify elan, Lean 4.36.0, Lake, Cargo, Foundry, and Tarn library
 tarn check          # fast elaboration + subset check (no bytecode or proof)
-tarn test           # stateless: fast build + [[test]] in revm (--fuzz N diffs vs Lean; --trace shows all reverts/frames)
-                    # with storage: rebuild if changed + forge test (--fast skips full search; -- passes flags to forge)
-tarn build          # layout search, kernel proof + 2 tamper rejections, then ABI and Solidity exports
-tarn test --profile # stateless: gas per call, opcode class, loop, and frame (--disasm [frame] lists instructions)
+tarn test           # runs [[test]] cases in revm (--fuzz N diffs vs Lean; --trace shows reverts/frames)
+                    # or rebuilds if changed + runs forge test (--fast skips full search; -- passes flags to forge)
+tarn build          # layout search, kernel proof + tamper rejections, then ABI and Solidity exports
+tarn test -- --gas-report            # Foundry per-method gas report (use evmrun prof for per-opcode/loop profiling)
 tarn audit --summary                 # ABI routing table, selectors, entry, safety notes, axioms (--expanded shows macro output)
 tarn audit --claim Spec.count_value   # premises, pins selected by the statement closure, and proof axioms
                     # (--strict-axioms also rejects Classical.choice; repeat --claim to check multiple theorems in one build;
                     # does not replay proofs)
-tarn audit          # verify library pins, scan sources, match bytes, replay with leanchecker --fresh
-                    # (stateless only: --checker leap replays in leap-kernel alone; --checker both runs dual-kernel replay;
-                    # pass deployed.hex to verify on-chain bytes; for stateful immutables, verify printed immutable words separately)
+tarn audit          # verify all 105 library pins, scan sources, match bytes, replay with leanchecker --fresh
+                    # (pass deployed.hex to verify on-chain bytes; for stateful immutables, verify printed immutable words separately)
 tarn deploy         # Forge deployment script (local simulation unless --rpc-url and --broadcast are passed)
 forge test -vv      # full Solidity/Foundry unit, differential, and fuzz suites
 ```
 
 - During iteration, use `tarn build --fast` (small search, no proof) or `--no-verify` (full search, no proof). `tarn build --proof-only` proves the already-built bytes without re-searching. `tarn build` selects the cheapest layout that passes proof verification, so its bytes can differ from `--no-verify`.
-- Stateless builds also emit `out/<name>.export.json` (selected frames and layout form) and `<name>.costs.json` (per-case gas and byte counts across compared plans). Inspect them; never hand-edit them.
+- `tarn build` writes deployment artifacts under `out/` (`Witness.hex`, `Witness.packed` for packed ROMs, `Creation.hex`, `I<Name>.sol`, `<Name>Deploy.sol`, and `bundle.json` for facet-split contracts). Proof sharding (`Tx/Obligation.lean`) and cached native `TxExport` run automatically with zero manifest knobs and zero TCB impact.
 - `--allow-oversize` (`build` and `test` only) permits runtimes exceeding 24,576 B for measurement. `tarn audit` and `tarn deploy` reject oversized code: never ship it.
 - Bound laptop resources:
   `export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2`
@@ -86,7 +85,7 @@ Verify every item before considering a contract finished. See [Idiomatic Tarn](h
 - **Supported**: `U256`, `I8`..`I256`, `Address`, `Bool`, `Bytes32`, calldata arrays, `if`, bounded `for i in [0:n]` with `break`, ordinary helper definitions, wrapper `structure`s around words. Use `CallBytes` for calldata bytes. Storage types include `Mapping K V`, `Vector T n`, `Core.req`, and memory `Array U256` (`Array.replicate n 0` or push-loop with `Checked.get`/`Checked.set`).
 - **Rejected**: `Nat` arithmetic on `.val`, `Int`, recursive helpers (including over `List`), `while`, `try`, `return` inside a loop, `match` on a branch-dependent `Option`, `IO`, `StateM`.
 - **Rejected in `Tx` only**: helpers over user-defined type classes. **Rejected in `Pure` only**: monad-polymorphic helpers.
-- `set_option tarn.unroll 4` (power of two, `Pure` projects only) unrolls dynamic-count loops; short loops can regress in gas, so measure with `tarn test --profile`.
+- `set_option tarn.unroll 4` (power of two, in `src/Main.lean` only; forbidden in `lakefile.toml`) unrolls dynamic-count `Pure` loops; short loops can regress in gas, so measure on representative calls with `tarn test -- --gas-report` or `evmrun prof`.
 - `Nat` is for loop indices, constants, and specs. Always bound caller-controlled loop counts explicitly because the EVM model is gasless.
 - `tarn audit` rejects `sorry`, `native_decide`, `axiom`, and local typeclass instances over Tarn library types alone (such as redefining `+` on `U256`).
 
@@ -127,13 +126,13 @@ contract [add]
 
 ## `Tarn.toml` & Testing Conventions
 
-Place all top-level keys (`name`, `entry`, `optimizer_runs`, `theorems`, `proof_split_segments`) **above** the first `[build]`, `[[test]]`, or `[[profile]]` table.
+Place all top-level keys (`name`, `entry`, `constructor`, `immutables`, `opt`, `max_regress`, `fork`, `join_after`, `namespace`, `optimizer_runs`) **above** the first `[weights]`, `[[test]]`, or `[[profile]]` table. `Tarn.toml` rejects unknown keys (there is no `[build]` table and no `frames`, `split`, `external_rom`, `theorems`, or `proof_split_segments` key).
 
 - **Built-in revm tests (`[[test]]`)**: Use `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
-- **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it, `tarn build` ranks by `[[test]]`.
-- **Foundry tests**: run `tarn build` (writes `out/I<Name>.sol` and `out/<Name>Deploy.sol`) and run `forge test` for full unit, differential, and fuzz suites.
-- **Frames**: omit `frames` initially. `tarn build` discovers reusable helpers and adopts them only with a valid proof and when no case regresses in gas (so give every method a case). Any explicit `frames` list (including `[]`) disables auto-discovery. The optimizer automatically inlines frames at call sites where cheaper; manifests containing the removed `inline` key are rejected.
-- **Oversized contracts (>24,576 B, EIP-170)**: for stateless projects, set `[build] split = "auto"` and mark cold stages `@[internal]`. Stateful projects need no manifest key: the build shares repeated code automatically and, if still oversized, moves methods into `DELEGATECALL` facets behind a router.
+- **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection. Without `[[profile]]`, `tarn build` ranks by `[[test]]` (or `[weights]` for stateful methods).
+- **Foundry tests**: run `tarn build` (writes `out/I<Name>.sol` and `out/<Name>Deploy.sol`) and run `tarn test` or `forge test -vv` for full unit, differential, and fuzz suites (`tarn test -- --gas-report` prints per-method gas).
+- **Frames & code sharing**: `tarn build` automatically discovers reusable helpers (and respects `@[internal]`), adopting shared frames only with a valid proof and without gas regressions.
+- **Oversized contracts (>24,576 B, EIP-170)**: zero manifest keys needed. `tarn build` automatically shares repeated code, runs a fast-path scout for large contracts, and if still oversized either moves methods into `DELEGATECALL` facets behind a router (`out/bundle.json`) or packs constant tables / code pages into `STOP`-prefixed data accounts (`out/Witness.packed`).
 
 ## Do Not
 
@@ -142,7 +141,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `theorems`, `proof_
 - **Never** report a source-level Lean lemma as a bytecode theorem. Check the `machine` line of `tarn audit --claim` to confirm it reaches `Tarn.EVM.Runs` or `Tarn.EVM.RunsBundle`.
 - **Never** use `unchecked do`, `open scoped Tarn.Surface.Unchecked`, or `CallArray.getUnchecked` merely to silence a checked-arithmetic or bounds panic without proving the bound.
 - **Never** hand-edit generated files: `out/` and in `src/` `Witness*`, `Creation.lean`, and `Bundled*`.
-- **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit pinned core files (`formal/Tarn/{Lang,Plain,Tx/Tree,Machine,Core,Check}.lean`).
+- **Never** add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to compilation proofs, and never casually edit pinned TCB files (Two-Tier Minimal TCB: 13 Tier 1 core semantics files / 1,863 LOC; 12 Tier 2 optional spec & standard library files / 908 LOC including `Surface/Return.lean` and `Bn254.lean`; 2 Proved integrity files / 1,050 LOC; 78 HashOnly files = 105 pins total).
 
 ## Current Scope & Trust Boundary
 
@@ -163,4 +162,4 @@ In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks) (each REA
 Load these files only when needed:
 - `references/stateful-contracts.md`: `storage!`, `struct!`, `event!`, `error!`, `interface!`, `Tarn.Tx.Std`, memory arrays, constructors, facets, and specs with `Tarn.Tx.Claims`, `tarn_spec`, and bytecode lifts.
 - `references/tarn-do-and-abi.md`: exact surface types, `CallArray`, strict ABI rules, `tarn.unroll`, `packedLayout!`, `Cursor`, `buffer!`, `table!`, precompiles.
-- `references/verification-and-spec.md`: `Tarn.Tx.Spec.Auto` predicates & bytecode lifts, `vcgen` loop proofs, `leanSPHINCS-160` bridge pattern, Foundry tests, and live `tarn audit`.
+- `references/verification-and-spec.md`: `Tarn.Tx.Spec.Auto` predicates & bytecode lifts, `tarn_spec` and `vcgen` loop proofs, `leanSPHINCS-160` bridge pattern, Foundry tests, and live `tarn audit`.

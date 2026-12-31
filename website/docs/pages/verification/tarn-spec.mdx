@@ -51,8 +51,7 @@ In `src/Spec.lean`, state the contract behavior using ordinary Lean types (`Nat`
 import Main
 import Tarn.Tx.Spec.Auto
 
-open Tarn Tarn.Surface Std.WP
-set_option experimental.vcgen true
+open Tarn Tarn.Surface
 
 -- Pure mathematical specification (Lean core only, no Tarn frontend types)
 def addSpec (a b : Nat) : Nat := a + b
@@ -109,15 +108,20 @@ Compose your source-level proof with `Verified.bytecode` (via the three one-line
 
   Neither `safeAdd`, `tarn_do`, nor `Checked` remains in the final statement.
 
-### 5. Register in `Tarn.toml` and run `tarn audit`
+### 5. Inspect with `tarn audit --claim`
 
-List your theorem names at the top of `Tarn.toml` (above any `[build]` or `[[profile]]` table):
+Ensure `"Spec"` is in `roots` in `src/lakefile.toml` (included by default from
+`tarn init`) and inspect your specification theorems directly:
 
-```toml [Tarn.toml]
-theorems = ["safeAdd_succeeds", "safeAdd_reverts"]
+```sh
+tarn audit --claim Spec.safeAdd_succeeds --claim Spec.safeAdd_reverts
 ```
 
-`tarn audit` replays every listed theorem in a fresh Lean kernel (`leanchecker --fresh`) and prints its exact transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`, while `Verified.bytecode` and `Verified.encodedCall` stay strictly on `[propext, Quot.sound]`).
+`tarn audit --claim` compiles `Spec.lean` once for all listed theorems, reports
+their premises, pinned definitions, transitive closure, and exact proof axioms
+(`Pure` triples via `Std.WP` inherit `Classical.choice`, while `Tx` specs proved
+with `tarn_spec` and `Verified.bytecode` / `Verified.encodedCall` stay strictly
+on `[propext, Quot.sound]`).
 
 ## `Tarn.Tx.Spec.Auto` reference
 
@@ -169,7 +173,11 @@ theorem newton_spec (d coeff linear : U256) :
 
 Scope note: `newton_spec` proves the exact integer final step, no-overflow bounds, and `|y - prev| <= 1` on success. It permits arithmetic panics and iteration exhaustion, and makes no claim about real-valued root convergence.
 
-On Lean 4.36, `vcgen` requires `set_option experimental.vcgen true` and may need adjustments across future Lean upgrades. For satellite-pinned theorems, supply the code assumptions before applying a lift. For an `entry.response` theorem, connect it to `Outcome.of` first.
+On Lean 4.36, `tarn_spec` handles straight-line `Pure` triples automatically
+(invoking `vcgen` internally), while explicit `vcgen invariants` for `Pure`
+loops uses `set_option experimental.vcgen true`. For pinned-code theorems,
+supply the code assumptions before applying a lift. For an `entry.response`
+theorem, connect it to `Outcome.of` first.
 
 ## Canonical calls at Level 1
 

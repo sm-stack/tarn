@@ -7,22 +7,27 @@ to build a project. Read the statement before interpreting its scope.
 
 ## Trace a project
 
-1. The project driver reads `Tarn.toml`, resolves the library and prepares
-   a project-local Lake workspace. The toolchain is Lean v4.36.0.
-2. [Export.lean](../../src/project/Export.lean) imports the user's module,
-   applies frame policy and asks the frontend for the external entry.
-   [Inspect](../../src/project/inspect.rs) uses the specification export.
-3. The [reader](reader.md) recognizes computations and produces a kernel
-   with an equation connecting it to the source. Export serializes the
-   graph and records source locations for diagnostics.
-4. Rust searches representations and layouts. Each successful candidate
-   includes the evidence needed to check its bytecode.
-5. The driver selects an eligible runtime or [bundle](auto-partitioning.md).
-   Manifest cases can influence this selection.
-6. [Verification](kernel-check.md) generates Lean modules from the
-   selected artifacts. The final theorem names the original entry.
-7. [Audit and deployment](packaging.md) bind proof, artifact and supplied
-   bytes. Deployment adds obligations about the actual chain.
+1. The project driver reads `Tarn.toml`, resolves the library from
+   `src/lakefile.toml`, and prepares the project's Lake package in `src/`.
+   The toolchain is Lean v4.36.0.
+2. The unified reader elaborates `src/Main.lean` (`import Tarn`, `Pure ⊂ View ⊂ Tx`,
+   `contract [...]`), proves its source equation, and exports the graph via
+   `.lake/TxExport.lean`. For large (`Main.olean >= 16 MiB`) or staged entries,
+   `src/project/tx.rs` compiles `TxExport` through Lake's native executable
+   cache (`--rehash`, `-O0`) instead of `lean --run`, falling back to the
+   interpreter only on native build failure (zero TCB impact).
+3. Rust searches representations, stack schedules, and layouts. Each candidate
+   includes the witness needed to verify its bytecode.
+4. For contracts exceeding EIP-170 (24,576 B), the driver automatically shares
+   code, packs page/ROM accounts (`Witness.packed`), or splits methods into
+   `DELEGATECALL` facets behind a router (`facets.rs`), with no manifest knobs.
+5. [Verification](kernel-check.md) shards proof declarations in source order
+   under the unified obligation protocol (`Tx/Obligation.lean`) and checks them
+   in Lean's kernel (`src/Statements.lean`), stating the final theorem against
+   the original entry.
+6. [Audit and deployment](packaging.md) check all 105 pins across the two
+   semantic reading tiers, replay every proof in a fresh `leanchecker` kernel,
+   and compare supplied runtime bytes against `Verified.code`.
 
 The graph commands also work independently. A worked example can export
 a named kernel, invoke `tarn lean` directly and provide its own statements.
@@ -55,7 +60,7 @@ The following modules answer different review questions.
 | Which entry, imports and handlers participate? | Project manifest, user modules and `tarn audit --summary` |
 | What does a surface operation compute? | `PreludeSpec`, `Types`, `Pure`, `Cursor` |
 | What input checks run? | Expanded wrapper and `PreludeABI` |
-| What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn`, `RawReturn` |
+| What output reaches the caller? | Entry, `asWords` or `response`, `Surface/Return.lean` (`DynamicReturn`, `RawReturn`) |
 | Can subcall failure be accepted? | `Precompiles` and each explicit `tryWord` |
 | What constitutes a call and its result? | `Lang`, `Plain` |
 | How do the bytes execute? | `Machine` over `Tx/Tree`, including chain inputs and fuel |

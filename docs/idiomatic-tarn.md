@@ -268,19 +268,17 @@ manual micro-optimizations in source:
 If two semantically equivalent statement orderings produce materially different
 gas, report it as a compiler bug rather than working around it in source.
 
-Without any tuning keys in `Tarn.toml`, a stateful build automatically:
+Without any tuning keys in `Tarn.toml`, a build automatically:
 
 - inlines helpers and shares duplicated code
   [when the contract exceeds the EIP-170 limit](user-guide.md#a-contract-over-the-limit),
 - uses binary search on selectors once a contract has enough methods,
-- moves methods into facets behind a `DELEGATECALL` router if code still exceeds
-  24,576 bytes (`Statements.lean` then imports `Bundled`, adding about 2,900 gas
-  per moved method call; small methods that still fit stay in the router),
-- chooses how to partition its own proof (import `Witness` and state
-  `Verified.bytecode` without naming internal generated parts).
-
-In a stateless project, enable automatic satellite splitting with
-`split = "auto"` under `[build]`.
+- partitions oversized contracts automatically (into packed accounts/ROMs or
+  facets behind a `DELEGATECALL` router when code still exceeds 24,576 bytes;
+  for facet splits, `Statements.lean` imports `Bundled`, adding about 2,900 gas
+  per moved method call, while small methods that fit stay in the router),
+- chooses how to shard its own proof via `Tx/Obligation.lean` (import `Witness`
+  and state `Verified.bytecode` without naming internal generated parts).
 
 Only supply workload information the compiler cannot infer: relative method call
 frequencies (`[weights]`, `[[profile]]`), expected calls per deployment
@@ -392,7 +390,7 @@ tx_constructor create := construct
 ```
 
 And this is `src/Spec.lean`, with `"Spec"` added to `roots` in
-`formal/lakefile.toml`:
+`src/lakefile.toml`:
 
 ```lean
 import Statements

@@ -134,9 +134,11 @@ contract.
   older) is supported. `tarn doctor` fails on a mismatch. Leave `ELAN_TOOLCHAIN`
   unset so it does not override `lean-toolchain`.
 - **The `tarn` binary and Lean library must come from the same revision.** The
-  binary pins the SHA-256 of 29 library files for a stateless project, and 68
-  more (97 total) for a stateful project. `tarn audit` rejects any library that
-  differs by even a single byte (including comments).
+  binary pins the SHA-256 of **105 library files** across two reading tiers
+  (13 Tier 1 core compiler semantics files / 1,863 lines, 12 Tier 2 optional
+  spec and library files / 908 lines), 2 proved integrity files (1,050 lines),
+  and 78 hash-only frontend and proof-production files. `tarn audit` rejects
+  any library that differs by even a single byte (including comments).
 - **Pre-1.0 compatibility.** Before 1.0, releases do not promise source,
   statement, pin, or bytecode stability across versions. Release notes document
   any required migration steps.
@@ -155,18 +157,15 @@ and caches the result locally.
 | --- | --- |
 | Lean source | Yes (comments and separate lemmas do not change the compiled graph) |
 | Tarn revision | Yes, even when no pinned files change (the optimizer is not pinned) |
-| `optimizer_runs`, `[build]`, `[[test]]`, `[[profile]]` | Yes (stateless projects) |
-| `optimizer_runs`, `fork`, `opt`, `join_after`, `[weights]` | Yes (stateful projects) |
+| `optimizer_runs`, `fork`, `opt`, `max_regress`, `join_after`, `[weights]`, `[[test]]`, `[[profile]]` | Yes |
 | `--runs`, `--opt`, `--fast` | Yes, for that build only (record permanent settings in `Tarn.toml`) |
-| `-j`, `--opt-jobs` | Not intended to: ties are broken deterministically |
-| `--trial-memory`, `TARN_TRIAL_MEMORY_MB` | Yes, if a trial exceeds the memory limit (the build prints `Search not complete`) |
 
-No manifest key sets a wall-clock timeout for Lean. Stateless builds discard a
-candidate layout when an equation exceeds Lean's kernel heartbeat limit. Because
-heartbeats count deterministic work rather than elapsed time, slower or busy
-machines select the same layouts. Only the source can change this limit via
-`set_option tarn.kernelHeartbeats` (stateless or stateful). Bytecode output is
-not guaranteed to be identical across different host platforms.
+No manifest key sets a wall-clock timeout for Lean. Candidate layouts are
+bounded by deterministic work limits (such as Lean's kernel heartbeats) rather
+than elapsed wall-clock time, so slower or busy machines select the same
+layouts. Only the source can change the kernel heartbeat limit via
+`set_option tarn.kernelHeartbeats`. Bytecode output is not guaranteed to be
+identical across different host platforms.
 
 A changed pin does not necessarily mean bytecode changed, and unchanged pins do
 not guarantee identical bytecode. Pins identify the trusted definitions used to
@@ -174,15 +173,14 @@ state and check the theorem.
 
 ### Reproducing a deployment
 
-Archive the following with every deployed contract release: the Lean source,
-`Tarn.toml`, the full Tarn commit SHA, any CLI build flags used, and the SHA-256
-of the deployed runtime.
+Archive the following with every deployed contract release: the Lean source
+(`src/`), `Tarn.toml`, the full Tarn commit SHA, any CLI build flags used, and
+the SHA-256 of the deployed runtime.
 
 If you also preserve the generated witness artifacts, auditors can verify the
-proof without re-running the layout search. In a stateful project, commit `out/`,
-`src/Witness.lean`, `src/Witness/` (when present), `src/Witness.hex`,
-and `src/Creation.lean` (removing those entries from the `.gitignore` written
-by `tarn init`). In a stateless project, archive `out`.
+proof without re-running the layout search. Commit `out/`, `src/Witness.lean`,
+`src/Witness/` (when present), `src/Witness.hex`, and `src/Creation.lean`
+(removing those entries from the `.gitignore` written by `tarn init`).
 
 Using the `tarn` binary from that commit in a clean checkout:
 

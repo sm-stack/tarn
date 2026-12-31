@@ -100,18 +100,11 @@ and padding.
 
 ## Sharing helpers across call sites
 
-Set `frames = "auto"` under `[build]` to discover reusable helpers reachable
-from the entry, or list qualified names. This has the same effect as marking
-each helper `@[internal]`.
-
-```toml [Tarn.toml]
-[build]
-frames = ["Sphincs.wots", "Sphincs.forest"]
-```
-
-The optimizer may still expand a frame at some of its calls where that is
-cheaper. Without a list `tarn build` compares the discovered helpers with your
-own annotations. See the [`Tarn.toml` Manifest](/reference/manifest#build).
+Mark a reusable helper `@[internal]` when you want to suggest keeping it as a
+shared frame. Tarn otherwise decides automatically which helpers to inline and
+which repeated code blocks to share based on `optimizer_runs`, `opt`,
+`max_regress`, `[weights]`, and the EIP-170 size limit, with no `[build]`
+manifest section required. See the [`Tarn.toml` Manifest](/reference/manifest).
 
 ## Check what was generated
 

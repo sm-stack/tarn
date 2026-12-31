@@ -4,9 +4,12 @@ Guidance for AI coding agents working in this repository.
 
 ## Project Overview
 
-An optimizing compiler for what a Solidity `pure` function may compute, plus
-precompile calls. The function is written in Lean; the compiler returns EVM
-bytecode and a Lean theorem that the bytecode computes the Lean source.
+A formally verified optimizing compiler from Lean 4 to EVM bytecode covering the
+unified effect hierarchy (`Pure ⊂ View ⊂ Tx`: calldata computations, storage,
+transient storage, events, precompiles, constructors, immutables, and external
+calls). Contracts are written in Lean (`import Tarn`, `tarn_do`, `contract [...]`);
+the compiler returns EVM bytecode and a kernel-checked Lean theorem that the
+bytecode computes the Lean source.
 
 Decisions already made; do not reopen them without being asked:
 
@@ -25,10 +28,13 @@ Decisions already made; do not reopen them without being asked:
 - The lower check connects code to a lowered computation. The upper
   check establishes agreement with the source.
 
-Projects support typed ABI methods, word and modular arithmetic, loops,
-early exits, arrays, hashes, precompiles, ROM and split deployments.
-Scalar proofs use a kernel of words. Array proofs use an array-aware
-copy and `RefineArr`. The Yul fragment path has only a Rust check.
+Projects use one unified Lake package in `src/` and support typed ABI methods,
+word and modular arithmetic, loops, early exits, arrays, storage, events,
+external calls, hashes, precompiles, packed ROM/page accounts, and automatic
+facet splitting. Proof sharding uses one unified obligation protocol
+(`Tx/Obligation.lean`), and large or staged entries compile `.lake/TxExport.lean`
+through Lake's native executable cache (zero TCB impact, zero user knobs).
+The Yul fragment path has only a Rust check.
 
 ## Commands
 
@@ -120,8 +126,11 @@ helpers `@[internal]`.
 Tarn checks and inlines ordinary pure Lean helpers automatically. Declare
 custom errors with `error!`. Closed frames are enabled by default.
 
-Keep `Tarn.Tx.Spec.Auto` in separate user proof files. On Lean 4.36, enable
-`set_option experimental.vcgen true` to use `vcgen`. For calls satisfying
+Keep `Tarn.Tx.Spec.Auto` in separate user proof files (`src/Spec.lean`). Use
+`tarn_spec` for both `Pure` and `Tx` specifications (`tarn_spec` invokes `vcgen`
+automatically for `Pure` triples; `Pure` loop invariants can also use
+`vcgen invariants` under `set_option experimental.vcgen true` on Lean 4.36).
+For calls satisfying
 `P`, `OnSuccess P x Q` and `Refines P x spec` allow even an unconditional
 revert. `Succeeds P x Q` requires a return satisfying `Q`, and
 `RefinesTotal P x spec` requires a return equal to `spec cd`.
@@ -232,14 +241,21 @@ over the limit after that too becomes a router and facets (`facets.rs`), with a
 theorem of such a bundle is in `Bundled/Theorem.lean`. `Bundled/Constructor.lean` has
 `Bundled.create`, the constructor of Main after a test of each facet's code hash,
 and `Statements.lean` states `tx_deploys` of it. `Bundled.lean` imports both and
-has nothing else, so that each is replayed by itself. The Lake package in `formal/` supplies
-`Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
+has nothing else, so that each is replayed by itself. The Lake package in `src/` supplies
+`Main.lean`, `Statements.lean`, and `Spec.lean`. Reserve `Witness.lean`, `Witness.hex`, and
 `Creation.lean` for generation, `Bundled.lean` with `Bundled/` where the contract
 is split, and `Witness/` for generated proof modules. Lean assigns work in
-source order using the weights in `Tx/Obligation.lean`. Data checks one bin
+source order using the weights in `Tx/Obligation.lean` (zero user knobs). Data checks one bin
 locally and reports zero siblings. For larger proofs `Part1.lean` and each
 sibling import only Data. The join imports all siblings and uses their
-declarations by name. The same protocol covers router, facet and page proofs.
+declarations by name. The same protocol covers router, facet, and page proofs.
+For large (`Main.olean >= 16 MiB`) or staged entries, `src/project/tx.rs` builds
+`.lake/TxExport.lean` through Lake's native executable cache (`--rehash`,
+`moreLeancArgs = ["-O0"]`, `.lake/build/bin/TxExport`) instead of running
+`lean --run`, falling back to `lean --run` only if native compilation fails;
+small entries stay on `lean --run` to avoid link overhead. Both native
+`TxExport` and `Tx/Obligation.lean` sit outside the TCB: Lean's kernel still
+verifies every generated proof term.
 The audit checks the modules listed by `written` in `tx.rs` and refuses other
 sources there. `TARN_PARTS=0,3` lowers the bin weight to three for tests.
 The first field is ignored. With
@@ -418,9 +434,8 @@ What an audit still trusts:
   the project and are read before their proofs are replayed. The hashes say that
   a file was the same before and after, and not that nobody changed it in
   between and back;
-- the objects in `.tarn` of a stateless project: remove `.tarn` from a tree that
-  others built before you audit it. Those of the library store are held to
-  their seal alone;
+- compiled objects under `src/.lake` from third-party trees: remove `src/.lake`
+  before auditing an untrusted tree built by others;
 - for `--summary` and `--expanded`, the objects of the library, a clone of Lake's
   included. They refuse a module of another package before they build, as an
   audit does;

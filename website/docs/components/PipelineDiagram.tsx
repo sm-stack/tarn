@@ -125,14 +125,14 @@ const stages: Stage[] = [
   },
   {
     id: 'kernel',
-    title: 'Core Semantic TCB',
+    title: 'Two-Tier Minimal TCB',
     node: 'Lean kernel',
     trustLabel: 'Pinned checker',
-    count: '5 files + checker',
+    count: '13 Tier 1 files (1,863 LOC)',
     parts: [
       <>
         <code>Machine</code> · <code>Tx/Tree</code> · <code>Lang</code> · <code>Plain</code> ·{' '}
-        <code>Core</code> · <code>Check</code>
+        <code>Core</code> · <code>Tx/*</code>
       </>,
       <>Lean 4.36 kernel</>,
       <code key="c">[propext, Quot.sound]</code>,
@@ -140,12 +140,14 @@ const stages: Stage[] = [
     summary: (
       <>
         A checker written in Lean and proved sound once checks the witness for the chosen bytes.
-        Lean’s kernel evaluates it, segment by segment, with <code>decide +kernel</code>.
+        <code>Tx/Obligation.lean</code> shards large proofs automatically, and Lean’s kernel
+        evaluates every obligation with <code>decide +kernel</code>.
       </>
     ),
     points: [
       <>
-        <code>tarn audit</code> pins all five files to the CLI build automatically.
+        <code>tarn audit</code> verifies all 105 SHA-256 pins (13 Tier 1 core files, 12 Tier 2
+        optional spec/library files, 2 proved integrity files, 78 hash-only files).
       </>,
       <>
         The compilation theorem depends on exactly <code>[propext, Quot.sound]</code>. No{' '}

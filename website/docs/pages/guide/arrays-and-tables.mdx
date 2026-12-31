@@ -135,15 +135,16 @@ A stateful contract imports `Tarn.Surface.Table` and reads the same way, with
 `Core.tableGet` in `Tx` or `Query`. The table lies behind the code of the
 contract, and one `CODECOPY` reads an entry.
 
-## Moving tables out of the runtime
+## Large tables and packed ROM accounts
 
-Set `external_rom = true` under `[build]` to move packed literal lookups
-from inline `CODECOPY` to `EXTCODECOPY` against a separate data contract.
-This saves main runtime space at the cost of a cold account access on the
-first lookup. It is a setting of stateless projects.
+Constant tables from `table!` are placed inline behind the runtime code by
+default and read via `CODECOPY`. When a contract and its tables exceed the
+24,576 B EIP-170 limit, the unified build automatically partitions large tables
+into STOP-prefixed ROM accounts (`out/Witness.packed`) read via `EXTCODECOPY`
+with no `[build]` manifest key required.
 
 :::info
-The bytecode theorem then assumes the exact ROM bytes at the address printed
-by `tarn build`. Audit both runtimes at the same block with
-`tarn audit deployed.hex deployed.rom.hex`.
+When the build emits packed ROM accounts, the bytecode theorem assumes the exact
+ROM bytes at each pinned address. `tarn deploy` installs the ROM accounts before
+the main runtime; audit every deployed address at the same block.
 :::

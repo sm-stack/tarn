@@ -53,11 +53,13 @@ zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 
 ## Current scope
 
+One unified language (`import Tarn`, `Pure ⊂ View ⊂ Tx`) covers both:
+
 - **[Stateful `Tx` contracts](/getting-started/stateful)**: storage, transient
   storage, events, `msg.sender`, constructors, immutables, and external calls
   (such as ERC-20, Morpho Blue, Safe v1.4.1, and vaults). Added after
   `v0.1.0-beta.1`, so build `tarn` from source.
-- **Stateless `Pure` contracts**: post-quantum signature verifiers, ZK
+- **Stateless `Pure` methods and verifiers**: post-quantum signature verifiers, ZK
   verifiers, DeFi math kernels, storage-proof verifiers, and ECDSA verifiers.
 
 **Hegota Frame transactions (EIP-8141)** are on the

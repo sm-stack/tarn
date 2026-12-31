@@ -15,8 +15,8 @@ and replays the entire import closure from scratch with `leanchecker --fresh`.
 1. **Verify the on-chain bytes and proof replay (`tarn audit`)**: confirms exact byte equality with `Verified.code`, checks every [pinned library file](#library-pins), enforces exact axioms `[propext, Quot.sound]`, and replays the compiled proof in a fresh kernel.
 2. **Check the external ABI surface (`tarn audit --summary`)**: compares every Solidity signature, 4-byte selector, Lean handler, and calldata head/slot offset against the intended interface.
 3. **Read the specification (not the bytecode)**:
-   - At **Level 1**: read your Lean handlers in `Main.lean` (for canonical `contract` calls, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to each handler).
-   - At **Level 2 / Level 3**: read the mathematical `Spec` theorem listed in `Tarn.toml` or the EthLib `Composition.lean` theorem; your `Main.lean` implementation drops out of the statement.
+   - At **Level 1**: read your Lean handlers in `src/Main.lean` (for canonical `contract` calls, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to each handler).
+   - At **Level 2 / Level 3**: inspect your `Spec` theorem with `tarn audit --claim Spec.my_theorem` or review the EthLib `Composition.lean` theorem; your `src/Main.lean` implementation drops out of the statement.
 
 ## Run an audit
 
@@ -28,7 +28,7 @@ cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
-Without an argument, `tarn audit` checks `out/<name>.hex`. Always fetch the
+Without an argument, `tarn audit` checks `out/Witness.hex`. Always fetch the
 **runtime** code at the target address (for proxies, fetch the implementation).
 Code over the EIP-170 limit of 24,576 B is refused: a build with
 [`--allow-oversize`](/reference/cli#code-over-the-size-limit) is for measuring only.
@@ -59,13 +59,14 @@ without replaying proofs; run `tarn audit` for full fresh kernel replay.
 Full audit checks all 105 SHA-256 pins and source origins. The two reading tiers
 are independent of the import groups (31 shared pins and 74 additional pins).
 
-- **Tier 1** includes 13 core compiler semantics files (1,863 lines).
-- **Tier 2** includes 12 optional spec and library files (908 lines).
-  Both tiers undergo token scans. Six field, calldata and standard library
-  files also prohibit instances and attributes.
-- **Supply-chain integrity** covers two scanned, proved files including
-  `Check.lean`, plus 78 hash-only files covering the frontend and proof
-  production. Lean replays the imported proofs.
+- **Tier 1 (core compiler semantics)**: 13 files (1,863 lines).
+- **Tier 2 (optional spec and standard library)**: 12 files (908 lines, including
+  `Surface/Return.lean` and `Bn254.lean`). Both tiers undergo token scans; the
+  six field, calldata, and standard-library files (`Tx/Field`, `Tx/Place`,
+  `Tx/Std`, `Tx/Std/*`) also prohibit instances and attributes.
+- **Supply-chain integrity**: 2 scanned `Proved` files (`Check.lean` and
+  `Proof/WordBounds.lean`, 1,050 lines), plus 78 `HashOnly` files covering
+  frontend elaborators and proof production. Lean replays every imported proof.
 
 Use `tarn audit --claim Statements.Verified.bytecode` to find which definitions
 the statement actually reaches. Read any reached definitions in integrity-only
@@ -98,11 +99,10 @@ Audit passed · CurveStableSwap · 2272 B identical to Verified.code
   Compiled kernel type checked · fresh replay of all modules
 ```
 
-## Bundles and external ROM
+## Split contracts and packed accounts
 
-- **Satellite bundles**: fetch `cast code` at Main and every satellite address
-  at the same block and verify each runtime.
-- **External ROM**: run `tarn audit deployed.hex deployed.rom.hex`.
+- **Facet routers and packed page/ROM bundles**: verify `cast code` at the main
+  runtime and every facet, page, or ROM address at the same block.
 - **EIP-7702**: verify that pinned addresses do not delegate to unexpected code.
 
 ## Carry a stateful project to EthLib

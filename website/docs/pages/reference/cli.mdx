@@ -6,7 +6,8 @@ showAskAi: false
 
 # CLI Commands [The `tarn` binary, command by command]
 
-Run `tarn` beside a project's `Tarn.toml`. The Lake package lives in `src/` and runtime files go to `out/`.
+Run `tarn` beside a project's `Tarn.toml`. The Lake package lives in `src/` and
+compiled outputs go to `out/`.
 
 ```text
 Usage: tarn <command> [options]
@@ -14,25 +15,25 @@ Usage: tarn <command> [options]
   init     Create a project
   check    Elaborate the source and check that Tarn supports it. No code
   build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
-  test     Run the [[test]] cases in revm, or measure them with --profile
+  test     Run manifest cases and Forge tests
   audit    Replay the proof afresh and compare deployed bytes with it
-  deploy   Check the proof and run the CREATE2 deployment script in Forge
+  deploy   Check the proof and run the deployment script in Forge
 
   doctor   Check the tools, the pinned Lean version and the Tarn library
 ```
 
-`tarn <command> --help` lists the options of one.
+`tarn <command> --help` lists the options of any command.
 
 :::note[Coming from v0.1.0-beta.1]
-Five commands are gone. Each prints what to run in its place, and runs nothing.
+Five commands were removed. Each prints its replacement and exits with code 2.
 
 | Before | Now |
 | --- | --- |
-| `tarn verify` | `tarn build`, or `tarn build --proof-only` for the bytes already built |
-| `tarn inspect` | `tarn audit --summary`, `--expanded` or `--claim` |
-| `tarn export --sol` | `tarn build` writes the files once the proof is checked |
+| `tarn verify` | `tarn build`, or `tarn build --proof-only` for already-built bytes |
+| `tarn inspect` | `tarn audit --summary`, `--expanded`, or `--claim` |
+| `tarn export --sol` | `tarn build` writes ABI and Solidity exports after proof verification |
 | `tarn ship` | `tarn build`, then `tarn audit` |
-| `tarn profile` | `tarn test --profile` |
+| `tarn profile` | `tarn test -- --gas-report` |
 :::
 
 ## Commands
@@ -40,35 +41,35 @@ Five commands are gone. Each prints what to run in its place, and runs nothing.
 ### `tarn init`
 
 ```sh
-tarn init sum
-tarn init mycounter
-tarn init sum --rev v1.2.3
-tarn init sum --local ../tarn
+tarn init counter
+tarn init counter --rev v1.2.3
+tarn init counter --local
+tarn init counter --local ../tarn
 ```
 
-Writes a counter, its specification and a manifest, and reports where the
-project finds the Lean library.
+Creates a Lake package in `src/` (`Main.lean`, `Statements.lean`, `Spec.lean`,
+`lakefile.toml`, `lean-toolchain`), `Tarn.toml`, `foundry.toml`, and a starter
+Foundry test in `test/`. Existing files are never overwritten.
 
-| Option | The library |
+| Option | Library resolution |
 | --- | --- |
-| none | The commit that your release binary was built from, from GitHub. A `tarn` built from source names the tag `v<version>` instead |
-| `--rev <rev>` | Another release tag or full commit from there. Use the `tarn` of that revision |
-| `--local [path]` | A Tarn checkout on this machine. `tarn init --local <project>` takes the one that your `tarn` was built in, and `tarn init --local <path> <project>` the one at `<path>` |
+| none | Commit of the release binary on GitHub (a source-built `tarn` writes `v<version>`) |
+| `--rev <rev>` | Specific release tag or full commit SHA from GitHub |
+| `--local [path]` | Local Tarn checkout (`tarn init --local <dir>` uses the checkout that built `tarn`; `tarn init --local <path> <dir>` uses `<path>`) |
 
-The project includes a constructor, theorems and a
-Foundry test. `tarn test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
-`forge clean` leaves Tarn's `out/` alone.
+Foundry build artifacts go to `forge-out/`, so `forge clean` leaves Tarn's
+`out/` directory untouched.
 
 ### `tarn doctor`
 
-Reports elan, Lean, Lake, Cargo, optional Forge and the resolved Tarn
-library. Exits nonzero on a missing required tool, a mismatched Lean
-version or an unresolved library.
+Reports `elan`, Lean (4.36.0), Lake, Cargo, optional Forge, and the resolved
+Tarn library. Exits nonzero on a missing required tool, toolchain mismatch, or
+unresolved library.
 
 ### `tarn check`
 
-Elaborates the entry and loads the fixtures without generating bytecode.
-Use it as the fast first step on a large project.
+Elaborates the entry in `src/Main.lean` and validates that Tarn supports it
+without generating bytecode or proofs.
 
 ### `tarn build`
 
@@ -78,227 +79,178 @@ tarn build --fast
 tarn build --proof-only
 ```
 
-Compiles the entry, checks the theorem about the bytes in Lean's kernel and
-writes the ABI and Solidity files. It prints the theorem and the runtime's
-SHA-256, checks the axiom list `[propext, Quot.sound]` and requires two altered
-runtimes to be refused. A refused proof leaves no Solidity export.
+Compiles the entry, checks `Verified.bytecode` (and `Created.bytecode` when a
+constructor is configured) in Lean's kernel, confirms `[propext, Quot.sound]`,
+and exports the ABI, Solidity interface, and deployment library under `out/`. A
+failed proof leaves no Solidity export.
 
 | Flag | Effect |
 | --- | --- |
-| `--fast` | Fast development build: for stateless projects, a small layout search that does not expand frames and skips the proof; for stateful projects, tries one layout and fits it without proving (if oversized, runs the layout search or fast-path scout before splitting) |
-| `--no-verify` | The whole search, and no proof. Takes the cheapest layout, which may have no proof. |
-| `--proof-only` | Checks and exports the bytes of the last build. Compiles only if there are none. |
-| `--runs N` | Expected calls over the contract's life, for this build. The default is 200. |
-| `--allow-oversize` | [Development only](#code-over-the-size-limit): lets the runtime pass 24,576 B |
-| `--opt gas\|size` | The least gas or the fewest bytes, for this build. Only with a contract with storage, where the `opt` key of `Tarn.toml` sets the default. |
-| `-j N` | Concurrent Lean jobs |
-| `--opt-jobs N` | Concurrent layout searches |
-| `--trial-memory MB` | [Memory for each process of an optimization trial](#memory-of-a-trial). The default is 3500. |
-| `--no-cache` | Compiles without Tarn's caches |
-| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside. With a contract with storage a build always does, and with the flag also on code that the checker does not follow. |
-| `--keep-failed` | Keeps refused trials under `src/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
-| `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
+| `--fast` | Try the first layout and fit it without proving (if oversized, runs layout search or the fast-path scout before splitting) |
+| `--no-verify` | Run the full layout search without checking proofs or writing Solidity exports |
+| `--proof-only` | Verify and export the already-built bytes (compiling first only if absent) |
+| `--runs N` | Override `optimizer_runs` for this build (default `200`) |
+| `--allow-oversize` | [Development only](#code-over-the-size-limit): permit runtimes exceeding 24,576 B without deployment artifacts |
+| `--strict-trials` | Fail immediately if the checker cannot follow a candidate layout |
+| `--opt gas\|size` | Optimize for execution gas or runtime size for this build |
 
-A stateful project (a contract with storage) supports the first six flags plus `--strict-trials`.
+Layouts are ranked using `optimizer_runs`, `fork` (`"glamsterdam"` at 1,530 gas
+per byte by default, or `"osaka"` at 200 gas per byte), `[weights]`, and any
+`[[profile]]` or `[[test]]` workload in `Tarn.toml`. `fork` changes only
+deployed-byte pricing during layout selection, not the EVM model of the proof.
 
-With `[[test]]` or `[[profile]]` cases in the manifest, Tarn runs each eligible candidate in
-revm and ranks by measured, weighted execution gas, breaking ties by
-runtime length. A candidate that runs out of gas is disqualified. A wrong
-result fails the build, with or without `--strict-trials`: as a workload
-error if `Tarn.toml` contradicts the Lean source, and as a miscompile if the
-candidate does. Without a workload, the ranking uses
-`200 × runtime bytes + optimizer_runs × estimated execution gas`.
-
-A project with a contract with storage has a `fork` key in `Tarn.toml` for the price of a
-deployed byte: `"glamsterdam"` (1,530 gas, the default) or `"osaka"` (200 gas).
-It changes how layouts are compared, not the EVM model of the proof.
-
-Outputs, for a project named `sum`:
+Generated outputs under `out/` and `src/`:
 
 | File | Purpose |
 | --- | --- |
-| `out/sum.hex` | Runtime bytes covered by the theorem |
-| `out/sum.creation.hex` | Creation code for deployment |
-| `out/sum.abi.json` | ABI for callers |
-| `out/ISum.sol` | Solidity interface |
-| `out/SumDeploy.sol` | Library that deploys the runtime |
-| `out/sum.sol` | Standalone deployment contract with the theorem and SHA-256. Written only once the proof is checked. |
-| `out/sum.export.json` | The set of frames and the form of the layout that the build took |
-| `out/sum.costs.json` | Gas of each case and the bytes under each plan compared, and why another set of frames was dropped. No theorem reads it. |
-| `src/Statements.lean` | Generated proof statement |
+| `out/Witness.hex` | Verified runtime bytecode covered by `Verified.code` |
+| `out/Creation.hex` | Verified creation bytecode (when `constructor` is set) |
+| `out/<Name>.abi.json` | Standard JSON ABI |
+| `out/I<Name>.sol` | Solidity interface (with events and custom errors) |
+| `out/<Name>Deploy.sol` | Solidity library deploying the verified bytecode |
+| `src/Witness.lean` / `src/Witness/` | Generated proof modules (sharded automatically via `Tx/Obligation.lean`) |
+| `src/Statements.lean` | Theorem file checked by Lean's kernel |
 
-In a project with a contract with storage the proof comes before every export: `<Name>.abi.json`,
-`I<Name>.sol` and `<Name>Deploy.sol` under `out/`. The library's `deploy` takes
-the constructor's arguments.
+For standard `contract` tables, `src/Statements.lean` also checks
+[`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1),
+connecting canonical `SolidityABI.encodeCall` inputs to the selected handler
+(not applicable to `raw` methods that parse their own calldata).
 
-For a standard `contract` table, the build also generates
-[`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
-in `src/Statements.lean`. It connects a canonical call to the selected
-handler and its return encoding. It says nothing of the arguments of a stateful
-method that `contract` lists as `raw f`, which reads its calldata itself.
+#### Large contracts, proof sharding, and native `TxExport`
 
-#### Memory of a trial
+Large contracts require no manual sharding or memory flags:
 
-Tarn also tries your contract with its frames expanded, shared or chosen
-differently. Reading or proving such a trial can take several GB, so Tarn ends a
-process of one at 3,500 MB and goes on without that trial. That fits a laptop with
-16 GB, and can cost gas. A build with `--strict-trials` goes on too. The next build
-tries the trial again and takes that time again, until the limit is high enough. If
-the trial is of another set of frames, a `frames` list in `Tarn.toml` avoids it.
-
-With 32 or 64 GB, raise the limit to keep large trials, and `-j` to prove more
-parts at once:
-
-```bash
-tarn build --trial-memory 10000 -j 4
-```
-
-`TARN_TRIAL_MEMORY_MB` sets the same for every build, and the option comes
-before it. Neither is a key of `Tarn.toml`, and a project with a contract with storage has no
-such trials. The limit is for each process, so leave room for all of them.
+- **Unified proof sharding (`Tx/Obligation.lean`)**: Lean partitions large
+  proofs automatically in source order (`Data` plus independent `Part*`
+  siblings joined in `Witness.lean`, with the same protocol for routers,
+  facets, and packed pages).
+- **Cached native `TxExport`**: for large (`Main.olean >= 16 MiB`) or staged
+  entries, `tarn build` compiles `.lake/TxExport.lean` through Lake's native
+  executable cache (`--rehash`, `-O0`) instead of running `lean --run`, falling
+  back to the interpreter only if native linking fails. Small entries run
+  directly via `lean --run` to avoid link overhead. Both paths sit outside the
+  TCB.
 
 #### Code over the size limit
 
-`tarn build --allow-oversize` and `tarn test --allow-oversize` take a runtime
-over the EIP-170 limit of 24,576 B, to run its tests and measure its gas before
-it is optimized. No chain deploys such code, so the build writes no creation
-code and no deployment library. `tarn audit` and `tarn deploy` have no such flag
-and refuse the bytes.
+`tarn build --allow-oversize` and `tarn test --allow-oversize` allow a runtime
+above the 24,576 B EIP-170 cap during development so you can run tests and
+measure gas. Because no chain deploys oversized code, no creation code or
+deployment library is emitted, and `tarn audit` and `tarn deploy` reject
+oversized runtimes.
 
-A project with a contract with storage that is over the limit shares repeated code and then
-moves methods into facets, by itself: see
+In normal builds, oversized contracts automatically share repeated code and, if
+needed, split into `DELEGATECALL` facets or packed page/ROM accounts; see
 [Contracts over 24,576 bytes](/reference/limits#contracts-over-24576-bytes).
 
 ### `tarn test`
 
 ```sh
 tarn test
+tarn test --fast
 tarn test --fuzz 128
 tarn test --trace
-tarn test --profile
+tarn test -- --gas-report
+tarn test -- --match-test testIncrement
 ```
 
-Runs each `[[test]]` case in revm under Osaka rules, using a fast build
-under `src/test/`. Your selected build in `out/` stays intact.
+Checks the proof (rebuilding if sources changed), executes any `[[test]]` cases
+in revm, and runs `forge test` for projects with `foundry.toml` or without
+manifest cases.
 
-A case that fails is run once more, to say where it reverted: the decoded error,
-then each function from the innermost with its `file:line:col`, and the turn of
-each loop. Calldata that the ABI decoder refuses is told by its first fault.
-`--trace` does this for each case that reverts, the expected ones too, and gives
-the frames of every case with their gas.
+- `--fast`: build with the first layout and check its proof before running
+  tests (falling back to search or the fast-path scout before splitting an
+  oversized contract).
+- `--trace`: verbose Forge traces (`-vvvv`) or revm revert traces.
+- `--fuzz N`: Forge `--fuzz-runs N` (or revm differential fuzz runs against the
+  Lean definition).
+- `-- FORGE_ARGS`: forwarded verbatim to `forge test` (for example,
+  `tarn test -- --gas-report`).
 
-`--fuzz N` runs your cases first, then compares the status and all output
-bytes of `N` generated calls against the original Lean definition. Inputs
-use a fixed seed, and a mismatch prints replayable calldata.
-
-`--profile` measures the runtime of the last build instead: execution gas per
-input, gas by class (copies, control, memory, calls, hash, compute), the five most
-expensive opcodes, each loop with its source line, and code size by frame.
-For each frame of Main and of every satellite it prints exclusive gas,
-inclusive gas and the number of bounds, overflow and other guards.
-`--disasm [frame]` adds the instructions with the runs and gas of each.
-
-In a stateful project (a contract with storage), `tarn test` runs `forge test` after
-rebuilding if the source changed since the last build, and attempts best-effort
-source attribution on failed tests (mapping revert PCs to Lean source lines when
-trace and span data are available). `--fast` uses the first layout and checks
-its proof before running Forge (falling back to search or the fast-path scout
-before splitting an oversized contract). `--trace` maps to Forge's `-vvvv`,
-`--fuzz N` maps to `--fuzz-runs N`, and everything after `--` passes through
-directly to `forge test`:
-
-```sh
-tarn test -- --match-test testTransfer
-```
+When a Forge test fails, `tarn test` attempts best-effort source attribution,
+mapping revert PCs back to Lean source lines when trace and span data are
+available.
 
 ### `tarn audit`
 
 ```sh
 tarn audit
 tarn audit deployed.hex
+tarn audit --ethlib deployed.hex
+tarn audit --ethlib --fork glamsterdam deployed.hex
+tarn audit --ethlib --invariant Spec.open_upheld deployed.hex
 ```
 
-Full audit checks the 105 [library pins](/verification/auditing#library-pins),
-replays the proof with `leanchecker` and compares runtime bytes with
-`Verified.code`. For contracts with immutables, it verifies the runtime
-prefix and prints each appended immutable word for separate verification.
-Code over 24,576 B is refused. See [Auditing Deployed Bytecode](/verification/auditing).
+Full audit verifies all **105** [library pins](/verification/auditing#library-pins),
+scans project and tiered library sources, replays the proof in a fresh
+`leanchecker` kernel, checks exact axioms `[propext, Quot.sound]`, and compares
+runtime bytes against `Verified.code` (for contracts with immutables, it
+verifies the runtime prefix and prints each appended 32-byte immutable word for
+separate verification). Code over 24,576 B is refused.
 
-In a project with a contract with storage, `--ethlib` also carries the theorem to frames of
-Ethereum's EthLib, with `--fork osaka` (default) or `--fork glamsterdam`.
-`--invariant <Module.theorem>` does the same with an invariant of the storage.
+- `--ethlib` / `--ethlib=assume`: lifts the bytecode theorem to Ethereum's
+  EthLib frames (`=assume` leaves closed `STATICCALL`s and code copies as
+  premises).
+- `--fork osaka|glamsterdam`: selects the EthLib fork (default `osaka`).
+- `--invariant <Module.theorem>`: with `--ethlib`, lifts a `Tarn.Tx.Upholds`
+  invariant to every EthLib message.
 
-Three forms read the project and replay no proof:
+Inspection forms (read metadata or closures without replaying proofs):
 
 ```sh
-tarn audit --summary
-tarn audit --expanded
-tarn audit --claim Main.my_spec
+tarn audit --summary [module]
+tarn audit --expanded [name]
+tarn audit --claim Spec.count_value [--claim Spec.other] [--strict-axioms]
 ```
 
-`--summary` starts with the ABI routing table: selectors, Lean handlers, canonical
-input and output signatures, and the head size in words. Each argument shows its
-zero-based slot and absolute byte position. A dynamic offset counts bytes
-from byte 4, after the selector. A static tuple can occupy multiple slots.
-For `contract` methods it fails if a selector computed in Rust
-has no matching Lean route. For manifest-only `Tarn.toml` signatures, the table describes metadata and names the
-configured entry. Review its dispatch logic separately. The entry, reachable
-handlers, axioms and safety notes follow.
+- `--summary`: prints the ABI routing table (selectors, signatures, handlers,
+  head slots), event topics, axioms, and safety notes.
+- `--expanded`: prints the macro-expanded definitions of the entry (or the
+  named definition) with explicit implicit arguments.
+- `--claim`: prints premises, verbatim pinned claim definitions, the complete
+  transitive definition closure (flagging any unpinned constants under
+  `WARNING`), and all transitive proof axioms. Repeating `--claim` compiles the
+  project once for all listed theorems. `--strict-axioms` rejects
+  `Classical.choice` as well.
 
-`--expanded` prints the entry as the macros left it and hides implicit arguments
-and proofs. In a stateful project it shows the implicit arguments, for each
-definition that the entry is made of, and takes the name of one to start from.
+Bare Lake package forms (when no `Tarn.toml` is present):
 
-`--claim` lists every definition that the statement of a theorem reaches, and fails
-on an axiom other than `propext`, `Quot.sound` and `Classical.choice`. With
-`--strict-axioms` it refuses `Classical.choice` too. Where the theorem uses the
-claims of `Tarn.Tx.Claims`, `Runs`, `RunsBundle` or what other contracts may answer, it prints
-their pinned definitions: see [Read one theorem](/verification/auditing#read-one-theorem).
-Repeat `--claim` for several theorems: the project is compiled once for all of
-them, each is judged by itself, and one that fails makes the command fail.
+```sh
+tarn audit --entry <entry> <runtime.hex> [--raw-entry]
+tarn audit --summary --module [module]
+```
 
 ### `tarn deploy`
 
 ```sh
 tarn deploy
 tarn deploy --rpc-url "$RPC_URL" --broadcast
-```
-
-Checks the proof of the last build and runs the CREATE2 deployment script in
-Forge. Without flags it is a local simulation.
-
-A project with a contract with storage takes the arguments of its constructor and is created
-with CREATE, by a script over the library in `out/<Name>Deploy.sol`. Options after
-`--` are Forge's, such as the signer:
-
-```sh
-tarn deploy 41
 tarn deploy 41 --rpc-url "$RPC_URL" --broadcast -- --account deployer
 ```
+
+Verifies the proof of the last build and runs the Forge deployment script (local
+simulation unless `--rpc-url` and `--broadcast` are given). When a constructor
+is declared, pass constructor arguments before flags; everything after `--` is
+forwarded to `forge script`. Refuses runtimes over 24,576 B.
 
 ## Environment variables
 
 | Variable | Effect |
 | --- | --- |
-| `CHECK_JOBS` | Concurrent Lean jobs, as `-j`. The default is one for every 8 GiB of RAM, from 1 to 8 and at most the CPUs. |
-| `LEAN_NUM_THREADS` | Threads of each Lean process. The default is 2, or 1 with one CPU. |
-| `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust's parallelism |
-| `TARN_TRIAL_MEMORY_MB` | Same as `--trial-memory`, which comes before it |
-| `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
+| `LEAN_NUM_THREADS` | Threads per Lean process (default `2`, or `1` on single-CPU hosts) |
+| `CHECK_JOBS` | Concurrent Lean jobs in `make` suites |
+| `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust build and optimizer parallelism |
+| `TARN_BUILD_TRACE=1` | Print layout candidates, timing, and split traces |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
-| `TARN_KEEP_FAILED=1` | Same as `--keep-failed` |
 
 ## Low-level commands
 
-`lean`, `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`,
-`yul`, `pack` and `opcodes` drive individual compiler stages and the
-checker's attack tests. They are for compiler development, and `--help` leaves them out.
-
-`tarn lean` takes the price of a deployed byte as `--byte-gas N` (default 200).
-`tarn build` passes it the price of the project's `fork`.
+`lean`, `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`, `yul`,
+`pack`, and `opcodes` drive individual compiler stages and attack tests for
+compiler development (`--help` omits them). `tarn lean --byte-gas N` sets the
+deployed-byte cost directly (default `200`).
 
 ## Exit codes
 
-Both `tarn` and the internal `evmrun` helper exit `0` on success, `1` on
-runtime, verification or audit failures, and `2` on unknown or removed
-subcommands or invalid CLI usage.
+Both `tarn` and `evmrun` exit `0` on success, `1` on verification, audit, or
+runtime failure, and `2` on unknown/removed commands or invalid CLI usage.

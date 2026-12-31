@@ -37,25 +37,25 @@ const sharedCore: PinnedFile[] = [
 
 export const coreFiles: PinnedFile[] = [
   ...sharedCore,
-  { file: 'Tx/Run.lean', role: 'Transaction execution', layer: 'core' },
-  { file: 'Tx/Actions.lean', role: 'Storage, events and method grades', layer: 'core' },
-  { file: 'Tx/External.lean', role: 'Method dispatch', layer: 'core' },
-  { file: 'Tx/Calls.lean', role: 'External calls and replies', layer: 'core' },
-  { file: 'Tx/Query.lean', role: 'Read-only queries', layer: 'core' },
-  { file: 'Tx/Precompiles.lean', role: 'Precompile calls including recovery', layer: 'core' },
-  { file: 'Tx/ImageDef.lean', role: 'Deployment and immutables', layer: 'core' },
-  { file: 'Tx/Bundle.lean', role: 'Execution across facets', layer: 'core' },
+  { file: 'Tx/Run.lean', role: 'Transaction execution (84 lines)', layer: 'core' },
+  { file: 'Tx/Actions.lean', role: 'Storage, events and method grades (125 lines)', layer: 'core' },
+  { file: 'Tx/External.lean', role: 'Method dispatch (97 lines)', layer: 'core' },
+  { file: 'Tx/Calls.lean', role: 'External calls and replies (199 lines)', layer: 'core' },
+  { file: 'Tx/Query.lean', role: 'Read-only queries (86 lines)', layer: 'core' },
+  { file: 'Tx/Precompiles.lean', role: 'Precompile calls including recovery (37 lines)', layer: 'core' },
+  { file: 'Tx/ImageDef.lean', role: 'Deployment and immutables (68 lines)', layer: 'core' },
+  { file: 'Tx/Bundle.lean', role: 'Execution across facets (77 lines)', layer: 'core' },
 ]
 
 export const pinCount = 105
 export const tiers =
-  'Tier 1 covers 13 core compiler semantics files (1,863 lines). Tier 2 covers 12 optional specification and library files (908 lines).'
+  'Tier 1 covers 13 core compiler semantics files (1,863 lines). Tier 2 covers 12 optional specification and standard-library files (908 lines, including Surface/Return.lean and Bn254.lean).'
 
 /** Integrity pins shared by all projects. */
 export const pinnedFiles: PinnedFile[] = [
   ...sharedCore,
-  { file: 'Bn254.lean', role: 'Optional scalar field operations', layer: 'surface' },
-  { file: 'Surface/Return.lean', role: 'Optional slice, pair and raw return encoders', layer: 'abi' },
+  { file: 'Bn254.lean', role: 'Tier 2 optional scalar field operations (26 lines)', layer: 'surface' },
+  { file: 'Surface/Return.lean', role: 'Tier 2 optional slice, pair and raw return encoders (53 lines)', layer: 'abi' },
   {
     file: 'SolidityABI.lean',
     role: 'Standalone canonical Solidity ABI codec',
@@ -107,9 +107,9 @@ export const outside: Outside[] = [
     why: 'Searches for low-gas layouts and emits candidate bytecode plus a witness. Lean checks every build.',
   },
   {
-    name: 'Bytecode checker & proof generator',
-    where: 'Check.lean · Tx/Generate.lean',
-    why: 'Check.lean is proved sound once in Sound.lean. Every generated proof is replayed from scratch by the kernel.',
+    name: 'Bytecode checker, proof generator & sharding',
+    where: 'Check.lean · Tx/Obligation.lean · Tx/Generate.lean',
+    why: 'Check.lean is proved sound once in Sound.lean. Proof sharding and cached native TxExport drivers only orchestrate builds; Lean replays every proof from scratch.',
   },
   {
     name: 'Frontend normalizer',

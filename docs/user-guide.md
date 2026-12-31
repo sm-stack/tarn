@@ -450,7 +450,8 @@ The intended progression is `Pure` → `View` → `Tx`.
 With `open Tarn.Surface`, `Nat` retains its mathematical meaning. The
 older `open Tarn.Surface.Pure` and `open scoped Tarn.Surface.Pure`
 also opt into wrapping `Nat` lane operators. Use qualified names such
-as `Pure.wordAt` to avoid opting in. The low-level `Tarn.Prelude`
+as `Pure.wordAt` to avoid opting in. The unified `import Tarn` entrypoint
+re-exports `Tarn.Prelude` and `Tarn.Precompiles` alongside `View` and `Tx`.
 dialect remains available for existing kernels.
 
 ### Checked arithmetic and failures
@@ -532,9 +533,12 @@ Lean definitions.
 
 ### Prove a property of a contract
 
-In a separate proof file, import the contract and `Tarn.Tx.Spec.Auto`, open
-`Tarn.Surface Std.WP` and enable `set_option experimental.vcgen true` on
-Lean 4.36. Each claim applies to calls satisfying `P cd`.
+In a separate proof file (`src/Spec.lean`), import `Main` and
+`Tarn.Tx.Spec.Auto`, open `Tarn.Surface`, and use `tarn_spec` (which handles
+both `Pure` and `Tx` specifications; for `Pure` loop invariants, you can also
+open `Std.WP` and use `vcgen invariants` under
+`set_option experimental.vcgen true` on Lean 4.36). Each claim applies to calls
+satisfying `P cd`.
 
 * `OnSuccess P x Q` proves `Q result cd` on success. Even a function that
   always reverts satisfies this partial correctness claim.
@@ -640,7 +644,7 @@ to a turn, in execution gas:
 | 128 | 7,191 | 3,867 |
 
 A short run costs more, since it pays for the groups it does not have, and the
-runtime grows by the copies of the body. Measure with `tarn test --profile` at the
+runtime grows by the copies of the body. Measure with `tarn test -- --gas-report` (or `evmrun prof`) at the
 counts that your callers send. These loops stay as they are:
 
 - one with a `break`, or with another loop inside. The inner loop is taken;
@@ -868,67 +872,18 @@ answers on the target chain and check these assumptions when reviewing calls.
 
 ## Share helpers across call sites
 
-Set `frames = "auto"` under `[build]` in `Tarn.toml` to discover reusable
-and larger helpers reachable from the entry, including imported helpers.
-You can also list qualified Lean names explicitly.
-
-```toml
-[build]
-frames = ["Sphincs.wots", "Sphincs.forest"]
-```
-
-This has the same effect as marking each helper with `@[internal]`.
-The optimizer may still expand a frame at some of its calls where that is
-cheaper. These trials take longer the more frames there are. To keep every frame,
-run `tarn build --fast`, which tries none, and then `tarn build --proof-only`,
-which proves those bytes. An explicit list replaces discovery.
-Use `frames = []` to rely on source annotations alone.
-
-With `frames = "auto"`, or when `frames` is omitted, `tarn build` also tries the
-discovered helpers without those whose call overhead exceeds the code-size
-savings. It accepts them only with a valid proof and only when no case regresses
-in gas, and skips methods with no test or profile case. Any explicit list
-(including `frames = []`) disables automatic frame discovery. `--no-verify` and
-`--fast` skip these trials, so when discovered frames win, their output can
-differ from `tarn build`.
+Mark a helper with `@[internal]` when you want to suggest keeping it as a shared
+frame rather than always inlining it. By default, Tarn decides automatically
+which helpers to inline and which repeated code blocks to share based on
+`optimizer_runs`, `opt`, `max_regress`, `[weights]`, and EIP-170 size limits,
+with no `[build]` manifest section required.
 
 ## Profile gas and code size
 
-Run `tarn build` followed by `tarn test --profile`. The profiler executes
-`out/<name>.hex` against the selected workload in revm and checks each
-expected return or revert. A missing runtime triggers a build. After
-editing the source, rebuild so the `.spans` file matches your code.
-
-The total includes execution gas for expected reverts. **Copies** counts
-stack moves, pushes, pops and copy instructions. **Control** counts jumps,
-destinations and exits. **Memory**, **Calls** and **Hash** track memory
-operations, EVM calls and Keccak. **Compute** covers the remaining opcodes.
-The five most expensive opcodes are ranked by total gas. Each emitted loop
-has a source line, measured gas and completed iteration count. Outer loops
-include the work of inner loops, so avoid adding these rows together.
-Code size splits the linked runtime at shared frame addresses. Inlined
-helpers share their caller’s budget. Trailing data counts toward the last
-range. Rebuild after changing any module under `src/`.
-
-The last rows give each linked frame, for a bundle in Main and in every
-satellite:
-
-```text
-tableSums · squareSum · 1 entries · 329 exclusive gas · 687 inclusive gas · guards 0 bounds, 0 overflow, 0 check (0 run)
-sat_0 · cubeAt · 4 entries · 414 exclusive gas · 414 inclusive gas · guards 0 bounds, 0 overflow, 0 check (0 run)
-```
-
-**Exclusive** gas is what the frame's own instructions cost, a STATICCALL's
-overhead among them, and adds up to the gas of the call. **Inclusive** gas
-adds what the frame called, so these rows overlap. The guards are the tests in
-the frame's code by what they revert with: `Panic(0x32)`, `Panic(0x11)` or
-`Panic(0x12)`, and any other revert. A masked array access, which the profiler
-lists above, counts as a bounds guard and never as one that ran. An inlined
-helper is part of the frame that it was inlined into.
-
-`tarn test --profile --disasm` adds the instructions of each frame that ran, with
-the runs and gas of each. With a name after it, as in `--disasm squareSum`, it
-shows one frame.
+Run `tarn build` followed by `tarn test -- --gas-report` to measure per-method
+gas across your Foundry suite, or run `./target/release/evmrun prof` on
+`out/Witness.hex` for opcode-level, loop-level, and disassembly profiles.
+Rebuild after changing any module under `src/`.
 
 ## Review what the compiler sees
 
@@ -999,17 +954,15 @@ and the size, price and elapsed time of each passing candidate.
 The trial summary counts attempted and accepted optimization stages,
 expected skips and internal compiler errors. An accepted trial can still
 lose on price. A limit on counted work, of the layout search or of Lean,
-is an expected skip: every machine reaches it at the same place. So is a
-trial that takes more memory than `--trial-memory` allows, but that is no
-answer to keep: the next build tries it again. A trial
+is an expected skip: every machine reaches it at the same place. A trial
 that was stopped externally, such as an out-of-memory kill by the OS or a full
-disk, is reported as `not finished`. After a trial of either kind, the build
+disk, is reported as `not finished`. After an incomplete trial, the build
 keeps the best remaining candidate and reports that the search was incomplete.
 
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
 on a trial that is `not finished` and on internal errors such as a rejected
 proof, even if another plan works. A strict build goes on after an expected
-skip, one over `--trial-memory` included.
+skip.
 
 A stateful project tries fewer codes: one with another order of its methods,
 one with a region and, for size, one for gas. Tarn takes the next where the
@@ -1037,8 +990,7 @@ layouts all agree, is not compared with Lean here. The proof at the end of
 After a miscompile or an internal error the trial stays in
 `src/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
 it failed on, and each file the layout wrote (`code.ir`, `code.facts`,
-`code.plan` and `code.hex`, and `cut.*.hex` for a split). `--keep-failed` or
-`TARN_KEEP_FAILED=1` keeps refused trials as well. A build keeps eight at
+`code.plan` and `code.hex`, and `cut.*.hex` for a split). A build keeps eight at
 most, and a miscompile in any case. Its last line names them. Delete the
 directory when you no longer need it, since no command does.
 
@@ -1099,7 +1051,7 @@ in revm. A wrong result, unexpected revert or halt disqualifies that
 candidate. Single-runtime competition minimizes weighted execution gas,
 breaking ties by runtime length. Explicit `[[profile]]` cases determine the
 workload. Otherwise Tarn uses tests expecting success, or all tests if
-every case expects a revert. `tarn test --profile` reports the measured workload. Fast builds skip this competition.
+every case expects a revert. `tarn test -- --gas-report` reports measured Forge gas. Fast builds skip this competition.
 
 Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`, with
@@ -1150,11 +1102,9 @@ instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
 If the build reports `Selected cascade`, keep the generated rewrite witness
 with the other proof inputs. The proof step handles it.
-Tarn splits scalar and array proofs at 24 plan segments or 4,096 runtime
-bytes. To split sooner, set
-`proof_split_segments = 8` above the first `[[test]]` in `Tarn.toml`.
-The generator splits at declaration boundaries. The final theorem, axiom
-check and tamper checks stay the same.
+Large proofs are sharded automatically by the unified obligation protocol in
+`Tx/Obligation.lean` with no manifest knobs needed; the final theorem, axiom
+check, and tamper checks stay the same.
 
 The theorem proves functional equivalence under a gasless EVM model.
 `Machine.lean` omits gas accounting to keep the semantic core small. The model
@@ -1185,64 +1135,39 @@ so that you can run its tests and measure its gas:
 ```sh
 tarn test --allow-oversize
 tarn build --no-verify --allow-oversize
-tarn test --profile --allow-oversize
 ```
 
-A layout that fits the limit is still preferred, and so is a bundle. Set
-`split = "never"` under `[build]` to measure one contract where Tarn would split
-it. A jump in the code has 16 bits, so 65,536 bytes stay the limit. Without
-`--no-verify` the proof is checked as for any other runtime.
+A layout that fits the EIP-170 limit is still preferred. A jump in the code has
+16 bits, so 65,536 bytes stay the limit. Without `--no-verify` the proof is
+checked as for any other runtime.
 
 This is for development alone. No chain deploys such code, so the build writes
 the ABI and the interface, and no creation code or deployment library. `tarn audit`
 and `tarn deploy` have no such flag, and they refuse the bytes. The flag is no key
 of `Tarn.toml` and no environment variable.
 
-### Large contracts and memory
+### Large contracts, proof sharding, and native `TxExport`
 
-A Lean process takes up to about 4 GB while it checks a large proof. Tarn runs
-one job for every 8 GiB of RAM, and gives Lean two threads:
+Large contracts require no manual sharding or memory knobs in `Tarn.toml`:
 
-| Setting | Default |
-| --- | --- |
-| `-j N` or `CHECK_JOBS` | RAM / 8 GiB, from 1 to 8 and at most the CPUs. 2 where the RAM is unknown |
-| `LEAN_NUM_THREADS` | 2, or 1 with one CPU |
-| `--trial-memory MB` or `TARN_TRIAL_MEMORY_MB` | 3500, for each process of a trial with frames expanded or shared, or with a set of frames that the manifest did not ask for |
-
-A trial over its limit is lost and the build goes on without it, which can cost
-gas. The log then says `a process takes over 3500 MB with these frames`, and each
-build tries again until none is lost, which takes its time each time. A higher limit
-ends that. So does a list in `frames` if the lost trial is of another set of frames,
-since no other set is tried then. On a machine with 32 or 64 GB, raise the limit to
-keep such a trial, and `-j` to prove more at once:
-
-```bash
-tarn build --trial-memory 10000 -j 4
-```
-
-The option comes before the variable. The limit is for each process and not for the
-build, and it is no key of `Tarn.toml`: it belongs to the machine. It does not bound
-the proof of the frames that the manifest asks for.
-
-If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
-the layout searches, which take the CPUs up to eight. A stateful project has no
-`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
-a stateful contract of 8 KB or more goes over several modules by itself, so that no
-Lean process keeps all of it: `tarn build` writes them as `src/Witness/`, and
-`src/Statements.lean` stays as it is. A contract that is split into a router and
-facets is divided by those instead and has no `Witness/Part1.lean`. Put no file of
-your own in `src/Witness/` or `src/Bundled/`: `tarn audit` refuses it. If
-memory still runs out, change the shape of the source:
-
-- **Do not unroll a large loop in the source.** A `for` is proved once for all its
-  turns, while each written copy of its body is laid out and proved again. The
-  optimizer unrolls a loop itself where that saves gas and fits the size limit.
-- **Split a long method into frames.** Mark a stage that is used more than once, or
-  that is long by itself, `@[internal]`. A frame is compiled and proved once, and
-  each call of it is one step in the proof of its caller. Pass a frame few words:
-  each one stays on the stack.
-- **Keep the proof files small.** A `proof_split_segments` below 24 cuts the proof
-  into more and smaller files.
+- **Unified proof sharding (`Tx/Obligation.lean`)**: Lean partitions large
+  proofs automatically in source order using fixed obligation weights (`Data`
+  plus independent `Part*` siblings joined in `Witness.lean`, with the same
+  protocol for routers, facets, and packed pages).
+- **Cached native `TxExport`**: for large (`Main.olean >= 16 MiB`) or staged
+  entries, `tarn build` compiles `.lake/TxExport.lean` through Lake's native
+  executable cache (`--rehash`, `-O0`) instead of running the Lean interpreter
+  (`lean --run`), falling back to the interpreter only if native linking fails.
+  Small entries run directly in the interpreter to avoid link overhead. Both
+  paths are untrusted and have zero TCB impact.
+- **Bounding parallelism**: set `LEAN_NUM_THREADS=2` (and `CARGO_BUILD_JOBS=2` /
+  `RAYON_NUM_THREADS=2`) on laptops to bound memory per Lean process. If a build
+  swaps, run `LEAN_NUM_THREADS=1 tarn build`.
+- **Generated proof directories**: do not place handwritten files in
+  `src/Witness/` or `src/Bundled/`; `tarn audit` rejects unexpected sources
+  there. If memory still runs tight, avoid manually unrolling large loops in
+  source (a `for` loop is proved once for all iterations, and the optimizer
+  unrolls it automatically when beneficial).
 
 ## Deploy from Foundry
 
@@ -2410,7 +2335,8 @@ Panic(0x32). A mask by less than the length, as here, needs no test. A comment
 before `table!` starts with `--`, since the command takes no doc comment.
 
 The table is part of the code that the theorem is about. Tarn puts it into no other
-account, so `external_rom` is for stateless projects. In a contract over the limit
+table lies inline behind the runtime code by default, or in a STOP-prefixed ROM
+account when the unified engine packs oversized code and tables automatically. In a contract over the limit
 of bytes, a method that reads a table stays in the router, and so does the table.
 
 [tests/tables](../tests/tables/README.md) has tables of three widths, read in a
@@ -2813,95 +2739,28 @@ one cover the Solidity files. That a method's result has the types its signature
 names is the author's claim. [tests/foundry](../tests/foundry/README.md)
 uses all of this under `forge test`.
 
-## Move constant tables out of the main runtime
+## Oversized contracts, packed ROMs, and bundles
 
-Set `external_rom = true` under `[build]` in `Tarn.toml` to move packed literal
-array lookups from inline CODECOPY to EXTCODECOPY. This saves main runtime
-space at the cost of a cold account access on the first lookup. It requires
-a live lookup and one main runtime without satellites. Use `tarn deploy`
-to install the data contract and main runtime together.
+With the unified compiler, contracts that fit within 24,576 bytes (EIP-170)
+stay in a single contract with zero `[build]` manifest keys. When a contract or
+its constant tables exceed the EIP-170 limit, `tarn build` handles partitioning
+automatically:
 
-The bytecode theorem assumes the exact ROM bytes at the address printed
-by `tarn build`. To audit a deployment, fetch both runtimes at the same
-block and run `tarn audit deployed.hex deployed.rom.hex`. See the
-[ROM example](../examples/rom/src/Main.lean) for a table lookup.
+- **Method tables (`contract`)**: shares repeated code blocks first (starting
+  with the lowest `[weights]` methods) and, if still oversized, splits methods
+  into `DELEGATECALL` facets behind a router (with a fast-path size scout when
+  the initial layout is far over the cap). See
+  [A contract over the limit](#a-contract-over-the-limit).
+- **Packed page and ROM accounts**: for large raw/pure verifiers and constant
+  tables that exceed one runtime, the unified engine partitions pages and
+  STOP-prefixed ROM tables across pinned accounts automatically (`out/Witness.packed`),
+  checking every page and ROM byte in Lean's kernel under the same unified
+  obligation protocol (`Tx/Obligation.lean`).
 
-Diagnostic `E018` asks for this setting. The bytes of an inline table can
-look like a copy of another account's code, a 0x5b that leads to a 0x3c,
-and then `Verified.copies` cannot hold. `tarn build` drops such a layout.
-
-## Build and deploy a bundle
-
-With the default settings, a contract that fits in 24,576 bytes stays in one
-piece. If no single layout fits, Tarn looks for functions marked
-`@[internal]` that can run in separate contracts. Calls from your client
-still use the original Solidity ABI on Main.
-
-These settings are optional. Put them in their own table in `Tarn.toml`
-(or `tarn.toml`), after the top-level project settings.
-
-```toml
-[build]
-split = "auto"
-# max_contracts = 5
-# max_module_bytes = 10500
-# max_proof_weight = 1200
-```
-
-Writing `split = "auto"` enables `frames = "auto"` when you omit `frames`.
-Projects that omit both settings keep the frames of their source, unless a
-proved build finds [cheaper ones](#share-helpers-across-call-sites).
-With no `max_contracts`, the planner tries increasing contract counts,
-starting at two, and stops when another contract no longer improves the
-score. The search allows up to eight contracts, or twelve when
-`optimizer_runs` is at least 1,000. An explicit limit includes Main.
-
-An explicit byte cap also triggers partitioning below the protocol limit.
-Each module can use up to 24,576 bytes or the smaller configured cap.
-Inlining can change the partition and increase the contract count.
-The proof budget counts decoded instructions in the assigned function
-bodies, including the entry and each local replica. It excludes generated
-call stubs and dispatch. Use `split = "never"` to require one contract under
-EIP-170 and ignore the optional caps. The separate top-level
-`proof_split_segments` setting controls Lean file size only.
-
-A program can exceed 64 KiB in total. Individual functions still have to
-fit, so mark cold stages with `@[internal]`. A word helper can hash memory
-or use `sha256`, `modexp`, `ecrecover` and `p256Verify`. Propagate failure by reverting, as in
-[the precompile example](#call-an-osaka-precompile). A helper that needs
-local failure handling must use `Precompiles.tryWord` explicitly.
-
-An array project can also offload a helper that takes one bounded or fixed
-`Array Nat` and returns that array with updated elements. Length must stay
-the same. Hashes and precompiles can consume calldata slices at literal
-offsets after the function ID and argument words. Use a constant length or
-a length bounded by a literal mask, such as `calldataSlice cd 68 (x &&& 31)`.
-The maximum end offset is 65,504. Keep dynamic offset decoding, validation
-and resizing in Main. The planner keeps loop-nested array and slice calls local.
-
-Include representative `[[test]]` cases. Tarn uses their call counts,
-then runs the best cuts for each layout in revm. It may duplicate a
-small shared leaf to turn external calls into local jumps. Satellites can
-call later satellites in the manifest. Deployment starts at the end of
-that list and finishes with Main. Tarn ranks passing bundles by CREATE2
-deployment gas plus `optimizer_runs` times the weighted mean execution gas.
-Without a workload it estimates execution from the call graph.
-Run `tarn test --profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
-Add a case that reaches it to measure its cost.
-
-`tarn build` writes Main to `out/<name>.hex`. A bundle also has
-`sat_0.hex` and subsequent satellite files, creation code, `bundle.json`,
-`<Name>Codes.sol` and `Deploy.s.sol`. Keep these files together. Run
-`tarn audit` as usual. Each satellite gets its own proof. The theorem for
-Main assumes the exact satellite bytes at each listed address. An audit
-checks the local satellites even when you supply Main's runtime as an
-argument. To check a live deployment, also compare `cast code` at every
-satellite address in the manifest with its local runtime, or call the
-library in `out/<Name>Codes.sol` from a contract or a Forge script:
-
-```solidity
-TableSumsCodes.verify(main);
-```
+`tarn deploy` installs every required facet, page, or ROM account before
+deploying the main runtime, and `tarn audit` verifies the complete deployment
+and replays every proof in a fresh kernel. Measure per-method gas with
+`tarn test -- --gas-report` or `evmrun prof`.
 
 It compares `EXTCODEHASH` of Main and of each satellite, at the address that
 Main calls, with the build, and reverts with `CodeMismatch(name, account,
@@ -2921,23 +2780,23 @@ proof assumptions and reproducible benchmarks.
 
 ## Include application proofs in the audit
 
-List public Lean theorem names at the top of `Tarn.toml`, before any
-tables. The [CLZ example](../examples/clz/Tarn.toml) uses
+Pass `--claim` to `tarn audit` to inspect public Lean theorems in `src/`:
 
-```toml
-theorems = ["scan_correct", "same_length"]
+```sh
+tarn audit --claim Spec.scan_correct --claim Spec.same_length
 ```
 
-`tarn audit` builds the project modules under `src/`,
-checks that each listed declaration is a theorem and prints its transitive
-`#print axioms` report after kernel replay. Use qualified names for
-namespaced declarations. Keep shared definitions in an imported module
-when a proof lives in a separate file. The CLI embeds `Main.lean` in its
-export. A listed theorem can also live directly in `Main.lean`.
+`tarn audit --claim` builds the project modules under `src/`,
+checks that each named declaration is a theorem, prints its premises and
+the library pins selected by its statement closure, and prints its transitive
+`#print axioms` report (`--strict-axioms` rejects `Classical.choice`). Use
+qualified names for namespaced declarations, and keep proof modules listed in
+`roots` in `src/lakefile.toml`.
 
-Review each statement and its reported assumptions. Listing a theorem
+Review each statement and its reported assumptions. Auditing a claim
 does not make it a premise of `Verified.bytecode` or extend the compiler's
-equivalence claim. The bytecode theorem has its own axiom check.
+equivalence claim. The bytecode theorem has its own axiom check and full
+`leanchecker --fresh` replay via `tarn audit`.
 
 ## Audit a deployment
 
@@ -2955,7 +2814,7 @@ tarn audit deployed.hex
 tarn audit "$(cat deployed.hex)"
 ```
 
-Without an argument, Tarn reads `out/<name>.hex`. Supply a file of
+Without an argument, Tarn reads `out/Witness.hex`. Supply a file of
 hex digits with an optional `0x` prefix or pass the `0x` string directly.
 Use the runtime at the address of interest. Creation code includes a
 constructor, and a proxy's runtime typically differs from its implementation.
@@ -3158,23 +3017,16 @@ Start with `tarn init` and change one handler and its `fn` tests together.
 For a fold over a dynamic input, see [sum](../examples/highlevel/src/Main.lean).
 For several methods sharing one runtime, see [StableSwap](../benchmarks/curve-stableswap/).
 For paired scalar and packed implementations, see [SWAR](../examples/swar/).
-Run `tarn build` and compare `tarn test --profile` on the same calls before
+Run `tarn build` and compare `tarn test -- --gas-report` (or `evmrun prof`) on the same calls before
 and after an optimization. Keep a separate implementation or known answers
 to test the algorithm itself.
 
 ## Low-level Prelude
 
-For low-level kernels, import `Tarn` and open `Tarn.Prelude`.
+For low-level kernels, import `Tarn` (which re-exports `Tarn.Prelude`).
 They use `Word` for a 256-bit lane and often take a `Call` explicitly.
 `dispatch!` routes manually specified signatures to pure handlers and
 `dispatchMay!` supports handlers that can revert. Use `contract` for typed ABI methods.
-
-A raw entry can declare `signatures = ["add(uint256,uint256)(uint256)"]`
-at the top of the manifest for client metadata and `fn` routing. Check
-the actual decoder separately. Metadata alone does not enforce dispatch.
-This distinction matters for [CLZ](../examples/clz/src/Main.lean) and
-[ROM](../examples/rom/src/Main.lean), whose comparison harnesses supply
-arbitrary four-byte prefixes.
 
 The CLI normally generates `plain_kernel`. When maintaining a manual
 declaration, `set_option tarn.deferKernel true in` before `plain_kernel f`

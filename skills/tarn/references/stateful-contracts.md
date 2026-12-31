@@ -17,8 +17,6 @@ For contracts with storage (`tarn init <dir> --local`, with a `tarn` built from 
 
 ```lean
 import Tarn
-import Tarn.Tx.Constructor
-import Tarn.Tx.Std
 
 open Tarn hiding dispatch
 open Tarn.Tx Tarn.Tx.Std
@@ -95,7 +93,7 @@ tx_constructor create := construct
 - **Diagnostics**: `tarn audit --expanded [name]` prints macro-expanded definitions. `E019` indicates source rejected by the stateful reader and suggests the supported alternative.
 
 ### Over 24,576 bytes (EIP-170)
-The build first shares repeated code blocks until the runtime fits, prioritizing methods with low `[weights]`. If still oversized, it automatically splits methods into facets behind a `DELEGATECALL` router (adding about 2,900 gas per call to a moved method) and prints `[facets]`. When split, update `Statements.lean` to import `Bundled` and state `tx_deploys Bundled.create ..`, and add `"Bundled"` to `roots` in `src/lakefile.toml`; see [A contract over the limit](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#a-contract-over-the-limit). Never split a contract manually in source.
+The build runs a fast-path scout on large contracts before full layout search and first shares repeated code blocks until the runtime fits, prioritizing methods with low `[weights]`. If still oversized, it automatically splits methods into facets behind a `DELEGATECALL` router (adding about 2,900 gas per call to a moved method) and prints `[facets]`, or emits packed `STOP`-prefixed ROM/page accounts (`out/Witness.packed`). When split into facets, update `Statements.lean` to import `Bundled` and state `tx_deploys Bundled.create ..`, and add `"Bundled"` to `roots` in `src/lakefile.toml`; see [A contract over the limit](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#a-contract-over-the-limit). Proof sharding (`Tx/Obligation.lean`) and cached native `TxExport` run automatically with zero manifest knobs. Never split a contract manually in source.
 
 ### Larger examples
 In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks): `seaport` (`raw` methods parsing custom calldata, conduits, transient guard), `uniswap-v3` (signed and 512-bit math), and `solady/STATEFUL.md` (roles, EIP-2612, WETH, ERC-721, and ERC-4626 vault with rounding proofs).

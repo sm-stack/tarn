@@ -41,10 +41,10 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 
 **What you trust at Level 1:**
 - Lean's kernel (`[propext, Quot.sound]`).
-- The Tier 1 core definitions reached by the statement, from 13 files (1,863 lines).
-- Tier 2 spec and library definitions used by the contract, from 12 files (908 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
+- **Tier 1 core compiler semantics**: 13 files (1,863 lines: `Lang`, `Plain`, `Core`, `Machine`, `Tx/Tree`, and `Tx/{Run,Actions,External,Calls,Query,Precompiles,ImageDef,Bundle}`).
+- **Tier 2 optional spec & library definitions**: 12 files (908 lines: `Bn254.lean`, `Surface/Return.lean`, `Tx/{Answers,Claims,Ghost,Signed}`, `Tx/{Field,Place,Std}`, and `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}`), read only when reached by your theorem. (`Surface/Return.lean` and `Bn254.lean` sit in Tier 2, outside Tier 1.) See the [TCB reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
-- Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
+- Your `src/Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
 ## Level 2: Attach a spec (`Tarn.Tx.Spec.Auto`)
 
@@ -79,22 +79,25 @@ Compose your Level 2 theorem with [EthLib](https://github.com/ethereum/EthLib/tr
 | Component | Why a bug cannot forge a proof |
 | --- | --- |
 | **Rust optimizer (`src/`)** | Only proposes candidate bytecode and a witness. Lean checks every build from scratch. |
-| **Checker (`Check.lean`) & proof gen (`Tx/Generate.lean`)** | `Check.lean` is proved sound once in `Sound.lean`. A buggy checker either fails to prove `Sound.lean` or rejects valid builds; `leanchecker --fresh` checks the final theorem type directly. |
+| **Checker (`Check.lean`), sharding (`Tx/Obligation.lean`), native `TxExport` & proof gen (`Tx/Generate.lean`)** | `Check.lean` is proved sound once in `Sound.lean`. Unified proof sharding and Lake's cached native `TxExport` driver only orchestrate build work; `leanchecker --fresh` verifies the final theorem directly. |
 | **Normalizer (`Read/StdDo.lean`) & linters** | Syntax-only linters only reject invalid code. Lean's standard `do` elaborator elaborates `tarn_do`, and `Read/StdDo.lean` proves a kernel-checked equality (`f.stdCore`) to `Tarn.Core` on every build. |
 
 ## Auditor reading path
 
 When reviewing a Tarn contract, keep three distinct concepts separate:
 
-1. **Semantic TCB (read these):** the small definition files that give your
-   theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
-   `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
-   and the `Tx/` definition modules used by stateful contracts).
-2. **Integrity pins** cover all 105 files. Two proved files and 78 hash-only
-   files have supply-chain checks. Review any definitions they contribute to
-   the statement, including ABI and frontend helpers.
+1. **Two Semantic TCB tiers (read what `--claim` reaches):** Tier 1 core compiler
+   semantics (13 files / 1,863 lines) and Tier 2 optional spec and standard
+   library definitions (12 files / 908 lines, including `Surface/Return.lean`
+   and `Bn254.lean`), plus `SolidityABI.lean` and your `src/Main.lean` or
+   `src/Spec.lean`.
+2. **Supply-chain integrity pins (105 files total):** includes 2 proved
+   integrity files (`Check.lean`, `Proof/WordBounds.lean`, 1,050 lines) and 78
+   hash-only frontend and proof-production files. Review any definitions they
+   contribute to your statement closure.
 3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode
-   checker (`Check.lean`), proof generators (`Tx/Generate.lean`), and `solc` (never used).
+   checker (`Check.lean`), unified sharding (`Tx/Obligation.lean`), native
+   `TxExport` caching, proof generators (`Tx/Generate.lean`), and `solc` (never used).
 
 Follow this 1-2-3 order when auditing a contract:
 
@@ -110,10 +113,10 @@ Follow this 1-2-3 order when auditing a contract:
 
 <TcbCard />
 
-A regression test in `src/project/security.rs` traverses `Tarn.Prelude`'s transitive import closure
-and fails if any file declaring `syntax`, `macro`, `elab`, `term_elab`, `command_elab`, or
-`initialize` is unpinned (only proof-producing directories `Surface/Read/`, `Proof/`, and `Gen/`
-are exempt).
+A regression test in `src/project/security.rs` traverses `Tarn.Tx.Dispatch`'s
+transitive import closure (with no proof-directory exception) and enforces the
+pin and token-scan rules across all 105 pinned modules and any unpinned Tarn
+imports.
 
 ## Axioms and model boundaries
 

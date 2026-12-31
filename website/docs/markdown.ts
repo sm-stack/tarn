@@ -104,14 +104,14 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            'Lean contract (you write and review). An ordinary Lean function that returns a Pure. The theorem is stated about this function.',
+            'Lean contract (you write and review). Ordinary Lean functions graded Pure, View, or Tx and listed in contract [...]. The theorem is stated about this entry.',
           ),
         ),
       ],
       [
         paragraph(
           text(
-            'Frontend and single IR (checked in Lean). The reader proves that standard do notation agrees with its Tarn.Core form and verifies the array program against your function.',
+            'Frontend and single IR (checked in Lean). The reader proves that standard do notation agrees with its Tarn.Core form and verifies the ordered graph against your contract. Large or staged entries run TxExport through Lake\'s native executable cache (untrusted).',
           ),
         ),
       ],
@@ -125,7 +125,7 @@ const pipeline: MarkdownRenderer = () =>
       [
         paragraph(
           text(
-            "Five files define the Core Semantic TCB. The audit pins those files and the checker. A checker proved sound once checks the witness for the chosen bytes, evaluated by Lean's kernel.",
+            "Thirteen Tier 1 files (1,863 lines) define core compiler semantics, and twelve Tier 2 files (908 lines) cover optional specs and standard libraries. Tx/Obligation.lean shards proofs automatically, and Lean's kernel checks every witness under [propext, Quot.sound].",
           ),
         ),
       ],

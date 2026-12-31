@@ -122,9 +122,11 @@ state and `Tx` to write it. List the public methods together in `contract`.
   and a witness. Lean checks the proof. `tarn audit` verifies 105 library pins,
   enforces `[propext, Quot.sound]` for compiler proofs and replays them with
   `leanchecker` in a fresh kernel.
-- **Two reading tiers** separate core compiler semantics (1,863 lines) from
-  optional spec and library definitions (908 lines). The proved checker and
-  proof generators have supply-chain integrity pins. Use
+- **Two reading tiers** separate Tier 1 core compiler semantics (13 files, 1,863 lines)
+  from Tier 2 optional spec and standard-library definitions (12 files, 908 lines,
+  including `Surface/Return.lean` and `Bn254.lean`). Two proved integrity files
+  (`Check.lean`, `Proof/WordBounds.lean`, 1,050 lines) and 78 hash-only frontend
+  and proof-production files complete the 105 SHA-256 pins. Use
   `tarn audit --claim Statements.Verified.bytecode` and the
   [TCB reading guide](docs/tcb-guide.md) to review the definitions your
   statement actually reaches.
@@ -139,11 +141,12 @@ state and `Tx` to write it. List the public methods together in `contract`.
   `ethereum/lean-xmss` `Spec.verify` (zero `Tarn.*`, `Verified.*`, or
   per-contract ABI definitions in the theorem statement, enforced by a
   build-time closure guard).
-- **Current scope**: stateless `Pure` contracts (verifiers, math kernels,
-  precompiles, multi-contract satellite splits) and
-  [stateful ones](docs/user-guide.md#tutorial-your-first-stateful-contract)
-  (storage, events, `msg.sender`, external calls, constructors). Hegota EIP-8141
-  Frame transactions are on the
+- **Current scope**: one unified surface (`import Tarn`, `Pure ⊂ View ⊂ Tx`) and
+  one project layout in `src/`, covering stateless verifiers and math kernels
+  alongside [stateful contracts](docs/user-guide.md#tutorial-your-first-stateful-contract)
+  (storage, events, `msg.sender`, external calls, constructors, immutables, and
+  automatic multi-contract partitioning over EIP-170). Hegota EIP-8141 Frame
+  transactions are on the
   [roadmap](https://sm-stack.github.io/tarn/reference/limits#roadmap).
 - **Model boundaries**: `Verified.bytecode` proves gasless functional
   equivalence under `Machine.lean`. Gas sufficiency, physical memory limits, the

@@ -20,17 +20,22 @@ Rust can fail a build, whereas wrong bytecode is rejected by the kernel.
 
 <PipelineDiagram />
 
-1. **Lean contract.** An `contract` function and the dispatcher Tarn
-   generates around it. This defines the specification in the final theorem.
-2. **Frontend and single IR.** Lean elaborates `tarn_do` with standard `do`.
-   The reader proves its normalization to `Tarn.Core` operations.
-   All `Pure` and `May` contracts lower through one imperative IR pipeline
-   (`Core -> Ap -> ApPass -> ArrPlain`), and the reader proves the IR
-   interpreter equation against your Lean source.
-3. **Rust optimizer.** Lowers the kernel graph, searches stack layouts, and
-   emits runtime bytes plus a witness. Untrusted.
-4. **Verified checker & Lean kernel.** A checker written in Lean and proved sound once
-   validates the witness against the bytecode under `decide +kernel`, outside the TCB.
+1. **Lean contract.** A `contract` table of Lean methods graded `Pure`, `View`,
+   or `Tx`, and the ABI dispatcher Tarn generates around them. This defines the
+   specification in the final theorem.
+2. **Frontend, reader & native `TxExport`.** Lean elaborates `tarn_do` with
+   standard `do` and the reader proves a kernel-checked equation connecting the
+   source to the ordered graph. For large (`Main.olean >= 16 MiB`) or staged
+   entries, `TxExport` compiles through Lake's native executable cache
+   (`--rehash`, `-O0`) instead of running `lean --run` (untrusted, zero TCB
+   impact).
+3. **Rust optimizer.** Searches layouts, stack schedules, and code sharing
+   (plus automatic facet or packed-account partitioning over EIP-170), emitting
+   runtime bytes plus a witness. Untrusted.
+4. **Unified sharding & Lean kernel.** `Tx/Obligation.lean` shards large proofs
+   automatically in source order with zero user knobs, and a checker proved
+   sound once in Lean (`Check.lean`) verifies every witness under
+   `decide +kernel`, outside the semantic TCB.
 
 ## Lower and upper checks
 

@@ -48,7 +48,7 @@ def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
 `set_option tarn.unroll 4` at the top of `src/Main.lean` unrolls dynamic-count `Pure` loops in groups of four iterations followed by a remainder loop. The factor must be a power of two (`1` by default). Source semantics and theorem statements stay unchanged.
 
 - Constant-count loops need no option: the optimizer already unrolls them when cheaper.
-- Short iteration counts can regress in gas and runtime size grows with body copies; measure with `tarn test --profile` on realistic inputs.
+- Short iteration counts can regress in gas and runtime size grows with body copies; measure on realistic inputs with `tarn test -- --gas-report` or `evmrun prof`.
 - Skipped automatically: loops containing `break`, outer loops with nested inner loops (only the inner loop is unrolled), and loops reading their index when the bound is not known to fit in a word.
 - If a build fails with `a loop whose turn requires`, remove the option for that contract.
 
@@ -60,7 +60,7 @@ def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   ```
 - **`Cursor`**: sequential bounds-checked parsing (`Cursor.u8`..`u256`, `Cursor.takeBytes`, `Cursor.takeWords`, `Cursor.skip`, `Cursor.remaining`).
 - **`buffer!`**: named word offsets inside one flat scratch array (`buffer! State [valid : 1, point : 4, cache : 128]`).
-- **`table!`**: compile-time evaluated constant arrays with kernel-checked `*_eq` and `*_lt` bound theorems. Set `[build] external_rom = true` to serve tables via `EXTCODECOPY` from a pinned data contract. In a `Tx` contract import `Tarn.Surface.Table` and read with `let x ← Core.tableGet T i.val`: the table lies behind the code and `external_rom` does not apply.
+- **`table!`**: compile-time evaluated constant arrays with kernel-checked `*_eq` and `*_lt` bound theorems. Tables lie behind the code by default; if the runtime exceeds 24,576 B, `tarn build` automatically packs constant tables into `STOP`-prefixed ROM accounts (`out/Witness.packed`) served via `EXTCODECOPY` with zero manifest knobs. In `Tx` methods, import `Tarn.Surface.Table` and read with `let x ← Core.tableGet T i.val`.
 
 ## Precompiles (`import Tarn.Precompiles`)
 

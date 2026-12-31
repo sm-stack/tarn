@@ -37,8 +37,9 @@ For a particular theorem, follow the reached definitions in the claim report.
 | 2. Fields, calldata and standard library | `Tx/{Field,Place,Std}`, `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` | 501 |
 | **Tier 2 optional spec and library definitions** | **12 files** | **908** |
 
-`Tx/Precompiles` includes `recover`. Tier 2 matters when the contract or
-specification uses those definitions. Importing a module for a tactic alone
+`Tx/Precompiles` includes `recover`. `Surface/Return` and `Bn254` sit in Tier 2
+(outside Tier 1) and matter only when the contract or specification uses those
+definitions. Importing a module for a tactic alone
 does not put its definitions in the statement. Read any additional definitions
 listed by the claim, including ABI decoding in `Surface/Dispatch`, the
 `SolidityABI` codec, frontend instances and project dependencies.
@@ -62,8 +63,10 @@ independently of the two tiers. The unified library root is checked separately.
   protect the supply chain. A hash cannot establish a theorem.
 - Full audit checks compiler axioms against `[propext, Quot.sound]` and
   replays imported proofs with `leanchecker`, starting with a fresh kernel.
-  The Rust optimizer and witness generator can propose invalid bytes, but
-  Lean must still accept the proof about the actual bytes.
+  The Rust optimizer, `TxExport` driver (native executable cache or interpreter),
+  `Tx/Obligation.lean` sharding protocol, and witness generator sit outside the
+  semantic TCB: they can propose invalid bytes, but Lean's kernel still checks
+  every proof against the actual bytes.
 
 Use a trusted Lean toolchain and Tarn checkout. Isolate third-party builds.
 The EVM model omits gas exhaustion, the stack cap and call-depth limits.

@@ -8,16 +8,15 @@ showAskAi: false
 
 ## Language limits
 
-A project is stateless or [stateful](/getting-started/stateful). A stateless
-one computes a function of its calldata:
+Every project uses one unified surface (`import Tarn`) with an effect hierarchy
+`Pure ⊂ View ⊂ Tx`. Each method's return grade declares what operations it may
+perform:
 
-| Not in a stateless project | Use instead |
+| Grade | Permitted operations |
 | --- | --- |
-| Storage (`SLOAD`, `SSTORE`) & transient storage | A stateful project |
-| Events (`LOG*`) & `msg.sender` | A stateful project |
-| State-modifying external `CALL` | A stateful project, or `STATICCALL` to precompiles and pinned satellites |
-
-Stateful projects came after `v0.1.0-beta.1` and need `tarn` built from source.
+| `Pure α` | Calldata reads, checked arithmetic, hashes, precompiles (no storage or events) |
+| `View α` / `Query α` | Adds storage reads, `msg.sender`, block context, and (in `Query`) guards and static calls |
+| `Tx α` | Adds storage writes, transient storage, events, constructors, and external calls |
 
 Inside `tarn_do`, `while`, `try`, immutable-binding reassignment, and memory
 array aliasing are rejected. Loops are bounded range loops, and `return` sits
@@ -37,14 +36,11 @@ model:
   `Verified.bytecode`.
 - **Abstract chain oracles.** Hashes and precompiles are chain parameters;
   agreement with real chains is tested in revm and Forge.
-- **Tables in the code.** The theorem needs a proof that the code copies only
-  its own accounts' code. A large inline table can fail that check by chance.
-  `tarn build` then reports `E018`: put the table in an external ROM.
-- **Pinned code.** Bundle and external ROM theorems assume exact bytes at each
-  pinned address.
+- **Pinned code.** Packed page/ROM accounts and facet bundles assume exact bytes
+  at each pinned address.
 - **Specification intent.** `Verified.bytecode` proves bytecode matches your
-  Lean entry. Use [`Tarn.Tx.Spec.Auto`](/verification/tarn-spec) to prove higher-level
-  protocol properties.
+  Lean entry. Use [`Tarn.Tx.Spec.Auto`](/verification/tarn-spec) (`tarn_spec`)
+  to prove higher-level protocol properties.
 
 :::danger[EIP-150 63/64 rule]
 Failed precompiles or satellites revert by default. If you opt into local
@@ -56,24 +52,26 @@ input by forwarding too little gas.
 
 | Limit | Value |
 | --- | --- |
-| Contract size | 24,576 B (EIP-170) for each code. [Larger contracts](#contracts-over-24576-bytes) are split: a stateless one into Main and pinned satellites (up to 8 contracts with Main, so 7 satellites, or 12 and 11 at >=1,000 runs), a stateful one into facets behind a router |
+| Contract size | 24,576 B (EIP-170) per deployed account. [Larger contracts](#contracts-over-24576-bytes) are partitioned automatically with zero manifest knobs into `DELEGATECALL` facets behind a router or packed page/ROM accounts |
 | Creation code | Uses `PUSH0` (Shanghai+) |
 | Lean toolchain | Pinned to Lean 4.36.0 ([version policy](/reference/policies#versions)) |
 
 ### Contracts over 24,576 bytes
 
-| | Stateless | Stateful |
-| --- | --- | --- |
-| Trigger | No single layout fits. `split = "never"` in [`[build]`](/reference/manifest#build) disables splitting | No single layout fits (automatic; if the initial layout is far over the cap, a fast-path size scout can proceed straight to splitting instead of finishing a full single-contract search) |
-| First step | | Repeated code blocks are outlined and shared, prioritizing methods with the lowest [`[weights]`](/reference/manifest#weights) |
-| Splitting | Stages marked `@[internal]` move into satellites called via `STATICCALL` | Methods move into facets called via `DELEGATECALL` from a router, lowest weights first; small methods that still fit return to the router |
-| Runtime overhead | One `STATICCALL` per cut crossed (2,600 gas cold access on first use of a satellite) | About 2,900 gas per call to a moved method (2,600 gas cold access on first use of a facet) |
-| Theorem premises | Pinned bytecode at each satellite address | Pinned bytecode at each facet address, plus zero-padded calldata past `calldatasize` (as provided by every real EVM call) |
+No manifest key is needed to handle oversized contracts:
 
-The constructor of a split stateful contract reverts unless every facet is
-already deployed with its expected bytecode, and the generated deployment
-library deploys missing facets first. `tarn audit --ethlib` does not yet support
-split stateful contracts. See the user guide for
+| Stage | Behavior |
+| --- | --- |
+| Code sharing | Repeated code blocks are outlined and shared first, prioritizing methods with the lowest [`[weights]`](/reference/manifest#weights) |
+| Fast-path scout | If the initial layout is far over the EIP-170 cap, a fast-path size scout proceeds straight to splitting instead of finishing a full single-contract search |
+| Method-table splitting | Methods move into facets called via `DELEGATECALL` from a router (lowest weights first; small methods that still fit return to the router), adding about 2,900 gas per moved call (2,600 gas cold access on first facet use) |
+| Packed pages & ROMs | Large pure/raw verifiers and constant tables that exceed one runtime are partitioned automatically into pinned forward-only page and STOP-prefixed ROM accounts (`out/Witness.packed`) |
+| Theorem premises | Pinned bytecode at each facet/page/ROM address (plus zero-padded calldata past `calldatasize` for facet routers, as every real EVM call provides) |
+
+The constructor of a split contract reverts unless every facet is already
+deployed with its expected bytecode, and the generated deployment library
+deploys missing facets first. `tarn audit --ethlib` does not yet support
+facet-split contracts. See the user guide for
 [the complete split-contract workflow](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#a-contract-over-the-limit).
 
 ## Roadmap

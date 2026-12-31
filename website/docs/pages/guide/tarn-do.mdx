@@ -105,8 +105,8 @@ set_option tarn.unroll 4
 
 The factor must be a power of two (`1` by default) and applies to `Pure` loops
 in the project without changing the source semantics or theorem. Short loops can
-regress in gas and code size increases, so measure with `tarn test --profile` on
-realistic inputs. See the user guide for
+regress in gas and code size increases, so measure with `tarn test -- --gas-report`
+(or `evmrun prof`) on realistic inputs. See the user guide for
 [which loops remain unrolled](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#take-several-turns-of-a-loop-at-a-time).
 
 ## Opting out of checks

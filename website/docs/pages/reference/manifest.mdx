@@ -1,111 +1,15 @@
 ---
 title: Tarn.toml Manifest
-description: Every field of a Tarn project manifest, from the entry point to profiling cases and build settings.
+description: Every field of a Tarn project manifest, from the entry point to profiling cases, weights, and layout settings.
 showAskAi: false
 ---
 
-# `Tarn.toml` Manifest [Entry, profiling fixtures, and build settings]
+# `Tarn.toml` Manifest [Entry, profiling fixtures, weights, and layout settings]
 
-Keep `Tarn.toml` beside the Lake package in `src/`. Put the library requirement
-in `src/lakefile.toml`. The declared methods determine compilation. Unknown
-manifest fields are rejected.
-
-```toml [Tarn.toml]
-name = "CurveStableSwap"
-optimizer_runs = 10000
-
-[[profile]]
-name = "swap2"
-calldata_file = "fixtures/swap2.bin"
-
-[[profile]]
-name = "withdraw2"
-calldata_file = "fixtures/withdraw2.bin"
-```
-
-:::warning[Top-level field order]
-TOML assigns keys to the most recent table. Place all top-level project fields
-above the first `[build]`, `[[profile]]`, or `[[test]]` section.
-:::
-
-## Project fields
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `name` | string | Project name and output file stem (required) |
-| `entry` | string | Name in the `contract` declaration. Omit for `contract [f, g]` |
-| `constructor` | string | Name declared with `tx_constructor` |
-| `immutables` | integer | Number of immutable words appended to the runtime |
-| `namespace` | string | Module namespace for generated witnesses |
-| `opt` | string | Layout objective, `gas` or `size` |
-| `max_regress` | integer | Extra gas allowed per call when reducing deployment cost |
-| `[weights]` | table | Relative call frequencies by method name or signature |
-| `fork` | string | Deployment pricing for `osaka` or `glamsterdam` |
-| `join_after` | integer | Limit on duplicated steps before paths rejoin |
-| `optimizer_runs` | integer | Expected calls per deployment, balancing runtime size vs execution gas (default 200) |
-| `theorems` | list | Public Lean theorem names that `tarn audit` checks and reports with their axioms |
-| `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
-| `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
-
-Tarn embeds the [library pins](/verification/auditing#library-pins). Use
-`tarn audit --summary` to compare the ABI routing table with your intended interface.
-
-## `[[profile]]` (profile-guided optimization)
-
-`[[profile]]` entries supply the workload that `tarn build` uses to rank layouts
-in revm and that `tarn test --profile` breaks down by opcode and loop. Without
-them `tarn build` ranks by the `[[test]]` entries that return, and without
-either by its own gas estimate, with a warning.
-
-```toml
-[[profile]]
-name = "valid proof"
-calldata_file = "fixtures/proof.bin"
-weight = 4
-```
-
-| Field | Meaning |
-| --- | --- |
-| `name` | Label shown in build and profile reports |
-| `calldata_file` | Complete call bytes from a project-relative `.bin` or `.hex` file |
-| `weight` | Relative call frequency for weighted gas ranking (default 1) |
-| `returns` / `revert` | Optional expected result words or revert hex (defaults to requiring success) |
-
-For full contract test suites, fuzzing, and differential checks against
-Solidity baselines, use **Foundry (`forge test`)** against the files that `tarn build` writes.
-`Tarn.toml` also supports optional `[[test]]` smoke entries (`calldata_file`,
-or `fn`/`selector` + `args` + `returns`/`revert`) for lightweight built-in
-`tarn test` revm checks.
-
-## `[build]`
-
-| Field | Values | Meaning |
-| --- | --- | --- |
-| `frames` | `"auto"`, list of names, `[]` | Helpers kept as shared frames (`[]` relies on `@[internal]` alone) |
-| `split` | `"auto"`, `"never"` | Controls splitting large contracts across pinned satellites |
-| `max_contracts` | integer | Upper bound on contracts in a bundle, including Main |
-| `max_module_bytes` | integer | Per-module byte cap (at most 24,576) |
-| `max_proof_weight` | integer | Proof budget per module in decoded instructions |
-| `external_rom` | bool | Moves packed literal tables to an `EXTCODECOPY` data contract |
-
-With `frames = "auto"` or when `frames` is omitted, `tarn build` also tries
-discovered helpers (excluding those whose call overhead exceeds the code-size
-savings). It accepts them only with a valid proof and only when no case
-regresses in gas, and skips methods without any test or profile case. Any
-explicit list (including `frames = []`) disables automatic frame discovery.
-
-Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
-`external_rom` requires a single main runtime without satellites.
-
-## Reserved fields
-
-A `[[test]]` or `[[profile]]` case with a value in `state_before` or `state_after`
-is refused. A stateless contract has no state to set or compare, and a stateful
-project has no such cases: `tarn test` runs its Foundry tests.
-
-## Stateful projects
-
-`tarn init` writes the first five lines. The rest is optional:
+Every Tarn project uses one unified schema: `Tarn.toml` beside a Lake package in
+`src/`. The Tarn library dependency is declared in `src/lakefile.toml`, and
+generated deployment artifacts are written to `out/`. Unknown manifest fields
+are rejected.
 
 ```toml [Tarn.toml]
 name = "Pool"
@@ -124,31 +28,33 @@ setFee = 0
 "mint(address,uint256)" = 10
 ```
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `name` | | Name of the exported ABI, interface and deployment library (required) |
-| `entry` | | The dispatcher that `contract` defines in `src/Main.lean` (required) |
-| `constructor` | none | The constructor that `tx_constructor` defines |
-| `immutables` | `0` | How many words the constructor puts after the runtime |
-| `constructor` | string | Name declared with `tx_constructor` |
-| `immutables` | integer | Number of immutable words appended to the runtime |
-| `namespace` | string | Module namespace for generated witnesses |
-| `opt` | string | Layout objective, `gas` or `size` |
-| `max_regress` | integer | Extra gas allowed per call when reducing deployment cost |
-| `[weights]` | table | Relative call frequencies by method name or signature |
-| `fork` | string | Deployment pricing for `osaka` or `glamsterdam` |
-| `join_after` | integer | Limit on duplicated steps before paths rejoin |
-| `optimizer_runs` | `200` | Expected calls per deployment. A deployed byte is spread over them |
-| `fork` | `"glamsterdam"` | Deployed-byte price used when ranking layouts: 1,530 gas (`"glamsterdam"`), or 200 gas (`"osaka"`). Changes neither emitted opcodes nor the theorem |
-| `opt` | `"gas"` | `"size"` minimizes deployed bytes by outlining and sharing repeated code blocks |
-| `max_regress` | `0` | With `opt = "gas"`: maximum extra gas a returning call may pay when code sharing saves enough bytes to be worthwhile |
-| `join_after` | `256` | Maximum number of steps duplicated after `if` branches before compiling the continuation once as a shared jump target (`0` shares wherever possible; continuations are still duplicated if branches leave unjoinable values such as unbounded `Nat` or read a pre-branch call reply after an intervening call) |
-| `namespace` | none | Places generated modules under `<namespace>/` so one module can import witnesses from multiple contracts |
+:::warning[Top-level field order]
+TOML assigns keys to the most recent table. Place all top-level project fields
+above the first `[weights]`, `[[profile]]`, or `[[test]]` section.
+:::
 
-`--runs` and `--opt` on [`tarn build`](/reference/cli#tarn-build) override those
-keys for a single build.
+## Project fields
 
-### `[weights]`
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | required | Project name and output file stem for ABI, interface, and deployment library |
+| `entry` | string | `"contract"` | Lean entry name declared by `contract` (or raw entry function) in `src/Main.lean` |
+| `constructor` | string | none | Constructor name declared with `tx_constructor` |
+| `immutables` | integer | `0` | Number of 32-byte immutable words appended to the runtime by the constructor |
+| `optimizer_runs` | integer | `200` | Expected calls per deployment, balancing runtime bytes against execution gas |
+| `fork` | string | `"glamsterdam"` | Deployed-byte price used when ranking layouts: `1,530` gas (`"glamsterdam"`) or `200` gas (`"osaka"`). Changes neither emitted opcodes nor the theorem |
+| `opt` | string | `"gas"` | `"gas"` optimizes execution gas; `"size"` minimizes deployed bytes by sharing repeated code blocks |
+| `max_regress` | integer | `0` | With `opt = "gas"`: maximum extra gas a returning call may pay when code sharing saves enough bytes to be worthwhile |
+| `join_after` | integer | `256` | Maximum duplicated steps after `if` branches before compiling the continuation once (`0` shares wherever possible; continuations are still duplicated if branches leave unjoinable values such as unbounded `Nat` or read a pre-branch call reply after an intervening call) |
+| `namespace` | string | none | Places generated modules under `<namespace>/` so one module can import witnesses from multiple contracts |
+
+`--runs` and `--opt` on [`tarn build`](/reference/cli#tarn-build) override
+`optimizer_runs` and `opt` for a single build. Tarn embeds all 105
+[library pins](/verification/auditing#library-pins), and handles proof sharding
+(`Tx/Obligation.lean`), native `TxExport` caching, and EIP-170 partitioning
+automatically with no `[build]` section required.
+
+## `[weights]`
 
 Relative call frequencies by method name (or full signature when a name is
 overloaded). Unlisted methods default to `1`. Place `[weights]` after all
@@ -159,3 +65,39 @@ code or move into facets first in a
 [contract over the size limit](/reference/limits#contracts-over-24576-bytes).
 Tune `[weights]`, `opt`, and `max_regress` only after measuring; see the user
 guide for [exact cost tradeoffs](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#stateful-projects).
+
+## `[[profile]]` & `[[test]]`
+
+`[[profile]]` supplies profile-guided optimization workloads for `tarn build`
+(measuring candidate gas in revm). `[[test]]` supplies built-in revm smoke
+tests run by `tarn test`:
+
+```toml
+[[profile]]
+name = "valid proof"
+calldata_file = "fixtures/proof.bin"
+weight = 4
+
+[[test]]
+name = "two plus three"
+fn = "add"
+args = [2, 3]
+returns = [5]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Label shown in build and test output |
+| `calldata_file` | Complete call bytes from a project-relative `.bin` or `.hex` file |
+| `fn` / `selector` + `args` | ABI-encoded call arguments (alternative to `calldata_file`) |
+| `weight` | Relative call frequency for weighted gas ranking (default `1`) |
+| `returns` / `revert` | Optional expected result words or revert hex (defaults to requiring success) |
+
+For full contract test suites, fuzzing, gas reports (`tarn test -- --gas-report`),
+and differential checks against Solidity baselines, use **Foundry (`forge test`)**
+against the verified exports in `out/`.
+
+## Reserved fields
+
+A `[[test]]` or `[[profile]]` case setting `state_before` or `state_after` is
+rejected; use Foundry tests in `test/` for stateful test scenarios.

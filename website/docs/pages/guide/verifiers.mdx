@@ -92,46 +92,39 @@ calldata_file = "fixtures/proof.bin"
 ```
 
 `calldata_file` supplies complete input bytes from inside the project. Use
-`.bin` for exact bytes or `.hex` for trimmed hex.
-
-:::info
-A raw entry can declare `signatures = [...]` in the manifest for client
-metadata and `fn` routing. Metadata alone does not enforce dispatch: check
-the actual decoder.
-:::
+`.bin` for exact bytes or `.hex` for trimmed hex. Tarn auto-detects raw entries
+(entries without a `contract` dispatch table); inspect your decoder carefully
+because `Verified.encodedCall` does not apply to raw entries.
 
 ## Larger than one contract
 
-A contract that fits in 24,576 bytes stays in one piece. If no single layout
-fits, Tarn looks for `@[internal]` functions that can run in separate
-contracts, called satellites. Callers still use the original ABI on Main.
+A contract that fits in 24,576 bytes (EIP-170) stays in one piece. When a
+verifier or its constant tables exceed 24,576 bytes, the unified build
+automatically partitions code and STOP-prefixed ROM tables across pinned
+forward-only page and ROM accounts (`out/Witness.packed`), or splits method
+tables into `DELEGATECALL` facets behind a router, with no `[build]` manifest
+keys required:
 
-```toml [Tarn.toml]
-[build]
-split = "auto"
-# max_contracts = 5
-# max_module_bytes = 10500
-```
-
-- Each satellite gets its own proof. The theorem for Main assumes the exact
-  satellite bytes at each listed address.
-- `tarn build` writes `sat_0.hex` and later satellites, creation code,
-  `bundle.json` and `Deploy.s.sol`. Keep these files together.
-- `out/<Name>Codes.sol` has `verify(main)`, which checks `EXTCODEHASH` of
-  Main and every satellite and reverts with `CodeMismatch` where one differs.
-- `tarn deploy` verifies the output and simulates deployment in Forge.
-  Add `--rpc-url "$RPC_URL" --broadcast` for a real deployment.
-
-Mark cold stages `@[internal]`, and include representative `[[test]]` or
-`[[profile]]` cases: Tarn uses their call counts to rank the cuts.
+- Every page, ROM, or facet account is verified by Lean's kernel under the same
+  unified obligation protocol (`Tx/Obligation.lean`), and the main theorem
+  assumes the exact bytecode at each pinned address.
+- `tarn deploy` verifies the proofs and deploys all required accounts in Forge
+  (as a local simulation unless `--rpc-url "$RPC_URL" --broadcast` is passed).
+- Include representative `[[test]]` or `[[profile]]` cases so Tarn can weight
+  layouts accurately.
 
 ## Tuning a large build
 
 | Setting | Effect |
 | --- | --- |
-| `proof_split_segments = 8` | Splits Lean proof files sooner than the default 24 plan segments |
-| `tarn build --strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside |
-| `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
+| `tarn build --strict-trials` | Fails if the checker cannot follow a candidate layout |
+| `TARN_BUILD_TRACE=1` | Prints layout candidates, timing, and split traces |
+| `LEAN_NUM_THREADS=2` | Bounds threads per Lean process on laptops |
+
+Large (`Main.olean >= 16 MiB`) and staged entries automatically compile
+`TxExport` through Lake's native executable cache (`--rehash`, `-O0`) instead
+of running `lean --run`, and `Tx/Obligation.lean` shards large proofs
+automatically with zero user knobs.
 
 The [ZK verifier benchmarks](/benchmarks/zk-verifiers) show two bundles
 built this way.

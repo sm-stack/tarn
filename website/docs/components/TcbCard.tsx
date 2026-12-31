@@ -32,8 +32,10 @@ export function TcbCard() {
         </summary>
         <p>
           Full audit verifies {pinCount} files including the {pinnedFiles.length} shared pins
-          below. Two proved files and 78 hash-only files protect supply-chain integrity.
-          Lean checks the compiler proof under <code>[propext, Quot.sound]</code>.
+          below: 13 Tier 1 core semantics files (1,863 lines), 12 Tier 2 optional spec and
+          library files (908 lines), 2 proved integrity files (1,050 lines), and 78 hash-only
+          frontend and proof-production files. Lean checks the compiler proof under{' '}
+          <code>[propext, Quot.sound]</code>.
         </p>
         <table aria-label="Shared SHA-256 pinned files">
           <thead>

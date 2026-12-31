@@ -195,20 +195,18 @@ on `U256`).
 
 Tarn selects the layout and proves the layout it chose. Avoid manually
 reordering methods in `contract`, duplicating helpers by hand, or splitting a
-contract manually. Without tuning keys in `Tarn.toml`, a stateful build
-automatically:
+contract manually. Without tuning keys in `Tarn.toml`, a build automatically:
 
 - inlines helpers and shares duplicated code when the contract would exceed
   24,576 bytes,
 - uses binary search on selectors once a contract has enough methods,
-- moves methods into facets behind a `DELEGATECALL` router if code still exceeds
-  24,576 bytes (`Statements.lean` then imports `Bundled`, adding about 2,900 gas
-  per moved method call),
-- partitions its own proof automatically.
+- partitions oversized contracts automatically (into `DELEGATECALL` facets behind
+  a router for method tables, adding about 2,900 gas per moved method call, or
+  into packed page/ROM accounts for large raw/pure verifiers),
+- shards its own proof automatically via `Tx/Obligation.lean`.
 
-In a stateless project, enable satellite splitting with
-[`split = "auto"`](/reference/manifest). Supply `[weights]`, `optimizer_runs`,
-`opt`, and `max_regress` only after measuring.
+Supply `[weights]`, `optimizer_runs`, `opt`, and `max_regress` only after
+measuring.
 
 ## Specify and prove what you mean
 

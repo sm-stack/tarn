@@ -21,8 +21,9 @@ Keep specification proofs in a separate file from the contract so generated `Ver
 ```lean
 import Tarn.Tx.Spec.Auto
 open Tarn Tarn.Surface Std.WP
-set_option experimental.vcgen true
 ```
+
+`tarn_spec` automatically enables `vcgen` for straight-line `Pure` triples. Add `set_option experimental.vcgen true` only when writing manual `vcgen invariants` proofs for `Pure` loops.
 
 ### Five predicates
 - `OnSuccess P x Q`: partial correctness (if the call returns, `Q` holds; reverts are allowed).
@@ -42,7 +43,7 @@ Given `bytecode : Computes code fun cd => Outcome.of (entry cd)`, which `Verifie
 ### Single-shot loop verification
 Run `plain_kernel f` once for the definition and rewrite with `rw [f.stdCore]` before loop verification. Supply `vcgen invariants` with a predicate over the loop index, loop state, and call. Early `break` passes its state directly to post-loop `require!` and `return` in one `vcgen` pass (see `formal/Test/NewtonSpecTest.lean`).
 
-Add `theorems = ["my_spec"]` at the top of `Tarn.toml` so `tarn audit` checks the theorem and reports its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`).
+Run `tarn audit --claim Spec.my_spec` so `tarn audit` checks the theorem, prints its premises and selected pins, and reports its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`; add `--strict-axioms` to require `[propext, Quot.sound]` only).
 
 ## 3. Built-in `tarn test` & Foundry Testing Workflow
 
@@ -59,7 +60,7 @@ name = "short call"
 fn = "add"
 revert = ""
 ```
-Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Lean evaluator) and `tarn test --profile` to inspect per-call and per-loop gas.
+Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Lean evaluator). For gas reports on Foundry tests, run `tarn test -- --gas-report` (or `evmrun prof` for opcode/loop profiling).
 
 For production contracts, export the verified runtime and run Foundry (`forge test`):
 ```sh
@@ -75,6 +76,5 @@ cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
-- For external ROM builds: `tarn audit deployed.hex deployed.rom.hex`.
-- For satellite bundles: fetch and audit Main plus every satellite address at the same block.
+- For packed ROM (`out/Witness.packed`) or facet-split (`out/bundle.json`) deployments: fetch and audit the main/router contract plus every packed account or facet address at the same block.
 - Check EIP-7702 delegation status on pinned addresses.
