@@ -38,7 +38,7 @@ def WordSite.line (site : WordSite) : String :=
 
 /-- A scalar procedure has local numbering. Its initial slots are the
     parameters, and its outputs may refer directly to parameters. -/
-private structure Words where
+structure WordProcedure where
   name : String
   arity : Nat
   body : Array Kernel.Node
@@ -46,7 +46,7 @@ private structure Words where
   sites : Array WordSite
 
 private structure Emission where
-  procedures : Array Words := #[]
+  procedures : Array WordProcedure := #[]
   sites : Array WordSite := #[]
   nodes : Array Kernel.Node := #[]
   /-- Value numbering for the arithmetic inside an open table. Effect
@@ -690,7 +690,7 @@ private def wordBody (ctx : Trie Nat) : Ap → Emit (List Nat)
     wordBody (← callWords ctx f xs ks slot) rest
   | _ => throw "a scalar procedure must be effect free"
 
-private def wordProcedures (defs : List (String × Nat × Ap)) : Except String (Array Words) := do
+def wordProcedures (defs : List (String × Nat × Ap)) : Except String (Array WordProcedure) := do
   let mut procedures := #[]
   for (name,arity,body) in defs do
     let params := List.range arity
@@ -1477,15 +1477,18 @@ private def Emission.bases (g : Emission) : List Nat := Id.run do
     out := out.push (if count > 16 then max base (32*count) else base)
   return out.toList
 
-def lowerProgram (body : Arms) : Except String (Entry × Tarn.Graph × Array WordSite) := do
-  let (procedures,body) ← match body with
-    | .program defs entry => pure (← wordProcedures defs,entry)
-    | entry => pure (#[],entry)
+def lowerBodies (procedures : Array WordProcedure) (body : Arms) :
+    Except String (Entry × Tarn.Graph × Array WordSite) := do
   let first ← (lowerArms none false (fun _ => false) .nil body).run {procedures}
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
     (lowerArms none false (fun _ => false) .nil body).run {procedures, least := first.2.bases}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩,g.sites)
+
+def lowerProgram (body : Arms) : Except String (Entry × Tarn.Graph × Array WordSite) := do
+  match body with
+  | .program defs entry => lowerBodies (← wordProcedures defs) entry
+  | entry => lowerBodies #[] entry
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   let (a,g,_) ← lowerProgram body

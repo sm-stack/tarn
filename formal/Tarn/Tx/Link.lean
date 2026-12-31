@@ -1,6 +1,6 @@
 /- Structural link steps. These lemmas are checked against Actions. -/
 import Tarn.Tx.Query
-import Tarn.Tx.Flow
+import Tarn.Tx.Cfg
 import Tarn.Tx.Immutable
 import Tarn.Proof.CheckedNat
 
@@ -207,6 +207,25 @@ private theorem lookup_eq {x : Graph} {g : Nodes} (ok : x.Valid g) (cd : TxCall)
       · rw [scalar_eq]
         exact (Kernel.den_op _ _ _ _ _ hn (allBelowB_sound _ ‹_›)).symm
       · rfl
+
+/-- A word body can be entered at an arbitrary caller environment. Inputs
+    occupy the leading slots, including repeated and unused arguments. -/
+def Program.enter (p : Program) (xs : List Nat) (e : Kernel.Env) (cd : TxCall) (s : Own) : Run :=
+  evalFrom (value p.nodes cd) cd {} p.blocks (p.blocks.length-1) (fun _ _ => .halts)
+    (assign e (List.range xs.length) xs) s
+
+def resultsAt (x : Graph) (g : Nodes) (xs ys : List Nat) (e : Kernel.Env) (cd : TxCall) : List Nat :=
+  ys.map (lookup x g cd cd.toCall.hashWords (assign e (List.range xs.length) xs) x.size)
+
+/-- The procedure link is independent of the entry and of every caller.
+    Only the local graph and the declared return slots occur in its check. -/
+theorem linkedWords (x : Graph) (g : Nodes) (xs ys out : List Nat) (valid : x.Valid g)
+    (h : ∀ e cd, out = resultsAt x g xs ys e cd) (e cd s) :
+    (Program.mk g [⟨.finish ys,.stop⟩]).enter xs e cd s = .pure out s := by
+  rw [h e cd]
+  unfold resultsAt
+  rw [lookup_eq valid]
+  rfl
 
 -- Surface mapping slots and the stock KECCAK node encode identical words.
 theorem bytes_mod (x : Nat) : bytesOf 32 (x % W) = bytesOf 32 x := by

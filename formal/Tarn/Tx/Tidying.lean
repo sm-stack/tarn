@@ -930,7 +930,7 @@ private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.ru
   return (List.range src.size).filter (some_.getD · false)
 
 def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := [])
-    (under : List Nat := []) : Except String Result := do
+    (under : List Nat := []) (arity : Nat := 0) : Except String Result := do
   unless a.plain do throw "words have other numbers than their nodes"
   let c := bare a.nodes
   let n := a.nodes.length
@@ -944,7 +944,17 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
   let merged := merged.map (lengths ++ ·)
   let form := form ++ all.filter fun x => (learn c 16 true x []).any is || (learn c 16 false x []).any is
   let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged, lengths, under}
-  let ((b,plan),w) ← (walk c n first {}).run start
+  -- Parameter slots are effects supplied by the caller. Keep even
+  -- unused slots in order so that the calling convention is stable.
+  let beginBody : Walk (Flow × Plan) := do
+    let mut path : Path := {}
+    for slot in [0:arity] do
+      let (j,p) ← effect path
+      unless j == slot do throw "procedure parameters must precede the body"
+      let (_,p) ← bind (W-1) j p
+      path := p
+    walk c n first path
+  let ((b,plan),w) ← beginBody.run start
   -- What nothing reads goes, from the last node to the first. An arm reads
   -- what it names for the join only if something reads the word of the join.
   let (names,reads) := named b

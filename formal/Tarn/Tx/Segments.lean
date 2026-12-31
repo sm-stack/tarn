@@ -51,8 +51,6 @@ theorem segmentedBoth {a : Entry} {bound} {src code m image n} (eq : src = a.run
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
-deriving instance ToExpr for Plan
-deriving instance ToExpr for Tidy
 deriving instance ToExpr for Instr
 deriving instance ToExpr for Kernel.Ctx
 deriving instance ToExpr for Match

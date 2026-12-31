@@ -1,4 +1,21 @@
 import Tarn.Tx.Reader.Specialize
+import Tarn.Tx.TidyProof
+
+namespace Tarn.Tx.DAG
+open Lean
+
+deriving instance ToExpr for Plan
+deriving instance ToExpr for Tidy
+
+def WordsInRange (xs : List Nat) := ∀ x ∈ xs, x < W
+
+theorem linkTidied (a b : Entry) (t : Tidy) (xs : List Nat)
+    (ok : tidyBodyOk xs.length a b t = true) (words : WordsInRange xs)
+    (e : Kernel.Env) (cd : TxCall) (s : Own) (r : Run)
+    (h : a.program.enter xs e cd s = r) : b.program.enter xs e cd s = r :=
+  (tidyBody_eval a b t xs ok words e cd s).trans h
+
+end Tarn.Tx.DAG
 
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
@@ -57,13 +74,97 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
   let value := mkApp3 (mkConst ``DAG.graph_of) nodes graph all
   if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
 
+private partial def components (type x : Expr) : MetaM (List Expr) := do
+  let t ← whnf type
+  unless t.isAppOfArity ``Prod 2 do return [x]
+  return (← components (t.getArg! 0) (.proj ``Prod 0 x)) ++ (← components t.appArg! (.proj ``Prod 1 x))
+
+/-- Prove each reified word body at symbolic inputs before lowering the
+    caller. Its numbered parameters are local to this declaration. -/
+private def linkProcedure (proc : DAG.WordProcedure) : MetaM Unit := do
+  let some body := (wordBodies.getState (← getEnv)).toList.find? (·.getPrefix.toString == proc.name)
+    | throwError "missing word procedure {proc.name}"
+  let name := body.getPrefix
+  let link := name ++ `link1
+  if (← getEnv).contains link then return
+  let info ← getConstInfo (name ++ `link0)
+  let nodes := (List.range proc.arity).map Kernel.Node.wvar ++ proc.body.toList
+  -- The finish line has its own effect slot, just as in the root graph.
+  let nodes := nodes ++ [.wvar nodes.length]
+  let raw : DAG.Entry := ⟨nodes,.finish proc.outputs⟩
+  let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := proc.arity))
+  let graph := name ++ `graph
+  let localNodes := name ++ `nodes
+  let program := name ++ `program
+  let first := name ++ `source
+  let second := name ++ `tidied
+  let plan := name ++ `plan
+  let ok := name ++ `tidyCheck0
+  let add (n : Name) (value : Expr) : MetaM Unit := do
+    addDecl (.defnDecl {name := n, levelParams := [], type := ← inferType value, value,
+                        hints := .regular 0, safety := .safe})
+    modifyEnv (addNoncomputable · n)
+  add localNodes (toExpr nodes)
+  add graph (mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index nodes)) (mkRawNatLit nodes.length))
+  let valid := name ++ `valid
+  addValid valid (mkConst localNodes) (mkConst graph) nodes.length
+  let outputs := toExpr proc.outputs
+  add first (mkApp2 (mkConst ``DAG.Entry.mk) (mkConst localNodes) (mkApp (mkConst ``DAG.Flow.finish) outputs))
+  add second (toExpr result.entry)
+  add plan (toExpr result.tidy)
+  add program (mkApp (mkConst ``DAG.Entry.program) (mkConst second))
+  let checked := mkApp4 (mkConst ``DAG.tidyBodyOk) (mkRawNatLit proc.arity) (mkConst first) (mkConst second) (mkConst plan)
+  let on := mkConst ``Bool.true
+  if let some e ← addWithin (.thmDecl {name := ok, type := ← mkEq checked on,
+                                        value := ← mkEqRefl on, levelParams := []}) then throw e
+  forallTelescope info.type fun xs eq => do
+    let some (t,lhs,rhs) := eq.eq? | throwError "expected a helper equation"
+    let inputs := natList xs.toList
+    let words ← withLocalDeclD `output t fun x => do
+      mkLambdaFVars #[x] (natList (← components t x))
+    let out := words.beta #[rhs]
+    let original := words.beta #[lhs]
+    let value ← withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+      withLocalDeclD `cd (mkConst ``TxCall) fun cd =>
+      withLocalDeclD `s (mkConst ``Own) fun s => do
+        let h ← mkLambdaFVars #[e,cd] (← mkEqRefl out)
+        let pr := mkAppN (mkConst ``DAG.linkedWords) #[mkConst graph,mkConst localNodes,inputs,outputs,out,mkConst valid,h,e,cd,s]
+        let run := mkAppN (mkConst ``DAG.Program.enter) #[mkApp (mkConst ``DAG.Entry.program) (mkConst first),inputs,e,cd,s]
+        let done := mkLambda `x .default t (mkApp2 (mkConst ``Run.returns) (mkApp words (.bvar 0)) s)
+        let back ← mkCongrArg done (← mkEqSymm (mkAppN (mkConst (name ++ `link0)) xs))
+        let end_ := mkApp2 (mkConst ``Run.returns) original s
+        let type ← mkEq run end_
+        let proof := mkAppN (mkConst ``Eq.trans [1]) #[mkConst ``Run,run,mkApp2 (mkConst ``Run.returns) out s,end_,pr,back]
+        return (← mkForallFVars (xs ++ #[e,cd,s]) type,← mkLambdaFVars (xs ++ #[e,cd,s]) proof)
+    if let some e ← addWithin (.thmDecl {name := link, type := value.1, value := value.2, levelParams := []}) then throw e
+
+    withLocalDeclD `bounds (mkApp (mkConst ``DAG.WordsInRange) inputs) fun bounds =>
+      withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+      withLocalDeclD `cd (mkConst ``TxCall) fun cd =>
+      withLocalDeclD `s (mkConst ``Own) fun s => do
+        let args := xs ++ #[bounds,e,cd,s]
+        let run := mkAppN (mkConst ``DAG.Program.enter) #[mkConst program,inputs,e,cd,s]
+        let end_ := mkApp2 (mkConst ``Run.returns) original s
+        let source := mkAppN (mkConst link) (xs ++ #[e,cd,s])
+        let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,inputs,
+          mkConst ok,bounds,e,cd,s,end_,source]
+        let type ← mkForallFVars args (← mkEq run end_)
+        let value ← mkLambdaFVars args proof
+        if let some e ← addWithin (.thmDecl {name := name ++ `link, type, value, levelParams := []}) then throw e
+
 /-- Define `name` as the entry of the arms `ap`. More than `lookups` nodes are
     definitions of their own, each with the next behind it: Lean's compiler goes
     about six calls deeper for every element of a list that is written out. For
     the body it goes deeper with every part, and less than one call for each. -/
 def addRead (name ap : Name) : MetaM Nat := do
-  let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
-    | .ok (entry,_) => pure entry
+  let arms ← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)
+  let (defs,root) := match arms with
+    | .program defs root => (defs,root)
+    | root => ([],root)
+  let procedures ← IO.ofExcept (DAG.wordProcedures defs)
+  for proc in procedures do linkProcedure proc
+  let entry ← match DAG.lowerBodies procedures root with
+    | .ok (entry,_,_) => pure entry
     | .error msg => throwError msg
   let add ← addProposal name entry
   let node := toTypeExpr Kernel.Node

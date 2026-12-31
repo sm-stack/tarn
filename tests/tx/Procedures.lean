@@ -126,3 +126,30 @@ open Tarn.Tx.DAG in
 #guard match selectedEntry.ap with
   | .program [(_,2,_)] _ => true
   | _ => false
+
+-- A caller can keep arbitrary other words and reuse an input twice.
+open Tarn.Tx.DAG in
+example (x : Nat) (bounds : WordsInRange [x,x]) (e cd s) :
+    mixEntry.procedures.mix.program.enter [x,x] e cd s =
+      Tarn.Tx.Run.returns [(mix x x).1,(mix x x).2] s :=
+  mixEntry.procedures.mix.link x x bounds e cd s
+
+open Tarn.Tx.DAG in
+example (x y : Nat) (bounds : WordsInRange [x,y]) (e cd s) :
+    mixEntry.procedures.mix.program.enter [x,y] e cd s =
+      Tarn.Tx.Run.returns [(mix x y).1,(mix x y).2] s := by
+  fail_if_success with_reducible exact mixEntry.procedures.mix.link y x bounds e cd s
+  exact mixEntry.procedures.mix.link x y bounds e cd s
+
+/-- info: 'mixEntry.procedures.mix.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mixEntry.procedures.mix.link
+
+open Tarn.Tx.DAG in
+private def parameterOrder : Except String Bool := do
+  let a : Entry := ⟨[.wvar 0,.wvar 1,.wvar 2,.wvar 3],.finish [2,0]⟩
+  let r ← Tidying.guess a (arity := 3)
+  return tidyBodyOk 3 a r.entry r.tidy &&
+    !tidyBodyOk 3 a {r.entry with body := .finish [0,2]} r.tidy &&
+    !tidyBodyOk 3 a r.entry {r.tidy with to := [some 1,some 0,some 2,some 3]}
+
+#guard parameterOrder.toOption == some true
