@@ -200,6 +200,7 @@ pub struct Page {
 
 #[derive(Debug)]
 pub struct Accounts {
+    pub witness: Vec<u8>,
     pub pages: Vec<Page>,
     pub tables: Vec<Vec<u8>>,
 }
@@ -469,6 +470,81 @@ impl Packing<'_> {
     }
 }
 
+/// Construct the proof input with checked operand bounds. Never put a
+/// witness assertion in an account. Jumps and table addresses in this
+/// intermediate program may need three bytes even if the input fit PUSH2.
+fn witness(
+    graph: &Graph,
+    code: &[u8],
+    data: &[u8],
+    refs: &[(usize, usize)],
+    pages: &mut [Page],
+) -> Result<Vec<u8>, String> {
+    if refs.is_empty() {
+        return Ok(code.to_vec());
+    }
+    if code.first() == Some(&0x5b) {
+        return Err("flat assertions require an invalid jump target at zero".into());
+    }
+    let starts: BTreeSet<_> = refs.iter().map(|&(_, off)| off).collect();
+    let mut sites = BTreeMap::new();
+    for &(at, off) in refs {
+        let end = starts
+            .range(off + 1..)
+            .next()
+            .copied()
+            .unwrap_or(data.len());
+        let site = at.checked_sub(1).ok_or("missing table operand")?;
+        if off >= end || end > data.len() || sites.insert(site, (off, end - off - 1)).is_some() {
+            return Err("invalid table extent".into());
+        }
+    }
+    let mut flat = Vec::with_capacity(code.len() + data.len());
+    let mut moved = BTreeMap::new();
+    let mut patches = vec![];
+    for (&start, b) in &graph.blocks {
+        let mut pc = start;
+        while pc < b.end {
+            moved.insert(pc, flat.len());
+            let end = next(code, pc)?;
+            if let Some((off, upper)) = sites.remove(&pc) {
+                flat.push(0x80);
+                push(&mut flat, upper);
+                flat.extend([0x10, 0x5f, 0x57, 0x81, 0x60, 32, 0x18, 0x5f, 0x57]);
+                patches.push((flat.len() + 1, code.len() + off));
+                flat.extend([0x62, 0, 0, 0]);
+            } else if let Some(target) = b.jump.filter(|_| end + 1 == b.end) {
+                patches.push((flat.len() + 1, target));
+                flat.extend([0x62, 0, 0, 0]);
+            } else {
+                flat.extend_from_slice(&code[pc..end]);
+            }
+            pc = end;
+        }
+    }
+    if !sites.is_empty() || flat.len() + data.len() >= 1 << 24 {
+        return Err("unmapped table or oversized flat witness".into());
+    }
+    let relocate = |pc: usize| moved.get(&pc).copied().ok_or("missing witness instruction");
+    for (at, target) in patches {
+        let to = if target >= code.len() {
+            flat.len() + (target - code.len())
+        } else {
+            relocate(target)?
+        };
+        flat[at..at + 3].copy_from_slice(&(to as u32).to_be_bytes()[1..]);
+    }
+    flat.extend_from_slice(data);
+    for page in pages {
+        page.entry = relocate(page.entry)?;
+        page.locations = std::mem::take(&mut page.locations)
+            .into_iter()
+            .map(|(pc, p)| Ok((relocate(pc)?, p)))
+            .collect::<Result<_, String>>()?;
+    }
+    Ok(flat)
+}
+
 /// Propose a chain of closed calls, with each account pinned by its creator.
 /// The memory bound is an input to the certificate, never a user option.
 pub fn propose(
@@ -529,7 +605,9 @@ pub fn propose(
         starts.truncate(i);
     }
     pages.reverse();
+    let witness = witness(&packing.graph, code, data, refs, &mut pages)?;
     Ok(Accounts {
+        witness,
         pages,
         tables: images,
     })
@@ -622,6 +700,11 @@ mod tests {
         let data: Vec<u8> = (1..=160).collect();
         let pages = propose(&input, &data, &[(5, 0)], 0, 200).unwrap();
         let w = world(&pages);
+        let proof = evmrun::World::new(&pages.witness);
+        assert!(proof
+            .call(&U256::from(160).to_be_bytes::<32>())
+            .error
+            .is_some());
         for off in [0, 12, 102, 159] {
             let out = w.call(&U256::from(off).to_be_bytes::<32>());
             let expected: Vec<u8> = data
@@ -632,6 +715,9 @@ mod tests {
                 .take(32)
                 .collect();
             assert_eq!(out.output, expected);
+            let checked = proof.call(&U256::from(off).to_be_bytes::<32>());
+            assert_eq!(checked.error, None);
+            assert_eq!(checked.output, expected);
         }
     }
 
