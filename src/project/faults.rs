@@ -5,6 +5,73 @@
 use super::{lake, lake_guard, tarn};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+#[test]
+fn bounded_turns_only_retry_a_layout_refusal() {
+    // Stand in for Lake so the failure occurs only on the second export.
+    // A large Main selects the native driver even for this tiny fixture.
+    let run = |failure: &str, strict: bool, success: bool| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let src = root.join("src");
+        fs::create_dir_all(src.join(".lake/build/lib/lean")).unwrap();
+        fs::File::create(src.join(".lake/build/lib/lean/Main.olean")).unwrap().set_len(16 << 20).unwrap();
+        fs::write(root.join("Tarn.toml"), "name = 'sample'\nentry = 'dispatch'\n").unwrap();
+        fs::write(src.join("lakefile.toml"), "name = 'sample'\n").unwrap();
+        fs::write(src.join("lean-toolchain"), include_str!("../../formal/lean-toolchain")).unwrap();
+        let lake = root.join("lake");
+        fs::write(&lake, r#"#!/bin/sh
+case "$*" in
+  *Entry.lean) echo 'Tarn entry table' ;;
+  *'build +Main'*) echo '[turns] linked dispatch' ;;
+  *'build TxExport')
+    if test -s .lake/turns && test "$FAILURE" = build; then
+      echo trial >> ../exports
+      echo 'native build failed' >&2
+      exit 1
+    fi ;;
+  *'env .lake/build/bin/TxExport '*)
+    if test -s .lake/turns; then
+      echo trial >> ../exports
+      case "$FAILURE" in
+        missing) rm ../out/Witness.hex; exit 0 ;;
+        exporter) echo 'native exporter failed' >&2; exit 1 ;;
+        signal) kill -9 $$ ;;
+        *) echo "uncaught exception: the optimizer exited with $FAILURE" >&2; exit 1 ;;
+      esac
+    fi
+    echo original >> ../exports
+    echo 'effect Head loop' > ../out/Witness.graph
+    : > ../out/Witness.lean
+    : > ../out/Embedded.hex
+    echo 00 > ../out/Witness.hex
+    echo layout
+    echo 'blocks 1' ;;
+  *) echo "unexpected Lake command $*" >&2; exit 2 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(lake, fs::Permissions::from_mode(0o755)).unwrap();
+        let paths = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root)
+            .env("PATH", path).env("FAILURE", failure).env("TARN_STRICT_TRIALS", if strict { "1" } else { "0" })
+            .args(["build", "--no-verify"]).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), success, "{failure}: {log}");
+        let exports = fs::read_to_string(root.join("exports")).expect(&log);
+        assert_eq!(exports, if success { "original\ntrial\noriginal\n" } else { "original\ntrial\n" }, "{log}");
+        log.into_owned()
+    };
+    run("1", false, true);
+    assert!(run("1", true, false).contains("optimizer exited with 1"));
+    for code in ["2", "101", "130", "137", "143", "1, asked for the order of the methods"] {
+        assert!(run(code, false, false).contains(&format!("optimizer exited with {code}")));
+    }
+    assert!(run("missing", false, false).contains("cannot read runtime"));
+    assert!(run("build", false, false).contains("native build failed"));
+    assert!(run("exporter", false, false).contains("native exporter failed"));
+    assert!(run("signal", false, false).contains("was ended by signal"));
+}
+
 /// `FAILS` runs before the call `AT`, and `SPOILS` after it. The calls are
 /// `order`, `lean1`, `lean2` and so on, and `region`.
 const OPTIMIZER: &str = r#"#!/bin/sh
