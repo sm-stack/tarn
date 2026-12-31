@@ -2,6 +2,7 @@
    words. Encode the states at every actual edge, with a proof of decoding. -/
 import Tarn.Surface.Read.Base
 import Tarn.Tx.WordState
+import Tarn.Tx.PureLift
 import Tarn.Tx.SignedLink
 
 namespace Tarn.Tx.FromPure
@@ -161,7 +162,10 @@ private partial def encode (t v : Expr) : MetaM (Expr × Expr) := do
     return (mkApp4 (mkConst ``Prod.mk [0,0]) (stateType env a) (stateType env b) l r,
       ← mkAppM ``pair #[decode env a l,x,decode env b r,y,h,g])
   if isCells t then
-    if v.isAppOfArity ``values 1 then return (v.appArg!,← mkEqRefl v)
+    -- Typed helpers may already have converted the table at the
+    -- call boundary. Both views decode the same bounded words.
+    if v.isAppOfArity ``values 1 || v.isAppOfArity ``Link.asNats 1 then
+      return (v.appArg!,← mkEqRefl v)
     if v.isAppOfArity ``Array.replicate 3 then
       let w ← word v.appArg!
       let n := v.appFn!.appArg!

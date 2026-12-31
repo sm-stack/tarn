@@ -37,3 +37,25 @@ run_meta do
 /-- info: 'writeAndClose.tidyBody' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms writeAndClose.tidyBody
 end Tarn.Read
+
+-- A naked Nat has no word bound until its caller supplies one.
+-- Preserve the helper equation through the typed call boundary.
+namespace FromCaller
+def writeFirst (x : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut table := Array.replicate 4 (0 : Nat)
+    table[0] := x
+    for i in [0:3] do
+      table[i+1] := table[i] + 1
+    return table[3]
+
+def selected : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
+  let x ← Pure.loadWord 0
+  let y ← writeFirst x
+  return y == x
+
+contract dispatch [selected]
+
+/-- info: 'FromCaller.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.stdCore
+end FromCaller

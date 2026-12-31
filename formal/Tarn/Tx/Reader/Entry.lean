@@ -441,7 +441,12 @@ private def localAction (name : Name) : MetaM Unit := do
     -- Its cells do not occupy slots in the public word interface.
     let tables := (r.expr.find? (·.isAppOf ``Array.replicate)).isSome
     unless wordControl r.expr || tables do return
-    let r ← r.mkEqTrans (← FromPure.wordLoops r.expr)
+    -- A caller may establish bounds on table writes that are false
+    -- for arbitrary Nat parameters. In that case retain the typed
+    -- helper equation and discharge the bounds at the application.
+    let some loops ← (if tables then observing? (FromPure.wordLoops r.expr)
+      else some <$> FromPure.wordLoops r.expr) | return
+    let r ← r.mkEqTrans loops
     let r ← if !tables then pure r else do
       let memory ← FromPure.memory r.expr
       let passes ← FromPure.expandPasses memory.expr
