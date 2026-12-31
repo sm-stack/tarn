@@ -258,5 +258,15 @@ open Tarn.Tx.DAG in
   let choice := bounds c [] 2 6
   return capped.hi == 21 && reversed.hi == Tarn.W-1 && choice.lo == 8 && choice.hi == 21
 
+-- A constant selector chooses exactly one arm. The unused read has
+-- no interval, even though its evaluation is sequenced before the choice.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let c := bare [.wvar 0,.num 0,.num 7,.ite 1 0 2,.ite 2 2 0,.ite 1 2 0]
+  let zero := bounds c [] 2 3
+  let nonzero := bounds c [] 2 4
+  return zero.lo == 7 && zero.hi == 7 && nonzero.lo == 7 && nonzero.hi == 7 &&
+    (bounds c [] 2 5).hi == Tarn.W-1
+
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.bounds_ok

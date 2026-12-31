@@ -351,7 +351,10 @@ def plain (c : Ctx) (fs : List Nat) (n : Nat) : Bounds :=
     For a minimum, either upper bound suffices even if the other word
     is a loop result with no known bound. -/
 def Bounds.select (c : Ctx) (t x y : Nat) (a b : Bounds) : Bounds :=
-  ⟨min a.lo b.lo, if x < t ∧ y < t ∧ c.node t = some (.op .lt [x,y]) then min a.hi b.hi else max a.hi b.hi⟩
+  -- A known selector need not import an unknown bound from a dead read.
+  match c.node t with
+  | some (.num k) => if k = 0 then b else a
+  | _ => ⟨min a.lo b.lo, if x < t ∧ y < t ∧ c.node t = some (.op .lt [x,y]) then min a.hi b.hi else max a.hi b.hi⟩
 
 /-- The same with how the node is made, where `of` is of its operands. -/
 def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bounds :=
@@ -473,7 +476,15 @@ private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g c
       Kernel.den_ite P cd.toCall Kernel.noLoops e g (ctx_node hc nd) ok.1.1 ok.1.2 ok.2
     obtain ⟨xl,xh⟩ := all x
     obtain ⟨yl,yh⟩ := all y
-    simp only [Bool.cond_true,Bounds.Has,Bounds.select,den]
+    simp only [Bool.cond_true,Bounds.select,den]
+    split
+    · rename_i k eq
+      have test : value g cd e t = k := Kernel.den_num _ _ _ _ _ (ctx_node hc eq)
+      rw [test]
+      split
+      · exact all y
+      · exact all x
+    simp only [Bounds.Has]
     have lowX := Nat.le_trans (Nat.min_le_left _ (of y).lo) xl
     have lowY := Nat.le_trans (Nat.min_le_right (of x).lo _) yl
     rcases Decidable.em (x < t ∧ y < t ∧ (bare g).node t = some (.op .lt [x,y])) with cap | cap
