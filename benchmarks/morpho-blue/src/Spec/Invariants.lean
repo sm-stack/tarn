@@ -49,29 +49,7 @@ theorem Proof.created {w : Watch} (ap : w.Apart) (allowed : Allowed) (image args
     Run.wp allowed (create image args cd s) (Leaves (Sound w)) :=
   construct_leaves allowed image args cd s empty fun t rest is => fresh ap t rest none fun a e => is.trans (o a e)
 
-/-- The nonce of an account never falls, whatever is called meanwhile. -/
-theorem Proof.nonce_rises {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) :
-    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => s.slot w.nonce % W ≤ t.slot w.nonce % W) := by
-  have to {cd} (c : Clean w cd) : Clean {w with least := s.slot w.nonce % W} cd := ⟨c.1,c.2,c.3,c.4,c.5,c.6,c.7,
-      c.8,c.9⟩
-  have := kept (w := {w with least := s.slot w.nonce % W}) ⟨ap.1,ap.2,ap.3,ap.4⟩ ok (fun cd h =>
-      to (clean cd h)) cd s (to c)
-    ⟨i.covered,Nat.le_refl _,i.owned⟩
-  exact this.leaves fun _ h => h.used
-
-/-- Who owns Morpho stays the owner through every call that others make. -/
-theorem Proof.owner_stays {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) (o : Address) (is : w.owner = some o) :
-    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => ownerOf t = o) :=
-  (kept ap ok clean cd s c i).leaves fun _ h => h.owned o is
-
-/-! ### What a call does to the storage
-
-`kept` follows one pair of totals through the methods. This goes through them
-once more for all words of a market and of the account that a method works for.
-`call_effects` then has the invariants of a market from what they say of one
-`Effect`, a claim about states alone. -/
+/-! ### Effects of a single call -/
 
 /-- In the middle of a method that works on the market at `m` and the position
     at `q`: what they had in `s`, and `b` now. -/
@@ -536,9 +514,18 @@ include closed in
 theorem setOwner_does {o : Address} : Does I cd I (setOwner o) fun _ => I := by
   refine .last (Does.first fun s i => ?_)
   unfold setOwner SetOwner.emit Morpho.owner.set
-  refine .assoc (.step fun _ => .assoc (.step fun _ => .assoc (.req fun _ => .assoc (.write
+  refine .assoc (.learn (φ := fun _ => Address.ofWord cd.sender = ownerOf s) ?_ fun _ auth =>
+    .assoc (.step fun _ => .assoc (.req fun _ => .assoc (.write
     (P' := fun t => t.slot = (s.sstore 0 o.val).slot) (fun _ e => e ▸ rfl) (Does.noted' (.done ?_))))))
-  exact fun t e => closed s s t i i (.owner o e)
+  · intro t ht
+    subst t
+    have first : onlyOwner cd s =
+        (Core.req (decide (Address.ofWord cd.sender = ownerOf s)) (stringPayload "not owner") : Tx Unit) cd s := rfl
+    rw [first]
+    by_cases h : Address.ofWord cd.sender = ownerOf s
+    · exact .inl ⟨(),h,by rw [decide_eq_true h]; unfold Core.req; rfl⟩
+    · exact .inr (.inl ⟨stringPayload "not owner",by rw [decide_eq_false h]; unfold Core.req; rfl⟩)
+  exact fun t e => closed s s t i i (.owner o auth e)
 include closed in
 theorem setFeeRecipient_does (called : Prelude.selector cd.toCall = 0xe74b981b) :
     Does I cd I (setFeeRecipient (Address.ofWord (cd.toCall 4))) fun _ => I := by
@@ -587,7 +574,9 @@ theorem setAuthorizationWithSig_does {g : Signature} (gv : g.v.val = cd.toCall 1
   unfold setAuthorizationWithSig IncrementNonce.emit SetAuthorization.emit Morpho.nonce.get Morpho.nonce.set
     Morpho.isAuthorized.set
   dsimp only [tx_field]
-  refine .assoc (.step fun _ => .assoc (.req fun _ => .assoc (.step fun used => ?_)))
+  refine .assoc (.step fun _ => .assoc (.req fun _ => .assoc (.find
+    (φ := fun used : U256 => s.slot (nonceAt cd (Address.ofWord (cd.toCall 4)).val) % W = used.val)
+    (fun t eq => by subst t; exact ⟨⟨_,Nat.mod_lt _ (by decide)⟩,rfl,rfl⟩) fun used atNonce => ?_)))
   refine .assoc (.yields Yields.add fun next more => .assoc (.req fun _ => .assoc (.assoc ?_)))
   refine .look (v := nonceAt cd (Address.ofWord (cd.toCall 4)).val) (fun _ => rfl)
     (.write (P' := fun t => t.slot = (s.sstore (nonceAt cd (Address.ofWord (cd.toCall 4)).val) next.val).slot)
@@ -613,7 +602,9 @@ theorem setAuthorizationWithSig_does {g : Signature} (gv : g.v.val = cd.toCall 1
     (.write (P' := fun t => t.slot = ((s.sstore (nonceAt cd (Address.ofWord (cd.toCall 4)).val) next.val).sstore
       (allowedAt cd (Address.ofWord (cd.toCall 4)).val (Address.ofWord (cd.toCall 36)).val)
         (boolWord (authorizationOf cd).isAuthorized)).slot) (fun _ e => slot_sstore e _ _) (Does.noted' (.done ?_)))
-  exact fun t e => closed s s t i i (.signed ok _ _ e)
+  refine fun t e => closed s s t i i (.signed ok next.val _ ?_ e)
+  rw [atNonce,Nat.mod_eq_of_lt (show next.val < W from next.bound)]
+  omega
 
 /-! Every method, with its arguments read off the calldata. -/
 
@@ -766,7 +757,6 @@ theorem disjoint {w : Site} (h : SlotsApart w.spans) : w.Disjoint := by
     · exact home a mem 0 (by decide) ((first_slot (w.seat_lt a mem)).trans e.symm)
     · exact home a mem 1 (by decide) e.symm
 
-
 variable {w : Site} {s t : Own}
 
 theorem Slot.fixed {k : Nat} (h : k ∈ 1 :: w.market :: wadd w.market 1 :: wadd w.market 2 :: w.extra) : w.Slot k :=
@@ -917,7 +907,7 @@ theorem closed (ap : SlotsApart w.spans) (c : w.Meets cd) {I : Own → Prop} (li
       · refine third (fun k h ne => rest k ne (far h)) (.inl (same (far ?_)))
         rw [em]; exact .inl (by simp)
       · exact Site.still ap fun k h => by rw [rest k (fun e => fm 2 (by decide) (e ▸ h)) (far h)]
-    | owner new is => exact still s t i (off (Site.disjoint ap).owner is)
+    | owner new _ is => exact still s t i (off (Site.disjoint ap).owner is)
     | recipient called is =>
       refine still s t i (Site.still_but ap (fun k _ ne => by rw [is, slot_other ne]) (.inr ?_))
       have new : recipientOf t = Address.ofWord (cd.toCall 4) := by
@@ -929,7 +919,7 @@ theorem closed (ap : SlotsApart w.spans) (c : w.Meets cd) {I : Own → Prop} (li
     | model is => exact still s t i (off c.irm is)
     | ratio low is => exact still s t i (off (c.lltv low) is)
     | allowed on is => exact still s t i (off c.own is)
-    | signed ok next on is =>
+    | signed ok next on _ is =>
       obtain ⟨n,a⟩ := c.signed ok
       exact still s t i (Site.still ap fun x h => by
         rw [is, slot_other fun e : x = allowedAt cd _ _ => a (e ▸ h), slot_other fun e : x = nonceAt cd _ => n
@@ -1082,34 +1072,6 @@ section Rules
 variable {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
   (s : Own) (c : w.Meets cd)
 include ap meets c
-
-theorem Proof.books_kept (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves (Books w)) :=
-  every_call ap Site.books_still ok (fun _ h => Site.books_closed ap (meets _ h)) cd s (Site.books_closed ap c) i
-
-/-- The total of the supply shares is the sum of what the accounts have. -/
-theorem Proof.sumSupplySharesCorrect (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
-    (Leaves fun t => supplyTotal t w.market = (w.accounts.map fun a => supplyShares t (w.seat a)).sum) :=
-  (books_kept ap ok meets cd s c i).leaves fun _ h => h.supply
-
-/-- The same of the borrow shares, those of bad debt that is written off
-    among them. -/
-theorem Proof.sumBorrowSharesCorrect (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
-    (Leaves fun t => borrowTotal t w.market = (w.accounts.map fun a => borrowShares t (w.seat a)).sum) :=
-  (books_kept ap ok meets cd s c i).leaves fun _ h => h.borrow
-
-/-- `totalBorrowAssets <= totalSupplyAssets`. `solvent` says so too, with the
-    nonces and the owner. Here nothing is asked of accounts off the list. -/
-theorem Proof.borrowLessThanSupply (i : Covered w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
-    (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ borrowAssets t w.market ≤ supplyAssets t w.market) :=
-  (every_call ap Site.covered_still ok (fun _ h => Site.covered_closed ap (meets _ h)) cd s
-    (Site.covered_closed ap c) i).leaves fun _ h => ⟨h.recipient,h.assets⟩
-
-/-- The fee of a market is at most 25%. -/
-theorem Proof.feeInRange (i : Fair w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
-    (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ feeOf t w.market ≤ MAX_FEE.val) :=
-  (every_call ap Site.fair_still ok (fun _ h => Site.fair_closed ap (meets _ h)) cd s
-      (Site.fair_closed ap c) i).leaves
-    fun _ h => ⟨h.recipient,h.fee⟩
 
 /-- A flag of a limit that is off stays off if `Meets` has it apart from what a
     call with a limit below 100% writes, as it does for no such `L`. -/
@@ -1292,5 +1254,101 @@ theorem Proof.solid_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.a
   have ⟨books,fair,covered⟩ := books_fresh ap zero s empty
   ⟨books,fair,covered,fun q mem => by
     rw [empty q fun e => (Site.disjoint ap).owner (e ▸ .inl (by simp [mem]))]; decide⟩
+
+/-! ### Solvency, owner and nonce on a finite site -/
+
+private theorem watchStep {site : Site} {w : Watch} (ap : w.Apart) (sep : SlotsApart site.spans)
+    {cd : TxCall} (c : Clean w site cd) :
+    Closed (fun s => Sound w s ∧ (recipientOf s).val ∈ site.accounts) cd ∧
+    Low (fun s => Sound w s ∧ (recipientOf s).val ∈ site.accounts) cd := by
+  have cv (s : Own) (p : Sound w s ∧ (recipientOf s).val ∈ site.accounts) : Covered site s :=
+    ⟨p.2,c.same ▸ p.1.covered⟩
+  obtain ⟨closed,low⟩ := Site.covered_closed sep c.meets
+  refine ⟨?_,low.1,fun s h => low.2 s (cv s h)⟩
+  intro seen s t j i e
+  have next := closed seen s t (cv seen j) (cv s i) e
+  suffices rest : w.least ≤ t.slot w.nonce % W ∧ ∀ o, w.owner = some o → ownerOf t = o by
+    exact ⟨⟨c.same.symm ▸ next.assets,rest.1,rest.2⟩,next.recipient⟩
+  have far {k q n} (key : k = 0 ∨ k = w.nonce) (a : w.away q n) (r) (lt : r < n) : k ≠ wadd q r := by
+    obtain ⟨z,more⟩ := List.pairwise_cons.mp a
+    rcases key with rfl | rfl
+    · exact z ⟨q,n⟩ (by simp) 0 (Nat.zero_lt_succ _) r lt
+    · have h := (List.pairwise_cons.mp more).1 ⟨q,n⟩ (by simp) 0 (Nat.zero_lt_succ _) r lt
+      change wadd w.nonce 0 ≠ _ at h
+      rwa [first_slot ap.nonce.1] at h
+  have first {k q n} (key : k = 0 ∨ k = w.nonce) (a : w.away q n) (pos : 0 < n) (lt : q < W) : k ≠ q :=
+    fun eq => far key a 0 pos (eq.trans (first_slot lt).symm)
+  have unchanged (h : ∀ k, k = 0 ∨ k = w.nonce → t.slot k = s.slot k) :
+      w.least ≤ t.slot w.nonce % W ∧ ∀ o, w.owner = some o → ownerOf t = o := by
+    unfold ownerOf
+    rw [h _ (.inr rfl), h _ (.inl rfl)]
+    exact ⟨i.1.used,i.1.owned⟩
+  have moved {a : Nat} (away : w.away (positionAt cd (idOf cd (paramsOf cd)) a) 2)
+      (rest : Elsewhere (marketAt cd (idOf cd (paramsOf cd))) (positionAt cd (idOf cd (paramsOf cd)) a) s t) :=
+    unchanged fun k key => rest k (first key c.market (by decide) hashPair_lt)
+      (far key c.market 1 (by decide)) (far key c.market 2 (by decide))
+      (first key away (by decide) hashPair_lt) (far key away 1 (by decide))
+  cases e with
+  | accrued rest _ => exact moved (c.positions _ i.2) rest
+  | changed who named rest _ => exact moved (c.named who named) rest
+  | priced rest _ => exact unchanged fun k key => rest k (far key c.market 2 (by decide))
+  | created rest _ => exact unchanged fun k key => rest k (far key c.market 2 (by decide)) (far key c.params)
+  | owner _ auth eq =>
+    refine ⟨?_,fun o ho => absurd (auth.trans (i.1.owned o ho)) (c.owner o ho)⟩
+    rw [eq, show (s.sstore 0 _).slot w.nonce = s.slot w.nonce from ite_eq_right ap.nonce.2.1]
+    exact i.1.used
+  | recipient _ eq =>
+    apply unchanged
+    intro k key
+    have ne : k ≠ 1 := by
+      rcases key with rfl | rfl
+      · decide
+      · exact ap.recipient.2.2.1.symm
+    rw [eq]; exact ite_eq_right ne
+  | model eq => exact unchanged fun _ key => by rw [eq]; exact ite_eq_right (first key c.irm (by decide) hashPair_lt)
+  | ratio _ eq => exact unchanged fun _ key => by rw [eq]; exact ite_eq_right (first key c.lltv (by decide) hashPair_lt)
+  | allowed _ eq => exact unchanged fun _ key => by rw [eq]; exact ite_eq_right (first key c.own (by decide) hashPair_lt)
+  | signed _ v _ rises eq =>
+    have same (k) (key : k = 0 ∨ k = w.nonce) :
+        t.slot k = (s.sstore (nonceAt cd (Address.ofWord (cd.toCall 4)).val) v).slot k := by
+      rw [eq]; exact ite_eq_right (first key c.signed (by decide) hashPair_lt)
+    rcases c.nonce with hit | free
+    · rw [hit] at same rises
+      unfold ownerOf
+      rw [same _ (.inr rfl), same _ (.inl rfl)]
+      simp only [Own.sstore, Own.slot, put, ite_true, ite_eq_right ap.nonce.2.1.symm]
+      exact ⟨Nat.le_trans i.1.used rises,i.1.owned⟩
+    · exact unchanged fun k key => (same k key).trans (ite_eq_right (first key free (by decide) hashPair_lt))
+
+theorem Proof.kept {w : Watch} (ap : w.Apart) {site : Site} (sep : SlotsApart site.spans)
+    (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w site cd)
+    (cd : TxCall) (s : Own) (c : Clean w site cd) (i : Sound w s) (listed : (recipientOf s).val ∈ site.accounts) :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves (Sound w)) := by
+  let I := fun t => Sound w t ∧ (recipientOf t).val ∈ site.accounts
+  have same {a b : Own} (eq : Own.Same a b) (h : I a) : I b := by
+    refine ⟨Sound.same ap eq h.1,?_⟩
+    unfold recipientOf
+    rw [eq.slot 1 (by decide)]
+    exact h.2
+  have step {d t} (h : Clean w site d) (p : I t) :=
+    call_effects (watchStep ap sep h).1 (watchStep ap sep h).2 p
+  refine (Run.wp_reentered (I := I) same (fun d t p => ?_) (step c ⟨i,listed⟩)).leaves fun _ h => h.1
+  unfold calls
+  cases h : ok d
+  · trivial
+  · exact step (clean d h) p
+
+/-- The nonce of an account never falls, whatever is called meanwhile. -/
+theorem Proof.nonce_rises {w : Watch} (ap : w.Apart) {site : Site} (sep : SlotsApart site.spans)
+    (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w site cd)
+    (cd : TxCall) (s : Own) (c : Clean w site cd) (i : Sound w s)
+    (listed : (recipientOf s).val ∈ site.accounts) :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => s.slot w.nonce % W ≤ t.slot w.nonce % W) := by
+  have to {cd} (c : Clean w site cd) : Clean {w with least := s.slot w.nonce % W} site cd := ⟨c.1,c.2,c.3,c.4,c.5,c.6,c.7,
+      c.8,c.9,c.10,c.11,c.12⟩
+  have := kept (w := {w with least := s.slot w.nonce % W}) ⟨ap.1,ap.2,ap.3,ap.4⟩ sep ok (fun cd h =>
+      to (clean cd h)) cd s (to c)
+    ⟨i.covered,Nat.le_refl _,i.owned⟩ listed
+  exact this.leaves fun _ h => h.used
 
 end MorphoSpec

@@ -66,10 +66,6 @@ structure Watch.Apart (w : Watch) : Prop where
   owner : ∀ i, i < 3 → wadd w.market i ≠ 0
   recipient : w.Free 1
 
-/-- The market that a method works on is the watched one or has none of its
-    slots. -/
-def Watch.Spot (w : Watch) (m : Nat) : Prop := m < W ∧ (m = w.market ∨ ∀ i, i < 3 → w.Free (wadd m i))
-
 /-- The market owes no more than it was supplied with, the nonce never falls,
     and the owner stays. -/
 structure Sound (w : Watch) (s : Own) : Prop where
@@ -83,24 +79,6 @@ def paramsOf (cd : TxCall) : MarketParams :=
   ⟨Address.ofWord (cd.toCall 4),Address.ofWord (cd.toCall 36),Address.ofWord (cd.toCall 68),
       Address.ofWord (cd.toCall 100),
     Word256.read cd.toCall 132⟩
-
-/-- What the theorem asks of a call. The slots that its own calldata names are
-    the watched ones or none of them, and the watched owner did not send it.
-    Nothing is asked of its arguments, its value or the state. The slots are a
-    few hashes of the calldata but for `positions`: that one is asked of every
-    account, 2^160 of them, and not only of those that the call names. It says
-    that no position of the market lies on a watched slot. -/
-structure Clean (w : Watch) (cd : TxCall) : Prop where
-  market : w.Spot (marketAt cd (idOf cd (paramsOf cd)))
-  positions : ∀ who : Address, ∀ i, i < 2 → w.Free (wadd (positionAt cd (idOf cd (paramsOf cd)) who.val) i)
-  params : ∀ i, i < 5 → w.Free (wadd (hashPair cd (idOf cd (paramsOf cd)) 8) i)
-  irm : w.Free (hashPair cd (Address.ofWord (cd.toCall 4)).val 4)
-  lltv : w.Free (hashPair cd (cd.toCall 4) 5)
-  own : w.Free (allowedAt cd (Address.ofWord cd.sender).val (Address.ofWord (cd.toCall 4)).val)
-  signed : w.Free (allowedAt cd (Address.ofWord (cd.toCall 4)).val (Address.ofWord (cd.toCall 36)).val)
-  nonce : nonceAt cd (Address.ofWord (cd.toCall 4)).val = w.nonce ∨
-      w.Free (nonceAt cd (Address.ofWord (cd.toCall 4)).val)
-  owner : ∀ o, w.owner = some o → Address.ofWord cd.sender ≠ o
 
 /-- The entry, for the calls that `ok` picks. The others do nothing. -/
 def calls (ok : TxCall → Bool) (cd : TxCall) (s : Own) : Run := cond (ok cd) (dispatch cd s) .halts
@@ -275,7 +253,7 @@ inductive Effect (cd : TxCall) (seen s t : Own) : Prop
       (same : (∀ i, i < 5 → wadd (marketAt cd (idOf cd (paramsOf cd))) 2 ≠ wadd (hashPair cd (idOf cd
           (paramsOf cd)) 8) i) →
         feeOf t (marketAt cd (idOf cd (paramsOf cd))) = feeOf s (marketAt cd (idOf cd (paramsOf cd))))
-  | owner (new : Address) (is : t.slot = (s.sstore 0 new.val).slot)
+  | owner (new : Address) (auth : Address.ofWord cd.sender = ownerOf s) (is : t.slot = (s.sstore 0 new.val).slot)
   | recipient (called : Prelude.selector cd.toCall = 0xe74b981b)
       (is : t.slot = (s.sstore 1 (Address.ofWord (cd.toCall 4)).val).slot)
   | model (is : t.slot = (s.sstore (hashPair cd (Address.ofWord (cd.toCall 4)).val 4) 1).slot)
@@ -283,6 +261,7 @@ inductive Effect (cd : TxCall) (seen s t : Own) : Prop
   | allowed (on : Bool) (is : t.slot = (s.sstore (allowedAt cd (Address.ofWord cd.sender).val
       (Address.ofWord (cd.toCall 4)).val) (boolWord on)).slot)
   | signed (ok : Signed cd) (next : Nat) (on : Bool)
+      (rises : s.slot (nonceAt cd (Address.ofWord (cd.toCall 4)).val) % W ≤ next % W)
       (is : t.slot = ((s.sstore (nonceAt cd (Address.ofWord (cd.toCall 4)).val) next).sstore (allowedAt cd
         (Address.ofWord (cd.toCall 4)).val (Address.ofWord (cd.toCall 36)).val) (boolWord on)).slot)
 
@@ -462,5 +441,26 @@ def borrower : TxCall where
     of 80%. -/
 def pair : MarketParams := ⟨⟨16,by decide⟩,⟨17,by decide⟩,⟨18,by decide⟩,⟨19,by decide⟩,
   ⟨800000000000000000,by decide⟩⟩
+
+/-- Neither the owner nor the watched nonce is inside this write. -/
+def Watch.away (w : Watch) (base width : Nat) : Prop :=
+  SlotsApart [⟨0,1⟩, ⟨w.nonce,1⟩, ⟨base,width⟩]
+
+/-- A call meets a finite site. Interest writes a listed fee recipient,
+    and the other position write names one account in the calldata. -/
+structure Clean (w : Watch) (site : Site) (cd : TxCall) : Prop where
+  meets : site.Meets cd
+  same : w.market = site.market
+  market : w.away (marketAt cd (idOf cd (paramsOf cd))) 3
+  positions : ∀ a ∈ site.accounts, w.away (positionAt cd (idOf cd (paramsOf cd)) a) 2
+  named : ∀ who, accountOf cd = some who → w.away (positionAt cd (idOf cd (paramsOf cd)) who.val) 2
+  params : w.away (hashPair cd (idOf cd (paramsOf cd)) 8) 5
+  irm : w.away (hashPair cd (Address.ofWord (cd.toCall 4)).val 4) 1
+  lltv : w.away (hashPair cd (cd.toCall 4) 5) 1
+  own : w.away (allowedAt cd (Address.ofWord cd.sender).val (Address.ofWord (cd.toCall 4)).val) 1
+  signed : w.away (allowedAt cd (Address.ofWord (cd.toCall 4)).val (Address.ofWord (cd.toCall 36)).val) 1
+  nonce : nonceAt cd (Address.ofWord (cd.toCall 4)).val = w.nonce ∨
+    w.away (nonceAt cd (Address.ofWord (cd.toCall 4)).val) 1
+  owner : ∀ o, w.owner = some o → Address.ofWord cd.sender ≠ o
 
 end MorphoSpec

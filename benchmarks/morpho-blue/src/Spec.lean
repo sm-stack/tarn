@@ -1,30 +1,9 @@
 -- SPDX-License-Identifier: GPL-2.0-or-later
-/- What is proved of Morpho Blue beyond what its code computes. Main.lean is
-   the subject, and Statements.lean carries a claim about `dispatch` to the
-   bytecode, as `runtime_claim` and the other theorems named `runtime_` show.
-
-   Every call: `kept`, `solvent`, `nonce_rises` and `owner_stays` hold for any
-   calldata and whatever the callees answer. They assume `Reentered`: a callee
-   changes the storage of Morpho only by calling Morpho, to any depth, and each
-   of these calls is `Clean`. `fresh` and `created` say where this starts.
-   Every call, for a finite list of accounts: under the heading "The rules, for
-   every call" the totals, the sums of the shares, the fee, the limits and what
-   strangers cannot do to an account, named as the rules that Certora proves of
-   the original. README.md says rule by rule where the two differ. Each call
-   has to meet the `Site`, a few hashes of its calldata.
-   `call_effects` goes through the methods once for all of them.
-   Who may: `owner_only`, `strangers` and `signature_result`.
-   Health: `borrow_healthy`, `withdrawCollateral_healthy` and `healthy_stays`.
-   What goes through: the theorems named `_goes`, and
-   `canWithdrawCollateralAll`. In `borrow_premises` all that `borrow_goes`
-   asks for holds.
-   What is refused, with its message: the theorems named `_refuses`, seven of
-   them once more of the deployed bytes, as `runtime_withdraw_refuses` is.
-
-   Not proved here: `Reentered` of the EVM, which the EthLib bridge replaces for
-   `solid_upheld`, that Keccak-256 keeps the slots at hand
-   apart, which the theorems ask for by name (`Apart`, `Clean`, `Meets`),
-   anything of gas, and that the tokens hold what the totals say. -/
+/- Published Morpho Blue claims. Model defines the storage readers and call
+   predicates. Steps, Invariants, Liveness and Runtime prove the method facts.
+   The reentry claims assume that callees change storage only through Morpho.
+   Every nested call must meet the finite site. The EthLib bridge uses
+   solid_upheld to discharge the reentry assumption for the market rules. -/
 import Spec.Runtime
 
 set_option maxRecDepth 16000
@@ -34,17 +13,34 @@ open Tarn hiding dispatch
 open Tarn.Tx
 open Tarn.Surface hiding CallBytes
 
-theorem kept {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) :
-    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves (Sound w)) :=
-  @Proof.kept w ap ok clean cd s c i
+/-! ### The watched market, owner and nonce -/
+section
+variable {w : Watch} (ap : w.Apart) {site : Site} (sep : SlotsApart site.spans)
+    (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w site cd)
+    (cd : TxCall) (s : Own) (c : Clean w site cd) (i : Sound w s)
+    (listed : (recipientOf s).val ∈ site.accounts)
+include ap sep clean c i listed
 
-theorem solvent {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) :
+theorem kept :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves (Sound w)) :=
+  @Proof.kept w ap site sep ok clean cd s c i listed
+
+theorem solvent :
     Run.wp (Reentered (calls ok)) (dispatch cd s)
       (Leaves fun t => borrowAssets t w.market ≤ supplyAssets t w.market) :=
-  @Proof.solvent w ap ok clean cd s c i
+  (kept ap sep ok clean cd s c i listed).leaves fun _ h => h.covered
 
+theorem nonce_rises :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => s.slot w.nonce % W ≤ t.slot w.nonce % W) :=
+  @Proof.nonce_rises w ap site sep ok clean cd s c i listed
+
+theorem owner_stays (o : Address) (is : w.owner = some o) :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => ownerOf t = o) :=
+  (kept ap sep ok clean cd s c i listed).leaves fun _ h => h.owned o is
+
+end
+
+/-! ### Authorization, health and successful calls -/
 theorem owner_only (cd : TxCall) (s : Own) (other : Address.ofWord cd.sender ≠ ownerOf s) :
     (∀ who, setOwner who cd s = .reverts (stringPayload "not owner")) ∧
     (∀ who, setFeeRecipient who cd s = .reverts (stringPayload "not owner")) ∧
@@ -209,39 +205,33 @@ theorem created {w : Watch} (ap : w.Apart) (allowed : Allowed) (image args : Lis
     Run.wp allowed (create image args cd s) (Leaves (Sound w)) :=
   @Proof.created w ap allowed image args cd s empty none o
 
-theorem nonce_rises {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) :
-    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => s.slot w.nonce % W ≤ t.slot w.nonce % W) :=
-  @Proof.nonce_rises w ap ok clean cd s c i
-
-theorem owner_stays {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (c : Clean w cd) (i : Sound w s) (o : Address) (is : w.owner = some o) :
-    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => ownerOf t = o) :=
-  @Proof.owner_stays w ap ok clean cd s c i o is
-
+/-! ### Accounting across reentrant calls -/
 section Rules
 variable {w : Site} (ap : SlotsApart w.spans) (ok : TxCall → Bool) (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall)
   (s : Own) (c : w.Meets cd)
 include ap meets c
 
 theorem books_kept (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves (Books w)) :=
-  @Proof.books_kept w ap ok meets cd s c i
+  every_call ap Site.books_still ok (fun _ h => Site.books_closed ap (meets _ h)) cd s (Site.books_closed ap c) i
 
 theorem sumSupplySharesCorrect (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
     (Leaves fun t => supplyTotal t w.market = (w.accounts.map fun a => supplyShares t (w.seat a)).sum) :=
-  @Proof.sumSupplySharesCorrect w ap ok meets cd s c i
+  (books_kept ap ok meets cd s c i).leaves fun _ h => h.supply
 
 theorem sumBorrowSharesCorrect (i : Books w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
     (Leaves fun t => borrowTotal t w.market = (w.accounts.map fun a => borrowShares t (w.seat a)).sum) :=
-  @Proof.sumBorrowSharesCorrect w ap ok meets cd s c i
+  (books_kept ap ok meets cd s c i).leaves fun _ h => h.borrow
 
 theorem borrowLessThanSupply (i : Covered w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
     (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ borrowAssets t w.market ≤ supplyAssets t w.market) :=
-  @Proof.borrowLessThanSupply w ap ok meets cd s c i
+  (every_call ap Site.covered_still ok (fun _ h => Site.covered_closed ap (meets _ h)) cd s
+    (Site.covered_closed ap c) i).leaves fun _ h => ⟨h.recipient,h.assets⟩
 
 theorem feeInRange (i : Fair w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
     (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ feeOf t w.market ≤ MAX_FEE.val) :=
-  @Proof.feeInRange w ap ok meets cd s c i
+  (every_call ap Site.fair_still ok (fun _ h => Site.fair_closed ap (meets _ h)) cd s
+      (Site.fair_closed ap c) i).leaves
+    fun _ h => ⟨h.recipient,h.fee⟩
 
 theorem lltvSmallerThanWad (listed : (recipientOf s).val ∈ w.accounts) {L : Nat}
     (at_ : WAD.val ≤ L → hashPair cd L 5 ∈ w.extra) (i : s.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :
@@ -303,6 +293,7 @@ theorem solid_fresh {w : Site} (ap : SlotsApart w.spans) (zero : 0 ∈ w.account
     (empty : ∀ q, q ≠ 0 → s.slot q = 0) : Solid w s :=
   @Proof.solid_fresh w ap zero s empty
 
+/-! ### Reverts and their messages -/
 section
 variable (cd : TxCall) (s : Own) (p : MarketParams)
 
@@ -417,10 +408,13 @@ theorem setAuthorizationWithSig_refuses (cd : TxCall) (s : Own) (a : Authorizati
       Refuses cd s (setAuthorizationWithSig a g) "invalid signature") :=
   @Proof.setAuthorizationWithSig_refuses cd s a g
 
-theorem runtime_kept {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
-    (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator) (c : Clean w cd) (i : Sound w s) :
+/-! ### The deployed code -/
+theorem runtime_kept {w : Watch} (ap : w.Apart) {site : Site} (sep : SlotsApart site.spans)
+    (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w site cd)
+    (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator) (c : Clean w site cd) (i : Sound w s)
+    (listed : (recipientOf s).val ∈ site.accounts) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok)) (Leaves (Sound w)) := by
-  tx_runtime (kept ap ok clean cd s c i)
+  tx_runtime (kept ap sep ok clean cd s c i listed)
 
 theorem runtime_claim {allowed : Allowed} {post : Resolved → Prop} (cd : TxCall) (s : Own) (separator : Bytes32)
     (own : Deployed cd separator) (h : Run.wp allowed (dispatch cd s) post) :
@@ -490,8 +484,11 @@ theorem runtime_borrow (cd : TxCall) (s : Own) (separator : Bytes32) (own : Depl
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays p.oracle price) fun r =>
       ∃ t, r = .returns [assets.val,owed] t ∧
       borrowAssets t m = borrowAssets s m + assets.val ∧ borrowTotal t m = borrowTotal s m + owed ∧
-      borrowShares t q = borrowShares s q + owed ∧ supplyAssets t m = supplyAssets s m :=
-  @Proof.runtime_borrow cd s separator own h named h1 h2 exact_ price lt
+      borrowShares t q = borrowShares s q + owed ∧ supplyAssets t m = supplyAssets s m := by
+  intro p assets who m q owed up apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
+  tx_runtime
+  rw [borrow_called h named h1 h2, exact_]
+  exact borrow_goes cd s p assets who _ price lt apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
 
 theorem runtime_withdraw (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
     (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160) (h2 : cd.toCall 260 < 2^160)
@@ -509,8 +506,11 @@ theorem runtime_withdraw (cd : TxCall) (s : Own) (separator : Bytes32) (own : De
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays o price) fun r =>
       ∃ t, r = .returns [assets.val,burned] t ∧
       supplyAssets t m = supplyAssets s m - assets.val ∧ supplyTotal t m = supplyTotal s m - burned ∧
-      supplyShares t q = supplyShares s q - burned ∧ borrowAssets t m = borrowAssets s m :=
-  @Proof.runtime_withdraw cd s separator own h named h1 h2 exact_ o price
+      supplyShares t q = supplyShares s q - burned ∧ borrowAssets t m = borrowAssets s m := by
+  intro p assets who m q burned apart live made same some_ to_ may f0 has all free
+  tx_runtime
+  rw [withdraw_called h named h1 h2, exact_]
+  exact withdraw_goes cd s p assets who _ o price apart live made same some_ to_ may f0 has all free
 
 theorem runtime_canWithdrawCollateralAll (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
     (h : CallOf cd 0x8720316d 8) (named : Named cd) (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160)
@@ -523,8 +523,11 @@ theorem runtime_canWithdrawCollateralAll (cd : TxCall) (s : Own) (separator : By
     Apart m q → cd.static = false → Exists s m → Current cd s m → (Address.ofWord (cd.toCall 228)).val ≠ 0 →
     Trusted cd s who → borrowShares s q = 0 → collateral s q ≠ 0 →
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays o price) fun r =>
-      ∃ t, r = .returns [] t ∧ collateral t q = 0 :=
-  @Proof.runtime_canWithdrawCollateralAll cd s separator own h named h1 h2 o price
+      ∃ t, r = .returns [] t ∧ collateral t q = 0 := by
+  intro p who m q all apart live made same to_ may none some_
+  tx_runtime
+  rw [withdrawCollateral_called h named h1 h2, same_word (b := ⟨collateral s q,top_lt Nat.and_le_right⟩) all]
+  exact canWithdrawCollateralAll cd s p who _ o price apart live made same to_ may none some_
 
 section
 variable (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
@@ -607,8 +610,9 @@ theorem runtime_setAuthorizationWithSig_refuses (h : CallOf cd 0x8069218f 8) (h1
 
 end
 
-theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.hash = toy →
-    Clean w cd ∧ ∀ id who, w.market = marketAt cd id ∧ Apart (marketAt cd id) (positionAt cd id who) :=
+/-! ### Witnesses for the premises -/
+theorem premises_hold : ∃ (w : Watch) (site : Site) (cd : TxCall) (s : Own),
+    w.Apart ∧ SlotsApart site.spans ∧ Clean w site cd ∧ Sound w s ∧ (recipientOf s).val ∈ site.accounts :=
   @Proof.premises_hold
 
 theorem sites_hold : ∃ w : Site, SlotsApart w.spans ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →

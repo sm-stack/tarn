@@ -32,7 +32,7 @@ private theorem pass {b : Bool} {e : List Nat} {g : Unit → Tx β} {r : RunWith
 private theorem word_zero {a : U256} : a = 0 ↔ a.val = 0 :=
   ⟨fun e => congrArg Word256.val e,fun e => by obtain ⟨n,h⟩ := a; cases (show n = 0 from e); rfl⟩
 private theorem address_zero {a : Address} : a = 0 ↔ a.val = 0 := ⟨fun e => congrArg Address.val e,irm_zero⟩
-private theorem same_word {a b : U256} (h : a.val = b.val) : a = b := by cases a; cases b; cases h; rfl
+theorem same_word {a b : U256} (h : a.val = b.val) : a = b := by cases a; cases b; cases h; rfl
 private theorem not_made {m : Nat} (no : ¬ Exists s m) : lastUpdate s m = 0 := Decidable.not_not.mp no
 private theorem one_of {a n : U256} : decide (boolWord (a = 0) ≠ boolWord (n = 0)) = decide (¬
     (a.val = 0 ↔ n.val = 0)) := by
@@ -284,17 +284,17 @@ private theorem market_words {cd : TxCall} {n : Nat} {ps : List ABI.AbiParam} {x
 
 section
 variable {cd : TxCall} {s : Own}
-private theorem withdraw_called (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+theorem withdraw_called (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
     (h2 : cd.toCall 260 < 2^160) : dispatch cd s = withdraw (paramsOf cd) (Word256.read cd.toCall 164)
       (Word256.read cd.toCall 196) (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260)) cd s :=
   External.dispatch_method (m := dispatch.methods[1]) dispatch.distinct (List.getElem_mem _) h.selected (.inr h.free)
     h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))
-private theorem borrow_called (h : CallOf cd 0x50d8cd4b 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+theorem borrow_called (h : CallOf cd 0x50d8cd4b 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
     (h2 : cd.toCall 260 < 2^160) : dispatch cd s = borrow (paramsOf cd) (Word256.read cd.toCall 164)
       (Word256.read cd.toCall 196) (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260)) cd s :=
   External.dispatch_method (m := dispatch.methods[2]) dispatch.distinct (List.getElem_mem _) h.selected (.inr h.free)
     h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))
-private theorem withdrawCollateral_called (h : CallOf cd 0x8720316d 8) (named : Named cd)
+theorem withdrawCollateral_called (h : CallOf cd 0x8720316d 8) (named : Named cd)
     (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160) : dispatch cd s = External.quiet (withdrawCollateral
       (paramsOf cd) (Word256.read cd.toCall 164) (Address.ofWord (cd.toCall 196)) (Address.ofWord (cd.toCall 228)))
         cd s :=
@@ -343,75 +343,6 @@ theorem Proof.runtime_createMarket (allowed : Allowed) (cd : TxCall) (s : Own) (
         (.inr h.free)
       h.size (market_words named (.nil _))]
   exact createMarket_goes allowed cd s p apart live irm on1 on2 new
-
-/-- The code of Morpho, called with `borrow` for an amount of assets. -/
-theorem Proof.runtime_borrow (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
-    (h : CallOf cd 0x50d8cd4b 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160) (h2 : cd.toCall 260 < 2^160)
-    (exact_ : Word256.read cd.toCall 196 = (0 : U256)) (price : Nat) (lt : price < W) :
-    let p := paramsOf cd
-    let assets : U256 := Word256.read cd.toCall 164
-    let who := Address.ofWord (cd.toCall 228)
-    let m := marketAt cd (idOf cd p)
-    let q := positionAt cd (idOf cd p) who.val
-    let owed := sharesOf (borrowAssets s m) (borrowTotal s m) assets.val
-    let up := (borrowShares s q + owed) * (borrowAssets s m + assets.val + 1) + (borrowTotal s m + owed + 1000000 - 1)
-    Apart m q → cd.static = false → Exists s m → Current cd s m → assets.val ≠ 0 →
-        (Address.ofWord (cd.toCall 260)).val ≠ 0 →
-    Trusted cd s who → assets.val * (borrowTotal s m + 1000000) + borrowAssets s m < W →
-    borrowShares s q + owed ≤ TOP → borrowTotal s m + owed ≤ TOP → borrowAssets s m + assets.val ≤ supplyAssets s m →
-    up < W → collateral s q * price < W → collateral s q * price / 1000000000000000000000000000000000000 *
-        p.lltv.val < W →
-    up / (borrowTotal s m + owed + 1000000) ≤ limit s q price p.lltv.val →
-    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays p.oracle price) fun r =>
-      ∃ t, r = .returns [assets.val,owed] t ∧
-      borrowAssets t m = borrowAssets s m + assets.val ∧ borrowTotal t m = borrowTotal s m + owed ∧
-      borrowShares t q = borrowShares s q + owed ∧ supplyAssets t m = supplyAssets s m := by
-  intro p assets who m q owed up apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
-  tx_runtime
-  rw [borrow_called h named h1 h2, exact_]
-  exact borrow_goes cd s p assets who _ price lt apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
-
-/-- The code of Morpho, called with `withdraw` for an amount of assets. -/
-theorem Proof.runtime_withdraw (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
-    (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160) (h2 : cd.toCall 260 < 2^160)
-    (exact_ : Word256.read cd.toCall 196 = (0 : U256)) (o : Address) (price : Nat) :
-    let p := paramsOf cd
-    let assets : U256 := Word256.read cd.toCall 164
-    let who := Address.ofWord (cd.toCall 228)
-    let m := marketAt cd (idOf cd p)
-    let q := positionAt cd (idOf cd p) who.val
-    let burned := sharesOf (supplyAssets s m) (supplyTotal s m) assets.val
-    Apart m q → cd.static = false → Exists s m → Current cd s m → assets.val ≠ 0 →
-        (Address.ofWord (cd.toCall 260)).val ≠ 0 →
-    Trusted cd s who → assets.val * (supplyTotal s m + 1000000) + supplyAssets s m < W →
-    burned ≤ supplyShares s q → burned ≤ supplyTotal s m → borrowAssets s m + assets.val ≤ supplyAssets s m →
-    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays o price) fun r =>
-      ∃ t, r = .returns [assets.val,burned] t ∧
-      supplyAssets t m = supplyAssets s m - assets.val ∧ supplyTotal t m = supplyTotal s m - burned ∧
-      supplyShares t q = supplyShares s q - burned ∧ borrowAssets t m = borrowAssets s m := by
-  intro p assets who m q burned apart live made same some_ to_ may f0 has all free
-  tx_runtime
-  rw [withdraw_called h named h1 h2, exact_]
-  exact withdraw_goes cd s p assets who _ o price apart live made same some_ to_ may f0 has all free
-
-/-- An account that owes nothing takes all of its collateral back from the
-    deployed code, and the oracle is not asked. -/
-theorem Proof.runtime_canWithdrawCollateralAll (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
-    (h : CallOf cd 0x8720316d 8) (named : Named cd) (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160)
-    (o : Address) (price : Nat) :
-    let p := paramsOf cd
-    let who := Address.ofWord (cd.toCall 196)
-    let m := marketAt cd (idOf cd p)
-    let q := positionAt cd (idOf cd p) who.val
-    (Word256.read cd.toCall 164 : U256).val = collateral s q →
-    Apart m q → cd.static = false → Exists s m → Current cd s m → (Address.ofWord (cd.toCall 228)).val ≠ 0 →
-    Trusted cd s who → borrowShares s q = 0 → collateral s q ≠ 0 →
-    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays o price) fun r =>
-      ∃ t, r = .returns [] t ∧ collateral t q = 0 := by
-  intro p who m q all apart live made same to_ may none some_
-  tx_runtime
-  rw [withdrawCollateral_called h named h1 h2, same_word (b := ⟨collateral s q,top_lt Nat.and_le_right⟩) all]
-  exact canWithdrawCollateralAll cd s p who _ o price apart live made same to_ may none some_
 
 /-! ### What the deployed code refuses
 
@@ -552,28 +483,6 @@ private theorem toy_pair {cd : TxCall} (h : cd.chain.hash = toy) {b : Nat} (smal
   rw [List.drop_left' (Kernel.bytesOf_length 32 _), Kernel.beNat_bytesOf, show 256^32 = W by decide, Nat.mod_mod,
     Nat.mod_eq_of_lt (show b < W by omega), Nat.mod_eq_of_lt (by omega)]
 
-/-- With some hash every premise on slots is met by every call, so the
-    theorems about all calls are not empty. That Keccak-256 meets them for
-    the calls at hand is not proved. -/
-theorem Proof.premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.hash = toy →
-    Clean w cd ∧ ∀ id who, w.market = marketAt cd id ∧ Apart (marketAt cd id) (positionAt cd id who) := by
-  refine ⟨⟨130,170,0,none⟩,⟨by decide,by decide,by decide,by unfold Watch.Free; decide⟩,fun cd h => ?_⟩
-  have m (id : Nat) : marketAt cd id = 130 := toy_pair h (by decide) _
-  have q (id who : Nat) : positionAt cd id who = 1300 := by
-    unfold positionAt; rw [toy_pair h (by decide) id]; exact toy_pair h (by decide) _
-  have f (a b : Nat) : allowedAt cd a b = 1700 := by
-    unfold allowedAt; rw [toy_pair h (by decide) a]; exact toy_pair h (by decide) _
-  refine ⟨⟨?_,fun who i lt => ?_,fun i lt => ?_,?_,?_,?_,?_,?_,nofun⟩,fun id who => ⟨(m id).symm,?_⟩⟩
-  · rw [m]; exact ⟨by decide,.inl rfl⟩
-  · rw [q]; unfold Watch.Free; revert i; decide
-  · rw [toy_pair h (by decide)]; unfold Watch.Free; revert i; decide
-  · rw [toy_pair h (by decide)]; unfold Watch.Free; decide
-  · rw [toy_pair h (by decide)]; unfold Watch.Free; decide
-  · rw [f]; unfold Watch.Free; decide
-  · rw [f]; unfold Watch.Free; decide
-  · exact .inl (toy_pair h (by decide) _)
-  · rw [m, q]; unfold Apart; decide
-
 private theorem parity_pair {cd : TxCall} (h : cd.chain.hash = parity) {b : Nat} (small : b < 1000) (k : Nat) :
     hashPair cd k b = 100 + 10 * b + (if b = 120 then 2 * (k % 2) else if b = 6 then k % 2 else
       if b = 5 ∧ WAD.val ≤ k % W then 1 else 0) := by
@@ -602,6 +511,24 @@ private theorem parity_limit {cd : TxCall} (h : cd.chain.hash = parity) (L : Nat
   · rw [ite_eq_left big, ite_eq_left (c := 5 = 5 ∧ _) ⟨rfl,big⟩]; rfl
   · rw [ite_eq_right big, ite_eq_right (c := 5 = 5 ∧ _) fun e => big e.2]; rfl
 
+private theorem parity_slots {cd : TxCall} (h : cd.chain.hash = parity) :
+    (∀ id, marketAt cd id = 130) ∧
+    (∀ id a, positionAt cd id a = 1300 + 2 * (a % 2)) ∧
+    (∀ a b, allowedAt cd a b = 1700 + 10 * (a % 2)) := by
+  have m (id : Nat) : marketAt cd id = 130 := parity_pair h (by decide) _
+  have q (id a : Nat) : positionAt cd id a = 1300 + 2 * (a % 2) := by
+    unfold positionAt; rw [show hashPair cd id 2 = 120 from parity_pair h (by decide) id]; exact parity_pair h
+        (by decide) _
+  have f (a b : Nat) : allowedAt cd a b = 1700 + 10 * (a % 2) := by
+    unfold allowedAt
+    rw [show hashPair cd a 6 = 160 + a % 2 from parity_pair h (by decide) a, parity_pair h (by omega)]
+    split
+    · omega
+    · split
+      · omega
+      · split <;> omega
+  exact ⟨m,q,f⟩
+
 /-- The premises of the rules hold together, for the accounts 0 and 1 and with
     1 as the one that strangers do not harm. Every limit of 100% or more has its
     flag in a watched slot, which no call with a smaller one writes. -/
@@ -617,20 +544,9 @@ theorem Proof.sites_hold : ∃ w : Site, SlotsApart w.spans ∧ w.accounts = [0,
     rw [show wadd 130 1 = 131 by decide, show wadd 130 2 = 132 by decide,
       show wadd (1300 + 2 * (0 % 2)) 1 = 1301 by decide, show wadd (1300 + 2 * (1 % 2)) 1 = 1303 by decide]
     constructor <;> intro h <;> omega
-  refine ⟨w,by unfold SlotsApart Site.spans Span.Apart; decide,rfl,
+  refine ⟨w,by tx_premises_hold,rfl,
     fun cd h even zero named => ?_⟩
-  have m (id : Nat) : marketAt cd id = 130 := parity_pair h (by decide) _
-  have q (id a : Nat) : positionAt cd id a = 1300 + 2 * (a % 2) := by
-    unfold positionAt; rw [show hashPair cd id 2 = 120 from parity_pair h (by decide) id]; exact parity_pair h
-        (by decide) _
-  have f (a b : Nat) : allowedAt cd a b = 1700 + 10 * (a % 2) := by
-    unfold allowedAt
-    rw [show hashPair cd a 6 = 160 + a % 2 from parity_pair h (by decide) a, parity_pair h (by omega)]
-    split
-    · omega
-    · split
-      · omega
-      · split <;> omega
+  obtain ⟨m,q,f⟩ := parity_slots h
   refine ⟨⟨.inl ⟨m _,fun a _ => q _ a,named⟩,fun _ => by rw [zero]; decide,fun i lt => ?_,?_,fun small => ?_,?_,fun _ =>
       ⟨?_,?_⟩⟩,
     ⟨fun e => ?_,?_⟩,fun id a => ⟨(m id).symm,(q id a).symm⟩,fun L big lt => ?_⟩
@@ -676,5 +592,36 @@ theorem Proof.lltv_premises (L : Nat) (big : WAD.val ≤ L) (lt : L < W) : ∃ (
   obtain ⟨meets,_,_,limits⟩ := all {borrower with chain.hash := parity, caller := 0} rfl (by decide) (by decide)
     fun _ e => by cases (show (none : Option Address) = some _ from e)
   exact ⟨w,_,{lent with store.slot := fun _ => 0},ap,meets,by rw [on]; decide,limits L big lt,fun e => nomatch (e : 0 = 1)⟩
+
+/-- A concrete call meets the joint premises, including a listed recipient. -/
+theorem Proof.premises_hold : ∃ (w : Watch) (site : Site) (cd : TxCall) (s : Own),
+    w.Apart ∧ SlotsApart site.spans ∧ Clean w site cd ∧ Sound w s ∧ (recipientOf s).val ∈ site.accounts := by
+  obtain ⟨site,sep,on,all⟩ := sites_hold
+  let w : Watch := ⟨130,170,0,none⟩
+  let s := {lent with store.slot := fun _ => 0}
+  have ap : w.Apart := ⟨by decide,by decide,by decide,by unfold Watch.Free; decide⟩
+  suffices valid : ∀ cd : TxCall, cd.chain.hash = parity →
+      (Address.ofWord cd.sender).val % 2 = 0 → (Address.ofWord (cd.toCall 4)).val = 0 →
+      (∀ who, accountOf cd = some who → who.val ∈ [0,1]) → Clean w site cd by
+    have c := valid {borrower with chain.hash := parity, caller := 0} rfl (by decide) (by decide)
+      fun _ e => by cases (show (none : Option Address) = some _ from e)
+    exact ⟨w,site,_,s,ap,sep,c,fresh ap s (fun _ _ => rfl) rfl (fun _ h => nomatch h),by rw [on]; decide⟩
+  intro cd h even zero named
+  obtain ⟨meets,_,same,_⟩ := all cd h even zero named
+  obtain ⟨m,q,f⟩ := parity_slots h
+  have safe (a : Nat) : w.away (positionAt cd (idOf cd (paramsOf cd)) a) 2 := by
+    rw [q]
+    rcases (show a % 2 = 0 ∨ a % 2 = 1 by omega) with e | e <;> rw [e] <;> unfold Watch.away <;> tx_premises_hold
+  refine ⟨meets,(m 0).symm.trans (same 0 0).1.symm,?_,fun a _ => safe a,fun a _ => safe a.val,
+    ?_,?_,?_,?_,?_,.inl ?_,fun _ e => nomatch e⟩
+  · rw [m]; unfold Watch.away; tx_premises_hold
+  · rw [show hashPair cd (idOf cd (paramsOf cd)) 8 = 180 from parity_pair h (by decide) _]
+    unfold Watch.away; tx_premises_hold
+  · rw [show hashPair cd (Address.ofWord (cd.toCall 4)).val 4 = 140 from parity_pair h (by decide) _]
+    unfold Watch.away; tx_premises_hold
+  · rw [parity_limit h]; split <;> unfold Watch.away <;> tx_premises_hold
+  · rw [f,even]; unfold Watch.away; tx_premises_hold
+  · rw [f,zero]; unfold Watch.away; tx_premises_hold
+  · exact parity_pair h (by decide) _
 
 end MorphoSpec
