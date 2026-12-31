@@ -2962,9 +2962,10 @@ constructor, and a proxy's runtime typically differs from its implementation.
 
 A full audit compares decoded bytes with `Verified.code`, checks
 `src/Statements.lean` and replays the proofs with Lean's `leanchecker`.
-Compare the 105 library hashes with your reviewed checkout and record the
-runtime hash. The report separates Tier 1 core semantics, Tier 2 optional
-spec and library definitions, and supply-chain integrity pins.
+Compare the 107 library hashes with your reviewed checkout and record the
+runtime hash. The report groups pins under `Tier 1: core compiler semantics`,
+`Tier 2: typed surface, ABI, spec and library definitions` and supply-chain
+integrity. Tier 1 also excludes theorem declarations, lemmas and tactic proofs.
 
 The source scan checks project Lean files under `src/`, both tiers and the
 two proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`

@@ -97,7 +97,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 105 pins | `tarn audit`, 105 pins |
+| Audit | `tarn audit`, 107 pins | `tarn audit`, 107 pins |
 | Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -700,13 +700,13 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --entry dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 31 shared pins and
-   74 additional SHA-256 pins for the kernel language, checked
+   76 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
-   `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
+   `Tx/Typed`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
    `Tx/Precompiles`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec reads,
-   `Tx/Claims` and `Tx/Ghost`, are scanned for prohibited tokens too, and `Tx/Field`, `Tx/Place` and
+   `Tx/Claims` and `Tx/Ghost`, are scanned for prohibited tokens too, and `Tx/Encode`, `Tx/Field`, `Tx/Place` and
    `Tx/Std` for syntax, instances and attributes besides.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only, as are
    the lemmas in `Tx/RunProof`, `Tx/AnswersProof`, `Tx/GhostProof` and the registration in `Tx/ActionTypes`. The dispatch closure requires pins even for proof

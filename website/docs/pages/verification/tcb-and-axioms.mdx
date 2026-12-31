@@ -41,8 +41,8 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 
 **What you trust at Level 1:**
 - Lean's kernel (`[propext, Quot.sound]`).
-- The Tier 1 core definitions reached by the statement, from 13 files (1,863 lines).
-- Tier 2 spec and library definitions used by the contract, from 12 files (908 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
+- **Tier 1: core compiler semantics** covers 12 files (1,641 lines). Read the definitions reached by the statement.
+- **Tier 2: typed surface, ABI, spec and library definitions** covers 15 files (1,192 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
@@ -90,7 +90,7 @@ When reviewing a Tarn contract, keep three distinct concepts separate:
    theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
    `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
    and the `Tx/` definition modules used by stateful contracts).
-2. **Integrity pins** cover all 105 files. Two proved files and 78 hash-only
+2. **Integrity pins** cover all 107 files. Two proved files and 78 hash-only
    files have supply-chain checks. Review any definitions they contribute to
    the statement, including ABI and frontend helpers.
 3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode
