@@ -781,22 +781,19 @@ fn run_past(
         // Debt can affect only the order, never a lone candidate.
         if best.len() > 1 { Uses::idle(); }
         let mut ranked: Vec<(u32, State)> = best
-            .into_values()
-            .map(|s| {
+            .into_iter()
+            .map(|((stack,mem),s)| {
+                debug_assert_eq!((&stack,&mem),(&s.stack,&s.mem));
                 let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
                 (s.cost + debt(&s.stack, need, &soon, opt.idle) + moves, s)
             })
             .collect();
-        ranked.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| a.1.stack.cmp(&b.1.stack))
-                .then_with(|| a.1.mem.cmp(&b.1.mem))
-        });
+        keep_best(&mut ranked, opt.beam);
         // A place is free once its value was read for the last time.
         ranked
             .iter_mut()
             .for_each(|(_, s)| s.mem.retain(|&(v, _)| need[v as usize] > 0));
-        ranked.truncate(opt.beam);
+
         beam = ranked.into_iter().map(|(_, s)| s).collect();
     }
     Ok(beam)
@@ -835,4 +832,33 @@ fn bytes(found:&Found) -> usize {
 
 pub fn found_bytes() -> usize {
     FOUND.with_borrow(|(map,_)|map.values().map(bytes).sum())
+}
+
+// One state per (stack, memory), so the comparison is total. Memory
+// places are released only after selection because they break ties.
+fn keep_best(ranked:&mut Vec<(u32,State)>, width:usize) {
+    let order = |a:&(u32,State),b:&(u32,State)| {
+        a.0.cmp(&b.0).then_with(||a.1.stack.cmp(&b.1.stack)).then_with(||a.1.mem.cmp(&b.1.mem))
+    };
+    if width>0 && ranked.len()>width {ranked.select_nth_unstable_by(width-1,order);}
+    ranked.truncate(width);
+    ranked.sort_unstable_by(order);
+}
+
+#[cfg(test)]
+#[test]
+fn selection_keeps_the_sorted_prefix_including_memory_ties() {
+    let mut seed = 23u32;
+    let mut all = Vec::new();
+    for i in 0..300 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        all.push((seed%4,State{stack:vec![seed%7],cost:i,code:None,mem:vec![(i,0)],top:0,below:0}));
+    }
+    let mut reference = all.clone();
+    reference.sort_by_key(|(score,s)|(*score,s.stack.clone(),s.mem.clone()));
+    for width in [0,1,2,5,16,24,99,300,301] {
+        let mut trial=all.clone();
+        keep_best(&mut trial,width);
+        assert!(trial.iter().map(|x|x.1.cost).eq(reference.iter().take(width).map(|x|x.1.cost)));
+    }
 }
