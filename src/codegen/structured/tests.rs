@@ -3387,6 +3387,20 @@ fn guarded_effects_ignore_barriers_in_their_own_or_sibling_arms() {
 }
 
 #[test]
+fn an_ordered_return_can_select_between_word_digests() {
+    let (_, _, built) = laid("W 0\nW 32\nhash 0:0:32 1:0:32\nhash 1:0:32 0:0:32\nZ 0\nT 4 2 3\neffect Return - 5\nO 6\n");
+    let world = evmrun::World::new(&built.linked());
+    for flag in [0, 1] {
+        let mut data = [0; 64];
+        data[31] = flag;
+        data[63] = 7;
+        let answer = world.call(&data);
+        if flag != 0 { data.rotate_left(32); }
+        assert_eq!(answer.output, evmrun::keccak(&data));
+    }
+}
+
+#[test]
 fn hash_exchange_does_not_eagerly_evaluate_a_dynamic_arm() {
     let (_, _, built) = laid("W 0\nW 32\nZ 0\nwexp 1 1\nU 0\nT 2 3 1\nT 2 1 4\nkeccak 5 6\nO 7\n");
     let world = evmrun::World::new(&built.linked());

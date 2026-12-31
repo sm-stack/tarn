@@ -1120,7 +1120,14 @@ fn lower_graph(
                 };
             }
             if let LOp::Ite(_, x, y) = *op {
-                guarded[id] |= effect[x as usize] || effect[y as usize];
+                // A digest of explicit word slices has no external input
+                // beyond those words. Its scratch writes remain scheduled
+                // and checked. Never speculate a read that supplies a slice.
+                let blocked = |v: u32| match ops[v as usize] {
+                    LOp::HashOf(parts) if ordered => parts.words().iter().any(|&i| effect[i as usize]),
+                    _ => effect[v as usize],
+                };
+                guarded[id] |= blocked(x) || blocked(y);
             }
         }
     }
@@ -1778,6 +1785,16 @@ mod tests {
         assert!(!branches("wmul 0 0", "W 32"));
         assert!(branches("wmul 0 0\nQ 0", "W 32"));
         assert!(branches("wmul 0 0", "keccak 0"));
+    }
+
+    #[test]
+    fn an_ordered_digest_must_have_all_its_inputs_before_selection() {
+        for (source, branch) in [("W 32", false), ("wexp 0 0", true)] {
+            let text = format!("W 0\n{source}\nhash 1:0:32\nZ 0\nT 3 2 0\neffect Return - 4\nO 5\n");
+            let p = crate::graph::parse(&text);
+            let low = lower_structured(&p.graph, &p.outputs, &[], &[]);
+            assert_eq!(low.ops.iter().any(|op| matches!(op, LOp::Ite(..))), branch);
+        }
     }
 
     #[test]
