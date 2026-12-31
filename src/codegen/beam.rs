@@ -283,9 +283,10 @@ thread_local! {
 
 pub(super) type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
-/// Per thread. The largest measured table was 160 MiB on Morpho Blue.
+/// Per thread. Morpho Blue retained 229 MiB when a sibling held the
+/// other slot and the simplified variant reused the caller's table.
 /// Charge shared prefixes once per entry and never admit a partial result.
-const FOUND_LIMIT: usize = 192 << 20;
+const FOUND_LIMIT: usize = 256 << 20;
 
 /// All that the search of `ops` from `beam` depends on, as two hashes. Which
 /// form another arm has is no part of it, nor what the layout does later.
