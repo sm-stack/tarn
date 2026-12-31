@@ -888,7 +888,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         direct_returns,
         here: usize::MAX,
         asides: b.asides(),
-        leads: b.open.iter().map(|(&id, buffer)| (id, (buffer.start, buffer.lead))).collect(),
+        buffers: b.open.clone(),
         least: BTreeMap::new(),
         crossed: BTreeSet::new(),
         eves: if opt.mends { b.eves() } else { HashMap::new() },
@@ -1265,9 +1265,9 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let kept_end = if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 };
     if kept_end > 0 && b.open.values().any(|buffer| buffer.places > 0) {
         for (id, _) in &b.reused {
-            if let Some(&(start, lead)) = e.leads.get(id) {
-                let least = e.least.entry(start).or_insert(0);
-                *least = (kept_end + lead).max(*least);
+            if let Some(buffer) = e.buffers.get(id) {
+                let least = e.least.entry(buffer.start).or_insert(0);
+                *least = (kept_end + buffer.lead).max(*least);
             }
         }
     }
@@ -1276,7 +1276,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let mut under = Vec::new();
     let opens = low.ops.iter().enumerate().filter_map(|(id, op)| match *op { LOp::Effect(crate::graph::Effect::Open(base), ..) => Some((id, usize::from(base))), _ => None });
     for (k, (id, base)) in opens.enumerate() {
-        let lead = e.leads.get(&id).map_or(0, |lead| lead.1);
+        let lead = e.buffers.get(&id).map_or(0, |buffer| buffer.lead);
         let known = if e.crossed.contains(&id) { before + lead } else { 0 };
         let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known));
         if lead > 0 { before = before.max(needed.max(base)); }

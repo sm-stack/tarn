@@ -1140,9 +1140,8 @@ struct Emitter<'a> {
     /// The operation before a buffer that a loop writes first, with the head of
     /// the loop (`Builder::eves`).
     eves: HashMap<usize, usize>,
-    /// The start of the buffer that is open at an operation, and the bytes of
-    /// the words in front of it.
-    leads: HashMap<usize, (usize, usize)>,
+    /// Buffer bounds for emitted operations and synthetic branch operands.
+    buffers: HashMap<usize, super::builder::Buffer>,
     /// The lowest base of a buffer for what is kept below it.
     least: BTreeMap<usize, usize>,
     /// The buffers that open while words are in memory.

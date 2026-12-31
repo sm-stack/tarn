@@ -65,6 +65,15 @@ impl<'a> Emitter<'a> {
         let mut ops = self.arm_end(c as usize, c);
         if ops[0].req == [IMM] { need[c as usize] -= 1; }
         ops[0].result = None;
+        // A final eviction while arranging JUMPI is still inside the
+        // buffer, even when the predicate itself was computed earlier.
+        if let Some(b) = self.buffers.get(&self.here).filter(|b| self.here < b.end) {
+            let mut traits = LOp::Turns.traits();
+            traits.buffer = Some(crate::lower::Beneath {
+                start: b.start as u32, places: b.places, filled: self.here >= b.first,
+            });
+            ops[0].traits = Some(traits);
+        }
         ops
     }
 

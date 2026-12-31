@@ -2474,7 +2474,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), leads: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
+        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), buffers: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
@@ -2514,6 +2514,17 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     for slot in [64, 96] {
         assert!(e.code.windows(3).any(|w| w == [0x60, slot, 0x51]));
     }
+
+    // An earlier predicate (0) is used at a branch inside a live
+    // buffer (2). The jump cannot evict a word into the buffer.
+    e.here = 2;
+    e.buffers.insert(2, super::super::builder::Buffer {
+        start: 1, first: 2, end: 3, base: 128, lead: 0, places: 1,
+    });
+    let test = e.branch_ops(0, &mut [1]);
+    assert_eq!(test[0].buffer(), Some(crate::lower::Beneath { start: 1, places: 1, filled: true }));
+    e.here = 3;
+    assert_eq!(e.branch_ops(0, &mut [1])[0].buffer(), None);
 }
 
 #[test]

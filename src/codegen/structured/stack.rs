@@ -513,7 +513,7 @@ impl<'a> Emitter<'a> {
             }
             beam
         };
-        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.leads.is_empty()) {
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.buffers.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
@@ -669,7 +669,7 @@ impl<'a> Emitter<'a> {
         if below == 0 { return; }
         for (buffer, opens) in ops.iter().filter_map(|op| op.traits).flat_map(|t| [(t.buffer, false), (t.opens, true)]) {
             let Some(start) = buffer.map(|buffer| buffer.start as usize) else { continue };
-            let lead = self.leads.get(&start).map_or(0, |lead| lead.1);
+            let lead = self.buffers.get(&start).map_or(0, |buffer| buffer.lead);
             let places = if opens { self.crossed.insert(start); self.mem_top } else { below };
             self.raise(start, MemoryMap::slot(self.opt.kept_from, usize::from(places)) + lead);
         }
@@ -759,7 +759,7 @@ impl<'a> Emitter<'a> {
                 let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
                 let end = free[..slots].last().map_or(0, |last| last + 32);
                 self.inner_end = self.inner_end.max(end);
-                if let Some(&(start, _)) = self.leads.get(&self.here) { self.raise(start, end); }
+                if let Some(buffer) = self.buffers.get(&self.here) { self.raise(buffer.start, end); }
                 return Some((target, cost, bytes));
             }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));
