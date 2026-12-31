@@ -211,7 +211,12 @@ pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32], idle: bool) -> u32
         let reads = need[slot as usize];
         let dead = if stack.len() <= 32 {
             let above = &stack[stack.len() - depth..];
-            above.iter().filter(|&&s| s == slot).count() >= reads as usize
+            match reads {
+                0 => true,
+                1 => above.contains(&slot),
+                n if n as usize > depth => false,
+                n => above.iter().filter(|&&s| s == slot).nth(n as usize - 1).is_some(),
+            }
         } else {
             let remaining = left.entry(slot).or_insert(reads);
             let dead = *remaining == 0;
@@ -868,5 +873,31 @@ fn selection_keeps_the_sorted_prefix_including_memory_ties() {
         let mut trial=all.clone();
         keep_best(&mut trial,width);
         assert!(trial.iter().map(|x|x.1.cost).eq(reference.iter().take(width).map(|x|x.1.cost)));
+    }
+}
+
+#[test]
+fn debt_matches_the_remaining_reads_map() {
+    let mut r = 7u32;
+    let mut next = || {r=r.wrapping_mul(1664525).wrapping_add(1013904223);r>>8};
+    for len in 0..=64 {
+        for _ in 0..100 {
+            let stack:Vec<_>=(0..len).map(|_| next()%16).collect();
+            let need:Vec<_>=(0..16).map(|_|next()%5).collect();
+            let soon = [next()%16,next()%16];
+            for idle in [false,true] {
+                let mut left = FxHashMap::default();
+                let mut expected=0;
+                for (depth,&v) in stack.iter().rev().enumerate() {
+                    let reads=left.entry(v).or_insert(need[v as usize]);
+                    if *reads==0 && !idle {expected+=if depth==0 {2} else {5};}
+                    *reads=reads.saturating_sub(1);
+                }
+                for v in soon {
+                    if stack.iter().rev().position(|&x|x==v).is_some_and(|n|n>=16) {expected+=100_000;}
+                }
+                assert_eq!(debt(&stack,&need,&soon,idle),expected);
+            }
+        }
     }
 }
