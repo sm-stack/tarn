@@ -205,3 +205,18 @@ example (x y : Nat) (bounds : WordsInRange [x,y]) (e cd s) :
 #guard (procedure_bodies% blendEntry).length == 1
 /-- info: 'blendEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms blendEntry.stdCore
+
+-- Reading calldata twice and carrying the result through a counted
+-- loop each have a separate local program and a parameterized proof.
+open Tarn.Tx.DAG in
+example (base : Nat) (h : WordsInRange [base]) (e cd s) :
+    pairEntry.procedures.sumPairs.program.enter [base] e cd s =
+      Tarn.Tx.FromPure.action (sumPairs base) cd s := by
+  exact pairEntry.procedures.sumPairs.link base h e cd s
+
+/-- info: 'pairEntry.procedures.fetchPair.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairEntry.procedures.fetchPair.link
+/-- info: 'pairEntry.procedures.twiceAt.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairEntry.procedures.twiceAt.link
+/-- info: 'pairEntry.procedures.sumPairs.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms pairEntry.procedures.sumPairs.link

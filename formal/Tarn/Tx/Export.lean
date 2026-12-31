@@ -1477,12 +1477,16 @@ private def Emission.bases (g : Emission) : List Nat := Id.run do
     out := out.push (if count > 16 then max base (32*count) else base)
   return out.toList
 
-def lowerBodies (procedures : Array WordProcedure) (body : Arms) :
+def lowerBodies (procedures : Array WordProcedure) (body : Arms) (arity := 0) :
     Except String (Entry × Tarn.Graph × Array WordSite) := do
-  let first ← (lowerArms none false (fun _ => false) .nil body).run {procedures}
+  let inputs := List.range arity
+  let state : Emission := {procedures, nodes := inputs.toArray.map Kernel.Node.wvar,
+                           lines := inputs.toArray.map fun i => s!"WV {i}"}
+  let emit := lowerArms none false (fun _ => false) (index inputs) body
+  let first ← emit.run state
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
-    (lowerArms none false (fun _ => false) .nil body).run {procedures, least := first.2.bases}
+    emit.run {state with least := first.2.bases}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩,g.sites)
 
 def lowerProgram (body : Arms) : Except String (Entry × Tarn.Graph × Array WordSite) := do

@@ -79,6 +79,139 @@ private partial def components (type x : Expr) : MetaM (List Expr) := do
   unless t.isAppOfArity ``Prod 2 do return [x]
   return (← components (t.getArg! 0) (.proj ``Prod 0 x)) ++ (← components t.appArg! (.proj ``Prod 1 x))
 
+/-- Both arithmetic and ordered procedures have independent graphs,
+    parameter-preserving tidy plans and kernel-checked body equations. -/
+private def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (tidy : DAG.Tidy) : MetaM Unit := do
+  let nodes := raw.nodes
+  let graph := name ++ `graph
+  let localNodes := name ++ `nodes
+  let program := name ++ `program
+  let first := name ++ `source
+  let second := name ++ `tidied
+  let plan := name ++ `plan
+  let ok := name ++ `tidyCheck0
+  let add (n : Name) (value : Expr) : MetaM Unit := do
+    addDecl (.defnDecl {name := n, levelParams := [], type := ← inferType value, value,
+                        hints := .regular 0, safety := .safe})
+    modifyEnv (addNoncomputable · n)
+  add localNodes (toExpr nodes)
+  add graph (mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index nodes)) (mkRawNatLit nodes.length))
+  let valid := name ++ `valid
+  addValid valid (mkConst localNodes) (mkConst graph) nodes.length
+  add first (mkApp2 (mkConst ``DAG.Entry.mk) (mkConst localNodes) (toExpr raw.body))
+  add second (toExpr tidied)
+  add plan (toExpr tidy)
+  add program (mkApp (mkConst ``DAG.Entry.program) (mkConst second))
+  let checked := mkApp4 (mkConst ``DAG.tidyBodyOk) (mkRawNatLit arity) (mkConst first) (mkConst second) (mkConst plan)
+  let on := mkConst ``Bool.true
+  if let some e ← addWithin (.thmDecl {name := ok, type := ← mkEq checked on,
+                                        value := ← mkEqRefl on, levelParams := []}) then throw e
+
+private def finishBody (name : Name) (xs : Array Expr) (runOf : Expr → Expr → Expr) : MetaM Unit := do
+  let inputs := natList xs.toList
+  let first := name ++ `source
+  let second := name ++ `tidied
+  let program := name ++ `program
+  let plan := name ++ `plan
+  let ok := name ++ `tidyCheck0
+  let link := name ++ `link1
+  withLocalDeclD `bounds (mkApp (mkConst ``DAG.WordsInRange) inputs) fun bounds =>
+    withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+    withLocalDeclD `cd (mkConst ``TxCall) fun cd =>
+    withLocalDeclD `s (mkConst ``Own) fun s => do
+      let args := xs ++ #[bounds,e,cd,s]
+      let run := mkAppN (mkConst ``DAG.Program.enter) #[mkConst program,inputs,e,cd,s]
+      let end_ := runOf cd s
+      let source := mkAppN (mkConst link) (xs ++ #[e,cd,s])
+      let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,inputs,
+        mkConst ok,bounds,e,cd,s,end_,source]
+      let type ← mkForallFVars args (← mkEq run end_)
+      let value ← mkLambdaFVars args proof
+      if let some e ← addWithin (.thmDecl {name := name ++ `link, type, value, levelParams := []}) then throw e
+
+private def returnValues {α : Type} (f : α → List Nat) (x : Tx α) : Tx (List Nat) := do
+  let v ← x
+  return f v
+
+private def reifyAction (name : Name) (fn : Expr) (arity : Nat) : MetaM DAG.Arms := do
+  let fault ← IO.mkRef #[]
+  let read : ReadM Expr := do
+    let args ← (Array.range arity).mapM fun i => newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false
+    readArms fault (fn.beta args)
+  let (value,_) ← read.run {imperative := true, action? := some txHead, path := #[name], depth := arity}
+  let ap := name ++ `ap
+  let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
+  addAndCompile (.defnDecl {name := ap, value, type := mkConst ``DAG.Arms, hints, levelParams := [], safety := .safe})
+  unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)
+
+private partial def readChain (e : Expr) : Bool :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``Bind.bind 6 then
+    (e.getArg! 4).isAppOf ``argument && readChain e.appArg!.getLambdaBody
+  else if e.isAppOfArity ``Link.loop 5 then
+    (e.getArg! 0).isConstOf ``Nat && readChain (e.getArg! 3).getLambdaBody && readChain e.appArg!.getLambdaBody
+  else e.isAppOf ``Pure.pure || e.isAppOf ``Link.leave
+
+/-- A helper with a word interface has its own symbolic calldata and
+    account. Arrays that the caller owns need an ordered region interface
+    and cannot enter the word ABI. -/
+private def localAction (name : Name) : MetaM Unit := do
+  if (← getEnv).contains (name ++ `link1) then return
+  let info ← getConstInfo (name ++ `link0)
+  let body ← getConstInfo (name ++ `body)
+  forallTelescope info.type fun xs eq => do
+    let some (t,lhs,_) := eq.eq? | throwError "expected a helper equation"
+    unless ← xs.allM (fun x => do return (← whnf (← inferType x)).isConstOf ``Nat) do return
+    let list ← isDefEq t (mkConst ``Link.Entry)
+    let type := if list then toTypeExpr (List Nat) else t.appArg!
+    unless list || (← wordResult type) do return
+    let words ← withLocalDeclD `result type fun x => do
+      mkLambdaFVars #[x] (natList (← components type x))
+    let wrap := if list then mkLambda `x .default t (.bvar 0) else mkApp2 (mkConst ``returnValues) type words
+    let app := mkApp wrap (body.value!.beta xs)
+    let mut rules : SimpTheorems := {}
+    for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind] do rules ← rules.addConst n
+    let ctx ← Simp.mkContext {} (simpTheorems := #[rules])
+    let (r,_) ← Simp.main (← if list then pure app.headBeta else unfoldDefinition app) ctx (methods := Simp.mkDefaultMethodsCore #[])
+    -- Normalize only closed word and read chains. An unlowered bind
+    -- or a buffer still needs the complete caller's memory pass.
+    unless readChain r.expr do return
+    let r ← r.mkEqTrans (← FromPure.wordLoops r.expr)
+    let fn ← mkLambdaFVars xs r.expr
+    let arms ← reifyAction name fn xs.size
+    let (raw,_,_) ← IO.ofExcept (DAG.lowerBodies #[] arms xs.size)
+    let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := xs.size))
+    declareBody name xs.size raw result.entry result.tidy
+    let inputs := natList xs.toList
+    let first := name ++ `source
+    let graph := name ++ `graph
+    let valid := name ++ `valid
+    let lists : Lists := {nodes := raw.nodes.toArray, part := name ++ `tableProof,
+                          loops := ← IO.mkRef (swapped (Flow.lists raw.body) arms.swaps)}
+    let h ← withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+      withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
+      withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
+      withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
+      withLocalDeclD `s (mkConst ``Own) fun s => do
+        let run := mkAppN (mkConst ``DAG.procedureRun) #[mkConst first,mkConst graph,inputs,e,cd,hash,s]
+        let h ← linkAction cd hash eq lists s r.expr
+        mkLambdaFVars #[e,cd,hash,eq,s] (← mkExpectedTypeHint h (← mkEq (mkApp2 r.expr cd s) run))
+    let linked := mkAppN (mkConst ``DAG.linkedAction) #[mkConst first,mkConst graph,mkConst valid,r.expr,inputs,h]
+    let equal ← mkEqTrans (← mkCongrArg wrap (mkAppN (mkConst (name ++ `link0)) xs)) (← r.getProof)
+    let link := name ++ `link1
+    let firstProgram := mkApp (mkConst ``DAG.Entry.program) (mkConst first)
+    let (type,value) ← withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
+      withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
+      withLocalDeclD `s (mkConst ``Own) fun s => do
+        let end_ := mkApp2 (mkApp wrap lhs) cd s
+        let run := mkAppN (mkConst ``DAG.Program.enter) #[firstProgram,inputs,e,cd,s]
+        let back ← mkCongrFun (← mkCongrFun (← mkEqSymm equal) cd) s
+        let proof := eqTrans run (mkApp2 r.expr cd s) end_ (mkApp3 linked e cd s) back
+        let args := xs ++ #[e,cd,s]
+        return (← mkForallFVars args (← mkEq run end_),← mkLambdaFVars args proof)
+    if let some ex ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw ex
+    finishBody name xs (fun cd s => mkApp2 (mkApp wrap lhs) cd s)
+
 /-- Prove each reified word body at symbolic inputs before lowering the
     caller. Its numbered parameters are local to this declaration. -/
 private def linkProcedure (proc : DAG.WordProcedure) : MetaM String := do
@@ -99,30 +232,12 @@ private def linkProcedure (proc : DAG.WordProcedure) : MetaM String := do
   let lines ← IO.ofExcept (ops.mapM exportKernelNode)
   let text := "|".intercalate ("B" :: lines ++ ["N " ++ " ".intercalate (ids.map toString)])
   if (← getEnv).contains link then return text
+  declareBody name proc.arity raw result.entry result.tidy
   let graph := name ++ `graph
   let localNodes := name ++ `nodes
-  let program := name ++ `program
   let first := name ++ `source
-  let second := name ++ `tidied
-  let plan := name ++ `plan
-  let ok := name ++ `tidyCheck0
-  let add (n : Name) (value : Expr) : MetaM Unit := do
-    addDecl (.defnDecl {name := n, levelParams := [], type := ← inferType value, value,
-                        hints := .regular 0, safety := .safe})
-    modifyEnv (addNoncomputable · n)
-  add localNodes (toExpr nodes)
-  add graph (mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index nodes)) (mkRawNatLit nodes.length))
   let valid := name ++ `valid
-  addValid valid (mkConst localNodes) (mkConst graph) nodes.length
   let outputs := toExpr proc.outputs
-  add first (mkApp2 (mkConst ``DAG.Entry.mk) (mkConst localNodes) (mkApp (mkConst ``DAG.Flow.finish) outputs))
-  add second (toExpr result.entry)
-  add plan (toExpr result.tidy)
-  add program (mkApp (mkConst ``DAG.Entry.program) (mkConst second))
-  let checked := mkApp4 (mkConst ``DAG.tidyBodyOk) (mkRawNatLit proc.arity) (mkConst first) (mkConst second) (mkConst plan)
-  let on := mkConst ``Bool.true
-  if let some e ← addWithin (.thmDecl {name := ok, type := ← mkEq checked on,
-                                        value := ← mkEqRefl on, levelParams := []}) then throw e
   forallTelescope info.type fun xs eq => do
     let some (t,lhs,rhs) := eq.eq? | throwError "expected a helper equation"
     let inputs := natList xs.toList
@@ -144,19 +259,7 @@ private def linkProcedure (proc : DAG.WordProcedure) : MetaM String := do
         return (← mkForallFVars (xs ++ #[e,cd,s]) type,← mkLambdaFVars (xs ++ #[e,cd,s]) proof)
     if let some e ← addWithin (.thmDecl {name := link, type := value.1, value := value.2, levelParams := []}) then throw e
 
-    withLocalDeclD `bounds (mkApp (mkConst ``DAG.WordsInRange) inputs) fun bounds =>
-      withLocalDeclD `e (mkConst ``Kernel.Env) fun e =>
-      withLocalDeclD `cd (mkConst ``TxCall) fun cd =>
-      withLocalDeclD `s (mkConst ``Own) fun s => do
-        let args := xs ++ #[bounds,e,cd,s]
-        let run := mkAppN (mkConst ``DAG.Program.enter) #[mkConst program,inputs,e,cd,s]
-        let end_ := mkApp2 (mkConst ``Run.returns) original s
-        let source := mkAppN (mkConst link) (xs ++ #[e,cd,s])
-        let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,inputs,
-          mkConst ok,bounds,e,cd,s,end_,source]
-        let type ← mkForallFVars args (← mkEq run end_)
-        let value ← mkLambdaFVars args proof
-        if let some e ← addWithin (.thmDecl {name := name ++ `link, type, value, levelParams := []}) then throw e
+    finishBody name xs (fun _ s => mkApp2 (mkConst ``Run.returns) original s)
 
   return text
 
@@ -309,7 +412,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         elabCommand (← `(section))
         try
           elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
-          specializeTx name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
+          specializeTx (action := localAction) name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
             ``FromPure.digestArray,``FromPure.prefixRange,``FromPure.hashes,``FromPure.slices,``FromPure.readWord,``FromPure.digest_eq,``FromPure.packedNat,``FromPure.wordsNat,``List.map_cons,``List.map_nil,
             ``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
             ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,

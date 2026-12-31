@@ -1050,7 +1050,7 @@ private def replied : Array Name := #[``dynamic,``dynamic.any,``memberType,``Rep
     of `rulesABI` that also applies. Each is opened on its own where
     the table runs it, and `<name>.<handler>.same` is the proof. -/
 def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax) := #[])
-    (first : Array Name := #[]) : CommandElabM Unit := do
+    (first : Array Name := #[]) (action : Name → MetaM Unit := fun _ => pure ()) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let most ← joinAfter
   let paused ← IO.mkRef false
@@ -1262,6 +1262,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
             if let some r ← maskChoice e then return .done r
           post e
         let link ← linkHelper name helper lifted closed {base with post := bodyPost}
+        if lifted && !valueHelpers.contains helper then action link.getPrefix
         links.modify (·.insert helper link)
       pending := rest
     -- The same with joins, and whether there was one to make.

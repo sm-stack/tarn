@@ -950,7 +950,7 @@ partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr) (run :
 
 /-- A word procedure has a closed interface. Its arguments and every
     component of its result can each occupy one word. -/
-private partial def wordResult (t : Expr) : MetaM Bool := do
+partial def wordResult (t : Expr) : MetaM Bool := do
   let t ← whnf t
   if t.isAppOfArity ``Prod 2 then
     return (← wordResult (t.getArg! 0)) && (← wordResult t.appArg!)

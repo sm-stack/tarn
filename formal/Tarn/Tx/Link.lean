@@ -262,6 +262,23 @@ theorem linked (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (f : Tx (List Nat)
   rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
     funext fun e => lookup_eq ok _ e _]
 
+/-- Interpret the same ordered graph under the procedure's parameter
+    environment. Reads still use the caller's calldata and account. -/
+def procedureRun (a : Entry) (x : Graph) (xs : List Nat) (e : Kernel.Env)
+    (cd : TxCall) (hash : List Nat → Nat) (s : Own) :=
+  a.body.eval (fun env => lookup x a.nodes cd hash env x.size) cd {} (fun _ _ => .halts)
+    (assign e (List.range xs.length) xs) s
+
+theorem linkedAction (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (f : Tx (List Nat))
+    (xs : List Nat)
+    (h : ∀ e cd hash, Represents cd hash → ∀ s, f cd s = procedureRun a x xs e cd hash s)
+    (e cd s) : a.program.enter xs e cd s = f cd s := by
+  rw [h e cd cd.toCall.hashWords (pair cd)]
+  unfold procedureRun
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
+  rfl
+
 /-- The entry of an account whose code ends in `n` immutable words. -/
 def Entry.runData (a : Entry) (n : Nat) : Tx (List Nat) := fun cd => a.runWith [] (ownData n cd) cd
 
