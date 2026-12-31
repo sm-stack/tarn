@@ -470,6 +470,12 @@ impl Packing<'_> {
     }
 }
 
+fn ceiling(flat: &mut Vec<u8>, slot: u8, bound: usize) {
+    flat.push(0x7f + slot);
+    push(flat, bound);
+    flat.extend([0x10, 0x5f, 0x57]);
+}
+
 /// Construct the proof input with checked operand bounds. Never put a
 /// witness assertion in an account. Jumps and table addresses in this
 /// intermediate program may need three bytes even if the input fit PUSH2.
@@ -479,13 +485,9 @@ fn witness(
     data: &[u8],
     refs: &[(usize, usize)],
     pages: &mut [Page],
+    mem: usize,
 ) -> Result<Vec<u8>, String> {
-    if refs.is_empty() {
-        return Ok(code.to_vec());
-    }
-    if code.first() == Some(&0x5b) {
-        return Err("flat assertions require an invalid jump target at zero".into());
-    }
+    let mut guarded = !refs.is_empty();
     let starts: BTreeSet<_> = refs.iter().map(|&(_, off)| off).collect();
     let mut sites = BTreeMap::new();
     for &(at, off) in refs {
@@ -504,23 +506,53 @@ fn witness(
     let mut patches = vec![];
     for (&start, b) in &graph.blocks {
         let mut pc = start;
+        let mut literal = None;
         while pc < b.end {
             moved.insert(pc, flat.len());
             let end = next(code, pc)?;
             if let Some((off, upper)) = sites.remove(&pc) {
-                flat.push(0x80);
-                push(&mut flat, upper);
-                flat.extend([0x10, 0x5f, 0x57, 0x81, 0x60, 32, 0x18, 0x5f, 0x57]);
+                ceiling(&mut flat, 1, upper);
+                flat.extend([0x81, 0x60, 32, 0x18, 0x5f, 0x57]);
                 patches.push((flat.len() + 1, code.len() + off));
                 flat.extend([0x62, 0, 0, 0]);
             } else if let Some(target) = b.jump.filter(|_| end + 1 == b.end) {
                 patches.push((flat.len() + 1, target));
                 flat.extend([0x62, 0, 0, 0]);
             } else {
+                // Literal stores can be checked directly on the page.
+                // A dynamic store or raw input window needs the region
+                // proof to bound its destination. Reserve one word for
+                // the copy, checking its actual length independently.
+                if code[pc] == 0x37 || code[pc] == 0x52 && literal.is_none() {
+                    ceiling(
+                        &mut flat,
+                        1,
+                        mem.checked_sub(32).ok_or("empty write prefix")?,
+                    );
+                    if code[pc] == 0x37 {
+                        ceiling(&mut flat, 3, 32);
+                    }
+                    guarded = true;
+                } else if code[pc] == 0x52
+                    && literal.is_some_and(|dst: usize| dst.saturating_add(32) > mem)
+                {
+                    return Err("literal store outside the memory prefix".into());
+                }
                 flat.extend_from_slice(&code[pc..end]);
             }
+            literal = (0x5f..=0x7f).contains(&code[pc]).then(|| {
+                code[pc + 1..end].iter().fold(0usize, |n, &v| {
+                    n.saturating_mul(256).saturating_add(v as usize)
+                })
+            });
             pc = end;
         }
+    }
+    if !guarded {
+        return Ok(code.to_vec());
+    }
+    if code.first() == Some(&0x5b) {
+        return Err("flat assertions require an invalid jump target at zero".into());
     }
     if !sites.is_empty() || flat.len() + data.len() >= 1 << 24 {
         return Err("unmapped table or oversized flat witness".into());
@@ -605,7 +637,7 @@ pub fn propose(
         starts.truncate(i);
     }
     pages.reverse();
-    let witness = witness(&packing.graph, code, data, refs, &mut pages)?;
+    let witness = witness(&packing.graph, code, data, refs, &mut pages, mem)?;
     Ok(Accounts {
         witness,
         pages,
@@ -719,6 +751,33 @@ mod tests {
             assert_eq!(checked.error, None);
             assert_eq!(checked.output, expected);
         }
+    }
+
+    #[test]
+    fn flat_writes_check_the_last_byte_of_the_prefix() {
+        for op in [0x52, 0x37] {
+            let mut code = vec![];
+            if op == 0x37 {
+                code.extend([0x60, 32, 0x35]); // copy length
+            }
+            code.extend([0x5f, 0x5f, 0x35, op, 0x60, 64, 0x5f, 0xf3]);
+            let accounts = propose(&code, &[], &[], 64, 256).unwrap();
+            assert_eq!(accounts.pages[0].code, code);
+            let flat = evmrun::World::new(&accounts.witness);
+            let page = world(&accounts);
+            for (dst, len) in [(0, 0), (32, 32), (33, 32), (32, 33)] {
+                let cd = [dst, len]
+                    .map(|v| U256::from(v).to_be_bytes::<32>())
+                    .concat();
+                let result = flat.call(&cd);
+                let valid = dst <= 32 && (op != 0x37 || len <= 32);
+                assert_eq!(result.error.is_none(), valid);
+                if valid {
+                    assert_eq!(result.output, page.call(&cd).output);
+                }
+            }
+        }
+        assert!(propose(&[0x5f, 0x60, 1, 0x52, 0x5f, 0x5f, 0xf3], &[], &[], 32, 256).is_err());
     }
 
     #[test]
