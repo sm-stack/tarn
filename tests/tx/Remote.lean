@@ -147,3 +147,21 @@ example : PackedCall.mappedJump (stub 9 0x56) (mapped 8 9) 66000 67000 66005 tru
 example : PackedCall.mappedJump (stub 8 0x56) (mapped 8 9) 66000 67000 66005 true = false := by decide
 example : PackedCall.mappedJump (stub 9 0x57) (mapped 8 9) 66000 67000 66005 true = false := by decide
 example : PackedCall.edge [0x60,4,0x56,0x60,0x5b] 0 4 = false := by decide
+
+-- A complete transfer carries one live word after a 64-byte memory prefix.
+-- The caller is itself a satellite with a 96-byte incoming header.
+private def sender (call failed : Nat) := [
+  0x5b,0x60,64,0x52,0x60,96,0x36,0x03,0x60,96,0x60,96,0x37,
+  0x5f,0x5f,0x60,96,0x36,0x03,0x60,96,0x01,0x5f,0x61,16,0,0x5f,0x19,call,
+  0x61,0,40,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,
+  0x5b,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]
+private def receiver (slot : Nat) := [0x60,64,0x5f,0x5f,0x37,0x60,slot,0x35,0x5b,0]
+
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 1 4096 8 = true := by decide
+example : PackedCall.crossing (sender 0xf4 0xfd) (receiver 64) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xf3) (receiver 64) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 96) 0 96 64 1 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 2 4096 8 = false := by decide
+example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 1 4097 8 = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.crossing_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.crossing_ok

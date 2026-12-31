@@ -406,6 +406,35 @@ theorem transfer_ok {cd original : TxCall} {code satellite own ret out}
     (tail_ok call small plain pin known safe
       (prologue_ok (cd := payload) (addr := addr) st mem words receive k) reply)
 
+/-- Check both sides of a page boundary against the same live stack height
+    and memory prefix. The satellite may jump past a loop body to its entry. -/
+def crossing (code satellite : List Nat) (pc header base height addr entry : Nat) : Bool :=
+  decide (addr < 2^160 ∧ Precompile.ofAddr addr = none ∧ satellite ≠ []) &&
+    EVM.Satellite.independent satellite 0 &&
+    (path code pc (.jumpdest :: prepare header base height addr)).any fun site =>
+      (DAG.opcode code site).any fun (op,after) =>
+        decide (op = .staticcall) && checked code after (after+11) &&
+        (path satellite 0 (prologue base height)).any fun body => edge satellite body entry
+
+theorem crossing_ok {cd original : TxCall} {code satellite own ret out}
+    {pc header base addr entry : Nat} (st : List Nat) (mem : Nat → Nat)
+    (h : crossing code satellite pc header base st.length addr entry = true)
+    (len : cd.size = header+original.size) (room : header+original.size < W)
+    (data : ∀ i, i < original.size → cd.data (header+i) = original.data i)
+    (fits : base+32*st.length+original.size < W) (words : ∀ x ∈ st, x < W)
+    (pin : cd.chain.codeAt addr = satellite)
+    (k : From (EVM.callee cd addr (pack mem base st original) 0 (base+32*st.length+original.size))
+      satellite (frame ⟨entry,st,restored mem base⟩ EVM.blank []) (EVM.ended EVM.blank out)) :
+    From cd code (frame ⟨pc,st,mem⟩ own ret) (EVM.ended own out) := by
+  simp only [crossing,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,DAG.opcode_eq] at h
+  obtain ⟨⟨⟨small,plain,known⟩,safe⟩,site,send,⟨op,after⟩,call,⟨same,reply⟩,body,receive,go⟩ := h
+  change op = .staticcall at same
+  subst op
+  obtain ⟨start,mark,send⟩ := cons send
+  exact onward (m' := frame ⟨start,st,mem⟩ own ret) (step_next (i := .jumpdest) mark rfl)
+    (transfer_ok st mem len room data fits words small plain pin known safe send call reply receive
+      (edge_ok go k))
+
 /-- Decode the exact overflow mask emitted for a satellite calldata offset. -/
 def shiftOps (header : Nat) : List Instr :=
   [.push header,.add,.dup 1,.push header,.gt,.push 0,.sub,.or]
