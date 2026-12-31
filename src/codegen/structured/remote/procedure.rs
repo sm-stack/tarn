@@ -258,6 +258,134 @@ pub struct Placement {
     pub locations: BTreeMap<usize, usize>,
 }
 
+/// A word-sized literal in a generated call wrapper. Decode only on
+/// instruction boundaries, including PUSH0 for an empty input.
+fn literal(code: &[u8], at: usize) -> Result<usize, String> {
+    let end = next(code, at)?;
+    if !(0x5f..=0x67).contains(&code[at]) {
+        return Err("expected procedure wrapper literal".into());
+    }
+    code[at + 1..end].iter().try_fold(0usize, |v, b| {
+        v.checked_mul(256)
+            .and_then(|x| x.checked_add(usize::from(*b)))
+            .ok_or_else(|| "procedure literal overflow".into())
+    })
+}
+
+impl Procedure {
+    /// Reconstruct the ABI without consulting the optimizer's frame plan.
+    /// The proof checks the body. The audit needs its exact input prefix,
+    /// including whether any instruction reads the original calldata.
+    fn deployed(code: &[u8]) -> Result<Self, String> {
+        let mut pc = 0;
+        let mut slots = Vec::new();
+        let back = loop {
+            let value = literal(code, pc)?;
+            let after = next(code, pc)?;
+            if code.get(after) == Some(&0x35) {
+                slots.push(value);
+                pc = after + 1;
+                continue;
+            }
+            if code[pc] != 0x61 || code.get(after) != Some(&0x5b) {
+                return Err("invalid procedure prologue".into());
+            }
+            pc = after;
+            break value;
+        };
+        let args = slots.len();
+        if args > 1023 || slots.iter().rev().copied().ne((0..args).map(|i| i * 32)) {
+            return Err("invalid procedure arguments".into());
+        }
+        let mut calldata = false;
+        while pc < back {
+            let end = next(code, pc)?;
+            match code[pc] {
+                0x35 | 0x36 => calldata = true,
+                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x56 | 0x57 | 0x5b | 0x5f..=0x9f => {}
+                _ => return Err("unexpected instruction in procedure body".into()),
+            }
+            pc = end;
+        }
+        if pc != back || code.get(back) != Some(&0x5b) {
+            return Err("invalid procedure return label".into());
+        }
+        let mut results = 0;
+        pc += 1;
+        loop {
+            if literal(code, pc)? != results * 32 {
+                return Err("invalid procedure result offset".into());
+            }
+            pc = next(code, pc)?;
+            if code[pc..] == [0x5f, 0xf3] {
+                break;
+            }
+            if code.get(pc) != Some(&0x52) || results == 1023 {
+                return Err("invalid procedure epilogue".into());
+            }
+            results += 1;
+            pc += 1;
+        }
+        Ok(Self {
+            code: code.to_vec(),
+            locations: BTreeMap::new(),
+            args,
+            results,
+            calldata,
+        })
+    }
+}
+
+impl Placement {
+    /// Check each returning call against its deployed child, including the
+    /// failure branch, scratch offsets, optional calldata copy and address.
+    pub fn largest_prefix(root: &[u8], children: &[Vec<u8>]) -> Result<usize, String> {
+        let mut deployed = BTreeMap::new();
+        for child in children {
+            let procedure = Procedure::deployed(child)?;
+            let addr = procedure.address()?;
+            if deployed.insert(addr, procedure).is_some() {
+                return Err("duplicate deployed procedure".into());
+            }
+        }
+        let mut largest = 0;
+        let mut pc = 0;
+        let mut start = None;
+        let mut previous = None;
+        let mut target = None;
+        while pc < root.len() {
+            let end = next(root, pc)?;
+            match root[pc] {
+                0x5b => start = Some(pc),
+                0x73 => target = Some((pc, previous)),
+                0xfa => {
+                    let (at, Some(base)) = target.ok_or("missing procedure target")? else {
+                        return Err("missing procedure scratch location".into());
+                    };
+                    let stub = start.ok_or("missing procedure entry")?;
+                    if pc != at + 23 || at < stub {
+                        return Err("unexpected procedure call sequence".into());
+                    }
+                    let addr = Address::from_slice(&root[at + 1..at + 21]);
+                    let child = deployed.remove(&addr).ok_or("missing deployed procedure")?;
+                    let expected = child.stub(stub, literal(root, base)?)?;
+                    if !root[stub..].starts_with(&expected) {
+                        return Err("returning call disagrees with deployed procedure".into());
+                    }
+                    largest = largest.max(child.prefix());
+                }
+                _ => {}
+            }
+            previous = Some(pc);
+            pc = end;
+        }
+        if !deployed.is_empty() {
+            return Err("unreferenced deployed procedure".into());
+        }
+        Ok(largest)
+    }
+}
+
 impl super::Structured {
     /// Outline whole procedures until the entry account fits. Rank the
     /// saving per call site, charging a calldata copy only when required.
@@ -406,6 +534,18 @@ impl super::Structured {
         if root.len() > limit {
             return Err("procedure placement exceeds limit".into());
         }
+        // Verify the actual CREATE2 references and the length arithmetic
+        // before proposing the largest calldata premise to the checker.
+        let children: Vec<_> = procedures.values().map(|p| p.code.clone()).collect();
+        if Placement::largest_prefix(&root, &children)?
+            != procedures
+                .values()
+                .map(Procedure::prefix)
+                .max()
+                .unwrap_or(0)
+        {
+            return Err("procedure input prefix changed during placement".into());
+        }
         Ok(Placement {
             root,
             procedures,
@@ -446,6 +586,33 @@ mod tests {
         assert_eq!(outcome.output[31], 0x42);
         assert_eq!(outcome.output.last(), Some(&0x43));
         outcome.output[32..32 * (p.results + 1)].to_vec()
+    }
+
+    #[test]
+    fn returning_calls_expose_only_the_prefix_they_copy() {
+        let words = Procedure::from_frame(&[0x5b, 0x91, 0x01, 0x90, 0x56], 0, 2, 1).unwrap();
+        let input = Procedure::from_frame(&[0x5b, 0x36, 0x90, 0x56], 0, 1, 2).unwrap();
+        let mut code = vec![0x62, 0x5b, 0xfa, 0x35];
+        code.extend(words.stub(code.len(), 128).unwrap());
+        assert_eq!(
+            Placement::largest_prefix(&code, std::slice::from_ref(&words.code)).unwrap(),
+            0
+        );
+        let start = code.len();
+        code.extend(input.stub(start, 128).unwrap());
+        let accounts = [input.code.clone(), words.code.clone()];
+        assert_eq!(Placement::largest_prefix(&code, &accounts).unwrap(), 32);
+        assert!(Placement::largest_prefix(&code, &accounts[..1]).is_err());
+        assert!(Placement::largest_prefix(&code[..start], &accounts).is_err());
+        for op in [0x37, 0xfd, 0xfa, 0x73] {
+            let mut mutant = code.clone();
+            let pc = mutant[start..].iter().position(|&x| x == op).unwrap() + start;
+            mutant[pc] = 0xf3;
+            assert!(Placement::largest_prefix(&mutant, &accounts).is_err());
+        }
+        for end in 0..input.code.len() {
+            assert!(Procedure::deployed(&input.code[..end]).is_err());
+        }
     }
 
     #[test]
