@@ -108,6 +108,28 @@ private def localOf (head : Name) : TacticM Ident := do
     if d.type.isAppOf head then return mkIdent d.userName
   throwError "no local of type {head}"
 
+/-- The printer has no way to infer a deployment predicate or immutable values.
+    The tactic can still use an explicit statement with a Deployed premise. -/
+def requirePlainDeployment (bytecodeType : Expr) : MetaM Unit := do
+  forallTelescope bytecodeType fun xs body => do
+    unless xs.size == 2 && body.isAppOfArity ``Runs 4 &&
+        body.getAppArgs[2]!.isConstOf `Verified.code do
+      throwError "tx_runtime_spec? needs plain Verified.code. Write the deployment premise and immutable bytes explicitly"
+
+private def returnsWords (ty : Expr) : MetaM Bool := do
+  if ← isDefEq ty (toTypeExpr (List Nat)) then return true
+  for n in [``U256, ``Address, ``Bytes32] do
+    if ← isDefEq ty (mkConst n) then return false
+  throwError "unsupported runtime return type {ty}. Expected List Nat, U256, Address or Bytes32"
+
+private def argumentKind (ty : Expr) (encoded : Bool) : MetaM Name := do
+  for n in [``Address, ``Bool, ``Bytes32, ``U256] do
+    if ← isDefEq ty (mkConst n) then
+      if encoded && n == ``Bytes32 then
+        throwError "encoded Bytes32 arguments need an explicit method hit. Use calldata or supply a hit via tx_runtime"
+      return n
+  throwError "unsupported runtime argument type {ty}. Supply an explicit method hit"
+
 /-- Select the ordinary or immutable form without guessing the immutable bytes. -/
 private def model : TacticM Term := do
   let proof := mkCIdent `Verified.bytecode
@@ -142,16 +164,16 @@ private def hitProof (x : Expr) (encoded : Bool) : TacticM Term := do
   let mut xs ← `(())
   let mut dec ← `(ABI.Decodes.nil _)
   for a in x.getAppArgs.reverse do
-    let t ← inferType a
+    let t ← argumentKind (← inferType a) encoded
     let v ← PrettyPrinter.delab a
     xs ← `(($v,$xs))
-    if t.isAppOf ``Address then
+    if t == ``Address then
       args := args.push (← `(ABI.Arg.address $v))
       dec ← `(ABI.Decodes.address (by assumption) $dec)
-    else if t.isAppOf ``Bool then
+    else if t == ``Bool then
       args := args.push (← `(ABI.Arg.flag $v))
       dec ← `(ABI.Decodes.flag (by assumption) $dec)
-    else if t.isAppOf ``Bytes32 then
+    else if t == ``Bytes32 then
       dec ← `(ABI.Decodes.digest $dec)
     else
       args := args.push (← `(ABI.Arg.word $v))
@@ -180,7 +202,7 @@ elab "tx_runtime" h:(ppSpace colGt term)? via:(runtimeVia)? : tactic => withMain
   if ![``Tx.Succeeds,``Tx.OnSuccess,``Tx.RevertsWith,``Tx.Keeps].contains kind then
     return ← evalTactic (← `(tactic| first | exact ⟨_, $model, $claim⟩ | exact $model))
   let x := ty.getAppArgs[3]!
-  let words ← isDefEq ty.getAppArgs[0]! (toTypeExpr (List Nat))
+  let words ← returnsWords ty.getAppArgs[0]!
   let hit ← match via with
     | some v => pure (⟨v.raw[1]⟩ : Term)
     | none => hitProof x ((← getMainTarget).getUsedConstants.contains ``External.input)
@@ -213,7 +235,11 @@ elab "tx_runtime_spec? " name:ident " from " h:ident mode:(runtimeMode)? : comma
         throwError "expected a method claim"
       let as := ty.getAppArgs
       let act := as[3]!
-      let (entry,i) ← table act.getAppFn.constName?.get!
+      let words ← returnsWords as[0]!
+      let kinds ← act.getAppArgs.mapM fun a => do argumentKind (← inferType a) encoded
+      requirePlainDeployment (← getConstInfo `Verified.bytecode).type
+      let some action := act.getAppFn.constName? | throwError "expected a named action"
+      let (entry,i) ← table action
       let m := s!"{entry}.methods[{i}]"
       let mut binders := ""
       let mut args := #[]
@@ -224,14 +250,14 @@ elab "tx_runtime_spec? " name:ident " from " h:ident mode:(runtimeMode)? : comma
         let n := toString (← ppExpr x)
         if let some j := act.getAppArgs.idxOf? x then
           let atWord := s!"cd.toCall {4+32*j}"
-          if t.isAppOf ``Address then
+          if kinds[j]! == ``Address then
             bounds := bounds ++ s!" (bound{j} : {atWord} < 2^160)"
             args := args.push s!"(Address.ofWord ({atWord}))"
-          else if t.isAppOf ``Bool then
+          else if kinds[j]! == ``Bool then
             bounds := bounds ++ s!" (bound{j} : {atWord} < 2)"
             args := args.push s!"(decide ({atWord} = 1))"
           else args := args.push s!"(Word256.read cd.toCall {4+32*j})"
-          vals := vals.push (if t.isAppOf ``Bool then s!".flag {n}" else s!".num {n}.val")
+          vals := vals.push (if kinds[j]! == ``Bool then s!".flag {n}" else s!".num {n}.val")
           if !encoded then continue
         else args := args.push n
         binders := binders ++ s!" ({n} : {← ppExpr t})"
@@ -255,7 +281,7 @@ elab "tx_runtime_spec? " name:ident " from " h:ident mode:(runtimeMode)? : comma
       else
         let q := s!"{← showArg 4} {cd} s"
         let rt ← ppExpr as[0]!
-        let ret := if as[0]!.isAppOf ``List then s!"{q} out t" else s!"∃ a : {rt}, out = [a.val] ∧ {q} a t"
+        let ret := if words then s!"{q} out t" else s!"∃ a : {rt}, out = [a.val] ∧ {q} a t"
         let rest := if k == ``Tx.OnSuccess then "| .reverts _ | .halts => True\n      | _ => False" else "| _ => False"
         post := (← showArg 1) ++ (if k == ``Tx.RevertsWith then s!" (· = .reverts ({q}))" else
           s!" fun\n      | .returns out t => {ret}\n      {rest}")

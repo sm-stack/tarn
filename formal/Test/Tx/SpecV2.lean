@@ -96,3 +96,32 @@ example (cd : TxCall) (s : Own) (i : bound s) :
 example : Upholds (fun _ => True) bound sample := by tarn_invariant
 
 end SweepTest
+
+namespace LiftChecks
+
+def takeDigest (_ : Bytes32) : Tx (List Nat) := pure []
+theorem digest (d : Bytes32) : Tx.Succeeds .any (fun _ _ => True) (takeDigest d)
+    (fun _ _ out _ => out = []) := fun _ _ _ => rfl
+
+/-- error: encoded Bytes32 arguments need an explicit method hit. Use calldata or supply a hit via tx_runtime -/
+#guard_msgs in
+tx_runtime_spec? runtime_digest from digest
+
+def flag : Tx Bool := pure true
+theorem flagResult : Tx.Succeeds .any (fun _ _ => True) flag
+    (fun _ _ out _ => out = true) := fun _ _ _ => rfl
+
+/-- error: unsupported runtime return type Bool. Expected List Nat, U256, Address or Bytes32 -/
+#guard_msgs in
+tx_runtime_spec? runtime_flag from flagResult
+
+def deployment : Prop := ∀ (words : List Nat) (cd : TxCall) (s : Own),
+    words.length = 1 → Runs cd s ([] ++ wordsBytes words) (SweepTest.sample cd s)
+
+/-- error: tx_runtime_spec? needs plain Verified.code. Write the deployment premise and immutable bytes explicitly -/
+#guard_msgs in
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let some type := (← Lean.getConstInfo ``deployment).value? | throwError "missing deployment type"
+  Tarn.Tx.Spec.requirePlainDeployment type
+
+end LiftChecks
