@@ -796,8 +796,11 @@ elab "tx_account " idx:num : command => Read.withRoom (serial := true) <| Resume
   addUpper owner (← `(($site).nodes)) c.site.nodes words c.site.words
   let b := mkIdent (`program ++ .mkSimple s!"before{i}" ++ `cut)
   let indexed := max c.site.nodes.length c.site.words.facts.length > stretch || (← forced).isSome
+  -- Inside the child's theorem namespace, codeList names its own image.
+  -- The crossing and the two jump destinations belong to the caller.
+  let caller := mkCIdent (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo shared.code)
   discard <| childPath owner (mkIdent `program.entry.window) (← `(($b).body)) site
-    (← `(($(shared.entry.name)).nodes)) shared.code shared.window body c.site ((← forced).getD most)
+    (← `(($(shared.entry.name)).nodes)) caller shared.window body c.site ((← forced).getD most)
     (if indexed then shared.entry.graph else none)
   if ← Resume.fanout then Resume.stop
 
