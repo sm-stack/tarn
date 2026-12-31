@@ -1,0 +1,331 @@
+//! A returning procedure has a local jump ABI and a closed STATICCALL ABI.
+//! Only its parameters cross the account boundary. Keep the caller's stack
+//! prefix and return address in the caller, above its live memory.
+use super::{address, depth, next, push, shift, size, Address, BTreeMap};
+use crate::pack::CODE_LIMIT;
+
+/// A proposal for the checker. The locations relate instruction boundaries
+/// of the original procedure to their deployed counterparts.
+#[derive(Debug)]
+pub struct Procedure {
+    pub code: Vec<u8>,
+    pub locations: BTreeMap<usize, usize>,
+    pub args: usize,
+    pub results: usize,
+    pub calldata: bool,
+}
+
+fn patch(code: &mut [u8], at: usize, label: usize) -> Result<(), String> {
+    let label = u16::try_from(label).map_err(|_| "procedure destination exceeds PUSH2")?;
+    code[at..at + 2].copy_from_slice(&label.to_be_bytes());
+    Ok(())
+}
+
+/// Stack height and distance to the unique return address, measured from
+/// the top. A back edge must restore both before it can enter a loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Frame {
+    height: usize,
+    above: usize,
+}
+
+impl Frame {
+    fn step(&mut self, op: u8) -> Result<(), String> {
+        let (take, give) = depth::words(op).ok_or("unknown procedure instruction")?;
+        let below = self
+            .height
+            .checked_sub(take)
+            .ok_or("procedure reads the caller stack")?;
+        match op {
+            0x80..=0x8f if take != self.above + 1 => self.above += 1,
+            0x90..=0x9f => {
+                if self.above == 0 {
+                    self.above = take - 1;
+                } else if self.above == take - 1 {
+                    self.above = 0;
+                }
+            }
+            _ if take <= self.above => self.above = self.above - take + give,
+            _ => return Err("procedure consumes its return address".into()),
+        }
+        self.height = below + give;
+        if self.height > 1024 {
+            return Err("procedure exceeds stack limit".into());
+        }
+        Ok(())
+    }
+}
+
+impl Procedure {
+    /// Local branches use the absolute addresses of the original frame.
+    /// Parameter words and return words are in physical stack order.
+    pub fn from_frame(
+        body: &[u8],
+        base: usize,
+        args: usize,
+        results: usize,
+    ) -> Result<Self, String> {
+        if body.first() != Some(&0x5b) || args > 1023 || results > 1023 || body.len() > CODE_LIMIT {
+            return Err("invalid procedure frame".into());
+        }
+        let mut code = Vec::new();
+        for j in (0..args).rev() {
+            push(&mut code, 32 * j);
+            code.push(0x35);
+        }
+        let end = code.len() + 1;
+        code.extend([0x61, 0, 0]);
+        let mut locations = BTreeMap::new();
+        let mut frames = BTreeMap::new();
+        let mut jumps = Vec::new();
+        let mut previous = None;
+        let mut pc = 0;
+        let mut calldata = false;
+        let prefix = 32 * args;
+        while pc < body.len() {
+            let op = body[pc];
+            let after = next(body, pc)?;
+            let at = code.len();
+            locations.insert(pc, at);
+            match op {
+                0x01..=0x0b | 0x10..=0x1e | 0x50 | 0x5b | 0x5f..=0x9f => {
+                    code.extend(&body[pc..after])
+                }
+                0x35 => {
+                    calldata = true;
+                    if prefix != 0 {
+                        shift(&mut code, prefix);
+                    }
+                    code.push(op);
+                }
+                0x36 => {
+                    calldata = true;
+                    size(&mut code, prefix);
+                }
+                0x56 | 0x57 => {
+                    if let Some(p) = previous.filter(|&p| matches!(body[p], 0x60..=0x62)) {
+                        let dest = body[p + 1..pc]
+                            .iter()
+                            .fold(0usize, |v, &b| v * 256 + b as usize);
+                        let to = dest.checked_sub(base).ok_or("branch leaves procedure")?;
+                        if body.get(to) != Some(&0x5b) {
+                            return Err("invalid procedure branch".into());
+                        }
+                        code.truncate(locations[&p]);
+                        jumps.push((code.len() + 1, to));
+                        code.extend([0x61, 0, 0]);
+                        locations.insert(pc, code.len());
+                        frames.insert(pc, to);
+                    } else if op == 0x57 {
+                        return Err("indirect procedure branch".into());
+                    }
+                    code.push(op);
+                }
+                _ => return Err(format!("procedure depends on caller context at {pc}")),
+            }
+            previous = Some(pc);
+            pc = after;
+        }
+        for (at, to) in jumps {
+            patch(
+                &mut code,
+                at,
+                *locations.get(&to).ok_or("branch into push data")?,
+            )?;
+        }
+        let mut todo = vec![(
+            0,
+            Frame {
+                height: args + 1,
+                above: 0,
+            },
+        )];
+        let mut visited = BTreeMap::new();
+        let mut returns = false;
+        while let Some((pc, mut frame)) = todo.pop() {
+            if let Some(old) = visited.insert(pc, frame) {
+                if old != frame {
+                    return Err("inconsistent procedure join".into());
+                }
+                continue;
+            }
+            let op = *body.get(pc).ok_or("fallthrough from procedure")?;
+            if op == 0x56 && !frames.contains_key(&pc) {
+                if frame.above != 0 || frame.height != results + 1 {
+                    return Err("procedure return does not match signature".into());
+                }
+                returns = true;
+                continue;
+            }
+            if op == 0x35 && prefix != 0 && frame.height > 1022 {
+                return Err("no stack room to shift procedure offset".into());
+            }
+            frame.step(op)?;
+            if let Some(&to) = frames.get(&pc) {
+                todo.push((to, frame));
+            }
+            if op != 0x56 {
+                todo.push((next(body, pc)?, frame));
+            }
+        }
+        if !returns {
+            return Err("procedure has no return".into());
+        }
+        let done = code.len();
+        patch(&mut code, end, done)?;
+        code.push(0x5b);
+        for j in 0..results {
+            push(&mut code, 32 * j);
+            code.push(0x52);
+        }
+        push(&mut code, 32 * results);
+        code.extend([0x5f, 0xf3]);
+        if code.len() > CODE_LIMIT {
+            return Err("procedure exceeds account limit".into());
+        }
+        Ok(Self {
+            code,
+            locations,
+            args,
+            results,
+            calldata,
+        })
+    }
+
+    pub fn address(&self) -> Result<Address, String> {
+        address(&self.code)
+    }
+
+    /// The extra calldata bound only applies when the original input is
+    /// appended. A word-only procedure accepts the ordinary padded call.
+    pub fn prefix(&self) -> usize {
+        if self.calldata {
+            self.args * 32
+        } else {
+            0
+        }
+    }
+
+    /// Replace the entry JUMPDEST at `pc` with a returning call. The
+    /// scratch window begins past all memory live at the suspension.
+    pub fn stub(&self, pc: usize, scratch: usize) -> Result<Vec<u8>, String> {
+        let input = 32 * self.args;
+        let output = 32 * self.results;
+        scratch
+            .checked_add(input.max(output))
+            .ok_or("procedure scratch overflow")?;
+        let mut code = vec![0x5b];
+        for j in 0..self.args {
+            code.push(0x90);
+            push(&mut code, scratch + 32 * j);
+            code.push(0x52);
+        }
+        if self.calldata {
+            code.extend([0x36, 0x5f]);
+            push(&mut code, scratch + input);
+            code.push(0x37);
+        }
+        push(&mut code, output);
+        push(&mut code, scratch);
+        push(&mut code, input);
+        if self.calldata {
+            code.extend([0x36, 0x01]);
+        }
+        push(&mut code, scratch);
+        code.push(0x73);
+        code.extend(self.address()?.as_slice());
+        code.extend([0x5f, 0x19, 0xfa]);
+        let ok = code.len() + 1;
+        code.extend([0x61, 0, 0, 0x57, 0x3d, 0x5f, 0x5f, 0x3e, 0x3d, 0x5f, 0xfd]);
+        let success = pc.checked_add(code.len()).ok_or("procedure pc overflow")?;
+        patch(&mut code, ok, success)?;
+        code.push(0x5b);
+        for j in (0..self.results).rev() {
+            push(&mut code, scratch + 32 * j);
+            code.extend([0x51, 0x90]);
+        }
+        code.push(0x56);
+        Ok(code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen::structured::U256;
+
+    // Keep one word on the stack and another in memory across the call.
+    fn invoke(p: &Procedure, args: &[U256], data: &[u8]) -> Vec<u8> {
+        let mut code = vec![0x60, 0x42, 0x5f, 0x52, 0x60, 0x43];
+        for arg in args.iter().rev() {
+            code.push(0x7f);
+            code.extend(arg.to_be_bytes::<32>());
+        }
+        let ret = code.len() + 1;
+        code.extend([0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b]);
+        patch(&mut code, ret, ret + 6).unwrap();
+        for i in 0..=p.results {
+            push(&mut code, 32 * (i + 1));
+            code.push(0x52);
+        }
+        push(&mut code, 32 * (p.results + 2));
+        code.extend([0x5f, 0xf3]);
+        let stub = code.len();
+        patch(&mut code, ret + 3, stub).unwrap();
+        code.extend(p.stub(stub, 256).unwrap());
+        let mut w = evmrun::World::new(&code);
+        w.deploy(p.address().unwrap(), &p.code);
+        let outcome = w.call(data);
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.output[31], 0x42);
+        assert_eq!(outcome.output.last(), Some(&0x43));
+        outcome.output[32..32 * (p.results + 1)].to_vec()
+    }
+
+    #[test]
+    fn word_procedures_keep_the_caller_local() {
+        let p = Procedure::from_frame(&[0x5b, 0x91, 0x01, 0x90, 0x56], 0, 2, 1).unwrap();
+        assert!(!p.calldata);
+        let xs = [U256::from(3), U256::from(8)];
+        assert_eq!(
+            invoke(&p, &xs, &[7; 4096]),
+            U256::from(11).to_be_bytes::<32>()
+        );
+        let pair = Procedure::from_frame(&[0x5b, 0x61, 0x35, 0x36, 0x50, 0x56], 0, 2, 2).unwrap();
+        assert!(!pair.calldata);
+        assert_eq!(
+            invoke(&pair, &xs, &[]),
+            xs.map(|x| x.to_be_bytes::<32>()).concat()
+        );
+    }
+
+    #[test]
+    fn shifted_loads_do_not_expose_parameters() {
+        let p = Procedure::from_frame(&[0x5b, 0x90, 0x35, 0x90, 0x56], 0, 1, 1).unwrap();
+        assert_eq!(p.prefix(), 32);
+        assert_eq!(invoke(&p, &[U256::from(1)], &[4, 5])[0], 5);
+        assert_eq!(invoke(&p, &[U256::MAX], &[4, 5]), [0; 32]);
+        let size = Procedure::from_frame(&[0x5b, 0x36, 0x90, 0x56], 0, 1, 2).unwrap();
+        assert_eq!(invoke(&size, &[U256::from(7)], &[4, 5])[31], 2);
+    }
+
+    #[test]
+    fn private_back_edges_stay_in_the_procedure() {
+        let body = [
+            0x5b, 0x90, 0x5b, 0x80, 0x15, 0x60, 15, 0x57, 0x60, 1, 0x90, 0x03, 0x60, 2, 0x56, 0x5b,
+            0x90, 0x56,
+        ];
+        let p = Procedure::from_frame(&body, 0, 1, 1).unwrap();
+        assert_eq!(invoke(&p, &[U256::from(12)], &[]), [0; 32]);
+        assert!(Procedure::from_frame(&body, 10, 1, 1).is_err());
+    }
+
+    #[test]
+    fn rejects_hidden_inputs_and_nonlocal_control() {
+        for op in [0x34, 0x51, 0x54, 0x50, 0x80, 0x91, 0x57, 0xfa] {
+            assert!(Procedure::from_frame(&[0x5b, op, 0x56], 0, 1, 1).is_err());
+        }
+        assert!(Procedure::from_frame(&[0x5b, 0x56], 0, 1, 2).is_err());
+        assert!(Procedure::from_frame(&[0x5b, 0x60, 0x5b, 0x60, 2, 0x56], 0, 0, 0).is_err());
+    }
+}

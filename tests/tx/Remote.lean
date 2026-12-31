@@ -1,4 +1,5 @@
 import Tarn.Tx.PageSegments
+import Tarn.Tx.Procedure
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -319,3 +320,26 @@ theorem allRanges (cd : TxCall) : ∀ n, At (first.image cd) ⟨0,0,some 0⟩ n 
 /-- info: 'PackedDiscovery.allRanges' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms allRanges
 end PackedDiscovery
+
+namespace Returning
+open Tarn.Tx.Procedure
+
+-- Successful calls resume after the failure relay. A zero status must
+-- still copy and revert, even when the body only returns words.
+private def branch (failed : Nat) : List Nat :=
+  [0x61,0,11,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,failed,0x5b]
+
+example : status (branch 0xfd) 0 11 = true := by decide +kernel
+example : status (branch 0xf3) 0 11 = false := by decide +kernel
+example : status (branch 0xfd) 0 10 = false := by decide +kernel
+
+private def pair := [0x60,96,0x51,0x90,0x60,64,0x51,0x90,0x56]
+example : restore pair 0 64 2 = some 8 := by decide +kernel
+example : restore pair 0 96 2 = none := by decide +kernel
+example : restore [0x60,64,0x51,0x91] 0 64 1 = none := by decide +kernel
+
+/-- info: 'Tarn.Tx.Procedure.invoke' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.invoke
+/-- info: 'Tarn.Tx.Procedure.shifted_input' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Procedure.shifted_input
+end Returning

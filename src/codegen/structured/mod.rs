@@ -117,7 +117,7 @@ use rom::{append_tables, place_rom, link_rom};
 mod narrow;
 mod wide;
 mod remote;
-pub use remote::{Accounts, Page};
+pub use remote::{Accounts, Page, Procedure as RemoteProcedure};
 mod marked;
 use narrow::{narrow, narrowed};
 mod variants;
