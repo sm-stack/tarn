@@ -41,7 +41,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(graph: &FGraph, site: &WordSite) -> Option<Self> {
+    fn of(graph: &FGraph, site: &WordSite) -> Option<(Self, HashMap<u32, u32>)> {
         use FNode::*;
         let start = *site.results.iter().min()?;
         if site.args.iter().any(|&a| a >= start)
@@ -90,7 +90,7 @@ impl Shape {
             }
         }
         let outputs = site.results.iter().map(|v| local[v]).collect();
-        Some(Self { procedure: site.procedure, nodes, outputs })
+        Some((Self { procedure: site.procedure, nodes, outputs }, local))
     }
 }
 
@@ -114,7 +114,7 @@ fn factor(
         let Some(mut site) = site.after(&shared.to) else { continue };
         let mut args = HashSet::new();
         site.args.retain(|a| args.insert(*a));
-        let Some(shape) = Shape::of(&graph, &site) else { continue };
+        let Some((shape, _)) = Shape::of(&graph, &site) else { continue };
         let Some(id) = flat.at(site.results[0]) else { continue };
         let saved = shape.nodes.len().saturating_sub(site.args.len()) * 4;
         if saved <= 24 || (!all && objective.gain(saved as isize - 8, 1, heat.at(id as usize), 24) <= 0) {
@@ -128,7 +128,7 @@ fn factor(
         groups[index].1.push(site);
     }
     groups.sort_by_key(|(shape, sites)| std::cmp::Reverse(shape.nodes.len() * sites.len().saturating_sub(1)));
-    let mut bodies = Vec::new();
+    let mut chosen = Vec::new();
     let mut used = HashSet::new();
     for (shape, group) in groups {
         let mut reserved = HashSet::new();
@@ -146,19 +146,57 @@ fn factor(
             continue;
         }
         used.extend(reserved);
+        chosen.push((shape, calls));
+    }
+
+    // The reader numbers dependencies first. Rebase inner calls on the
+    // representative of each shape, using the original graph before any
+    // results are replaced. An inner operation folded across the boundary
+    // can stay inline. Never introduce a forward edge to a sibling.
+    chosen.sort_by_key(|(shape, _)| shape.procedure);
+    let mut bodies = Vec::new();
+    let mut children = HashMap::<u32, (u32, &WordSite)>::new();
+    for (shape, calls) in &chosen {
         let body = bodies.len() as u32;
         let mut local = FGraph::over(graph.modulus);
-        local.nodes = shape.nodes;
-        bodies.push(Body::plain(local, shape.outputs));
-        for site in calls {
-            let id = graph.loops.len() as u32;
-            graph.loops.push(LoopSpec { body, count: None, init: site.args, ainit: Vec::new() });
-            for (j, result) in site.results.into_iter().enumerate() {
-                graph.nodes[result as usize] = FNode::WLoop(id, j as u32);
+        local.nodes.clone_from(&shape.nodes);
+        if !children.is_empty() {
+            let (_, map) = Shape::of(&shared.graph, &calls[0])?;
+            let mut inner = Vec::new();
+            for &node in map.keys() {
+                let Some(&(callee, site)) = children.get(&node) else { continue };
+                if site.procedure >= shape.procedure {
+                    continue;
+                }
+                let rebase = |ids: &[u32]| ids.iter().map(|i| map.get(i).copied()).collect::<Option<Vec<_>>>();
+                let (Some(args), Some(results)) = (rebase(&site.args), rebase(&site.results)) else { continue };
+                // Never replace an input slot or introduce a cycle.
+                let first = *results.iter().min()?;
+                if first < calls[0].args.len() as u32 || args.iter().any(|&x| x >= first) {
+                    continue;
+                }
+                inner.push((first, callee, args, results));
             }
+            inner.sort_unstable_by_key(|x| x.0);
+            for (_, callee, args, results) in inner {
+                install(&mut local, callee, args, &results);
+            }
+        }
+        bodies.push(Body::plain(local, shape.outputs.clone()));
+        for site in calls {
+            children.insert(site.results[0], (body, site));
+            install(&mut graph, body, site.args.clone(), &site.results);
         }
     }
     (!bodies.is_empty()).then_some((graph, bodies))
+}
+
+fn install(graph: &mut FGraph, body: u32, init: Vec<u32>, results: &[u32]) {
+    let id = graph.loops.len() as u32;
+    graph.loops.push(LoopSpec { body, count: None, init, ainit: Vec::new() });
+    for (j, &result) in results.iter().enumerate() {
+        graph.nodes[result as usize] = FNode::WLoop(id, j as u32);
+    }
 }
 
 impl Analysis {
@@ -220,10 +258,15 @@ fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> 
             out.offsets.insert(op, offset);
         }
     }
-    out.number = crate::lower::Numbering::default().of(low).of;
-    for lp in &low.loops {
-        out.inner.push(Places { node: (0..lp.body.ops.len() as u32).collect(), ..Default::default() });
+    fn frames(out: &mut Places, low: &Lowered, numbers: crate::lower::Numbers) {
+        out.number = numbers.of;
+        for (lp, nums) in low.loops.iter().zip(numbers.inner) {
+            let mut child = Places { node: (0..lp.body.ops.len() as u32).collect(), ..Default::default() };
+            frames(&mut child, &lp.body, nums);
+            out.inner.push(child);
+        }
     }
+    frames(&mut out, low, crate::lower::Numbering::default().of(low));
     Some(out)
 }
 
@@ -231,7 +274,10 @@ impl Structured {
     /// Straight arithmetic procedures enter with the continuation on top.
     /// Both jumps cross a span boundary. Check that each callee has a
     /// single straight return before advertising its sites to the checker.
-    fn procedure_sites(&self) -> Option<Outlined> {
+    fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
+        let mut frames = BTreeMap::new();
+        gather(low, places, &mut frames);
+        let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| (at + 2, id)).collect();
         let mut entries = BTreeSet::new();
         let mut sites = BTreeSet::new();
         for &(at, _) in &self.calls {
@@ -245,15 +291,43 @@ impl Structured {
             }
             sites.insert((pc, 0));
             let mut cursor = pc + 1;
+            // Depth of the outer return address. At a nested continuation
+            // the checker must distinguish every caller of this procedure.
+            let mut above = 0usize;
             loop {
                 let op = *self.code.get(cursor)?;
                 if op == 0x56 {
                     sites.insert((cursor, 0));
-                    break;
+                    let Some(id) = calls.get(&cursor) else {
+                        if above != 0 {
+                            return None;
+                        }
+                        break;
+                    };
+                    let &(child, _, args, _) = frames.get(id)?;
+                    above = above.checked_sub(args + 2)? + child.outputs.len();
+                    cursor += 1;
+                    if self.code.get(cursor) != Some(&0x5b) {
+                        return None;
+                    }
+                    sites.insert((cursor, above));
+                    cursor += 1;
+                    continue;
                 }
                 if matches!(op, 0x00 | 0x57 | 0x5b | 0xf3 | 0xfd..=0xff) {
                     return None;
                 }
+                above = match op {
+                    0x80..=0x8f => above + 1,
+                    0x90..=0x9f => {
+                        let k = (op - 0x8f) as usize;
+                        if above == 0 { k } else if above == k { 0 } else { above }
+                    }
+                    _ => {
+                        let (take, give) = depth::words(op)?;
+                        above.checked_sub(take)? + give
+                    }
+                };
                 cursor += 1 + outline::push_len(op);
             }
         }
@@ -286,7 +360,7 @@ impl Analysis {
         if !built.under.is_empty() {
             return None;
         }
-        let outline = built.procedure_sites()?;
+        let outline = built.procedure_sites(trial.low(), &positions)?;
         Some((built, outline))
     }
 }
