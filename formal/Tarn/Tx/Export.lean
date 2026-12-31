@@ -1498,10 +1498,10 @@ def lowerBodies (procedures : Array WordProcedure) (body : Arms) (arity := 0) :
     emit.run {state with least := first.2.bases}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩,g.sites)
 
-def lowerProgram (body : Arms) : Except String (Entry × Tarn.Graph × Array WordSite) := do
+def lowerProgram (body : Arms) (arity := 0) : Except String (Entry × Tarn.Graph × Array WordSite) := do
   match body with
-  | .program defs entry => lowerBodies (← wordProcedures defs) entry
-  | entry => lowerBodies #[] entry
+  | .program defs entry => lowerBodies (← wordProcedures defs) entry arity
+  | entry => lowerBodies #[] entry arity
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   let (a,g,_) ← lowerProgram body

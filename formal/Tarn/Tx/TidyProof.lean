@@ -2101,28 +2101,6 @@ theorem worded_ok {g g' : Nodes} {m : Match} {p : Flow} (ha : CtxOk g m.a) (hb :
   simp only [Match.worded,some,Bool.not_true,Bool.false_or,Bool.and_eq_true] at h
   exact ⟨allWords_ok ha h.1,allWords_ok hb h.2⟩
 
-/-- Check the body once, starting from a shared parameter prefix. -/
-def tidyBodyOk (arity : Nat) (a b : Entry) (t : Tidy) : Bool :=
-  let m := t.paired a b
-  let js := List.range arity
-  a.plain && b.plain && m.worded a.body && decide (js.map m.at_ = js) &&
-    (m.boths js {}).any fun st => follow m (.turn [] []) a.body t.plan st b.body
-
-/-- The caller supplies the same words to both versions of a procedure.
-    No facts about the caller's other slots are needed. -/
-theorem tidyBody_eval (a b : Entry) (t : Tidy) (xs : List Nat)
-    (ok : tidyBodyOk xs.length a b t = true) (words : ∀ x ∈ xs, x < W)
-    (e : Kernel.Env) (cd : TxCall) (s : Own) :
-    b.body.run b.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s =
-    a.body.run a.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s := by
-  simp only [tidyBodyOk,Entry.plain,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
-  obtain ⟨⟨⟨⟨⟨ga,na⟩,gb,nb⟩,w⟩,same⟩,st,params,h⟩ := ok
-  have f := assign_ok (m := t.paired a b) (cd := cd) (e := e) (e' := e)
-    ⟨ga,rfl⟩ ⟨gb,rfl⟩ na nb _ xs (List.length_range) words Fits.start params
-  rw [same] at f
-  exact (follow_ok (m := t.paired a b) ⟨ga,rfl⟩ ⟨gb,rfl⟩ na nb _ (worded_ok ⟨ga,rfl⟩ ⟨gb,rfl⟩ w)
-    _ _ _ _ _ _ _ _ _ _ h f fun _ _ _ _ => rfl).symm
-
 /-- What the second entry leaves out changes no run. -/
 theorem tidy_eval {a b : Entry} {t : Tidy} (h : tidyOk a b t = true) : b.Same a := by
   intro image args
@@ -2173,6 +2151,33 @@ def Match.fits (m : Match) (a b : Entry) : Bool :=
   Kernel.graphOk a.nodes m.a.graph m.a.nodes && Kernel.graphOk b.nodes m.b.graph m.b.nodes &&
   tableOk m.a.table m.a.stop m.a.code 0 0 && tableOk m.b.table m.b.stop m.b.code 0 0 &&
   DAG.named 0 a.nodes && DAG.named 0 b.nodes && m.worded a.body
+
+/-- Check the body once, starting from a shared parameter prefix. -/
+def Match.bodyCheck (m : Match) (arity : Nat) (a b : Entry) (t : Tidy) : Bool :=
+  let js := List.range arity
+  decide (js.map m.at_ = js) &&
+    (m.boths js {}).any fun st => follow m (.turn [] []) a.body t.plan st b.body
+
+def tidyBodyOk (arity : Nat) (a b : Entry) (t : Tidy) : Bool :=
+  let m := t.paired a b
+  m.fits a b && m.bodyCheck arity a b t
+
+/-- The caller supplies the same words to both versions of a procedure.
+    No facts about the caller's other slots are needed. -/
+theorem tidyBody_eval (a b : Entry) (t : Tidy) (m : Match) (xs : List Nat)
+    (fits : m.fits a b = true) (ok : m.bodyCheck xs.length a b t = true) (words : ∀ x ∈ xs, x < W)
+    (e : Kernel.Env) (cd : TxCall) (s : Own) :
+    b.body.run b.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s =
+    a.body.run a.nodes cd {} (fun _ _ => .halts) (assign e (List.range xs.length) xs) s := by
+  simp only [Match.fits,Bool.and_eq_true] at fits
+  obtain ⟨⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩,w⟩ := fits
+  simp only [Match.bodyCheck,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨same,st,params,h⟩ := ok
+  have f := assign_ok (m := m) (cd := cd) (e := e) (e' := e)
+    ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ xs (List.length_range) words Fits.start params
+  rw [same] at f
+  exact (follow_ok (m := m) ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ (worded_ok ⟨ga,ta⟩ ⟨gb,tb⟩ w)
+    _ _ _ _ _ _ _ _ _ _ h f fun _ _ _ _ => rfl).symm
 
 def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m (.turn [] []) a.body t.plan {} b.body
 

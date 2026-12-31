@@ -281,3 +281,38 @@ private def pathLocalWords : Except String Bool := do
   return x != y && tidyBodyOk 1 source r.entry r.tidy
 
 #guard pathLocalWords.toOption == some true
+
+-- Under typed dispatch, the first equation stays in Pure. The view
+-- equation crosses the lift and keeps the nested call in the method.
+example (x : Nat) : dispatch.procedures.twiceAt.view.region x = (do
+    let a ← dispatch.procedures.fetchPair.view.call x 1
+    dispatch.procedures.fetchPair.view.call a.2 a.1) := rfl
+
+example (x y : Nat) :
+    Tarn.Tx.View.toTx (liftM (dispatch.procedures.fetchPair.body x y)) =
+        dispatch.procedures.fetchPair.view.call x y := by
+  fail_if_success with_reducible exact dispatch.procedures.fetchPair.view.call_eq y x
+  exact dispatch.procedures.fetchPair.view.call_eq x y
+
+/-- info: 'dispatch.procedures.twiceAt.view.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.procedures.twiceAt.view.link
+
+-- Arithmetic inside an ordered body retains a local word call. Lowering
+-- starts at its own input slot even when the same argument occurs twice.
+def applyWord (x : Nat) : Pure (Nat × Nat) := tarn_do
+  let y ← Pure.loadWord x
+  return pairWords y y
+
+def combined (a : CallBytes) : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
+  let (p,q) ← applyWord a.off
+  return p == q
+
+contract combinedEntry [combined]
+
+open Tarn.Tx.DAG in
+#guard match combinedEntry.procedures.applyWord.view.ap with
+  | .program [(_,2,_)] _ => true
+  | _ => false
+
+/-- info: 'combinedEntry.procedures.applyWord.view.link' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms combinedEntry.procedures.applyWord.view.link

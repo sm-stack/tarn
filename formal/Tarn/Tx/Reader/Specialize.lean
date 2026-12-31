@@ -1049,8 +1049,8 @@ private def replied : Array Name := #[``dynamic,``dynamic.any,``memberType,``Rep
     normalized with its `handlers` closed. A rule in `first` goes before one
     of `rulesABI` that also applies. Each is opened on its own where
     the table runs it, and `<name>.<handler>.same` is the proof. -/
-def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax) := #[])
-    (first : Array Name := #[]) (action : Name → MetaM Unit := fun _ => pure ()) : CommandElabM Unit := do
+def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax))
+    (first : Array Name) (action : Name → MetaM Unit) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let most ← joinAfter
   let paused ← IO.mkRef false
@@ -1152,7 +1152,13 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let base := Simp.mkDefaultMethodsCore #[]
     let effort ← IO.mkRef ({} : Effort)
     let links ← IO.mkRef ({} : NameMap Name)
+    let views ← IO.mkRef ({} : NameMap Name)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
+      if !lifted && e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5 then
+        let x := e.appArg!.appArg!.consumeMData
+        if let some site := (← views.get).find? (x.getAppFn.constName?.getD .anonymous) then
+          let proof := mkAppN (mkConst site) x.getAppArgs
+          return .done {expr := (← inferType proof).appArg!,proof? := some proof}
       let valueCall := !valueHelpers.isEmpty && valueHelpers.contains (e.getAppFn.constName?.getD .anonymous)
       if !procedures.isEmpty && (valueCall || !lifted || e.isAppOfArity ``FromPure.action 2 ||
           (e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5)) then
@@ -1163,7 +1169,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           let called := lifted && !valueCall && (← getEnv).contains site
           let proof := mkAppN (mkConst (if called then site else h)) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
-          if valueCall || called then return .done {expr := rhs, proof? := some proof}
+          if valueCall || called || (← views.get).contains (h.getPrefix ++ `body) then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
       -- Bound retention of terms from unrelated turns of a large program.
@@ -1227,8 +1233,13 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r
-      if !lifted then
-        if let some r ← narrowLoop e then return .visit r
+      if !lifted && (e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5) then
+        -- Tuple fields have Nat type until the call is projected. Narrow
+        -- the turn after its local equation has exposed their bounds.
+        let env ← getEnv
+        let pending := !(← views.get).isEmpty && (e.find? fun t => (actionCall? env t).isSome).isSome
+        unless pending do
+          if let some r ← narrowLoop e then return .visit r
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
@@ -1264,7 +1275,14 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
             if let some r ← maskChoice e then return .done r
           post e
         let link ← linkHelper name helper lifted closed {base with post := bodyPost}
-        if lifted && !valueHelpers.contains helper then action link.getPrefix
+        if !valueHelpers.contains helper then
+          if lifted then action link.getPrefix
+          else
+            let n := link.getPrefix ++ `view
+            linkView link.getPrefix closed {base with post}
+            if (← getEnv).contains (n ++ `link0) then action n
+            if (← getEnv).contains (n ++ `call_eq) then
+              views.modify (·.insert (link.getPrefix ++ `body) (n ++ `call_eq))
         links.modify (·.insert helper link)
       pending := rest
     -- The same with joins, and whether there was one to make.
@@ -1307,7 +1325,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           let r ← if some_ && (r.expr.find? (·.isAppOf ``Array.replicate)).isNone && Joining.copied r.expr > most || !some_ && !early then pure r else
             effort.set {again := true}
             pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
-          let r ← if lifted then projectRegion name #[] (mkConst name) r ctx {base with post} else pure r
+          let r ← if lifted then projectRegion name #[] (mkConst name) r ctx {base with post}
+            else if (← views.get).isEmpty then pure r
+            else do
+              let xs := (← getLCtx).sortFVarsByContextOrder (← (collectFVars {} e).addDependencies).fvarSet.toList.toArray
+              let site := name ++ method
+              projectRegion site (xs.map mkFVar) e r ctx {base with post}
           let r ← stage `control e r
           if delayed.isEmpty then pure r else do
             let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})

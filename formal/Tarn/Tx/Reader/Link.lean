@@ -976,6 +976,14 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
     let t ← whnf (← inferType x)
     return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
 
+/-- Only saturated applications with a checked source graph can be
+    projected. Simp also visits constants and partially applied heads. -/
+def actionCall? (env : Environment) (e : Expr) : Option Name := do
+  let .str n "call" ← e.getAppFn.constName? | none
+  let h ← env.find? (n ++ `call_eq)
+  if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) && env.contains (n ++ `link0)
+    then some n else none
+
 /-- Record the caller before making the inline projection used by the
     graph backend. Calls here are applications of a checked local program,
     including in the body of a turn. The inline proof uses the same actual
@@ -983,11 +991,7 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
 def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)
     (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Simp.Result := do
   let env ← getEnv
-  let procedure? (e : Expr) : Option Name := do
-    let .str n "call" ← e.getAppFn.constName? | none
-    let h ← env.find? (n ++ `call_eq)
-    if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) && env.contains (n ++ `link0)
-      then some n else none
+  let procedure? := actionCall? env
   unless (r.expr.find? fun e => (procedure? e).isSome).isSome do return r
   let region := space ++ `region
   let checked := space ++ `region_eq
@@ -1008,6 +1012,38 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
   let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with post})
   return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
 
+private def recordHelper (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result)
+    (action : Bool) : MetaM Name := do
+  let link := space ++ `link0
+  let body := space ++ `body
+  let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
+  let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
+  addDecl (.defnDecl {name := body, type := ← inferType value, value, hints, levelParams := [], safety := .safe})
+  if !action then modifyEnv (wordBodies.addEntry · body)
+  let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst body) xs))
+  let value := ShareCommon.shareCommon' (← mkLambdaFVars xs (← r.getProof))
+  if let some e ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw e
+  return link
+
+private def viewed {α : Type} (f : Surface.Pure α) : Tx α := View.toTx (liftM f)
+
+/-- A typed method still uses Pure at the first equation. Expose the
+    ordered interpretation at a separate name when crossing the lift. -/
+def linkView (name : Name) (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
+  let body ← getConstInfo (name ++ `body)
+  let space := name ++ `view
+  if (← getEnv).contains (space ++ `link0) then return
+  forallTelescope body.type fun xs type => do
+    unless type.isAppOfArity ``Surface.Pure 1 && (← xs.allM fun x => do
+      return (← whnf (← inferType x)).isConstOf ``Nat) do return
+    unless ← wordResult type.appArg! do return
+    let view := mkApp (mkConst ``viewed) type.appArg!
+    let lhs ← unfoldDefinition (mkApp view (mkAppN (mkConst body.name) xs))
+    let rhs ← unfoldDefinition (mkApp view (body.value!.beta xs))
+    let (r,_) ← Simp.main rhs ctx (methods := methods)
+    let r ← projectRegion space xs lhs r ctx methods
+    discard <| recordHelper space xs lhs r true
+
 /-- Normalize the helper at symbolic arguments. The generated equation is
     used at each call under bind, including calls within a loop turn. -/
 def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods) :
@@ -1024,14 +1060,6 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let lhs := atCall (mkAppN (mkConst helper) xs)
     let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
     let r ← if lifted && action then projectRegion space xs lhs r ctx methods else pure r
-    let body := space ++ `body
-    let value := ShareCommon.shareCommon' (← mkLambdaFVars xs r.expr)
-    let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
-    addDecl (.defnDecl {name := body, type := ← inferType value, value, hints, levelParams := [], safety := .safe})
-    if !action then modifyEnv (wordBodies.addEntry · body)
-    let type ← mkForallFVars xs (← mkEq lhs (mkAppN (mkConst body) xs))
-    let value := ShareCommon.shareCommon' (← mkLambdaFVars xs (← r.getProof))
-    if let some e ← addWithin (.thmDecl {name := link, type, value, levelParams := []}) then throw e
-    return link
+    recordHelper space xs lhs r action
 
 end Tarn.Read

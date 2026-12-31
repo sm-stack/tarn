@@ -9,11 +9,11 @@ deriving instance ToExpr for Tidy
 
 def WordsInRange (xs : List Nat) := ∀ x ∈ xs, x < W
 
-theorem linkTidied (a b : Entry) (t : Tidy) (xs : List Nat)
-    (ok : tidyBodyOk xs.length a b t = true) (words : WordsInRange xs)
+theorem linkTidied (a b : Entry) (t : Tidy) (m : Match) (xs : List Nat)
+    (fits : m.fits a b = true) (ok : m.bodyCheck xs.length a b t = true) (words : WordsInRange xs)
     (e : Kernel.Env) (cd : TxCall) (s : Own) (r : Run)
     (h : a.program.enter xs e cd s = r) : b.program.enter xs e cd s = r :=
-  (tidyBody_eval a b t xs ok words e cd s).trans h
+  (tidyBody_eval a b t m xs fits ok words e cd s).trans h
 
 end Tarn.Tx.DAG
 
@@ -102,10 +102,21 @@ private def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (ti
   add second (toExpr tidied)
   add plan (toExpr tidy)
   add program (mkApp (mkConst ``DAG.Entry.program) (mkConst second))
-  let checked := mkApp4 (mkConst ``DAG.tidyBodyOk) (mkRawNatLit arity) (mkConst first) (mkConst second) (mkConst plan)
-  let on := mkConst ``Bool.true
-  if let some e ← addWithin (.thmDecl {name := ok, type := ← mkEq checked on,
-                                        value := ← mkEqRefl on, levelParams := []}) then throw e
+  -- Both tries are literals. Building them again inside the reduction
+  -- of follow would retain every intermediate update for the whole body.
+  let target := name ++ `tidiedGraph
+  let both := name ++ `tidyMatch
+  let m := tidy.paired raw tidied
+  add target (mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index tidied.nodes)) (mkRawNatLit tidied.nodes.length))
+  let ctx (n : Name) := mkApp (mkConst ``DAG.Graph.bare) (mkConst n)
+  add both (mkApp4 (mkConst ``DAG.Match.mk) (ctx graph) (ctx target) (toExpr m.to) (toExpr m.bits))
+  let check (n : Name) (test : Expr) : MetaM Unit := do
+    let on := mkConst ``Bool.true
+    if let some e ← addWithin (.thmDecl {name := n, type := ← mkEq test on,
+                                          value := ← mkEqRefl on, levelParams := []}) then throw e
+  check (name ++ `tidyFits) (mkApp3 (mkConst ``DAG.Match.fits) (mkConst both) (mkConst first) (mkConst second))
+  check ok (mkApp5 (mkConst ``DAG.Match.bodyCheck) (mkConst both) (mkRawNatLit arity)
+    (mkConst first) (mkConst second) (mkConst plan))
 
 private def finishBody (name : Name) (xs : Array Expr) (runOf : Expr → Expr → Expr) : MetaM Unit := do
   let inputs := natList xs.toList
@@ -123,8 +134,8 @@ private def finishBody (name : Name) (xs : Array Expr) (runOf : Expr → Expr �
       let run := mkAppN (mkConst ``DAG.Program.enter) #[mkConst program,inputs,e,cd,s]
       let end_ := runOf cd s
       let source := mkAppN (mkConst link) (xs ++ #[e,cd,s])
-      let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,inputs,
-        mkConst ok,bounds,e,cd,s,end_,source]
+      let proof := mkAppN (mkConst ``DAG.linkTidied) #[mkConst first,mkConst second,mkConst plan,
+        mkConst (name ++ `tidyMatch),inputs,mkConst (name ++ `tidyFits),mkConst ok,bounds,e,cd,s,end_,source]
       let type ← mkForallFVars args (← mkEq run end_)
       let value ← mkLambdaFVars args proof
       if let some e ← addWithin (.thmDecl {name := name ++ `link, type, value, levelParams := []}) then throw e
@@ -187,7 +198,9 @@ private def reifyAction (name : Name) (fn : Expr) (arity : Nat) : MetaM DAG.Arms
   let read : ReadM Expr := do
     let args ← (Array.range arity).mapM fun i => newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false
     readArms fault (fn.beta args)
-  let (value,_) ← read.run {imperative := true, action? := some txHead, path := #[name], depth := arity}
+  let (tree,state) ← read.run {imperative := true, action? := some txHead, path := #[name], depth := arity,
+                                procedures := wordBodies.getState (← getEnv)}
+  let value ← programArms state tree
   let ap := name ++ `ap
   let hints := ReducibilityHints.regular (getMaxHeight (← getEnv) value + 1)
   addAndCompile (.defnDecl {name := ap, value, type := mkConst ``DAG.Arms, hints, levelParams := [], safety := .safe})
@@ -221,7 +234,7 @@ private def localAction (name : Name) : MetaM Unit := do
     let wrap := if list then mkLambda `x .default t (.bvar 0) else mkApp2 (mkConst ``returnValues) type words
     let app := mkApp wrap (body.value!.beta xs)
     let mut rules : SimpTheorems := {}
-    for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind,``Link.split,``Link.abort_bind] do rules ← rules.addConst n
+    for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind,``Link.split,``Link.abort_bind,``chooseEq,``chooseNe,``chooseLt,``chooseLe] do rules ← rules.addConst n
     let ctx ← Simp.mkContext {} (simpTheorems := #[rules])
     let (r,_) ← Simp.main (← if list then pure app.headBeta else unfoldDefinition app) ctx (methods := Simp.mkDefaultMethodsCore #[])
     -- Normalize only word control with calldata reads. An unlowered bind
@@ -230,7 +243,7 @@ private def localAction (name : Name) : MetaM Unit := do
     let r ← r.mkEqTrans (← FromPure.wordLoops r.expr)
     let fn ← mkLambdaFVars xs r.expr
     let arms ← reifyAction name fn xs.size
-    let (raw,_,_) ← IO.ofExcept (DAG.lowerBodies #[] arms xs.size)
+    let (raw,_,_) ← IO.ofExcept (DAG.lowerProgram arms xs.size)
     let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := xs.size))
     declareBody name xs.size raw result.entry result.tidy
     let inputs := natList xs.toList
@@ -446,6 +459,10 @@ private def finishEntry (name source link : Name) (doors : Array Door) : Command
   elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
       $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
 
+def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax) := #[])
+    (first : Array Name := #[]) : CommandElabM Unit :=
+  specializeWith name decls rulesABI methods first localAction
+
 /-- Read the entry `f` and prove its equation. The link of each method in
     `doors` is a theorem of its own. -/
 def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #[]) : CommandElabM Unit := do
@@ -464,7 +481,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         elabCommand (← `(section))
         try
           elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
-          specializeTx (action := localAction) name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
+          specializeTx name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
             ``FromPure.digestArray,``FromPure.prefixRange,``FromPure.hashes,``FromPure.slices,``FromPure.readWord,``FromPure.digest_eq,``FromPure.packedNat,``FromPure.wordsNat,``List.map_cons,``List.map_nil,
             ``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
             ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,

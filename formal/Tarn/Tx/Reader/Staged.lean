@@ -55,13 +55,7 @@ elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => withCurrHeart
         throwErrorAt at_[1] e.toMessageData
     if tree.hasAnyFVar (fun x => xs.contains (.fvar x)) then
       throwError "the constructor uses its bytes other than through codeArg and deploy"
-    if state.afns.isEmpty then return ← chunkArms name tree
-    let fs ← state.afns.mapM fun (target,params,results,body) => do
-      if params.contains true || results.contains true then throwError "expected a word procedure"
-      let body := body.replace fun e => (varNo? e).map mkRawNatLit
-      mkAppM ``Prod.mk #[toExpr target.getPrefix.toString, ← mkAppM ``Prod.mk #[mkRawNatLit params.size,body]]
-    let defs ← mkListLit (← inferType fs[0]!) fs.toList
-    chunkArms name (mkApp2 (mkConst ``DAG.Arms.program) defs tree)
+    chunkArms name (← programArms state tree)
 
 /-- A large source can outlive one elaborator process. Each checkpoint
     stores only the name of a checked equation from the original entry.

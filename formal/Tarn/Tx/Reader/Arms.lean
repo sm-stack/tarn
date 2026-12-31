@@ -593,4 +593,15 @@ deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 deriving instance ToExpr for Trie
 
+/-- Close a reader's local procedure table in dependency order. A
+    nested action body uses the same table format as the outer entry. -/
+def programArms (state : Reading) (tree : Expr) : MetaM Expr := do
+  if state.afns.isEmpty then return tree
+  let fs ← state.afns.mapM fun (target,params,results,body) => do
+    if params.contains true || results.contains true then throwError "expected a word procedure"
+    let body := body.replace fun e => (varNo? e).map mkRawNatLit
+    mkAppM ``Prod.mk #[toExpr target.getPrefix.toString, ← mkAppM ``Prod.mk #[mkRawNatLit params.size,body]]
+  let defs ← mkListLit (← inferType fs[0]!) fs.toList
+  return (mkApp2 (mkConst ``DAG.Arms.program) defs tree)
+
 end Tarn.Read
