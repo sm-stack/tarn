@@ -38,28 +38,14 @@ struct Asked {
     goal: Goal,
 }
 
-/// Ordered lowering, selected by the declaration elaborated in Main.
-#[derive(Deserialize)]
-#[serde(transparent)]
-pub(super) struct Ordered(Project);
-
-impl std::ops::Deref for Ordered {
-    type Target = Project;
-    fn deref(&self) -> &Project { &self.0 }
-}
-
-impl std::ops::DerefMut for Ordered {
-    fn deref_mut(&mut self) -> &mut Project { &mut self.0 }
-}
-
-impl Ordered {
+impl Project {
     /// What a deployed byte costs where layouts are compared.
     pub(super) fn price(&self) -> String {
         closure::price(&format!("{:?}", self.fork), self.fork.byte_gas(), "`fork` of Tarn.toml")
     }
 }
 
-pub(super) fn manifest() -> Result<Option<Ordered>> {
+pub(super) fn manifest() -> Result<Option<Project>> {
     let Some(path) = ["Tarn.toml", "tarn.toml"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
@@ -67,7 +53,7 @@ pub(super) fn manifest() -> Result<Option<Ordered>> {
         return Ok(None);
     };
     let config = fs::read_to_string(path)?;
-    let p = Ordered(Project::parse(&config)?);
+    let p = Project::parse(&config)?;
     if !valid_name(&p.name) || ![Some(&p.entry), p.constructor.as_ref(), p.namespace.as_ref()]
         .into_iter().flatten().all(|name| lean_name(name)) {
         return Err("expected a project name and Lean names of the entry and any constructor and namespace".into());
@@ -77,40 +63,20 @@ pub(super) fn manifest() -> Result<Option<Ordered>> {
     Ok(Some(p))
 }
 
-pub(super) fn ordered(auditing: bool) -> Result<Option<Ordered>> {
-    let Some(mut p) = manifest()? else { return Ok(None) };
-    let src = Path::new("src");
-    if auditing {
-        let root = env::current_dir()?;
-        env::set_current_dir(src)?;
-        let checked = audit::before_grade();
-        env::set_current_dir(root)?;
-        checked?;
-    }
-    p.renew(src)?;
-    let grade = grade(src, &p.entry).map_err(diag::tx)?;
-    if grade == "pure" {
-        if p.constructor.is_some() || p.immutables != 0 {
-            return Err("a constructor or immutables require a contract with an ordered entry".into());
-        }
-        return Ok(None);
-    }
-    p.raw = grade == "raw";
-    p.check_objective()?;
-    Ok(Some(p))
-}
 
-/// Ask Lean for the registered table. Neither the manifest nor the spelling
-/// of the handler type selects a compiler.
-fn grade(src: &Path, entry: &str) -> Result<String> {
+/// Inspect the selected declaration only after checking the package and
+/// refreshing the elaborator configuration. Raw entries have no ABI table.
+fn raw_entry(src: &Path, entry: &str) -> Result<bool> {
     run_command(lake_command().current_dir(src).args(["build", "+Main"]))?;
     lakefile::check(src)?;
-    let driver = include_str!("Grade.lean").replace("@ENTRY@", entry);
-    write_new(src.join(".lake/Grade.lean"), driver)?;
-    let log = run_command(lake_command().current_dir(src).args(["env", "lean", ".lake/Grade.lean"]))?;
-    let log = String::from_utf8(log)?;
-    let grade = log.lines().rev().find_map(|line| line.strip_prefix("Tarn grade ")).ok_or("missing entry grade")?;
-    Ok(grade.to_owned())
+    let driver = include_str!("Entry.lean").replace("@ENTRY@", entry);
+    write_new(src.join(".lake/Entry.lean"), driver)?;
+    let log = run_command(lake_command().current_dir(src).args(["env", "lean", ".lake/Entry.lean"]))?;
+    match String::from_utf8(log)?.lines().rev().find_map(|line| line.strip_prefix("Tarn entry ")) {
+        Some("raw") => Ok(true),
+        Some("table") => Ok(false),
+        _ => Err("missing entry declaration".into()),
+    }
 }
 
 /// The `[[require]]` of a new Lake package. It is the one place that names
@@ -172,7 +138,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     );
     let lakefile = format!(
         "name = \"{package}\"\ndefaultTargets = [\"Statements\"]\n\n{}
-[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\", \"Spec\", \"Export\", \"Artifact\", \"Planned\", \"Refined\", \"DryRun\"]\n",
+[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\", \"Spec\"]\n",
         requirement(library)
     );
     let solidity = include_str!("tx-init/Test.sol").replace("@NAME@", &contract);
@@ -451,8 +417,8 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
     (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
 }
 
-impl Ordered {
-    pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
+impl Project {
+    pub(super) fn execute(cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (invariant, args) = if cmd == "audit" { ethlib::Invariant::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
         let (target, args) = if cmd == "audit" { ethlib::Target::take(&args).map_err(|e| usage(e.to_string()))? } else { (None, args) };
         // What follows `--` is for Forge.
@@ -462,24 +428,30 @@ impl Ordered {
             "build" | "audit" | "test" if look.is_none() => cli::Options::parse(cmd, args)?,
             _ => Default::default(),
         };
-        if o.profile {
-            return Err(cli::misuse(cmd, "--profile requires a pure entry. For Forge gas measurements run tarn test -- --gas-report"));
-        }
         let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
-        if o.jobs.is_some() || o.opt_jobs.is_some() || o.trial_memory.is_some() || o.no_cache || o.keep_failed || o.checker.is_some() || o.reuse_lib {
-            return Err(cli::misuse(cmd, "this entry does not support -j, --opt-jobs, --trial-memory, --no-cache, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
-        }
-        if o.words.len() > 1 {
-            return Err(cli::misuse(cmd, "this entry has one runtime and no ROM"));
-        }
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
-        self.allow_oversize = o.allow_oversize;
-        self.strict_trials = o.strict_trials;
-        self.fast = o.fast;
+        let mut project = manifest()?.ok_or("missing Tarn.toml")?;
+        project.allow_oversize = o.allow_oversize;
+        project.strict_trials = o.strict_trials;
+        project.fast = o.fast;
+        if matches!(cmd, "build" | "test") && !o.proof_only {
+            project.validate_cases()?;
+        }
+        let src = Path::new("src");
+        if cmd == "audit" {
+            let root = env::current_dir()?;
+            env::set_current_dir(src)?;
+            let checked = audit::before_entry();
+            env::set_current_dir(root)?;
+            checked?;
+        }
+        project.renew(src)?;
+        project.raw = raw_entry(src, &project.entry)?;
+        project.check_objective()?;
         env::set_current_dir("src").map_err(|e| format!("cannot enter src/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
         if cmd == "audit" {
-            self.recompile(look.as_ref(), target.is_some())?;
+            project.recompile(look.as_ref(), target.is_some())?;
         }
         // An audit compares the lock itself and goes by no stamp.
         if cmd != "audit" {
@@ -489,17 +461,17 @@ impl Ordered {
         }
         progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
-            ("check", ..) => self.check(),
-            ("build", ..) => self.make(&o),
-            ("test", ..) => self.test(&o, own),
-            ("deploy", ..) => self.deploy(&deployment.expect("parsed above"), own),
+            ("check", ..) => project.check(),
+            ("build", ..) => project.make(&o),
+            ("test", ..) => project.test(&o, own),
+            ("deploy", ..) => project.deploy(&deployment.expect("parsed above"), own),
             ("audit", Some(cli::Look::Summary(module)), _) => match module {
                 Some(module) => inspect::tx(&module, None),
-                None => inspect::tx("Main", Some(&self.entry)),
+                None => inspect::tx("Main", Some(&project.entry)),
             },
-            ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&self.entry)),
-            ("audit", _, Some(target)) => self.refine(supplied, target, invariant.as_ref()),
-            ("audit", ..) => self.prove(supplied, true, false).map(drop),
+            ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&project.entry)),
+            ("audit", _, Some(target)) => project.refine(supplied, target, invariant.as_ref()),
+            ("audit", ..) => project.prove(supplied, true, false).map(drop),
             _ => Err(usage(cli::HELP)),
         };
         // Lake may have fetched a package in between.
@@ -508,7 +480,7 @@ impl Ordered {
             liveness::warn();
         }
         let done = done.map_err(|e| if matches!(cmd, "build" | "audit") { shared(e, Path::new(ethlib::SITES).exists()) } else { e });
-        match (done, moved(Path::new(".lake"), &self.join_key())) {
+        match (done, moved(Path::new(".lake"), &project.join_key())) {
             (Err(e), Some(said)) if matches!(cmd, "build" | "audit") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
         }
@@ -682,7 +654,8 @@ impl Ordered {
 
     /// Build unless the export is of this source, then run Forge's tests.
     fn test(&self, o: &cli::Options, own: &[String]) -> Result<()> {
-        forge::ready()?;
+        let forge = self.test.is_empty() || Path::new("../foundry.toml").exists() || !own.is_empty();
+        if forge { forge::ready()?; }
         if self.fast {
             println!("Testing {} with --fast. Checking the proof before the Forge export.", self.name);
             self.make(&Default::default())?;
@@ -690,7 +663,12 @@ impl Ordered {
             println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
             self.make(&Default::default())?;
         }
-        self.sized(&audit::input("../out/Witness.hex")?)?;
+        let code = audit::input("../out/Witness.hex")?;
+        self.sized(&code)?;
+        if !self.test.is_empty() {
+            self.run_cases(&code)?;
+        }
+        if !forge { return Ok(()); }
         let mut args = vec![];
         if o.trace {
             args.push("-vvvv".into());
@@ -1147,7 +1125,7 @@ mod tests {
     fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {
         let price = |line: &str| {
             let manifest = format!("name = \"a\"\nentry = \"main\"\n{line}");
-            toml::from_str::<Ordered>(&manifest).map(|p| p.fork.byte_gas()).ok()
+            toml::from_str::<Project>(&manifest).map(|p| p.fork.byte_gas()).ok()
         };
         assert_eq!(price(""), Some(1530));
         assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
@@ -1160,7 +1138,7 @@ mod tests {
         let asked = |line: &str, flags: &[&str]| {
             let manifest = format!("name = \"a\"\nentry = \"main\"\n{line}");
             let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
-            let asked = toml::from_str::<Ordered>(&manifest).ok()?.asked(&cli::Options::parse("build", &flags).ok()?);
+            let asked = toml::from_str::<Project>(&manifest).ok()?.asked(&cli::Options::parse("build", &flags).ok()?);
             Some((asked.runs, asked.goal))
         };
 
@@ -1174,7 +1152,7 @@ mod tests {
         assert_eq!(asked("opt = \"bytes\"", &[]), None);
     }
 
-    fn project(lines: &str) -> Ordered {
+    fn project(lines: &str) -> Project {
         toml::from_str(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).unwrap()
     }
 
@@ -1267,7 +1245,7 @@ mod tests {
             assert!(said.is_none_or(|said| error.unwrap().contains(said)), "{lines}");
         }
         for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
-            assert!(toml::from_str::<Ordered>(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
+            assert!(toml::from_str::<Project>(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
         }
     }
 
@@ -1428,7 +1406,7 @@ revert = ""
             init(&dir, &library).unwrap();
 
             let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
-            let project: Ordered = toml::from_str(&read("Tarn.toml")).unwrap();
+            let project: Project = toml::from_str(&read("Tarn.toml")).unwrap();
             assert_eq!(project.name, "mycounter");
             assert_eq!((project.entry.as_str(), project.constructor.as_deref()), ("dispatch", Some("create")));
             assert_eq!(read("src/lean-toolchain"), include_str!("../../formal/lean-toolchain"));

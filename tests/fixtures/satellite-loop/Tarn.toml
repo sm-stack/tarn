@@ -1,9 +1,6 @@
 name = "tableSums"
 entry = "tableSums"
 
-[build]
-split = "auto"
-
 [[test]]
 name = "three"
 args = [3]
@@ -13,4 +10,3 @@ returns = [126, 748]
 name = "masked"
 args = [261]
 returns = [230, 1800]
-

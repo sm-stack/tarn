@@ -2,10 +2,6 @@ name = "guarded"
 entry = "guarded"
 
 # Room for the array and four frames in one contract, and two in the other.
-[build]
-max_proof_weight = 130
-max_contracts = 2
-
 [[test]]
 name = "small"
 args = [2, 0]

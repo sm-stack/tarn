@@ -2,9 +2,6 @@ name = "twice"
 entry = "contract"
 optimizer_runs = 100000
 
-[build]
-frames = "auto"
-
 [[profile]]
 name = "twice"
 fn = "twice"

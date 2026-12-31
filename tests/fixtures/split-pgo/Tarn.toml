@@ -1,10 +1,6 @@
 name = "splitLoop"
 entry = "splitLoop"
 
-[build]
-max_module_bytes = 425
-max_contracts = 2
-
 [[test]]
 name = "rounds"
 args = [2]

@@ -1,8 +1,5 @@
 name = "consumer"
 entry = "consumer"
-[build]
-max_proof_weight = 170
-max_contracts = 2
 [[test]]
 name = "read"
 args = [3,5,2]

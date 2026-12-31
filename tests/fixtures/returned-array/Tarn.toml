@@ -1,5 +1,2 @@
 name = "ReturnedArray"
 entry = "correlate"
-
-[build]
-frames = ["load", "row", "rows"]

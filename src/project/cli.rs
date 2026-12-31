@@ -8,7 +8,7 @@ pub(super) const HELP: &str = "Usage: tarn <command> [options]
   init     Create a project
   check    Elaborate the source and check that Tarn supports it. No code
   build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
-  test     Run the [[test]] cases in revm, or the contract's Forge tests
+  test     Run manifest cases and Forge tests
   audit    Replay the proof afresh and compare deployed bytes with it
   deploy   Check the proof and run the deployment script in Forge
 
@@ -37,53 +37,21 @@ Compiles the entry, checks the theorem about the bytes in Lean's kernel and writ
 ABI and the Solidity files. Takes the cheapest layout that has a proof, and leaves no
 output if none has.
 
-  --fast             A small layout search for development, and no proof. For View and Tx methods
-                     try one layout and fit it, then search fully before any split
-  --no-verify        The whole search, and no proof
-  --proof-only       Check and export the bytes of the last build. Compiles only if there are none
-  --runs N           Expected calls over the contract's life, for this build
-  --allow-oversize   Development only: let the runtime pass the EIP-170 limit of 24,576 B.
-                     No chain deploys such code, and tarn audit and tarn deploy refuse it
-  --strict-trials    Fail on an internal error in any trial, or on one that was stopped. A
-                     build with View or Tx methods always does, and with this fails on code the
-                     checker does not follow
+  --fast             Try the first layout and skip the proof
+  --no-verify        Search all layouts and skip the proof
+  --proof-only       Check and export the last build, compiling if needed
+  --runs N           Expected calls over the contract's lifetime
+  --allow-oversize   Measure code above the EIP-170 limit without deployment
+  --strict-trials    Stop if the checker cannot follow a candidate
+  --opt gas|size     Optimize for gas or runtime size";
 
-For tables with View or Tx methods:
-  --opt gas|size     The least gas or the fewest bytes, for this build
+const TEST: &str = "Usage: tarn test [--fast] [--fuzz N] [--trace] [--allow-oversize] [-- FORGE_ARGS]
 
-For pure tables and kernel entries:
-  -j N               Concurrent Lean jobs (default CHECK_JOBS, or one for every 8 GiB of RAM)
-  --opt-jobs N       Concurrent layout searches (default the CPUs, up to eight)
-  --trial-memory MB  Memory for each process of a trial with other frames (default
-                     TARN_TRIAL_MEMORY_MB, or 3500). Past it the build goes on without the trial
-  --no-cache         Compile without Tarn's caches
-  --verify-ir        Check the compiler's own IR at each stage
-  --keep-failed      Keep refused trials under src/failed, up to eight";
+Checks the proof and runs the manifest cases on the runtime in revm.
+Projects with foundry.toml or without manifest cases run Forge tests.
+Use --trace for verbose Forge output and --fuzz N for the number of fuzz runs.";
 
-const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
-       tarn test --profile [--disasm [frame]] [--allow-oversize]
-       tarn test [--fast] [--fuzz N] [--trace] [--allow-oversize] [-- <options of forge test>]
-
-Builds with --fast and runs the [[test]] cases in revm, or checks [[profile]] inputs against
-Lean. A case that fails is run once more: where it reverted in the Lean source, through
-which functions and in which turn of a loop.
-
-For View or Tx methods it runs forge test, after a build if the source changed since the
-last one, and says where the contract reverted in the tests that failed. There --trace is
--vvvv of Forge, --fuzz N its --fuzz-runs N, and what follows -- goes to Forge as it is:
-tarn test -- --match-test testIncrement
-
-  --fast             For View or Tx methods, use the first layout and check its proof before
-                     running Forge. An oversized layout gets the full search before splitting
-  --trace            Say so of every case that reverts, and give the frames of each case with
-                     their gas
-  --fuzz N           Then compare N generated calls with the Lean definition
-  --profile          Measure the bytes of the last build instead: gas, calls and guards of each
-                     frame, in Main and in every satellite
-  --disasm [frame]   With --profile, also each instruction
-  --allow-oversize   Development only: run a runtime over the EIP-170 limit of 24,576 B";
-
-const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
+const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX]
        tarn audit --summary [module]
        tarn audit --expanded [name]
        tarn audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]
@@ -91,10 +59,7 @@ const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
 Checks the library's pins, replays the proof afresh and compares the runtime, or the
 deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
 
-  --checker C        Kernel for the replay: leanchecker (default), leap or both
-  -j N, --opt-jobs N, --no-cache
-                     As in tarn build
-  --ethlib[=assume]  For View or Tx methods, carry the theorem to frames of Ethereum's EthLib.
+  --ethlib[=assume]  Carry the theorem to frames of Ethereum's EthLib.
                      With =assume, closed STATICCALLs and code copies stay premises
   --fork F           With --ethlib, osaka (default) or glamsterdam
   --invariant <Module.theorem>
@@ -150,7 +115,7 @@ pub(super) fn removed(cmd: &str) -> Option<&'static str> {
         "inspect" => "Run 'tarn audit --summary', or 'tarn audit --expanded' or 'tarn audit --claim <Module.theorem>'",
         "export" => "'tarn build' writes the ABI and the Solidity files once the proof is checked",
         "ship" => "Run 'tarn build', then 'tarn audit'",
-        "profile" => "Run 'tarn test --profile'",
+        "profile" => "Run 'tarn test -- --gas-report'",
         _ => return None,
     })
 }
@@ -236,20 +201,11 @@ pub(super) struct Options {
     pub(super) no_verify: bool,
     pub(super) proof_only: bool,
     pub(super) allow_oversize: bool,
-    pub(super) no_cache: bool,
     pub(super) strict_trials: bool,
-    pub(super) keep_failed: bool,
-    pub(super) reuse_lib: bool,
     pub(super) runs: Option<u64>,
     pub(super) opt: Option<tx::Goal>,
-    pub(super) jobs: Option<usize>,
-    pub(super) opt_jobs: Option<usize>,
-    pub(super) trial_memory: Option<usize>,
-    pub(super) checker: Option<audit::Checker>,
     pub(super) fuzz: Option<usize>,
     pub(super) trace: bool,
-    pub(super) profile: bool,
-    pub(super) disasm: Option<Option<String>>,
     pub(super) words: Vec<String>,
 }
 
@@ -268,7 +224,6 @@ impl Options {
                 ("build", "--proof-only") => std::mem::replace(&mut o.proof_only, true),
                 ("build" | "test", "--allow-oversize") => std::mem::replace(&mut o.allow_oversize, true),
                 ("build", "--strict-trials") => std::mem::replace(&mut o.strict_trials, true),
-                ("build", "--keep-failed") => std::mem::replace(&mut o.keep_failed, true),
                 ("build", "--runs") => {
                     let n = args.next().and_then(|n| n.parse().ok())
                         .ok_or_else(|| misuse(cmd, "--runs expects a nonnegative integer"))?;
@@ -279,29 +234,8 @@ impl Options {
                     Some("size") => tx::Goal::Size,
                     _ => return Err(misuse(cmd, "--opt expects gas or size")),
                 }).is_some(),
-                ("build" | "audit", "--no-cache") => std::mem::replace(&mut o.no_cache, true),
-                ("build" | "audit", "-j") => o.jobs.replace(positive(args.next())?).is_some(),
-                ("build" | "audit", "--opt-jobs") => o.opt_jobs.replace(positive(args.next())?).is_some(),
-                ("build", "--trial-memory") => {
-                    let most = args.next().and_then(capacity::megabytes)
-                        .ok_or_else(|| misuse(cmd, "--trial-memory expects a positive number of megabytes"))?;
-                    o.trial_memory.replace(most).is_some()
-                }
-                ("audit", "--checker") => {
-                    let name = args.next().unwrap_or_default();
-                    let checker = audit::Checker::parse(name).map_err(|e| misuse(cmd, e))?;
-                    o.checker.replace(checker).is_some()
-                }
-                // Internal regression harness only. No ambient configuration
-                // (environment, manifest or cache) can select this mode.
-                ("audit", "--test-reuse-lib") => std::mem::replace(&mut o.reuse_lib, true),
                 ("test", "--fuzz") => o.fuzz.replace(positive(args.next())?).is_some(),
                 ("test", "--trace") => std::mem::replace(&mut o.trace, true),
-                ("test", "--profile") => std::mem::replace(&mut o.profile, true),
-                ("test", "--disasm") => {
-                    let frame = args.next_if(|next| !next.starts_with('-')).map(str::to_owned);
-                    o.disasm.replace(frame).is_some()
-                }
                 _ if arg.starts_with('-') => return Err(misuse(cmd, format!("tarn {cmd} has no option {arg}"))),
                 _ => {
                     o.words.push(arg.to_owned());
@@ -312,8 +246,8 @@ impl Options {
                 return Err(misuse(cmd, format!("duplicate {arg}")));
             }
         }
-        // Only an audit takes bytes, those of a runtime and of its ROM.
-        let most = if cmd == "audit" { 2 } else { 0 };
+        // Only an audit takes runtime bytes.
+        let most = if cmd == "audit" { 1 } else { 0 };
         if let Some(word) = o.words.get(most) {
             return Err(misuse(cmd, format!("tarn {cmd} does not take {word:?}")));
         }
@@ -322,12 +256,6 @@ impl Options {
         both(o.proof_only, o.no_verify, "--proof-only and --no-verify")?;
         both(o.proof_only, o.runs.is_some(), "--proof-only and --runs")?;
         both(o.proof_only, o.opt.is_some(), "--proof-only and --opt")?;
-        both(o.profile, o.fast, "--profile and --fast")?;
-        both(o.profile, o.fuzz.is_some(), "--profile and --fuzz")?;
-        both(o.profile, o.trace, "--profile and --trace")?;
-        if o.disasm.is_some() && !o.profile {
-            return Err(misuse(cmd, "--disasm is for tarn test --profile"));
-        }
         Ok(o)
     }
 
@@ -414,7 +342,7 @@ mod tests {
         for (old, new) in [
             ("verify", "tarn build --proof-only"), ("inspect", "tarn audit --summary"),
             ("export --sol", "tarn build"), ("ship", "tarn audit"), ("ship --help", "tarn audit"),
-            ("profile --disasm", "tarn test --profile"),
+            ("profile --disasm", "tarn test -- --gas-report"),
         ] {
             let args = words(old);
 
@@ -428,34 +356,23 @@ mod tests {
 
     #[test]
     fn each_option_belongs_to_its_commands() {
-        let o = parse("build --no-verify --runs 7 -j 2 --opt-jobs 3 --allow-oversize").unwrap();
+        let o = parse("build --no-verify --runs 7 --allow-oversize").unwrap();
         assert!(o.unproved() && o.allow_oversize && !o.fast);
-        assert_eq!((o.runs, o.jobs, o.opt_jobs), (Some(7), Some(2), Some(3)));
-        assert_eq!(parse("build --trial-memory 8000 --proof-only").unwrap().trial_memory, Some(8000));
+        assert_eq!(o.runs, Some(7));
         assert!(parse("test --fast").unwrap().fast);
-        let o = parse("test --profile --disasm Main").unwrap();
-        assert_eq!((o.profile, o.disasm), (true, Some(Some("Main".into()))));
-        assert_eq!(parse("test --disasm --profile").unwrap().disasm, Some(None));
-        assert_eq!(parse("audit --checker both a.hex b.hex").unwrap().words, ["a.hex", "b.hex"]);
-
+        assert_eq!(parse("audit a.hex").unwrap().words, ["a.hex"]);
         for (line, why) in [
             ("build --fast --fast", "duplicate --fast"), ("build --runs", "--runs expects"),
             ("build --runs -1", "--runs expects"), ("build --runs 0 --runs 1", "duplicate --runs"),
             ("build --fuzz 5", "no option --fuzz"), ("build out.hex", "does not take \"out.hex\""),
             ("build --proof-only --fast", "exclude"), ("build --proof-only --no-verify", "exclude"),
-            ("build --proof-only --runs 3", "exclude"), ("build -j 0", "-j expects a positive"),
+            ("build --proof-only --runs 3", "exclude"), ("build -j 0", "no option -j"),
             ("build --opt fast", "--opt expects"), ("build --opt", "--opt expects"),
             ("build --opt gas --opt size", "duplicate --opt"), ("build --proof-only --opt gas", "exclude"),
-            ("build --trial-memory", "--trial-memory expects a positive"), ("build --trial-memory 0", "--trial-memory expects a positive"),
-            ("build --trial-memory 8GB", "--trial-memory expects a positive"), ("build --trial-memory -1", "--trial-memory expects a positive"),
-            ("build --trial-memory 1 --trial-memory 2", "duplicate --trial-memory"), ("audit --trial-memory 1", "no option --trial-memory"),
             ("audit --opt size", "no option --opt"),
-            ("test --fast --fast", "duplicate --fast"), ("test --fast --profile", "exclude"), ("test --fuzz 0", "--fuzz expects a positive"),
-            ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),
-            ("test --trace --profile", "exclude"), ("build --trace", "no option --trace"),
-            ("audit --fast", "no option --fast"), ("audit --checker", "--checker expects"),
-            ("audit --checker bogus", "--checker expects"), ("audit --checker leap --checker both", "duplicate --checker"),
-            ("audit a b c", "does not take \"c\""), ("audit --allow-oversize", "no option --allow-oversize"),
+            ("test --fast --fast", "duplicate --fast"), ("test --fuzz 0", "--fuzz expects a positive"),
+            ("test --profile", "no option"), ("audit --checker", "no option"), ("build --trial-memory", "no option"),
+            ("audit a b", "does not take \"b\""), ("audit --allow-oversize", "no option --allow-oversize"),
         ] {
             let e = parse(line).unwrap_err().to_string();
             assert!(e.contains(why) && e.contains("--help"), "{line}: {e}");
@@ -477,6 +394,11 @@ mod tests {
         }
 
         let checkout = format!("--local {}", env!("CARGO_MANIFEST_DIR"));
+        let o = parse("build --no-verify --runs 7 --allow-oversize").unwrap();
+        assert!(o.unproved() && o.allow_oversize && !o.fast);
+        assert_eq!(o.runs, Some(7));
+        assert!(parse("test --fast").unwrap().fast);
+        assert_eq!(parse("audit a.hex").unwrap().words, ["a.hex"]);
         for (line, why) in [
             ("", "expected one directory"), ("--tx", "no option --tx"), ("a b", "expected one directory"),
             ("a b --local", "expected one directory"), ("a --local b c", "expected one directory"),

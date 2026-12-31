@@ -1,5 +1,2 @@
 name = "CallChain"
 entry = "chain"
-
-[build]
-frames = ["absorb", "stir"]

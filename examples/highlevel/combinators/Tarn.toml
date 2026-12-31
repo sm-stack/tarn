@@ -1,6 +1,5 @@
 name = "combine"
 entry = "combine"
-signatures = ["combine(uint256)(uint256,uint256,uint256)"]
 
 [[test]]
 name = "hit"

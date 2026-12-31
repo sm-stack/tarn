@@ -1,9 +1,6 @@
 use super::*;
 use tarn::pack::{init_code, Param, Signature};
 use serde_json::json;
-use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
-
 // Dependencies use the canonical zero-salt proxy. Only Main's constructor
 // changes, so the addresses encoded in runtime stubs stay fixed.
 pub(super) fn creation(runtime: &[u8], dependencies: &[&[u8]]) -> Result<Vec<u8>> {
@@ -71,13 +68,6 @@ fn params(ps: &[Param]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn declaration(ps: &[Param], place: &str) -> String {
-    ps.iter()
-        .map(|p| format!("{} {}", p.ty.declared(place), p.name))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub(super) fn abi_json(signatures: &[Signature]) -> Vec<serde_json::Value> {
     signatures
         .iter()
@@ -90,179 +80,10 @@ pub(super) fn abi_json(signatures: &[Signature]) -> Vec<serde_json::Value> {
         .collect::<Vec<_>>()
 }
 
-impl Project {
-    pub(super) fn abi(&self, module: &str) -> Result<Vec<Signature>> {
-        let mut signatures = vec![];
-        let mut seen = BTreeSet::new();
-        let source = fs::read_to_string(format!("{module}.source"))?;
-        let wrapper = spans::wrapper(&source);
-        if let Some(name) = wrapper {
-            if name != self.entry && name != format!("{}.entry", self.entry) {
-                return Err(format!("ABI wrapper {name} does not match entry {}", self.entry).into());
-            }
-        }
-        for line in source.lines() {
-            let mut fields = line.splitn(6, ' ');
-            let scope = fields.next();
-            // Inline dispatchers can live in helpers. A contract owns exactly its wrapper's rows.
-            if fields.next() != Some("abi") || (wrapper.is_some() && scope != wrapper) {
-                continue;
-            }
-            let at = fields.next().ok_or("missing ABI location")?;
-            let id: u32 = fields.next().ok_or("missing selector")?.parse()?;
-            let words: usize = fields.next().ok_or("missing arity")?.parse()?;
-            let sig = Signature::parse(fields.next().ok_or("missing signature")?)?;
-            if selector(&sig) != id.to_be_bytes() || sig.head_words() != words {
-                return Err(format!(
-                    "{at} — {} expects selector 0x{} and {} argument words",
-                    sig.name,
-                    evmrun::to_hex(&selector(&sig)),
-                    sig.head_words()
-                )
-                .into());
-            }
-            signatures.push(sig);
-        }
-        if signatures.is_empty() {
-            if let Some(name) = wrapper {
-                return Err(format!("missing ABI routes for {name}").into());
-            }
-            for raw in &self.signatures {
-                signatures.push(Signature::parse(raw)?);
-            }
-        }
-        for sig in &signatures {
-            if !seen.insert(selector(sig)) {
-                return Err(format!("duplicate selector for {}", sig.name).into());
-            }
-        }
-        Ok(signatures)
-    }
-
-    pub(super) fn artifacts(
-        &self,
-        module: &str,
-        code: &[u8],
-        signatures: &[Signature],
-        dependencies: &[&[u8]],
-    ) -> Result<()> {
-        let base = Path::new("../out").join(&self.name);
-        let mut abi = abi_json(signatures);
-        for sig in revert::errors(&fs::read_to_string(format!("{module}.source"))?)? {
-            abi.push(json!({"type":"error", "name":sig.name, "inputs":params(&sig.inputs)}));
-        }
-        // The names of the files in `out/`. A bundle's satellites are deployed
-        // from the last to the first, and a ROM is a dependency on its own.
-        let names: Vec<_> = if self.build.external_rom {
-            vec!["rom".to_owned()]
-        } else {
-            (0..dependencies.len()).rev().map(|i| format!("sat_{i}")).collect()
-        };
-        write_new(base.with_extension("abi.json"), serde_json::to_string_pretty(&abi)?)?;
-        let init = base.with_extension("creation.hex");
-        if code.len() > CODE_LIMIT {
-            // Built with --allow-oversize. Nothing written here deploys it.
-            foundry::interface_only(&self.name, &abi)?;
-            if init.exists() {
-                fs::remove_file(init)?;
-            }
-            return Ok(());
-        }
-        foundry::emit(&self.name, &abi, code, dependencies, &names)?;
-        write_new(init, evmrun::to_hex(&creation(code, dependencies)?))
-    }
-
-    /// Write a contract that deploys the proved `code` of `out/`, where one
-    /// contract can and has an interface.
-    pub(super) fn solidity(&self, code: &[u8]) -> Result<()> {
-        if self.build.external_rom || split::Bundle::load("../out", code)?.is_some() {
-            println!("  Deploy the bundle with out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
-            return Ok(());
-        }
-        let base = Path::new("../out").join(&self.name);
-        let module = ExportPlan::load(&base)?.module();
-        let signatures = self.abi(module)?;
-        self.artifacts(module, code, &signatures, &[])?;
-        if code.len() > CODE_LIMIT {
-            println!("  {}", foundry::OVERSIZE);
-            return Ok(());
-        }
-        if signatures.is_empty() {
-            println!("  No Solidity contract: set signatures in Tarn.toml or annotate the routes of dispatch! for its interface");
-            return Ok(());
-        }
-        let name = foundry::contract_name(&self.name);
-        let mut methods = String::new();
-        for sig in signatures {
-            let inputs = declaration(&sig.inputs, "calldata");
-            let mut returns = String::new();
-            if !sig.outputs.is_empty() {
-                returns = format!(" returns ({})", declaration(&sig.outputs, "memory"));
-            }
-            methods.push_str(&format!(
-                "    function {}({inputs}) external view{returns};\n",
-                sig.name
-            ));
-        }
-        let hex = evmrun::to_hex(code);
-        let digest = Sha256::digest(code);
-        let sol = format!(
-            r#"// SPDX-License-Identifier: UNLICENSED
-pragma solidity ^0.8.20;
-
-interface I{name} {{
-{methods}}}
-
-/// @notice Deploy with new {name}() and call through I{name}.
-/// @dev Lean entry {entry}, theorem Verified.bytecode
-/// Runtime SHA-256 {digest:x}
-contract {name} {{
-    constructor() {{
-        bytes memory runtime = hex"{hex}";
-        assembly {{
-            return(add(runtime, 32), mload(runtime))
-        }}
-    }}
-}}
-"#,
-            entry = self.lean_entry(module)?
-        );
-        write_new(base.with_extension("sol"), sol)?;
-        println!("Exported I{name} and {name} · out/{}.sol", self.name);
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use evmrun::{create2_address, World, PROXY};
-
-    #[test]
-    fn wrapper_selects_only_its_own_abi_rows() {
-        let tmp = tempfile::tempdir().unwrap();
-        let module = tmp.path().join("Export");
-        let source = module.with_extension("source");
-        let project = Project::parse("name='sample'\nentry='App'").unwrap();
-        let read = || project.abi(module.to_str().unwrap());
-        let row = |scope: &str, sig: &str| {
-            let id = u32::from_be_bytes(selector(&Signature::parse(sig).unwrap()));
-            format!("{scope} abi src/Main.lean:1 {id} 0 {sig}\n")
-        };
-        let method = row("App.entry", "selected()()");
-        let helper = row("helper", "other()()");
-        fs::write(&source, format!("App.entry wrapper\n{helper}{method}")).unwrap();
-        let abi = read().unwrap();
-        assert_eq!(abi.len(), 1);
-        assert_eq!(abi[0].name, "selected");
-        fs::write(&source, format!("App.entry wrapper\n{helper}")).unwrap();
-        assert!(read().is_err());
-        fs::write(&source, format!("Other.entry wrapper\n{method}")).unwrap();
-        assert!(read().is_err());
-        // An inline dispatcher has no wrapper and may be defined in a helper.
-        fs::write(&source, helper).unwrap();
-        assert_eq!(read().unwrap()[0].name, "other");
-    }
 
     #[test]
     fn guarded_main_requires_every_pin_and_preserves_the_runtime() {

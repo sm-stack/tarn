@@ -1,7 +1,5 @@
 name = "length"
 entry = "bitLengthEntry"
-theorems = ["scan_correct", "same_length"]
-signatures = ["bitLength(uint256)(uint256)"]
 
 [[test]]
 name = "zero"

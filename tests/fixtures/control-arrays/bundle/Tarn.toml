@@ -1,8 +1,5 @@
 name = "check"
 entry = "check"
-[build]
-max_proof_weight = 105
-max_contracts = 2
 [[test]]
 name = "loop"
 args = [2]

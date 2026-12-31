@@ -1,9 +1,6 @@
 name = "tablePair"
 entry = "tablePair"
 
-[build]
-split = "auto"
-
 [[test]]
 name = "three"
 args = [3]

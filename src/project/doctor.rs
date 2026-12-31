@@ -3,16 +3,6 @@ use super::*;
 pub(super) const PIN: &str = include_str!("../../formal/lean-toolchain");
 
 impl Project {
-    pub(super) fn ensure_formal(&self) -> Result<()> {
-        let dir = self.formal(Path::new(".."))?;
-        if !dir.join(".lake/build").try_exists()? {
-            println!("Building Tarn library in {}", dir.display());
-            // Inherit the caller's LEAN_NUM_THREADS and the library's toolchain.
-            run_command(lake_command().current_dir(dir).arg("build"))?;
-        }
-        Ok(())
-    }
-
     // root is the directory containing Tarn.toml, including after chdir.
     pub(super) fn formal(&self, root: &Path) -> Result<PathBuf> {
         let dir = tx::library(&root.join("src")).ok_or("src/lakefile.toml has no [[require]] of tarn")?;
@@ -146,9 +136,8 @@ mod tests {
     fn a_key_of_earlier_versions_is_refused_by_name() {
         for line in [
             "kernel_seconds = 30", "max_heartbeats = 30", "bounded_layout = true", "bounded_layout = false",
-            "[build]\ninline = 'never'", "[build]\ninline = 'auto'",
         ] {
-            let key = line.trim_start_matches("[build]\n").split(' ').next().unwrap();
+            let key = line.split(' ').next().unwrap();
             let Err(e) = Project::parse(&format!("name = 'sum'\n{line}")) else { panic!("{line}") };
             assert!(e.to_string().starts_with(&format!("{key} is no setting any more: remove the line")), "{e}");
         }
@@ -158,7 +147,7 @@ mod tests {
 
     #[test]
     fn removed_manifest_keys_are_rejected() {
-        for key in ["kind", "tarn_path", "tarn_git", "tarn_rev", "raw_entry", "bench"] {
+        for key in ["kind", "tarn_path", "tarn_git", "tarn_rev", "raw_entry", "bench", "build", "proof_split_segments", "signatures", "theorems"] {
             let Err(e) = Project::parse(&format!("name = 'sum'\n{key} = 'x'")) else { panic!("{key}") };
             assert!(e.to_string().contains("unknown field"), "{e}");
         }

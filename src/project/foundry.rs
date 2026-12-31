@@ -151,36 +151,6 @@ impl Interface {
     }
 }
 
-fn library(name: &str, main: &[u8], dependencies: &[&[u8]]) -> Result<String> {
-    let mut src = format!("{HEADER}import {{I{name}}} from \"./I{name}.sol\";\n\n");
-    if dependencies.is_empty() {
-        let init = to_hex(&creation(main, dependencies)?);
-        src += &format!(
-            r#"library {name}Deploy {{
-    function deploy() internal returns (I{name}) {{
-        bytes memory init = hex"{init}";
-        address deployed;
-        assembly {{
-            deployed := create(0, add(init, 32), mload(init))
-        }}
-        require(deployed != address(0), "Tarn CREATE failed");
-        return I{name}(deployed);
-    }}
-}}
-"#
-        );
-    } else {
-        src += &format!("{}\n\nlibrary {name}Deploy {{\n{}\n    function deploy() internal returns (I{name}) {{\n{}", cheats(name), INSTALL, proxied(name));
-        for code in dependencies {
-            src += &format!("        {};\n", install(code, &[])?);
-        }
-        src += &format!("        return I{name}({});\n    }}\n}}\n", install(main, dependencies)?);
-    }
-    Ok(src)
-}
-
-/// What puts code on the proxy's account where a chain has none. Only a test
-/// or a simulation has the account that it calls.
 fn cheats(name: &str) -> String {
     format!("interface I{name}Vm {{\n    function etch(address target, bytes calldata code) external;\n}}")
 }
@@ -216,109 +186,8 @@ fn install(code: &[u8], pins: &[&[u8]]) -> Result<String> {
 
 /// The file with a check of every code that the theorem about a bundle
 /// assumes: Main, and each dependency at the address that Main calls.
-pub(super) fn codes_file(project: &str) -> String {
-    format!("{}Codes.sol", contract_name(project))
-}
-
-/// `names` are of the dependencies, which have a fixed address each. Main
-/// can be at any, since nothing in the bundle names its own. A ROM is data
-/// that Main copies from, and the only dependency where there is one.
-fn codes(project: &str, main: &[u8], dependencies: &[&[u8]], names: &[String]) -> Result<String> {
-    let name = contract_name(project);
-    let n = dependencies.len();
-    assert_eq!(n, names.len(), "each dependency has one name");
-    let rom = names == ["rom"];
-    let (what, reads, others) = if rom {
-        ("the ROM", "copies from", "the ROM at its address")
-    } else {
-        ("each contract", "calls", "the others where it calls them")
-    };
-    let (each, listed) = if rom { ("the ROM", "The ROM") } else { ("each of them", "The contracts") };
-    let (mut pins, mut checks) = (String::new(), String::new());
-    for (i, (code, file)) in dependencies.iter().zip(names).enumerate() {
-        let at = to_hex(evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(code, &[])?).as_slice());
-        pins += &format!("        at[{i}] = address(bytes20(hex\"{at}\"));\n");
-        checks += &format!("        expect(\"{file}\", given[{i}], at[{i}], hex\"{}\");\n", to_hex(&keccak(code)));
-    }
-    let hash = to_hex(&keccak(main));
-    Ok(format!(
-        r#"{HEADER}/// The theorem about {name} assumes the code of {what} that Main {reads},
-/// at the address in Main's code. `verify` reads EXTCODEHASH of Main and of
-/// {each}, and reverts unless every one is the code that was built.
-/// The hashes match the built bytecode. That this bytecode computes the source
-/// is what `tarn build` and `tarn audit` certify, not this library.
-library {name}Codes {{
-    /// `account` was to be the contract `name` with code hash `expected`, which
-    /// Main {reads} at `pinned`. An account that is empty has the hash 0, and
-    /// one with a balance or a nonce but no code has `keccak256("")`. Neither is
-    /// the hash of a runtime that has code.
-    error CodeMismatch(string name, address account, address pinned, bytes32 expected, bytes32 actual);
-
-    /// {listed} that Main {reads}.
-    function satellites() internal pure returns (address[{n}] memory at) {{
-{pins}    }}
-
-    /// Main at `main`, and {others}.
-    function verify(address main) internal view {{
-        verify(main, satellites());
-    }}
-
-    /// The same for the addresses that a deployment recorded. One that Main
-    /// does not use is a mismatch, whatever code it has.
-    function verify(address main, address[{n}] memory given) internal view {{
-        address[{n}] memory at = satellites();
-        expect("{project}", main, main, hex"{hash}");
-{checks}    }}
-
-    function expect(string memory name, address account, address pinned, bytes32 expected) private view {{
-        bytes32 actual = account.codehash;
-        if (account != pinned || actual != expected) {{
-            revert CodeMismatch(name, account, pinned, expected, actual);
-        }}
-    }}
-}}
-"#
-    ))
-}
-
 /// What a build says of code that nothing it writes deploys.
 pub(super) const OVERSIZE: &str = "Over the EIP-170 limit: no deployment code was written, and tarn audit and tarn deploy refuse these bytes";
-
-/// The interface alone, for code that no chain deploys.
-pub(super) fn interface_only(project: &str, abi: &[Value]) -> Result<()> {
-    let name = contract_name(project);
-    write_changed(&format!("../out/I{name}.sol"), &Interface::default().render(&name, abi)?)?;
-    let library = format!("../out/{name}Deploy.sol");
-    if Path::new(&library).exists() {
-        fs::remove_file(library)?;
-    }
-    Ok(())
-}
-
-pub(super) fn emit(
-    project: &str,
-    abi: &[Value],
-    main: &[u8],
-    dependencies: &[&[u8]],
-    names: &[String],
-) -> Result<()> {
-    let name = contract_name(project);
-    write_changed(
-        &format!("../out/I{name}.sol"),
-        &Interface::default().render(&name, abi)?,
-    )?;
-    write_changed(
-        &format!("../out/{name}Deploy.sol"),
-        &library(&name, main, dependencies)?,
-    )?;
-    let checked = format!("../out/{}", codes_file(project));
-    if !dependencies.is_empty() {
-        write_changed(&checked, &codes(project, main, dependencies, names)?)?;
-    } else if Path::new(&checked).exists() {
-        fs::remove_file(checked)?;
-    }
-    Ok(())
-}
 
 /// What a parameter cannot be called in Solidity, or in the library below.
 const RESERVED: &str = "abi abstract address after alias anonymous apply as assembly auto block bool \
@@ -453,44 +322,6 @@ pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bundle_checks_main_and_each_satellite_where_main_calls_it() {
-        let (main, last, first): (&[u8], &[u8], &[u8]) = (&[0x00], &[0x01, 0x00], &[0x02, 0x00]);
-        let names = ["sat_1".to_owned(), "sat_0".to_owned()];
-
-        let s = codes("my-sums", main, &[last, first], &names).unwrap();
-
-        assert!(s.contains("library My_sumsCodes {") && s.contains("returns (address[2] memory at)"), "{s}");
-        let hash = |code: &[u8]| to_hex(&keccak(code));
-        assert!(s.contains(&format!("expect(\"my-sums\", main, main, hex\"{}\");", hash(main))), "{s}");
-        for (i, (code, name)) in [(last, "sat_1"), (first, "sat_0")].into_iter().enumerate() {
-            let at = evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(code, &[]).unwrap());
-            let pin = format!("at[{i}] = address(bytes20(hex\"{}\"));", to_hex(at.as_slice()));
-            let check = format!("expect(\"{name}\", given[{i}], at[{i}], hex\"{}\");", hash(code));
-            assert!(s.contains(&pin) && s.contains(&check), "{pin}\n{check}\nin\n{s}");
-        }
-        assert!(s.contains("each contract that Main calls,") && !s.contains("ROM"), "{s}");
-    }
-
-    #[test]
-    fn a_rom_is_checked_as_what_main_copies_from() {
-        let (main, rom): (&[u8], &[u8]) = (&[0x00], &[0x00, 0x2a]);
-
-        let s = codes("twiddle", main, &[rom], &["rom".to_owned()]).unwrap();
-
-        let at = evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(rom, &[]).unwrap());
-        for line in [
-            format!("at[0] = address(bytes20(hex\"{}\"));", to_hex(at.as_slice())),
-            format!("expect(\"twiddle\", main, main, hex\"{}\");", to_hex(&keccak(main))),
-            format!("expect(\"rom\", given[0], at[0], hex\"{}\");", to_hex(&keccak(rom))),
-            "the code of the ROM that Main copies from,".into(),
-            "/// Main copies from at `pinned`.".into(),
-        ] {
-            assert!(s.contains(&line), "{line} in\n{s}");
-        }
-        assert!(!s.contains("calls"), "{s}");
-    }
-
     /// The facets go first, each with its own hash, and a contract without any
     /// has nothing of them in its library.
     #[test]
@@ -506,12 +337,6 @@ mod tests {
         let places: Vec<_> = order.iter().map(|text| s.find(text.as_str()).unwrap_or_else(|| panic!("{text} in\n{s}"))).collect();
         assert!(places.is_sorted(), "{s}");
         assert!(!alone.contains("PROXY") && !alone.contains("tarnFacets") && !alone.contains("etch"), "{alone}");
-    }
-
-    #[test]
-    #[should_panic(expected = "each dependency has one name")]
-    fn a_dependency_without_a_name_is_not_left_out() {
-        let _ = codes("sums", &[0x00], &[&[0x01], &[0x02]], &["sat_0".to_owned()]);
     }
 
     #[test]

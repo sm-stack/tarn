@@ -62,7 +62,6 @@ struct Asked {
 struct Placed<'a> {
     asked: &'a Asked,
     modules: Vec<(String, String)>,
-    main: Option<Embedded>,
 }
 
 /// What is the same for every claim of one command.
@@ -111,12 +110,11 @@ pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
 
 /// Each module that `name` can begin with and that has a source in `dirs`, with
 /// the rest of the name: a theorem may or may not repeat its module's name.
-/// `main` is the module that Main is embedded in.
-fn modules(name: &str, dirs: &[PathBuf], main: Option<&str>) -> Vec<(String, String)> {
+fn modules(name: &str, dirs: &[PathBuf]) -> Vec<(String, String)> {
     let parts: Vec<&str> = name.split('.').collect();
     (1..parts.len()).map(|i| {
         let module = parts[..i].join(".");
-        (main.filter(|_| module == "Main").map_or(module, str::to_owned), parts[i..].join("."))
+        (module, parts[i..].join("."))
     }).filter(|(module, _)| {
         let file = format!("{}.lean", module.replace('.', "/"));
         dirs.iter().any(|d| d.join(&file).is_file())
@@ -222,15 +220,7 @@ struct Report {
     axioms: Vec<Constant>,
 }
 
-/// The project's Main as `export` puts it into a module of its own.
-struct Embedded {
-    module: &'static str,
-    offset: usize,
-    lines: usize,
-}
-
 struct Source {
-    path: PathBuf,
     /// The file as a reader finds it.
     shown: String,
     lines: usize,
@@ -296,7 +286,7 @@ fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
     }
 }
 
-fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>, frontend_only: bool) -> Result<Source> {
+fn source(m: &Module, path: &Path, root: &Path, frontend_only: bool) -> Result<Source> {
     let stem = m.name.replace('.', "/");
     let object = Path::new(".lake/build/lib/lean").join(format!("{stem}.olean"));
     let package = m.olean.to_str().zip(object.to_str())
@@ -309,30 +299,19 @@ fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>, fronten
         owner = Owner::Library;
     }
     let pinned = (owner == Owner::Pinned).then_some(text);
-    let (path, lines) = match main.filter(|e| e.module == m.name) {
-        Some(e) => (root.join("src/Main.lean"), e.lines),
-        None => (path.to_owned(), read_lines(path)?),
-    };
+    let lines = read_lines(path)?;
+    let path = path.to_owned();
     let base = if m.name.starts_with("Tarn.") { &package } else { root };
     let shown = path.strip_prefix(base).unwrap_or(&path).display().to_string();
-    Ok(Source { path, shown, lines, owner, pinned })
+    Ok(Source { shown, lines, owner, pinned })
 }
 
 /// `file:first-last`, or why there is none.
-fn place(c: &Constant, s: &Source, main: Option<&Embedded>) -> String {
-    let Some((mut a, mut b)) = c.lines else {
+fn place(c: &Constant, s: &Source) -> String {
+    let Some((a, b)) = c.lines else {
         return format!("{} (no line of its own)", s.shown);
     };
-    let mut shown = s.shown.as_str();
-    let generated;
-    if let Some(e) = main.filter(|_| s.path.ends_with("src/Main.lean")) {
-        if a > e.offset && b <= e.offset + e.lines {
-            (a, b) = (a - e.offset, b - e.offset);
-        } else {
-            generated = format!("src/{}.lean", e.module);
-            shown = &generated;
-        }
-    }
+    let shown = &s.shown;
     if a == b { format!("{shown}:{a}") } else { format!("{shown}:{a}-{b}") }
 }
 
@@ -412,7 +391,7 @@ fn meanings(words: &[(&Constant, &Source, Vec<&str>)]) -> String {
     }
     let mut out = String::from("definitions (what the words of the claim mean, from files with the pinned hash)\n");
     for (c, source, text) in words {
-        writeln!(out, "  {}  {}", c.name, place(c, source, None)).unwrap();
+        writeln!(out, "  {}  {}", c.name, place(c, source)).unwrap();
         for line in text {
             writeln!(out, "  | {line}").unwrap();
         }
@@ -488,7 +467,7 @@ fn assumptions(report: &Report, sources: &[Option<Source>], price: &str, opened:
     out
 }
 
-fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>) -> String {
+fn closure(report: &Report, sources: &[Option<Source>]) -> String {
     let mut out = String::from("closure (what the statement says: its type, every definition and instance under it, no proof)\n");
     for line in report.statement.lines() {
         writeln!(out, "  | {line}").unwrap();
@@ -501,8 +480,7 @@ fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>)
         let Some(s) = &sources[i] else { continue };
         let all = rows(i);
         let name = &report.modules[i].name;
-        let from = main.filter(|e| e.module == name).map_or("", |_| " (src/Main.lean)");
-        writeln!(out, "    {:>6}  {:>7}  {:>9}  {name}{from}  [{}]", s.lines, covered(&all), all.len(), s.owner.label()).unwrap();
+        writeln!(out, "    {:>6}  {:>7}  {:>9}  {name}  [{}]", s.lines, covered(&all), all.len(), s.owner.label()).unwrap();
         if s.owner == Owner::Pinned {
             wrapped(&mut out, "      ", all.iter().filter(|c| !part(c) && c.lines.is_some()).map(|c| c.name.clone()));
         }
@@ -520,7 +498,7 @@ fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>)
     } else {
         writeln!(out, "  WARNING: {} constants of the statement are in no pinned module. Read each one:", loose.len()).unwrap();
         for (c, s) in loose {
-            writeln!(out, "    {} {}  {}  via {}", c.kind, c.name, place(c, s, main), c.via).unwrap();
+            writeln!(out, "    {} {}  {}  via {}", c.kind, c.name, place(c, s), c.via).unwrap();
         }
     }
     for c in report.closure.iter().filter(|c| c.kind == "opaque" || c.kind == "axiom") {
@@ -625,11 +603,10 @@ fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
 }
 
 impl Request {
-    /// In a Lake package. `root` is where shown paths start and `main` gives
-    /// the embedded Main of a stateless project for the name of a claim.
+    /// Paths in the report are relative to the package root.
     /// A project whose objects were cleared supplies its witness module so
     /// Lake can compile the independent proof parts in bounded batches.
-    fn run(&self, root: &Path, main: &dyn Fn(&str) -> Result<Option<Embedded>>, price: &str, witness: Option<&str>) -> Result<()> {
+    fn run(&self, root: &Path, price: &str, witness: Option<&str>) -> Result<()> {
         let cleared = witness.is_some();
         // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
@@ -650,12 +627,11 @@ impl Request {
         refuse_shadows(&dirs, &toolchain)?;
         let mut placed = vec![];
         for asked in &self.0 {
-            let main = main(&asked.name)?;
-            let modules = modules(&asked.name, &dirs, main.as_ref().map(|e| e.module));
+            let modules = modules(&asked.name, &dirs);
             if modules.is_empty() {
                 return Err(format!("no module of this package begins {}. {USAGE}", asked.name).into());
             }
-            placed.push(Placed { asked, modules, main });
+            placed.push(Placed { asked, modules });
         }
         // Rebuild independent proof siblings in bounded batches before the
         // final target. No report below compiles anything.
@@ -686,12 +662,12 @@ impl Request {
     /// In the directory of a manifest, or in a Lake package without one.
     pub(super) fn execute(&self) -> Result<()> {
         let Some(project) = tx::manifest()? else {
-            return self.run(Path::new("."), &|_| Ok(None), "none: there is no Tarn.toml here", None);
+            return self.run(Path::new("."), "none: there is no Tarn.toml here", None);
         };
         env::set_current_dir("src")?;
         lakefile::check(Path::new("."))?;
         let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
-        let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs, None)).map(|(m, _)| m).collect();
+        let modules: BTreeSet<_> = self.0.iter().flat_map(|asked| modules(&asked.name, &dirs)).map(|(m, _)| m).collect();
         let modules: Vec<_> = modules.iter().map(String::as_str).collect();
         if audit::look_imports(&modules).is_ok() {
             project.clear(&modules)?;
@@ -699,17 +675,7 @@ impl Request {
             objects::clear(Path::new("."), &[])?;
         }
         project.renew(Path::new("."))?;
-        // Generated kernel proofs import an export embedding Main. Use that
-        // only for source locations. Direct Main claims always read Main.
-        let base = Path::new("../out").join(&project.name);
-        let generated = fs::read_to_string("Statements.lean").is_ok_and(|s| s.starts_with("import Artifact\n"));
-        let main = |name: &str| {
-            if !generated || !name.starts_with("Statements.") { return Ok(None); }
-            let module = ExportPlan::load(&base).map(|plan| plan.module()).unwrap_or("Export");
-            Ok(Some(Embedded { module, offset: export_offset(), lines: read_lines(Path::new("Main.lean"))? }))
-        };
-        let price = if generated { price("Osaka", tarn::codegen::OSAKA_BYTE, "of the kernel layout") } else { project.price() };
-        self.run(Path::new(".."), &main, &price, Some(&project.module("Witness")))
+        self.run(Path::new(".."), &project.price(), Some(&project.module("Witness")))
     }
 }
 
@@ -720,7 +686,7 @@ impl Placed<'_> {
     /// and only Lean knows.
     fn report<'a>(&'a self, setting: &Setting, said: &mut BTreeMap<(String, String), &'a str>) -> Result<Vec<String>> {
         let Setting { root, active, dirs, price, cleared } = setting;
-        let (name, strict, main) = (&self.asked.name, self.asked.strict, self.main.as_ref());
+        let (name, strict) = (&self.asked.name, self.asked.strict);
         let pairs: Vec<_> = self.modules.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{name}\".toName])")).collect();
         write_changed(".lake/Closure.lean", &format!(
             "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
@@ -742,14 +708,14 @@ impl Placed<'_> {
             let path = if read(i, m) { files.next() } else { None };
             let frontend_only = !ordered && pin(&m.name).is_some() && !base_module(&m.name)
                 && !report.closure.iter().any(|c| c.module == i);
-            sources.push(path.map(|p| source(m, &p, root, main, frontend_only)).transpose()?);
+            sources.push(path.map(|p| source(m, &p, root, frontend_only)).transpose()?);
         }
-        let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
+        let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s));
         println!("Claim {}  {at}\n{active}\n", report.claim.name);
         let words = words(&report, &sources);
         println!("{}", assumptions(&report, &sources, price, &words.iter().map(|(c, ..)| &*c.name).collect::<Vec<_>>()));
         print!("{}", meanings(&words));
-        println!("{}", closure(&report, &sources, main));
+        println!("{}", closure(&report, &sources));
         let (section, edited) = imported(&report, &sources);
         println!("{section}");
         let (section, error) = axioms(&report, strict);
@@ -857,7 +823,7 @@ mod tests {
             ] },
             "forks": [["fusaka", "f"], ["glamsterdam", "Good"]], "undecoded": ["1", "fb0f3ee1"],
         });
-        let file = |owner| [Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None })];
+        let file = |owner| [Some(Source { shown: String::new(), lines: 0, owner, pinned: None })];
         let by = |json: &serde_json::Value, owner| assumptions(&serde_json::from_value(json.clone()).unwrap(), &file(owner), "P", &[]);
         let say = |json: &serde_json::Value| by(json, Owner::Pinned);
         let hash = |code: &[u8]| format!("{:x}", Sha256::digest(code));
@@ -917,7 +883,7 @@ mod tests {
             "modules": [module(MACHINE), module("Tarn.Tx.Tree"), module(CLAIMS)],
             "closure": [at("Tarn.EVM.Runs", 0), at("Tarn.Tx.Own", 1)],
         })).unwrap();
-        let file = |owner| Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None });
+        let file = |owner| Some(Source { shown: String::new(), lines: 0, owner, pinned: None });
         let mut sources = [file(Owner::Pinned), file(Owner::Pinned), file(Owner::Pinned)];
         let (pure, error) = imported(&report, &sources);
         assert!(error.is_none() && pure.contains("Tarn.Tx.Tree") && !pure.contains(CLAIMS));
@@ -944,7 +910,7 @@ mod tests {
                 at("Tarn.EVM.Runs", "def", Some((1, 1)), 1), at("Tarn.EVM.step", "def", Some((2, 2)), 1)],
         })).unwrap();
         let file = |shown: &str, text: &str, owner| Some(Source {
-            path: shown.into(), shown: shown.into(), lines: 3, owner, pinned: (owner == Owner::Pinned).then(|| text.into()) });
+            shown: shown.into(), lines: 3, owner, pinned: (owner == Owner::Pinned).then(|| text.into()) });
         let sources = |owner| [file("Claims.lean", "import A\n/-- May revert. -/\ndef OnSuccess\n", owner), file("Machine.lean", "def Runs\ndef step\n", Owner::Pinned)];
 
         // Act
@@ -971,7 +937,7 @@ mod tests {
                 "modules": reached.iter().map(|(_, module, _)| serde_json::json!({ "name": module, "olean": "", "core": false })).collect::<Vec<_>>(),
                 "closure": reached.iter().enumerate().map(|(i, (name, ..))| at(name, i)).collect::<Vec<_>>(),
             })).unwrap();
-            let sources: Vec<_> = reached.iter().map(|&(.., owner)| Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None })).collect();
+            let sources: Vec<_> = reached.iter().map(|&(.., owner)| Some(Source { shown: String::new(), lines: 0, owner, pinned: None })).collect();
             machine(&report, &sources)
         };
         let (runs, bundle) = ("Tarn.EVM.Runs", "Tarn.EVM.RunsBundle");

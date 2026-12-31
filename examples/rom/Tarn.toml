@@ -1,9 +1,5 @@
 name = "twiddle"
 entry = "products"
-signatures = ["products(uint256,uint256,uint256,uint256)(uint256,uint256)"]
-
-[build]
-external_rom = true
 
 [[test]]
 name = "first and last"

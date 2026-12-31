@@ -1,9 +1,6 @@
 name = "walk"
 entry = "contract"
 
-[build]
-frames = "auto"
-
 [[profile]]
 name = "walk"
 fn = "walk"

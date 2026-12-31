@@ -1,4 +1,4 @@
-/formal/Witness*
-/formal/Creation.lean
-/formal/lake-manifest.json
+/src/Witness*
+/src/Creation.lean
+/src/lake-manifest.json
 /out/

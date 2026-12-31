@@ -154,8 +154,6 @@ pub(super) enum Class {
     /// A test or profile that the source does not satisfy, or that needs more
     /// gas than a transaction has.
     Workload,
-    /// The runtime of a trial answers what the source does not.
-    Miscompile,
     /// A trial or a proof failed where it should not.
     Internal,
 }
@@ -167,7 +165,6 @@ impl fmt::Display for Class {
             Self::Config => "config error",
             Self::Source => "source error",
             Self::Workload => "workload error",
-            Self::Miscompile => "miscompile",
             Self::Internal => "internal error",
         })
     }
@@ -415,7 +412,7 @@ impl<'a> Diag<'a> {
                 "src/Main.lean",
                 "Guard the access with require! i < n.",
             )
-        } else if has(&[crate::PAST_LIMIT]) {
+        } else if has(&["past its limit after"]) {
             // Its message counts stack layouts, which the next ones look for.
             ("E008", "src/Main.lean", LIMIT_HINT)
         } else if has(&[
@@ -620,136 +617,6 @@ fn at_dispatch(root: &Path, at: &str) -> Option<String> {
 }
 
 /// `message` with its place in the source, by the spans of the build in `dir`.
-fn in_build(p: &super::Project, dir: &str, message: &str) -> Option<String> {
-    let site = super::spans::saved(p, dir, message)?;
-    Some(format!("{site} in {}: {message}", p.entry))
-}
-
-/// An error about the layout in `dir`, located before the layout is gone.
-pub(super) fn placed(p: &super::Project, dir: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    let message = error.to_string();
-    let open = Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':'));
-    match dir.to_str().filter(|_| open && !error.is::<Failure>() && !error.is::<super::Unfinished>()).and_then(|dir| in_build(p, dir, &message)) {
-        Some(located) => located.into(),
-        None => error,
-    }
-}
-
-// Most errors already have a more precise site from the reader or graph.
-// For refusals outside layout (including size checks), consult the matching
-// published runtime, then the current export's declaration positions.
-pub(super) fn locate(
-    p: &super::Project,
-    cmd: &str,
-    error: Box<dyn std::error::Error>,
-) -> Box<dyn std::error::Error> {
-    let error = super::optimize::surface(error);
-    if error.is::<Failure>() {
-        return error;
-    }
-    let message = error.to_string();
-    if refused(&message) {
-        if let Some(places) = p.blame() {
-            let (at, name) = &places[0];
-            let calls: String = places[1..].iter().map(|(at, name)| format!("\n  called at {at} in {name}")).collect();
-            return format!("{at} in {name}: {}{calls}", reason(&message)).into();
-        }
-    }
-    if !Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':')) {
-        return elaborated(&message).map_or(error, Into::into);
-    }
-    let dir = if cmd == "test" { "test" } else { "out" };
-    if let Some(located) = in_build(p, dir, &message) {
-        return located.into();
-    }
-    let module = if cmd == "check" || message.contains("+DryRun") {
-        "DryRun"
-    } else {
-        "Export"
-    };
-    if let Some(source) = current_source(module) {
-        if let Some((name, at)) = declaration(&source, &p.entry, &message) {
-            return format!("{at} in {name}: {message}").into();
-        }
-    }
-    error
-}
-
-/// Whether the reader refuses the source and names no expression of it.
-fn refused(message: &str) -> bool {
-    let named = message.lines().any(|line| source_location(line).is_some_and(|at| line.contains(&format!("{at} in "))));
-    !named && ["While reading ", "the reader cannot", "tarn_do: ", "unsupported ABI array operation"].iter().any(|key| message.contains(key))
-}
-
-/// Whether a line is of Lake and says nothing of the source.
-fn of_lake(line: &str) -> bool {
-    line.starts_with('"')
-        || line.contains(" has an error of its own above")
-        || ["✖", "✔", "ℹ", "⚠", "trace: ", "Some required targets", "- DryRun", "- Export", "error: build failed"].iter().any(|key| line.starts_with(key))
-}
-
-/// What the reader says, without the lines of Lake around it and without its
-/// places, which are of the module that Tarn writes.
-fn reason(message: &str) -> String {
-    let mut kept = Vec::new();
-    for line in message.lines().filter(|line| !of_lake(line) && !line.starts_with("warning: ")) {
-        let text = line.strip_prefix("error: ").and_then(|l| l.split_once(".lean:")).and_then(|(_, l)| l.splitn(3, ':').nth(2));
-        let text = text.map_or(line, str::trim_start);
-        if !(text.starts_with("While reading ") && text.contains(" at DryRun.lean:")) {
-            kept.push(text);
-        }
-    }
-    kept.join("\n").trim().to_owned()
-}
-
-/// Lean's own errors of the source, which name their places, or the message
-/// as it is where there is none.
-fn elaborated(message: &str) -> Option<String> {
-    let kept: Vec<_> = message.lines().filter(|line| !of_lake(line)).collect();
-    let first = kept.iter().position(|line| line.starts_with("error: src/"))?;
-    let text = kept[first..].join("\n");
-    Some(text.trim_start_matches("error: ").trim_end().to_owned())
-}
-
-// A failed elaboration can leave a previous run's side file behind.
-fn current_source(module: &str) -> Option<String> {
-    let path = format!("{module}.source");
-    let written = fs::metadata(&path).ok()?.modified().ok()?;
-    for file in super::sources().ok()? {
-        if fs::metadata(file).ok()?.modified().ok()? > written {
-            return None;
-        }
-    }
-    fs::read_to_string(path).ok()
-}
-
-fn declaration<'a>(source: &'a str, entry: &str, message: &str) -> Option<(&'a str, &'a str)> {
-    let root = super::spans::wrapper(source).unwrap_or(entry);
-    let mut target = root;
-    let mut fallback = None;
-    for row in source.lines() {
-        let mut fields = row.split_whitespace();
-        let (Some(name), Some(op), Some(at)) = (fields.next(), fields.next(), fields.next()) else {
-            continue;
-        };
-        if root != entry && name == root && op == "apply" && target == root {
-            target = fields.next()?;
-        }
-        if op == "site.def" {
-            if message
-                .split_whitespace()
-                .any(|s| s.trim_end_matches(':') == name)
-            {
-                return Some((name, at));
-            }
-            if name == target || name == root {
-                fallback = Some((name, at));
-            }
-        }
-    }
-    fallback
-}
-
 fn render_at(root: &Path, message: &str) -> String {
     let Some(d) = Diag::classify(message) else {
         return message.to_owned();
@@ -815,53 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_without_a_place_is_the_readers_to_find() {
-        // Arrange
-        let entry = "While reading f.entry at DryRun.lean:39:0\nthe reader cannot read Tarn.Domain.uint: it is no number";
-        let lake = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\ntrace: .> LEAN_PATH=/x lean\nerror: DryRun.lean:37:0: unsupported ABI array operation. Use size\nSome required targets logged failures:\n- DryRun\nerror: build failed";
-        let placed = "src/Main.lean:4:2 in f: While reading f\nthe reader cannot read this";
-        let own = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\nerror: src/Main.lean:9:4: Invalid pattern\n  a\nerror: DryRun.lean:27:0: f has an error of its own above: the contract is not read\nerror: build failed";
-
-        // Act and assert
-        assert!(refused(entry) && refused(lake) && !refused(placed) && !refused(own) && !refused("out of memory"));
-        assert_eq!(reason(entry), "the reader cannot read Tarn.Domain.uint: it is no number");
-        assert_eq!(reason(lake), "unsupported ABI array operation. Use size");
-        assert_eq!(elaborated(own).unwrap(), "src/Main.lean:9:4: Invalid pattern\n  a");
-        assert_eq!(elaborated(lake), None);
-    }
-
-    #[test]
-    fn pure_hints_match_texts_of_the_library() {
-        for (text, part) in [
-            ("src/A.lean:1:2: Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`", "a[i] := v.val"),
-            ("the reader cannot read Tarn.Domain.uint: it is not a number", "Array.replicate 4 0"),
-            ("src/A.lean:1:2: unsupported ABI array operation. Use size", "CallArray U256"),
-            ("the reader cannot read _: which arm of a match it takes is not known", "`if` and `else`"),
-            ("the reader cannot read Nat.succ _: it is not a number", "`if` and `else`"),
-            ("While reading f, the reader cannot compile Nat.pow on runtime values", "Tarn.wexp"),
-            ("src/A.lean:1:2 in f: tarn_do: unsupported pure helper 'Nat.gcd'", "a helper of your own"),
-            ("src/A.lean:1:2: Tarn: unbounded loops are unsupported", "for i in [0:n] do"),
-            (&format!("the reader cannot read the number {TWO_256}: a word is below 2^256"), "Checked.Operand.pack"),
-        ] {
-            let d = Diag::classify(text).unwrap();
-            assert!(d.hint.contains(part), "{text}: {}", d.hint);
-        }
-    }
-
-    #[test]
-    fn declaration_follows_dispatch_and_named_helpers() {
-        let rows = "add.entry wrapper\nadd.entry apply src/Main.lean:2 add\nadd site.def src/Main.lean:3:4 add\nf site.def src/Math.lean:5:4 f";
-        assert_eq!(
-            declaration(rows, "add", "EIP-170"),
-            Some(("add", "src/Main.lean:3:4"))
-        );
-        assert_eq!(
-            declaration(rows, "add", "atomic frame f exceeds EIP-170"),
-            Some(("f", "src/Math.lean:5:4"))
-        );
-    }
-
-    #[test]
     fn public_codes_and_hints() {
         for (i, message) in [
             "While reading f, the reader cannot read this expression",
@@ -897,7 +717,7 @@ mod tests {
         let d = Diag::classify(msg).unwrap();
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
-        let limit = format!("no deployable layout (EIP-170 limit 24576 B)\n{} 7 stack layouts and 3 sums of bounds", crate::PAST_LIMIT);
+        let limit = format!("no deployable layout (EIP-170 limit 24576 B)\n{} 7 stack layouts and 3 sums of bounds", "past its limit after");
         let d = Diag::classify(&limit).unwrap();
         assert_eq!((d.code, d.hint), ("E008", LIMIT_HINT));
         assert!(Diag::classify("Usage: tarn").is_none());
@@ -910,14 +730,13 @@ mod tests {
     fn every_error_with_a_code_or_a_class_says_whose_it_is() {
         // Arrange: what a user's test is called must not pick a code.
         let typed = |class, text: &str| -> Box<dyn std::error::Error> { Failure::new(class, text).into() };
-        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 9] = [
+        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 8] = [
             (typed(Class::Usage, super::super::cli::HELP), "Usage: tarn <command>", Some(Class::Usage)),
             (typed(Class::Config, "unknown ABI function f"), "config error · [E002]", Some(Class::Config)),
             ("a: returns in Tarn.toml: bad digit".into(), "config error · [E012]", Some(Class::Config)),
             ("build.frames: unknown definition f".into(), "config error · [E012]", Some(Class::Config)),
             ("exceeds EIP-170".into(), "source error · [E009]", Some(Class::Source)),
             (typed(Class::Workload, "test 'EIP-170' differs"), "workload error · test", Some(Class::Workload)),
-            (typed(Class::Miscompile, "test 'EIP-170' differs"), "miscompile · test", Some(Class::Miscompile)),
             (typed(Class::Internal, "timeout"), "internal error · timeout", Some(Class::Internal)),
             ("3 failed".into(), "3 failed", None),
         ];

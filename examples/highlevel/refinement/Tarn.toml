@@ -1,9 +1,5 @@
 name = "binary"
 entry = "binary"
-signatures = ["binary(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)(uint256,uint256,uint256,uint256)"]
-
-[build]
-refine = true
 
 [[test]]
 name = "four pairs"
