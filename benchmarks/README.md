@@ -1,8 +1,9 @@
 # Verified benchmarks
 
 Eleven stateless verifiers and kernels, and [contracts and libraries beside their
-originals](#stateful-contracts): ERC-20, Morpho Blue, Safe v1.4.1, the basic orders
-of Seaport 1.6, the math of a Uniswap v3 pool and Solady. Gas is that of Osaka.
+originals](#stateful-contracts): ERC-20, Morpho Blue, Safe v1.4.1, Seaport 1.6
+basic orders, cancellation and validation, the math of a Uniswap v3 pool and
+Solady. Gas is that of Osaka.
 
 ## Stateless benchmarks
 
@@ -108,25 +109,27 @@ two others go through `fallback` to a handler and cost up to 48 gas more.
 Tarn wraps where solc 0.7.6 does and the builds of 0.8.34 check their arithmetic, so
 a part of the gain on those is checks that it does not make.
 
-[Seaport 1.6](seaport/README.md), under MIT, has its basic orders so far: both names
-of `fulfillBasicOrder` with all six routes, `incrementCounter` and the views. The
-other ways to fill an order, `cancel` and `validate` are not there. It is proved
-that the bytecode computes Main.lean, that a call which commits fills one open
-order, raises the sender's own counter or changes nothing in storage, and that no
-call changes anything while an order is being filled. Gas is counted as for Safe.
-The original with the same methods alone is built with the settings of its authors
-and with 200 runs:
+[Seaport 1.6](seaport/README.md), under MIT, covers both names of
+`fulfillBasicOrder`, all six basic routes, `incrementCounter`, `cancel`,
+`validate`, `getOrderHash`, the other views and the transient guard.
+The proofs cover storage effects, cancellation by the offerer or zone,
+preservation of filled fractions and the reentrancy guard. The comparison
+uses execution gas, with a relay for calls at the EIP-7623 calldata floor.
+The Solidity builds below expose the same methods.
 
 | Osaka | Tarn | solc 0.8.24, authors | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
-| ETH to ERC721, 1 recipient | **61,418** | 62,388 | 62,485 |
-| ERC20 to ERC721, 3 recipients | **87,134** | 87,947 | 88,228 |
-| ERC721 to ERC20, no recipient | **58,693** | 59,871 | 60,071 |
-| ERC20 to ERC721, one conduit for both | **85,346** | 86,844 | 87,149 |
-| ETH to ERC721, 1 recipient, zone | **89,036** | 89,273 | 89,394 |
-| incrementCounter | **23,839** | 23,965 | 23,970 |
-| name | 190 | **80** | 83 |
-| Runtime bytes | 17,655 | 8,581 | **7,333** |
+| ETH to ERC721, 1 recipient | **68,951** | 69,843 | 69,927 |
+| ERC20 to ERC721, 3 recipients | **96,201** | 96,710 | 96,978 |
+| ERC721 to ERC20, no recipient | **66,138** | 67,194 | 67,381 |
+| ERC20 to ERC721, one conduit for both | **94,768** | 95,889 | 96,181 |
+| ETH to ERC721, 1 recipient, zone | **96,937** | 97,106 | 97,214 |
+| incrementCounter | **23,934** | 24,012 | 24,017 |
+| name | 374 | **176** | 179 |
+| cancel, 1 order | **25,859** | 26,939 | 26,993 |
+| validate, 1 order | **38,463** | 40,499 | 40,458 |
+| getOrderHash, 1 item for 1 | **1,680** | 2,187 | 2,157 |
+| Runtime bytes | 23,219 | 11,280 | **9,587** |
 
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
 pool so far, 15 functions as methods of one contract, and two builds of the

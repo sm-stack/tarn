@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT
-/- Seaport 1.6, basic-order path (P1): the two names of `fulfillBasicOrder` and
-   all that they reach, with the views and the counter. Each section has the
-   name of the file that it is from. README.md says what is left out and what
-   differs. -/
+/- Seaport 1.6 basic orders, cancellation, validation, views and counter.
+   Each section names the upstream file. README.md lists the differences. -/
 import Tarn
 
 open Tarn hiding dispatch
@@ -25,6 +23,8 @@ event! CounterIncremented (newCounter : U256) (indexed offerer : Address)
 
 error! BadContractSignature
 error! BadReturnValueFromERC20OnTransfer (token : Address) (from : Address) (to : Address) (amount : U256)
+error! CannotCancelOrder
+error! ConsiderationLengthNotEqualToTotalOriginal
 error! InsufficientNativeTokensSupplied
 error! InvalidBasicOrderParameterEncoding
 error! InvalidCallToConduit (conduit : Address)
@@ -40,8 +40,10 @@ error! MissingOriginalConsiderationItems
 error! NativeTokenTransferGenericFailure (account : Address) (amount : U256)
 error! NoContract (account : Address)
 error! NoReentrantCalls
+error! OrderAlreadyFilled (orderHash : Bytes32)
 error! OrderIsCancelled (orderHash : Bytes32)
 error! OrderPartiallyFilled (orderHash : Bytes32)
+error! TStoreAlreadyActivated
 error! TokenTransferGenericFailure (token : Address) (from : Address) (to : Address) (identifier : U256) (amount : U256)
 error! UnusedItemParameters
 /-- `BadSignatureV(uint8)`, whose argument `error!` has no type for. -/
@@ -62,6 +64,9 @@ abbrev NAME_HASH : Nat := 0x32b5c112df393a49218d7552f96b2eeb829dfb4272f4f24eef51
 abbrev VERSION_HASH : Nat := 0x95f740a33d720b7cd93c75d515ac95ca3bbaa2594cce46ea48e00974ea8fcd14
 /-- The topic of `OrderFulfilled(bytes32,address,address,address,(uint8,address,uint256,uint256)[],(uint8,address,uint256,uint256,address)[])`. -/
 abbrev ORDER_FULFILLED : Nat := 0x9d9af8e38d66c62e2c12f0225249fd9d721c54b83f48d9352c97c6cacdcb6f31
+/-- The topics of `OrderCancelled` and `OrderValidated`. -/
+abbrev ORDER_CANCELLED : Nat := 0x6bacc01dbe442496068f7d234edd811f1a5f833243e0aec824f86ab861f3c90d
+abbrev ORDER_VALIDATED : Nat := 0xf280791efe782edcf06ce15c8f4dff17601db3b88eb3805a0db7d77faf757f04
 abbrev EIP1271_SELECTOR : Nat := 0x1626ba7e00000000000000000000000000000000000000000000000000000000
 abbrev EXECUTE : Nat := 0x4ce34aa2
 abbrev AUTHORIZE_ORDER : Nat := 0x01e4d72a
@@ -104,6 +109,10 @@ def setReentrancyGuard : Tx Unit := do
   tstore REENTRANCY_GUARD_SLOT 1
 
 def clearReentrancyGuard : Tx Unit := tstore REENTRANCY_GUARD_SLOT 0
+
+/-- The guard is transient here from the start, as it is in the original on a chain
+    that has EIP-1153 when it is deployed. -/
+def __activateTstore : Tx Unit := throw TStoreAlreadyActivated
 
 def assertAcceptingNativeTokens : Tx Unit := do
   Core.req ((← tload REENTRANCY_GUARD_SLOT) = 2) (InvalidMsgValue (← received))
@@ -215,6 +224,96 @@ def lookupBulkOrderTypehash (h : Nat) : View Nat := do
           0x5d6a3f098a0bc373f808c619b1bb4028208721b3c4f8d6bc8a874d659814eb76
           0x1d51df90cba8de7637ca3e8fe1e3511d1dc2f23487d05dbdecb781860c21ac1c
 
+/-! ### ConsiderationDecoder.sol: orders in the calldata
+
+An order stays in the calldata, where the original copies it to memory. A place
+is a head with a member of 32 bits, as `pptrOffset` takes it. What lies past the
+end of the calldata reads as zero in both. -/
+
+/-- `pptrOffset`. -/
+def follow (base head : Nat) : View Nat := do return wadd base (wand (← word (wadd base head)) 0xffffffff)
+/-- A length, or another member of 32 bits. -/
+def masked (at_ : Nat) : View Nat := do return wand (← word at_) 0xffffffff
+
+/-! Where the words of `OrderParameters` and `OrderComponents` lie. -/
+
+abbrev o_zone : Nat := 0x20
+abbrev o_offer : Nat := 0x40
+abbrev o_consideration : Nat := 0x60
+abbrev o_orderType : Nat := 0x80
+abbrev o_startTime : Nat := 0xa0
+abbrev o_endTime : Nat := 0xc0
+abbrev o_zoneHash : Nat := 0xe0
+abbrev o_salt : Nat := 0x100
+abbrev o_conduitKey : Nat := 0x120
+/-- The counter in `OrderComponents`. -/
+abbrev o_totalOriginal : Nat := 0x140
+
+/-- What solc asks of an array in the calldata whose offset is at `head`: where
+    its elements start, and how many there are. -/
+def arrayAt (head : Nat) : Tx CallBytes := do
+  let offset ← word head
+  let size ← Core.callSize
+  Core.req (decide (offset < 2^64) && decide (wadd offset 0x23 < size)) []
+  let at_ := wadd 4 offset
+  let length ← word at_
+  Core.req (decide (length < 2^64)) []
+  Core.req (decide (wadd (wadd at_ 32) (wmul 32 length) ≤ size)) []
+  return ⟨wadd at_ 32, length⟩
+
+/-- What solc asks of a struct in the calldata whose head has `least` bytes. -/
+def structAt (head least : Nat) : Tx Unit := do
+  let offset ← word head
+  let size ← Core.callSize
+  Core.req (decide (offset < 2^64) && decide (wadd (wadd 4 offset) least ≤ size)) []
+
+/-- What solc asks of an enum that it reads from memory, `Panic(0x21)`. -/
+def enum (x bound : Nat) : Tx Unit := Core.req (decide (x < bound)) (Surface.panicPayload 0x21)
+
+/-! ### GettersAndDerivers.sol: `_deriveOrderHash` -/
+
+/-- The hash of an array of items, each hashed with its type. `words` of one are 5
+    or 6. -/
+def offerHash (at_ : Nat) : Tx Nat := tarn_do
+  let count ← masked at_
+  let mut hashes : List Nat := []
+  for i in [0:count] do
+    let p := wadd (wadd at_ 32) (wmul 0xa0 i)
+    hashes := hashes ++ [← hashBytes (wordsBytes [OFFER_ITEM_TYPEHASH, ← word p, ← word (wadd p 0x20), ← word (wadd p 0x40),
+      ← word (wadd p 0x60), ← word (wadd p 0x80)])]
+  return ← hashBytes (wordsBytes hashes)
+
+def considerationHash (at_ count : Nat) : Tx Nat := tarn_do
+  let mut hashes : List Nat := []
+  for i in [0:count] do
+    let p := wadd (wadd at_ 32) (wmul 0xc0 i)
+    hashes := hashes ++ [← hashBytes (wordsBytes [CONSIDERATION_ITEM_TYPEHASH, ← word p, ← word (wadd p 0x20), ← word (wadd p 0x40),
+      ← word (wadd p 0x60), ← word (wadd p 0x80), ← word (wadd p 0xa0)])]
+  return ← hashBytes (wordsBytes hashes)
+
+/-- The hash of the order at `p`, of whose consideration the offerer signed the
+    first `total` items. -/
+def deriveOrderHash (p total counter : Nat) : Tx Nat := do
+  let offers ← offerHash (← follow p o_offer)
+  let considerations ← considerationHash (← follow p o_consideration) total
+  hashBytes (wordsBytes [ORDER_TYPEHASH, ← word p, ← word (wadd p o_zone), offers, considerations, ← word (wadd p o_orderType),
+    ← word (wadd p o_startTime), ← word (wadd p o_endTime), ← word (wadd p o_zoneHash), ← word (wadd p o_salt),
+    ← word (wadd p o_conduitKey), counter])
+
+def getOrderHash : Tx (List Nat) := do
+  structAt 4 0x160
+  let p ← follow 4 0
+  let total ← masked (← follow p o_consideration)
+  return [← deriveOrderHash p total (← word (wadd p o_totalOriginal))]
+
+/-- `_assertConsiderationLengthAndGetOrderHash`. -/
+def assertConsiderationLengthAndGetOrderHash (p : Nat) : Tx Nat := do
+  let supplied ← masked (← follow p o_consideration)
+  let total ← word (wadd p o_totalOriginal)
+  Core.req (decide (supplied ≥ total)) MissingOriginalConsiderationItems
+  let counter ← S._counters.get (← addressAt p)
+  deriveOrderHash p total counter.val
+
 /-! ### Verifiers.sol and SignatureVerification.sol -/
 
 /-- `_computeBulkOrderProof`: the root over a leaf. A bit of the key says on
@@ -293,6 +392,89 @@ def validateBasicOrder (orderHash : Bytes32) : Tx (At OrderStatus) := do
 /-- `OrderStatus_ValidatedAndNotCancelledAndFullyFilled`. -/
 def updateBasicOrderStatus (status : At OrderStatus) : Tx Unit :=
   sstore status.base 0x10000000000000000000000000000010001
+
+/-- `_verifyOrderStatus` for an order that may be filled in part already. -/
+def verifyOrderStatus (orderHash : Bytes32) : Tx (At OrderStatus) := do
+  let status ← S._orderStatus.at orderHash
+  Core.req (!(← OrderStatus.isCancelled.getAt status)) (OrderIsCancelled orderHash)
+  let numerator ← OrderStatus.numerator.getAt status
+  let denominator ← OrderStatus.denominator.getAt status
+  Core.req (decide (numerator = 0) || decide (numerator < denominator)) (OrderAlreadyFilled orderHash)
+  return status
+
+/-- Whether the caller may not cancel an order: a contract order, or neither the
+    offerer nor the zone. -/
+def cannotCancel (offerer zone orderType : Nat) : View Nat := do
+  let from_ ← View.caller
+  return boolWord (decide (orderType = 4 ∨ (from_ ≠ offerer ∧ from_ ≠ zone)))
+
+def cancel : Tx (List Nat) := tarn_do
+  let ⟨orders,count⟩ ← arrayAt 4
+  assertNonReentrant
+  let mut invalid : U256 := 0
+  for i in [0:count] do
+    -- What solc asks of an element of an array of structs with arrays.
+    let offset ← word (wadd orders (wmul 32 i))
+    Core.req (decide (sltW offset (wsub (wsub (← Core.callSize) orders) 0x15f) = 1)) []
+    let p := wadd orders offset
+    let offerer ← word p
+    let zone ← word (wadd p o_zone)
+    let orderType ← word (wadd p o_orderType)
+    Core.req (decide (wor offerer zone < 2^160) && decide (orderType < 5)) []
+    invalid := Word256.ofNat (wor invalid.val (← cannotCancel offerer zone orderType))
+    let total ← masked (← follow p o_consideration)
+    let orderHash ← deriveOrderHash p total (← word (wadd p o_totalOriginal))
+    let status ← S._orderStatus.at (Word256.ofNat orderHash)
+    OrderStatus.isValidated.setAt status false
+    OrderStatus.isCancelled.setAt status true
+    logWords [ORDER_CANCELLED, offerer, zone] [orderHash]
+  Core.req (decide (invalid = 0)) CannotCancelOrder
+  return [1]
+
+/-- `OrderValidated`. solc cleans each address and tests each enum that it
+    encodes from memory. -/
+def emitOrderValidated (orderHash p : Nat) : Tx Unit := tarn_do
+  let offer ← follow p o_offer
+  let consideration ← follow p o_consideration
+  let offered ← masked offer
+  let asked ← masked consideration
+  let mut items : List Nat := []
+  for i in [0:offered] do
+    let at_ := wadd (wadd offer 32) (wmul 0xa0 i)
+    let itemType ← word at_
+    enum itemType 6
+    items := items ++ [itemType, (← addressAt (wadd at_ 0x20)).val, ← word (wadd at_ 0x40), ← word (wadd at_ 0x60), ← word (wadd at_ 0x80)]
+  items := items ++ [asked]
+  for i in [0:asked] do
+    let at_ := wadd (wadd consideration 32) (wmul 0xc0 i)
+    let itemType ← word at_
+    enum itemType 6
+    items := items ++ [itemType, (← addressAt (wadd at_ 0x20)).val, ← word (wadd at_ 0x40), ← word (wadd at_ 0x60), ← word (wadd at_ 0x80),
+      (← addressAt (wadd at_ 0xa0)).val]
+  logBytes [ORDER_VALIDATED] (wordsBytes [orderHash, 0x40,
+    (← addressAt p).val, (← addressAt (wadd p o_zone)).val, 0x160, wadd 0x180 (wmul 0xa0 offered), ← word (wadd p o_orderType),
+    ← word (wadd p o_startTime), ← word (wadd p o_endTime), ← word (wadd p o_zoneHash), ← word (wadd p o_salt),
+    ← word (wadd p o_conduitKey), ← word (wadd p o_totalOriginal), offered] ++ wordsBytes items)
+
+def validate : Tx (List Nat) := tarn_do
+  let ⟨orders,length⟩ ← arrayAt 4
+  let count := wand length 0xffffffff
+  assertNonReentrant
+  for i in [0:count] do
+    let order ← follow orders (wmul 32 i)
+    let p ← follow order 0
+    let orderType ← word (wadd p o_orderType)
+    enum orderType 5
+    if orderType ≠ 4 then
+      let orderHash ← assertConsiderationLengthAndGetOrderHash p
+      let status ← verifyOrderStatus (Word256.ofNat orderHash)
+      if ¬ (← OrderStatus.isValidated.getAt status) then
+        Core.req (decide ((← masked (← follow p o_consideration)) = (← word (wadd p o_totalOriginal)))) ConsiderationLengthNotEqualToTotalOriginal
+        let signature ← follow order 0x20
+        verifySignature (← addressAt p) orderHash ⟨wadd signature 32, ← masked signature⟩
+        OrderStatus.isValidated.setAt status true
+        emitOrderValidated orderHash p
+  return [1]
 
 /-! ### TokenTransferrer.sol -/
 
@@ -402,6 +584,8 @@ def prepareBasicFulfillment (orderType received additional token offered : Nat) 
   let total ← word totalOriginal
   -- It follows from the two before. The loop asks for the bound by itself.
   Core.req (decide (total < 2^59)) []
+  let primary ← hashBytes (wordsBytes [CONSIDERATION_ITEM_TYPEHASH, received, ← word considerationToken, ← word considerationIdentifier,
+    ← word considerationAmount, ← word considerationAmount, ← word offerer])
   -- The hashes of the recipients that the offerer signed.
   let mut considerationHashes : List Nat := []
   for i in [0:total] do
@@ -409,23 +593,20 @@ def prepareBasicFulfillment (orderType received additional token offered : Nat) 
     let amount ← word at_
     considerationHashes := considerationHashes ++
       [← hashBytes (wordsBytes [CONSIDERATION_ITEM_TYPEHASH, additional, token, 0, amount, amount, ← word (wadd at_ 32)])]
-  let primary ← hashBytes (wordsBytes [CONSIDERATION_ITEM_TYPEHASH, received, ← word considerationToken, ← word considerationIdentifier,
-    ← word considerationAmount, ← word considerationAmount, ← word offerer])
   let considerations ← hashBytes (wordsBytes [primary] ++ wordsBytes considerationHashes)
-  -- The items of all recipients for the event, and the bits of every address.
-  let mut items : List Nat := []
-  let mut combined : U256 := 0
-  for i in [0:count] do
-    let at_ := wadd recipientsData (wmul 64 i)
-    let recipient ← word (wadd at_ 32)
-    combined := Word256.ofNat (wor combined.val recipient)
-    items := items ++ [additional, token, 0, ← word at_, recipient]
-  Core.req (decide (combined.val < 2^160)) InvalidBasicOrderParameterEncoding
   let offer ← hashBytes (wordsBytes [OFFER_ITEM_TYPEHASH, offered, ← word offerToken, ← word offerIdentifier, ← word offerAmount, ← word offerAmount])
   let offers ← hashBytes (wordsBytes [offer])
   let counter ← S._counters.get (← addressAt offerer)
   let orderHash ← hashBytes (wordsBytes [ORDER_TYPEHASH, ← word offerer, ← word zone, offers, considerations, orderType,
     start, end_, ← word zoneHash, ← word salt, ← word offererConduit, counter.val])
+  -- Finish the address check before opening the event buffer so a revert
+  -- does not need its own buffer inside the loop's continuation.
+  for i in [0:count] do
+    let at_ := wadd recipientsData (wmul 64 i)
+    Core.req (decide ((← word (wadd at_ 32)) < 2^160)) InvalidBasicOrderParameterEncoding
+  let mut items : List Nat := []
+  for i in [0:count] do
+    items := items ++ (← receivedItem additional token (wadd recipientsData (wmul 64 i)))
   logBytes [ORDER_FULFILLED, ← word offerer, ← word zone] (wordsBytes [orderHash, ← caller, 0x80, 0x120,
     1, offered, ← word offerToken, ← word offerIdentifier, ← word offerAmount,
     wadd count 1, received, ← word considerationToken, ← word considerationIdentifier, ← word considerationAmount, ← word offerer] ++
@@ -472,14 +653,17 @@ def less (fromOfferer : Bool) (amount additional : U256) : Tx U256 := do
 def accumulateAndTrigger (fromOfferer : Bool) (conduitKey : Nat) (token from_ to : Address) (whole : U256) (elements : Nat) (first : List Nat) : Tx Unit := tarn_do
   let conduit ← deriveConduit conduitKey
   let count ← word recipientsLength
+  -- Check amounts in transfer order before building the call. This keeps
+  -- the error paths outside the conduit buffer.
   let mut amount := whole
+  for i in [0:count] do
+    let at_ := wadd recipientsData (wmul 64 i)
+    amount ← less fromOfferer amount (← argument at_)
+  assertNonZeroAmount amount
   let mut items : List Nat := []
   for i in [0:count] do
     let at_ := wadd recipientsData (wmul 64 i)
-    let additionalRecipientAmount ← argument at_
-    amount ← less fromOfferer amount additionalRecipientAmount
-    items := items ++ item 1 token from_ (← addressAt (wadd at_ 32)) 0 additionalRecipientAmount
-  assertNonZeroAmount amount
+    items := items ++ item 1 token from_ (← addressAt (wadd at_ 32)) 0 (← argument at_)
   checkConduit conduitKey conduit (← Tx.call conduit.val 0 (← gas) (bytesOf 4 EXECUTE ++
     (wordsBytes ([0x20, elements] ++ first) ++ wordsBytes items ++ wordsBytes (item 1 token from_ to 0 amount))))
 
@@ -574,8 +758,19 @@ def fulfillBasicOrder_efficient_6GL6yc : Tx (List Nat) := validateAndFulfillBasi
 
 def receive_ : Tx Unit := assertAcceptingNativeTokens
 
-contract dispatch [raw fulfillBasicOrder "fulfillBasicOrder((address,uint256,uint256,address,address,address,uint256,uint256,uint8,uint256,uint256,bytes32,uint256,bytes32,bytes32,uint256,(uint256,address)[],bytes))(bool)", raw fulfillBasicOrder_efficient_6GL6yc "fulfillBasicOrder_efficient_6GL6yc((address,uint256,uint256,address,address,address,uint256,uint256,uint8,uint256,uint256,bytes32,uint256,bytes32,bytes32,uint256,(uint256,address)[],bytes))(bool)", incrementCounter "incrementCounter()(uint256)", getOrderStatus "getOrderStatus(bytes32)(bool,bool,uint256,uint256)", getCounter "getCounter(address)(uint256)", information "information()(string,bytes32,address)",
-  getContractOffererNonce "getContractOffererNonce(address)(uint256)", name "name()(string)"] receive receive_
+contract dispatch [
+  raw fulfillBasicOrder "fulfillBasicOrder((address,uint256,uint256,address,address,address,uint256,uint256,uint8,uint256,uint256,bytes32,uint256,bytes32,bytes32,uint256,(uint256,address)[],bytes))(bool)",
+  raw fulfillBasicOrder_efficient_6GL6yc "fulfillBasicOrder_efficient_6GL6yc((address,uint256,uint256,address,address,address,uint256,uint256,uint8,uint256,uint256,bytes32,uint256,bytes32,bytes32,uint256,(uint256,address)[],bytes))(bool)",
+  incrementCounter "incrementCounter()(uint256)",
+  getOrderStatus "getOrderStatus(bytes32)(bool,bool,uint256,uint256)",
+  getCounter "getCounter(address)(uint256)",
+  information "information()(string,bytes32,address)",
+  getContractOffererNonce "getContractOffererNonce(address)(uint256)",
+  raw cancel "cancel((address,address,(uint8,address,uint256,uint256,uint256)[],(uint8,address,uint256,uint256,uint256,address)[],uint8,uint256,uint256,bytes32,uint256,bytes32,uint256)[])(bool)",
+  raw validate "validate(((address,address,(uint8,address,uint256,uint256,uint256)[],(uint8,address,uint256,uint256,uint256,address)[],uint8,uint256,uint256,bytes32,uint256,bytes32,uint256),bytes)[])(bool)",
+  raw getOrderHash "getOrderHash((address,address,(uint8,address,uint256,uint256,uint256)[],(uint8,address,uint256,uint256,uint256,address)[],uint8,uint256,uint256,bytes32,uint256,bytes32,uint256))(bytes32)",
+  __activateTstore "__activateTstore()()",
+  name "name()(string)"] receive receive_
 
 /-! ### Deployment -/
 
