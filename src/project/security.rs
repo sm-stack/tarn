@@ -1811,14 +1811,18 @@ theorem reverts : Tx.Reverts .any wide (fun _ _ => .reverts [] : Tx Unit) := fun
 theorem finiteCall (xs : List Nat) :
     Tx.Succeeds .any (fun cd _ => ∀ a ∈ xs, key cd a ≠ 0) dispatch (fun _ _ out _ => out = [1]) :=
   fun _ _ _ => rfl
+def senderHash : Tx Nat := fun cd s => .pure (hashPair cd cd.sender 3) s
+theorem hashedResult : Tx.Succeeds .any (fun _ _ => True) senderHash
+    (fun cd _ out _ => out = hashPair cd cd.sender 3) := fun _ _ _ => rfl
 theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
 "#).unwrap();
     let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
-    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 17, "{log}");
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 18, "{log}");
     assert_eq!(log.matches("hash under an unbounded binder").count(), 10, "{log}");
     for name in ["diagonal", "nested", "universalList", "orderedList", "succeeds", "onSuccess", "reverts"] {
         assert!(log.contains(&format!("WARNING {name} has a hash under an unbounded binder")), "{log}");
     }
+    assert!(!log.contains("WARNING hashedResult"), "{log}");
     assert!(log.contains("WARNING listLength has a hash under an unbounded binder in premise _h (binder xs)"), "{log}");
     assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
     assert!(!log.contains("Claim hidden") && !log.contains("Claim Global.disjoint "), "{log}");
@@ -1829,7 +1833,7 @@ theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
     assert!(bad.contains("REFUSED universalList"), "{bad}");
     assert!(bad.contains("REFUSED diagonal") && bad.contains("REFUSED succeeds"), "{bad}");
     tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--claim", "Spec.linked",
-        "--claim", "Spec.fixedList", "--claim", "Spec.finiteCall", "--strict-axioms"], true);
+        "--claim", "Spec.fixedList", "--claim", "Spec.finiteCall", "--claim", "Spec.hashedResult", "--strict-axioms"], true);
 }
 
 #[test]

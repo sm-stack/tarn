@@ -286,12 +286,24 @@ private def project (env : Environment) (n : Name) : Bool :=
   | none => false
   | some i => ![`Init, `Std, `Lean, `Tarn].contains env.header.moduleNames[i.toNat]!.getRoot
 
+private def methodClaim (n : Name) : Bool :=
+  [`Tarn.Tx.Tx.Succeeds, `Tarn.Tx.Tx.OnSuccess, `Tarn.Tx.Tx.Keeps, `Tarn.Tx.Tx.Reverts,
+   `Tarn.Tx.Tx.RevertsWith, `Tarn.Tx.Tx.Refines, `Tarn.Tx.Tx.RefinesTotal].contains n
+
+/-- All method claims take P after the implicit result type and allowed
+    answers (or the invariant I for Keeps). Keeps also assumes I initially. -/
+private def methodInputs (n : Name) (e : Expr) : Array Expr :=
+  if e.getAppNumArgs < 3 then #[]
+  else if n == `Tarn.Tx.Tx.Keeps then #[e.getArg! 1, e.getArg! 2]
+  else #[e.getArg! 2]
+
 private partial def usesHash (env : Environment) (x : FVarId) (e : Expr) (seen : NameSet := {}) : Bool := Id.run do
   unless e.containsFVar x do return false
   if let some n := e.getAppFn.constName? then
     if [`Tarn.Tx.hashPair, `Tarn.keccakOf, `Tarn.Chain.hash].contains n then
       -- The first argument supplies the hash function, not the input.
       return e.getAppArgs.any (·.containsFVar x) (start := 1)
+    if methodClaim n then return (methodInputs n e).any (usesHash env x · seen)
     if project env n && !seen.contains n then
       if let some (.defnInfo d) := env.find? n then
         if usesHash env x (d.value.beta e.getAppArgs) (seen.insert n) then return true
@@ -326,10 +338,6 @@ private partial def restricted (pending : Array FVarId) (x : FVarId) (t : Expr) 
     named l r || named r l
   else false
 
-private def methodClaim (n : Name) : Bool :=
-  [`Tarn.Tx.Tx.Succeeds, `Tarn.Tx.Tx.OnSuccess, `Tarn.Tx.Tx.Keeps, `Tarn.Tx.Tx.Reverts,
-   `Tarn.Tx.Tx.RevertsWith, `Tarn.Tx.Tx.Refines, `Tarn.Tx.Tx.RefinesTotal].contains n
-
 private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := {})
     (outer : Array FVarId := #[]) : MetaM (Array String) := do
   let e := e.consumeMData.headBeta
@@ -361,7 +369,13 @@ private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := 
   if e.isAppOf ``Not then return ← unbounded env e.appArg! seen outer
   if let .letE _ _ v b _ := e then return ← unbounded env (b.instantiate1 v) seen outer
   let some n := e.getAppFn.constName? | return #[]
-  if seen.contains n || !(project env n || methodClaim n) then return #[]
+  if methodClaim n then
+    let mut out := #[]
+    for p in methodInputs n e do
+      out := out ++ (← forallTelescope (← inferType p) fun args _ => do
+        unbounded env (← mkForallFVars args (mkAppN p args)) seen outer)
+    return out
+  if seen.contains n || !project env n then return #[]
   match env.find? n with
   | some (.defnInfo d) => unbounded env (d.value.beta e.getAppArgs) (seen.insert n) outer
   | some (.inductInfo d) =>
