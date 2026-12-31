@@ -1767,11 +1767,16 @@ private theorem hidden : True := True.intro
 theorem visible : True := True.intro
 theorem visible._proof_1 : True := True.intro
 theorem proof_1 (p : Prop) : p ∨ ¬p := Classical.em p
+theorem f.eq_2 (p : Prop) : p ∨ ¬p := Classical.em p
+def f (n : Nat) := n
 "#).unwrap();
     let log = tarn(tmp.path(), &["audit", "--claims", "Spec", "--strict-axioms"], false);
     assert!(log.contains("Claim visible ") && log.contains("Claim visible._proof_1 "), "{log}");
     assert!(!log.contains("Claim hidden "), "{log}");
-    assert!(log.contains("Claim proof_1 ") && log.contains("proof_1 rests on axioms that are not allowed"), "{log}");
+    for name in ["proof_1", "f.eq_2"] {
+        assert!(log.contains(&format!("Claim {name} ")), "{log}");
+        assert!(log.contains(&format!("{name} rests on axioms that are not allowed")), "{log}");
+    }
 }
 
 #[test]
@@ -1793,6 +1798,9 @@ theorem named (cd : TxCall) (xs : List Nat) (account : Option Tarn.Address)
 theorem badBound (cd : TxCall) (_h : ∀ a, key cd a < 12 → key cd a ≠ 0) : True := True.intro
 theorem diagonal (cd : TxCall) (_h : ∀ a b, a = b → key cd a ≠ 0) : True := True.intro
 theorem nested (cd : TxCall) (_h : ∀ b, True ∧ ∀ a, a = b → key cd a ≠ 0) : True := True.intro
+theorem universalList (cd : TxCall) (_h : ∀ xs : List Nat, ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem orderedList (cd : TxCall) (_h : ∀ xs : List Nat, xs < [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem fixedList (cd : TxCall) (_h : ∀ xs : List Nat, xs = [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
 theorem linked (cd : TxCall) (xs : List Nat)
     (_h : ∀ a b, a = b → b ∈ xs → key cd a ≠ 0) : True := True.intro
 def wide (cd : TxCall) (_ : Own) : Prop := ∀ a, key cd a ≠ 0
@@ -1805,19 +1813,20 @@ theorem finiteCall (xs : List Nat) :
 theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
 "#).unwrap();
     let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
-    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 13, "{log}");
-    assert_eq!(log.matches("hash under an unbounded binder").count(), 7, "{log}");
-    for name in ["diagonal", "nested", "succeeds", "onSuccess", "reverts"] {
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 16, "{log}");
+    assert_eq!(log.matches("hash under an unbounded binder").count(), 9, "{log}");
+    for name in ["diagonal", "nested", "universalList", "orderedList", "succeeds", "onSuccess", "reverts"] {
         assert!(log.contains(&format!("WARNING {name} has a hash under an unbounded binder")), "{log}");
     }
     assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
-    assert!(!log.contains("Claim hidden"));
+    assert!(!log.contains("Claim hidden") && !log.contains("Claim Global.disjoint "), "{log}");
     let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--claim", "Spec.diagonal",
-        "--claim", "Spec.succeeds", "--strict-axioms"], false);
+        "--claim", "Spec.universalList", "--claim", "Spec.succeeds", "--strict-axioms"], false);
     assert!(bad.contains("unbounded binder in premise _bad"), "{bad}");
+    assert!(bad.contains("REFUSED universalList"), "{bad}");
     assert!(bad.contains("REFUSED diagonal") && bad.contains("REFUSED succeeds"), "{bad}");
     tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--claim", "Spec.linked",
-        "--claim", "Spec.finiteCall", "--strict-axioms"], true);
+        "--claim", "Spec.fixedList", "--claim", "Spec.finiteCall", "--strict-axioms"], true);
 }
 
 #[test]

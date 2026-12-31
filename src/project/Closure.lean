@@ -299,11 +299,14 @@ private partial def usesHash (env : Environment) (x : FVarId) (e : Expr) (seen :
   | .mdata _ b | .proj _ _ b => return usesHash env x b seen
   | _ => return false
 
+private def keyType (t : Expr) : Bool :=
+  [`Nat, `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.Word256].any t.isAppOf
+
 private def keyArg (x : FVarId) (e : Expr) : Bool :=
   let e := e.consumeMData
   e == .fvar x || ((e.isAppOf `Tarn.Address.val || e.isAppOf `Tarn.Word256.val) && e.appArg! == .fvar x)
 
-/-- A restriction must be independent of all keys still being quantified.
+/-- A restriction must be independent of all still unbounded variables.
     A cycle of equalities has no first finite bound. -/
 private partial def restricted (pending : Array FVarId) (x : FVarId) (t : Expr) : Bool :=
   let t := t.consumeMData
@@ -314,7 +317,8 @@ private partial def restricted (pending : Array FVarId) (x : FVarId) (t : Expr) 
   else if t.isAppOfArity ``Membership.mem 5 then
     args[1]!.isAppOf ``List && independent args[3]! && keyArg x args[4]!
   else if t.isAppOf ``LT.lt || t.isAppOf ``LE.le then
-    args.size ≥ 2 && keyArg x args[args.size-2]! && independent args.back!
+    -- A lexicographic upper bound on a list does not bound its elements.
+    args.size == 4 && keyType args[0]! && keyArg x args[2]! && independent args[3]!
   else if let some (_,l,r) := t.eq? then
     let named := fun a b => (keyArg x a || (a.isAppOf ``Option.some && keyArg x a.appArg!)) && independent b
     named l r || named r l
@@ -336,18 +340,21 @@ private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := 
         let t ← inferType x
         if ← isProp t then
           guards := guards.push t
-        else if [`Nat, `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.Word256].any t.isAppOf then
+        else if keyType t then
           keys := keys.push x.fvarId!
-      -- Only propagate bounds from keys already proved finite.
-      for _ in [:keys.size] do
-        let pending := outer ++ keys
-        let next := keys.filter fun x => !guards.any (restricted pending x)
-        if next.size == keys.size then break
-        keys := next
-      let pending := outer ++ keys
+      -- A list quantified in this premise can contain any key. Propagate
+      -- bounds only from fixed inputs or binders already proved finite.
+      let mut univBinders := xs.map (·.fvarId!)
+      for _ in [:univBinders.size] do
+        let pending := outer ++ univBinders
+        let next := univBinders.filter fun x => !guards.any (restricted pending x)
+        if next.size == univBinders.size then break
+        univBinders := next
+      let pending := outer ++ univBinders
       for guard in guards do
         bad := bad ++ (← unbounded env guard seen pending)
       for x in keys do
+        unless univBinders.contains x do continue
         if usesHash env x body || guards.any (usesHash env x ·) then
           bad := bad.push (toString (← ppExpr (.fvar x)))
       return bad ++ (← unbounded env body seen pending)
@@ -401,15 +408,15 @@ def publicClaims (m : Name) : MetaM Unit := do
   for c in env.header.moduleData[i.toNat]!.constants do
     let .thmInfo t := c | continue
     let n := t.name
-    -- Mirror the build check using metadata, never a prefix or suffix of the name.
     if isPrivateName n || isAuxRecursor env n || isNoConfusion env n ||
-        (env.getProjectionFnInfo? n).isSome || Meta.Match.isMatchEqnTheorem env n then continue
-    if n.isInternal && env.contains n.getPrefix &&
-        (declRangeExt.find? (level := .server) env n).isNone &&
-        (declRangeExt.find? (level := .exported) env n).isNone then continue
-    -- The local equation extension need not survive an asynchronous proof.
-    if isReservedName env n && (Meta.declFromEqLikeName env n).isSome then continue
-    if ← withEnv env (Meta.isEqnThm n) then continue
+        (env.getProjectionFnInfo? n).isSome then continue
+    -- As in axioms_within, an authored range takes precedence over a
+    -- reservation made by a later definition.
+    if (← withEnv env (findDeclarationRangesCore? n)).isNone then
+      if n.isInternal && env.contains n.getPrefix then continue
+      if Meta.Match.isMatchEqnTheorem env n then continue
+      if isReservedName env n && (Meta.declFromEqLikeName env n).isSome then continue
+      if ← withEnv env (Meta.isEqnThm n) then continue
     names := names.push n.toString
   IO.println s!"PublicClaims {(toJson (names.qsort (· < ·))).compress}"
 

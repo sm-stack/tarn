@@ -27,7 +27,20 @@ axioms_within [propext, Quot.sound] for visible extensional
 #guard_msgs in
 axioms_within [Quot.sound] for proof_1 visible extensional
 
+-- Lean reserves this name only after the definition is added.
+theorem f.eq_2 (x y : Prop) (h : x ↔ y) : x = y := propext h
+def f (n : Nat) := n
+
+/-- error: missing public theorem SpecChecks.f.eq_2 in axioms_within -/
+#guard_msgs in
 axioms_within [propext, Quot.sound] for visible extensional proof_1
+  Tarn.Tx.SlotsApart.fits Tarn.Tx.SlotsApart.«exists»
+
+/-- error: SpecChecks.f.eq_2 depends on propext, outside the allowed set -/
+#guard_msgs in
+axioms_within [Quot.sound] for f.eq_2 visible extensional proof_1
+
+axioms_within [propext, Quot.sound] for visible extensional proof_1 f.eq_2
   Tarn.Tx.SlotsApart.fits Tarn.Tx.SlotsApart.«exists»
 
 end SpecChecks
