@@ -346,7 +346,8 @@ const FAST: &str = "--fast";
 /// modules `bundled`. An audit keeps the objects of these and Statements, and
 /// goes by this list wherever it has to know them.
 pub(super) fn written(witness: &str, bundled: Vec<String>) -> Vec<String> {
-    [parts::modules(witness), vec![beside(witness, "Creation")], bundled].concat()
+    let runs = bundled.iter().map(String::as_str).filter(|name| name.ends_with("Runs"));
+    [parts::modules(witness, runs), vec![beside(witness, "Creation")], bundled].concat()
 }
 
 /// The module `name` where `witness` is.

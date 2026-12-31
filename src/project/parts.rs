@@ -165,7 +165,7 @@ impl Parts {
                     }
                 }
             }
-            return Ok(modules(&self.witness));
+            return Ok(modules(&self.witness, self.bundle.iter().map(|proof| proof.name.as_str())));
         }
         let last = last(&self.witness);
         if last == 0 {
@@ -180,7 +180,7 @@ impl Parts {
                 return again(file, "is not what tarn build writes for src/Statements.lean");
             }
         }
-        Ok(modules(&self.witness))
+        Ok(modules(&self.witness, self.bundle.iter().map(|proof| proof.name.as_str())))
     }
 }
 
@@ -213,16 +213,39 @@ fn batches(modules: &[String], jobs: usize, mut build: impl FnMut(&[&str]) -> Re
     Ok(())
 }
 
-/// Only rebuild proof siblings imported by the requested claims, including
-/// the per-facet and router siblings of a bundled proof.
+/// A claim checks Lean sources even when no deployment artifacts exist.
+/// Use the imported module names directly, including when a claim imports
+/// just a single part. Each sibling depends only on the common data.
+fn proof_inputs<'a>(witness: &str, reached: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let base = format!("{witness}.");
+    let bundle = format!("{}Bundled.", witness.strip_suffix("Witness").unwrap_or_default());
+    let mut data = Vec::new();
+    let mut siblings = Vec::new();
+    for name in reached {
+        let suffix = name.strip_prefix(&base).or_else(|| {
+            let local = name.strip_prefix(&bundle)?;
+            let (run, suffix) = local.split_once("Runs")?;
+            if run == "Router" || run.strip_prefix("Facet").is_some_and(|n| n.parse::<usize>().is_ok()) {
+                Some(suffix)
+            } else {
+                None
+            }
+        });
+        match suffix {
+            Some("Code" | "Data") => data.push(name.to_owned()),
+            Some(s) if s.strip_prefix("Part").is_some_and(|n| n.parse::<usize>().is_ok()) =>
+                siblings.push(name.to_owned()),
+            _ => {}
+        }
+    }
+    data.extend(siblings);
+    data
+}
+
 pub(super) fn rebuild(witness: &str, roots: &[&str]) -> Result<()> {
-    let mut generated = modules(witness);
-    generated.pop(); // The witness itself is built with the requested target.
-    if generated.is_empty() { return Ok(()); }
     let own = imports::Own::read()?;
     let reached = own.reached(roots);
-    generated.retain(|name| reached.contains_key(name.as_str()));
-    build_modules(&generated)
+    build_modules(&proof_inputs(witness, reached.keys().copied()))
 }
 
 fn runs(witness: &str, count: usize) -> impl Iterator<Item = String> {
@@ -291,17 +314,15 @@ impl RunProof {
 }
 
 /// The module `witness` after those that it says it is divided into.
-pub(super) fn modules(witness: &str) -> Vec<String> {
+pub(super) fn modules<'a>(witness: &str, proofs: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut modules = vec![];
     if data(witness) != witness {
         modules.push(code(witness));
         modules.extend((0..=last(witness)).map(|i| part(witness, i)));
     }
-    if let Ok(Some(facets)) = facets::read() {
-        for name in runs(witness, facets.len()) {
-            let count = run_count(&name);
-            if count > 0 { modules.extend((0..=count).map(|i| run_part(&name, i))); }
-        }
+    for name in proofs {
+        let count = run_count(name);
+        if count > 0 { modules.extend((0..=count).map(|i| run_part(name, i))); }
     }
     modules.push(witness.into());
     modules
@@ -349,6 +370,19 @@ pub(super) fn data(witness: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_siblings_need_no_deployment_files() {
+        let inputs = proof_inputs("Lib.Witness", [
+            "Lib.Bundled.Facet12RunsPart2", "Lib.Bundled.Facet12RunsData",
+            "Lib.Bundled.RouterRunsPart1", "Lib.Bundled.RouterRunsData",
+            "Lib.Bundled.RouterRuns", "Other.Bundled.RouterRunsPart1", "Lib.Bundled.Theorem",
+        ]);
+        assert_eq!(inputs, ["Lib.Bundled.Facet12RunsData", "Lib.Bundled.RouterRunsData",
+            "Lib.Bundled.Facet12RunsPart2", "Lib.Bundled.RouterRunsPart1"]);
+        assert_eq!(proof_inputs("Witness", ["Witness.Part1", "Witness.Code", "Witness.Data", "Witness"]),
+            ["Witness.Code", "Witness.Data", "Witness.Part1"]);
+    }
 
     #[test]
     fn a_clean_audit_bounds_siblings_and_stops_before_a_failed_join() {

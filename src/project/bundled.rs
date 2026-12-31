@@ -329,3 +329,51 @@ fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
     assert!(failed.contains("Bundled/Facet0Runs.lean:") && failed.contains("missingFacetProof"), "{failed}");
     assert!(!failed.contains("fresh Tx replay passed"), "{failed}");
 }
+
+/// A claim travels with its Lean sources. Even without a deployable bundle,
+/// no final Lake target may be the first to build the proof siblings.
+#[test]
+fn claim_builds_reachable_siblings_without_deployment_artifacts() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    let src = dir.join("src");
+    let bundle = src.join("Bundled");
+    fs::create_dir(&bundle).unwrap();
+    fs::write(src.join("Statements.lean"), "import Bundled.RouterRuns\nimport Bundled.Facet0Runs\ntheorem Bundled.bytecode : True := trivial\n").unwrap();
+    for run in ["RouterRuns", "Facet0Runs", "Facet1Runs"] {
+        fs::write(bundle.join(format!("{run}Data.lean")), "import Init\n").unwrap();
+        let mut imports = String::new();
+        for i in 1..=3 {
+            fs::write(bundle.join(format!("{run}Part{i}.lean")), format!("import Bundled.{run}Data\n")).unwrap();
+            imports.push_str(&format!("import Bundled.{run}Part{i}\n"));
+        }
+        fs::write(bundle.join(format!("{run}.lean")), imports).unwrap();
+    }
+    let wrapper = dir.join("lake");
+    fs::write(&wrapper, "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nPATH=$ORIGINAL_PATH exec lake \"$@\"\n").unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let log = dir.join("targets");
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::env::join_paths([dir].into_iter().map(Path::to_path_buf).chain(std::env::split_paths(&path))).unwrap();
+    for missing_hex in [false, true] {
+        if missing_hex {
+            fs::create_dir(dir.join("out")).unwrap();
+            fs::write(dir.join("out/facets.json"), r#"[{"address":"0x0","selectors":[],"code":"Facet0.hex"}]"#).unwrap();
+        }
+        fs::write(&log, "").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+            .env("PATH", &paths).env("ORIGINAL_PATH", &path).env("LOG", &log).env("LEAN_NUM_THREADS", "1")
+            .args(["audit", "--claim", "Statements.Bundled.bytecode"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let commands = fs::read_to_string(&log).unwrap();
+        let (before, _) = commands.split_once("build +Statements").expect("claim target");
+        for run in ["RouterRuns", "Facet0Runs"] {
+            for i in 1..=3 {
+                assert!(before.lines().any(|line| line.ends_with(&format!("build +Bundled.{run}Part{i}"))), "{commands}");
+            }
+        }
+        assert!(!commands.contains("Facet1Runs"), "{commands}");
+    }
+}
