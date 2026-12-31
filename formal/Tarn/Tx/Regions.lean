@@ -377,6 +377,70 @@ private theorem aliased_eval (hn : named 0 g = true) (ex : Extra) (K : Tail) (o 
       rw [value_bind hn (Nat.blt_eq.mp (List.all_eq_true.mp hy p (mem p List.mem_cons_self)))]
       exact keep y hy
 
+/-- A turn may tail-call a procedure, but every control edge must
+    reach a valid label and return through the supplied continuation. -/
+def Exit.returning (next : Nat → Bool) : Exit → Bool
+  | .stop => false
+  | .back => true
+  | .goto t => next t
+  | .branch _ a b | .call a b .. => next a && next b
+
+def returning : List Block → Nat → Bool
+  | [],_ => false
+  | b::bs,t => cond (Nat.beq t bs.length) (b.exit.returning (returning bs)) (returning bs t)
+
+/-- The blocks from a label on do what their flow does. `K` is what follows the
+    region that they are in, and `k` its flow. -/
+private theorem calls_to (hn : named 0 g = true) (far : ∀ j ∈ ids, g.length ≤ j) (ex : Extra) (last : Tail) : ∀ (bs : List Block),
+    (∀ b ∈ bs, ∀ f r ps xs, b.exit = .call f r ps xs → ∀ p ∈ ps, g.length ≤ p → p ∈ ids) →
+    ∀ (t : Nat) (k : Flow) (K : Tail), wired g.length ids bs t k = true →
+    (last = (fun _ _ => .halts) ∨ returning bs t = true) →
+    (∀ e e' s, Same ids e e' → K e' s = k.eval (value g cd) cd ex last e s) →
+    ∀ e e' s, Same ids e e' → evalFrom (value g cd) cd ex bs t K e' s =
+      (spliced g.length bs t k).eval (value g cd) cd ex last e s
+  | [],_,_,_,_,_,done,_,_,_,_,_ => by
+    rcases done with rfl | h
+    · rfl
+    · cases h
+  | b::bs,all,t,k,K,ok,done,hk,e,e',s,he => by
+    have rest := calls_to hn far ex last bs fun b m => all b (List.mem_cons_of_mem _ m)
+    unfold wired at ok
+    unfold returning at done
+    unfold evalFrom spliced
+    split
+    · rename_i eq
+      rw [show Nat.beq t bs.length = true from Nat.beq_eq.mpr eq,Bool.cond_true] at ok done ⊢
+      simp only [Bool.and_eq_true] at ok
+      obtain ⟨⟨apart,hands⟩,ok⟩ := ok
+      rw [splice_eval _ _ _ _ _ ex hands]
+      refine (quiet_eval (ids := ids) (fun h => quiet_value hn far h) b.body ex _ _ apart (fun e e' s he => ?_) e e' s he).symm
+      cases hx : b.exit with
+      | stop =>
+        rw [hx] at done
+        rcases done with rfl | h
+        · rfl
+        · cases h
+      | back => exact (hk e e' s he).symm
+      | goto t => rw [hx] at ok done; exact (rest t k K ok done hk e e' s he).symm
+      | branch i x y =>
+        simp only [hx,Exit.returning,Bool.and_eq_true] at done
+        simp only [hx,Exit.wired,Bool.and_eq_true] at ok
+        simp only [Exit.eval,Exit.whole,Flow.eval,quiet_value (cd := cd) hn far he]
+        split
+        · exact (rest y k K ok.2 (done.imp_right And.right) hk e e' s he).symm
+        · exact (rest x k K ok.1 (done.imp_right And.left) hk e e' s he).symm
+      | call f r ps xs =>
+        simp only [hx,Exit.returning,Bool.and_eq_true] at done
+        simp only [hx,Exit.wired,Bool.and_eq_true] at ok
+        obtain ⟨⟨⟨len,args⟩,inner⟩,after⟩ := ok
+        simp only [Exit.eval,Exit.whole]
+        rw [quiet_value (cd := cd) hn far he]
+        exact (aliased_eval hn ex _ e ps _ (fun e e' s he => rest f _ _ inner (done.imp_right And.left) (fun e e' s he => rest r k K after (done.imp_right And.right) hk e e' s he) e e' s he)
+          s ps xs e e' (fun _ m => m) (all b List.mem_cons_self f r ps xs hx) args (Nat.eq_of_beq_eq_true len) (fun _ _ => rfl) he).symm
+    · rename_i ne
+      rw [show Nat.beq t bs.length = false from Bool.eq_false_iff.mpr fun h => ne (Nat.beq_eq.mp h),Bool.cond_false] at ok done ⊢
+      exact rest t k K ok done hk e e' s he
+
 /-- The blocks from a label on do what their flow does. `K` is what follows the
     region that they are in, and `k` its flow. -/
 theorem calls_eval (hn : named 0 g = true) (far : ∀ j ∈ ids, g.length ≤ j) (ex : Extra) : ∀ (bs : List Block),
@@ -384,39 +448,8 @@ theorem calls_eval (hn : named 0 g = true) (far : ∀ j ∈ ids, g.length ≤ j)
     ∀ (t : Nat) (k : Flow) (K : Tail), wired g.length ids bs t k = true →
     (∀ e e' s, Same ids e e' → K e' s = k.eval (value g cd) cd ex (fun _ _ => .halts) e s) →
     ∀ e e' s, Same ids e e' → evalFrom (value g cd) cd ex bs t K e' s =
-      (spliced g.length bs t k).eval (value g cd) cd ex (fun _ _ => .halts) e s
-  | [],_,_,_,_,_,_,_,_,_,_ => rfl
-  | b::bs,all,t,k,K,ok,hk,e,e',s,he => by
-    have rest := calls_eval hn far ex bs fun b m => all b (List.mem_cons_of_mem _ m)
-    unfold wired at ok
-    unfold evalFrom spliced
-    split
-    · rename_i eq
-      rw [show Nat.beq t bs.length = true from Nat.beq_eq.mpr eq,Bool.cond_true] at ok ⊢
-      simp only [Bool.and_eq_true] at ok
-      obtain ⟨⟨apart,hands⟩,ok⟩ := ok
-      rw [splice_eval _ _ _ _ _ ex hands]
-      refine (quiet_eval (ids := ids) (fun h => quiet_value hn far h) b.body ex _ _ apart (fun e e' s he => ?_) e e' s he).symm
-      cases hx : b.exit with
-      | stop => rfl
-      | back => exact (hk e e' s he).symm
-      | goto t => rw [hx] at ok; exact (rest t k K ok hk e e' s he).symm
-      | branch i x y =>
-        simp only [hx,Exit.wired,Bool.and_eq_true] at ok
-        simp only [Exit.eval,Exit.whole,Flow.eval,quiet_value (cd := cd) hn far he]
-        split
-        · exact (rest y k K ok.2 hk e e' s he).symm
-        · exact (rest x k K ok.1 hk e e' s he).symm
-      | call f r ps xs =>
-        simp only [hx,Exit.wired,Bool.and_eq_true] at ok
-        obtain ⟨⟨⟨len,args⟩,inner⟩,after⟩ := ok
-        simp only [Exit.eval,Exit.whole]
-        rw [quiet_value (cd := cd) hn far he]
-        exact (aliased_eval hn ex _ e ps _ (fun e e' s he => rest f _ _ inner (fun e e' s he => rest r k K after hk e e' s he) e e' s he)
-          s ps xs e e' (fun _ m => m) (all b List.mem_cons_self f r ps xs hx) args (Nat.eq_of_beq_eq_true len) (fun _ _ => rfl) he).symm
-    · rename_i ne
-      rw [show Nat.beq t bs.length = false from Bool.eq_false_iff.mpr fun h => ne (Nat.beq_eq.mp h),Bool.cond_false] at ok ⊢
-      exact rest t k K ok hk e e' s he
+      (spliced g.length bs t k).eval (value g cd) cd ex (fun _ _ => .halts) e s :=
+  fun bs all t k K ok => calls_to hn far ex _ bs all t k K ok (.inl rfl)
 
 end splice
 
@@ -425,6 +458,23 @@ def recalls (bs : List Block) (a : Entry) : Bool :=
   let n := a.nodes.length
   decide (spliced n bs (bs.length-1) .pass = a.body.splice .pass) && wired n (extras n bs) bs (bs.length-1) .pass &&
     a.body.hands true
+
+private theorem extras_far (n : Nat) (bs : List Block) : ∀ j ∈ extras n bs, n ≤ j := by
+  intro j m
+  obtain ⟨b,_,m⟩ := List.mem_flatMap.mp m
+  cases hx : b.exit <;> rw [hx] at m <;> first | (cases m; done) | skip
+  have := (List.mem_filter.mp m).2
+  exact Nat.not_lt.mp fun lt => by rw [Nat.blt_eq.mpr lt] at this; cases this
+
+private theorem extras_cover (n : Nat) (bs : List Block) :
+    ∀ b ∈ bs, ∀ f r ps xs, b.exit = .call f r ps xs → ∀ p ∈ ps, n ≤ p → p ∈ extras n bs := by
+  intro b m f r ps xs hx p mp far
+  refine List.mem_flatMap.mpr ⟨b,m,?_⟩
+  rw [hx]
+  refine List.mem_filter.mpr ⟨mp,?_⟩
+  cases lt : Nat.blt p n
+  · rfl
+  · exact absurd (Nat.blt_eq.mp lt) (Nat.not_lt.mpr far)
 
 /-- Unfold just the requested procedure. The continuation need only agree
     on the words visible to its caller. Other procedures may retain calls. -/
@@ -437,18 +487,47 @@ theorem procedure_eval {g : Nodes} {bs : List Block} {t : Nat} {cd : TxCall} {ex
       (spliced g.length bs t k).eval (value g cd) cd ex (fun _ _ => .halts) := by
   funext e s
   refine calls_eval hn ?_ ex bs ?_ t k K ok hk e e s (.refl _ _)
-  · intro j m
-    obtain ⟨b,_,m⟩ := List.mem_flatMap.mp m
-    cases hx : b.exit <;> rw [hx] at m <;> first | (cases m; done) | skip
-    have := (List.mem_filter.mp m).2
-    exact Nat.not_lt.mp fun lt => by rw [Nat.blt_eq.mpr lt] at this; cases this
-  · intro b m f r ps xs hx p mp far
-    refine List.mem_flatMap.mpr ⟨b,m,?_⟩
-    rw [hx]
-    refine List.mem_filter.mpr ⟨mp,?_⟩
-    cases lt : Nat.blt p g.length
-    · rfl
-    · exact absurd (Nat.blt_eq.mp lt) (Nat.not_lt.mpr far)
+  · exact extras_far _ _
+  · exact extras_cover _ _
+
+/-- A turn can run a procedure graph and then bind its next state.
+    Both continuing and early exits use the original head's back edge.
+    A stop or a dangling callee cannot stand for that edge. -/
+theorem Head.procedure_turn {g : Nodes} {bs : List Block} {t : Nat} {cd : TxCall} {ex : Extra}
+    {h : Head} {ys : List Nat} (hn : named 0 g = true)
+    (ok : wired g.length (extras g.length bs) bs t (.next h.js ys) = true)
+    (done : returning bs t = true)
+    (live : h.js.all (!elem · (extras g.length bs)) = true)
+    (leave on : List Nat → Own → Run) :
+    evalFrom (value g cd) cd ex bs t ((Flow.next h.js ys).eval (value g cd) cd ex (h.back leave on)) =
+      (spliced g.length bs t (.next h.js ys)).eval (value g cd) cd ex (h.back leave on) := by
+  funext e s
+  have far := extras_far g.length bs
+  refine calls_to hn far ex _ bs (extras_cover _ _) t _ _ ok (.inr done) ?_ e e s (.refl _ _)
+  intro a b s same
+  simp only [Flow.eval,quiet_value (cd := cd) hn far same]
+  have after := same.assign h.js (ys.map (value g cd a))
+  have words := List.map_congr_left (l := h.js)
+    (fun j m => after.word (j := j) (out (by simpa using List.all_eq_true.mp live j m)))
+  unfold Head.back
+  rw [Head.left_same rfl words,words]
+
+/-- Run a returning program on each iteration, feeding the indicated
+    result nodes back to the loop's state words. -/
+def Head.runProcedure (h : Head) (g : Nodes) (cd : TxCall) (ex : Extra)
+    (bs : List Block) (t : Nat) (ys : List Nat) (rest : Tail) : Tail :=
+  h.eval (value g cd) (fun k =>
+    evalFrom (value g cd) cd ex bs t ((Flow.next h.js ys).eval (value g cd) cd ex k)) rest
+
+theorem Head.runProcedure_eq {g : Nodes} {bs : List Block} {t : Nat} {cd : TxCall} {ex : Extra}
+    {h : Head} {ys : List Nat} (hn : named 0 g = true)
+    (ok : wired g.length (extras g.length bs) bs t (.next h.js ys) = true)
+    (done : returning bs t = true)
+    (live : h.js.all (!elem · (extras g.length bs)) = true) (rest : Tail) :
+    h.runProcedure g cd ex bs t ys rest =
+      h.eval (value g cd) ((spliced g.length bs t (.next h.js ys)).eval (value g cd) cd ex) rest := by
+  unfold Head.runProcedure Head.eval
+  simp only [Head.procedure_turn hn ok done live]
 
 /-- A mix of residual calls and inlined sites implements the same program
     if both routings expand to the same flow over the same nodes. -/

@@ -57,3 +57,27 @@ private def checkProcedure : Except String Bool := do
 #guard checkProcedure.toOption == some true
 
 end TestLoop
+
+namespace ProcedureTurn
+open Tarn Tarn.Tx Tarn.Tx.DAG
+
+private def graph : Nodes := [.num 2,.wvar 1,.wvar 2,.wvar 3,.wvar 4,.op .add [2,4],.num 0]
+private def head : Head := ⟨1,6,0,0,0,[2],[6],false⟩
+private def turn : List Block :=
+  [⟨.pass,.call 2 3 [3,8] [1,0]⟩,⟨.pass,.back⟩,
+   ⟨.pass,.call 0 1 [4] [3]⟩,⟨.pass,.back⟩,⟨.pass,.back⟩]
+
+-- Every turn calls a helper that in turn calls a second helper.
+-- Slot eight is a return PC and cannot affect the carried word.
+example (cd : TxCall) (ex : Extra) (s : Own) :
+    head.runProcedure graph cd ex turn 4 [5] (fun e => Run.returns [e.word 2])
+      Kernel.noEnv s = Run.returns [1] s := by
+  rw [Head.runProcedure_eq (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)]
+  rfl
+
+example : returning [⟨.pass,.call 0 1 [] []⟩,⟨.pass,.back⟩,⟨.pass,.stop⟩] 2 = false := rfl
+example : returning [⟨.pass,.call 1 0 [] []⟩,⟨.pass,.back⟩] 1 = false := rfl
+example : returning [⟨.pass,.goto 0⟩] 0 = false := rfl
+/-- info: 'Tarn.Tx.DAG.Head.runProcedure_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Head.runProcedure_eq
+end ProcedureTurn
