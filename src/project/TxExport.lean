@@ -272,7 +272,8 @@ def main (args : List String) : IO Unit := do
           try
             graph.print
             unless sites.isEmpty do
-              for body in (procedure_bodies% _root_.@ENTRY@), i in [0:] do
+              let bodies := procedure_bodies% _root_.@ENTRY@
+              for body in bodies, i in [0:bodies.length] do
                 IO.println s!"PROC BODY {i} {body}"
               for site in sites do IO.println site.line
           finally discard <| IO.setStdout out
