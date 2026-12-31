@@ -1154,6 +1154,15 @@ fn lower_graph(
         if !live[id] {
             continue;
         }
+        // The complement is synthetic and has no source-level slot
+        // across an ordered fork or back edge. Reuse it within a block
+        // only, so a sibling turn cannot hoist it across a loop head.
+        if ordered {
+            use crate::graph::Effect::{Head, Join, Next, Pass, Quit, Select};
+            if matches!(ops[id], LOp::Effect(Head | Join | Select | Next(_) | Pass(_) | Quit(_), ..)) {
+                zeros.clear();
+            }
+        }
         let to: Vec<u32> = takes_reduced(&ops[id], word[id])
             .into_iter()
             .map(|(x, from_reduced)| if from_reduced { renumber_reduced[x as usize] } else { renumber[x as usize] })
@@ -1785,6 +1794,19 @@ mod tests {
         assert!(!branches("wmul 0 0", "W 32"));
         assert!(branches("wmul 0 0\nQ 0", "W 32"));
         assert!(branches("wmul 0 0", "keccak 0"));
+    }
+
+    #[test]
+    fn a_mask_complement_is_shared_only_inside_its_ordered_block() {
+        let p = crate::graph::parse("W 0\nW 32\nW 64\nZ 2\nU 0\nU 1\neffect Carry - 4\neffect Head 6 6\nS 6 0\n\
+            T 3 0 1\nT 3 1 0\neffect Log 7 9 10\nwadd 6 5\neffect Carry 11 12\neffect Next 13 13\n\
+            T 3 0 2\neffect Return 7 15\neffect Select 7 8 14 16\nO 17\n");
+        let low = lower_structured(&p.graph, &p.outputs, &[], &[]);
+        let complements: Vec<_> = low.ops.iter().enumerate().filter_map(|(id, op)|
+            (matches!(op, LOp::IsZero(_)) && low.origin[id] == u32::MAX).then_some(id)).collect();
+        let latch = low.at(14).unwrap() as usize;
+        assert_eq!(complements.len(), 2);
+        assert!(complements[0] < latch && latch < complements[1]);
     }
 
     #[test]
