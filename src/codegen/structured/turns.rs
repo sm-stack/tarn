@@ -305,48 +305,48 @@ fn input(low: &Lowered, v: u32) -> bool {
     matches!(low.ops[v as usize], LOp::Input(_) | LOp::Word(_))
 }
 
-/// Has each word of the call that the head of a loop keeps loaded for each
-/// operation that reads it from there on, and gives those words. A load costs
-/// a call 3 gas more than a DUP, and its slot is free through every turn.
-pub(super) fn reload(low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, ops: &mut [Vec<Op>], prologue: &mut Vec<Op>, values: &mut u32) -> HashSet<u32> {
-    let above: HashMap<usize, usize> = arms.iter().flat_map(|(&id, &(a, b))| [(a, region[id]), (b, region[id])]).collect();
-    // What a turn or a way out gives a carried word comes from the stack, and
-    // so does the test of a branch.
-    let given: HashSet<u32> = low.ops.iter().filter_map(|op| match *op {
-        LOp::Ite(c, ..) => Some(vec![c]),
-        LOp::Effect(Next(head) | Quit(head), xs, _) => {
-            let LOp::Effect(_, first, _) = low.ops[head as usize] else { return None };
-            let count = own(low, &first).len();
-            Some(xs.words()[..count].to_vec())
-        }
+/// Reload immutable calldata at its readers instead of carrying it
+/// through a deep loop. Rewrite the entire live range: an operation
+/// earlier in graph order can run in the continuation of a later head.
+/// Reads implicit in control flow must still have their original slot.
+pub(super) fn reload(low: &Lowered, ops: &mut [Vec<Op>], prologue: &mut Vec<Op>, values: &mut u32) -> HashSet<u32> {
+    let mut found: HashSet<u32> = low.ops.iter().filter_map(|op| match *op {
+        LOp::Effect(Head, first, _) => Some(first.words()),
         _ => None,
-    }).flatten().collect();
-    let mut found = HashSet::new();
-    for (at, &head) in order.iter().enumerate() {
-        let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
-        let words: BTreeSet<u32> = first.words().into_iter().filter(|&v| input(low, v) && !given.contains(&v)).collect();
-        for &id in &order[at..] {
-            let within = std::iter::successors(Some(region[id]), |r| above.get(r).copied()).any(|r| r == region[head]);
-            if !within { continue; }
-            for op in std::mem::take(&mut ops[id]) {
-                let mut op = op;
-                for &v in &words {
-                    if op.result == Some(v) || !op.req.contains(&v) { continue; }
-                    let (LOp::Input(offset) | LOp::Word(offset)) = low.ops[v as usize] else { unreachable!() };
-                    ops[id].push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(*values), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
-                    op.req.iter_mut().filter(|x| **x == v).for_each(|x| *x = *values);
-                    *values += 1;
-                }
-                ops[id].push(op);
+    }).flatten().filter(|&v| input(low, v)).collect();
+    for op in &low.ops {
+        match *op {
+            LOp::Ite(c, x, y) => {
+                for v in [c, x, y] { found.remove(&v); }
             }
+            LOp::Effect(Next(head) | Quit(head), xs, _) => {
+                let LOp::Effect(_, first, _) = low.ops[head as usize] else { continue };
+                for v in xs.words().into_iter().take(own(low, &first).len()) { found.remove(&v); }
+            }
+            _ => {}
         }
-        found.extend(words);
     }
-    // What nothing reads any more is not loaded before the loop.
-    let read: HashSet<u32> = ops.iter().flatten().chain(prologue.iter()).flat_map(|op| op.values().collect::<Vec<_>>())
-        .chain(low.ops.iter().filter_map(|op| match *op { LOp::Ite(c, ..) => Some(c), _ => None })).collect();
-    let idle = |op: &Op| op.tail == [0x35] && op.result.is_some_and(|v| found.contains(&v) && !read.contains(&v));
-    ops.iter_mut().chain([prologue]).for_each(|ops| ops.retain(|op| !idle(op)));
+    for x in low.outputs.iter().chain(low.requires.iter().flat_map(|q| std::iter::once(&q.0).chain(&q.2))) {
+        found.remove(x);
+    }
+    for lp in low.loops.iter().filter(|lp| lp.count.is_some()) {
+        for x in lp.init.iter().chain(lp.count.iter()) { found.remove(x); }
+    }
+    let idle = |op: &Op| op.tail == [0x35] && op.result.is_some_and(|v| found.contains(&v));
+    for block in ops.iter_mut().chain([prologue]) {
+        block.retain(|op| !idle(op));
+        if !block.iter().any(|op| op.values().any(|v| found.contains(&v))) { continue; }
+        for mut op in std::mem::take(block) {
+            let loads: BTreeSet<_> = op.values().filter(|v| found.contains(v)).collect();
+            for v in loads {
+                let (LOp::Input(offset) | LOp::Word(offset)) = low.ops[v as usize] else { unreachable!() };
+                block.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(*values), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
+                op.req.iter_mut().filter(|x| **x == v).for_each(|x| *x = *values);
+                *values += 1;
+            }
+            block.push(op);
+        }
+    }
     found
 }
 

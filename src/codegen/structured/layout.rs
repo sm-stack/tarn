@@ -860,7 +860,11 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         }
         loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre, literals });
     }
-    let reloaded = if opt.mends { turns::reload(low, &order, region, arms, &mut ops, &mut prologue, &mut values) } else { HashSet::new() };
+    // Immutable calldata can be read again at the use site. Do this
+    // independently of the repair pass when a pressure-first caller
+    // would otherwise spill the same inputs around every turn.
+    let reload = opt.mends || opt.pressure && opt.under && turns::crowded(low);
+    let reloaded = if reload { turns::reload(low, &mut ops, &mut prologue, &mut values) } else { HashSet::new() };
     position.resize(values as usize, 0);
 
     // Allocate witness IDs after every real and synthetic stack value.

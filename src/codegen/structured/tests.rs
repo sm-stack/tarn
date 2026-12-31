@@ -1117,6 +1117,38 @@ fn a_long_stack_is_turned_into_the_layout_of_a_join_without_a_search() {
 }
 
 #[test]
+fn a_crowded_loop_can_reload_calldata_without_a_spill_schedule() {
+    let mut text = vec!["W 0".to_string(), "U 0".into(), "U 1".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let inputs: Vec<_> = (1..=24).map(|i| line(format!("W {}", i * 32))).collect();
+    let index = line("effect Carry - 1".into());
+    let sum = line(format!("effect Carry {index} 1"));
+    let head = line(format!("effect Head {sum} {index} {sum}"));
+    let test = line(format!("S {index} 0"));
+    let next = line(format!("wadd {index} 2"));
+    let total = inputs.iter().fold(sum, |acc, v| line(format!("wadd {acc} {v}")));
+    let given = line(format!("effect Carry {head} {next}"));
+    let last = line(format!("effect Carry {given} {total}"));
+    let turn = line(format!("effect Next {last} {given} {last}"));
+    let result = line(format!("wadd {sum} {}", inputs[0]));
+    let done = line(format!("effect Return {head} {result}"));
+    let fork = line(format!("effect Select {head} {test} {turn} {done}"));
+    line(format!("O {fork}"));
+
+    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    let opt = Options { pressure: true, under: true, ..Default::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    assert_eq!(built.head_stacks.len(), 1);
+    assert!(built.head_stacks[0].len() <= 4);
+    for n in [0u64, 1, 3] {
+        let input = std::iter::once(n).chain(1..=24).collect::<Vec<_>>();
+        let (out, ops) = traced(&built, &input);
+        assert_eq!(out.output, U256::from(300 * n + 1).to_be_bytes::<32>());
+        assert_eq!(ops["MSTORE"], 1);
+    }
+}
+
+#[test]
 fn a_turn_reads_words_that_lay_under_those_of_what_follows() {
     // Arrange: 14 products before a loop. A turn adds the first two, which lie
     // deepest, to a sum, and what follows the loop stores all of them.
