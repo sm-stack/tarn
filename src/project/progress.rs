@@ -165,6 +165,22 @@ fn own_notes(errors: &str) -> String {
     errors.split_inclusive('\n').filter(|line| !note(line.trim_end())).collect()
 }
 
+/// Keep a single status line even when several sibling builds finish
+/// between two reads of the Lake log.
+pub(super) fn sibling(target: &str) -> Result<()> {
+    if !std::io::stderr().is_terminal() { return lake_build(&[target]).map(drop); }
+    static ACTIVE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let update = |start| {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if start { active.push(target.to_owned()); } else { active.retain(|s| s != target); }
+        eprint!("\r\x1b[2K{:.100}", active.join("  "));
+    };
+    update(true);
+    let result = build_in(Path::new("."), &[target], true).map(drop);
+    update(false);
+    result
+}
+
 /// `lake build`, with each module as it is done: in place on a terminal and a
 /// line now and then in a log. Returns the log. The error is that of
 /// `run_command`, with the lines of the log that `own_lines` keeps.
@@ -173,6 +189,10 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
 }
 
 pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
+    build_in(dir, targets, false)
+}
+
+fn build_in(dir: &Path, targets: &[&str], sibling: bool) -> Result<String> {
     let mut cmd = lake_command();
     cmd.current_dir(dir);
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -195,6 +215,7 @@ pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
             break;
         }
         let Some(step) = step(&String::from_utf8_lossy(&log[start..])) else { continue };
+        if sibling { continue; }
         if terminal {
             eprint!("\r\x1b[2K{step:.70}");
             shown = true;

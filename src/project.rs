@@ -545,6 +545,7 @@ fn execute(args: &[String]) -> Result<()> {
 
 pub fn run(args: &[String]) {
     // Before any thread or child of this process.
+    parts::jobs();
     if env::var_os("LEAN_NUM_THREADS").is_none() {
         env::set_var("LEAN_NUM_THREADS", lean_threads(cpus()).to_string());
     }
