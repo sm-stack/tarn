@@ -45,7 +45,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 #[test]
 fn semantic_and_proved_files_have_the_same_scan() {
     let hole = concat!("sor", "ry");
-    for &(stem, ..) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Proved)) {
+    for &(stem, ..) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Optional | pins::Role::Proved)) {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();

@@ -1,5 +1,5 @@
 /- Graph operations shared by the ordered reader and the checker. -/
-import Tarn.Plain
+import Tarn.Bn254
 import Tarn.WordOp
 
 namespace Tarn.Kernel

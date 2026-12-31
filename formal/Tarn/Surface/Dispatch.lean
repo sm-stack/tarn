@@ -1,7 +1,7 @@
 /- Executable ABI semantics. The reader may specialize a closed table,
    provided the kernel checks equality with this interpreter. -/
 import Tarn.Surface.PreludeSpec
-import Tarn.DynamicReturnDef
+import Tarn.Surface.Return
 import Tarn.SolidityABI
 
 namespace Tarn.ABI

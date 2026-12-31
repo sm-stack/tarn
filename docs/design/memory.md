@@ -220,7 +220,7 @@ a loop ([chosen](../../tests/fixtures/control-arrays/chosen/src/Main.lean)).
 ## Response buffers
 
 A response can copy a dynamic slice after writing a fixed ABI head.
-[DynamicReturnDef](../../formal/Tarn/DynamicReturnDef.lean) uses byte length
+[Surface/Return](../../formal/Tarn/Surface/Return.lean) uses byte length
 `n % 2^248` before copying and padding each calldata slice.
 An oversized input wraps. Bound the length separately when wraparound
 would violate the intended contract.

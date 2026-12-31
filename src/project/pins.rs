@@ -1,20 +1,19 @@
 //! Reviewed files relative to formal/Tarn. Shared by the build and audit.
 use Role::*;
 
-/// What a pinned file is to a theorem, and what the audit does with its text
-/// besides its hash. `Semantic` and `Proved` have the same scan: a file that a
-/// statement or a Spec says something with is scanned, and so are the checker
-/// and the bounds beside it. One that defines elaborators, as Tx/Immutable and
-/// Tx/Constructor do, has its hash alone.
+/// Semantic and Optional separate the two reading tiers. Plain is also
+/// optional, with the stricter project scan. File groups below instead
+/// control which pins a frontend imports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Definitions that a statement or a Spec can name: a reviewer reads them.
-    /// Scanned by `source::library`.
+    /// Tier 1 compiler semantics, scanned by `source::library`.
     Semantic,
+    /// Tier 2 spec and library definitions with the same scan.
+    Optional,
     /// A checker with a proof of its own, or lemmas alone: what a theorem says
     /// does not rest on them. Scanned by `source::library` too.
     Proved,
-    /// As `Semantic`, and ordinary definitions and nothing else. Scanned by
+    /// As `Optional`, and ordinary definitions and nothing else. Scanned by
     /// `source::unpinned`, as an import without a pin is: no instance and no
     /// attribute.
     Plain,
@@ -29,12 +28,12 @@ pub type Pin = (&'static str, &'static str, Role);
 pub const CORE: &[Pin] = &[
     (
         "Lang",
-        "0ed0f572d3c0e1733f09b41a17b7850fc89d1c628476a0aa16dc3afb61fee569",
+        "b9f186b4b713dd85b9a28e91c92fe0dd351a477cba3750de49dfdd2ed3e389d2",
         Semantic,
     ),
     (
         "Plain",
-        "17e6cb617d9e00e8bd6f561eae35ce2019f54430361cac67372627d42acf5a82",
+        "9a11be306d3b6d1811f98953e4693830e724c91b82a92b301124ce2298d06185",
         Semantic,
     ),
     (
@@ -58,14 +57,22 @@ pub const CORE: &[Pin] = &[
         Semantic,
     ),
     (
-        "DynamicReturnDef",
-        "f702241e05d50f722e685ecbd6df649daf9e6ebb03b406cc2bf946dc62054d88",
-        Semantic,
-    ),
-    (
         "Proof/WordBounds",
         "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
         Proved,
+    ),
+];
+
+const LIBRARY: &[Pin] = &[
+    (
+        "Bn254",
+        "ebbd1661e2a3c588ff53e7ac52f4df9f70a00083d46ea79e4246e05b0f39f4fb",
+        Optional,
+    ),
+    (
+        "Surface/Return",
+        "d486969ee62309761d0b3f1dcfcda70a757aa3aa785ecd42f4f77c0f73157cbf",
+        Optional,
     ),
 ];
 
@@ -133,7 +140,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/Dispatch",
-        "8c538308fd13afc7040dd0425a7c01d91b15ffae70429bc3447d9a7f503e1f05",
+        "be7769bc0763f4f558f72a9014cbfeeff317ed11ad47b4e62f817082f95ca740",
         HashOnly,
     ),
     (
@@ -184,14 +191,14 @@ pub const SURFACE: &[Pin] = &[
 ];
 
 pub fn all() -> impl Iterator<Item = &'static Pin> {
-    CORE.iter().chain(SURFACE)
+    CORE.iter().chain(LIBRARY).chain(SURFACE)
 }
 
 // Additional pins for transaction semantics and elaboration. Claim reports select them by closure.
 pub const TX: &[Pin] = &[
     (
         "Kernel",
-        "a4afb0320510fa4a7fce6c98371b1fb64459505a38b5af81df066bd98fd723bc",
+        "5b28a4056b06a1dd4bf94638750799bdd22c7f9850149f8fddd06fd5d648845c",
         HashOnly,
     ),
     (
@@ -217,7 +224,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Answers",
         "233bef1f5cfdcc55cc3b3d7246b17bee62dc85c5ec0f52dbf86f9533ab64232a",
-        Semantic,
+        Optional,
     ),
     (
         "Tx/AnswersProof",
@@ -227,12 +234,12 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Claims",
         "d526a800894ecb2fae51f6b00d53840c448c9b9337db9d40d51a7250c6da1532",
-        Semantic,
+        Optional,
     ),
     (
         "Tx/Ghost",
         "5f7f8b947206739a2729beeec54545f57dcfb2bd99907f90e1fbd2b97b1e7471",
-        Semantic,
+        Optional,
     ),
     (
         "Tx/GhostProof",
@@ -347,7 +354,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Signed",
         "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
-        Semantic,
+        Optional,
     ),
     (
         "Tx/Precompiles",

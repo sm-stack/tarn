@@ -20,7 +20,7 @@ Depending on how far you verify, you peel away the remaining layers in three cle
 | Bytecode checker (`Check.lean`) & lowering (`Read/`) | N/A | **Outside TCB** | **Outside TCB** | **Outside TCB** |
 | ABI dispatcher & canonical decoding | Trusted | **`SolidityABI.lean` (148 lines)** | **`SolidityABI.lean` / spec decoder** | **`SolidityABI.lean` (148 lines)** |
 | `tarn_do` stdlib & `Main.lean` body | Trusted | Trusted (pinned stdlib + handler) | **Gone (0 lines)** | **Gone (0 lines)** |
-| EVM semantics | Implicit | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (791 lines) | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (791 lines) | **External EthLib (`0 Tarn.*`)** |
+| EVM semantics | Implicit | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (777 lines) | `Machine.lean` + `Tx/Tree.lean` + `Lang.lean` (777 lines) | **External EthLib (`0 Tarn.*`)** |
 | Specification & kernel | Manual review | `Main.lean` + Lean kernel | Pure math `Spec` + Lean kernel | Pure math `Spec` + EthLib + kernel |
 
 ## Level 1: Default build
@@ -40,9 +40,9 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 ```
 
 **What you trust at Level 1:**
-- Lean's kernel (`[propext, Quot.sound]`), optionally dual-checked with safe-Rust `leap-kernel`.
-- The 1,160-line core semantics (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`, `Plain.lean`, `Core.lean`) plus optional 58-line `DynamicReturnDef.lean`.
-- In a [stateful project](/getting-started/stateful), also the definitions in `Tx/` that its source uses: storage, events, calls and the table of methods. The [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md) has them in order.
+- Lean's kernel (`[propext, Quot.sound]`).
+- The Tier 1 core definitions reached by the statement, from 13 files (1,863 lines).
+- Tier 2 spec and library definitions used by the contract, from 12 files (908 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
@@ -79,7 +79,7 @@ Compose your Level 2 theorem with [EthLib](https://github.com/ethereum/EthLib/tr
 | Component | Why a bug cannot forge a proof |
 | --- | --- |
 | **Rust optimizer (`src/`)** | Only proposes candidate bytecode and a witness. Lean checks every build from scratch. |
-| **Checker (`Check.lean`) & proof gen (`Gen/`)** | `Check.lean` is proved sound once in `Sound.lean`. A buggy checker either fails to prove `Sound.lean` or rejects valid builds; `leanchecker --fresh` checks the final theorem type directly. |
+| **Checker (`Check.lean`) & proof gen (`Tx/Generate.lean`)** | `Check.lean` is proved sound once in `Sound.lean`. A buggy checker either fails to prove `Sound.lean` or rejects valid builds; `leanchecker --fresh` checks the final theorem type directly. |
 | **Normalizer (`Read/StdDo.lean`) & linters** | Syntax-only linters only reject invalid code. Lean's standard `do` elaborator elaborates `tarn_do`, and `Read/StdDo.lean` proves a kernel-checked equality (`f.stdCore`) to `Tarn.Core` on every build. |
 
 ## Auditor reading path
@@ -90,13 +90,11 @@ When reviewing a Tarn contract, keep three distinct concepts separate:
    theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
    `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
    and the `Tx/` definition modules used by stateful contracts).
-2. **Integrity pins (verified automatically by `tarn audit`):** the **29**
-   library files hashed for stateless projects and **97 (`29 + 68`)** for
-   stateful projects. Pinning detects supply-chain tampering; it does not place
-   every pinned file (such as `Check.lean` or proof-producing modules) inside
-   the Semantic TCB.
+2. **Integrity pins** cover all 95 files. Two proved files and 68 hash-only
+   files have supply-chain checks. Review any definitions they contribute to
+   the statement, including ABI and frontend helpers.
 3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode
-   checker (`Check.lean`), proof generators (`Gen/`), and `solc` (never used).
+   checker (`Check.lean`), proof generators (`Tx/Generate.lean`), and `solc` (never used).
 
 Follow this 1-2-3 order when auditing a contract:
 
@@ -117,10 +115,9 @@ and fails if any file declaring `syntax`, `macro`, `elab`, `term_elab`, `command
 `initialize` is unpinned (only proof-producing directories `Surface/Read/`, `Proof/`, and `Gen/`
 are exempt).
 
-## Axioms, dual-kernel audit & model boundaries
+## Axioms and model boundaries
 
 - **Strict axioms**: `Verified.bytecode` and `Verified.encodedCall` must depend on `[propext, Quot.sound]` only (zero `sorry`, zero `native_decide`, zero `Classical.choice`). Keep user `Tarn.Tx.Spec.Auto` or Mathlib/EthLib proofs in a separate file so they do not add `Classical.choice` to the bytecode proof.
 - **Source & module guards**: `tarn audit` rejects reserved module roots (`Init`, `Std`, `Lean`, `Tarn`) and scans project and core files for prohibited tokens (`sorry`, `axiom`, `#eval`, `term_elab`, `tactic`, `delab`, `app_delab`, `app_unexpander`, `formatter`, `parenthesizer`).
-- **Dual-kernel replay**: run `tarn audit --checker both` to cross-check `Verified.bytecode` in both stock C++ `leanchecker --fresh` and zkSecurity's independent safe-Rust [`leap-kernel`](https://github.com/zksecurity/leap) ([setup guide](/verification/auditing#dual-kernel-audit-leap-kernel)).
 - **Gasless EVM model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack cap. Proofs hold whenever execution does not run out of gas or hit stack limits.
 - **Oracles & pinned code**: `keccak` and precompiles are abstract parameters in `Call.chain` at Levels 1 and 2 (discharged against EthLib's Keccak at Level 3, and tested against `revm` and Forge). Satellite bundles and external ROMs quantify over calls under pinned code assumptions.

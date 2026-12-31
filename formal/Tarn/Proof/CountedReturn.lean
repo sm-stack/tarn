@@ -2,7 +2,7 @@
 The first word counts the payload and is never part of the response.
 An oversized count cannot expose memory past the end of the buffer. -/
 import Tarn.Proof.Rom
-import Tarn.DynamicReturnDef
+import Tarn.Surface.Return
 
 namespace Tarn.Kernel.CountedReturn
 

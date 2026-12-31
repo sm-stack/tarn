@@ -216,18 +216,13 @@ tarn test -- --match-test testTransfer
 ```sh
 tarn audit
 tarn audit deployed.hex
-tarn audit deployed.hex deployed.rom.hex
-tarn audit --checker both deployed.hex
 ```
 
-Checks the [library pins](/verification/auditing#library-pins), 29 for a stateless
-project and 97 for a stateful one, rechecks the compiled theorem and compares
-runtime bytes with `Verified.code` (for stateful contracts with immutables, it
-verifies the runtime prefix and prints each appended immutable word for separate
-verification). For stateless projects only, `--checker leanchecker` (default)
-replays in `leanchecker --fresh`, `--checker leap` replays in `leap-kernel`
-alone, and `--checker both` runs dual-kernel replay across both kernels. Code
-over 24,576 B is refused. See [Auditing Deployed Bytecode](/verification/auditing).
+Full audit checks the 95 [library pins](/verification/auditing#library-pins),
+replays the proof with `leanchecker` and compares runtime bytes with
+`Verified.code`. For contracts with immutables, it verifies the runtime
+prefix and prints each appended immutable word for separate verification.
+Code over 24,576 B is refused. See [Auditing Deployed Bytecode](/verification/auditing).
 
 In a project with a contract with storage, `--ethlib` also carries the theorem to frames of
 Ethereum's EthLib, with `--fork osaka` (default) or `--fork glamsterdam`.
@@ -292,7 +287,6 @@ tarn deploy 41 --rpc-url "$RPC_URL" --broadcast -- --account deployer
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
 | `TARN_KEEP_FAILED=1` | Same as `--keep-failed` |
-| `TARN_LEAP_KERNEL` | Path to the `leap-kernel` binary used by `tarn audit --checker leap|both` |
 
 ## Low-level commands
 
