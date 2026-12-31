@@ -104,7 +104,7 @@ pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
     }
     // A claim about generated code is one of the compiler's, which never
     // needs choice.
-    let compilers = |name: &str| name.split('.').any(|s| s == "Verified" || s == "Created");
+    let compilers = |name: &str| name.split('.').any(|s| matches!(s, "Verified" | "Created" | "Bundled"));
     Ok(Some(Request(names.into_iter().map(|name| Asked { strict: strict || compilers(&name), name }).collect())))
 }
 
@@ -280,7 +280,10 @@ fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
     match pin(module) {
         Some(hash) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
         Some(_) => Owner::Edited,
-        None if module.starts_with("Tarn.") => Owner::Library,
+        // The root has exports but no statement definitions. Check it as
+        // frontend source without adding it to the semantic pin count.
+        None if module == "Tarn" && text != audit::TARN_ROOT => Owner::Edited,
+        None if module == "Tarn" || module.starts_with("Tarn.") => Owner::Library,
         None if package == project => Owner::Project,
         None => Owner::Package,
     }
@@ -301,7 +304,7 @@ fn source(m: &Module, path: &Path, root: &Path, frontend_only: bool) -> Result<S
     let pinned = (owner == Owner::Pinned).then_some(text);
     let lines = read_lines(path)?;
     let path = path.to_owned();
-    let base = if m.name.starts_with("Tarn.") { &package } else { root };
+    let base = if m.name == "Tarn" || m.name.starts_with("Tarn.") { &package } else { root };
     let shown = path.strip_prefix(base).unwrap_or(&path).display().to_string();
     Ok(Source { shown, lines, owner, pinned })
 }
@@ -699,7 +702,7 @@ impl Placed<'_> {
         }
         said.insert(theorem, name);
         let read = |i: usize, m: &Module| !m.core
-            && (i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
+            && (i == report.claim.module || m.name == "Tarn" || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
         let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();
         let mut files = origin::sources(Path::new("."), &names, dirs)?.into_iter();
         let mut sources = vec![];
@@ -756,6 +759,8 @@ mod tests {
             ("--strict-axioms --claim Spec.f", &[("Spec.f", true)]),
             ("--claim Statements.Verified.bytecode", &[("Statements.Verified.bytecode", true)]),
             ("--claim Statements.Created.bytecode", &[("Statements.Created.bytecode", true)]),
+            ("--claim Statements.Bundled.bytecode", &[("Statements.Bundled.bytecode", true)]),
+            ("--claim Bundled.Theorem.Bundled.bytecode", &[("Bundled.Theorem.Bundled.bytecode", true)]),
             // The flag is for each of several, and a compiler claim makes no other strict.
             ("--claim Spec.g --strict-axioms --claim Spec.f", &[("Spec.g", true), ("Spec.f", true)]),
             ("--claim Spec.f --claim Statements.Verified.bytecode --claim Spec.g",
@@ -780,6 +785,8 @@ mod tests {
     fn only_the_pinned_bytes_are_pinned() {
         let dir = Path::new("package");
         let text = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/formal/Tarn/Tx/Run.lean")).unwrap();
+        assert!(owner("Tarn", dir, dir, audit::TARN_ROOT) == Owner::Library);
+        assert!(owner("Tarn", dir, dir, b"import Tarn.Lang") == Owner::Edited);
         assert!(owner("Tarn.Tx.Run", dir, dir, &text) == Owner::Pinned);
         assert!(owner("Tarn.Tx.Run", dir, dir, &[&text[..], b"\n"].concat()) == Owner::Edited);
         assert!(owner("Tarn.Tx.Rules", dir, dir, &text) == Owner::Library);

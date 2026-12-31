@@ -50,7 +50,7 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
     assert!(log.contains("fresh Tx replay passed") && !log.contains("In one process"), "{log}");
     assert_eq!(objects(), before);
     // So it does by the name of the entry alone.
-    let raw = ["audit", "--tx", "dispatch", "../out/Witness.hex"];
+    let raw = ["audit", "--entry", "dispatch", "../out/Witness.hex"];
     let log = tarn(&formal, &raw, true);
     assert!(log.contains("fresh Tx replay passed"), "{log}");
     assert_eq!(objects(), before);

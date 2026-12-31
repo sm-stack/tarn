@@ -52,15 +52,8 @@ pub(super) fn compare(deployed: &[u8], proved: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Pass the targets to Lake in the given order so it can schedule independent
-/// modules together. An empty `lake build` would build the package defaults.
-fn build_modules(modules: &[String], build: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
-    if modules.is_empty() {
-        return Ok(());
-    }
-    let targets: Vec<_> = modules.iter().map(|name| format!("+{name}")).collect();
-    build(&targets.iter().map(String::as_str).collect::<Vec<_>>())
-}
+/// The unified import root is checked byte for byte in full and claim audits.
+pub(super) const TARN_ROOT: &[u8] = include_bytes!("../../formal/Tarn.lean");
 
 fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, String, Role)>> {
     let mut hashes = Vec::new();
@@ -182,7 +175,7 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
         let (package_root, base) = if let Some(other) = others.iter().find(|o| name.split('.').next() == Some(o.first)) {
             (&*other.package, &*other.sources)
         } else if name == "Tarn" {
-            if fs::read_to_string(package.join("Tarn.lean"))? != include_str!("../../formal/Tarn.lean") {
+            if fs::read(package.join("Tarn.lean"))? != TARN_ROOT {
                 return Err("unexpected imports in Tarn.lean".into());
             }
             (package, package)
@@ -239,13 +232,14 @@ pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
 /// The entry probe imports Main. Check every project file it will load
 /// and discard project objects before running the first elaborator.
 pub(super) fn before_entry() -> Result<()> {
-    objects::clear(Path::new("."), &[])?;
+    scan_tx()?;
+    objects::clear(Path::new("."), &tx::kept("Witness", vec![], &["Main"])?)?;
     clone::renew(Path::new("."), false)?;
     let core = tx_core()?;
     library_hashes(&core, pins::TX)?;
     library_origins(&core, pins::TX)?;
     let library = core.parent().ok_or("missing Tarn package root")?;
-    if fs::read_to_string(library.join("Tarn.lean"))? != include_str!("../../formal/Tarn.lean") {
+    if fs::read(library.join("Tarn.lean"))? != TARN_ROOT {
         return Err("unexpected imports in Tarn.lean".into());
     }
     for module in imports::check(&["Main", "Tarn"], library, &[], Path::new("."))? {
@@ -472,7 +466,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         objects::settle(&kept, &tx::apart(loaded.clone(), &kept)?)?;
     }
     checks.extend(bundle.map(Bundle::modules).unwrap_or_default());
-    build_modules(&checks, |targets| progress::lake_build(targets).map(drop))?;
+    parts::build_modules(&checks)?;
     let (report, seal) = tx_probe(entry, raw, &core, Some(claimed), locked.is_some(), &loaded)?;
     let lock = locked.map(|name| layout::check(&name, &report)).transpose()?;
     let named = bundle.map_or("Verified".to_owned(), |b| b.space.clone());
@@ -1072,16 +1066,5 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("byte 2"));
-    }
-
-    #[test]
-    fn lake_gets_one_ordered_batch_and_no_default_targets() {
-        build_modules(&[], |_| panic!("no modules to build")).unwrap();
-        let modules = ["Witness.Code", "Witness.Part1", "Witness", "Bundled.Router"];
-        let result = build_modules(&modules.map(String::from), |targets| {
-            assert_eq!(targets, ["+Witness.Code", "+Witness.Part1", "+Witness", "+Bundled.Router"]);
-            Err("failed Witness.Part1".into())
-        });
-        assert_eq!(result.unwrap_err().to_string(), "failed Witness.Part1");
     }
 }

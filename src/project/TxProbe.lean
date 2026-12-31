@@ -692,6 +692,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let names (modules : Array ModuleIdx) := modules.map (env.header.moduleNames[·.toNat]!)
   imports `Tarn.Tx.Dispatch (← frontend env)
   let within ← closure env root
+  for i in within do
+    if (env.header.moduleData[i.toNat]!.constNames.any fun n => Name.isPrefixOf `Verified.Tarn n) then
+      stop "reserved Verified.Tarn namespace shadows the audit claim"
   -- Kernel expressions refer to declarations by name. Require the actual
   -- entry and model imports before interpreting those names in Statements.
   if let some (_,_,_,_,creation,bundle) := claimed then

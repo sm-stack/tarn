@@ -75,7 +75,7 @@ pub(super) struct Parts {
 
 impl Parts {
     /// Those of the module `witness` with the namespace `space`, if the last
-    /// build divided it. Called in `formal/`, as all of this is.
+    /// build divided it. Called in `src/`, as all of this is.
     pub(super) fn of(witness: &str, space: &str, entry: &str) -> Result<Option<Self>> {
         if let Some(facets) = facets::read()? {
             let bundle = runs(witness, facets.len()).map(RunProof::read).collect::<Result<_>>()?;
@@ -86,7 +86,7 @@ impl Parts {
         }
         let statements = fs::read_to_string("Statements.lean")?;
         let names = names(&statements, space, entry)
-            .map_err(|why| format!("the last build divided the proof for the line 'tx_segments {entry} code witness cuts states' in formal/Statements.lean, which {why} now. Run tarn build again"))?;
+            .map_err(|why| format!("the last build divided the proof for the line 'tx_segments {entry} code witness cuts states' in src/Statements.lean, which {why} now. Run tarn build again"))?;
         Ok(Some(Self { witness: witness.into(), space: space.into(), entry: entry.into(), names, bundle: vec![] }))
     }
 
@@ -100,7 +100,7 @@ impl Parts {
                     write(&code(witness), &format!("{MADE} Do not edit. -/\n{text}"))?;
                     return write(witness, &hub(witness, 0));
                 }
-                Err(why) => println!("The proof stays in one module, since formal/Statements.lean {why}: 'tx_segments {entry} code witness cuts states' in the namespace {space}, on a line of its own. It may take more than 4 GB"),
+                Err(why) => println!("The proof stays in one module, since src/Statements.lean {why}: 'tx_segments {entry} code witness cuts states' in the namespace {space}, on a line of its own. It may take more than 4 GB"),
             }
         }
         write(witness, text)
@@ -144,14 +144,14 @@ impl Parts {
         }
         let count = fanout(|i| self.part(i), |i| self.write(i))?;
         write_changed(&audit::module_path(&self.witness).to_string_lossy(), &hub(&self.witness, count))?;
-        println!("The proof has {count} sibling checks below formal/{} and joins in Statements", self.witness.replace('.', "/"));
+        println!("The proof has {count} sibling checks below src/{} and joins in Statements", self.witness.replace('.', "/"));
         Ok(())
     }
 
     /// The modules, each after what it imports, if every one of them is what a
     /// build writes. `tx::nothing_else` refuses any other.
     pub(super) fn checked(&self) -> Result<Vec<String>> {
-        let again = |file: PathBuf, what: &str| Err(format!("formal/{} {what}. Run tarn build --proof-only", file.display()).into());
+        let again = |file: PathBuf, what: &str| Err(format!("src/{} {what}. Run tarn build --proof-only", file.display()).into());
         if !self.bundle.is_empty() {
             for proof in &self.bundle {
                 let count = proof.count();
@@ -177,7 +177,7 @@ impl Parts {
                 return again(file, &format!("is not there, and the proof has {last} parts"));
             }
             if fs::read_to_string(&file)? != self.text(i) {
-                return again(file, "is not what tarn build writes for formal/Statements.lean");
+                return again(file, "is not what tarn build writes for src/Statements.lean");
             }
         }
         Ok(modules(&self.witness))
@@ -194,30 +194,35 @@ fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -
         if !old.exists() { break; }
         if fs::read_to_string(&old)?.starts_with(MADE) { fs::remove_file(old)?; }
     }
-    let targets: Vec<_> = (1..=count).map(|i| format!("+{}", part(i))).collect();
-    build_siblings(&targets)?;
+    build_modules(&(1..=count).map(part).collect::<Vec<_>>())?;
     Ok(count)
 }
 
-/// Lake can start more than one process even with a single thread.
-/// Bound both the initial proof and a clean rebuild of its checked siblings.
-fn build_siblings(targets: &[String]) -> Result<()> {
+/// Lake may start several processes even with one Lean thread. Build the
+/// dependencies in order so that a later join never fans out on a cold cache.
+pub(super) fn build_modules(modules: &[String]) -> Result<()> {
     let jobs = env::var("LEAN_NUM_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 4);
-    for batch in targets.chunks(jobs) {
-        progress::lake_build(&batch.iter().map(String::as_str).collect::<Vec<_>>())?;
+    batches(modules, jobs, |targets| progress::lake_build(targets).map(drop))
+}
+
+fn batches(modules: &[String], jobs: usize, mut build: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
+    for batch in modules.chunks(jobs) {
+        let targets: Vec<_> = batch.iter().map(|name| format!("+{name}")).collect();
+        build(&targets.iter().map(String::as_str).collect::<Vec<_>>())?;
     }
     Ok(())
 }
 
-/// Only the generated imports of a divided witness that the requested
-/// statements reach. An audit must leave every source as it found it.
+/// Only rebuild proof siblings imported by the requested claims, including
+/// the per-facet and router siblings of a bundled proof.
 pub(super) fn rebuild(witness: &str, roots: &[&str]) -> Result<()> {
-    let count = last(witness);
-    if count > 0 && imports::Own::read()?.reaches(roots, &[witness.to_owned()]) {
-        let targets: Vec<_> = (1..=count).map(|i| format!("+{}", part(witness, i))).collect();
-        build_siblings(&targets)?;
-    }
-    Ok(())
+    let mut generated = modules(witness);
+    generated.pop(); // The witness itself is built with the requested target.
+    if generated.is_empty() { return Ok(()); }
+    let own = imports::Own::read()?;
+    let reached = own.reached(roots);
+    generated.retain(|name| reached.contains_key(name.as_str()));
+    build_modules(&generated)
 }
 
 fn runs(witness: &str, count: usize) -> impl Iterator<Item = String> {
@@ -344,6 +349,29 @@ pub(super) fn data(witness: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clean_audit_bounds_siblings_and_stops_before_a_failed_join() {
+        batches(&[], 1, |_| panic!("no default targets")).unwrap();
+        let modules = ["Witness.Code", "Witness.Data", "Witness.Part1", "Witness.Part2",
+            "Bundled.RouterRunsData", "Bundled.RouterRunsPart1", "Bundled.RouterRuns"].map(String::from);
+        let mut built = vec![];
+        batches(&modules, 2, |targets| {
+            assert!(targets.len() <= 2);
+            built.extend(targets.iter().map(|s| s.to_string()));
+            Ok(())
+        }).unwrap();
+        assert_eq!(built, modules.each_ref().map(|s| format!("+{s}")));
+        let err = batches(&modules, 1, |targets| {
+            assert_eq!(targets.len(), 1);
+            match targets[0] {
+                "+Bundled.RouterRunsPart1" => Err("failed shard".into()),
+                "+Bundled.RouterRuns" => panic!("join after a failed shard"),
+                _ => Ok(()),
+            }
+        }).unwrap_err();
+        assert_eq!(err.to_string(), "failed shard");
+    }
 
     #[test]
     fn siblings_import_only_the_common_data() {
