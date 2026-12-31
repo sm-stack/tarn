@@ -785,7 +785,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       let next ← grown hints g w code l base fin over p fs stop s turn parents
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
-    let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
+    let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (fun i => i == EVM.ofStock op || i == .dup 1)
     let known (len : Nat) : Except Fault Unit := do
       unless elem len fs do throw s!"node {len} says how many bytes to copy, and no test before the copy leaves it below 2^64"
     let within (d i n a : Nat) : Except Fault Unit := do
@@ -835,7 +835,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       let some u := store g w code t temp x y | .error (stopped code t s!"write at PC {t.pc}")
       on xs p fs stop u
     | .put x stop' p => do
-      let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop.top] (putWord g w code base stop.top stop' x) s
+      let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop.top] (putWord g w code base stop.top stop' x 0) s
       on xs p fs {stop with top := stop'} t
     | .peek d i n a j p => do
       within d i n a
@@ -843,7 +843,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       on xs p (kept g [j] fs) stop u
     | .poke d i n a x p => do
       within d i n a
-      let (xs,t) ← write s!"no write of node {x} to word {i} of a table" .mstore [x,a] (pokeAt g w code base a x) s
+      let (xs,t) ← write s!"no write of node {x} to word {i} of a table" .mstore [x,a] (pokeAt g w code base a x 0) s
       on xs p fs stop t
     | .under x stop' p => do
       let some at_ := stop.low | throw s!"node {x} goes to a list that does not grow here"
@@ -855,7 +855,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       on xs p fs {stop with top := stop'} t
     | .raw off len stop' p => do
       known len
-      let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop.top stop' off len) s
+      let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop.top stop' off len 0 0) s
       on xs p fs {stop with top := stop'} t
     | .part n x y stop' p => do
       let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop.top] (putPart g w code base stop.top stop' n x y) s
@@ -916,7 +916,7 @@ partial def grown (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat
       let mut writes := []
       for (x,end_) in f.extra do
         let (xs,t) ← place (α := CState) w code l ([last,x].map w.atN).max? s!"no suffix write of node {x}"
-          (· == EVM.ofStock .mstore) (putWord g w code base last end_ x) s
+          (· == EVM.ofStock .mstore) (trailWord g w code base last end_ x) s
         writes := writes ++ xs
         s := t
         last := end_

@@ -373,7 +373,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .fork i a b,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
       (leads g w code base o closing a fin up (learnt g true i fs) stop x.1).or
         (leads g w code base o closing b fin up (learnt g false i fs) stop x.2)
-  | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x)).bind
+  | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x 0)).bind
       (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .under x stop' p,fin,up,fs,stop,s => stop.low.bind fun l => ((o.go s).bind (putUnder g w code base l stop' x)).bind
       (leads g w code base o closing p fin up fs {stop with low := some stop'})
@@ -381,10 +381,10 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o closing p fin up fs stop)
   | .peek _ _ _ a j p,fin,up,fs,stop,s => ((o.go s).bind (peekAt g w stop code a j)).bind
       (leads g w code base o closing p fin up (kept g [j] fs) stop)
-  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x)).bind (leads g w code base o closing p fin up fs stop)
+  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x 0)).bind (leads g w code base o closing p fin up fs stop)
   | .bytes off len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).bind
       (leads g w code base o closing p fin up fs {stop with top := stop'})
-  | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
+  | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len 0 0)).bind
       (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .loop h at_ pace body rest,fin,up,fs,stop,s =>
       match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
@@ -801,13 +801,13 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       cond (o.bad u.2 data) (some {x with fs := learnt g true i x.fs, s := u.1}) none
   | .fork .. => (p.ways g w l code base x).bind fun u =>
       cond (grows g w l code base fin up turn (p.onto (!yes)) (cond yes u.2 u.1)) (some (cond yes u.1 u.2)) none
-  | .put y stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putWord g w code base x.stop.top stop' y)).map
+  | .put y stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putWord g w code base x.stop.top stop' y x.most)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .write temp i j _ => ((o.go x.s).bind (store g w code · temp i j)).map ({x with s := ·})
   | .peek d i n a j _ => cond (up.calm g [j] && up.cell g base x.fs x.stop d a i n)
       (((o.go x.s).bind (peekAt g w x.stop code a j)).map ({x with fs := kept g [j] x.fs, s := ·})) none
   | .poke d i n a y _ => cond (up.cell g base x.fs x.stop d a i n)
-      (((o.go x.s).bind (pokeAt g w code base a y)).map ({x with s := ·})) none
+      (((o.go x.s).bind (pokeAt g w code base a y x.most)).map ({x with s := ·})) none
   | .under y stop' _ => match x.stop.low,x.stop.room with
     | some b,.bytes n => cond (Nat.ble 32 n) (((o.go x.s).bind (putUnder g w code base b stop' y)).map
         ({x with stop := {x.stop with low := some stop', room := .bytes (n-32)}, s := ·})) none
@@ -816,8 +816,8 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       (((o.go x.s).bind (putBytes g w code base x.stop.top stop' off len last)).map
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
   | .raw off len stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
-      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len)).map
-        ({x with stop := {x.stop with top := stop'}, most := x.most+2^160, s := ·})) none
+      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len x.most (stated (bare g) x.fs len))).map
+        ({x with stop := {x.stop with top := stop'}, most := x.most+stated (bare g) x.fs len, s := ·})) none
   | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .reply full len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)

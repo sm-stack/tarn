@@ -85,6 +85,32 @@ theorem Test.insert {test : Test} {code pc stop slot bound x cd own ret mem out}
   · simp only [EVM.step,frame,ex.fetch d,EVM.ofStock,EVM.execute,atSlot]
   · simp only [EVM.step,frame,ex.fetch j,EVM.ofStock,EVM.execute,Test.zero.mpr fact,ite_true]
 
+/-- Skip an optional proof of an upper limit only if the region's own
+    bound implies it. A missing or malformed guard leaves the PC alone. -/
+def boundedPc (code : List Nat) (pc slot needed : Nat) : Nat :=
+  match DAG.opcode code pc with
+  | some (.dup _,p) =>
+    match DAG.opcode code p with
+    | some (.push bound,_) =>
+      if needed ≤ bound then (path code pc (Test.ceiling.ops slot bound)).getD pc else pc
+    | _ => pc
+  | _ => pc
+
+theorem boundedPc_ok {code pc slot needed x cd own ret mem out} {st : List Nat}
+    (ex : Extra) (atSlot : st[slot-1]? = some x) (small : x ≤ needed)
+    (k : From cd (ex.full code) (frame ⟨boundedPc code pc slot needed,st,mem⟩ own ret) out) :
+    From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ret) out := by
+  unfold boundedPc at k
+  split at k <;> try exact k
+  split at k <;> try exact k
+  rename_i bound _ _
+  split at k <;> try exact k
+  cases h : path code pc (Test.ceiling.ops slot bound) with
+  | none => rw [h] at k; exact k
+  | some q =>
+    rw [h] at k
+    exact Test.insert ex h atSlot (by change x ≤ bound; omega) k
+
 theorem advance {cd code fuel m m' result}
     (step : EVM.step cd code m = .next m')
     (run : EVM.segment cd code fuel m = some (.done result)) :

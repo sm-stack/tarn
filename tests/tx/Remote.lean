@@ -1,3 +1,4 @@
+import Tarn.Tx.Prefix
 import Tarn.Tx.RemoteData
 import Tarn.Tx.Page
 
@@ -225,3 +226,15 @@ example : copiesTable 3 32 5 4096 = false := by decide
 example : copiesTable 3 32 4 4097 = false := by decide
 /-- info: 'Tarn.Tx.PackedCall.packedRead_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.packedRead_ok
+
+-- A bound on a different stack slot, a smaller bound, or an assertion
+-- that tests equality cannot justify advancing past a ceiling.
+example : PackedCall.boundedPc limits 0 1 63 = 6 := by decide
+example : PackedCall.boundedPc limits 0 1 32 = 6 := by decide
+example : PackedCall.boundedPc limits 0 1 64 = 0 := by decide
+example : PackedCall.boundedPc limits 0 2 63 = 0 := by decide
+example : PackedCall.boundedPc limits 6 2 32 = 6 := by decide
+/-- info: 'Tarn.Tx.PackedCall.boundedPc_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.boundedPc_ok
+/-- info: 'Tarn.Tx.PackedCall.Within.cross' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.Within.cross
