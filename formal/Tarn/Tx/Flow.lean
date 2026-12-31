@@ -296,10 +296,39 @@ def hops := 64
 def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Option CState :=
   l.along w code hops s
 
+/-- In an open buffer, carry the unused witness across the same short
+    instruction tables as replay. Every cut must preserve the buffer. -/
+def heldSeries (w : Witness) (code : List Nat) (base last : Nat) : Nat → Cursor → Option CState
+  | 0,(s,ids) => hold w code base s ⟨last,ids⟩
+  | n+1,(s,ids) => (portionAt w.graph code strideSize ({s with mem := tableScratch s.mem},ids)).bind fun (t,rest) =>
+      if beneath base t.mem then
+        heldSeries w code base last n (withTable t (fixedTable s.mem),rest)
+      else none
+
+def heldReplay (w : Witness) (code : List Nat) (base : Nat) (s : CState) (b : Span) :=
+  heldSeries w code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
+
+theorem heldSeries_ok {g w gr stop code cd ex last n u t z k} (v : Valid g w)
+    (h : heldSeries w code gr.lit last n u = some t)
+    (next : Going g w gr stop code cd ex t z k) : Going g w gr stop code cd ex u.1 z k := by
+  induction n generalizing u with
+  | zero =>
+    obtain ⟨s,ids⟩ := u
+    exact hold_ok v h next
+  | succ n ih =>
+    obtain ⟨s,ids⟩ := u
+    rw [heldSeries] at h
+    obtain ⟨⟨r,rest⟩,step,h⟩ := Option.bind_eq_some_iff.mp h
+    dsimp only at h
+    split at h <;> try contradiction
+    rename_i ok
+    apply hold_ok (b := ⟨strideSize,ids⟩) v _ (ih h)
+    simp only [hold,portionAt_ok step,Option.bind_some,ok,Bool.cond_true]
+
 /-- `along` while a buffer is open from `base` on, which no write here reaches. -/
 def Layout.below (l : Layout) (w : Witness) (code : List Nat) (base : Nat) : Nat → CState → Option CState
   | 0,_ => none
-  | n+1,s => ((l.spans.get (l.key s)).bind (hold w code base s)).bind fun t =>
+  | n+1,s => ((l.spans.get (l.key s)).bind (heldReplay w code base s)).bind fun t =>
     match l.sites.get t.pc with
     | some 0 => match hop code t with
       | none => some t
@@ -576,7 +605,7 @@ theorem way_ok {g w} {l : Layout} {code base cd} (v : Valid g w) : Way.Ok (l.way
     | succ n ih =>
       obtain ⟨r,h',h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
-      refine hold_ok v hb ?_
+      refine heldSeries_ok v hb ?_
       split at h
       · split at h
         · cases h; exact next
