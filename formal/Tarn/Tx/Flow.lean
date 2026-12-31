@@ -301,7 +301,7 @@ def Layout.along (l : Layout) (w : Witness) (code : List Nat) : Nat â†’ CState â
     | _ => some t
 
 /-- How many JUMPs of shared code lie between two steps of a flow, at most. -/
-def hops := 64
+def hops := 512
 
 def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Option CState :=
   l.along w code hops s

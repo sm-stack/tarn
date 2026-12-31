@@ -72,7 +72,15 @@ pub(crate) struct ArrayBody {
     last: u32,
     bypass: HashMap<u32, u32>,
     removed: BTreeSet<u32>,
-    child: (FGraph, u32),
+    child: Projection,
+}
+
+struct Projection {
+    graph: FGraph,
+    output: u32,
+    // Original and projected loop binders. The local lowering and the
+    // full word certificate number their graphs independently.
+    carries: Vec<(u32, u32)>,
 }
 
 // Copy just the reachable nodes, checking every effect retained by this
@@ -84,7 +92,7 @@ fn project(
     mut local: FGraph,
     mut map: HashMap<u32, u32>,
     allowed: impl Fn(u32) -> bool,
-) -> Option<(FGraph, u32)> {
+) -> Option<Projection> {
     let mut needed = vec![false; graph.nodes.len()];
     needed[root as usize] = true;
     for (i, node) in graph.nodes.iter().enumerate().rev() {
@@ -110,7 +118,17 @@ fn project(
         let new = n.reading(|v| map[&v]);
         map.insert(id, local.node(new));
     }
-    Some((local, map[&root]))
+    let carries = map
+        .iter()
+        .filter_map(|(&source, &id)| {
+            matches!(local.nodes[id as usize], FNode::Effect(Carry, ..)).then_some((source, id))
+        })
+        .collect();
+    Some(Projection {
+        graph: local,
+        output: map[&root],
+        carries,
+    })
 }
 
 impl ArrayBody {
@@ -218,8 +236,8 @@ impl ArrayBody {
         if size_used {
             params.insert(at, local.node(FNode::Num(n)));
         }
-        let (mut local, output) = project(&body, exit, local, params, |_| true)?;
-        let FNode::Effect(_, _, pred) = local.nodes[open as usize + 1..]
+        let mut child = project(&body, exit, local, params, |_| true)?;
+        let FNode::Effect(_, _, pred) = child.graph.nodes[open as usize + 1..]
             .iter_mut()
             .find(|n| matches!(n, FNode::Effect(..)))?
         else {
@@ -244,12 +262,13 @@ impl ArrayBody {
             last,
             bypass,
             removed: used,
-            child: (local, output),
+            child,
         })
     }
 }
 
-fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, String> {
+fn unit(projection: &Projection, opt: &Options) -> Result<Structured, String> {
+    let Projection { graph, output: root, carries } = projection;
     // Compute each expression at its first use in this account.
     // A turn that leaves cannot lend a carried word to its continuation.
     let order = Shared::first_use(graph, &[*root], &[], false, false);
@@ -271,7 +290,17 @@ fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, Stri
         under: true,
         ..*opt
     };
-    let built = Analysis::new(low).emit(&places, &options, 0)?;
+    let mut binder = vec![u32::MAX; low.ops.len()];
+    for &(source, id) in carries {
+        let node = order.as_ref().map_or(id, |g| g.to[id as usize]);
+        if let Some(at) = low.at(node) {
+            binder[at as usize] = source;
+        }
+    }
+    let mut built = Analysis::new(low).emit(&places, &options, 0)?;
+    for slot in built.head_stacks.iter_mut().flatten() {
+        *slot = binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
+    }
     if !built.under.is_empty() {
         return Err("array region needs more scratch".into());
     }
@@ -280,7 +309,7 @@ fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, Stri
 
 // Edit all predecessors in the original numbering before projecting.
 // A scalar input must still have a producer after every earlier cut.
-fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<(FGraph, u32)> {
+fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<Projection> {
     let mut parent = graph.clone();
     let mut bypass = HashMap::new();
     for c in calls.iter().rev() {
@@ -300,7 +329,7 @@ fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<(FGraph, u3
         HashMap::new(),
         |i| calls.iter().all(|c| !c.removed.contains(&i)),
     )?;
-    for n in &pair.0.nodes {
+    for n in &pair.graph.nodes {
         let inputs = if let FNode::Effect(_, args, _) = n {
             args.words()
         } else {
@@ -308,7 +337,7 @@ fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<(FGraph, u3
         };
         if inputs
             .iter()
-            .any(|&i| matches!(pair.0.nodes[i as usize], FNode::Effect(Enter, ..)))
+            .any(|&i| matches!(pair.graph.nodes[i as usize], FNode::Effect(Enter, ..)))
         {
             return None;
         }
@@ -556,6 +585,28 @@ mod tests {
     fn automatic(graph: &str) -> Option<(Structured, Placement)> {
         let src = crate::graph::parse(graph);
         Structured::array_procedure(&src.graph, &src.outputs, graph, &options())
+    }
+
+    #[test]
+    fn array_caller_hints_keep_source_ids_after_a_cut() {
+        // The calldata load and the write move to the child. The loop
+        // index stays in the caller, where it has a smaller local ID.
+        let graph = "U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\n\
+            W 0\neffect Put 3 1 4\nU 0\nU 4\neffect Carry 5 6\nwadd 8 0\n\
+            effect Head 8 8\nS 8 7\neffect Put 10 1 8\neffect Carry 12 9\neffect Next 13 13\n\
+            effect Peek 10 1\neffect Return 15 15\neffect Select 10 11 14 16\nO 17\nPROC ARRAY 3 1\n";
+        let (caller, plan) = automatic(graph).unwrap();
+        let [hint] = caller.head_stacks.as_slice() else {
+            panic!("expected one caller loop")
+        };
+        assert_eq!(hint[0], 8);
+        assert!(hint[1..].contains(&8));
+        let child = plan.procedures.values().next().unwrap();
+        let mut world = evmrun::World::new(&plan.root);
+        world.deploy(child.address().unwrap(), &child.code);
+        let out = world.call(&[]);
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, U256::from(3).to_be_bytes::<32>());
     }
 
     #[test]

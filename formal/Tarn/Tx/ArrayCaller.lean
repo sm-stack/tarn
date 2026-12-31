@@ -26,15 +26,24 @@ structure Site where
 
 def Site.header (r : Site) := 32*r.count + 32*r.params.length
 
-def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
-  let m := numbering r.names
+def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
   (Length.mk slot r.count).safe body &&
   crossing code r.target r.pc base r.count r.addr r.copy r.params.length &&
   EVM.isDest code r.pc && EVM.isDest code r.back &&
-  (g.take (top+1)).all (avoids body.binds) &&
-  (operands body).any (fun ids => projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used (ids ++ r.params) m) &&
+  (g.take (top+1)).all (avoids body.binds)
+
+def Site.projection (r : Site) (g : Nodes) (slot : Nat) (body : Grow) :=
+  let m := numbering r.names
+  (operands body).any (fun ids => projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used (ids ++ r.params) m)
+
+def Site.carries (r : Site) (slot : Nat) (body : Grow) :=
+  let m := numbering r.names
   body.copies (pairing ⟨slot,r.count⟩ m r.used) (fun _ => true) (body.map m.move) none () &&
-  allBelowB r.nodes.length (r.params.map m.move) &&
+  allBelowB r.nodes.length (r.params.map m.move)
+
+def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
+  let m := numbering r.names
+  r.boundary g code base top slot body && r.projection g slot body && r.carries slot body &&
   check r.nodes r.words (layout r.spans r.joins 0 r.sites (some 0)) r.target
     r.home r.count (m.move top) r.start r.done_ (body.map m.move) ((r.params.map m.move).map r.words.atN)
 
@@ -124,8 +133,8 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
       (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.count ∧ e.word slot = r.count) k) :
     Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
   intro e own m hz he hm hh
-  simp only [Site.valid,Bool.and_eq_true,Option.any_eq_true] at valid
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨safe,stub⟩,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,same⟩,bound⟩,checked⟩ := valid
+  simp only [Site.valid,Site.boundary,Site.projection,Site.carries,Bool.and_eq_true,Option.any_eq_true] at valid
+  obtain ⟨⟨⟨⟨⟨⟨⟨safe,stub⟩,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,same,bound⟩,checked⟩ := valid
   unfold Site.after at jump
   split at jump <;> try contradiction
   rename_i pc ret ts tags
@@ -152,7 +161,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
     exact ⟨proj.1.1,proj.2⟩
   have member : ∀ i ∈ r.params, i ∈ r.used := by
     simp only [projected,List.all_append,Bool.and_eq_true] at proj
-    exact fun i h => elem_in (List.all_eq_true.mp proj.1.2 i h)
+    exact fun i h => usedBy_mem (List.all_eq_true.mp proj.1.2 i h)
   obtain ⟨low,len,live⟩ := fit e hz
   refine resumeUpdate (m := names) (cursor := names.move top) (l := layout r.spans r.joins 0 r.sites (some 0)) (home := r.home)
     (start := r.start) (done_ := r.done_) (params := r.params.map names.move)
@@ -172,7 +181,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
     update.bounded ⟨rfl,st',memOk_nil' _⟩ held
   simpa only [Extra.full,empty,args,List.append_nil] using runs
 
-private def finishFlow (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+def finishFlow (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
     (base : Nat) (xs : Lead) (o : DAG.Out) (p : Flow) (fs : List Nat) (stop : Stop) (size : Nat) (s : CState) :=
   o.check g w code (atLit (xs.lies g w base stop size s)) (elem · fs) s fun r =>
     (shut r).any fun t => checkFrom none g w l code p (kept g o.binds fs) t none

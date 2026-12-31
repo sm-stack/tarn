@@ -778,7 +778,7 @@ theorem direct_next {l : Layout} {w : Witness} {code s b t}
     (hb : l.spans.get (l.key s) = some b)
     (run : series w.graph code (b.steps % strideSize) (b.steps / strideSize) (s,b.witness) = some t)
     (stop : l.sites.get t.pc ≠ some 0) : l.next w code s = some t := by
-  change l.along w code (63+1) s = some t
+  change l.along w code (hops-1+1) s = some t
   rw [Layout.along,hb,Option.bind_some,replay,run,Option.bind_some]
   split <;> first | rfl | contradiction
 
@@ -950,7 +950,7 @@ theorem held_next {s b t}
     (hb : l.spans.get (l.key s) = some b)
     (run : heldSeries w code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness) = some t)
     (stop : l.sites.get t.pc ≠ some 0) : (l.way w code base).go s = some t := by
-  change l.below w code base (63+1) s = some t
+  change l.below w code base (hops-1+1) s = some t
   rw [Layout.below,hb,Option.bind_some,heldReplay,run,Option.bind_some]
   split <;> first | rfl | contradiction
 

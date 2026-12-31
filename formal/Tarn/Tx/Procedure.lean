@@ -669,14 +669,18 @@ def finish (code : List Nat) (back cursor : Nat) (_ : List Nat) (last : Stop) (_
   decide (last = (cursor : Stop) ∧ t.tags = [.lit back] ∧
     DAG.opcode code t.pc = some (.jump,t.pc+1))
 
-/-- A fixed-array procedure starts and finishes with the same cursor.
-    The full body, including each loop turn, uses the buffer checker. -/
-def check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+def wrapper (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
     (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Bool :=
   decide (l.data = some 0 ∧ l.image = 0 ∧ cursor < g.length ∧
     nodeAt w.low (w.atN cursor) = some (.num (home+32*count)) ∧
     prologue code home count back params.length = some start) && epilogue code back home count &&
-    g.all wordy && w.low.all wordy && body.still &&
+    g.all wordy && w.low.all wordy && body.still
+
+/-- A fixed-array procedure starts and finishes with the same cursor.
+    The full body, including each loop turn, uses the buffer checker. -/
+def check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Bool :=
+  wrapper g w l code home count cursor start back body params &&
     body.check g w code home (l.way w code home) (finish code back cursor)
       ⟨none,home+32*count+1,[]⟩ [] cursor (home+32*count+1) (cut start (.lit back :: params.map Tag.is)) none
 
@@ -689,7 +693,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
     (input : bytesAt cd.data 0 (32*count) = contents e) :
     Runs cd EVM.blank code
       (body.eval (value g cd) cd {} (fun a => output (contents a)) e EVM.blank) := by
-  simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
+  simp only [check,wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
   obtain ⟨⟨⟨⟨⟨⟨data,image,lt,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
   have endAt : ∀ a, Bounded a → value g cd a cursor = home + 32 * count := fun a ha =>
     (v.refines cd a cursor ha lt).symm.trans (den_num _ _ _ _ _ top)

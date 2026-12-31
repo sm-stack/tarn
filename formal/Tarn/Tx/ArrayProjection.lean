@@ -51,25 +51,42 @@ private theorem shiftedRead_ok {g header x j} (h : shiftedRead (bare g) header x
   simp only [List.map_cons,List.map_nil,den_num _ _ _ _ _ (ctx_node hc a),den_num _ _ _ _ _ (ctx_node hc b)]
   rfl
 
+/-- A dependency set is shared by every operand and every loop test. -/
+def members (xs : List Nat) : Trie Bool :=
+  xs.foldr (fun i t => t.put (i+1) i true) .nil
+
+def usedBy (t : Trie Bool) (i : Nat) := (t.get i).isSome
+
+theorem usedBy_mem {xs i} (h : usedBy (members xs) i = true) : i ∈ xs := by
+  induction xs with
+  | nil => cases h
+  | cons j xs ih =>
+    by_cases eq : i = j
+    · exact List.mem_cons.mpr (.inl eq)
+    change ((Trie.put (j+1) (members xs) j true).get i).isSome = true at h
+    rw [Trie.get_put_other _ _ _ _ _ eq] at h
+    exact List.mem_cons_of_mem _ (ih h)
+
 def projected (len : Length) (g f : Nodes) (copy : Bool) (header : Nat) (used ids : List Nat)
     (r : Numbering := {}) : Bool :=
   let a := bare g
   let b := bare f
-  ids.all (elem · used) && used.all fun i =>
+  let set := members used
+  ids.all (usedBy set) && used.all fun i =>
     let j := r.move i
     match a.node i with
     | some (.wvar x) => decide ((r.back (r.move x) = x ∧ b.node j = some (.wvar (r.move x))) ∨
         x = len.slot ∧ b.node j = some (.num len.count))
     | some (.num x) => decide (b.node j = some (.num x))
     | some (.word off) => decide (copy = true ∧ header+off < W ∧ b.node j = some (.word (header+off)))
-    | some (.read x) => copy && decide (x < i) && elem x used && shiftedRead b header (r.move x) j
+    | some (.read x) => copy && decide (x < i) && usedBy set x && shiftedRead b header (r.move x) j
     | some .size => decide (copy = true ∧ 2 ≤ j ∧ b.node (j-2) = some (.num header) ∧
         b.node (j-1) = some .size ∧ b.node j = some (.op .sub [j-1,j-2]))
     | some (.ite c x y) =>
-      allBelowB i [c,x,y] && [c,x,y].all (elem · used) &&
+      allBelowB i [c,x,y] && [c,x,y].all (usedBy set) &&
       allBelowB j [r.move c,r.move x,r.move y] && decide (b.node j = some (.ite (r.move c) (r.move x) (r.move y)))
     | some n@(.op _ xs) | some n@(.keccak xs) | some n@(.hash xs _) =>
-      allBelowB i xs && xs.all (elem · used) && allBelowB j (xs.map r.move) &&
+      allBelowB i xs && xs.all (usedBy set) && allBelowB j (xs.map r.move) &&
         decide (b.node j = some (Tidying.rename r.move n))
     | _ => false
 
@@ -89,7 +106,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
   induction i using Nat.strongRecOn with
   | ind i ih =>
     have h := List.all_eq_true.mp each i hi
-    have mapEq (xs : List Nat) (below : allBelow i xs) (args : xs.all (elem · used) = true) :
+    have mapEq (xs : List Nat) (below : allBelow i xs) (args : xs.all (usedBy (members used)) = true) :
         xs.map (value g cd e) = (xs.map r.move).map (value f (callee copy cd mem base header addr) u) := by
       induction xs with
       | nil => rfl
@@ -97,7 +114,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
         obtain ⟨lt,rest⟩ := below
         obtain ⟨seen,others⟩ := Bool.and_eq_true_iff.mp args
         rw [List.map_cons,List.map_cons,List.map_cons,tail rest others]
-        exact congrArg (· :: _) (ih j lt (elem_in seen))
+        exact congrArg (· :: _) (ih j lt (usedBy_mem seen))
     unfold value at mapEq ⊢
     dsimp only at h
     split at h <;> try contradiction
@@ -123,7 +140,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
       obtain ⟨⟨⟨rfl,lt⟩,seen⟩,src⟩ := h
       rw [den_read _ _ _ _ _ (ctx_node a node) lt]
       change loadWord cd.data (value g cd e x) = value f _ _ _
-      rw [shiftedRead_ok src,← ih x lt (elem_in seen)]
+      rw [shiftedRead_ok src,← ih x lt (usedBy_mem seen)]
       exact (calldata mem base header addr _ real room (value_lt gw rel.bounded cd x)).symm
     · rename_i node
       obtain ⟨rfl,lt,num,size,sub⟩ := of_decide_eq_true h
@@ -156,7 +173,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
 def pairing (len : Length) (r : Numbering) (used : List Nat) : Pairing Unit where
   a := bare []
   b := bare []
-  has := fun _ i => elem i used
+  has := let set := members used; fun _ => usedBy set
   at_ := fun _ => r.move
   learn := fun st _ _ => st
   searchDepth := 0
@@ -166,7 +183,7 @@ def pairing (len : Length) (r : Numbering) (used : List Nat) : Pairing Unit wher
 private theorem law {g f cd call used}
     (gw : g.all wordy = true) (agree : Agrees len r g f cd call used) :
     (pairing len r used).Law (value g cd) (value f call) (fun _ => Matches len r) where
-  has h seen := agree _ _ h _ (elem_in seen)
+  has h seen := agree _ _ h _ (usedBy_mem seen)
   words := id
   count h _ le := Nat.lt_of_le_of_lt le (value_lt gw h.bounded cd _)
   learn _ _ h := h

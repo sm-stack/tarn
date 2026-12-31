@@ -457,6 +457,24 @@ impl Procedure {
     }
 }
 
+// Block placement can move the continuation away from the JUMP.
+// A byte of a PUSH2 operand can itself look like a PUSH1 opcode.
+fn array_continuation(code: &[u8], jumps: &[usize], thin: &[usize], entry: usize) -> Option<usize> {
+    let end = entry.checked_sub(1)?;
+    let short = end.checked_sub(1)?;
+    let target = if thin.contains(&short) {
+        if code.get(short.checked_sub(1)?) != Some(&0x60) { return None; }
+        usize::from(*code.get(short)?)
+    } else {
+        let pos = end.checked_sub(2)?;
+        if !jumps.contains(&pos) { return None; }
+        let (target, next) = wide::target(code, pos)?;
+        if next != end { return None; }
+        target
+    };
+    (code.get(target) == Some(&0x5b)).then_some(target)
+}
+
 impl Placement {
     pub(crate) fn arrays(caller: &mut super::Structured, local: Vec<(usize, usize)>, children: Vec<(Procedure, ArrayInterval)>,
         base: usize, limit: usize) -> Result<Self,String> {
@@ -475,7 +493,9 @@ impl Placement {
             caller.code.extend(child.stub(start, base)?);
             let (_,jump) = wide::target(&caller.code, at).ok_or("invalid array call")?;
             locations.insert(start,start);
-            locations.insert(jump+1,jump+1);
+            let ret = array_continuation(&caller.code, &caller.jumps, &caller.thin, at)
+                .ok_or("invalid array continuation")?;
+            locations.insert(jump+1,ret);
             intervals.insert(start,interval);
             procedures.insert(start,child);
         }
@@ -778,6 +798,20 @@ impl super::Structured {
 mod tests {
     use super::*;
     use crate::codegen::structured::U256;
+
+    #[test]
+    fn array_returns_use_relocated_labels_of_both_widths() {
+        let short = [0x5b, 0x60, 0, 0x61, 0, 8, 0x56, 0x00, 0x5b];
+        assert_eq!(array_continuation(&short, &[], &[2], 4), Some(0));
+        assert_eq!(array_continuation(&short, &[], &[], 4), None);
+        assert_eq!(array_continuation(&short, &[1], &[], 4), None);
+        let mut wide = vec![0x61, 0x60, 0, 0x61, 0, 8, 0x56, 0x00, 0x5b];
+        wide.resize(0x6001, 0);
+        wide[0x6000] = 0x5b;
+        assert_eq!(array_continuation(&wide, &[1], &[], 4), Some(0x6000));
+        wide[0x6000] = 0x00;
+        assert_eq!(array_continuation(&wide, &[1], &[], 4), None);
+    }
 
     // Keep one word on the stack and another in memory across the call.
     fn invoke(p: &Procedure, args: &[U256], data: &[u8]) -> Vec<u8> {

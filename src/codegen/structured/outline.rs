@@ -772,7 +772,10 @@ impl Program {
     pub(super) fn parts(&self, at: usize) -> bool {
         let op = |k: usize| self.item(k).map_or(0, Item::op);
         !(at > 0 && matches!(self.item(at - 1), Some(Item::Push(_))))
-            && !(at.saturating_sub(3)..at + 4).any(|k| matches!(op(k), 0x37 | 0x39 | 0x3c | 0x3e | 0x5e))
+            && !(at.saturating_sub(3)..at + 4).any(|k| matches!(op(k), 0x37 | 0x3c | 0x3e | 0x5e))
+            // A table load can scale its index before the source offset,
+            // then trim a subword after CODECOPY, PUSH0 and MLOAD.
+            && !(at.saturating_sub(4)..=at + 4).any(|k| op(k) == 0x39)
             // The end of a frame that returns a buffer it counts.
             && !((at..at + 12).any(|k| op(k) == 0xf3) && (at.saturating_sub(12)..at + 12).any(|k| op(k) == 0x5f && op(k + 1) == 0x51))
     }
@@ -1422,6 +1425,16 @@ pub(super) mod tests {
     const RETURN: &str = "5f 52 6020 5f f3";
     /// Takes two words and leaves `(a + b) * 7 + 0x1234..`, or reverts.
     const HELPER: &str = "81 81 01 90 50 90 50 6007 02 6b112233445566778899aabbcc 01";
+
+    #[test]
+    fn table_load_includes_the_scale_and_trim() {
+        let p = program("6003 1b 610200 01 5f 39 5f 51 60c0 1c 00");
+        assert!(p.parts(0));
+        for edge in 1..10 {
+            assert!(!p.parts(edge), "split table lookup at instruction {edge}");
+        }
+        assert!(p.parts(10));
+    }
 
     #[test]
     fn a_body_takes_the_place_of_its_copies() {

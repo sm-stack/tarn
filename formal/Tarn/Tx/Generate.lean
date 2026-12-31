@@ -700,10 +700,13 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : C
     never part of the checked layout. -/
 abbrev HeadHints := List (Nat × List (Option Nat))
 
-private def headHints (path : String) (w : Witness) : IO HeadHints := do
+private def headHints (path : String) (w : Witness) (original := false) : IO HeadHints := do
   unless ← System.FilePath.pathExists path do return []
   let low := w.low.toArray
-  let source (i : Nat) := match low[i]? with | some (.wvar j) => some j | _ => none
+  -- Returning array callers name carries in the original graph because
+  -- their local schedule no longer contains the callee intervals.
+  let source (i : Nat) := if original then (if i < w.ids.length then some i else none)
+    else match low[i]? with | some (.wvar j) => some j | _ => none
   return ((← IO.FS.readFile path).splitOn "\n").filterMap fun row => do
     let i::stack ← (OrderedText.words row).mapM String.toNat? | none
     return (← source i, stack.map source)
@@ -741,13 +744,17 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
   -- the next destination first if this stack has the wrong height.
   let pads := first.toList ++ later.toList
   let wrongHeight := (hints.lookup h.i).any (·.length != s.tags.length)
-  for head in (if wrongHeight then pads.reverse else pads) do
+  let adjacent := first == some s.pc && later == some (s.pc+1)
+  for head in (if wrongHeight || adjacent then pads.reverse else pads) do
     let (b,t) ← match span w code s (some head) (h.xs.head?.map w.atN) with
       | .ok r => pure r
       | .error e =>
         failed := e
         waits := do return (← waits) ++ (← e.waits)
         continue
+    -- A span can stop at a shared jump before it reaches the proposed
+    -- label. Cross that jump before assigning any loop binders.
+    if t.pc != head && l.sites.get t.pc == some 0 then continue
     let cache := if built then none else residentCopy code t
     let t := (cache.map Prod.snd).getD t
     let n := (w.low.takeWhile (avoids (h.ids ++ binds))).length
@@ -1448,14 +1455,14 @@ private def witnessText (stem : String) (w : Witness) : String × String :=
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := [])
-    (more := "") (data : Option Nat := none) : String :=
+    (more := "") (data : Option Nat := none) (literals := "") : String :=
   let (words,term) := witnessText "" w
   let (joinDefs,joins) := literalList "joins" "(Nat × Tarn.Kernel.CState)" (d.joins.map fun (pc,j) =>
     if j.mem.isEmpty then s!"({pc},cut {j.pc} {OrderedText.list (j.tags.map OrderedText.tag)})" else s!"({pc},{OrderedText.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
   let (spanDefs,spans) := literalList "spans" "(Nat × Tarn.Tx.DAG.Span)" (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let suffix := data.elim "" fun n => s!" (data := some {n})"
-  let lists := words ++ joinDefs ++ spanDefs
+  let lists := words ++ joinDefs ++ spanDefs ++ literals
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {OrderedText.list (d.methods.map OrderedText.state)}\n" ++
     (if lists.utf8ByteSize ≤ 147456 then lists else "/- Witness lists. -/\n" ++ lists ++ "/- End witness lists. -/\n") ++
@@ -1747,22 +1754,22 @@ private def prefixLength (fill : Nat) : Flow → Option Nat
 
 /-- The first prefix includes the fill. Later prefixes start at the
     preceding return PC, with only the facts that survived that call. -/
-private def followUpdates (a : Entry) (w : Witness) (code : List Nat) (l : Layout)
+private def followUpdates (hints : HeadHints) (a : Entry) (w : Witness) (code : List Nat) (l : Layout)
     (base top fill : Nat) (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
     List Procedure.ArrayCall.Interval → Grow → (Grow → Grow) → List Nat → Nat → CState → Except Fault Discovery
-  | [],rest,pre,fs,start,s => grown [] a.nodes w code l base fin none (pre rest) fs start s none
+  | [],rest,pre,fs,start,s => grown hints a.nodes w code l base fin none (pre rest) fs start s none
   | c::cs,rest,pre,fs,start,s => do
     let some (before,mid) := rest.splitAt top c.skip | throw "invalid prefix"
     let some (body,after) := mid.splitAt top c.steps | throw "invalid continuation"
     unless c.site.valid a.nodes code base top fill body do throw "invalid child projection"
-    grown [] a.nodes w code l base (fun facts _ _ t => do
+    grown hints a.nodes w code l base (fun facts _ _ t => do
       let (jump,v) ← reach w code l t
       let some u := c.site.after a.nodes w code body v | throw s!"invalid array call at {OrderedText.state v}"
-      let next ← followUpdates a w code l base top fill fin cs after id (kept a.nodes body.binds facts) top u
+      let next ← followUpdates hints a w code l base top fill fin cs after id (kept a.nodes body.binds facts) top u
       return {next with spans := jump ++ next.spans}) none (pre before) fs start s none
 
 def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List ArrayFrame)
-    (rets : List Nat) (sites : List (Nat × Nat)) :
+    (rets : List Nat) (sites : List (Nat × Nat)) (hints : HeadHints := []) :
     Except String (Procedure.ArrayCall.Plan × Discovery) := do
   let first::_ := frames | throw "missing array frame"
   unless frames.length == rets.length do throw "wrong array return count"
@@ -1781,20 +1788,21 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
     calls := Procedure.ArrayCall.Interval.mk site (r.skip-pos) r.steps :: calls
     pos := r.skip+r.steps
   let l := layout [] [] 0 sites (some 0)
-  let front ← (discover a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
+  let front ← (discoverWith hints a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
   let some entry := front.exit | throw "unreachable array opening"
   let some init := begin a.nodes base start entry | throw "cannot open caller buffer"
   let plan : Procedure.ArrayCall.Plan := ⟨first.count,n,entry,calls.reverse⟩
-  let follow ← (followUpdates a w code l base top first.fill (fun fs stop size end_ => do
+  let follow ← (followUpdates hints a w code l base top first.fill (fun fs stop size end_ => do
     let (out,tail) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o end_
     let some tail := tail | return {spans := out}
-    let end_ ← discover a w code l none p tail none (fs := kept a.nodes o.binds fs)
+    let end_ ← discoverWith hints a w code l none p tail none (fs := kept a.nodes o.binds fs)
     return {end_ with spans := out ++ end_.spans}) plan.calls rest (.loop h top pace turn) [] start init).mapError (·.said)
   let d := {follow with spans := front.spans ++ follow.spans, joins := front.joins ++ follow.joins}
   unless plan.check a w (layout d.spans d.joins 0 sites (some 0)) code do throw "invalid returning array plan"
   return (plan,d)
 
-private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFrame) : String := Id.run do
+private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFrame) : String × String := Id.run do
+  let mut lists := ""
   let mut defs := ""
   let mut intervals := []
   for c in plan.calls, frame in frames, i in [:plan.calls.length] do
@@ -1808,13 +1816,13 @@ private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFram
     let (siteDefs,sites) := literalList s!"child{i}Sites" "(Nat × Nat)" (r.sites.map toString)
     let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (r.names.map toString)
     let (usedDefs,used) := literalList s!"child{i}Used" "Nat" (r.used.map toString)
+    lists := lists ++ nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs
     defs := defs ++ s!"def runtime{i} : List Nat := Tarn.bytesOf {r.target.length} 0x{frame.frame.hex}\n" ++
-      nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs ++
       s!"def interval{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨runtime{i},{r.addr},{r.pc},{r.back},{r.count}," ++
       s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{used},{spans},{joins},{sites},{names}⟩,{c.skip},{c.steps}⟩\n"
     intervals := s!"interval{i}" :: intervals
-  return defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
-    s!"{OrderedText.state plan.entry},{OrderedText.list intervals.reverse}⟩\n"
+  return (lists, defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
+    s!"{OrderedText.state plan.entry},{OrderedText.list intervals.reverse}⟩\n")
 
 private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
   let (spanDefs,spans) := literalList s!"child{i}Spans" "(Nat × Tarn.Tx.DAG.Span)"
@@ -1940,16 +1948,18 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
     let rows := ((← IO.FS.readFile (path ++ ".satellites")).trimAscii.toString.splitOn "\n")
     let row::children := rows | throw (IO.userError "missing return addresses")
     let some rets := (OrderedText.words row).mapM String.toNat? | throw (IO.userError "invalid return address")
-    let (w,d,blocks,plan) ← IO.ofExcept <| do
+    let hints ← headHints (path ++ ".heads") w true
+    let (w,d,blocks,(lists,plan)) ← IO.ofExcept <| do
       if children.any (·.startsWith "array ") then
         let frames ← children.mapM Returning.parseArray
-        let (plan,d) ← Returning.discoverUpdates a w code frames rets sites
+        let (plan,d) ← Returning.discoverUpdates a w code frames rets sites hints
         return (w,d,[],Returning.arrayText plan frames)
-      Returning.discoverFrames a w code (← children.mapM Returning.parse) rets sites
+      let (w,d,b,p) ← Returning.discoverFrames a w code (← children.mapM Returning.parse) rets sites
+      return (w,d,b,"",p)
     let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
     let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
     return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.ArrayCaller\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
-      render ns code "" w d (data := data) (sites := sites) (blocks := blocks) (more := more ++ under ++ plan))
+      render ns code "" w d (data := data) (sites := sites) (blocks := blocks) (literals := lists) (more := more ++ under ++ plan))
   let hints ← headHints (path ++ ".heads") w
   let found (w : Witness) := return (w,← discoverWith hints a w code (layout [] [] image sites data) none a.body (cut 0 []) none)
   -- The second order is for the few that need it: any other keeps its witness.

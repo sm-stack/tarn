@@ -6,7 +6,7 @@ import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
-import Tarn.Tx.ArrayCaller
+import Tarn.Tx.ArrayParts
 import Tarn.Tx.Following
 import Tarn.Tx.Resume
 import Tarn.Tx.OrderedText
@@ -275,24 +275,26 @@ def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
 /-- The simpler entry alone: `tidied`, or `fused`, with why it runs the same. -/
 elab "tx_tidied " read:ident : command => discard (addFused read)
 
-/-- `upperCheck`, whole or from stretches. -/
-private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : CommandElabM Unit := do
-  let body := entry.name
-  let upperProof := mkIdent `upperCheck
-  let t := witness.tries entry.value.nodes
+/-- Each procedure has its own graph, witness and bounded upper checks.
+    A shared entry can reuse the graph certified during tidying. -/
+private def addUpper (owner : Name) (src : Term) (nodes : Nodes) (w : Ident) (witness : Witness)
+    (graph : Option (Name × Name) := none) : CommandElabM Unit := do
+  let label (n : Name) := if owner == `program.entry then n else owner ++ n
+  let upperProof := mkIdent (label `upperCheck)
+  let t := witness.tries nodes
   let facts := witness.facts.length
   let nodes := t.src.size
   if max nodes facts ≤ stretch && (← forced).isNone then
-    return ← elabCommand (← `(theorem $upperProof : Valid ($body).nodes $w := upper_ok (by decide +kernel)))
-  let tries := mkIdent `tries
+    return ← Resume.obligation .nodes nodes (← `(theorem $upperProof : Valid $src $w := upper_ok (by decide +kernel)))
+  let tries := mkIdent (label `tries)
   let literal := toExpr t
-  discard <| addLiteral tries (mkConst ``Tries) <| match entry.graph with
+  discard <| addLiteral tries (mkConst ``Tries) <| match graph with
     | some (x,_) => mkAppN literal.getAppFn (literal.getAppArgs.set! 0 (mkConst x))
     | none => literal
   let whole (kind : Name) (what : Term) (size : Nat) (stretch := stretch) : CommandElabM Term := do
     let mut proof : Option Term := none
     for i in [0:(size + stretch - 1) / stretch] do
-      let name := mkIdent (`program.entry ++ .mkSimple s!"{kind}Check{i}")
+      let name := mkIdent (owner ++ .mkSimple s!"{kind}Check{i}")
       let lo := i*stretch
       let n := min stretch (size-lo)
       Resume.obligation (if kind == `facts then .facts else .nodes) n (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
@@ -301,26 +303,26 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
         | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
     return proof.getD (← `(rfl))
   let rewrite ← whole `rewrite (← `(Stretch.rewrite)) nodes
-  let ofFacts ← whole `facts (← `(Stretch.facts)) facts (if ← entry.value.large then factStretch else stretch)
+  let ofFacts ← whole `facts (← `(Stretch.facts)) facts factStretch
   let paired ← whole `pairs (← `(Stretch.pairs $(quote facts))) nodes
   let part (name : Name) (type : Term) : CommandElabM Term := do
     let id := mkIdent name
     elabCommand (← `(theorem $id : $type = true := by decide +kernel))
     return id
-  let given ← match entry.graph with
+  let given ← match graph with
     | some (_,valid) => `($(mkCIdent valid))
-    | none => part `program.entry.srcGraph0 (← `(Kernel.graphOk ($body).nodes ($tries).src.nodes ($tries).src.size))
+    | none => part (owner ++ `srcGraph0) (← `(Kernel.graphOk $src ($tries).src.nodes ($tries).src.size))
   let holds (name : Name) (side graph : Name) (size : Nat) : CommandElabM Term := do
     let here ← getCurrNamespace
     let w ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w
     Resume.valid name (mkApp (mkConst side) (mkConst w))
-      (mkApp (mkConst graph) (mkConst (here ++ `tries))) size
+      (mkApp (mkConst graph) (mkConst (here ++ tries.getId))) size
     return mkIdent name
-  let middle ← holds `program.entry.midGraph0 ``Witness.mid ``Tries.mid t.mid.size
-  let lower ← holds `program.entry.lowGraph0 ``Witness.low ``Tries.low t.low.size
-  let ids := mkIdent `program.entry.idsIndex0
+  let middle ← holds (owner ++ `midGraph0) ``Witness.mid ``Tries.mid t.mid.size
+  let lower ← holds (owner ++ `lowGraph0) ``Witness.low ``Tries.low t.low.size
+  let ids := mkIdent (owner ++ `idsIndex0)
   elabCommand (← `(kernel_rfl $ids : index ($w).ids = ($tries).ids))
-  Resume.glue (← `(theorem $upperProof : Valid ($body).nodes $w :=
+  Resume.glue (← `(theorem $upperProof : Valid $src $w :=
     valid_of $tries (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) $given $middle $lower $ids
       $rewrite $ofFacts $paired))
 
@@ -361,29 +363,33 @@ private def evalBytes (code : Ident) : CommandElabM (List Nat) := do
 /-- `codeList`, the bytes of `code` written out, and `codeListed`, that they
     are the same. A constant has 256 of them, since the kernel goes down
     a long list by recursion. -/
-private def addBytes (code : Ident) : CommandElabM Ident := do
+private def addBytes (code : Ident) (owner := Name.anonymous) : CommandElabM Ident := do
   let bytes ← evalBytes code
   let here ← getCurrNamespace
   let count := (bytes.length + 255) / 256
-  let name (i : Nat) : Name := cond (i == 0) `codeList (.mkSimple s!"codeList{i}")
+  let name (i : Nat) : Name := owner ++ cond (i == 0) `codeList (.mkSimple s!"codeList{i}")
   for i in (List.range count).reverse do
     let rest := if i+1 == count then toExpr ([] : List Nat) else mkConst (here ++ name (i+1))
     let some_ := ((bytes.drop (256*i)).take 256).foldr (fun b t => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) (mkRawNatLit b) t) rest
     discard <| addLiteral (mkIdent (name i)) (toTypeExpr (List Nat)) some_
-  let list := mkIdent `codeList
-  elabCommand (← `(kernel_rfl $(mkIdent `codeListed) : $list = $code))
+  let list := mkIdent (owner ++ `codeList)
+  elabCommand (← `(kernel_rfl $(mkIdent (owner ++ `codeListed)) : $list = $code))
   return list
 
 /-- What the checks of an entry's flows share. -/
 private structure Shared where
-  entry : Ident
-  witness : Ident
-  layout : Ident
-  code : Ident
+  nodes : Term
+  witness : Term
+  layout : Term
+  code : Term
+
+private inductive CheckPath where
+  | flow (p fs s goal : Term) (found : Part)
+  | buffer (base fin up p x : Term) (found : Fill)
 
 /-- The check of `p` from `s` as a term, with a declaration `<name>Part<i>`
     for each of the parts found. -/
-private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Part) : CommandElabM Term := do
+private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElabM Term := do
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
@@ -402,7 +408,7 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
   let stage (x : Stage) := literal ``Stage (toExpr x)
   let steps (ds : List Bool) : CommandElabM Term := do
     ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
-  let (g,w,l,code) := (← `(($(a.entry)).nodes),a.witness,a.layout,a.code)
+  let (g,w,l,code) := (a.nodes,a.witness,a.layout,a.code)
   -- A long span is replayed in separate declarations. In an open buffer
   -- each intermediate cursor also certifies that the table was preserved.
   let replaySpan (s : Term) (b : Span) (cuts : List Cursor) (t : Kernel.CState) (held : Option Term) :
@@ -512,7 +518,117 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       | some (x,rest) => do
         let u ← spot x
         `(opens_ok (x := $u) $first $(← inside (← `(some $u))) $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past rest))
-  go p fs s goal (← `(none)) found
+  match path with
+  | .flow p fs s goal found => go p fs s goal (← `(none)) found
+  | .buffer base fin up p x found => fill base fin up (← `(none)) p x found
+
+section ArrayPaths
+open Procedure.ArrayCall
+
+deriving instance ToExpr for Window
+deriving instance ToExpr for Cut
+
+private def checked (name : Name) (test : Term) : CommandElabM Term := do
+  let id := mkIdent name
+  Resume.obligation .path 1 (← `(theorem $id : $test = true := by decide +kernel))
+  return id
+
+private def equation (name : Name) (lhs rhs : Term) : CommandElabM Term := do
+  let id := mkIdent name
+  Resume.obligation .path 1 (← `(kernel_rfl $id : $lhs = $rhs))
+  return id
+
+private def constantOf {α : Type} [ToExpr α] (name : Name) (v : α) : CommandElabM Ident := do
+  let id := mkIdent name
+  discard <| addLiteral id (toTypeExpr α) (toExpr v)
+  return id
+
+/-- Child and caller use exactly the same path splitter. -/
+private def bufferPath (owner : Name) (a : Shared) (base fin up p x : Term)
+    (found : Option (Found Fill)) : CommandElabM Term := do
+  let some path := found | throwError "cannot trace buffer path {owner}"
+  let run := mkIdent (owner ++ `walk)
+  if ← Resume.missing run.getId then
+    let proof ← addParts (owner ++ `step) a (.buffer base fin up p x path.parts)
+    Resume.glue (← `(theorem $run :
+      grows $(a.nodes) $(a.witness) $(a.layout) $(a.code) $base $fin $up none $p $x = true := $proof))
+  return run
+
+private def childPath (owner : Name) (account : Ident) (a b site g code : Term)
+    (win : Window) (body : Grow) (r : Site) (limit : Nat) : CommandElabM Term := do
+  let p ← constantOf (owner ++ `body) (r.localBody body)
+  let lhs ← equation (owner ++ `mapped) (← `(($site).localBody $b)) p
+  let bytes ← addBytes account owner
+  let boundary ← checked (owner ++ `boundary) (← `(($site).boundary $g $code ($a).base ($a).top ($a).slot $b))
+  let projection ← checked (owner ++ `projection) (← `(($site).projection $g ($a).slot $b))
+  let carries ← checked (owner ++ `carries) (← `(($site).carries ($a).slot $b))
+  let wrapper ← checked (owner ++ `wrapper) (← `(($site).framed $a $bytes $p))
+  let fin ← `(Procedure.ArrayCall.finish $bytes ($site).done_ (($site).cursor $a))
+  let terms : Shared := ⟨← `(($site).nodes),← `(($site).words),← `(($site).layout),bytes⟩
+  let proof ← bufferPath owner terms (← `(($site).home)) fin (← `(($site).up)) p (← `(($site).stage $a))
+    (Found.fill limit r.nodes r.words r.layout r.target r.home (Procedure.ArrayCall.finish r.target r.done_ (r.cursor win))
+      r.up none (r.localBody body) (r.stage win))
+  let id := mkIdent (owner ++ `valid)
+  Resume.glue (← `(theorem $id : ($site).valid $g $code ($a).base ($a).top ($a).slot $b = true :=
+    Procedure.ArrayCall.Site.assemble (a := $a) (r := $site) $boundary $projection $carries $lhs
+      $(mkIdent (owner ++ `codeListed)) $wrapper $proof))
+  return id
+
+/-- Record the caller state once per return. The suffix can then be checked
+    without replaying the calls that precede it. -/
+private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry : CheckedEntry)
+    (w l code : Ident) (words : Witness) (bytes : List Nat) (valid : Ident) : CommandElabM Unit := do
+  unless ← Resume.missing valid.getId do return
+  let limit := (← forced).getD most
+  let lay ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
+  let e := entry.name
+  let g ← `(($e).nodes)
+  let terms : Shared := ⟨g,w,l,code⟩
+  let nodes := entry.value.nodes
+  let some (win,rest,x) := plan.start entry.value words lay bytes | throwError "cannot open array window"
+  let a ← constantOf `program.entry.window win
+  let init ← constantOf `program.entry.opened rest
+  let first ← constantOf `program.entry.initial x
+  let front ← checked `program.entry.front (← `(($name).front $e $w $l $code))
+  let start ← equation `program.entry.start (← `(($name).start $e $w $l $code)) (← `(some ($a,$init,$first)))
+  let mut state := (rest,x)
+  let mut cur : Term := init
+  let mut at_ : Term := first
+  let mut steps := []
+  for c in plan.calls, i in [:plan.calls.length] do
+    let owner := `program ++ .mkSimple s!"before{i}"
+    let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
+    let site ← `(($interval).site)
+    let (rest,x) := state
+    let some cut := win.splitAt c rest | throwError "invalid array interval {i}"
+    let some y := cut.before.leads nodes words bytes win.base (lay.way words bytes win.base) false
+        (cut.arrive win c.site nodes words bytes) win.up x.1 win.top x.2 | throwError "no continuation at array interval {i}"
+    let b ← constantOf (owner ++ `cut) cut
+    let next ← constantOf (owner ++ `next) y
+    let split ← equation (owner ++ `split) (← `(($a).splitAt $interval $cur)) (← `(some $b))
+    let safe ← checked (owner ++ `safe) (← `(($b).safe $a $interval $g))
+    let fin ← `(($b).resume $a $site $g $w $code $next)
+    let pre ← bufferPath owner terms (← `(($a).base)) fin (← `(($a).up)) (← `(($b).before)) (← `(($a).stage $at_))
+      (Found.fill limit nodes words lay bytes win.base (cut.resume win c.site nodes words bytes y)
+        win.up none cut.before (win.stage x))
+    let child ← childPath (`program ++ .mkSimple s!"callee{i}") (mkCIdent (beside ++ .mkSimple s!"runtime{i}"))
+      a (← `(($b).body)) site g code win cut.body c.site limit
+    let step ← `(Procedure.ArrayCall.Window.step (x := $at_) (y := $next) $split $safe $child $pre)
+    steps := step :: steps
+    state := (cut.after,y)
+    at_ := next
+    cur ← `(($b).after)
+  let quiet ← checked `program.entry.quiet (← `(($a).tail.deaf))
+  let fin ← `(($a).finish $g $w $l $code)
+  let post ← bufferPath `program.afterCalls terms (← `(($a).base)) fin (← `(($a).up)) cur (← `(($a).stage $at_))
+    (Found.fill limit nodes words lay bytes win.base (win.finish nodes words lay bytes)
+      win.up none state.1 (win.stage state.2))
+  let mut run ← `(Procedure.ArrayCall.Window.last (a := $a) (x := $at_) $quiet $post)
+  for step in steps do run ← `($step $run)
+  Resume.glue (← `(theorem $valid : ($name).check $e $w $l $code = true :=
+    Procedure.ArrayCall.Plan.assemble $front $start $run))
+
+end ArrayPaths
 
 /-- The arms inside the method `m`, in the order of `Flow.methods`. -/
 private def innerNames (m : String) (p : Flow) : List String :=
@@ -741,8 +857,8 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         let own := named k "Layout"
         let apart := (xs[k]?).any (·.2.joins.isSome)
         if apart then elabCommand (← `(noncomputable def $own : Layout := ($info).layout $l))
-        let body ← addParts (obligation k "path").getId ⟨entry.name,w,cond apart own l,code⟩
-          (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x
+        let body ← addParts (obligation k "path").getId ⟨g,w,cond apart own l,code⟩
+          (.flow (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x)
         Resume.glue (← `(theorem $proof : $(← check k) = true :=
           block_of $at_ $body (by decide +kernel) (by decide +kernel)))
       Resume.glue (← `(theorem $(named k "Check") : $(← check k) = true := $proof))
@@ -888,7 +1004,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     | some _,some (_,t) => orderedNames source src t flow labels
     | _,_ => pure labels
   let witness ← liftTermElabM do unsafe Term.evalTerm Witness (mkConst ``Witness) w
-  addUpper entry w witness
+  addUpper `program.entry (← `(($(entry.name)).nodes)) entry.value.nodes w witness entry.graph
   elabCommand (← `(example : ($marks).body.methods.length = $(quote labels.size) ∧
       ($states).length = $(quote labels.size) := by decide +kernel))
   -- The parts of a large entry read the bytes from a list written out: the
@@ -908,14 +1024,13 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     for i in (List.range plan.calls.length).reverse do
       let some c := plan.calls[i]? | throwError "missing array interval"
       let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
-      let words := mkIdent (`program ++ .mkSimple s!"callee{i}" ++ `upperCheck)
-      Resume.obligation .nodes c.site.nodes.length
-        (← `(theorem $words : Valid ($interval).site.nodes ($interval).site.words :=
-          upper_ok (by decide +kernel)))
+      let owner := `program ++ .mkSimple s!"callee{i}"
+      let words := mkIdent (owner ++ `upperCheck)
+      let localWords := mkIdent (owner ++ `words)
+      elabCommand (← `(def $localWords : Witness := ($interval).site.words))
+      addUpper owner (← `(($interval).site.nodes)) c.site.nodes localWords c.site.words
       pins ← `(And.intro $words (And.intro $(mkIdent (.mkSimple s!"pin{i}")) $pins))
-    let weight := plan.calls.foldl (fun n c => n + c.site.nodes.length) entry.value.nodes.length
-    Resume.obligation .block weight
-      (← `(theorem $valid : ($name).check $body $w $l $runtime = true := by decide +kernel))
+    arrayPaths beside name plan entry w l runtime witness (← evalBytes account) valid
     let proof ← `(fun eq => Procedure.ArrayCall.Plan.runs (plan := $name) eq $(entry.same)
       $(mkIdent `upperCheck) $valid $pins $(mkIdent `real) $(mkIdent `room))
     return ← addDeployedClaim (plan.calls.map fun c => (c.site.addr,0)) plan.largest src source account large proof
