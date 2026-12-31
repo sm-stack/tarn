@@ -426,15 +426,17 @@ def recalls (bs : List Block) (a : Entry) : Bool :=
   decide (spliced n bs (bs.length-1) .pass = a.body.splice .pass) && wired n (extras n bs) bs (bs.length-1) .pass &&
     a.body.hands true
 
-theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes = true) (h : recalls bs a = true)
-    (image args : List Nat) : (⟨a.nodes,bs⟩ : Program).runWith image args = a.runWith image args := by
-  simp only [recalls,Bool.and_eq_true,decide_eq_true_eq] at h
-  funext cd s
-  unfold Program.runWith Entry.runWith Flow.run
-  dsimp only
-  rw [calls_eval (ids := extras a.nodes.length bs) hn ?_ _ bs ?_ _ .pass _ h.1.2 (fun _ _ _ _ => rfl) _ _ s (.refl _ _),h.1.1,
-    splice_eval _ _ .pass _ _ _ h.2]
-  · rfl
+/-- Unfold just the requested procedure. The continuation need only agree
+    on the words visible to its caller. Other procedures may retain calls. -/
+theorem procedure_eval {g : Nodes} {bs : List Block} {t : Nat} {cd : TxCall} {ex : Extra}
+    {K : Tail} {k : Flow} (hn : named 0 g = true)
+    (ok : wired g.length (extras g.length bs) bs t k = true)
+    (hk : ∀ e e' s, Same (extras g.length bs) e e' →
+      K e' s = k.eval (value g cd) cd ex (fun _ _ => .halts) e s) :
+    evalFrom (value g cd) cd ex bs t K =
+      (spliced g.length bs t k).eval (value g cd) cd ex (fun _ _ => .halts) := by
+  funext e s
+  refine calls_eval hn ?_ ex bs ?_ t k K ok hk e e s (.refl _ _)
   · intro j m
     obtain ⟨b,_,m⟩ := List.mem_flatMap.mp m
     cases hx : b.exit <;> rw [hx] at m <;> first | (cases m; done) | skip
@@ -444,9 +446,30 @@ theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes =
     refine List.mem_flatMap.mpr ⟨b,m,?_⟩
     rw [hx]
     refine List.mem_filter.mpr ⟨mp,?_⟩
-    cases lt : Nat.blt p a.nodes.length
+    cases lt : Nat.blt p g.length
     · rfl
     · exact absurd (Nat.blt_eq.mp lt) (Nat.not_lt.mpr far)
+
+/-- A mix of residual calls and inlined sites implements the same program
+    if both routings expand to the same flow over the same nodes. -/
+theorem Program.selective {g : Nodes} {a b : List Block} (hn : named 0 g = true)
+    (ha : wired g.length (extras g.length a) a (a.length-1) .pass = true)
+    (hb : wired g.length (extras g.length b) b (b.length-1) .pass = true)
+    (same : spliced g.length a (a.length-1) .pass = spliced g.length b (b.length-1) .pass) :
+    (Program.mk g a).runWith = (Program.mk g b).runWith := by
+  funext image args cd s
+  unfold Program.runWith
+  dsimp only
+  rw [procedure_eval hn ha (fun _ _ _ _ => rfl),procedure_eval hn hb (fun _ _ _ _ => rfl),same]
+
+theorem Program.same_calls {bs : List Block} {a : Entry} (hn : named 0 a.nodes = true) (h : recalls bs a = true)
+    (image args : List Nat) : (⟨a.nodes,bs⟩ : Program).runWith image args = a.runWith image args := by
+  simp only [recalls,Bool.and_eq_true,decide_eq_true_eq] at h
+  funext cd s
+  unfold Program.runWith Entry.runWith Flow.run
+  dsimp only
+  rw [procedure_eval hn h.1.2 (fun _ _ _ _ => rfl),h.1.1,splice_eval _ _ .pass _ _ _ h.2]
+  rfl
 
 /-- `Program.does` for a program with regions. -/
 theorem Program.does_calls {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)

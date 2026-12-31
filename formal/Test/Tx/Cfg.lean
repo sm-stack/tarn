@@ -652,6 +652,29 @@ theorem does : Does meetingCode 1 none entry :=
 private def twiceEntry : DAG.Entry :=
   ⟨places,.alias 1 3 (.write false 1 0 (.alias 2 3 (.write false 1 0 (.finish [1]))))⟩
 
+/-- The second use is inline. The first still jumps and returns to pc 5. -/
+private def mixed := case ⟨places,[
+    ⟨.pass,.call 1 0 [3] [1]⟩,
+    ⟨.write false 1 0 .pass,.back⟩,
+    ⟨.alias 2 3 (.write false 1 0 (.finish [1])),.stop⟩]⟩ placeTags [
+    {entry := cut 0 [], out := some (cut 4 [.lit 22,.lit 5]), deaf := true},
+    {entry := cut 22 [.is 3], out := some (cut 28 [.is 3]), goal := some ([],[]), link := 3, params := [3], deaf := true},
+    {entry := cut 5 [], deaf := true}]
+  ([0x60,5,0x60,22,0x56] ++ [0x5b,0x60,11,0x50,0x5f,0x35,0x60,5,0x55,0x60,5] ++ ret ++ [0x5b,0x5f,0x35,0x60,5,0x55,0x56])
+
+#guard mixed.ok
+#guard !(mixed.exit 0 (.call 1 0 [3] [2])).ok
+#guard !{mixed with code := mixed.code.set 4 0x50}.ok
+
+theorem mixed_same : mixed.p.runWith = twice.p.runWith :=
+  Program.selective (g := places) (a := mixed.p.blocks) (b := twice.p.blocks) rfl rfl rfl rfl
+
+theorem inline_same : twiceEntry.program.runWith = mixed.p.runWith :=
+  Program.selective (g := places) (a := twiceEntry.program.blocks) (b := mixed.p.blocks) rfl rfl rfl rfl
+
+/-- info: 'Test.Tx.Cfg.inline_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms inline_same
+
 #guard DAG.recalls twice.p.blocks twiceEntry
 -- An argument, the block after a call, the parameter or the region is another.
 #guard [.call 1 0 [3] [1],.call 1 1 [3] [2],.call 1 2 [3] [2],.call 1 0 [2] [2],.call 1 0 [] [],.call 0 0 [3] [2],
