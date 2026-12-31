@@ -436,7 +436,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Obligation",
-        "15cc5fd64992d04bd6d3d9e9ecdd5495921a1c439c4c8c6b054532af1a9e7014",
+        "023306aae656a9f457ac50669036ad039ec8c3085b6dabb678d855ee98491b51",
         HashOnly,
     ),
     (
@@ -491,7 +491,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Segments",
-        "54cd0998185a13d3dd2e4e7b2416e2adcb6ee393cda191fcdf3b24a9b10ccc49",
+        "982759a3b76891567afa3c1cd588077b20fc5fd0dd06139767e5d7ee574faeeb",
         HashOnly,
     ),
     (

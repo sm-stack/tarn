@@ -183,10 +183,10 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
     | _ => source
   let known := (← a.large) && env.contains (origin ++ `graph) && (env.contains (origin ++ `valid) || (← Resume.fanout))
   let valid := mkCIdent (origin ++ `valid)
-  let names := mkIdent `fusedNamed
+  let names := mkIdent `program.entry.fusedNamed0
   if known then
     elabCommand (← `(theorem $names : named 0 ($read).nodes = true := by decide +kernel))
-    let fuseCheck := mkIdent `fuseCheck
+    let fuseCheck := mkIdent `program.entry.fuseCheck0
     Resume.obligation .graph a.nodes.length (← `(theorem $fuseCheck :
       ($fused).body = fusedBody $(mkCIdent (origin ++ `graph)) ($read).body := by decide +kernel))
     Resume.glue (← `(theorem $fuses : ($fused).Same $read :=
@@ -201,10 +201,10 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
   discard <| addLiteral tidy (mkConst ``Tidy) (toExpr r.tidy) (run := true)
   let here ← getCurrNamespace
   if known then
-    let (graph',valid') := (mkIdent `tidiedGraph,mkIdent `tidiedValid)
+    let (graph',valid') := (mkIdent `tidiedGraph,mkIdent `program.entry.tidiedValid0)
     let nodes := r.entry.nodes
     discard <| addLiteral graph' (mkConst ``Graph) (toExpr (Graph.mk (index nodes) nodes.length))
-    Resume.valid `tidiedValid (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
+    Resume.valid `program.entry.tidiedValid0 (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
       (mkConst (here ++ `tidiedGraph)) nodes.length
     let both := mkIdent `tidyMatch
     let m := r.tidy.paired a r.entry
@@ -213,13 +213,13 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
       (mkApp4 (mkConst ``Match.mk) (ctx (origin ++ `graph)) (ctx (here ++ `tidiedGraph)) (toExpr m.to) (toExpr m.bits))
     let proof ← followed both tidy fused tidied m r.tidy ⟨a.nodes,body⟩ r.entry ((← forced).getD portion)
     let fits := mkIdent `tidyFits
-    let fitCheck := mkIdent `fitCheck
+    let fitCheck := mkIdent `program.entry.fitCheck0
     if body.buffered then
-      let namedCheck := mkIdent `tidiedNamed
+      let namedCheck := mkIdent `program.entry.tidiedNamed0
       Resume.obligation .graph nodes.length (← `(theorem $namedCheck :
         named 0 ($tidied).nodes = true := by decide +kernel))
-      let left ← checkWords `fusedWords (← `(($both).a)) a.nodes.length
-      let right ← checkWords `tidiedWords (← `(($both).b)) nodes.length
+      let left ← checkWords `program.entry.fusedWords (← `(($both).a)) a.nodes.length
+      let right ← checkWords `program.entry.tidiedWords (← `(($both).b)) nodes.length
       Resume.glue (← `(theorem $fitCheck :
         (named 0 ($tidied).nodes && ($both).worded ($fused).body) = true :=
         Bool.and_eq_true_iff.mpr ⟨$namedCheck, BufferMatch.worded_of (m := $both) (a := ($fused).body) $left $right⟩))
@@ -230,10 +230,10 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
       fits_of (a := $fused) (b := $tidied) $valid $valid' $names $fitCheck))
     Resume.glue (← `(theorem $tidies : ($tidied).Same $read := fun image args =>
       (same_follow (a := $fused) (b := $tidied) $both $tidy $fits $proof image args).trans ($fuses image args)))
-    return {entry with graph := some (here ++ `tidiedGraph,here ++ `tidiedValid)}
+    return {entry with graph := some (here ++ `tidiedGraph,here ++ `program.entry.tidiedValid0)}
   let groups := portions (r.entry.body.split.map Flow.steps)
   if groups.length ≤ 1 then
-    let test := mkIdent `tidyCheck
+    let test := mkIdent `program.entry.tidyCheck0
     elabCommand (← `(theorem $test : tidyOk $fused $tidied $tidy = true := by decide +kernel))
     Resume.glue (← `(theorem $tidies : ($tidied).Same $read := tidy_same $fuses $test))
     return entry
@@ -244,7 +244,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms under : List N
   let mut proof : Option Term := none
   for n in groups.reverse, i in [0:groups.length] do
     lo := lo - n
-    let name := mkIdent (.mkSimple s!"tidyCheck{groups.length - 1 - i}")
+    let name := mkIdent (`program.entry ++ .mkSimple s!"tidyCheck{groups.length - 1 - i}")
     match proof with
     | none => elabCommand (← `(theorem $name : ((($both).arms $tidy $fused $tidied).drop $(quote lo)).all id = true := by decide +kernel))
               proof := some name
@@ -291,7 +291,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
   let whole (kind : Name) (what : Term) (size : Nat) (stretch := stretch) : CommandElabM Term := do
     let mut proof : Option Term := none
     for i in [0:(size + stretch - 1) / stretch] do
-      let name := mkIdent (.mkSimple s!"{kind}Check{i}")
+      let name := mkIdent (`program.entry ++ .mkSimple s!"{kind}Check{i}")
       let lo := i*stretch
       let n := min stretch (size-lo)
       Resume.obligation (if kind == `facts then .facts else .nodes) n (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
@@ -308,16 +308,16 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
     return id
   let given ← match entry.graph with
     | some (_,valid) => `($(mkCIdent valid))
-    | none => part `srcGraph (← `(Kernel.graphOk ($body).nodes ($tries).src.nodes ($tries).src.size))
+    | none => part `program.entry.srcGraph0 (← `(Kernel.graphOk ($body).nodes ($tries).src.nodes ($tries).src.size))
   let holds (name : Name) (side graph : Name) (size : Nat) : CommandElabM Term := do
     let here ← getCurrNamespace
     let w ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w
     Resume.valid name (mkApp (mkConst side) (mkConst w))
       (mkApp (mkConst graph) (mkConst (here ++ `tries))) size
     return mkIdent name
-  let middle ← holds `midGraph ``Witness.mid ``Tries.mid t.mid.size
-  let lower ← holds `lowGraph ``Witness.low ``Tries.low t.low.size
-  let ids := mkIdent `idsIndex
+  let middle ← holds `program.entry.midGraph0 ``Witness.mid ``Tries.mid t.mid.size
+  let lower ← holds `program.entry.lowGraph0 ``Witness.low ``Tries.low t.low.size
+  let ids := mkIdent `program.entry.idsIndex0
   elabCommand (← `(kernel_rfl $ids : index ($w).ids = ($tries).ids))
   Resume.glue (← `(theorem $upperProof : Valid ($body).nodes $w :=
     valid_of $tries (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) $given $middle $lower $ids
@@ -640,8 +640,8 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   let follow := mkIdent `blocksFollow
   let g ← `(($(entry.name)).nodes)
   let source := mkIdent `program.source
-  let routing := mkIdent `program.wiring0
-  let expand := mkIdent `program.expansion0
+  let routing := mkIdent `program.entry.wiring0
+  let expand := mkIdent `program.entry.expansion0
   if let some s := split then
     discard <| addLiteral source type (toExpr s.program.blocks) (run := entry.runs)
     let len ← `(($g).length)

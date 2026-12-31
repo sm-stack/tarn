@@ -6,7 +6,7 @@ import First
 
 open Tarn.Tx.DAG
 
-theorem Wrong.Statement.tidyCheck0 : 1 = 1 := rfl
+theorem Wrong.Statement.program.entry.tidyCheck0 : 1 = 1 := rfl
 def Wrong.Entry.tidied : Entry := ⟨[],.pass⟩
 def Wrong.Code.codeList : List Nat := []
 theorem Wrong.Claim.bytecode : 1 = 1 := rfl

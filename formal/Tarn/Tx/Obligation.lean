@@ -42,7 +42,10 @@ def Kind.weight (kind : Kind) (n : Nat) : Nat :=
   | .facts | .page => max 1 n
   | .nodes => 1 + n / 128
   | .block => 1 + n / 30
-  | .path => 9
+  -- A path retains the live buffer stack and its shared jump spans.
+  -- Bound the number of such reductions in a sibling independently
+  -- of how few instructions remain before the next call.
+  | .path => 16
   | .buffer => 12
 
 /-- Cached imports can replay their own plans. The driver accepts only

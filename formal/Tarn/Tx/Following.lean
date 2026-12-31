@@ -53,7 +53,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
   let count ← IO.mkRef (0,0)
   let check (type : Term) : CommandElabM Term := do
     let i ← count.modifyGet fun (i,j) => (i,(i+1,j))
-    Sharing.prove (.mkSimple s!"tidyCheck{i}") type
+    Sharing.prove (`program.entry ++ .mkSimple s!"tidyCheck{i}") type
   let known (st : Seen) : CommandElabM Term := do
     let j ← count.modifyGet fun (i,j) => (j,(i,j+1))
     let name := Name.mkSimple s!"tidyAt{j}"
@@ -63,7 +63,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
   -- header. A nested close returns to the saved pair of parent tails.
   let stepEquation (lhs rhs : Term) : CommandElabM Term := do
     let i ← count.modifyGet fun (i,j) => (i,(i+1,j))
-    let id := mkIdent (.mkSimple s!"tidyCheck{i}")
+    let id := mkIdent (`program.entry ++ .mkSimple s!"tidyCheck{i}")
     Resume.obligation .buffer 1 (← `(kernel_rfl $id : $lhs = $rhs))
     return id
   let visits (on : Term) (state : Seen) (lo size : Nat) : CommandElabM (Term × Term) := do

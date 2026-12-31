@@ -10,11 +10,11 @@ open Lean Elab Command
 run_cmd do
   let env ← getEnv
   let jobs := (Tarn.Tx.DAG.Resume.jobs.getState env).filter fun j => j.space == `Verified
-  let first := jobs.filter fun j => j.index == 1
+  let some first := (Tarn.Tx.DAG.Resume.partition 10 jobs)[0]? | throwError "missing first bin"
   unless !first.isEmpty && jobs.size > first.size do throwError "expected multiple bins"
   for job in jobs do
     let name := job.space ++ job.name
-    if job.index == 1 then
+    if first.any (·.name == job.name) then
       unless env.contains name && env.getModuleIdxFor? name == env.getModuleIdx? `Second do
         throwError "missing sibling proof {name}"
     else if env.contains name then throwError "unexpected sibling proof {name}"
