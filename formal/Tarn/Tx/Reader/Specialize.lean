@@ -68,7 +68,7 @@ private partial def bounded? (v : Expr) : MetaM (Option Expr) := do
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
-private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
+private def chosen (lifted : Bool) (e : Expr) : MetaM (Option Simp.Result) := do
   if e.isAppOfArity ``Min.min 4 && (e.getArg! 0).isConstOf ``Nat then
     let x := e.getArg! 2
     let y := e.appArg!
@@ -83,7 +83,9 @@ private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
   let easy (x : Expr) := !x.hasFVar || x.isAppOf ``Word256.val || x.isFVar
   -- A pair of literals is cheaper as one mask. A computed operand can
   -- instead be left in its own arm, sharing the test with other words.
-  let proof ← if easy (e.getArg! 3) && easy e.appArg! then do
+  -- The lifted word loop encoder sees the selection before grouping.
+  -- Use its original Boolean flag directly when both bounds are available.
+  let proof ← if lifted || (easy (e.getArg! 3) && easy e.appArg!) then do
       let some hm ← bounded? (e.getArg! 3) | return none
       let some hn ← bounded? e.appArg! | return none
       pure (mkAppN (mkConst ``Link.nat_ite) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4,hm,hn])
@@ -1168,7 +1170,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         if selected then
           let h := mkApp3 (mkConst ``boundedRead) (e.getArg! 3) (e.getArg! 4).appArg! e.appArg!
           return .visit {expr := (← inferType h).appArg!,proof? := some h}
-      if let some r ← chosen e then return .visit r
+      if let some r ← chosen lifted e then return .visit r
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r
