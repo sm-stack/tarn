@@ -490,6 +490,23 @@ fn closure(report: &Report, sources: &[Option<Source>]) -> String {
         writeln!(out, "  {title} · modules reached: {}", names.clone().count()).unwrap();
         wrapped(&mut out, "    ", names.map(|(name, _)| (*name).clone()));
     }
+    // A pin can establish integrity without scanning the definition. Count
+    // only constants in the statement, not helpers imported for elaboration.
+    let mut hash_only = Vec::new();
+    for c in report.closure.iter().filter(|c| !part(c)) {
+        let Some(s) = &sources[c.module] else { continue };
+        if s.owner == Owner::Pinned && matches!(pin(&report.modules[c.module].name), Some((_, _, pins::Role::HashOnly))) {
+            hash_only.push((c, s));
+        }
+    }
+    if hash_only.is_empty() {
+        out.push_str("  No constant of the statement is in a hash-only module.\n");
+    } else {
+        writeln!(out, "  Constants of the statement in hash-only modules: {}", hash_only.len()).unwrap();
+        for (c, s) in hash_only {
+            writeln!(out, "    {} {}  {}  via {}", c.kind, c.name, place(c, s), c.via).unwrap();
+        }
+    }
     out.push_str("  Modules to read. `reached` counts the lines of the constants listed.\n");
     out.push_str("     lines  reached  constants  module\n");
     for &i in &used {
@@ -916,6 +933,30 @@ mod tests {
         report.closure.push(serde_json::from_value(at("Tarn.Tx.Tx.OnSuccess", 2)).unwrap());
         assert!(imported(&report, &sources).0.contains(CLAIMS));
         assert!(closure(&report, &sources).contains("Tier 2: typed surface, ABI, spec and library definitions · modules reached: 1\n    Tarn.Tx.Claims"));
+    }
+
+    #[test]
+    fn hash_only_reading_counts_definitions_but_not_imports_or_projections() {
+        let mut report: Report = serde_json::from_value(serde_json::json!({
+            "claim": {"name": "f", "kind": "theorem", "via": "", "lines": null, "module": 0},
+            "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "said": { "head": null, "names": false, "binders": [] },
+            "modules": [{"name": "Tarn.Surface.PreludeSpec", "olean": "", "core": false}],
+            "closure": [{"name": "Tarn.Prelude.Slice.val", "kind": "projection", "via": "f", "lines": null, "module": 0}],
+        })).unwrap();
+        let mut sources = [Some(Source { shown: "PreludeSpec.lean".into(), lines: 20, owner: Owner::Pinned, pinned: None })];
+        let none = "No constant of the statement is in a hash-only module.";
+        assert!(closure(&report, &sources).contains(none));
+
+        report.closure.push(serde_json::from_value(serde_json::json!({
+            "name": "Tarn.Prelude.arg0", "kind": "def", "via": "g", "lines": [12, 13], "module": 0
+        })).unwrap());
+        let text = closure(&report, &sources);
+        assert!(text.contains("Constants of the statement in hash-only modules: 1\n    def Tarn.Prelude.arg0  PreludeSpec.lean:12-13  via g"));
+        assert!(!text.contains(none) && !text.contains("WARNING"));
+        sources[0].as_mut().unwrap().owner = Owner::Edited;
+        let edited = closure(&report, &sources);
+        assert!(edited.contains(none) && edited.contains("WARNING: 1 constants"));
     }
 
     #[test]
