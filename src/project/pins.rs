@@ -456,7 +456,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Entry",
-        "2d6f934469311ed563a32d2bb670238d18bb2b0f82224b5a103d6a912fabb8a2",
+        "7e44ffcd7006e408132f1a0279122eab1c5d9689b4ae5c046fe05f7f2cda4a90",
         HashOnly,
     ),
     (
@@ -471,7 +471,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Specialize",
-        "8bfbb6bf3a340c20441b4aa6967dceee59a2d56d83d2b4b36ea6539e2b97125c",
+        "3bbe47074e243becc40cb81fa7d058cb4b34bd56670ec3dcd0aecf9972abf9b3",
         HashOnly,
     ),
     (

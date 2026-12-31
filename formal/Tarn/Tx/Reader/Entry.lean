@@ -437,10 +437,16 @@ private def localAction (name : Name) : MetaM Unit := do
     for n in [``Tx.bind_assoc,``Tx.pure_bind,``throw_bind,``Link.split,``Link.abort_bind,``chooseEq,``chooseNe,``chooseLt,``chooseLe] do rules ← rules.addConst n
     let ctx ← Simp.mkContext {} (simpTheorems := #[rules])
     let (r,_) ← Simp.main (← if list then pure app.headBeta else unfoldDefinition app) ctx (methods := Simp.mkDefaultMethodsCore #[])
-    -- Normalize only word control with calldata reads. An unlowered bind
-    -- or a buffer still needs the complete caller's memory pass.
-    unless wordControl r.expr do return
+    -- A local table is allocated and discharged inside the procedure.
+    -- Its cells do not occupy slots in the public word interface.
+    let tables := (r.expr.find? (·.isAppOf ``Array.replicate)).isSome
+    unless wordControl r.expr || tables do return
     let r ← r.mkEqTrans (← FromPure.wordLoops r.expr)
+    let r ← if !tables then pure r else do
+      let memory ← FromPure.memory r.expr
+      let passes ← FromPure.expandPasses memory.expr
+      let cells ← allocateCells passes.expr {maxSteps := 1000000}
+      r.mkEqTrans (← memory.mkEqTrans (← passes.mkEqTrans cells))
     let fn ← mkLambdaFVars xs r.expr
     let arms ← reifyAction name fn xs.size
     let (raw,_,_) ← IO.ofExcept (DAG.lowerProgram arms xs.size)

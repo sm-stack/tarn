@@ -355,6 +355,16 @@ private def replicated (e : Expr) : MetaM (Option Simp.Result) := do
   let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
   return some {expr := to,proof? := some h}
 
+/-- Allocate the tables of a lifted entry or of a procedure that owns
+    its tables. Skip subterms that cannot open another region. -/
+def allocateCells (e : Expr) (config : Simp.Config) : MetaM Simp.Result := do
+  let pre (x : Expr) : Simp.SimpM Simp.Step := do
+    if (x.find? (·.isAppOf ``Array.replicate)).isNone then return .done {expr := x}
+    if let some r ← replicated x then return .visit r
+    return .continue
+  let (result,_) ← Simp.main e (← Simp.mkContext config) (methods := {Simp.mkDefaultMethodsCore #[] with pre})
+  return result
+
 /-- An entry of a table of constants as a test of the index and a read. A
     mask on the index is its test, and an entry that is known is no read. -/
 private def tabled (e : Expr) : MetaM (Option Simp.Result) := do
@@ -1340,18 +1350,13 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
       -- Allocate before the first use, including the bounds check that
       -- precedes a read or write. Subsequent uses share the same table.
         if !(r.expr.find? (·.isAppOf ``Array.replicate)).isSome then return r
+        if lifted then
+          let t ← withCurrHeartbeats <| allocateCells r.expr config
+          return ← r.mkEqTrans (← stage `cells r.expr t)
         let pre (e : Expr) : Simp.SimpM Simp.Step := do
-          if !lifted then
-            if let some r ← cellAction e then return .visit r
-          -- A pass that allocates repeated cells has nothing to do in
-          -- scalar expressions or turns without an initializer. Skipping
-          -- them also preserves the sharing proved by the memory pass.
-          if lifted && (e.find? (·.isAppOf ``Array.replicate)).isNone then return .done {expr := e}
+          if let some r ← cellAction e then return .visit r
           if let some r ← replicated e then return .visit r
           return .continue
-        if lifted then
-          let (t,_) ← withCurrHeartbeats <| Simp.main r.expr (← Simp.mkContext config) (methods := {base with pre})
-          return ← r.mkEqTrans (← stage `cells r.expr t)
         let clean ← Meta.transform (← plainTests r.expr) (post := fun t => do
           if t.isAppOfArity ``_root_.ite 5 then
             let p := t.getArg! 1
