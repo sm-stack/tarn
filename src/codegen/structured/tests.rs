@@ -420,6 +420,15 @@ fn fixed_tables_reserve_their_words_until_a_scalar_return() {
 }
 
 #[test]
+fn ordered_peek_survives_an_immediately_preceding_put() {
+    // Returning the value via DUP would compute the same result, but the
+    // ordered buffer checker must consume the read after the write.
+    let (_, _, built) = laid("U 2b5\nU 3a60\neffect Open(14944) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n");
+    let code = built.linked();
+    assert!(code.windows(5).any(|w| w == [0x52, 0x61, 0x3a, 0x60, 0x51]), "{code:x?}");
+}
+
+#[test]
 fn ordered_scalar_choice_reuses_a_sequenced_read() {
     let (low, _, built) = laid("W 0\nW 32\nU 20\nU 7\neffect Open(32) -\neffect Put 4 2 1\neffect Peek 5 2\nT 0 3 6\neffect Return 6 7\nO 8\n");
     assert!(!low.ops.iter().any(|op| matches!(op, LOp::Ite(..))));

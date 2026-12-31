@@ -159,7 +159,9 @@ impl Op {
     }
 
     pub(super) fn scratch_access(&self) -> bool {
-        if self.wit.is_some() || self.call.is_some() {
+        // Ordered effects have no scalar witness. Their memory instruction
+        // is still consumed by the buffer checker and cannot be forwarded.
+        if self.wit.is_some() || self.call.is_some() || self.traits.is_some_and(|t| !t.pure) {
             return false;
         }
         match self.tail.as_slice() {
