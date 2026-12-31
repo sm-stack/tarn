@@ -2,12 +2,110 @@ import Tarn.Tx.Reader.Specialize
 import Tarn.Tx.BufferMatch
 
 namespace Tarn.Tx.DAG
-open Lean
+open Lean Elab
 
 deriving instance ToExpr for Seen
 deriving instance ToExpr for Goal
 deriving instance ToExpr for Plan
 deriving instance ToExpr for Tidy
+
+/-- A suspended parent and the loop it is carrying. -/
+private structure Saved where
+  left : Term
+  right : Term
+  k : Term
+  turn : Term
+  a : Grow
+  b : Grow
+
+/-- Entry shards and local procedure links use the same buffer traversal.
+    The caller chooses how to discharge each closed equation. -/
+partial def followBuffer {M : Type → Type} [Monad M] [MonadQuotation M]
+    (match_ : Ident) (m : Match) (check : Term → M Term) (known : Seen → M Term)
+    (stepEquation : Term → Term → M Term)
+    (js p pl st q : Term) (x y : Flow) (plan : Plan) (s : Seen) : M Term := do
+  let visits (on : Term) (state : Seen) (lo size : Nat) : M (Term × Term) := do
+    let mut proof : Option Term := none
+    let mut pos := 0
+    let mut s := state
+    let mut current := on
+    repeat
+      let n := min Obligation.bufferVisits (size - pos)
+      s := m.visits n (lo+pos) s
+      let next ← known s
+      let h ← stepEquation (← `(($match_).visits $(quote n) $(quote (lo+pos)) $current)) next
+      proof ← match proof with
+        | none => pure (some h)
+        | some prev => do pure (some (← `(BufferMatch.visits_join (a := $(quote pos)) (b := $(quote n)) $prev $h)))
+      current := next
+      pos := pos+n
+      if pos ≥ size then break
+    return (current,proof.get!)
+  let close := BufferMatch.closing x && BufferMatch.closing y
+  let header ← if close then `(BufferMatch.outer $js $pl $p $q)
+    else `(BufferMatch.Pending.handoff $js $pl $p $q)
+  let rec pair (fuel : Nat) (left right k turn on : Term) (a b : Grow) (v : Seen)
+      (parents : List Saved) : M Term := do
+    let leaf := do check (← `(BufferMatch.agree $match_ $k $turn $left $right $on))
+    match fuel with
+    | 0 => leaf
+    | n+1 =>
+      if let some (free,next) := BufferMatch.enter m.pairing v a b then
+        let z ← known next
+        let h ← stepEquation (← `(BufferMatch.enter ($match_).pairing $on $left $right)) (← `(some ($(quote free),$z)))
+        let inside := BufferMatch.within m.pairing next true a
+        let body ← pair n (← `(($left).inside)) (← `(($right).inside)) k
+          (← `(BufferMatch.turn $left $right $(quote free))) (← `(BufferMatch.within ($match_).pairing $z true $left)) a.inside b.inside inside parents
+        let rest ← pair n (← `(($left).onto true)) (← `(($right).onto true)) k turn z (a.onto true) (b.onto true) next parents
+        return ← `(BufferMatch.loop $h $body $rest)
+      if let some next := BufferMatch.fork m.pairing v a b then
+        let z ← known next
+        let h ← stepEquation (← `(BufferMatch.fork ($match_).pairing $on $left $right)) (← `(some $z))
+        let arm (yes : Bool) := do
+          let side := quote yes
+          let state := BufferMatch.within m.pairing next yes a
+          pair n (← `(($left).onto $side)) (← `(($right).onto $side)) k turn
+            (← `(BufferMatch.within ($match_).pairing $z $side $left)) (a.onto yes) (b.onto yes) state parents
+        let yes ← arm true
+        let no ← arm false
+        return ← `(BufferMatch.fork_ok $h $yes $no)
+      if BufferMatch.childOk a b then
+        let h ← check (← `(BufferMatch.childOk $left $right))
+        let child ← `(BufferMatch.Pending.more $left $right $turn $k)
+        let body ← pair n (← `(($left).child)) (← `(($right).child)) child (← `(none)) on
+          a.child b.child v (⟨left,right,k,turn,a,b⟩::parents)
+        return ← `(BufferMatch.child $h $body)
+      let (count,cursor) := BufferMatch.span m.pairing v a b
+      if count != 0 then
+        let z ← known cursor
+        let h ← stepEquation (← `(BufferMatch.advance ($match_).pairing $(quote count) $on $left $right)) (← `(some $z))
+        let rest ← pair n (← `(BufferMatch.past $(quote count) $left)) (← `(BufferMatch.past $(quote count) $right))
+          k turn z (BufferMatch.past count a) (BufferMatch.past count b) cursor parents
+        return ← `(BufferMatch.advance_ok $h $rest)
+      if BufferMatch.ends a b then
+        let h ← check (← `(BufferMatch.ends $left $right))
+        let tail ← match parents with
+          | f::ps => do
+            let some next := BufferMatch.resume m.pairing v f.a f.b | check (← `(BufferMatch.Pending.resume $match_ $k $on))
+            let z ← known next
+            let h ← stepEquation (← `(BufferMatch.resume ($match_).pairing $on $(f.left) $(f.right))) (← `(some $z))
+            let rest ← pair n (← `(($(f.left)).afterChild)) (← `(($(f.right)).afterChild)) f.k f.turn z
+              f.a.afterChild f.b.afterChild next ps
+            `(BufferMatch.resume_ok $h $rest)
+          | [] => if !close then check (← `(BufferMatch.Pending.resume $match_ $k $on)) else do
+            let (z,hv) ← visits on v plan.other.lo plan.other.size
+            let hf ← check (← `(follow $match_ $js (($p).onto true) ($pl).next $z (($q).onto true)))
+            `(BufferMatch.finish (pl := $pl) $hv $hf)
+        return ← `(BufferMatch.done (m := $match_) (k := $k) (st := $on) $h $tail)
+      leaf
+  let on ← `(($match_).visits ($pl).size ($pl).lo $st)
+  let proof ← pair (m.a.nodes+1) (← `(($p).fills)) (← `(($q).fills)) header (← `(none)) on x.fills y.fills
+    (m.visits plan.size plan.lo s) []
+  unless close do
+    return ← `(follows_of (BufferMatch.handoff (m := $match_) (st := $st) (pl := $pl) (js := $js)
+      (a := $p) (b := $q) (by decide +kernel) $proof))
+  let first ← check (← `(BufferMatch.closing $p && BufferMatch.closing $q))
+  `(follows_of (BufferMatch.start (m := $match_) (st := $st) (pl := $pl) (js := $js) $first $proof))
 
 def WordsInRange (xs : List Nat) := ∀ x ∈ xs, x < W
 
@@ -98,12 +196,33 @@ private def bodyParts (name : Name) (arity : Nat) (a b : DAG.Entry) (m : DAG.Mat
                                            value := ← mkEqRefl rhs, levelParams := []}) then throw e
     return mkConst key
   let check (test : Expr) := prove test (mkConst ``Bool.true)
+  let literal (x : Expr) : MetaM Term := do
+    let i ← index.modifyGet fun i => (i+1,i+1)
+    let key := name ++ Name.mkSimple s!"tidyAt{i}"
+    addDecl (.defnDecl {name := key, type := ← inferType x, value := x, levelParams := [],
+                        hints := .regular 0, safety := .safe})
+    return mkIdent key
+  let expr (x : Term) (ty : Option Expr := none) : MetaM Expr :=
+    Term.TermElabM.run' do
+      let e ← Term.elabTermEnsuringType x ty
+      Term.synthesizeSyntheticMVarsNoPostponing
+      instantiateMVars e
+  let equation (lhs rhs : Term) : MetaM Term := do
+    let l ← expr lhs
+    let r ← expr rhs (some (← inferType l))
+    return mkIdent (← prove l r).constName!
   let rec go (js : DAG.Goal) (p : DAG.Flow) (plan : DAG.Plan) (st : DAG.Seen) (q : DAG.Flow)
       (split : DAG.Split) : MetaM Expr := do
     let args := #[first,second,paired,toExpr js,toExpr p,toExpr plan,toExpr st,toExpr q]
     let part (theoremName : Name) := mkAppN (mkConst theoremName) args
     match split with
-    | .whole | .buffer .. =>
+    | .buffer x y pl s =>
+      let proof ← DAG.followBuffer (mkIdent paired.constName!) m
+        (fun t => do equation t (← `(true))) (fun x => literal (toExpr x)) equation
+        (← literal (toExpr js)) (← literal (toExpr p)) (← literal (toExpr plan))
+        (← literal (toExpr st)) (← literal (toExpr q)) x y pl s
+      expr proof (some (mkApp7 (mkConst ``DAG.Match.Follows) paired first second (toExpr js) (toExpr p) (toExpr st) (toExpr q)))
+    | .whole =>
       let test (pl : DAG.Plan) (s : DAG.Seen) := mkApp6 (mkConst ``DAG.follow) paired (toExpr js)
         (toExpr p) (toExpr pl) (toExpr s) (toExpr q)
       if plan.size ≤ DAG.Obligation.visited || !p.visitsFirst then
@@ -151,7 +270,7 @@ private def bodyParts (name : Name) (arity : Nat) (a b : DAG.Entry) (m : DAG.Mat
 
 /-- Both arithmetic and ordered procedures have independent graphs,
     parameter-preserving tidy plans and kernel-checked body equations. -/
-private def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (tidy : DAG.Tidy) : MetaM Unit := do
+def declareBody (name : Name) (arity : Nat) (raw tidied : DAG.Entry) (tidy : DAG.Tidy) : MetaM Unit := do
   let nodes := raw.nodes
   let graph := name ++ `graph
   let localNodes := name ++ `nodes
