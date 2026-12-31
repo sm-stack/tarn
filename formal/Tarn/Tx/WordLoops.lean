@@ -11,14 +11,20 @@ open Lean Meta Surface
 private def proj (v : Expr) (i : Nat) :=
   if v.isAppOfArity ``Prod.mk 4 then v.getArg! (i+2) else Expr.proj ``Prod i v
 
-private partial def unpair (x : Expr) : Expr := Id.run do
+private partial def unpair (x : Expr) (env? : Option Environment := none) : Expr := Id.run do
   let x := x.consumeMData
   let some (v,i) := (match x with
     | .proj ``Prod i v => some (v,i)
     | _ => if x.isAppOfArity ``Prod.fst 3 then some (x.appArg!,0) else
       if x.isAppOfArity ``Prod.snd 3 then some (x.appArg!,1) else none) | return x
-  let y := unpair v
-  return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) else x
+  let mut y := unpair v env?
+  -- Keep the application in the graph. Only its range proof needs
+  -- the actual component of a tuple-valued word procedure.
+  if let some env := env? then
+    if let some n := y.getAppFn.constName? then
+      if (Read.wordBodies.getState env).contains n then
+        if let some f := env.find? n then y := f.value!.beta y.getAppArgs
+  return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) env? else x
 
 private def tableRead (v : Expr) : Bool :=
   (v.isAppOfArity ``StdDo.uncheckedRead 4 ||
@@ -31,7 +37,7 @@ private theorem chooseBound (c a b : Nat) (ha : a < W) (hb : b < W) :
   split <;> assumption
 
 partial def wordBound (v : Expr) : MetaM Expr := do
-  let v := unpair v
+  let v := unpair v (some (← getEnv))
   if let some n := v.getAppFn.constName? then
     -- Only unfold a named procedure to construct its range proof.
     -- Its application stays intact in the loop and in the source graph.

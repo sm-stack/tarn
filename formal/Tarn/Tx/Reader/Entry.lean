@@ -420,7 +420,8 @@ private partial def wordControl (e : Expr) : Bool :=
     account. Arrays that the caller owns need an ordered region interface
     and cannot enter the word ABI. -/
 private def localAction (name : Name) : MetaM Unit := do
-  if (← getEnv).contains (name ++ `link1) then return
+  let env ← getEnv
+  if env.contains (name ++ `link1) || env.contains (name ++ `handoff) then return
   let info ← getConstInfo (name ++ `link0)
   let body ← getConstInfo (name ++ `body)
   forallTelescope info.type fun xs eq => do

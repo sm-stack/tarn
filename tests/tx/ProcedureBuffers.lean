@@ -59,3 +59,32 @@ contract dispatch [selected]
 /-- info: 'FromCaller.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
 end FromCaller
+
+-- A scalar result can still need a typed handoff. Convert the loop
+-- before binding the local writes and keep the tuple application named.
+namespace LocalTable
+
+def lanes (x y : Nat) := (x + y,x * y)
+
+def collect (off : Nat) : Pure Nat := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 4 (0 : Nat)
+    for i in [0:4] do
+      let pair := lanes (loadWord (off + i * 32)) i
+      xs[i] := pair.1
+    return xs[3]
+
+def verify : Pure (List Nat) := tarn_do
+  unchecked do
+    let x ← collect 0
+    return [x]
+
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)
+plain_kernel dispatch
+
+/-- info: 'LocalTable.dispatch.procedures.LocalTable.collect.words_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.procedures.LocalTable.collect.words_eq
+/-- info: 'LocalTable.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.stdCore
+
+end LocalTable

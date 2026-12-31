@@ -990,7 +990,7 @@ def actionCall? (env : Environment) (e : Expr) : Option Name := do
   _root_.guard (src.type.getNumHeadForalls == e.getAppNumArgs)
   if kind == "body" then
     let body ← env.find? (n ++ `body)
-    if body.type.getForallBody.isAppOf ``Tx && arrayInterface body.type then some n else none
+    if body.type.getForallBody.isAppOf ``Tx && env.contains (n ++ `handoff) then some n else none
   else
     let h ← env.find? (n ++ `call_eq)
     if h.type.getNumHeadForalls == e.getAppNumArgs && env.contains (n ++ `link1) then some n else none
@@ -1029,7 +1029,6 @@ private def linkArrayWords (space : Name) (args : Array Expr) (body : Expr)
     let t ← inferType x
     let words := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
     return (words, if words then mkApp (mkConst ``Array [0]) (mkConst ``U256) else t)
-  unless domains.any (·.1) do return
   withLocalDeclsDND (domains.map fun (_,t) => (`arg,t)) fun params => do
     let decoded := params.zipWith (fun x (words,_) =>
       if words then mkApp (mkConst ``FromPure.values) x else x) domains
@@ -1059,6 +1058,9 @@ private def linkArray (space : Name) (xs : Array Expr) (type body : Expr)
     (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
   let env ← getEnv
   withLocalDeclD `resume (← mkArrow type (mkConst ``Link.Entry)) fun k => do
+    -- Retain the lane equations under funext. Converting a projected
+    -- tuple by reduction can otherwise evaluate the enclosing loop.
+    let ctx ← ctx.setConfig {ctx.config with implicitDefEqProofs := false}
     let start ← mkAppM ``Bind.bind #[body,k]
     let (r,_) ← Simp.main start ctx (methods := {methods with pre := atContinuation env methods})
     let args := xs.push k
@@ -1153,11 +1155,16 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let (r,_) ← Simp.main (atCall (info.value!.beta xs)) ctx (methods := methods)
     -- Array helpers can pass a live array straight to another helper.
     -- Delay this projection until the enclosing storage layout is known.
-    let r ← if lifted && action && !arrayInterface info.type then
+    -- A scalar result may still carry a local table through an
+    -- unlowered range. It needs the caller continuation to specialize
+    -- that range before the memory pass can bind its writes.
+    let handoff := lifted && action && (arrayInterface info.type ||
+      (arrayInterface r.expr && (r.expr.find? (·.isAppOf ``ForIn.forIn)).isSome))
+    let r ← if lifted && action && !handoff then
         projectRegion space xs lhs r ctx methods
       else pure r
     let h ← recordHelper space xs lhs r action
-    if lifted && action && arrayInterface info.type then
+    if handoff then
       linkArray space xs type.appArg! r.expr ctx methods
     return h
 
