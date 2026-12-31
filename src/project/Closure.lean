@@ -289,7 +289,9 @@ private def project (env : Environment) (n : Name) : Bool :=
 private partial def usesHash (env : Environment) (x : FVarId) (e : Expr) (seen : NameSet := {}) : Bool := Id.run do
   unless e.containsFVar x do return false
   if let some n := e.getAppFn.constName? then
-    if [`Tarn.Tx.hashPair, `Tarn.keccakOf, `Tarn.Chain.hash].contains n then return true
+    if [`Tarn.Tx.hashPair, `Tarn.keccakOf, `Tarn.Chain.hash].contains n then
+      -- The first argument supplies the hash function, not the input.
+      return e.getAppArgs.any (·.containsFVar x) (start := 1)
     if project env n && !seen.contains n then
       if let some (.defnInfo d) := env.find? n then
         if usesHash env x (d.value.beta e.getAppArgs) (seen.insert n) then return true
@@ -334,14 +336,11 @@ private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := 
   if e.isForall then
     return ← forallTelescope e fun xs body => do
       let mut bad := #[]
-      let mut keys := #[]
       let mut guards := #[]
       for x in xs do
         let t ← inferType x
         if ← isProp t then
           guards := guards.push t
-        else if keyType t then
-          keys := keys.push x.fvarId!
       -- A list quantified in this premise can contain any key. Propagate
       -- bounds only from fixed inputs or binders already proved finite.
       let mut univBinders := xs.map (·.fvarId!)
@@ -353,8 +352,7 @@ private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := 
       let pending := outer ++ univBinders
       for guard in guards do
         bad := bad ++ (← unbounded env guard seen pending)
-      for x in keys do
-        unless univBinders.contains x do continue
+      for x in univBinders do
         if usesHash env x body || guards.any (usesHash env x ·) then
           bad := bad.push (toString (← ppExpr (.fvar x)))
       return bad ++ (← unbounded env body seen pending)

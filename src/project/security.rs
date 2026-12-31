@@ -1799,6 +1799,7 @@ theorem badBound (cd : TxCall) (_h : ∀ a, key cd a < 12 → key cd a ≠ 0) : 
 theorem diagonal (cd : TxCall) (_h : ∀ a b, a = b → key cd a ≠ 0) : True := True.intro
 theorem nested (cd : TxCall) (_h : ∀ b, True ∧ ∀ a, a = b → key cd a ≠ 0) : True := True.intro
 theorem universalList (cd : TxCall) (_h : ∀ xs : List Nat, ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem listLength (cd : TxCall) (_h : ∀ xs : List Nat, hashPair cd xs.length 3 ≠ 0) : True := True.intro
 theorem orderedList (cd : TxCall) (_h : ∀ xs : List Nat, xs < [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
 theorem fixedList (cd : TxCall) (_h : ∀ xs : List Nat, xs = [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
 theorem linked (cd : TxCall) (xs : List Nat)
@@ -1813,16 +1814,18 @@ theorem finiteCall (xs : List Nat) :
 theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
 "#).unwrap();
     let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
-    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 16, "{log}");
-    assert_eq!(log.matches("hash under an unbounded binder").count(), 9, "{log}");
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 17, "{log}");
+    assert_eq!(log.matches("hash under an unbounded binder").count(), 10, "{log}");
     for name in ["diagonal", "nested", "universalList", "orderedList", "succeeds", "onSuccess", "reverts"] {
         assert!(log.contains(&format!("WARNING {name} has a hash under an unbounded binder")), "{log}");
     }
+    assert!(log.contains("WARNING listLength has a hash under an unbounded binder in premise _h (binder xs)"), "{log}");
     assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
     assert!(!log.contains("Claim hidden") && !log.contains("Claim Global.disjoint "), "{log}");
     let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--claim", "Spec.diagonal",
-        "--claim", "Spec.universalList", "--claim", "Spec.succeeds", "--strict-axioms"], false);
+        "--claim", "Spec.universalList", "--claim", "Spec.listLength", "--claim", "Spec.succeeds", "--strict-axioms"], false);
     assert!(bad.contains("unbounded binder in premise _bad"), "{bad}");
+    assert!(bad.contains("REFUSED listLength"), "{bad}");
     assert!(bad.contains("REFUSED universalList"), "{bad}");
     assert!(bad.contains("REFUSED diagonal") && bad.contains("REFUSED succeeds"), "{bad}");
     tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--claim", "Spec.linked",
