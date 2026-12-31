@@ -1,7 +1,7 @@
 /- Functional claims about the source of Verified.bytecode. No global
    assumption on Keccak, the initial balances or the rest of storage. -/
 import Statements
-import Tarn.Tx.Spec.Auto
+import Tarn.Tx.Spec.Lift
 
 namespace TokenSpec
 open Tarn hiding dispatch
@@ -119,9 +119,6 @@ theorem move_apart (a b : Address) (n : U256) :
         ∀ q, q ∉ [key cd a.val, key cd b.val] → t.slot q = s.slot q := by
   tarn_spec [key, TokenSpec.balance]
 
-/-- info: 'TokenSpec.move_apart' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms move_apart
-
 /-! ### Transfers by the caller
 
 The slots of the supply and of the two accounts are apart in each of these but
@@ -173,10 +170,8 @@ theorem runtime_transfer_encoded (dst : Address) (amount : U256) (cd : TxCall) (
     ∃ r, Runs input s Verified.code r ∧ r.wp .any fun
       | .returns out t => out = [1] ∧ balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
           balance cd t dst.val = balance cd s dst.val + amount.val
-      | _ => False :=
-  (transfer_succeeds dst amount).runsWords (Verified.bytecode _ s)
-    (External.encoded_hit dispatch.distinct (List.getElem_mem _) [.address dst,.word amount] (.inr free) rfl
-      (ABI.Arg.decode [.address dst,.word amount]) rfl) ⟨apart,live,funds,fits⟩
+      | _ => False := by
+  tx_runtime transfer_succeeds
 
 theorem conservation (cd : TxCall) (s t : Own) (out : List Nat)
     (_different : cd.sender ≠ cd.toCall 4) (safe : Separation cd)
@@ -541,45 +536,13 @@ theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Ad
   simp only [minted, Own.slot, Own.sstore, Own.emit, put, ite_true, ite_eq_right sep,
     ite_eq_right (show Ledger.initialized ≠ Ledger.totalSupply by decide)]
 
-#print axioms create_result
-#print axioms runtime_create
-#print axioms runtime_created_once
-#print axioms approve_result
-#print axioms approve_succeeds
-#print axioms runtime_approve
-#print axioms runtime_initialize
-#print axioms runtime_reinitialize
-#print axioms runtime_init_twice
-#print axioms spend_result
-#print axioms runtime_transferFrom_finite
-#print axioms runtime_transferFrom_infinite
-#print axioms transfer_result
-#print axioms conservation
-#print axioms succeeds_iff
-#print axioms dispatched
-#print axioms dispatch_succeeds
-#print axioms runtime_transfer
-#print axioms runtime_conservation
-#print axioms self_balance
+axioms_within [propext, Quot.sound] for
+  nameEncoding symbolEncoding views transfer_result succeeds_iff
+  move_apart transfer_moves transfer_succeeds transfer_short transfer_overflow
+  transfer_keeps runtime_transfer_encoded conservation totalSupply_encoded dispatched
+  dispatch_succeeds runtime_transfer runtime_conservation self_balance approve_result
+  approve_succeeds runtime_approve runtime_initialize runtime_reinitialize runtime_init_twice
+  spend_result runtime_transferFrom_finite runtime_transferFrom_infinite create_result runtime_create
+  runtime_created_once
 
-/-- info: 'TokenSpec.totalSupply_encoded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms totalSupply_encoded
-
-/-- info: 'TokenSpec.transfer_moves' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_moves
-
-/-- info: 'TokenSpec.transfer_succeeds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_succeeds
-
-/-- info: 'TokenSpec.transfer_short' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_short
-
-/-- info: 'TokenSpec.transfer_overflow' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_overflow
-
-/-- info: 'TokenSpec.transfer_keeps' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_keeps
-
-/-- info: 'TokenSpec.runtime_transfer_encoded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_transfer_encoded
 end TokenSpec

@@ -46,6 +46,7 @@ import Test.Tx.Raw
 import Test.Tx.Rules
 import Test.Tx.Signed
 import Test.Tx.Spec
+import Test.Tx.SpecV2
 import Test.Tx.Try
 import Test.Tx.Turns
 import Test.Tx.Twins

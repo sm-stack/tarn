@@ -7,7 +7,7 @@
    balances it says it moved is not covered. -/
 import Statements
 import Tarn.Tx.Reenter
-import Tarn.Tx.Spec.Auto
+import Tarn.Tx.Spec.Lift
 
 namespace VaultSpec
 open Tarn hiding dispatch
@@ -455,13 +455,9 @@ theorem runtime_deposit (cd : TxCall) (s : Own) (asset owner : Address) (own : D
       | .returns out t => ∃ n : U256, out = [n.val] ∧
           Deposited cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n.val t
       | .reverts _ | .halts => True
-      | .raw .. | .destroys .. => False :=
-  (deposit_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner).runs (fun n => [n.val])
-    (Verified.bytecode _ rfl cd s own) (External.dispatch_hit (m := dispatch.methods[7]) dispatch.distinct
-      (List.getElem_mem _) h.selected (.inr h.free) h.size (by
-        change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
-        rw [External.checked_address h.address]
-        rfl)) ⟨own,apart⟩
+      | .raw .. | .destroys .. => False := by
+  obtain ⟨sel,free,size,small⟩ := h
+  tx_runtime (deposit_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner)
 
 /-- The code of the account, called with `redeem(uint256,address)`. -/
 theorem runtime_redeem (cd : TxCall) (s : Own) (asset owner : Address) (own : Deployed cd asset owner)
@@ -470,13 +466,9 @@ theorem runtime_redeem (cd : TxCall) (s : Own) (asset owner : Address) (own : De
       | .returns out t => ∃ n : U256, out = [n.val] ∧
           Redeemed cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n.val t
       | .reverts _ | .halts => True
-      | .raw .. | .destroys .. => False :=
-  (redeem_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner).runs (fun n => [n.val])
-    (Verified.bytecode _ rfl cd s own) (External.dispatch_hit (m := dispatch.methods[8]) dispatch.distinct
-      (List.getElem_mem _) h.selected (.inr h.free) h.size (by
-        change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
-        rw [External.checked_address h.address]
-        rfl)) ⟨own,apart⟩
+      | .raw .. | .destroys .. => False := by
+  obtain ⟨sel,free,size,small⟩ := h
+  tx_runtime (redeem_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner)
 
 private theorem codeBytes : ∀ b ∈ Verified.code, b < 256 := by decide +kernel
 
@@ -514,72 +506,12 @@ theorem runtime_create (cd : TxCall) (s : Own) (asset owner : Address) (limit : 
 
 /-! No other axiom in any of it. -/
 
-/-- info: 'VaultSpec.locked' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms locked
+axioms_within [propext, Quot.sound] for
+  key_slot Apart.slots locked token_keeps callAsset_wp
+  deposit_result redeem_result distribute_result deposit_price redeem_price
+  reward_price round_trip total_same total_add deposit_sound
+  redeem_sound reward_sound fresh_sound held_le deposit_paid
+  redeem_paid redeem_open cap_lt deposit_open distribute_open
+  owner_only settings_keep runtime_deposit runtime_redeem runtime_create
 
-/-- info: 'VaultSpec.token_keeps' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms token_keeps
-
-/-- info: 'VaultSpec.deposit_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms deposit_result
-
-/-- info: 'VaultSpec.redeem_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms redeem_result
-
-/-- info: 'VaultSpec.distribute_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms distribute_result
-
-/-- info: 'VaultSpec.deposit_price' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms deposit_price
-
-/-- info: 'VaultSpec.redeem_price' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms redeem_price
-
-/-- info: 'VaultSpec.reward_price' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms reward_price
-
-/-- info: 'VaultSpec.round_trip' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms round_trip
-
-/-- info: 'VaultSpec.deposit_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms deposit_sound
-
-/-- info: 'VaultSpec.redeem_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms redeem_sound
-
-/-- info: 'VaultSpec.reward_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms reward_sound
-
-/-- info: 'VaultSpec.fresh_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms fresh_sound
-
-/-- info: 'VaultSpec.deposit_paid' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms deposit_paid
-
-/-- info: 'VaultSpec.redeem_paid' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms redeem_paid
-
-/-- info: 'VaultSpec.redeem_open' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms redeem_open
-
-/-- info: 'VaultSpec.deposit_open' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms deposit_open
-
-/-- info: 'VaultSpec.distribute_open' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms distribute_open
-
-/-- info: 'VaultSpec.owner_only' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms owner_only
-
-/-- info: 'VaultSpec.settings_keep' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms settings_keep
-
-/-- info: 'VaultSpec.runtime_deposit' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_deposit
-
-/-- info: 'VaultSpec.runtime_redeem' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_redeem
-
-/-- info: 'VaultSpec.runtime_create' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_create
 end VaultSpec
