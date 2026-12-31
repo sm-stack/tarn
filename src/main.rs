@@ -220,7 +220,7 @@ fn try_graph(path: &str) -> Result<Parsed, String> {
 
 fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
     if text.starts_with("X ") {
-        return Err(format!("{path} is a contract of several functions, which only `tarn lean` compiles"));
+        return Err(format!("{path} contains multiple graphs. Export one ordered entry"));
     }
     Ok(parse(text))
 }

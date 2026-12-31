@@ -25,7 +25,7 @@ exec "$TARN" "$@"
 
 /// Three methods that begin alike, which makes a region, and one that the
 /// weight puts first in the dispatch.
-const MAIN: &str = r#"import Tarn.Tx.Dispatch
+const MAIN: &str = r#"import Tarn
 
 open Tarn hiding dispatch
 open Tarn.Tx
@@ -44,26 +44,22 @@ def touch (id : U256) : Tx Unit := tarn_do
     Book.stamp.set id time
     Book.by_.set id (Address.ofWord who)
 
-@[external "sync(uint256)"]
 def sync (id : U256) : Tx Unit := tarn_do
   touch id
 
-@[external "save(uint256)"]
 def save (id : U256) : Tx Unit := tarn_do
   touch id
   Book.total.set id
 
-@[external "take(uint256)(uint256)"]
 def take (id : U256) : Tx U256 := tarn_do
   touch id
   return id
 
-@[external "total()(uint256)"]
 def total : Tx U256 := tarn_do
   let all ← Book.total.get
   return all
 
-contract dispatch [sync, save, take, total]
+contract dispatch [sync "sync(uint256)", save "save(uint256)", take "take(uint256)(uint256)", total "total()(uint256)"]
 "#;
 
 const MANIFEST: &str = r#"
