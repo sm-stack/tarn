@@ -43,12 +43,19 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 /// What the scan of the files that a statement reads, and of the checker and the
 /// lemmas beside them, lets through: each as it is, and no command that runs code.
 #[test]
-fn semantic_and_proved_files_have_the_same_scan() {
+fn semantic_files_also_exclude_lemmas_and_tactics() {
     let hole = concat!("sor", "ry");
-    for &(stem, ..) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Optional | pins::Role::Proved)) {
+    for &(stem, _, role) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Optional | pins::Role::Proved)) {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
+        if role == pins::Role::Semantic {
+            source::semantic(&name, &good).unwrap();
+            for token in ["theorem", "lemma", "by", "macro", "syntax", "elab", "initialize", "run_cmd"] {
+                let error = source::semantic(&name, &format!("{good}\n{token} x\n")).unwrap_err();
+                assert!(error.ends_with(&format!("prohibited Lean token {token}")), "{error}");
+            }
+        }
         for (added, token) in [
             (format!("example : False := by {hole}"), hole),
             ("axiom free : False".into(), "axiom"),
@@ -112,6 +119,31 @@ fn audit_rejects_reserved_roots() {
         reserved.contains("reserved root module name Tarn"),
         "{reserved}"
     );
+}
+
+/// The three leaves reach all of Tier 1. Parse the actual Lean headers,
+/// including non-Tarn imports, without loading any compiled module.
+#[test]
+fn tier_one_import_closure_is_exactly_semantic_and_init() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let output = Command::new("lean")
+        .current_dir("formal")
+        .args([
+            "--run", "../src/project/PreludeImports.lean", "--all",
+            "Tarn.Tx.Bundle", "Tarn.Tx.Query", "Tarn.Tx.Precompiles",
+        ])
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let mut expected = pins::all().chain(pins::TX)
+        .filter(|p| p.2 == pins::Role::Semantic)
+        .map(|p| format!("Tarn.{}", p.0.replace('/', ".")))
+        .collect::<Vec<_>>();
+    expected.push("Init".to_owned());
+    expected.sort();
+    let imports = String::from_utf8(output.stdout).unwrap();
+    let mut actual: Vec<_> = imports.lines().collect();
+    actual.sort();
+    assert_eq!(actual, expected);
 }
 
 #[test]

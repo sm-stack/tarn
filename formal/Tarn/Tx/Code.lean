@@ -4,7 +4,7 @@
    other knowledge of memory is given up. No span holds this instruction
    (`localOp`). The bytes are bytes: nothing says that a call runs them. -/
 import Tarn.Tx.Loop
-import Tarn.Tx.Calls
+import Tarn.Tx.Typed
 
 namespace Tarn.Tx.DAG
 open Kernel

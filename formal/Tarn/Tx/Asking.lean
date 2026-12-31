@@ -29,7 +29,7 @@ open Kernel
     entry. Both go up from one part to the next. -/
 abbrev Asking.Moves := List (Nat × Nat × Nat)
 
-open Asking (Moves)
+open Tarn.Tx.DAG.Asking (Moves)
 
 namespace Asking.Moves
 

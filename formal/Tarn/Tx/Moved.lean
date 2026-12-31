@@ -16,7 +16,7 @@ import Tarn.Tx.Marking
 
 namespace Tarn.Tx.DAG
 open Kernel
-open Asking (Moves)
+open Tarn.Tx.DAG.Asking (Moves)
 
 /-! ### Ways that end as a facet may end -/
 

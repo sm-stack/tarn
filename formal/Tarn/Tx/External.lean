@@ -4,7 +4,7 @@
    calldata with value too. encodedCall covers
    the handler's returned word list. String ABI encoding is proved separately
    by comparing those bytes with SolidityABI.encodeTuple. -/
-import Tarn.Tx.Actions
+import Tarn.Tx.Typed
 import Tarn.Surface.Dispatch
 
 namespace Tarn.Tx.External

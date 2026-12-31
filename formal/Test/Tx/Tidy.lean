@@ -333,7 +333,7 @@ private def met : DAG.Entry := ⟨meets,meet 0 1 (.finish [8])⟩
   | _ => none
 -- The plan leaves out the join's word, or says that the arms bind it later.
 #guard spoilt met fun b t => match t.plan with
-  | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step h h s' q o)})
+  | .step lo hi s p (.step _ h s' q o) => some (b,{t with plan := .step lo hi s p (.step h h s' q o)})
   | _ => none
 #guard spoilt met fun b t => match t.plan with
   | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step l (h-1) s' q o)})
@@ -346,7 +346,7 @@ private def pair (p : Flow) : DAG.Entry :=
 private def unread : DAG.Entry := ⟨meets,meet 0 1 (.finish [0])⟩
 #guard (tidied unread).any (·.1.body matches .branch _ .pass .pass (.finish [0]))
 #guard [8,9].all fun x => (tidied (pair (.finish [x]))).any (·.1.body matches
-  .branch _ (.alias _ j .pass) (.alias _ k .pass) (.finish [_]))
+  .branch _ (.alias _ _ .pass) (.alias _ _ .pass) (.finish [_]))
 #guard (tidied (pair (.finish [8,9]))).any (·.1.body matches .branch _ (.alias _ _ (.alias ..)) (.alias _ _ (.alias ..)) _)
 -- The same proposal is wrong where the word is read. It has no node then, and
 -- `at_` says 0 for it, which is what the second entry returns here.

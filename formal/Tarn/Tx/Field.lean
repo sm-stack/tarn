@@ -3,7 +3,7 @@
    which bytes of it. What an access then means is said here, in ordinary
    definitions, and so are the operations a contract builds from accesses and
    where an element of a vector lies. `FieldProof` has what a write leaves. -/
-import Tarn.Tx.Query
+import Tarn.Tx.Typed
 import Tarn.Tx.Signed
 
 namespace Tarn.Tx

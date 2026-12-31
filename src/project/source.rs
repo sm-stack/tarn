@@ -8,7 +8,7 @@ const IMPLEMENTED_BY: &str = concat!("implemented", "_by");
 // This is an extra source hygiene check, independent of Lean's transitive
 // axiom check. Ignore ordinary string literals, line and nested block comments.
 pub fn scan(file: &Path, source: &str) -> Result<(), String> {
-    check(file, source, false)
+    check(file, source, Policy::Standard)
 }
 
 /// Scan a pinned file of the library that a statement reads. It may have an
@@ -20,12 +20,25 @@ pub fn library(name: &str, source: &str) -> Result<(), String> {
 /// Unpinned Tarn imports must also be free of frontend extensions.
 /// Share the lexer and token policy between the CLI and the closure test.
 pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
-    check(file, source, true)
+    check(file, source, Policy::Unpinned)
 }
 
-fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
+/// Tier 1 permits instances and term arguments such as `rfl`, but no
+/// separate lemmas or tactic proofs, including inside a definition.
+pub fn semantic(name: &str, source: &str) -> Result<(), String> {
+    check(Path::new(name), source, Policy::Semantic)
+}
+
+#[derive(PartialEq)]
+enum Policy {
+    Standard,
+    Unpinned,
+    Semantic,
+}
+
+fn check(file: &Path, source: &str, policy: Policy) -> Result<(), String> {
     let text = source.chars().collect();
-    Lexer { file, text, at: 0, library, last: Last::Start, list: 0, attribute: false, message: false }.code(false)
+    Lexer { file, text, at: 0, policy, last: Last::Start, list: 0, attribute: false, message: false }.code(false)
 }
 
 /// The tokens of Lean, Std and the library with more than one character that no
@@ -104,7 +117,7 @@ struct Lexer<'a> {
     file: &'a Path,
     text: Vec<char>,
     at: usize,
-    library: bool,
+    policy: Policy,
     last: Last,
     /// The open brackets of `@[..]` or `attribute [..]`.
     list: usize,
@@ -427,9 +440,10 @@ impl Lexer<'_> {
         // make code of comments (`doc.verso`).
         let reads = token.ends_with("_parser")
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
-        let extends = self.library
+        let extends = self.policy == Policy::Unpinned
             && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        if bare || operator || enabled || reads || extends || PROHIBITED.contains(&token) || RUNS.contains(&token) {
+        let proof = self.policy == Policy::Semantic && matches!(token, "theorem" | "lemma" | "by");
+        if bare || operator || enabled || reads || extends || proof || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
         Ok(())

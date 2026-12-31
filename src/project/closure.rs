@@ -909,13 +909,13 @@ mod tests {
         assert!(error.is_none() && pure.contains("Tarn.Tx.Tree") && !pure.contains(CLAIMS));
         let before = closure(&report, &sources);
         assert!(before.contains("Tier 1: core compiler semantics · modules reached: 2"));
-        assert!(before.contains("Tier 2: optional spec and library definitions · modules reached: 0"));
+        assert!(before.contains("Tier 2: typed surface, ABI, spec and library definitions · modules reached: 0"));
         sources[2] = file(Owner::Edited);
         assert!(imported(&report, &sources).1.unwrap().contains(CLAIMS));
         sources[2] = file(Owner::Pinned);
         report.closure.push(serde_json::from_value(at("Tarn.Tx.Tx.OnSuccess", 2)).unwrap());
         assert!(imported(&report, &sources).0.contains(CLAIMS));
-        assert!(closure(&report, &sources).contains("Tier 2: optional spec and library definitions · modules reached: 1\n    Tarn.Tx.Claims"));
+        assert!(closure(&report, &sources).contains("Tier 2: typed surface, ABI, spec and library definitions · modules reached: 1\n    Tarn.Tx.Claims"));
     }
 
     #[test]

@@ -1,14 +1,13 @@
 //! Reviewed files relative to formal/Tarn. Shared by the build and audit.
 use Role::*;
 
-/// Semantic and Optional separate the two reading tiers. Plain is also
-/// optional, with the stricter project scan. File groups below instead
-/// control which pins a frontend imports.
+/// Semantic is Tier 1. Optional and Plain are Tier 2, with the stricter
+/// project scan for Plain. File groups control which pins a frontend imports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Tier 1 compiler semantics, scanned by `source::library`.
+    /// Tier 1 compiler semantics, scanned by `source::semantic`.
     Semantic,
-    /// Tier 2 spec and library definitions with the same scan.
+    /// Tier 2 typed surface, ABI and spec definitions, scanned by `source::library`.
     Optional,
     /// A checker with a proof of its own, or lemmas alone: what a theorem says
     /// does not rest on them. Scanned by `source::library` too.
@@ -263,7 +262,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/ImageDef",
-        "62c66e626c4257cfc60c749d6fa3a84b7c2ae3c08b1b7bb3884457d3329f2816",
+        "430b0d3d48e682b3c6602d934f1a56a2f2fb063ccec2e5ad76f57f01517afb44",
         Semantic,
     ),
     (
@@ -333,12 +332,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Open",
-        "3f30547d7da174c26ee9fb21ef6ed486fa75e5fbd954e06671674e4a449658c8",
+        "c69228f106a4e7a67fe55acae98e80424c5bd89fa54128735f1c8e4551b46c56",
         HashOnly,
     ),
     (
         "Tx/Code",
-        "de78ace07277214f4be03813689b7ef5ea1ebab2b1f3f1bd04eb4ad0d858da0b",
+        "681b5fe88ce5b2210dc11060523e1f0347912c01adc7ba84f4dc7b0e5a8ff0d8",
         HashOnly,
     ),
     (
@@ -348,7 +347,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Actions",
-        "434f3d83a6bb1c48a89d126b76b32998368d3935067a6a39bf716cfc0d12a878",
+        "bf75ba2cefdea4fc6c4dc02506b3871e9a7598ba37af6856810d1f6906d1e3cf",
         Semantic,
     ),
     (
@@ -363,12 +362,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Calls",
-        "ffbb2dcfa634f6f6e42b5f9fbd429190f4fa4160c1f6f9674547e471e57eb179",
+        "3e6aae7a232d24268162be547088429a41796ae2d24ceeccc20d090a5693513f",
         Semantic,
     ),
     (
         "Tx/Query",
-        "8b69738f83ef37274c9ecb14e2c03243718dcbe8904ba88a004151311fab3668",
+        "70d9301e7084af36529a610d4fffc622d9547bdb0d605829985173c198232657",
         Semantic,
     ),
     (
@@ -387,9 +386,19 @@ pub const TX: &[Pin] = &[
         HashOnly,
     ),
     (
+        "Tx/Typed",
+        "d55d5cc9284f64cf928d02e0e2ed0ab08ea6164f2fa70f6c12b4f4ee61df3dda",
+        Optional,
+    ),
+    (
+        "Tx/Encode",
+        "75426756e7bb0b9766e8fb30c5cd8347a812457d8a36f3c4ceb8e4c8fc107e5a",
+        Plain,
+    ),
+    (
         "Tx/External",
-        "76f3bd9f286e35c512c89c7684c285580df06e3f0406b0ac7ae434339281639c",
-        Semantic,
+        "40fa01b17750ea5776bdff033e015a5337b57f806496a4aad9f16ef2d526f1d9",
+        Optional,
     ),
     (
         "Tx/Constructor",
@@ -398,12 +407,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Field",
-        "6c3e1f486cded5a7bc09c9f22f1232685b0d116ca208aba59ef110f52846dbf2",
+        "e9817cbb1eb30d02a693da569ec44ec806619e95130db9bdfd61fcab3cbc95c7",
         Plain,
     ),
     (
         "Tx/Place",
-        "e3715df79533359a083f9d57920789808707226eda1e7dbd57016c619be23ac5",
+        "ae7718670b2bef19346f3d3a6c5513ab34e71b083fe9b4e840e64b47eee0e816",
         Plain,
     ),
     (
