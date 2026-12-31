@@ -107,16 +107,6 @@ A function that may revert ends in `.returns` and asks before it:
 def Outcome.require (c : Nat) (data : List Nat) (rest : Outcome) : Outcome :=
   if c = 0 then .reverts data else rest
 
-/-- The same, reverting with a Solidity custom error that takes no
-    arguments: the four bytes of its selector `error`. -/
-def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
-  .require c (selectorBytes error) rest
-
-/-- The same, reverting as Solidity does where one of its own checks fails:
-    with `Panic(uint256)` and this code. -/
-def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
-  .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
-
 /-- A value, or the bytes the call reverts with: a function written with
     `do` raises them with `throw`. -/
 abbrev May := Except (List Nat)

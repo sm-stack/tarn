@@ -32,7 +32,7 @@ pub const CORE: &[Pin] = &[
     ),
     (
         "Plain",
-        "9a11be306d3b6d1811f98953e4693830e724c91b82a92b301124ce2298d06185",
+        "fac16ba96a9bd2d9ead5176382b4d7f70a36e527b28e4b47d313a97d24d34694",
         Semantic,
     ),
     (
