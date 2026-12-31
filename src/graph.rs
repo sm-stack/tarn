@@ -1472,13 +1472,23 @@ impl FirstUse<'_> {
 
     /// Computes here, where the loop of `fork` starts with the word `carry`, what it
     /// reads and no turn changes, if every call that returns computes that anyway:
-    /// for the test at the head, or behind the loop as well. After the head it would
-    /// be made in each turn (`turns::plan`), and here a loop of no turn costs no more.
+    /// for the test at the head, behind the loop, or on every path of a guaranteed
+    /// first turn. A loop that can run zero times pays nothing extra.
     fn steady(&mut self, carry: u32, fork: u32, prev: Option<u32>) {
         let source = self.source;
         let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
         let reads = Reads::of(source);
         let Some(always) = reads.always(fork, prev, Some(&reads.none()), false) else { return };
+        // A positive literal bound and a zero initial index force the body.
+        // Count Next and Quit as ends here, so only common work moves
+        // above the head, never the work of just one branch.
+        let first = match (source.nodes[args.words()[0] as usize], source.nodes[carry as usize]) {
+            (FNode::Lt(i, n), FNode::Effect(Effect::Carry, init, _))
+                if i == carry && matches!(source.nodes[n as usize], FNode::Num(v) if !v.is_zero())
+                    && matches!(init.words()[..], [x] if source.nodes[x as usize] == FNode::Num(U256::ZERO)) =>
+                reads.always(args.words()[1], start, Some(&reads.none()), false),
+            _ => None,
+        };
         // The nodes that this loop reads, and not the first that is the same word:
         // that may be another method's.
         let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
@@ -1491,11 +1501,21 @@ impl FirstUse<'_> {
         for id in 0..fork {
             let node = &source.nodes[id as usize];
             varies[id as usize] = if let FNode::Effect(..) = node { id >= carry } else { node.reads().iter().any(|&x| varies[x as usize]) };
-            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) || !always.has(reads.alike[id as usize]) { continue; }
+            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) { continue; }
             // An operation of three gas on words that are kept saves too little
             // for one more of them.
             let at_hand = |x: &u32| source.nodes[*x as usize].leaf() || hand.contains(&reads.alike[*x as usize]);
-            if !node.cheap() || !node.reads().iter().all(at_hand) { here.push(id); }
+            let ready = node.reads().iter().all(at_hand);
+            // Keep arithmetic already before the loop in the source there
+            // when its operands are available. Do not pull in a read or hash.
+            let key = reads.alike[id as usize];
+            if always.has(key) {
+                if !node.cheap() || !ready { here.push(id); }
+            } else if id < carry && ready && matches!(node, FNode::WDiv(..) | FNode::WMod(..) | FNode::WMul(..))
+                && first.as_ref().is_some_and(|words| words.has(key))
+            {
+                here.push(id);
+            }
         }
         here.retain(|&id| hand.insert(reads.alike[id as usize]));
         self.words(here);
@@ -2530,6 +2550,20 @@ mod tests {
         assert_eq!(ahead("Return 10 0", "effect Return 10 4"), [true, false, false, false]);
         assert_eq!(ahead("Return 10 3", "effect Return 10 4"), [true, true, false, false]);
         assert_eq!(ahead("Return 10 4", "effect Revert 10 0"), [true, true, true, false]);
+    }
+
+    #[test]
+    fn only_a_guaranteed_turn_can_lift_a_guard_operand() {
+        let ahead = |bound: &str, initial: &str| {
+            let text = format!("W 4\n{bound}\nwdiv 0 1\nU {initial}\neffect Carry - 3\nU 1\nwadd 4 5\neffect Head 4 4\nS 4 1\n\
+                effect Panic(18) 7 2\neffect Carry 9 6\neffect Quit 10 10\neffect Return 7 0\neffect Select 7 8 11 12\nO\n");
+            let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
+            to[2] < to[7] && matches!(copy.nodes[to[2] as usize], FNode::WDiv(..))
+        };
+        assert!(ahead("U 3", "0"));
+        assert!(!ahead("U 0", "0"));
+        assert!(!ahead("W 36", "0"));
+        assert!(!ahead("U 3", "3"));
     }
 
     #[test]

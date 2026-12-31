@@ -841,7 +841,9 @@ impl Kernel {
                     new.prefer(&built, opt)
                 } else {
                     size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
-                        || new.improves(&built)
+                        // The ordinary trace omits ordered turns. A slower
+                        // turn here can also rule out every later arm mix.
+                        || (new.improves(&built) && !new.turns_dearer(&built))
                         || new.improves_ways(&built, &laid.whole, &Objective::gas(opt))
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
