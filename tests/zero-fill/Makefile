@@ -4,7 +4,7 @@ TARN := ../../target/release/tarn
 
 check:
 	$(TARN) build
-	cd formal && lake build +Negative
+	cd src && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test zero_fill -- --ignored
 
 audit: check

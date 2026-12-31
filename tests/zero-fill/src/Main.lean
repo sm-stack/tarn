@@ -1,4 +1,4 @@
-import Tarn.Tx.Dispatch
+import Tarn
 
 open Tarn hiding dispatch
 open Tarn.Tx Tarn.Surface
@@ -6,7 +6,6 @@ open Tarn.Tx Tarn.Surface
 namespace Zeros
 
 /-- The first list remains live below the table. -/
-@[external "fill(uint256[],uint256)(bytes)"]
 def fill (xs : CallArray U256) (n : U256) : Tx (List Nat) := tarn_do
   Core.req (decide (n.val < 2^16)) []
   let mut kept : Array U256 := #[]
@@ -16,7 +15,6 @@ def fill (xs : CallArray U256) (n : U256) : Tx (List Nat) := tarn_do
     wordsBytes (kept.toList.map (·.val)) ++ wordsBytes (t.toList.map (·.val)))
 
 /-- A nonzero word must keep the write loop. -/
-@[external "ones(uint256)(uint256[])"]
 def ones (n : U256) : Tx (List Nat) := tarn_do
   Core.req (decide (n.val < 2^16)) []
   let mut t : Array U256 := #[]
@@ -24,7 +22,6 @@ def ones (n : U256) : Tx (List Nat) := tarn_do
   returnBytes (encoded [.ofWords (t.toList.map (·.val))])
 
 /-- Both tables stay live until the return reads them in memory order. -/
-@[external "pair(uint256,uint256)(bytes)"]
 def pair (n m : U256) : Tx (List Nat) := tarn_do
   Core.req (decide (n.val < 2^16)) []
   Core.req (decide (m.val < 2^16)) []
@@ -33,6 +30,6 @@ def pair (n m : U256) : Tx (List Nat) := tarn_do
   returnBytes (wordsBytes [32,wmul 32 (wadd n.val m.val)] ++
     wordsBytes (a.toList.map (·.val)) ++ wordsBytes (b.toList.map (·.val)))
 
-tx_dispatch dispatch [fill, ones, pair]
+contract dispatch [fill "fill(uint256[],uint256)(bytes)", ones "ones(uint256)(uint256[])", pair "pair(uint256,uint256)(bytes)"]
 
 end Zeros

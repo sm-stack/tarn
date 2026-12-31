@@ -23,4 +23,26 @@ private def ends (ids : List Nat) : Option (List Tag) :=
 -- Where neither will do, the end is the one that it was without the question.
 #guard ends [] == some [.is 2]
 
+-- PUSH1 4, CALLDATALOAD, DUP1, ADD, PUSH1 4, CALLDATALOAD, ADD.
+-- The first sum uses the literal word twice. The second needs the read ID.
+private def reads (off : Nat) : Option (List Nat × List Tag) := do
+  let w : Witness := ⟨[.word 4,.num off,.read 1,.op .add [0,0],.op .add [3,2]],[],[],[],[],[]⟩
+  let bytes := [0x60,4,0x35,0x80,0x01,0x60,4,0x35,0x01]
+  let (b,t) ← (span w bytes ⟨0,[],[]⟩ none).toOption
+  return (b.witness,t.tags)
+
+#guard reads 4 == some ([3,2,4],[.is 4])
+#guard reads 36 == none
+
+-- PUSH1 4, CALLDATALOAD, PUSH1 4, CALLDATALOAD, SUB. Naming only the
+-- second load suggests [2,3], but replay consumes 2 at the first load.
+-- The other operand order is the one that replays.
+private def difference : Option (List Nat × List Tag) := do
+  let w : Witness := ⟨[.word 4,.num 4,.read 1,.op .sub [2,0],.op .sub [0,2]],[],[],[],[],[]⟩
+  let bytes := [0x60,4,0x35,0x60,4,0x35,0x03]
+  let (b,t) ← (span w bytes ⟨0,[],[]⟩ none).toOption
+  return (b.witness,t.tags)
+
+#guard difference == some ([2,4],[.is 4])
+
 end Test.Tx.Twins

@@ -140,6 +140,14 @@ private def pure_ (i : Nat) (plain : Bool) (p : Path) : Walk Path := do
   let m := (← get).m
   let same ← own i (rename (if plain then m.at_ else image m p.st) n) p
   let mut found := same
+  -- Two loads of the same literal offset need one name: a witness for
+  -- the second read would already be consumed by the first CALLDATALOAD.
+  if let .read x := n then unless plain do
+    if let some off := Match.number m.b (m.at_ x) then
+      -- The optimizer encodes a direct word offset as a u32.
+      if off < 2^32 then
+        found ← node (.word off) p
+        modify fun w => {w with held := m.at_ x :: w.held}
   if let .op o xs := n then unless plain do
     let zero := m.own p.st i == some 0
     if let some v := if zero then some 0 else m.told p.st o xs then
@@ -355,6 +363,16 @@ def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
   | .take _ n _ p => n :: p.counts
   | .next .. | .leave .. | .relay _ => []
 
+/-- The index and size of each table access. The address and its test
+    must use these very nodes, even when a path equates two indices. -/
+private def cells : Grow → List (Nat × Nat)
+  | .peek _ i n _ _ p | .poke _ i n _ _ p => (i,n) :: cells p
+  | .fork _ a b | .loop _ _ _ a b | .built _ _ _ a _ _ b => cells a ++ cells b
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .write _ _ _ p
+  | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => cells p
+  | .done _ | .next .. | .leave .. | .relay _ => []
+
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
   | .done _ => true
@@ -406,8 +424,13 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
   | .look q j p,.look q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
   | .said off j p,.said off' j' p',st => (c.both (c.wants [off] [off'] st) j j').bind (past c p p')
   | .write _ x y p,.write _ x' y' p',st => past c p p' (c.wants [x,y] [x',y'] st)
-  | .require i _ p,.require i' _ p',st => past c p p' (c.wants [i] [i'] st)
-  | .fork i p q,.fork i' p' q',st => let st := c.wants [i] [i'] st; (past c p p' st).or (past c q q' st)
+  | .require i _ p,b,st =>
+    if c.skips st i b then past c p b st else match b with
+    | .require i' _ p' => past c p p' (c.arm (c.wants [i] [i'] st) true i)
+    | _ => none
+  | .fork i p q,.fork i' p' q',st =>
+    let st := c.wants [i] [i'] st
+    (past c p p' (c.arm st true i)).or (past c q q' (c.arm st false i))
   | .put x _ p,.put x' _ p',st | .under x _ p,.under x' _ p',st | .part _ x _ _ p,.part _ x' _ _ p',st | .reply _ x _ _ p,.reply _ x' _ _ p',st =>
     past c p p' (c.wants [x] [x'] st)
   | .peek d i n _ j p,.peek d' i' n' _ j' p',st => cond (d == d') ((c.both (c.wants [i,n] [i',n'] st) j j').bind (past c p p')) none
@@ -481,6 +504,81 @@ def _root_.Tarn.Tx.DAG.Grow.low (c : Ctx) : Grow → List Nat → List Nat
   | .reply _ _ _ _ p,fs | .clear _ p,fs | .loop _ _ _ _ p,fs | .built _ _ _ _ _ _ p,fs | .take _ _ _ p,fs => p.low c fs
   | .next .. ,fs | .leave ..,fs | .done _,fs | .relay _,fs => fs
 
+/-- Walk the effects in the same order as `Grow.lines`. Only the body sees
+    the loop test, and each arm starts from the path before the fork. -/
+private partial def simplify (words copy : Nat → Path → Walk Path) : Grow → Path → Walk (Grow × Path)
+  | .require i d p,path => do
+    let j ← ahead
+    let path ← words j path
+    let w ← get
+    -- The memory checker needs an actual comparison of these nodes.
+    -- An interval alone cannot replace the test before a table access.
+    let needsTest := match p with
+      | .peek _ x n _ _ _ | .poke _ x n _ _ _ => !isBelow w.m.a path.st.yes x n
+      | _ => false
+    if !needsTest && !w.form.contains i && w.m.proved path.st i then
+      -- As for a guard outside the buffer, advance past its line without
+      -- emitting an effect. Result.follows reconnects the successor.
+      modify fun w => {w with pos := j+1, run := j}
+      told i path.st
+      simplify words copy p path
+    else
+      let path ← copy 1 path
+      let (p,path) ← simplify words copy p {path with st := w.m.know 16 true i path.st}
+      return (.require i d p,path)
+  | .fork i a b,path => do
+    let path ← words (i+1) path
+    let m := (← get).m
+    let st := path.st
+    let arm (yes : Bool) (s : Grow) := do
+      let (u,last) ← simplify words copy s {path with st := m.know 16 yes i st}
+      unless s.goes do discard <| copy s.loops last
+      return u
+    -- Export emits the way out first and the handover last. Keep the
+    -- logical order of the fork independent of that order in the graph.
+    let (u,v) ← if a.goes && !b.goes then do
+      let v ← arm false b
+      pure (← arm true a,v)
+    else do
+      let u ← arm true a
+      pure (u,← arm false b)
+    let path ← if a.goes || b.goes then pure path else copy 1 path
+    return (.fork i u v,path)
+  | .loop h t pace a p,path => do
+    let path ← copy (h.js.length+2) path
+    let (u,body) ← simplify words copy a {path with st := (← get).m.body path.st h}
+    discard <| copy a.loops body
+    let (v,path) ← simplify words copy p path
+    return (.loop h t pace u v,path)
+  | .built i n w b l o p,path => do
+    let (u,path) ← simplify words copy b path
+    if !b.goes then return (.built i n w u l o p,path)
+    let (v,path) ← simplify words copy p (← copy (handLines o l.places.length) path)
+    return (.built i n w u l o v,path)
+  | .take l n o p,path => do
+    let (p,path) ← simplify words copy p (← copy (l.places.length + l.extra.length + 1) path)
+    return (.take l n o p,path)
+  | .clear s p,path => do
+    let (p,path) ← simplify words copy p path
+    return (.clear s p,path)
+  | .read q j p,path => step (.read q j) p path
+  | .look q j p,path => step (.look q j) p path
+  | .said i j p,path => step (.said i j) p path
+  | .write t x y p,path => step (.write t x y) p path
+  | .put x s p,path => step (.put x s) p path
+  | .under x s p,path => step (.under x s) p path
+  | .peek d i n a j p,path => step (.peek d i n a j) p path
+  | .poke d i n a x p,path => step (.poke d i n a x) p path
+  | .bytes o n l s p,path => step (.bytes o n l s) p path
+  | .raw o n s p,path => step (.raw o n s) p path
+  | .part n x y s p,path => step (.part n x y s) p path
+  | .reply full n l s p,path => step (.reply full n l s) p path
+  | s,path => do return (s,← copy s.lines path)
+where
+  step (f : Grow → Grow) (p : Grow) (path : Path) : Walk (Grow × Path) := do
+    let (p,path) ← simplify words copy p (← copy 1 path)
+    return (f p,path)
+
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
     let lo := (← get).pos
@@ -540,24 +638,32 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         let some st := (← get).m.one p.st v j | throw s!"alias {j} is bound out of order"
         return ({p with st := {st with done := mark st.done j, same := (j,y)::st.same}},id,true)
     | .built base i s l o r => do
-      -- What is computed while the buffer is open stays as it is: its rules
-      -- go by the form of the nodes that say where it ends. Where it is to
-      -- start higher, the numbers among those are higher too.
+      -- Keep the form of the buffer addresses. Where the buffer starts
+      -- higher, the numbers among those are higher too.
       let (j,p) ← effect p
       let hi := j
       let more := ((← get).under.headD 0) - base
       modify fun w => {w with under := w.under.tail, raised := w.raised.push {line := j, base, to := base+more}}
       let src : Array Kernel.Node := (← get).src
+      let tables := cells s
+      let structural : Kernel.Node → Bool
+        | .op .shl [_,x] => tables.any fun (i,n) => x == i || x == n
+        | .op .lt [x,y] => tables.contains (x,y)
+        | _ => false
+      let fixed := i :: s.ends ++ s.counts
       let ends := if more == 0 then [] else i :: s.ends
       let counts := if more == 0 then [] else s.counts
       let offs := counts.filterMap fun (n : Nat) => match src[n]? with
         | some (Kernel.Node.op .sub [a,b]) => if ends.contains a && !ends.contains b then some b else none
         | _ => none
-      let copy (j : Nat) (path : Path) : Walk Path := do
+      let words (j : Nat) (path : Path) : Walk Path := do
         let mut path := path
         let w ← get
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
+          if !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
+            path ← pure_ k (structural n) path
+            continue
           let at_ := (← get).m.at_
           let moved := ends.contains k || offs.contains k
           let n' := match n with
@@ -571,23 +677,36 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           if let .op .iszero [x] := n then
             if x + 1 == k && src[x]? matches some (.op .lt _) then
               modify fun w => {w with held := t :: w.held}
+          let m := (← get).m
+          if let some v := m.own path.st k then bound k v
+          path := {path with st := (← get).m.visit k path.st}
           if ends.contains k && counts.contains k then
             let t ← match n with
               | .num v => push (.num v)
               | _ => push (.op .sub [t,← push (.num more)])
             counted_ k t
+        modify fun w => {w with pos := max w.pos j}
+        return path
+      let copy (j : Nat) (path : Path) : Walk Path := do
+        let path ← words j path
         discard <| line j
+        let m := (← get).m
+        let path := {path with st := (m.both path.st (W-1) j).getD path.st}
         if ends.contains j && counts.contains j then
           let t ← push (.op .sub [(← get).m.at_ j,← push (.num more)])
           counted_ j t
         modify fun w => {w with pos := j+1, run := j}
         return path
-      let mut path ← copy j p
-      for _ in [0:s.lines + cond s.goes (handLines o 0) 0] do path ← copy (← ahead) path
+      let many (n : Nat) (path : Path) : Walk Path := do
+        let mut path := path
+        for _ in [0:n] do path ← copy (← ahead) path
+        return path
+      let (steps,path) ← simplify words many s (← copy j p)
+      let mut path ← many (cond s.goes (handLines o 0) 0) path
       let w ← get
       let f := w.m.at_
       let count t := (((w.raised.back?.map (·.counts)).getD []).find? fun (n,_) => f n == t).elim t (·.2)
-      let (s',l',o') := (cond (more == 0) (s.map f) ((s.map f).sizes count),l.map f,o.map f)
+      let (s',l',o') := (cond (more == 0) (steps.map f) ((steps.map f).sizes count),l.map f,o.map f)
       let made := Flow.built (base+more) (f i) s' l' o'
       if o.ends then
         for _ in [0:s.loops] do path ← copy (← ahead) path

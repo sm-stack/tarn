@@ -50,6 +50,22 @@ private def shortReply : Flow :=
     (.read (.padded 0) 2 (.read (.padded 1) 3 (.read (.padded 2) 4 (.read (.padded 3) 5 (.finish [2,3])))))
 
 #guard becomes [.word 0,.wvar 1,.wvar 2,.wvar 3,.wvar 4,.wvar 5,.wvar 6] shortReply shortReply
+-- A read at the same offset as a direct word shares its name. The same
+-- proposal must fail for a different offset or one taken from the call.
+private def atFour (offset : Node) : Nodes := [.word 4,offset,.read 1,.wvar 3]
+#guard becomes (atFour (.num 4)) (.finish [0,2]) (.finish [0,0])
+#guard only ⟨atFour (.num 4),.finish [0,2]⟩
+  [⟨atFour (.num 36),.finish [0,2]⟩,⟨atFour (.word 36),.finish [0,2]⟩]
+
+-- The graph format stores direct offsets in a u32. A wider offset must
+-- stay a read of a full word, including at the first value that overflows.
+private def folded (off : Nat) : Option Node := do
+  let (a,_) ← tidied ⟨atFour (.num off),.finish [0,2]⟩
+  let .finish [_,j] := a.body | none
+  a.nodes[j]?
+
+#guard folded (2^32-1) == some (.word (2^32-1))
+#guard folded (2^32) == some (.read 1)
 
 /-! ### Bits -/
 
@@ -477,6 +493,83 @@ private def starts (b : DAG.Entry) (base : Nat) : Bool := match b.body with
     | _ => false
   | _ => false
 #guard (raised listed 320).any fun (b,t) => [listed 7,listed 6].all fun o => !tidyOk o b t
+
+/-! ### Guards and identities while a buffer is open -/
+
+/-- The mask and the sum are both absent from the proposed graph. -/
+private def pushed (mask add : Nat) : DAG.Entry :=
+  ⟨[.word 4,.wvar 1,.num 64,.num mask,.op .and [0,3],.num add,.op .add [4,5],
+    .num 32,.op .add [2,7],.wvar 9,.wvar 10],
+   .built 64 2 (.put 6 8 (.done 7)) {} .ret .pass⟩
+private def barePush : DAG.Entry :=
+  ⟨[.word 4,.wvar 1,.num 64,.num 32,.op .add [2,3],.wvar 5,.wvar 6],
+   .built 64 2 (.put 0 4 (.done 3)) {} .ret .pass⟩
+private def pushPlan : DAG.Tidy :=
+  ⟨[some 0,some 1,some 2,none,some 0,none,some 0,some 3,some 4,some 5,some 6],[(5,0)],
+    .step 0 1 false .done .done⟩
+
+example : tidyOk (pushed (2^256-1) 0) barePush pushPlan = true := by decide +kernel
+example : tidyOk (pushed (2^256-2) 0) barePush pushPlan = false ∧
+    tidyOk (pushed (2^256-1) 1) barePush pushPlan = false := by decide +kernel
+#guard becomes (pushed (2^256-1) 0).nodes (pushed (2^256-1) 0).body barePush.body
+
+/-- The item guard repeats the turn test at a different node. The word
+    after the loop must still be checked, even if there were no turns. -/
+private def items (x y : Nat) (check : Bool) (after_ := false) : DAG.Entry :=
+  let guard := fun p => if check then Grow.require 12 [] p else p
+  let body := Grow.put 14 15 (.next [7] [15])
+  ⟨ends.take 12 ++ [.op .lt [x,y],.wvar 13,.read 6,.op .add [7,2]] ++
+    (List.range 9).map (fun k => .wvar (16+k)),
+   .built 64 5 (.loop ⟨6,1,8,9,0,[7],[5],false⟩ 7 (.bytes 32)
+     (if after_ then body else guard body) (if after_ then guard (.done 10) else .done 10)) {} .ret .pass⟩
+
+private def turnPlan : DAG.Tidy := ⟨id_ 25,[],.step 0 4 false .done .done⟩
+example : tidyOk (items 6 0 true) (items 6 0 false) turnPlan = true := by decide +kernel
+-- A different length, the length itself as index, and the same test at exit.
+example : tidyOk (items 6 3 true) (items 6 3 false) turnPlan = false ∧
+    tidyOk (items 0 0 true) (items 0 0 false) turnPlan = false ∧
+    tidyOk (items 6 0 true true) (items 6 0 false) turnPlan = false := by decide +kernel
+#guard (tidied (items 6 0 true)).any fun (b,_) => match b.body with
+  | .built _ _ (.loop _ _ _ (.put ..) _) .. => true
+  | _ => false
+#guard only (items 6 0 true) [items 6 3 true,items 0 0 true]
+
+-- The bit mask for a remainder is a whole word. Bounds.two gives 0 through
+-- 9, enough for the first test, but the remainder can be 9.
+private def remainder (limit : Nat) (check : Bool) : DAG.Entry :=
+  let p := Grow.put 4 9 (.done 8)
+  ⟨[.word 4,.wvar 1,.num 64,.num 10,.op .mod [0,3],.num limit,.op .lt [4,5],
+    .wvar 7,.num 32,.op .add [2,8],.wvar 10,.wvar 11],
+   .built 64 2 (if check then .require 6 [] p else p) {} .ret .pass⟩
+private def modPlan : DAG.Tidy := ⟨id_ 12,[(3,10)],.step 0 1 false .done .done⟩
+example : tidyOk (remainder 10 true) (remainder 10 false) modPlan = true ∧
+    tidyOk (remainder 9 true) (remainder 9 false) modPlan = false := by decide +kernel
+#guard only (remainder 10 true) [remainder 9 true]
+
+-- A fork learns its own test only after evaluating it. The opposite arm
+-- cannot borrow the fact, even when it repeats exactly the same check.
+private def guarded (left right : Bool) : DAG.Entry :=
+  let guard := fun yes => if yes then Grow.require 3 [] (.done 4) else .done 4
+  ⟨[.word 4,.wvar 1,.num 64,.op .iszero [0],.num 0,.wvar 5,.wvar 6,.wvar 7,.wvar 8],
+   .built 64 2 (.fork 3 (guard left) (guard right)) {} .ret .pass⟩
+
+example : tidyOk (guarded true true) (guarded false true) ⟨id_ 9,[],.step 0 1 false .done .done⟩ = true ∧
+    tidyOk (guarded true true) (guarded false false) ⟨id_ 9,[],.step 0 1 false .done .done⟩ = false := by decide +kernel
+#guard (tidied (guarded true true)).any fun (b,_) => match b.body with
+  | .built _ _ (.fork i (.done _) (.require j _ _)) .. => i == j && b.nodes[i]? == some (.op .iszero [0])
+  | _ => false
+
+#guard (raised (guarded true true) 320).any fun (b,_) => starts b 320
+
+-- Each addition reads the same dropped child twice. The last node has
+-- over a billion paths to the leaf, but only 32 nodes to visit. No source
+-- node can claim a match in the empty target.
+private def diamond : Match :=
+  let g := [.word 4] ++ (List.range 31).map fun i => .op .add [i,i]
+  ⟨bare g,bare [],.nil,.nil⟩
+
+#guard (diamond.prepare 32 31 {}).seen == 2^32-1
+example : (diamond.prepare 32 31 {}).done = 0 := by decide +kernel
 
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tidy_eval

@@ -3,12 +3,18 @@
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check regen audit
+.PHONY: check regen tidy audit
 
-check: regen
+check: regen tidy
 	cd src && lake build +Negative
 	cd src && lake env lean ../Parts.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test memtable -- --ignored
+
+# Both orders of a handover keep the store and drop the remainder test.
+tidy:
+	cd tidy && ../$(TARN) build --runs $(RUNS)
+	test "$$(grep -c '^effect SStore ' tidy/out/Witness.graph)" = 2
+	! grep -q '^U a$$' tidy/out/Witness.graph
 
 regen:
 	$(TARN) build --runs $(RUNS)

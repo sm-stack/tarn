@@ -33,7 +33,7 @@ fn message() -> &'static str {
 }
 
 /// Names, symbols and brackets, without comments and literals.
-fn tokens(text: &str) -> Vec<String> {
+pub(super) fn tokens(text: &str) -> Vec<String> {
     let name = |c: char| c.is_alphanumeric() || "_'!?".contains(c);
     let cs: Vec<char> = text.chars().collect();
     let at = |i: usize| cs.get(i).copied().unwrap_or('\0');

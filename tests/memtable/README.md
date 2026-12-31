@@ -36,3 +36,8 @@ has changes of one place in the runtime, which the check refuses. `make check`
 also runs the runtime in revm ([test](../../evmrun/tests/memtable.rs)), both
 sorts against the order that Rust gives. What no rule covers is in
 [Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the message of each.
+
+[tidy](tidy) checks both orders of a fork with an open list. The arm that
+returns it writes a slot. The other arm has a redundant test and returns an
+empty list. A third method checks two indices for equality before reading and
+writing by the second. The address and the bound must use the same index.

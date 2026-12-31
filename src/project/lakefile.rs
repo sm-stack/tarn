@@ -283,6 +283,67 @@ fn allow(table: &toml::Table, keys: &[&str], place: &str) -> std::result::Result
 mod tests {
     use super::*;
 
+    const FORBIDDEN: [&str; 3] = ["tarn.closedFrames", "tarn.unroll", "tarn.kernelHeartbeats"];
+
+    // TOML parses a dotted key as nested tables and a quoted key as one name.
+    fn manifest_option(value: &toml::Value) -> Option<&'static str> {
+        match value {
+            toml::Value::Table(table) => FORBIDDEN.into_iter().find(|name| {
+                let (section, key) = name.split_once('.').unwrap();
+                table.contains_key(*name) || table.get(section).and_then(|t| t.get(key)).is_some()
+            }).or_else(|| table.values().find_map(manifest_option)),
+            toml::Value::Array(items) => items.iter().find_map(manifest_option),
+            _ => None,
+        }
+    }
+
+    fn benchmark_option(file: &Path) -> Option<&'static str> {
+        let read = || fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        match file.file_name()?.to_str()? {
+            "Tarn.toml" | "Tarn.toml.in" => manifest_option(&read().parse().unwrap()),
+            name if name.ends_with(".lean") => {
+                let tokens = liveness::tokens(&read());
+                FORBIDDEN.into_iter().find(|option| {
+                    tokens.windows(2).any(|pair| pair[0] == "set_option" && pair[1] == *option)
+                })
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn benchmark_manifests_check_keys_including_templates_and_ignore_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        for file in ["Tarn.toml", "Tarn.toml.in"] {
+            let path = tmp.path().join(file);
+            for (text, expected) in [
+                ("tarn.unroll = 8", Some("tarn.unroll")),
+                ("[tarn]\nclosedFrames = true", Some("tarn.closedFrames")),
+                ("[[profile]]\n\"tarn.kernelHeartbeats\" = 100", Some("tarn.kernelHeartbeats")),
+                ("name = \"tarn.unroll\"\nopt = \"size\"\n[weights]\nunroll = 1", None),
+            ] {
+                fs::write(&path, text).unwrap();
+                assert_eq!(benchmark_option(&path), expected, "{file}: {text}");
+            }
+        }
+    }
+
+    /// Benchmarks use the compiler defaults. None needs extra kernel heartbeats.
+    #[test]
+    fn benchmarks_keep_the_default_frame_unroll_and_heartbeat_options() {
+        let files = Command::new("git").args(["ls-files", "-z", "benchmarks/"]).output().unwrap();
+        assert!(files.status.success() && !files.stdout.is_empty());
+        for file in String::from_utf8(files.stdout).unwrap().split_terminator('\0') {
+            // Links point at another tracked source or at the generated XMSS statements.
+            if Path::new(file).is_symlink() {
+                continue;
+            }
+            if let Some(name) = benchmark_option(Path::new(file)) {
+                panic!("{file} overrides {name}");
+            }
+        }
+    }
+
     /// No rule here costs a project of this repository anything.
     #[test]
     fn the_projects_of_this_repository_keep_to_the_listed_keys() {

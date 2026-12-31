@@ -345,7 +345,7 @@ private def candidates (low : Array Kernel.Node) (order : List Nat) : CState →
 -- of a word, as `a ^ b` and `b ^ a` do, and only one of them leads on. So where
 -- no node fits, the last choice that had another way is taken again. It is too
 -- where the end is not one that `takes` admits: what follows a span reads a word
--- by one name. If no choice leads to such an end, the first one stays.
+-- by one name. If none does, keep the first end that replays.
 def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none)
     (counts : Bool := false) (takes : CState → Bool := fun _ => true) :
     Except Fault (Span × CState) := do
@@ -378,24 +378,34 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       match cstep P c s js with
       | .next t [] => some (js.toArray,t,rest)
       | _ => guess s rest
-  -- The choices so far: the state before each, and the nodes not tried there.
-  let mut choices : List (CState × Array Nat × Nat × List Nat) := []
+  -- The state before each choice and the nodes left to try, or a literal
+  -- offset whose read node is looked up only if we come back to it.
+  let mut choices : List (CState × Array Nat × Nat × (List Nat ⊕ Nat)) := []
   let mut left := retries
   let mut why : Option Fault := none
   let mut first := none
-  for _ in [:len*(retries+1)] do
+  for _ in [:len*(retries+1)+1] do
     let ended := s.pc == len || counts && (drop s.pc bs).take 2 == [0x5f,0x51]
     if ended then
-      if takes {s with pc := start.pc+s.pc} then
-        first := none
-        break
-      first := first <|> some (s,ids,count)
+      -- A literal CALLDATALOAD may consume the ID meant for a later
+      -- load. Only the replay sees all the IDs together.
+      let b := Span.mk count ids.toList
+      if let some t := advance w.graph code start b then
+        if takes t then return (b,t)
+        first := first <|> some (b,t)
+      else
+        why := why <|> some (s!"span replay failed at PC {start.pc}" : Fault)
     -- Most instructions leave a witness where it is, whichever it is.
     let idle := ended || cstep P c s [0] matches .next _ [_]
     let mut found := if idle then none else guess s (atStep s c)
     if found.isNone then
       if !ended then
         if let .next t _ := cstep P c s [] then
+          -- A computed offset can simplify to a literal. Prefer the direct
+          -- calldata word until a later use needs the read node instead.
+          if let .lit off :: _ := s.tags then
+            if let some (.cdload,_) := c.instr s.pc then
+              choices := (s,ids,count,.inr off)::choices
           (s,count) := (t,count+1)
           continue
         let fault := stopped code {s with pc := start.pc+s.pc}
@@ -403,18 +413,21 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
           | none => fault s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
           | some why => why.or (fault "")
       while found.isNone && left > 0 do
-        let (s',ids',count',rest)::more := choices | break
-        (s,ids,count,choices,left) := (s',ids',count',more,left-1)
-        found := guess s rest
-    let some (js,t,rest) := found |
-      if first.isSome then break
-      .error (why.getD "no witness")
-    choices := (s,ids,count,rest)::choices
+        let (s',ids',count',next)::more := choices | break
+        choices := more
+        let remaining := match next with
+          | .inl rest => some rest
+          -- Equal reads have one ID after merge. A plain word with no
+          -- corresponding read costs no retry.
+          | .inr off => (w.low.findIdx? fun | .read x => isNum c x off | _ => false).map fun j => [j]
+        if let some rest := remaining then
+          (s,ids,count,left) := (s',ids',count',left-1)
+          found := guess s rest
+    let some (js,t,rest) := found | break
+    choices := (s,ids,count,.inl rest)::choices
     (s,ids,count) := (t,ids ++ js,count+1)
-  if let some end_ := first then (s,ids,count) := end_
-  let b := Span.mk count ids.toList
-  let some t := advance w.graph code start b | throw s!"span replay failed at PC {start.pc}"
-  return (b,t)
+  if let some result := first then return result
+  .error (why.getD "no witness")
 
 /-- The first offset from `pc` on at which `p` holds, an instruction at a
     time. -/
@@ -975,7 +988,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       | .create v salt x j _ => (make a.nodes w code l.image t v salt x j).isSome
       | .revert x => raises a.nodes w code t x
       | .destroys i => destroys a.nodes w code t i
-      | .finish xs => finish a.nodes w code t xs || (jump t).isSome
+      -- RETURN also has a literal on top. Only a real jump can defer
+      -- checking the returned words to another span.
+      | .finish xs => finish a.nodes w code t xs || (jump t).any (pass code t)
       | _ => true
     let (b,t) ← match p with
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)

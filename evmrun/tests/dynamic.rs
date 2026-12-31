@@ -331,13 +331,10 @@ fn calls() -> Vec<(String, Vec<u8>, World)> {
     all
 }
 
-/// Prints the gas of both beside each other. The project is built for 2,000
-/// calls, and so is the one that ours is held to. A turn that writes a list is
-/// not simplified: that of `announce` tests its index twice and masks a word
-/// that it has checked, for 10 gas more than solc's.
+/// Compare gas at 2,000 runs and check the results and logs of both solc builds.
 #[test]
 #[ignore = "requires the generated witness and forge, run make -C tests/dynamic check"]
-fn solidity_does_the_same_and_mostly_for_more_gas() {
+fn solidity_does_the_same_for_more_gas() {
     let solc: Vec<_> = ["2000", "999999"].map(|runs| load_code(&format!("../tests/dynamic/baseline/out-r{runs}/Dynamic.sol/Dynamic.json"))).into();
     println!("| Call | Tarn | solc, 2,000 runs | solc, 999,999 runs |\n| --- | ---: | ---: | ---: |");
     let mut dearer = Vec::new();
@@ -355,5 +352,5 @@ fn solidity_does_the_same_and_mostly_for_more_gas() {
         println!("| {name} | {} | {} | {} |", ours.gas, theirs[0], theirs[1]);
         if theirs[0] <= ours.gas { dearer.push(name); }
     }
-    assert_eq!(dearer, ["announce, 10 addresses"]);
+    assert!(dearer.is_empty(), "calls costing at least as much as solc at 2,000 runs: {dearer:?}");
 }

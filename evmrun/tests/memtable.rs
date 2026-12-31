@@ -257,3 +257,35 @@ fn a_temporary_suffix_preserves_both_children_and_the_original_extent() {
         assert_eq!(output(&result), keccak(&words(&expected)), "{count}");
     }
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/memtable check"]
+fn tidy_keeps_the_store_on_the_arm_that_returns_the_list() {
+    let code = load_code("../tests/memtable/tidy/src/Witness.hex");
+    let xs = [n(4), n(7)];
+    for (signature, left) in [("left(uint256[],uint256)", true), ("right(uint256[],uint256)", false)] {
+        for k in [7, 8] {
+            let mut world = World::new(&code);
+            world.fund(SENDER, U256::MAX >> 1);
+            let result = call(&mut world, signature, &[Arg::Array(&xs), Arg::Word(n(k))]);
+
+            let handover = (k < 8) == left;
+            assert_eq!(stored(&world, 0), if handover { n(k) } else { n(0) });
+            assert_eq!(output(&result), if handover { words(&[n(32), n(2), n(4), n(7)]) } else { words(&[n(32), n(0)]) });
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/memtable check"]
+fn equal_indices_keep_the_table_check_and_address_together() {
+    let mut world = World::new(&load_code("../tests/memtable/tidy/src/Witness.hex"));
+    world.fund(SENDER, U256::MAX >> 1);
+    let xs = [n(4), n(7)];
+    let mut replace = |x, y| call(&mut world, "replace(uint256[],uint256,uint256)",
+        &[Arg::Array(&xs), Arg::Word(n(x)), Arg::Word(n(y))]);
+
+    assert_eq!(output(&replace(1, 1)), words(&[n(32), n(2), n(4), n(8)]));
+    assert_eq!(reverted(&replace(2, 2)), outside());
+    assert!(reverted(&replace(0, 1)).is_empty());
+}

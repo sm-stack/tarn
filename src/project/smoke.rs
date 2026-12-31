@@ -5748,6 +5748,52 @@ def check : Pure Bool := tarn_do
     assert!(log.contains("fresh replay of all modules"), "{log}");
 }
 
+/// The decoder, the direct read and the read whose offset simplifies to 4
+/// all refer to the same word. The computed read is used first.
+#[test]
+fn a_tx_span_reads_the_same_calldata_word_by_both_names() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "twice", "--local"], true);
+    let dir = tmp.path().join("twice");
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn
+open Tarn hiding dispatch
+open Tarn.Tx Tarn.Surface
+
+def twice (x : U256) : Tx (List Nat) := do
+  let a ← argument 4
+  let b ← argument (wadd 4 (wand 0 x.val))
+  return [wadd (wadd b.val a.val) x.val]
+
+def distant (x : U256) : Tx (List Nat) := do
+  let a ← argument (wadd 4294967300 (wand 0 x.val))
+  return [a.val]
+
+contract dispatch [twice "twice(uint256)(uint256)", distant "distant(uint256)(uint256)"]
+
+def construct (_ : U256) : Tx Unit := pure ()
+tx_constructor create := construct
+"#).unwrap();
+
+    let log = tarn(&dir, &["build"], true);
+    assert!(log.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{log}");
+    let hex = fs::read_to_string(dir.join("out/Witness.hex")).unwrap();
+    let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
+    for x in [U256::ZERO, U256::from(17), U256::MAX] {
+        let mut data = calldata(&[x]);
+        data[..4].copy_from_slice(&evmrun::keccak(b"twice(uint256)")[..4]);
+        let out = world.call(&data);
+        assert!(out.error.is_none() && !out.reverted);
+        assert_eq!(out.output, (x + x + x).to_be_bytes::<32>());
+
+        // Truncating 2^32 + 4 to a direct offset would read x instead.
+        data[..4].copy_from_slice(&evmrun::keccak(b"distant(uint256)")[..4]);
+        let far = world.call(&data);
+        assert!(far.error.is_none() && !far.reverted);
+        assert_eq!(far.output, [0; 32]);
+    }
+}
+
 #[test]
 fn checked_calldata_index() {
     let _guard = lake_guard();
