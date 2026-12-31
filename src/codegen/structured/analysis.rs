@@ -13,6 +13,7 @@ pub struct HeatProfile {
 }
 
 impl HeatProfile {
+    pub fn ready(&self) -> bool { self.samples.get().is_some() }
     pub fn new(file: std::path::PathBuf) -> Self { Self { file, ..Default::default() } }
 
     fn measure(&self, built: &Structured, keys: &BTreeMap<usize, usize>) -> BTreeMap<usize, u64> {
@@ -104,7 +105,7 @@ impl Analysis {
     pub fn workers() -> usize {
         ["TARN_JOBS", "RAYON_NUM_THREADS"].into_iter()
             .find_map(|name| std::env::var(name).ok()?.parse::<usize>().ok().filter(|&n| n > 0))
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4))).min(8)
+            .unwrap_or_else(slots::default_workers).min(8)
     }
 
     pub fn new(low: Lowered) -> Self {

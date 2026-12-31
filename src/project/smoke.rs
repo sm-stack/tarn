@@ -787,3 +787,30 @@ fn a_warm_whole_code_is_the_cold_one() {
     }
     assert_eq!(fs::read_dir(cache.join("codes")).unwrap().count(), 2);
 }
+
+#[test]
+fn variants_side_by_side_give_the_serial_trace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("main.graph");
+    fs::write(&graph,"effect Param(0) -\nW 4\nW 36\nU 0\nwadd 1 3\neffect SStore 0 4 2\neffect Back 5\nO 6\n").unwrap();
+    let mut first = None;
+    for cached in [false,true] {
+        for jobs in ["1","2","4","8"] {
+            let out = root.join(format!("{cached}{jobs}"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            command.arg("lean").arg(&graph).arg(&out).args(["Witness","--runs","2000","--fit","24576"])
+                .env("TARN_TIME","1").env("TARN_JOBS",jobs).env_remove("TARN_CACHE");
+            if cached { command.env("TARN_CACHE",root.join("cache")).env("TARN_CACHE_VERIFY","1"); }
+            let log = command.output().unwrap();
+            assert!(log.status.success(), "{log:?}");
+            let trace=String::from_utf8(log.stdout).unwrap().lines().filter(|l|!l.contains("[time]") && !l.contains("[probe]")).collect::<Vec<_>>().join("\n");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            let output=(files,trace);
+            assert_eq!(first.get_or_insert_with(||output.clone()),&output);
+        }
+    }
+}

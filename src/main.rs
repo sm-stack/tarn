@@ -83,6 +83,11 @@
 mod frame_plan;
 mod project;
 mod whole;
+mod variants;
+
+macro_rules! trace {
+    ($($t:tt)*) => { variants::line(format_args!($($t)*)) }
+}
 mod schedules;
 mod scout;
 
@@ -114,7 +119,7 @@ impl Phase {
 impl Drop for Phase {
     fn drop(&mut self) {
         let done = self.2.zip(codegen::counted()).map(|(old, new)| format!(", {} frames, {} searches", new.0 - old.0, new.1 - old.1));
-        println!("  [time] {}: {:.3} s{}", self.0, self.1.elapsed().as_secs_f64(), done.unwrap_or_default());
+        trace!("  [time] {}: {:.3} s{}", self.0, self.1.elapsed().as_secs_f64(), done.unwrap_or_default());
     }
 }
 
@@ -530,8 +535,8 @@ impl Kernel {
         if opens != under.len() { return; }
         for raise in &built.under { under[raise.buffer] = raise.base; }
         let under = under.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
-        println!("  [{label}] room for the words kept below the buffers: {under}");
-        if let Some(file) = ROOM.get() { write(file, under + "\n"); }
+        trace!("  [{label}] room for the words kept below the buffers: {under}");
+        variants::room(under + "\n");
     }
 
     fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
@@ -539,12 +544,23 @@ impl Kernel {
         // The scout is asked once, and not again by need.
         let (scouting, opt) = (opt, &codegen::Options { scout: 0, ..*opt });
         let again = || {
-            println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
+            trace!("  [{label}] no copy laid out: again, with each operation where it is first needed");
             self.laid_out_of(Order::Graph, &by_need(opt), base, label)
         };
         codegen::order_untried();
-        let first = self.laid_out_of(Order::Graph, scouting, base, label).or_else(|| codegen::order_untried().then(again).flatten());
-        self.or_first_use(first, opt, base, label)
+        let graph = || self.laid_out_of(Order::Graph, scouting, base, label).or_else(|| codegen::order_untried().then(again).flatten());
+        if !opt.fast && self.copies.iter().any(|copy| copy.order == Order::FirstUse) {
+            let (first, mut other) = variants::alongside(graph, vec![()], |_| self.by_use(opt, base, label));
+            return Self::or_first_use(first, other.pop().flatten(), opt, label);
+        }
+        let first = graph();
+        if first.is_some() { first } else { self.by_use(opt, base, label) }
+    }
+
+    fn by_use(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
+        [Order::FirstUse, Order::InTurns].into_iter()
+            .filter(|&order| self.copies.iter().any(|copy| copy.order == order))
+            .find_map(|order| self.laid_out_of(order, opt, base, label))
     }
 
     /// The layout of the copies by first use, or `first`, that of the graph's
@@ -553,14 +569,11 @@ impl Kernel {
     /// two searches do not see each other: a copy that leads halfway can end
     /// behind. A frame that is the same in both orders is searched once. Where
     /// the words before its loops leave the stack no room, they stay in the turns.
-    fn or_first_use(&self, first: Option<(codegen::Structured, tarn::words::Words)>, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
-        let has = |order: Order| self.copies.iter().any(|copy| copy.order == order);
-        if first.is_some() && (opt.fast || !has(Order::FirstUse)) { return first; }
-        let laid = [Order::FirstUse, Order::InTurns].into_iter().filter(|&order| has(order)).find_map(|order| self.laid_out_of(order, opt, base, label));
+    fn or_first_use(first: Option<(codegen::Structured, tarn::words::Words)>, laid: Option<(codegen::Structured, tarn::words::Words)>, opt: &codegen::Options, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let Some((new, words)) = laid else { return first };
         let Some((named, _)) = &first else { return Some((new, words)) };
         let keep = named.stays(&new, opt);
-        println!("  [{label}, by first use] {} B, modelled gas {}, and {} B and {} in the graph's order{}", new.linked().len(), new.gas, named.linked().len(), named.gas, if keep { ": kept" } else { "" });
+        trace!("  [{label}, by first use] {} B, modelled gas {}, and {} B and {} in the graph's order{}", new.linked().len(), new.gas, named.linked().len(), named.gas, if keep { ": kept" } else { "" });
         if keep { first } else { Some((new, words)) }
     }
 
@@ -643,7 +656,7 @@ impl Kernel {
             let mut words = match self.words(shared, &low) {
                 Ok(words) => words,
                 Err(why) => {
-                    println!("  [{label}, {how}] not used: {}", said(why));
+                    trace!("  [{label}, {how}] not used: {}", said(why));
                     lowered.push(None);
                     continue;
                 }
@@ -670,17 +683,20 @@ impl Kernel {
             match built {
                 Ok(built) => {
                     enough(Some(&built));
+                    if built.under.is_empty() && self.profile.as_ref().is_none_or(codegen::HeatProfile::ready) {
+                        variants::ready();
+                    }
                     if ordered && opt.fast && built.under.is_empty() {
-                        println!("  [{label}, {how}] first layout: {} B", built.linked().len());
+                        trace!("  [{label}, {how}] first layout: {} B", built.linked().len());
                         if !built.foot_tests { words.omit_foot_tests(); }
                         return Some((built, words));
                     }
                     probe(&built);
-                    words.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
+                    words.notes.iter().for_each(|note| trace!("  [{label}, {how}] {note}"));
                     // With its tables, as it would be alone.
-                    println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
-                    println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop{}", built.linked().len(), built.gas, turn_note(&built.turns));
-                    built.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
+                    trace!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
+                    trace!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop{}", built.linked().len(), built.gas, turn_note(&built.turns));
+                    built.notes.iter().for_each(|note| trace!("  [{label}, {how}] {note}"));
                     // Where two copies cost the same, the one whose other
                     // ways through cost less: its reverts, its branches.
                     let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();
@@ -702,13 +718,13 @@ impl Kernel {
                         Some((kept, _)) if !better(kept) => {
                             if !opt.hot && another && price(&built) < price(kept) {
                                 let ways = [dearer("way", &built.paths, &kept.paths), dearer("turn", &built.turns, &kept.turns)].concat();
-                                println!("  [{label}, {how}] cheaper by {} over {} calls, not taken: dearer on {}", price(kept) - price(&built), opt.runs, ways.join(", "));
+                                trace!("  [{label}, {how}] cheaper by {} over {} calls, not taken: dearer on {}", price(kept) - price(&built), opt.runs, ways.join(", "));
                             }
                         }
                         _ => best = Some((built, at)),
                     }
                 }
-                Err(why) => println!("  [{label}, {how}] not emitted: {}", said(why)),
+                Err(why) => trace!("  [{label}, {how}] not emitted: {}", said(why)),
             }
             lowered.push(Some((analysis, words, spent)));
         }
@@ -733,6 +749,9 @@ impl Kernel {
                 match codegen::worked(|| analysis.emit(&words.places, &trial, base)).0 {
                     Ok(built) => {
                         enough(Some(&built));
+                    if built.under.is_empty() && self.profile.as_ref().is_none_or(codegen::HeatProfile::ready) {
+                        variants::ready();
+                    }
                         // In fast mode the first feasible schedule also
                         // decides the room needed for spills. Redraw the
                         // graph before searching further schedules.
@@ -747,16 +766,16 @@ impl Kernel {
                             return Some((built, words));
                         }
                         probe(&built);
-                        println!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
+                        trace!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
                         if best.as_ref().is_none_or(|(kept, _)| raised(&built) < raised(kept)) { best = Some((built, at)); }
                     }
-                    Err(why) => println!("  [{label}, {how}] {what}: {}", said(why)),
+                    Err(why) => trace!("  [{label}, {how}] {what}: {}", said(why)),
                 }
             }
         }
         if ordered && codegen::counting() {
             let size = |n: usize| probes.get(n).copied().flatten().map_or_else(|| "na".to_string(), |bytes| bytes.to_string());
-            println!("  [probe] L1={} L2={} {label} first_use={}", size(0), size(1), order != Order::Graph);
+            trace!("  [probe] L1={} L2={} {label} first_use={}", size(0), size(1), order != Order::Graph);
         }
         if best.as_ref().is_some_and(|(built, _)| !built.under.is_empty()) {
             let (built, at) = best?;
@@ -769,18 +788,18 @@ impl Kernel {
             let wide = match codegen::deeper(opt, *spent) {
                 Ok(wide) => wide,
                 Err(why) => {
-                    why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}"));
+                    why.into_iter().for_each(|why| trace!("  [{label}, {how}] {why}"));
                     continue;
                 }
             };
             let better = |new: &codegen::Structured| best.as_ref().is_none_or(|(kept, _)| nowhere_dearer(new, kept));
             match codegen::worked(|| analysis.emit(&words.places, &wide, base)).0 {
                 Ok(built) if better(&built) => {
-                    println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
+                    trace!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
                     best = Some((built, at));
                 }
-                Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
-                Err(why) => println!("  [{label}, {how}] swaps to any depth: {}", said(why)),
+                Ok(built) => trace!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
+                Err(why) => trace!("  [{label}, {how}] swaps to any depth: {}", said(why)),
             }
         }
         // The copy that is kept, once more with no copy of a last read:
@@ -790,13 +809,13 @@ impl Kernel {
             match codegen::stricter(opt, *spent) {
                 Ok(strict) => match codegen::worked(|| analysis.emit(&words.places, &strict, base)).0 {
                     Ok(built) if best.as_ref().is_some_and(|(kept, _)| nowhere_dearer(&built, kept)) => {
-                        println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
+                        trace!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, cheaper and no return path dearer: kept", built.linked().len(), built.gas);
                         best.as_mut().expect("a copy").0 = built;
                     }
-                    Ok(built) => println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
-                    Err(why) => println!("  [{label}, {how}] no copy of a last read: {}", said(why)),
+                    Ok(built) => trace!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
+                    Err(why) => trace!("  [{label}, {how}] no copy of a last read: {}", said(why)),
                 },
-                Err(why) => why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}")),
+                Err(why) => why.into_iter().for_each(|why| trace!("  [{label}, {how}] {why}")),
             }
         }
         if let Some(s) = &self.split {
@@ -805,7 +824,7 @@ impl Kernel {
             if let Ok(words) = self.words(s, &low) {
                 if let Ok(new) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base)).0 {
                     if best.as_ref().is_none_or(|(old, _)| new.improves(old)) {
-                        println!("  [{label}] kept short-circuit guards on private reads");
+                        trace!("  [{label}] kept short-circuit guards on private reads");
                         return Some((new, words));
                     }
                 }
@@ -854,7 +873,7 @@ impl Kernel {
                         || new.improves_ways(&built, &laid.whole, &Objective::gas(opt))
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
-                println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+                trace!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
             }
             // A router that missed its gas target is retried for size.
@@ -882,7 +901,7 @@ impl Kernel {
             }
             // Two copies are compared as they were before the last round.
             if let Some(early) = &kept.early { new.early = Some(Box::new(emit(early)?)); }
-            println!("  [{label}] replayed method schedules");
+            trace!("  [{label}] replayed method schedules");
             schedules::keep(key, kept);
             if !new.foot_tests { words.omit_foot_tests(); }
             return Some((new, words));
@@ -904,7 +923,7 @@ impl Kernel {
         }
         if codegen::counting() {
             let (hits, misses) = methods.counts();
-            if hits + misses > 0 { println!("  [probe] {label} arm cache hits={hits} misses={misses}"); }
+            if hits + misses > 0 { trace!("  [probe] {label} arm cache hits={hits} misses={misses}"); }
         }
         if ordered && opt.small { smallest(&analysis, &words, &mut built, opt, base, label, &mut laid); }
         let changed = gas != laid.winner;
@@ -990,7 +1009,7 @@ fn each_method(analysis: &codegen::MethodSearch, built: &mut codegen::Structured
         return;
     }
     if built.methods.len() > codegen::ARMS {
-        println!("  [{label}] {} arms, of which only the first {} have a schedule of their own", built.methods.len(), codegen::ARMS);
+        trace!("  [{label}] {} arms, of which only the first {} have a schedule of their own", built.methods.len(), codegen::ARMS);
     }
     // The widest schedule is for a loop. Of a large arm it takes longer than all
     // the others together, so one without a loop does without it.
@@ -1042,9 +1061,9 @@ fn each_method(analysis: &codegen::MethodSearch, built: &mut codegen::Structured
             let Ok(new) = codegen::worked(|| analysis.emit(&trial(mixed))).0 else { continue };
             let take = new.improves_ways(built, &laid.whole, &objective) && worth(&new, built);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
-            println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+            trace!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
             if take {
-                new.notes.iter().for_each(|note| println!("  [{label}] {note}"));
+                new.notes.iter().for_each(|note| trace!("  [{label}] {note}"));
                 laid.winner = Schedule::arms(&trial(mixed));
                 (*built, laid.kept) = (new, Some((pressure, bare, sink)));
             }
@@ -1070,7 +1089,7 @@ fn smallest(analysis: &codegen::Analysis, words: &tarn::words::Words, built: &mu
             *built = new;
         }
     }
-    println!("  [{label}, for size] {} B for {before} B before anything is shared", built.linked().len());
+    trace!("  [{label}, for size] {} B for {before} B before anything is shared", built.linked().len());
 }
 
 /// The search as given, with a stretch of no branch that fails in the
@@ -1187,25 +1206,38 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 Some((built, words))
             })
     } else { None };
-    let (mut built, mut lowered) = trial.unwrap_or_else(|| kernel.structured(opt, 0, "structured"));
-    let opt = &codegen::Options { scout: 0, ..*opt };
-    let compare = !opt.fast && helpers.is_none();
-    if let Some((candidate, proof)) = scalar.filter(|_| compare) {
-        // Keep the array proof protocol even if all slots disappeared.
-        let trial = codegen::Options { array_base: 32, ..*opt };
-        if let Ok(other) = Kernel::try_of(candidate, share) {
-            if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
-                if new.prefer(&built, opt) {
-                    (built, lowered) = (new, words);
-                    write(&sidecar, proof);
-                }
-            }
-        }
+    #[derive(Clone, Copy)]
+    enum Pass { Forward, Unroll(u32), Simplify }
+    let mut tasks = Vec::new();
+    if !opt.fast && helpers.is_none() {
+        tasks.extend(scalar.map(|(g,p)| (Pass::Forward,g,p)));
+        tasks.extend(unrolled.map(|(g,n,p)| (Pass::Unroll(n),g,p)));
+        tasks.extend(alternative.map(|(g,p)| (Pass::Simplify,g,p)));
     }
-    if let Some((flat, n, proof)) = unrolled.filter(|_| compare) {
-        let trial = codegen::Options { array_base: 32, ..*opt };
-        if let Ok(other) = Kernel::try_of(flat, share) {
-            if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
+    let full = codegen::Options { scout: 0, ..*opt };
+    let ((mut built, mut lowered), results) = variants::alongside(
+        || trial.unwrap_or_else(|| kernel.structured(opt, 0, "structured")), tasks,
+        |(pass, candidate, proof)| {
+            let result = match pass {
+                Pass::Simplify => {
+                    let mut other = Kernel::of(candidate, share);
+                    other.profile = kernel.profile.clone();
+                    other.try_structured(&full, 0, "simplified")
+                }
+                _ => {
+                    let label = if matches!(pass, Pass::Forward) { "forwarded" } else { "unrolled" };
+                    let trial = codegen::Options { array_base: 32, ..full };
+                    Kernel::try_of(candidate, share).ok()?.try_structured(&trial, 0, label)
+                }
+            };
+            Some((pass, result?, proof))
+        });
+    let opt = &full;
+    for (pass, (new, words), proof) in results.into_iter().flatten() {
+        let take = match pass {
+            Pass::Forward => new.prefer(&built, opt),
+            Pass::Simplify => better(&new, &built, opt, ordered),
+            Pass::Unroll(n) => {
                 // The relocation routine has a loop and a zero-length
                 // branch of its own, so improves_fixed cannot charge it
                 // as one fixed trip. Compare the straight expansion
@@ -1223,23 +1255,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     && cost(new.gas, new.linked().len(), opt)
                         < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
                             built.linked().len(), opt);
-                if spend || removes_copy || new.improves_fixed(&built, n) {
-                    (built, lowered) = (new, words);
-                    write(&sidecar, proof);
-                }
+                spend || removes_copy || new.improves_fixed(&built, n)
             }
-        }
-    }
-    // Pre-sharing may increase stack pressure. Keep a word rewrite
-    // only where the actual layout wins with no dearer path.
-    if let Some((candidate, witness)) = alternative.filter(|_| compare) {
-        let mut other = Kernel::of(candidate, share);
-        other.profile = kernel.profile.clone();
-        if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-            if better(&new, &built, opt, ordered) {
-                (built, lowered) = (new, words);
-                write(&sidecar, witness);
-            }
+        };
+        if take {
+            (built, lowered) = (new, words);
+            write(&sidecar, proof);
         }
     }
     // Layouts are compared as they are: the copies that are left are of

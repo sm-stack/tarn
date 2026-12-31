@@ -155,3 +155,17 @@ mod tests {
         assert!(early.idle && early.either && !early.sink);
     }
 }
+
+pub struct Snapshot(Table, bool);
+pub fn snapshot() -> Snapshot {
+    Snapshot(READ.with_borrow(Clone::clone), WRITE.with_borrow(Option::is_some))
+}
+impl Snapshot {
+    pub fn install(self) {
+        READ.set(self.0);
+        if self.1 { WRITE.set(Some(Table::new())); }
+    }
+}
+pub fn additions() -> Vec<(String,Kept)> {
+    WRITE.take().into_iter().flatten().collect()
+}
