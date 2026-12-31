@@ -1248,8 +1248,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
                 }
                 let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
-                for mode in [Cold, Substantial, Leaves, Declared, All] {
-                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, &search, mode)).0 else { continue };
+                // A call consumes its operands together. Schedule their reads
+                // as a group as well as trying the pressure-first layout.
+                // Price both with the same heat, including the caller.
+                let reads = codegen::Options { pressure: false, read_schedule: true, keep_spills: true, ..search };
+                let trials = [Cold, Substantial, Leaves, Declared, All].map(|mode| (mode, &search));
+                let extra = [Substantial, Leaves].into_iter().filter(|_| !opt.small).map(|mode| (mode, &reads));
+                for (mode, layout) in trials.into_iter().chain(extra) {
+                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, layout, mode)).0 else { continue };
                     let bytes = new.linked().len();
                     println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
                     if bytes > opt.witness_limit || !better(&new, &built) { continue; }
