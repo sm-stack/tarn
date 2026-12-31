@@ -862,6 +862,10 @@ impl Ordered {
             return Err(format!("the creation code exceeds the EIP-3860 limit of {} B", 2 * CODE_LIMIT).into());
         }
         let init = init.filter(|init| !long(init));
+        if bundle.as_ref().is_some_and(|b| b.packed) {
+            let creation = init.as_deref().ok_or("packed root requires deployable initcode")?;
+            packed::write_accounts(&self.name, &runtime, creation, &facets)?;
+        }
         let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &facets, &arguments)?;
         println!("Exported out/{}", files.join(", out/"));
         if init.is_none() {

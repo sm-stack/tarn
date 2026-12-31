@@ -348,6 +348,21 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     let log = tarn(dir, &["audit"], true);
     let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
     assert!(bound > 0);
+    // The standalone constructor and the deployment library must both
+    // check the accounts that the packed theorem assumes.
+    let read = |file: &str| evmrun::from_hex(&fs::read_to_string(dir.join("out").join(file)).unwrap());
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("out/bundle.json")).unwrap()).unwrap();
+    let init = read("frame.creation.hex");
+    let mut world = evmrun::World::new(&[]);
+    let salt = [0; 32];
+    assert!(matches!(world.create(&salt, &init), Err(e) if e.contains("reverted")));
+    for (i, page) in manifest["satellites"].as_array().unwrap().iter().enumerate() {
+        let deployed = world.create(&salt, &read(&format!("sat_{i}.creation.hex"))).unwrap();
+        assert_eq!(evmrun::to_hex(deployed.at.as_slice()), page["address"]);
+    }
+    let root = world.create(&salt, &init).unwrap();
+    assert_eq!(evmrun::to_hex(root.at.as_slice()), manifest["main"]["address"]);
+    assert_eq!(root.code, read("frame.hex"));
     // A stricter premise is still sufficient for the kernel proof. The
     // independent audit must reject it because it changes the claim.
     let from = format!("cd.size + {bound} <");

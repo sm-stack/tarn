@@ -164,30 +164,9 @@ impl Layout {
     pub(super) fn install(&self, name: &str, entry: &str, staged: bool) -> Result<()> {
         let accounts = self.accounts()?;
         let largest = tarn::codegen::Accounts::largest_prefix(&accounts[0], &accounts[1..])?;
-        let addrs = accounts
-            .iter()
-            .map(|c| audit::Bundle::address(c))
-            .collect::<Result<Vec<_>>>()?;
-        let mut info = vec![];
-        for (i, c) in accounts.iter().enumerate() {
-            deployable(c.len())?;
-            let file = if i == 0 {
-                name.into()
-            } else {
-                format!("sat_{}", i - 1)
-            };
-            write_changed(&format!("../out/{file}.hex"), &evmrun::to_hex(c))?;
-            write_changed(
-                &format!("../out/{file}.creation.hex"),
-                &evmrun::to_hex(&tarn::pack::init_code(c)?),
-            )?;
-            info.push(serde_json::json!({"address": &addrs[i][2..], "keccak256": evmrun::to_hex(&evmrun::keccak(c))}));
-        }
-        let manifest = serde_json::json!({"main": info[0], "satellites": &info[1..]});
-        write_changed(
-            "../out/bundle.json",
-            &serde_json::to_string_pretty(&manifest)?,
-        )?;
+        let dependencies = accounts[1..].iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let init = deploy::creation(&accounts[0], &dependencies)?;
+        let addrs = write_accounts(name, &accounts[0], &init, &dependencies)?;
         parts::write_code("Witness", "Verified.Flat", &self.code(&accounts, &addrs)?, staged)?;
         write_changed(
             "Witness/Packed.lean",
@@ -199,4 +178,35 @@ impl Layout {
         write_changed("Witness.hex", &hex)?;
         Ok(())
     }
+}
+
+// Only the root checks all dependencies. The pages keep their canonical
+// addresses, which are embedded in the callers and in the proof.
+pub(super) fn write_accounts(
+    name: &str,
+    root: &[u8],
+    init: &[u8],
+    dependencies: &[&[u8]],
+) -> Result<Vec<String>> {
+    let mut info = vec![];
+    let mut addrs = vec![];
+    for (i, code) in std::iter::once(root).chain(dependencies.iter().copied()).enumerate() {
+        deployable(code.len())?;
+        let other;
+        let (file, creation) = if i == 0 {
+            (name.to_owned(), init)
+        } else {
+            other = tarn::pack::init_code(code)?;
+            (format!("sat_{}", i - 1), other.as_slice())
+        };
+        let address = evmrun::create2_address(evmrun::PROXY, &[0; 32], creation);
+        let address = evmrun::to_hex(address.as_slice());
+        write_changed(&format!("../out/{file}.hex"), &evmrun::to_hex(code))?;
+        write_changed(&format!("../out/{file}.creation.hex"), &evmrun::to_hex(creation))?;
+        info.push(serde_json::json!({"address": address, "keccak256": evmrun::to_hex(&evmrun::keccak(code))}));
+        addrs.push(format!("0x{address}"));
+    }
+    let manifest = serde_json::json!({"main": info[0], "satellites": &info[1..]});
+    write_changed("../out/bundle.json", &serde_json::to_string_pretty(&manifest)?)?;
+    Ok(addrs)
 }
