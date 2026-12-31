@@ -1,6 +1,7 @@
 /- A returning word procedure exchanges only its arguments and results.
    The return PC and the caller's other stack slots stay in this account. -/
 import Tarn.Tx.Transfer
+import Tarn.Tx.Link
 
 namespace Tarn.Tx.Procedure
 open EVM (From frame)
@@ -337,7 +338,7 @@ open Kernel DAG
 
 /-- Local numbering allows one arithmetic body proof for every invocation.
     The wrapper's return PC must survive as the top word at the final jump. -/
-def bodyCheck (x : Graph) (target : List Nat) (start back : Nat)
+def bodyCheck (x : DAG.Graph) (target : List Nat) (start back : Nat)
     (params outputs : List Nat) (span : DAG.Span) : Bool :=
   (advance x target ⟨start,.lit back :: params.map Tag.is,[]⟩ span).any fun t =>
     decide (t.tags = .lit back :: outputs.map Tag.is) &&
@@ -353,7 +354,7 @@ private theorem resultStack {g : List Node} {cd : TxCall} {e : Env} {ys : List N
     | nil => contradiction
     | cons y ys => rw [List.map_cons,ok.1.1,ih ok.2]
 
-theorem bodyCheck_ok {x : Graph} {target : List Nat} {start back : Nat}
+theorem bodyCheck_ok {x : DAG.Graph} {target : List Nat} {start back : Nat}
     {params outputs : List Nat} {span : DAG.Span} {cd : TxCall} {g : List Node} {e : Env}
     {xs : List Nat} {out : Run}
     (v : Graph.Valid g x) (h : bodyCheck x target start back params outputs span = true)
@@ -383,7 +384,7 @@ theorem bodyCheck_ok {x : Graph} {target : List Nat} {start back : Nat}
     destinations. The parent proves just the bindings at each site. -/
 theorem checkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
     {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
-    {x : Graph} {g : List Node} {e : Env} {params outputs : List Nat} {span : DAG.Span}
+    {x : DAG.Graph} {g : List Node} {e : Env} {params outputs : List Nat} {span : DAG.Span}
     (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
     (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
     (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
@@ -395,6 +396,64 @@ theorem checkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
     From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
   refine crossing_ok ok pin room small words to_ (fun valid next => ?_) k
   exact bodyCheck_ok v h args valid fun m => by rw [results]; exact next m
+
+/-- The local graph preserves the arity prefix through tidying. -/
+def parameters (g : Nodes) (arity : Nat) : Bool :=
+  (List.range arity).all fun j => decide (nodeAt g j = some (.wvar j))
+
+private theorem distinctSlots (n : Nat) : (List.range n).Nodup := by
+  induction n with
+  | zero => exact List.nodup_nil
+  | succ n ih =>
+    rw [List.range_succ,List.nodup_append]
+    refine ⟨ih,by simp,fun i hi j hj => ?_⟩
+    rw [List.mem_singleton.mp hj]
+    exact Nat.ne_of_lt (List.mem_range.mp hi)
+
+private theorem arguments_ok {g : Nodes} {xs : List Nat} (cd : Call)
+    (inputs : parameters g xs.length = true) (small : ∀ x ∈ xs, x < W) :
+    Rel (TagOk P cd noLoops (assign noEnv (List.range xs.length) xs) g)
+      ((List.range xs.length).map Tag.is) xs := by
+  let js := List.range xs.length
+  have h := assigned noEnv js xs (distinctSlots _) List.length_range
+  generalize he : assign noEnv js xs = e at h ⊢
+  have fields : ∀ j ∈ js, nodeAt g j = some (.wvar j) :=
+    fun j hj => of_decide_eq_true (List.all_eq_true.mp inputs j hj)
+  change Rel (TagOk P cd noLoops e g) (js.map Tag.is) xs
+  have len : js.length = xs.length := List.length_range
+  clear inputs he
+  generalize js = ids at h fields len ⊢
+  induction ids generalizing xs with
+  | nil =>
+    cases xs with
+    | nil => exact True.intro
+    | cons => cases len
+  | cons j ids ih =>
+    cases xs with
+    | nil => cases len
+    | cons x xs =>
+      refine ⟨⟨?_,small _ List.mem_cons_self⟩,ih (fun y hy => small y (List.mem_cons_of_mem _ hy))
+        (fun p hp => h p (List.mem_cons_of_mem _ hp))
+        (fun i hi => fields _ (List.mem_cons_of_mem _ hi)) (Nat.succ.inj len)⟩
+      rw [den_wvar _ _ _ _ _ (fields _ List.mem_cons_self)]
+      exact (h (j,x) List.mem_cons_self).symm
+
+/-- Consume the Reader's procedure link directly. The caller supplies
+    the argument bounds, without unfolding any operation in the body. -/
+theorem linkedCall {cd : TxCall} {code target : List Nat} {copy : Bool}
+    {pc base addr start done_ back : Nat} {xs ys st ret : List Nat} {mem own out}
+    {x : DAG.Graph} {g : Nodes} {outputs : List Nat} {span : DAG.Span}
+    (ok : crossing code target pc base xs.length ys.length addr start done_ copy = true)
+    (pin : cd.chain.codeAt addr = target) (room : length copy cd xs < W)
+    (small : ∀ x ∈ xs, x < W) (words : ∀ y ∈ ys, y < W) (to_ : EVM.isDest code back = true)
+    (v : Graph.Valid g x) (inputs : parameters g xs.length = true)
+    (h : bodyCheck x target start done_ (List.range xs.length) outputs span = true)
+    (link : ∀ e call s, (Program.mk g [⟨.finish outputs,.stop⟩]).enter xs e call s = Run.returns ys s)
+    (k : From cd code (frame ⟨back,ys ++ st,answered (request copy cd mem base xs) base ys⟩ own
+      (wordsBytes ys)) out) :
+    From cd code (frame ⟨pc,back::(xs ++ st),mem⟩ own ret) out := by
+  refine checkedCall ok pin room small words to_ v h (arguments_ok _ inputs small) ?_ k
+  exact (RunWith.pure.inj (link noEnv (child copy cd addr mem base xs) EVM.blank)).1
 
 end Body
 

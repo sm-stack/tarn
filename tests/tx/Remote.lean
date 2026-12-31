@@ -405,4 +405,36 @@ theorem addViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 1)
 
 /-- info: 'Returning.addViaSatellite' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms addViaSatellite
+
+open Tarn.Surface Tarn.Surface.Pure
+
+def product (x y : Nat) := Tarn.wmul x y
+def mulPair : Pure (List Nat) := tarn_do
+  let x ← Pure.loadWord 0
+  let y ← Pure.loadWord 32
+  return [product x y]
+def mulEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM mulPair)
+plain_kernel mulEntry
+
+-- The caller uses the generated link for the tidied helper. The local
+-- graph and outputs must agree with both the deployed code and the link.
+theorem mulViaSatellite (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2)
+    (x y : Nat) (hx : x < W) (hy : y < W) (mem : Nat → Nat) (own : Own) :
+    From cd caller (frame ⟨0,[39,x,y],mem⟩ own []) (.pure [product x y] own) := by
+  let g := mulEntry.procedures.Returning.product.tidied.nodes
+  have small : DAG.WordsInRange [x,y] := by simp [DAG.WordsInRange,hx,hy]
+  have bound : product x y < W := Tarn.Tx.Link.mul_lt x y
+  refine linkedCall (xs := [x,y]) (ys := [product x y]) (st := []) (copy := false)
+    (base := 64) (start := 8) (done_ := 13) (outputs := [2]) (span := ⟨4,[2]⟩)
+    (x := ⟨DAG.index g,g.length⟩) (g := g)
+    (by change crossing caller (arithmetic 2) 0 64 2 1 128 8 13 false = true; decide +kernel)
+    pin (by change 64 < W; decide) small (by simp [bound]) (by decide +kernel)
+    (by unfold DAG.Graph.Valid; dsimp only [g]; decide +kernel)
+    (by change parameters g 2 = true; dsimp only [g]; decide +kernel)
+    (by simp only [List.length_cons,List.length_nil,g]; decide +kernel)
+    (mulEntry.procedures.Returning.product.link x y small) ?_
+  exact epilogue_ok _ (by simp [bound]) (by change epilogue caller 39 1 = true; decide +kernel) _
+
+/-- info: 'Returning.mulViaSatellite' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mulViaSatellite
 end Returning
