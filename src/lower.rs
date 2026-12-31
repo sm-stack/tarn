@@ -1232,7 +1232,31 @@ fn lower_graph(
     }
     let output_of = |o: u32, reduced: bool| if reduced { renumber_reduced[o as usize] } else { renumber[o as usize] };
     let output = |i: usize, o: u32| output_of(o, (canon(i) || early[o as usize]) && reduce[o as usize]);
-    // A loop nothing reads is gone, and so may be what it started from.
+    // Factoring a parent procedure can make an entire inner call dead.
+    // Its inputs have no dense IDs. Compact the call table in source
+    // order and translate surviving projections along with it.
+    if !loops.is_empty() {
+        let mut labels = vec![None; loops.len()];
+        for op in &dense {
+            if let LOp::LoopOut(l, _) = *op {
+                labels[l as usize] = Some(0);
+            }
+        }
+        let mut next = 0;
+        for (slot, label) in loops.iter_mut().zip(&mut labels) {
+            if let Some(id) = label {
+                *id = next;
+                next += 1;
+            } else {
+                *slot = None;
+            }
+        }
+        for op in &mut dense {
+            if let LOp::LoopOut(l, _) = op {
+                *l = labels[*l as usize].expect("a surviving projection has a call");
+            }
+        }
+    }
     let loops = loops
         .into_iter()
         .flatten()
@@ -1723,6 +1747,24 @@ impl Lowered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dead_procedure_arguments_have_no_dense_slots() {
+        let mut graph = FGraph::over(U256::from(17));
+        let mut callee = FGraph::over(graph.modulus);
+        let x = callee.node(FNode::WVar(0));
+        let body = Body::plain(callee, vec![x]);
+        let mut output = 0;
+        for index in 0..2 {
+            let arg = graph.node(FNode::Word(32 * index));
+            graph.loops.push(crate::graph::LoopSpec { body: 0, count: None, init: vec![arg], ainit: vec![] });
+            output = graph.node(FNode::WLoop(index, 0));
+        }
+        let low = lower_structured(&graph, &[output], &[body], &[]);
+        assert_eq!(low.loops.len(), 1);
+        assert_eq!(low.loops[0].init, [0]);
+        assert_eq!(low.ops[low.outputs[0] as usize], LOp::LoopOut(0, 0));
+    }
 
     #[test]
     fn loop_out_keeps_conservative_traits_until_effects_are_refreshed() {
