@@ -3027,7 +3027,8 @@ def compares (c : Ctx) (y : Nat) : Bool := match c.node y with
 def tested (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
   | 0,_,_,fs => fs
   | n+1,yes,x,fs => match c.node x with
-    | some (.op .lt [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x) (x::fs) fs
+    | some (.op .lt [p,q]) => if yes then cond (Nat.blt p x && Nat.blt q x) (x::fs) fs
+      else if c.node (x+1) = some (.op .iszero [x]) then (x+1)::fs else fs
     | some (.op .iszero [y]) => cond (Nat.blt y x) (tested c n (!yes) y (cond (yes && compares c y) (x::fs) fs)) fs
     | some (.op .and [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x) (tested c n true q (tested c n true p fs)) fs
     | _ => fs
@@ -3039,13 +3040,26 @@ private theorem tested_ok {g cd e} (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low
     unfold tested
     split
     · rename_i p q nd
-      cases ok : yes && Nat.blt p x && Nat.blt q x
+      split
+      case isFalse no =>
+        split
+        · rename_i node
+          have zero := Decidable.not_not.mp (mt h.mpr no)
+          have one : value g cd e (x+1) = 1 := by
+            unfold value at zero ⊢
+            rw [den_op _ _ _ _ _ (ctx_node hc node) ⟨Nat.lt_succ_self x,trivial⟩]
+            simp only [List.map_cons,List.map_nil,zero]
+            rfl
+          exact l.test (Nat.le_of_eq one) (by rw [one]; decide)
+        · exact l
+      rename_i yes'
+      cases ok : Nat.blt p x && Nat.blt q x
       · exact l
       simp only [Bool.and_eq_true,Nat.blt_eq] at ok
-      obtain ⟨⟨rfl,lp⟩,lq⟩ := ok
+      obtain ⟨lp,lq⟩ := ok
       have den : value g cd e x = if value g cd e p < value g cd e q then 1 else 0 :=
         Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lp,lq,trivial⟩ : allBelow _ [_,_])
-      exact l.test (by rw [den]; split <;> decide) (h.mp rfl)
+      exact l.test (by rw [den]; split <;> decide) (h.mp yes')
     · rename_i y nd
       cases lt : Nat.blt y x
       · exact l

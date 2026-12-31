@@ -797,9 +797,10 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
             mem := mem.filter (!inner.lost.contains ·)
             continue
           if let some k := now.open? then
-            -- No turn reads or changes these, so they are what they were.
-            let same := {now with slots := now.slots.zip t.tags |>.map fun (can,a) => if List.contains can a then [a] else can}
-            left := (if same.slots == now.slots then now.pick k else same.settle.toList) ++ left
+            -- A turn can pass a carry through unchanged. The continuation
+            -- still refers to it by the loop binder, even if the first
+            -- value remains live. Try the binder before the original name.
+            left := now.pick k ++ left
             break
           let next ← rest y
           return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := (l.key t,j)::inner.joins ++ next.joins}
@@ -1566,15 +1567,16 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
 /-- Follow each array effect in local memory and include the last span
     up to the jump back to the child's return wrapper. -/
 def discoverArray (g : Nodes) (w : Witness) (code : List Nat)
-    (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Except String Discovery := do
-  let l := layout [] [] 0 [] (some 0)
+    (home count cursor start back : Nat) (body : Grow) (params : List Nat := [])
+    (sites : List (Nat × Nat) := []) : Except String Discovery := do
+  let l := layout [] [] 0 sites (some 0)
   let finish := fun fs last size s => do
     let (xs,t) ← reach w code l s
     unless Procedure.ArrayCall.finish code back cursor fs last size t do
       throw s!"invalid array return at PC {t.pc}"
     return {spans := xs : Discovery}
   let found ← (grown [] g w code l home finish none body [] cursor (cut start (.lit back :: params.map Tag.is)) none).mapError (·.said)
-  unless Procedure.ArrayCall.check g w (layout found.spans found.joins 0 [] (some 0)) code home count cursor start back body params do
+  unless Procedure.ArrayCall.check g w (layout found.spans found.joins 0 sites (some 0)) code home count cursor start back body params do
     throw s!"invalid array procedure at PC {start}"
   return found
 
@@ -1588,16 +1590,20 @@ structure ArrayFrame where
   home : Nat
   count : Nat
   params : List Nat
+  sites : List (Nat × Nat)
 
 def parseArray (row : String) : Except String ArrayFrame := do
   let [header,rest] := row.splitOn " frame " | throw "missing array frame"
   let "array" :: fields := OrderedText.words header | throw "missing array window"
-  let some (fill::skip::steps::home::count::params) := fields.mapM String.toNat?
-    | throw "invalid array window"
   let f ← parse rest
+  let some (fill::skip::steps::home::count::params) := (fields.take (5 + f.arity)).mapM String.toNat?
+    | throw "invalid array window"
+  let sites ← (fields.drop (5 + f.arity)).mapM fun field => do
+    let some [pc,above] := (field.splitOn ":").mapM String.toNat? | throw "invalid array site"
+    pure (pc,above)
   unless steps > 0 && count > 0 && f.arity == params.length && f.results == 0 && f.arity ≤ 15 do
     throw "invalid array signature"
-  return ⟨f,fill,skip,steps,home,count,params⟩
+  return ⟨f,fill,skip,steps,home,count,params,sites⟩
 
 /-- The memory addresses in a child become constants when the open
     buffer starts at a fixed address. Lower conditional words to the
@@ -1635,11 +1641,56 @@ def arrayWords (nodes : Nodes) : Witness := Id.run do
   let seq := List.range nodes.length
   return ⟨out.toList,names.toList,mid,seq,proof.toList,seq⟩
 
-/-- Recover the same ordered source slice independently of the optimizer.
-    Keep the original numbering of effects, including the indices that
-    a loop binds, and give the fixed cursor its local byte address. -/
+private def dependencies (g : Nodes) (roots : List Nat) : List Nat := Id.run do
+  let nodes := g.toArray
+  let mut needed := roots.foldl (fun (s : Std.HashSet Nat) i => s.insert i) {}
+  let mut used := []
+  for i in (List.range nodes.size).reverse do
+    if !needed.contains i then continue
+    for j in Tidying.args (nodes.getD i (.num 0)) do needed := needed.insert j
+    used := i :: used
+  return used
+
+/-- Keep loop exit facts adjacent to their tests. A dynamic load uses
+    the same saturating addition as the code in the child account. -/
+private def localGraph (g : Nodes) (roots : List Nat) (fill count header : Nat) :
+    Nodes × List (Nat × Nat) := Id.run do
+  let src := g.toArray
+  let exits := roots.filterMap fun i =>
+    if src[i+1]? == some (.op .iszero [i]) then some (i+1)
+    else if src[i+2]? == some (.op .lt [i,i+1]) then some (i+2) else none
+  let used := dependencies g (roots ++ exits)
+  let mut out : Array Kernel.Node := #[]
+  let mut m : Std.HashMap Nat Nat := {}
+  for i in used do
+    let n := Tidying.rename (m.getD · 0) (src.getD i (.num 0))
+    let mut node := n
+    match n with
+    | .word off => node := .word (off+header)
+    | .wvar _ => node := if i == fill then .num count else .wvar out.size
+    | .read x =>
+      let j := out.size
+      out := out.push (.num header) |>.push (.num 0) |>.push (.op .add [j,x])
+        |>.push (.op .lt [j+2,j]) |>.push (.op .sub [j+1,j+3]) |>.push (.op .or [j+4,j+2])
+      node := .read (j+5)
+    | .size =>
+      let j := out.size
+      out := out.push (.num header) |>.push .size
+      node := .op .sub [j+1,j]
+    | _ => pure ()
+    m := m.insert i out.size
+    out := out.push node
+    -- The false arm of a comparison can bound a later ROM index.
+    -- Keep the complement directly after its test, as for a zero fill.
+    if let .op .lt _ := node then
+      if src[i+1]? != some (.op .iszero [i]) then
+        out := out.push (.op .iszero [out.size-1])
+  return (out.toList,used.map fun i => (i,m.getD i 0))
+
+/-- The interval comes from the source. Only the local numbering
+    and the witness for the deployed code come from the generator. -/
 def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
-    Except String (Nodes × Witness × Grow × Discovery) := do
+    Except String (Nodes × Witness × Grow × List (Nat × Nat) × Discovery) := do
   let f := r.frame
   let some window := (a.body.arrayProcedures a.nodes).find? (·.fill == r.fill)
     | throw "missing fixed buffer"
@@ -1651,16 +1702,13 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
   unless Procedure.ArrayCall.crossing caller code f.pc f.base r.count f.addr f.copy f.arity do
     throw "invalid array call"
   let header := 32 * (r.count + f.arity)
-  let localNodes := a.nodes.zipIdx.map fun (node,i) =>
-    if i == r.fill then Kernel.Node.num r.count
-    else match node with
-    | .word off => .word (off+header)
-    | n => n
+  let (localNodes,names) := localGraph a.nodes (window.top :: r.params ++ body.names) r.fill r.count header
+  let move := (Procedure.ArrayCall.numbering names).move
   let w := arrayWords localNodes
   unless certified localNodes w do throw "invalid array word certificate"
   let d ← discoverArray localNodes w code
-    r.home r.count window.top f.start f.done_ body (r.params.map w.atN)
-  return (localNodes,w,body,d)
+    r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites
+  return (localNodes,w,body,names,d)
 
 /-- Resolve all local spans and joins before emitting a deployment.
     The caller supplies the child program and its local result indices. -/
@@ -1689,20 +1737,6 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) :
   let nodes := (List.range params.length).map Kernel.Node.wvar ++
     used.map fun j => Tidying.rename rename (low.getD j (.num 0))
   certificate f ⟨nodes,.pass⟩ (ys.map rename)
-
-private def dependencies (g : Nodes) (roots : List Nat) : List Nat := Id.run do
-  let nodes := g.toArray
-  let mut needed := roots.foldl (fun (s : Std.HashSet Nat) i => s.insert i) {}
-  let mut used := []
-  for i in (List.range nodes.size).reverse do
-    if !needed.contains i then continue
-    match nodes[i]? with
-    | some (.ite c x y) => for j in [c,x,y] do needed := needed.insert j
-    | some (.op _ xs) | some (.keccak xs) | some (.hash xs _) =>
-      for x in xs do needed := needed.insert x
-    | _ => pure ()
-    used := i :: used
-  return used
 
 private def prefixLength (fill : Nat) : Flow → Option Nat
   | .built _ _ (.loop h ..) _ _ p =>
@@ -1740,10 +1774,10 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
   for r in frames, back in rets do
     unless r.fill == first.fill && pos ≤ r.skip do throw "unordered array calls"
     let f := r.frame
-    let (nodes,words,body,child) ← arrayCertificate a r code
+    let (nodes,words,body,names,child) ← arrayCertificate a r code
     let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
     let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex f.hex,f.addr,f.pc,back,r.count,r.params,
-      f.copy,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),child.spans,child.joins⟩
+      f.copy,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),child.spans,child.joins,r.sites,names⟩
     calls := Procedure.ArrayCall.Interval.mk site (r.skip-pos) r.steps :: calls
     pos := r.skip+r.steps
   let l := layout [] [] 0 sites (some 0)
@@ -1771,10 +1805,13 @@ private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFram
       (r.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
     let (joinDefs,joins) := literalList s!"child{i}Joins" "(Nat × Tarn.Kernel.CState)"
       (r.joins.map fun (pc,s) => s!"({pc},{OrderedText.state s})")
+    let (siteDefs,sites) := literalList s!"child{i}Sites" "(Nat × Nat)" (r.sites.map toString)
+    let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (r.names.map toString)
+    let (usedDefs,used) := literalList s!"child{i}Used" "Nat" (r.used.map toString)
     defs := defs ++ s!"def runtime{i} : List Nat := Tarn.bytesOf {r.target.length} 0x{frame.frame.hex}\n" ++
-      nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++
+      nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs ++
       s!"def interval{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨runtime{i},{r.addr},{r.pc},{r.back},{r.count}," ++
-      s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{r.used},{spans},{joins}⟩,{c.skip},{c.steps}⟩\n"
+      s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{used},{spans},{joins},{sites},{names}⟩,{c.skip},{c.steps}⟩\n"
     intervals := s!"interval{i}" :: intervals
   return defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
     s!"{OrderedText.state plan.entry},{OrderedText.list intervals.reverse}⟩\n"

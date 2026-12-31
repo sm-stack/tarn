@@ -9,8 +9,16 @@
 use super::*;
 use crate::graph::Effect::{Back, Head, Param, Select};
 
-/// The number that stands for a region where a function has one of its own.
-pub(super) const NUMBER: usize = usize::MAX;
+/// Function numbers start at zero. Reserve the top of the range for
+/// returning calls, whose stack effect depends on the arguments at that site.
+pub(super) fn number(args: usize) -> usize {
+    usize::MAX - args
+}
+
+pub(super) fn arity(number: usize) -> Option<usize> {
+    let args = usize::MAX - number;
+    (args < 1024).then_some(args)
+}
 
 /// What a caller has to know of its region.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

@@ -449,7 +449,11 @@ impl<'a> Builder<'a> {
                         let table = self.low.tables.get(t as usize).ok_or("missing table")?;
                         let width = rom_width(table);
                         let (mut tail, mut gas) = (Vec::new(), 22);
-                        if width > 1 {
+                        if super::ops::framed_tables(self.low) {
+                            // The table pointer skips the first PUSH opcode.
+                            tail.extend([0x60, (width + 1) as u8, 0x02]);
+                            gas += 8;
+                        } else if width > 1 {
                             tail.extend([0x60, width.ilog2() as u8, 0x1b]);
                             gas += 6;
                         }

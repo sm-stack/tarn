@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn widen(e: &mut Emitter<'_>, following: usize) -> Result<bool, LayoutError> {
     if !e.ordered
         || e.base != 0
-        || e.calls.iter().any(|&(_, id)| id == region::NUMBER)
+        || e.calls.iter().any(|&(_, id)| region::arity(id).is_some())
         || !e.rets.is_empty()
         || !e.ways.is_empty()
         || !e.refs.is_empty()

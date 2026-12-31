@@ -24,12 +24,17 @@ def front : Nat → Nat → List Nat → Option (Nat × List Nat)
   | n+1,acc,b::bs => front n (acc * 256 + b % 256) bs
   | _+1,_,[] => none
 
-/-- The entries `xs` lie at the front, `w` bytes each. -/
-def lies (w : Nat) : List Nat → List Nat → Bool
+/-- Each payload has a fixed width. In a closed account the following
+    byte can be the PUSH opcode protecting the next payload. -/
+def tableEntries (w gap : Nat) : List Nat → List Nat → Bool
   | [],_ => true
   | x::xs,bs => match front w 0 bs with
-    | some (y,rest) => Nat.beq y x && lies w xs rest
+    | some (y,rest) => Nat.beq y x && match front gap 0 rest with
+      | some (_,more) => tableEntries w gap xs more
+      | none => false
     | none => false
+
+abbrev lies (w : Nat) := tableEntries w 0
 
 private theorem front_ok : ∀ {n acc bs y rest}, front n acc bs = some (y,rest) →
     ∃ a, bs = a ++ rest ∧ a.length = n ∧ beNat (a.map (· % 256)) acc = y
@@ -46,10 +51,10 @@ private theorem getD_left {a : List Nat} (b : List Nat) {k : Nat} (h : k < a.len
     (a ++ b).getD k 0 = a.getD k 0 := by
   simp [List.getD_eq_getElem?_getD,List.getElem?_append_left h]
 
-private theorem lies_ok {w} : ∀ {xs bs}, lies w xs bs = true → ∀ (t : List Nat) {i}, i < xs.length →
-    beNat (bytesAt (fun k => (bs ++ t).getD k 0) (w*i) w) 0 = xs.getD i 0
+private theorem entries_ok {w gap} : ∀ {xs bs}, tableEntries w gap xs bs = true → ∀ (t : List Nat) {i}, i < xs.length →
+    beNat (bytesAt (fun k => (bs ++ t).getD k 0) ((w+gap)*i) w) 0 = xs.getD i 0
   | x::xs,bs,h,t,i,lt => by
-    unfold lies at h
+    unfold tableEntries at h
     split at h <;> try contradiction
     rename_i y rest eq
     obtain ⟨is,more⟩ := Bool.and_eq_true_iff.mp h
@@ -62,11 +67,16 @@ private theorem lies_ok {w} : ∀ {xs bs}, lies w xs bs = true → ∀ (t : List
         rw [Nat.zero_add,List.append_assoc,getD_left _ hk],len]
     | succ i =>
       show _ = xs.getD i 0
-      rw [← lies_ok more t (Nat.lt_of_succ_lt_succ lt)]
+      split at more <;> try contradiction
+      rename_i _ tail read
+      obtain ⟨pad,rfl,size,_⟩ := front_ok read
+      rw [← entries_ok more t (Nat.lt_of_succ_lt_succ lt)]
       congr 1
       refine bytesAt_congr _ _ _ fun k _ => ?_
-      show (a ++ rest ++ t).getD _ 0 % 256 = _
-      rw [List.append_assoc,show w*(i+1) + k = a.length + (w*i + k) by rw [len,Nat.mul_succ]; omega,getD_right]
+      show (a ++ (pad ++ tail) ++ t).getD _ 0 % 256 = _
+      rw [← List.append_assoc a pad tail,List.append_assoc (a ++ pad),
+        show (w+gap)*(i+1) + k = (a ++ pad).length + ((w+gap)*i + k) by
+          rw [List.length_append,len,size,Nat.mul_succ]; omega,getD_right]
 
 /-- The first of 32 bytes are the high ones of the word. -/
 private theorem high (f : Nat → Nat) (o : Nat) {w} (h : w ≤ 32) :
@@ -198,9 +208,20 @@ theorem tableChecks_ok {code pc bytes offset cd own ret mem out st} (ex : Extra)
       exact PackedCall.Test.insert (x := offset) ex h rfl (by change offset ≤ upper; omega)
         (PackedCall.Test.insert (x := 32) ex g rfl rfl k)
 
+/-- Multiplied indices step over the PUSH opcode as well as the data.
+    Contiguous tables retain the shift instruction, or no shift for bytes. -/
+def dataScale (code : List Nat) (pc : Nat) : Nat × Nat × Nat :=
+  let (n,q) := scales code pc
+  let plain := (n,0,q)
+  match opcode code pc with
+  | some (.push k,t) =>
+    let bits := (k-1).log2
+    if k = 2^bits + 1 ∧ opcode code t = some (ofStock .mul,t+1) then (bits,1,t+1) else plain
+  | _ => plain
+
 /-- Whether the instructions from `pc` on read an entry, for the search. -/
 def dataStart (code : List Nat) (pc : Nat) : Bool :=
-  match opcode code (tableChecks code (scales code pc).2 0) with
+  match opcode code (tableChecks code (dataScale code pc).2.2 0) with
   | some (.push _,q) => decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock (.push 0),q+2) ∧
       opcode code (q+2) = some (ofStock .codecopy,q+3) ∧ opcode code (q+4) = some (ofStock .mload,q+5))
   | _ => false
@@ -211,15 +232,15 @@ def dataAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs xs : Lis
   match s.tags with
   | x :: .lit 32 :: ts =>
     let r := w.atN j
-    let (n,pc) := scales code s.pc
-    match opcode code (tableChecks code pc (2^n * xs.length)) with
+    let (n,gap,pc) := dataScale code s.pc
+    match opcode code (tableChecks code pc ((2^n + gap) * xs.length)) with
     | some (.push base,q) =>
       cond (decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock (.push 0),q+2) ∧
           opcode code (q+2) = some (ofStock .codecopy,q+3) ∧ opcode code (q+3) = some (ofStock (.push 0),q+4) ∧
-          opcode code (q+4) = some (ofStock .mload,q+5) ∧ n ≤ 5 ∧ base + 2^n * xs.length ≤ min code.length (2^32)) &&
+          opcode code (q+4) = some (ofStock .mload,q+5) ∧ n ≤ 5 ∧ base + (2^n + gap) * xs.length ≤ min code.length (2^32)) &&
           operands g w [x] [i] &&
           (indexed (bare g) fs i xs.length || (g.all wordy && Nat.blt (bounds (bare g) fs 8 i).hi xs.length)) &&
-          lies (2^n) xs (suffixAt code base) &&
+          tableEntries (2^n) gap xs (suffixAt code base) &&
           decide ((bare w.low).node r = some (.wvar j)) && fresh w.low j r ts)
         ((trims code n (q+5)).map fun pc => ⟨pc,.is r :: ts,Seg.word 0 .any :: remember (live r) s.mem⟩) none
     | _ => none
@@ -248,6 +269,28 @@ private theorem scale_ok {cd code} {ex : Extra} {pc n q x own mem run} {r : List
       simp only [execI]
       rw [ite_eq_left (by omega : n < 256)]
   · exact none_ h
+
+private theorem dataScale_ok {cd code} {ex : Extra} {pc n gap q x own mem run} {r : List Nat}
+    (h : dataScale code pc = (n,gap,q)) (small : n ≤ 5)
+    (next : From cd (ex.full code) (frame ⟨q,x * (2^n+gap) % W :: r,mem⟩ own ex.ret) run) (lt : x < W) :
+    From cd (ex.full code) (frame ⟨pc,x::r,mem⟩ own ex.ret) run := by
+  have plain (eq : ((scales code pc).1,0,(scales code pc).2) = (n,gap,q)) :
+      From cd (ex.full code) (frame ⟨pc,x::r,mem⟩ own ex.ret) run := by
+    cases eq
+    exact scale_ok (n := (scales code pc).1) (q := (scales code pc).2) rfl small next lt
+  unfold dataScale at h
+  dsimp only at h
+  split at h <;> try exact plain h
+  rename_i k t d
+  split at h <;> try exact plain h
+  rename_i ok
+  cases h
+  obtain ⟨width,mul⟩ := ok
+  rw [opcode_eq] at d mul
+  refine onward (step_next (i := .push _) (ex.fetch d) rfl) <|
+    onward (step_next (i := .mul) (ex.fetch mul) ?_) next
+  simp only [execI]
+  rw [← width,Nat.mul_comm k x]
 
 private theorem trim_ok {cd code} {ex : Extra} {pc n q x own mem run} {r : List Nat} (h : trims code n pc = some q) (small : n ≤ 5)
     (next : From cd (ex.full code) (frame ⟨q,x / 2^(256 - 8*2^n) :: r,mem⟩ own ex.ret) run) :
@@ -280,8 +323,8 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
   split at h <;> try contradiction
   rename_i x ts tags
   dsimp only at h
-  generalize sc : scales code s.pc = np at h
-  obtain ⟨n,pc⟩ := np
+  generalize sc : dataScale code s.pc = np at h
+  obtain ⟨n,gap,pc⟩ := np
   dsimp only at h
   split at h <;> try contradiction
   rename_i base q d0
@@ -309,26 +352,26 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
   obtain ⟨_,vals,_⟩ := pop v args he (st := [a]) ⟨ha,trivial⟩
   simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
   obtain ⟨rfl,_⟩ := vals
-  have pos : 0 < 2^n := Nat.pow_pos (by decide)
+  have pos : 0 < 2^n + gap := Nat.add_pos_left (Nat.pow_pos (by decide)) _
   have wide : 2^n ≤ 32 := Nat.pow_le_pow_right (n := 2) (by decide) small
-  have ends : value g cd e i * 2^n + 2^n ≤ 2^n * xs.length := by
+  have ends : value g cd e i * (2^n + gap) + (2^n + gap) ≤ (2^n + gap) * xs.length := by
     rw [← Nat.succ_mul,Nat.mul_comm]; exact Nat.mul_le_mul_left _ lt
   obtain ⟨held,few⟩ := Nat.le_min.mp room
   have big : 2^32 < W := by decide
   have fits : value g cd e i < W :=
     Nat.lt_of_lt_of_le lt (Nat.le_trans (Nat.le_mul_of_pos_left _ pos) (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_trans few (Nat.le_of_lt big))))
-  let off := base + value g cd e i * 2^n
+  let off := base + value g cd e i * (2^n + gap)
   let mem' := copyCode (ex.full code) off 0 32 m.mem
   have val : loadWord mem' 0 / 2^(256 - 8*2^n) = xs.getD (value g cd e i) 0 := by
     rw [high _ _ wide]
     rw [suffix_eq] at bytes
-    rw [← lies_ok bytes (ex.image ++ ex.args) lt]
+    rw [← entries_ok bytes (ex.image ++ ex.args) lt]
     congr 1
     refine bytesAt_congr _ _ _ fun k hk => ?_
     show copyCode _ _ _ _ _ (0+k) % 256 = _
     rw [← drop_append base code _ (by omega),getD_drop,Nat.zero_add]
     simp only [copyCode]
-    rw [ite_eq_left ⟨Nat.zero_le _,by omega⟩,Nat.mod_mod,Nat.sub_zero,Nat.mul_comm (2^n),← Nat.add_assoc]
+    rw [ite_eq_left ⟨Nat.zero_le _,by omega⟩,Nat.mod_mod,Nat.sub_zero,Nat.mul_comm (2^n + gap),← Nat.add_assoc]
     rfl
   have small' : xs.getD (value g cd e i) 0 < W := by
     rw [← val]; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (loadWord_lt _ _)
@@ -351,16 +394,16 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
     cases hm.1
     simp only at eq
     subst eq
-    refine scale_ok sc small ?_ fits
-    refine tableChecks_ok (bytes := 2^n * xs.length) ex ?_ ?_
-    · rw [Nat.mod_eq_of_lt (by omega : value g cd e i * 2^n < W)]
+    refine dataScale_ok sc small ?_ fits
+    refine tableChecks_ok (bytes := (2^n + gap) * xs.length) ex ?_ ?_
+    · rw [Nat.mod_eq_of_lt (by omega : value g cd e i * (2^n + gap) < W)]
       omega
     refine onward (step_next (i := .push _) d0 rfl) <| onward (step_next (i := .add) (m' := ⟨q+1,off::32::r,mem⟩) d1 ?_) <|
       onward (step_next (i := .push _) d2 rfl) <| onward (step_next (i := .codecopy) (m' := ⟨q+3,r,mem'⟩) d3 rfl) <|
       onward (step_next (i := .push _) d4 rfl) <| onward (step_next (i := .mload) (m' := ⟨q+5,loadWord mem' 0 :: r,mem'⟩) d5 rfl) <|
       trim_ok tr small (by rw [val]; exact next)
     simp only [execI]
-    rw [Nat.mod_eq_of_lt (by omega : value g cd e i * 2^n < W),Nat.mod_eq_of_lt (by omega : base + value g cd e i * 2^n < W)]
+    rw [Nat.mod_eq_of_lt (by omega : value g cd e i * (2^n + gap) < W),Nat.mod_eq_of_lt (by omega : base + value g cd e i * (2^n + gap) < W)]
 
 /-- One fact about the entire packed ROM. The source and destination are
     taken from the actual stack before CODECOPY. No entry is a scratch
@@ -480,7 +523,7 @@ theorem residentAt_ok {g w code cd} {ex : Extra} {s fs xs i j t z k} {table : Re
   have val : loadWord m.mem off / 2^(256 - 8*2^n) = xs.getD (value g cd e i) 0 := by
     rw [high _ _ wide]
     rw [suffix_eq] at bytes
-    rw [← lies_ok bytes [] lt,List.append_nil]
+    rw [← entries_ok bytes [] lt,List.append_nil,Nat.add_zero]
     congr 1
     refine bytesAt_congr _ _ _ fun k hk => ?_
     rw [getD_drop,Nat.mul_comm (2^n)]

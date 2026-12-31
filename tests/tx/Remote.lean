@@ -924,6 +924,18 @@ private def pieces := layout [(9,⟨3,[]⟩),(15,⟨0,[]⟩)] [] 0 [] (some 0)
 #guard (found 8 1).toOption.isNone
 #guard (found 7 2).toOption.isNone
 
+-- A shared store returns to the wrapper through its own local jump.
+private def sharedStore (back : Nat) : List Nat :=
+  [0x60,32,0x5f,0x60,96,0x37,0x61,0,24,0x5b,
+   0x60,back,0x60,17,0x56,0x5b,0x56,
+   0x5b,0x60,7,0x60,96,0x52,0x56,0x5b,0x60,32,0x60,96,0xf3]
+private def sharedBody (back : Nat) (sites : List (Nat × Nat)) :=
+  Returning.discoverArray nodes (Procedure.localWitness nodes) (sharedStore back) 96 1 2 9 24 body [] sites
+
+#guard (sharedBody 15 [(14,0),(17,0),(23,0)]).toOption.isSome
+#guard (sharedBody 16 [(14,0),(17,0),(23,0)]).toOption.isNone
+#guard (sharedBody 15 [(14,0),(17,0)]).toOption.isNone
+
 example : check nodes (Procedure.localWitness nodes) pieces (target 7) 0 1 2 9 16 body = false := by decide +kernel
 example : check nodes (Procedure.localWitness nodes) pieces (target 8) 96 1 2 9 16 body = false := by decide +kernel
 example : check nodes (Procedure.localWitness nodes) pieces (target 7) 96 1 2 9 15 body = false := by decide +kernel
@@ -992,6 +1004,35 @@ private def scratch : Grow :=
 #guard (Procedure.ArrayCall.operands (.poke 1 2 3 1 12 (.done 6))).isNone
 #guard (Procedure.ArrayCall.operands (.built 6 0 none scratch {} .ret (.done 6))).isNone
 
+-- A dynamic read must saturate on overflow. A wrapping addition alone
+-- could read a caller argument instead of the zero padding.
+private def dynamicRead : Nodes :=
+  [.wvar 0,.num 32,.num 0,.op .add [1,0],.op .lt [3,1],.op .sub [2,4],.op .or [5,3],.read 6]
+private def relocated (g : Nodes) (copy := true) :=
+  Procedure.ArrayCall.projected ⟨4,1⟩ [.wvar 0,.read 0] g copy 32 [0,1] [1]
+    (Procedure.ArrayCall.numbering [(0,0),(1,7)])
+example : relocated dynamicRead = true := by decide +kernel
+example : relocated (dynamicRead.set 7 (.read 3)) = false := by decide +kernel
+example : relocated (dynamicRead.set 4 (.op .lt [1,3])) = false := by decide +kernel
+example : relocated (dynamicRead.set 1 (.num 64)) = false := by decide +kernel
+example : relocated dynamicRead false = false := by decide +kernel
+
+example : tableEntries 2 1 [0x545c,0x4747] [0x54,0x5c,0x61,0x47,0x47,0] = true := by decide +kernel
+example : tableEntries 2 0 [0x545c,0x4747] [0x54,0x5c,0x61,0x47,0x47,0] = false := by decide +kernel
+example : tableEntries 2 1 [0x545c,0x4747] [0x54,0x5c,0x61,0x47,0x46,0] = false := by decide +kernel
+example : dataScale [0x60,3,2] 0 = (1,1,3) := by decide +kernel
+example : dataScale [0x60,3,1] 0 ≠ (1,1,3) := by decide +kernel
+
+-- A false comparison carries an upper bound into an indexed read only
+-- when the next node is the complement of exactly that comparison.
+private def testedIndex : Nodes := [.num 2,.wvar 1,.op .lt [0,1],.op .iszero [2]]
+example : (bounds (bare testedIndex) (learnt testedIndex false 2 []) 2 1).hi = 2 := by decide +kernel
+example : elem 3 (learnt (testedIndex.set 3 (.op .iszero [1])) false 2 []) = false := by decide +kernel
+example : elem 3 (learnt testedIndex true 2 []) = false := by decide +kernel
+#guard (Procedure.ArrayCall.operands
+  (.built 6 0 none (.part 16 2 3 8 (.done 8)) {} (.hash 11) (.done 6))) == some [2]
+#guard (Procedure.ArrayCall.operands (.part 16 2 3 8 (.done 8))).isNone
+
 private def selectNodes : Nodes := [.wvar 0,.num 1,.num 2,.ite 0 1 2]
 #guard Procedure.ArrayCall.projected ⟨4,1⟩ selectNodes selectNodes false 32 [0,1,2,3] [3]
 #guard !Procedure.ArrayCall.projected ⟨4,1⟩ selectNodes selectNodes false 32 [0,1,3] [3]
@@ -1006,7 +1047,7 @@ private def stub : List Nat := [0x5b,0x90,0x60,128,0x52,0x60,32,0x60,96,0x60,64,
 private def row := s!"array 3 1 1 96 1 11 frame 0 96 80 1 0 12 18 false {child}"
 private def certify (text : String) (code := stub) : Except String Nat := do
   let a ← Returning.parseArray text
-  let (_,_,_,d) ← Returning.arrayCertificate source a code
+  let (_,_,_,_,d) ← Returning.arrayCertificate source a code
   return d.spans.length
 
 #guard (certify row).toOption == some 2
@@ -1037,7 +1078,7 @@ private def deployed (code : List Nat) (text : String) (back := 25) : Except Str
 private def pieces := layout [(0,⟨2,[]⟩),(15,⟨2,[]⟩),(19,⟨2,[]⟩),(25,⟨2,[]⟩),(29,⟨4,[]⟩)] [] 0 [] (some 0)
 private def site : Procedure.ArrayCall.Site :=
   ⟨Tarn.bytesOf 24 0x60205f6060376020356100125b90606052565b60206060f3,128,35,25,1,[11],false,96,12,18,
-    (nodes.set 3 (.num 1)).set 6 (.num 128),Procedure.localWitness ((nodes.set 3 (.num 1)).set 6 (.num 128)),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[]⟩
+    (nodes.set 3 (.num 1)).set 6 (.num 128),Procedure.localWitness ((nodes.set 3 (.num 1)).set 6 (.num 128)),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[],[],[]⟩
 private def proposal (s : Procedure.ArrayCall.Site) : Procedure.ArrayCall.Plan := ⟨1,0,cut 0 [],[⟨s,1,1⟩]⟩
 private def plan := proposal site
 private def accepts (p : Procedure.ArrayCall.Plan) :=

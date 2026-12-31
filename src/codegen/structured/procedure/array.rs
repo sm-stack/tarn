@@ -250,18 +250,21 @@ impl ArrayBody {
 }
 
 fn unit((graph, root): &(FGraph, u32), opt: &Options) -> Result<Structured, String> {
-    // The caller keeps the shared word certificate. The child has
-    // identity numbering and must retain its own expression tree.
-    let shared = opt.region.is_some().then(|| graph.shared());
-    let (graph, root) = shared
+    // Compute each expression at its first use in this account.
+    // A turn that leaves cannot lend a carried word to its continuation.
+    let order = Shared::first_use(graph, &[*root], &[], false, false);
+    let (graph, root) = order
         .as_ref()
-        .map_or((graph, *root), |(g, ids)| (g, ids[*root as usize]));
+        .map_or((graph, *root), |g| (&g.graph, g.outputs[0]));
     let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
     let places = Places {
         node: (0..low.ops.len() as u32).collect(),
         ..Default::default()
     };
     let options = Options {
+        places: opt.places.max(16),
+        deep_operands: true,
+        bounded_joins: true,
         pressure: true,
         remat: true,
         shapes: false,
@@ -323,8 +326,13 @@ struct Compiled {
 
 impl ArrayBody {
     fn compile(self, opt: &Options) -> Result<Compiled, String> {
-        let built = unit(&self.child, opt)?;
-        let child = RemoteProcedure::region(&built, self.base, self.count, self.args.len())?;
+        let mut built = unit(&self.child, opt)?;
+        let sites = if built.code.len() + built.data.len() > opt.witness_limit {
+            built.share_returning(opt)?
+        } else {
+            Vec::new()
+        };
+        let child = RemoteProcedure::region(&built, &sites, self.base, self.count, self.args.len())?;
         if child.code.len() > opt.witness_limit {
             return Err("array child exceeds limit".into());
         }
@@ -344,13 +352,13 @@ fn deploy(
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
     let first = &calls.first().ok_or("missing array procedure")?.body;
-    let args = first.args.len();
+    let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
     let mut children = Vec::new();
     let mut gas = 0;
     let mut pos = 0;
     for call in calls {
         let c = &call.body;
-        if c.fill != first.fill || c.args.len() != args || c.skip < pos {
+        if c.fill != first.fill || c.skip < pos {
             return Err("incompatible array entries".into());
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
@@ -375,7 +383,17 @@ fn deploy(
         },
     )
     .map_err(|e| format!("caller: {e}"))?;
-    let plan = Placement::arrays(&mut built, children, first.base, opt.witness_limit)?;
+    let mut at = built.calls.clone();
+    at.sort_unstable();
+    if at.iter().map(|&(_, i)| region::arity(i)).ne(calls.iter().map(|c| Some(c.body.args.len()))) {
+        return Err("array argument mismatch".into());
+    }
+    let sites = if built.code.len() + built.data.len() > opt.witness_limit {
+        built.share_returning(opt)?
+    } else {
+        Vec::new()
+    };
+    let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
     Ok((built, plan))
 }
 
@@ -504,7 +522,7 @@ impl Structured {
             };
             let mut calls: Vec<_> = kept
                 .iter()
-                .filter(|k| k.body.fill == fill && k.body.args.len() == ready.body.args.len())
+                .filter(|k| k.body.fill == fill)
                 .collect();
             if calls.iter().any(|k| k.child.code == ready.child.code) {
                 continue;
@@ -607,7 +625,7 @@ PROC ARRAY 3 2 2 7
             .unwrap()
             .starts_with("array 3 0 1 96 1 frame "));
         let child = plan.procedures.values().next().unwrap();
-        assert!(child.code.ends_with(&[5, 6, 7, 8]));
+        assert!(child.code.ends_with(&[0x60, 5, 0x60, 6, 0x60, 7, 0x60, 8, 0]));
         let mut world = evmrun::World::new(&plan.root);
         world.deploy(child.address().unwrap(), &child.code);
         let out = world.call(&[]);
@@ -691,14 +709,31 @@ PROC ARRAY 3 2 2 7
         };
         let body = ArrayBody::extract(g, &steps, &c).unwrap();
         assert_eq!(body.args, [9, 10]);
-        let (_, plan) = deploy(g, root, &[&body.compile(&options()).unwrap()], &options()).unwrap();
-        let child = plan.procedures.values().next().unwrap();
-        let mut world = evmrun::World::new(&plan.root);
-        world.deploy(child.address().unwrap(), &child.code);
-        let input = [9, 4].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
-        let result = world.call(&input);
-        assert_eq!(result.error, None);
-        assert_eq!(result.output, U256::from(5).to_be_bytes::<32>());
+        let init = ArrayBody::extract(g, &steps, &Candidate {
+            fill: 1,
+            start: 2,
+            end: 4,
+            skip: 0,
+            weight: 0,
+        }).unwrap();
+        assert!(init.args.is_empty());
+        let init = init.compile(&options()).unwrap();
+        let update = body.compile(&options()).unwrap();
+        // Exercise the same two-argument site alone and after a closed
+        // initialization. Each jump must use its own argument count.
+        for calls in [vec![&update], vec![&init, &update]] {
+            let (caller, plan) = deploy(g, root, &calls, &options()).unwrap();
+            let (rows, _) = plan.witness(&caller, "").unwrap();
+            assert_eq!(rows.lines().count(), calls.len() + 1);
+            let mut world = evmrun::World::new(&plan.root);
+            for child in plan.procedures.values() {
+                world.deploy(child.address().unwrap(), &child.code);
+            }
+            let input = [9, 4].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+            let result = world.call(&input);
+            assert_eq!(result.error, None);
+            assert_eq!(result.output, U256::from(5).to_be_bytes::<32>());
+        }
     }
 
     #[test]

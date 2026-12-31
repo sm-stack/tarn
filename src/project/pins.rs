@@ -308,7 +308,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "fec3f543392cca2da825a009dfa74dc6ab09f956a812f3f482f56e7de80fe2ce",
+        "5c856119a81a11aa793ff7e59dbc68a993a2e62e2e1276f8b501e00b0f6521f7",
         HashOnly,
     ),
     (

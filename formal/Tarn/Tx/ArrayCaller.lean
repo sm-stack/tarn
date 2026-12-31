@@ -1,9 +1,9 @@
-import Tarn.Tx.ArrayUpdate
+import Tarn.Tx.ArrayProjection
 
 namespace Tarn.Tx.Procedure.ArrayCall
 open DAG Kernel
 
-/-- The child owns its code and a graph in the source numbering. The
+/-- The child owns its code and a compact graph. The
     caller supplies the original Grow interval, never a proposed body. -/
 structure Site where
   target : List Nat
@@ -21,18 +21,22 @@ structure Site where
   used : List Nat
   spans : Spans
   joins : Joins
+  sites : List (Nat × Nat)
+  names : List (Nat × Nat)
 
 def Site.header (r : Site) := 32*r.count + 32*r.params.length
 
 def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
+  let m := numbering r.names
   (Length.mk slot r.count).safe body &&
   crossing code r.target r.pc base r.count r.addr r.copy r.params.length &&
   EVM.isDest code r.pc && EVM.isDest code r.back &&
   (g.take (top+1)).all (avoids body.binds) &&
-  (operands body).any (fun ids => projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used (ids ++ r.params)) &&
-  allBelowB r.nodes.length r.params &&
-  check r.nodes r.words (layout r.spans r.joins 0 [] (some 0)) r.target
-    r.home r.count top r.start r.done_ body (r.params.map r.words.atN)
+  (operands body).any (fun ids => projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used (ids ++ r.params) m) &&
+  body.copies (pairing ⟨slot,r.count⟩ m r.used) (fun _ => true) (body.map m.move) none () &&
+  allBelowB r.nodes.length (r.params.map m.move) &&
+  check r.nodes r.words (layout r.spans r.joins 0 r.sites (some 0)) r.target
+    r.home r.count (m.move top) r.start r.done_ (body.map m.move) ((r.params.map m.move).map r.words.atN)
 
 /-- Never keep a fact about memory overwritten by the returned words. -/
 def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Grow)
@@ -47,16 +51,64 @@ def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Gr
     else none
   | _ => none
 
-private theorem parameters {g f cd call e ids n} (eq : Agrees n g f cd call ids) (live : n.holds e)
+/-- A complete returning update, from the original buffer and saved
+    scalar words through the child's checked loop to the continuation. -/
+private theorem resumeUpdate {len : Length} {m : Numbering} {g f cd code target} {base addr pc stop back start done_ count home cursor : Nat}
+    {copy : Bool} {mem : Nat → Nat} {xs st ret params : List Nat} {own} {e : Env} {l body ids used}
+    {ex : Extra} {k : Tail}
+    (stub : crossing code target pc base count addr copy xs.length = true)
+    (pin : cd.chain.codeAt addr = target) (real : cd.Padded)
+    (room : 32*count + 32*xs.length + (if copy then cd.size else 0) < W)
+    (to_ : EVM.isDest code back = true)
+    (gw : g.all wordy = true) (ops : operands body = some ids)
+    (safe : len.safe body = true) (live : len.holds e)
+    (projection : projected len g f copy (32*count + 32*xs.length) used ids m = true)
+    (same : body.copies (pairing len m used) (fun _ => true) (body.map m.move) none () = true)
+    {words : Witness} (localOk : Valid f words)
+    (ok : check f words l target home count cursor start done_ (body.map m.move) (params.map words.atN) = true)
+    (small : ∀ x ∈ xs, x < W)
+    (args : Rel (TagOk P (input copy cd mem base (32*count) addr xs).toCall noLoops (m.start e) words.low) ((params.map words.atN).map Tag.is) xs)
+    (bounded : Bounded e) (held : Held g cd (.first base) (stop : Nat) e mem)
+    (size : (contents e).length = 32*count)
+    (stable : (g.take (stop+1)).all (avoids body.binds) = true)
+    (next : ∀ u ys m, Updated body.binds e u → contents u = wordsBytes ys →
+      Held g cd (.first base) (stop : Nat) u m → (∀ i, i < base → m i = mem i) →
+      EVM.From cd code (EVM.frame ⟨back,st,m⟩ own (wordsBytes ys)) (k u own)) :
+    EVM.From cd code (EVM.frame ⟨pc,back::(xs ++ st),mem⟩ own ret)
+      (body.eval (value g cd) cd ex k e own) := by
+  have bytes : Bytes (contents e) := by
+    intro b h
+    have data := held.2.1
+    rw [← data] at h
+    exact bytesAt_lt _ _ _ _ h
+  have eq : Agrees len m g f cd (input copy cd mem base (32*count) addr xs) used :=
+    projected_ok gw projection real room
+  have equiv := local_eval gw eq bounded live same
+  obtain ⟨u,ys,hu,rfl,words,parent,child⟩ := run_update (cd := cd) gw ops safe live bounded bytes size
+  unfold Grow.eval
+  rw [parent cd rfl]
+  have top : value g cd u stop = base + 32 * ys.length := by
+    have old : value g cd e stop = base + (contents e).length := held.1.1
+    rw [← size,← old,← fill_value gw cd e u.arr stop]
+    exact steady stable (Nat.lt_succ_self _) hu.same
+  have data := argument held copy addr xs
+  rw [size] at data
+  have runs := check_ok localOk ok (slots _ _ _ _ _ _ small) args (fun j => bounded (m.back j)) size data
+  rw [← equiv,child (input copy cd mem base (32*ys.length) addr xs) rfl] at runs
+  exact crossing_ok (failure := none) stub pin room to_ runs top words (next u ys · hu words)
+
+private theorem parameters {g f cd call e ids n m} (eq : Agrees n m g f cd call ids) (live : n.holds e)
     (gw : g.all wordy = true) (he : Bounded e) (params : List Nat)
     (mem : ∀ i ∈ params, i ∈ ids)
-    {words : Witness} (v : Valid f words) (bound : allBelowB f.length params = true) :
-    Rel (TagOk P call.toCall noLoops e words.low) ((params.map words.atN).map Tag.is) (params.map (value g cd e)) := by
+    {words : Witness} (v : Valid f words) (bound : allBelowB f.length (params.map m.move) = true) :
+    Rel (TagOk P call.toCall noLoops (m.start e) words.low) (((params.map m.move).map words.atN).map Tag.is)
+      (params.map (value g cd e)) := by
   induction params with
   | nil => trivial
   | cons i xs ih =>
     obtain ⟨lt,rest⟩ := Bool.and_eq_true_iff.mp bound
-    exact ⟨⟨(eq e live i (mem _ List.mem_cons_self)).trans (v.refines call e i he (of_decide_eq_true lt)).symm,
+    have same := eq e _ (m.initial he live) i (mem _ List.mem_cons_self)
+    exact ⟨⟨same.trans (v.refines call (m.start e) (m.move i) (fun j => he (m.back j)) (of_decide_eq_true lt)).symm,
       value_lt gw he cd i⟩,ih (fun _ h => mem _ (List.mem_cons_of_mem _ h)) rest⟩
 
 theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
@@ -73,7 +125,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
     Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
   intro e own m hz he hm hh
   simp only [Site.valid,Bool.and_eq_true,Option.any_eq_true] at valid
-  obtain ⟨⟨⟨⟨⟨⟨⟨safe,stub⟩,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,bound⟩,checked⟩ := valid
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨safe,stub⟩,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,same⟩,bound⟩,checked⟩ := valid
   unfold Site.after at jump
   split at jump <;> try contradiction
   rename_i pc ret ts tags
@@ -94,20 +146,24 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
   rw [Extra.full,empty,args,List.append_nil,List.append_nil]
   refine onward (m' := EVM.frame ⟨r.pc,r.back :: (r.params.map (value g cd e) ++ st),m.mem⟩ own ex.ret) ?_ ?_
   · simp [EVM.step,EVM.frame,hm.1,j,hx,EVM.execute,dest]
-  have projection : projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used ids = true := by
+  let names := numbering r.names
+  have projection : projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used ids names = true := by
     simp only [projected,List.all_append,Bool.and_eq_true] at proj ⊢
     exact ⟨proj.1.1,proj.2⟩
+  have member : ∀ i ∈ r.params, i ∈ r.used := by
+    simp only [projected,List.all_append,Bool.and_eq_true] at proj
+    exact fun i h => elem_in (List.all_eq_true.mp proj.1.2 i h)
   obtain ⟨low,len,live⟩ := fit e hz
-  refine resumeUpdate (cursor := top) (l := layout r.spans r.joins 0 [] (some 0)) (home := r.home)
-    (start := r.start) (done_ := r.done_) (params := r.params)
+  refine resumeUpdate (m := names) (cursor := names.move top) (l := layout r.spans r.joins 0 r.sites (some 0)) (home := r.home)
+    (start := r.start) (done_ := r.done_) (params := r.params.map names.move)
     (by rw [List.length_map]; exact stub) pin real (by rw [List.length_map]; exact room) back gw ops safe live
-    (by rw [List.length_map]; exact projection) localOk checked ?_ ?_ he hh len stable ?_
+    (by rw [List.length_map]; exact projection) same localOk checked ?_ ?_ he hh len stable ?_
   · intro x hx
     obtain ⟨i,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt gw he cd i
   · unfold input
     rw [List.length_map]
-    exact parameters (projected_ok proj real room) live gw he _ (fun _ h => List.mem_append_right _ h) localOk bound
+    exact parameters (projected_ok gw proj real room) live gw he _ member localOk bound
   intro u ans mem update _ held _
   have kept_ := kept_ok (low_fill gw low) update.same
   have st' := lasting_stack (taken _ _) update.same steady_ (flat_stack lw flat_ tail)

@@ -68,6 +68,8 @@ pub(super) enum Site {
     Rom(usize),
     /// Where the region starts, which is a label once it is there.
     Region,
+    /// An unresolved returning call, unique even for identical stubs.
+    Remote(usize),
 }
 
 impl Item {
@@ -338,6 +340,30 @@ impl Structured {
         self.take(&program, done, None).ok().flatten()
     }
 
+    /// Outline only inside the current account. Keep remote calls in
+    /// order and leave the final stack walk to the complete wrapper.
+    pub(super) fn share_returning(&mut self, opt: &Options) -> Result<Vec<(usize, usize)>, String> {
+        if self.objects || self.wide_offsets || self.relocs.iter().any(|r| !matches!(r.kind, RelocKind::CodeEnd(_))) {
+            return Err("expected a local procedure schedule".into());
+        }
+        let mut program = Program::read(self)?;
+        let mut calls = 0;
+        for step in &mut program.steps {
+            if step.item == Item::Data(Site::Region) {
+                step.item = Item::Data(Site::Remote(calls));
+                step.above = Some(REGION);
+                calls += 1;
+            }
+        }
+        let objective = Objective::size(opt);
+        program.passed(self, &weights(self, &objective));
+        program.share(&mut Sharing::all(&objective));
+        let mut sites = program.write(self)?;
+        if self.calls.len() != calls { return Err("missing returning call".into()); }
+        sites.retain(|&(_, depth)| depth < REGION);
+        Ok(sites)
+    }
+
     /// The two size probes from `fit`, without searching prices or building
     /// a witness. A scout only needs one layout inside its margin, so skip
     /// unification when sharing identical copies already gets there.
@@ -585,6 +611,8 @@ impl Program {
                 Site::Ref(offset) => built.refs.push((at, offset)),
                 Site::Rom(k) => built.rom[k].1.push(at),
                 Site::Region => return Err("a jump into no region".into()),
+                Site::Remote(i) if i == built.calls.len() => built.calls.push((at, i)),
+                Site::Remote(_) => return Err("returning call moved out of order".into()),
             }
         }
         (built.code, built.jumps, built.relocs) = (bytes.code, bytes.jumps, bytes.relocs);

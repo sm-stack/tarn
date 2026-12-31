@@ -1662,7 +1662,7 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
         let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
         // Only an ordered frame reads its own code or calls ecrecover.
         if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::InputRun { .. } | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
-            append_tables(&mut built, &low.tables)?;
+            append_tables(&mut built, low)?;
             rom::append_runs(&mut built, low)?;
             link_rom(&mut built, Vec::new(), base, false)?;
         }

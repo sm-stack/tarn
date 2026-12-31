@@ -31,15 +31,22 @@ pub(super) fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usiz
 
 /// The tables that an ordered frame reads, right behind its code: each once,
 /// whole, before the image and the words that follow a deployed runtime.
-pub(super) fn append_tables(built: &mut Structured, tables: &[Vec<U256>]) -> Result<(), String> {
+pub(super) fn append_tables(built: &mut Structured, low: &Lowered) -> Result<(), String> {
+    let tables = &low.tables;
+    let framed = super::super::ops::framed_tables(low);
     let mut places: HashMap<usize, usize> = HashMap::new();
     for site in &built.relocs {
         let RelocKind::RomTable(t) = site.kind else { continue };
         if places.contains_key(&t) { continue; }
         let table = tables.get(t).ok_or("missing table")?;
         let width = rom_width(table);
-        places.insert(t, built.data.len());
-        table.iter().for_each(|word| built.data.extend(&word.to_be_bytes::<32>()[32 - width..]));
+        places.insert(t, built.data.len() + usize::from(framed));
+        for word in table {
+            if framed { built.data.push(0x5f + width as u8); }
+            built.data.extend(&word.to_be_bytes::<32>()[32 - width..]);
+        }
+        // Complete the final stride, just as the next PUSH does inside the table.
+        if framed { built.data.push(0); }
     }
     built.exact |= !places.is_empty();
     let end = built.data.len();

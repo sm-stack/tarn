@@ -197,7 +197,14 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         }
     }
     let mut peaks = HashMap::new();
-    peaks.extend(opt.region.map(|r| (region::NUMBER, depth::Summary { inputs: r.args + 1, results: 0, peak: r.peak })));
+    if let Some(r) = opt.region {
+        for &(_, id) in &main.calls {
+            if let Some(args) = region::arity(id) {
+                if args > r.args { return Err("too many arguments to region".into()); }
+                peaks.insert(id, depth::Summary { inputs: args + 1, results: 0, peak: r.peak });
+            }
+        }
+    }
     for (&number, f) in &functions {
         let inputs = f.args + 1 + usize::from(!f.into.is_empty());
         let mut summary = depth::frame(&f.built, 0, inputs, f.results, &peaks)
@@ -253,7 +260,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         main.data.extend(&function.built.data);
     }
     if main.objects { return Ok(main); }
-    for &(at, number) in main.calls.iter().filter(|(_, number)| *number != region::NUMBER) {
+    for &(at, number) in main.calls.iter().filter(|(_, number)| region::arity(*number).is_none()) {
         let entry = *entries.get(&number).ok_or("missing function entry")?;
         wide::patch(&mut main.code, at, entry)?;
     }

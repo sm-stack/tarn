@@ -213,6 +213,15 @@ pub(super) fn push_bytes(value: U256) -> Vec<u8> {
     out
 }
 
+/// A returning buffer can become a closed account. The independence
+/// check scans every instruction boundary, including behind RETURN.
+pub(super) fn framed_tables(low: &crate::lower::Lowered) -> bool {
+    use crate::graph::Effect::{Back, Open};
+    use crate::lower::LOp::Effect;
+    low.ops.iter().any(|op| matches!(op, Effect(Back, ..)))
+        && low.ops.iter().any(|op| matches!(op, Effect(Open(_), ..)))
+}
+
 pub(super) fn rom_width(table: &[U256]) -> usize {
     table
         .iter()

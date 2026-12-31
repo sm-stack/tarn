@@ -465,7 +465,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
             }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
-            sites.push((numbers.get(l as usize).copied().unwrap_or(region::NUMBER), results));
+            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len())), results));
         }
     };
     ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
@@ -1225,8 +1225,8 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.
             e.code.push(0x5b);
-            // SWAP1 .. SWAPn rotate the PC down without permuting arguments.
-            e.code.extend((0..under_args).map(|i| 0x90 + i as u8));
+            // SWAPn .. SWAP1 rotate the PC down without permuting arguments.
+            e.code.extend((0..under_args).rev().map(|i| 0x90 + i as u8));
             e.steps = 1 + under_args;
             end.iter().for_each(|&v| need[v as usize] += 1);
             let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1 + 3 * under_args as u32, ..initial }, &mut need)?;
