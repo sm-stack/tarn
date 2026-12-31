@@ -138,22 +138,27 @@ structure Span where
   witness : List Nat
   deriving Repr
 
--- Give kernel reduction a common subterm for successive suffixes.
--- Each chunk starts from the preceding chunk, independent of the
--- absolute PC of the caller. No table of untrusted bytes is needed.
-private def chunk (code : List Nat) : Nat → List Nat
-  | 0 => code
-  | n+1 => drop 16 (chunk code n)
+/-- Each successor drops one byte from the preceding suffix. Use the
+    recursors directly so kernel checks of nearby PCs share the walk
+    without constructing a match or a pair of indices at every byte. -/
+private noncomputable def suffix (code : List Nat) : Nat → List Nat :=
+  Nat.rec code (fun _ xs => List.rec [] (fun _ rest _ => rest) xs)
 
-private theorem chunk_eq (code : List Nat) (n : Nat) : chunk code n = drop (16*n) code := by
-  induction n with
+private def skipBytes (code : List Nat) (pc : Nat) := drop pc code
+
+@[csimp] private theorem suffix_skip : suffix = skipBytes := by
+  funext code pc
+  induction pc with
   | zero => rfl
-  | succ n ih => rw [chunk,ih,drop_drop,Nat.mul_succ]
+  | succ pc ih =>
+    change List.rec (motive := fun _ : List Nat => List Nat) [] (fun _ rest _ => rest) (suffix code pc) = _
+    rw [ih,skipBytes,skipBytes,← drop_drop]
+    cases drop pc code <;> rfl
 
-def suffixAt (code : List Nat) (pc : Nat) := drop (pc%16) (chunk code (pc/16))
+def suffixAt (code : List Nat) (pc : Nat) := suffix code pc
 
 theorem suffix_eq (code : List Nat) (pc : Nat) : suffixAt code pc = drop pc code := by
-  rw [suffixAt,chunk_eq,drop_drop,Nat.div_add_mod]
+  rw [suffixAt,suffix_skip]; rfl
 
 def opcode (code : List Nat) (pc : Nat) : Option (EVM.Instr × Nat) :=
   (EVM.decode (suffixAt code pc)).map fun (i,len) => (i,pc+len)

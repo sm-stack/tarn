@@ -902,21 +902,44 @@ def Grow.ways : Grow → Stage → Option (Stage × Stage)
       ({x with fs := learnt g true i x.fs, s := u.1},{x with fs := learnt g false i x.fs, s := u.2})
   | _,_ => none
 
-/-- Where a turn of a loop starts, where what follows the loop does, and what
-    the check of the turn gets for `up` and `turn`. -/
-def Grow.round (up : Stand) : Grow → Stage → Option ((Stage × Stage) × Stand × Turn)
+/-- The two incoming instruction spans and the test can be checked
+    independently of the invariants carried around a buffer loop. -/
+def Grow.testAt (g : Nodes) (w : Witness) (code : List Nat) (u : CState) : Grow → Option (CState × CState)
+  | .loop h .. => DAG.loopFork g w code u h.test
+  | _ => none
+
+def Grow.roundAt (g : Nodes) (w : Witness) (up : Stand) (t j a b : CState) :
+    Grow → Stage → Option ((Stage × Stage) × Stand × Turn)
   | .loop h at_ pace body rest,x =>
-      let o := l.way w code base
       let far := x.most + atMost (bare g) x.fs h.count*pace.room
       let head := fun n => ({top := at_, low := x.stop.low.map h.heir, room := .bytes n} : Stop)
       let known := tallied g h (kept g h.ids x.fs)
       cond (Nat.ble x.most (2^241) && (pace.free || few (bare g) x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
-        ((x.stop.room.split h.count).bind fun (each,left) => (o.go x.s).bind fun t => (o.join t).bind fun j =>
+        ((x.stop.room.split h.count).bind fun (each,left) =>
           cond (headOk g w h body.binds t j && x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
-            ((o.go j).bind fun u => (DAG.loopFork g w code u h.test).map fun (a,b) =>
-              ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),{up with most := far},
+            (some ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),{up with most := far},
                 ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩)) none) none
   | _,_ => none
+
+def Layout.headAt (l : Layout) (w : Witness) (code : List Nat) (base : Nat) (s : CState) :
+    Option (CState × CState) := do
+  let t ← l.below w code base hops s
+  return (t,← l.join t)
+
+/-- Where the turn and the continuation start. -/
+def Grow.round (up : Stand) (p : Grow) (x : Stage) : Option ((Stage × Stage) × Stand × Turn) := do
+  let (t,j) ← l.headAt w code base x.s
+  let u ← l.below w code base hops j
+  let (a,b) ← p.testAt g w code u
+  p.roundAt g w up t j a b x
+
+theorem Grow.roundFrom {g w l code base up t j u a b p x r}
+    (entry : Layout.headAt l w code base (Stage.s x) = some (t,j))
+    (step : l.below w code base hops j = some u)
+    (test : Grow.testAt g w code u p = some (a,b))
+    (head : Grow.roundAt g w up t j a b p x = some r) :
+    Grow.round g w l code base up p x = some r := by
+  simpa only [Grow.round,Bind.bind,entry,step,test,Option.bind_some] using head
 
 /-- One step, checked with what lies beside it, as in `strides`. A region on
     top and what is taken of an open one are no steps. -/
@@ -1040,15 +1063,20 @@ theorem Grow.ways_ok {u : Stage × Stage} (h : p.ways g w l code base x = some u
 theorem Grow.round_ok {r} (h : p.round g w l code base up x = some r)
     (body : grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1 = true)
     (rest : grows g w l code base fin up turn (p.onto true) r.1.2 = true) : grows g w l code base fin up turn p x = true := by
-  cases p <;> try cases h
+  unfold Grow.round Layout.headAt at h
+  obtain ⟨⟨t,j⟩,start,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨t',ht,start⟩ := Option.bind_eq_some_iff.mp start
+  obtain ⟨j',hj,eq⟩ := Option.bind_eq_some_iff.mp start
+  cases eq
+  obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨⟨a,b⟩,hv,h⟩ := Option.bind_eq_some_iff.mp h
+  cases p <;> try cases hv
+  simp only [Grow.testAt] at hv
   obtain ⟨pre,h⟩ := of_cond h
   obtain ⟨⟨each,left⟩,split,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨t,ht,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨j,hj,h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨head,h⟩ := of_cond h
-  obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
-  simp only [grows,Grow.check,split,ht,hj,hu,hv,Option.any_some]
+  cases h
+  simp only [grows,Grow.check,Layout.way,split,ht,hj,hu,hv,Option.any_some]
   apply Bool.or_eq_true_iff.mpr; right
   exact Bool.and_eq_true_iff.mpr ⟨pre,Bool.and_eq_true_iff.mpr ⟨head,Bool.and_eq_true_iff.mpr ⟨body,rest⟩⟩⟩
 
@@ -1257,7 +1285,7 @@ inductive Fill where
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
   | nest (x y : Stage) (up : Stand) (body rest : Fill)
-  | turn (x y : Stage) (up : Stand) (back : Turn) (turn rest : Fill)
+  | turn (t j u : CState) (x y : Stage) (up : Stand) (back : Turn) (turn rest : Fill)
 
 /-- The check of a flow from a place: whole, along a way up to `x` and from
     there on, or each way of a `choose`, or the arms of a `branch` and what
@@ -1344,7 +1372,7 @@ private def directCuts (l : Layout) (w : Witness) (code : List Nat) (s : CState)
     not take is in one part with all that follow it. -/
 partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
     (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) (p : Grow) (x : Stage) : Option (Found Fill) := do
-  let wide := g.length > Obligation.stagedNodes
+  let wide := g.length > Obligation.wideBuffer
   let span := l.length w code hops
   let own := 2 + span x.s
   let on (beside : Nat) := (p.strides g w l code base fin up turn true x).bind fun y =>
@@ -1379,12 +1407,15 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
   | .loop _ _ _ body rest =>
     -- A bulk copy has no back edge. Count its seven instructions as one
     -- stride, including the two already charged in `own`.
-    let some ((x,y),up',back) := p.round g w l code base up x | on 5
+    let some (t,j) := l.headAt w code base x.s | on 5
+    let some u := l.below w code base hops j | on 5
+    let some (a,b) := p.testAt g w code u | on 5
+    let some ((x,y),up',back) := p.roundAt g w up t j a b x | on 5
     let own := own + span back.head
     let c ← Found.fill most g w l code base nowhere up' (some back) body x
-    if own + c.total ≤ most then return ← on (span back.head + c.total)
+    if !wide && own + c.total ≤ most then return ← on (span back.head + c.total)
     let e ← Found.fill most g w l code base fin up turn rest y
-    return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
+    return ⟨own,own+c.total+e.total,.turn t j u x y up' back c.parts e.parts⟩
   | .peek .. | .poke .. =>
     unless wide do return ← on 0
     let t ← l.below w code base hops x.s

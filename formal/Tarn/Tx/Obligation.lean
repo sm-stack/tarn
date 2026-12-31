@@ -22,6 +22,7 @@ def sourceLoops := 32
 def lookups := 1024
 def armThreshold := 8192
 def stagedNodes := 8 * lookups
+def wideBuffer := 4 * lookups
 def armChunk := 512
 def sourceThreshold := 65536
 def sourcePasses := 5
@@ -39,15 +40,15 @@ def Kind.weight (kind : Kind) (n : Nat) : Nat :=
   | .basic => 1
   | .graph => 1 + n / 64
   | .words => 1 + n / 48
-  | .facts => 1 + n / 12
+  | .facts => 1 + n / 16
   | .page => max 1 n
   | .nodes => 1 + n / 128
   | .block => 1 + n / 30
   -- A path retains the live buffer stack and its shared jump spans.
   -- Bound the number of such reductions in a sibling independently
   -- of how few instructions remain before the next call.
-  | .path => 8
-  | .buffer => 3
+  | .path => 4
+  | .buffer => 2
 
 /-- Cached imports can replay their own plans. The driver accepts only
     the requested producer, phase and entry. Zero is a completed batch. -/

@@ -307,21 +307,21 @@ private def addUpper (owner : Name) (src : Term) (nodes : Nodes) (w : Ident) (wi
   let rewrite ← whole `rewrite (← `(Stretch.rewrite)) nodes
   let ofFacts ← whole `facts (← `(Stretch.facts)) facts factStretch
   let paired ← whole `pairs (← `(Stretch.pairs $(quote facts))) nodes
-  let part (name : Name) (type : Term) : CommandElabM Term := do
-    let id := mkIdent name
-    elabCommand (← `(theorem $id : $type = true := by decide +kernel))
-    return id
+  let holds (name : Name) (xs : Expr) (field : Name) (size : Nat) : CommandElabM Term := do
+    let here ← getCurrNamespace
+    Resume.valid name xs (mkApp (mkConst field) (mkConst (here ++ tries.getId))) size
+    return mkIdent name
+  -- An extracted procedure has its own source graph. Check its trie in
+  -- bounded stretches just like the middle and lowered graphs.
   let given ← match graph with
     | some (_,valid) => `($(mkCIdent valid))
-    | none => part (owner ++ `srcGraph0) (← `(Kernel.graphOk $src ($tries).src.nodes ($tries).src.size))
-  let holds (name : Name) (side graph : Name) (size : Nat) : CommandElabM Term := do
-    let here ← getCurrNamespace
-    let w ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w
-    Resume.valid name (mkApp (mkConst side) (mkConst w))
-      (mkApp (mkConst graph) (mkConst (here ++ tries.getId))) size
-    return mkIdent name
-  let middle ← holds (owner ++ `midGraph0) ``Witness.mid ``Tries.mid t.mid.size
-  let lower ← holds (owner ++ `lowGraph0) ``Witness.low ``Tries.low t.low.size
+    | none => do
+      let xs ← liftTermElabM do
+        instantiateMVars (← Term.elabTerm src (some (mkConst ``Nodes)))
+      holds (owner ++ `srcGraph0) xs ``Tries.src t.src.size
+  let witness := mkConst (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w)
+  let middle ← holds (owner ++ `midGraph0) (mkApp (mkConst ``Witness.mid) witness) ``Tries.mid t.mid.size
+  let lower ← holds (owner ++ `lowGraph0) (mkApp (mkConst ``Witness.low) witness) ``Tries.low t.low.size
   let ids := mkIdent (owner ++ `idsIndex0)
   elabCommand (← `(kernel_rfl $ids : index ($w).ids = ($tries).ids))
   Resume.glue (← `(theorem $upperProof : Valid $src $w :=
@@ -483,9 +483,15 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let close ← `(($p).resumeAt $g $w $l $code $base $x $v)
       `(Grow.enter_ok $first $(← fill base close on (← `(none)) (← `(($p).child)) u body)
         $(← fill base fin up turn (← `(($p).afterChild)) v rest))
-    | .turn y z on back body rest => do
+    | .turn t j test y z on back body rest => do
       let (u,v,on,back) := (← stage y,← stage z,← literal ``Stand (toExpr on),← literal ``Turn (toExpr back))
-      let first ← claim (← `(($p).round $g $w $l $code $base $up $x = some (($u,$v),$on,$back)))
+      let state (s : Kernel.CState) := literal ``Kernel.CState (toExpr s)
+      let (t,j,test) := (← state t,← state j,← state test)
+      let entry ← claim (← `(Layout.headAt $l $w $code $base ($x).s = some ($t,$j)))
+      let step ← claim (← `(Layout.below $l $w $code $base hops $j = some $test))
+      let branch ← claim (← `(Grow.testAt $g $w $code $test $p = some (($u).s,($v).s)))
+      let head ← claim (← `(Grow.roundAt $g $w $up $t $j ($u).s ($v).s $p $x = some (($u,$v),$on,$back)))
+      let first ← `(Grow.roundFrom $entry $step $branch $head)
       `(Grow.round_ok $first $(← fill base (← `(nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
         $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
