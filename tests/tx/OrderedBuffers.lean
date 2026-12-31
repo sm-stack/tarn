@@ -268,5 +268,12 @@ open Tarn.Tx.DAG in
   return zero.lo == 7 && zero.hi == 7 && nonzero.lo == 7 && nonzero.hi == 7 &&
     (bounds c [] 2 5).hi == Tarn.W-1
 
+-- An index permutation may set any bit present in either operand.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let c := bare [.num 9,.num 2,.op .xor [0,1],.op .or [1,0],.wvar 4,.op .xor [0,4]]
+  return (bounds c [] 2 2).hi == 15 && (bounds c [] 2 3).hi == 15 &&
+    (bounds c [] 2 5).hi == Tarn.W-1
+
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.bounds_ok
