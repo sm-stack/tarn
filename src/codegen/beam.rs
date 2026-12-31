@@ -7,7 +7,7 @@ use super::{
 use ruint::aliases::U256;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Linked list of emitted chunks, shared between search states.
@@ -450,7 +450,7 @@ fn run_past(
             _ if op.forgets() || !across && op.calls_out() => Some((i, 0)),
             places => Some((i, places?)),
         }).collect();
-    let mut best: FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State> = FxHashMap::default();
+    let mut best: hashbrown::HashTable<State> = hashbrown::HashTable::new();
     let mut ranked = Vec::new();
     let mut soon = Vec::new();
     let mut dup_ok = vec![false; need.len()];
@@ -530,7 +530,7 @@ fn run_past(
                 .collect::<Result<_, _>>()?;
         }
         // Ranking breaks every tie by the complete key (stack, memory).
-        let offer = |best: &mut FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
+        let offer = |best: &mut hashbrown::HashTable<State>,
                      from: &State,
                      stack: Vec<u32>,
                      cost: u32,
@@ -545,10 +545,11 @@ fn run_past(
             } else {
                 cost - Op::orient(&mut bytes, op.commutes)
             };
-            let key = (stack, from.mem.clone());
-            if best.get(&key).is_some_and(|s| s.cost <= cost) {
-                return;
-            }
+            // The state itself owns the key. Check equality on every
+            // hash collision, and clone memory only for a new key.
+            let hash = rustc_hash::FxBuildHasher.hash_one((&stack,&from.mem));
+            let old = best.find_mut(hash, |s| s.stack == stack && s.mem == from.mem);
+            if old.as_ref().is_some_and(|s|s.cost<=cost) { return; }
             let moves = if op.scratch_access() {
                 bytes.len()
             } else {
@@ -561,17 +562,16 @@ fn run_past(
                 wit: op.wit,
                 call: op.call,
             }));
-            best.insert(
-                key.clone(),
-                State {
-                    stack: key.0,
-                    cost,
-                    code,
-                    mem: key.1,
-                    top: from.top,
-                    below: from.below,
-                },
-            );
+            if let Some(state) = old {
+                debug_assert_eq!((&state.stack,&state.mem),(&stack,&from.mem));
+                state.cost = cost;
+                state.code = code;
+                state.top = from.top;
+                state.below = from.below;
+            } else {
+                let state = State { stack, cost, code, mem:from.mem.clone(), top:from.top, below:from.below };
+                best.insert_unique(hash,state,|s|rustc_hash::FxBuildHasher.hash_one((&s.stack,&s.mem)));
+            }
         };
         // An operation that is no instruction, a new name for its one
         // operand (the end of a branch's side): where the operand is read
@@ -791,8 +791,7 @@ fn run_past(
         // Debt can affect only the order, never a lone candidate.
         if best.len() > 1 { Uses::idle(); }
         ranked.extend(best.drain()
-            .map(|((stack,mem),s)| {
-                debug_assert_eq!((&stack,&mem),(&s.stack,&s.mem));
+            .map(|s| {
                 let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
                 (s.cost + debt(&s.stack, need, &soon, opt.idle) + moves, s)
             }));
