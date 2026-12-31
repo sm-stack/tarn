@@ -553,8 +553,17 @@ theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Ad
   simp only [minted, Own.slot, Own.sstore, Own.emit, put, ite_true, ite_eq_right sep,
     ite_eq_right (show Ledger.initialized ≠ Ledger.totalSupply by decide)]
 
+/-- A successful transfer changes at most its two balance slots. -/
+theorem transfer_frame {cd : TxCall} {s t : Own} (h : Conserved cd s t) :
+    ChangesOnly [⟨key cd cd.sender,1⟩,⟨key cd (cd.toCall 4),1⟩] s t := by
+  intro q _ off
+  have ne (a : Nat) (m : (⟨key cd a,1⟩ : Span) ∈ [⟨key cd cd.sender,1⟩,⟨key cd (cd.toCall 4),1⟩]) :
+      q ≠ key cd a := by
+    simpa only [first_slot (show key cd a < W from hashPair_lt)] using off _ m 0 (Nat.zero_lt_succ _)
+  rw [h.2.2 q (ne _ (by simp)) (ne _ (by simp))]
+
 axioms_within [propext, Quot.sound] for
-  nameEncoding symbolEncoding views transfer_result succeeds_iff
+  transfer_frame nameEncoding symbolEncoding views transfer_result succeeds_iff
   move_apart transfer_moves transfer_succeeds transfer_short transfer_overflow
   transfer_keeps runtime_transfer_encoded conservation totalSupply_encoded dispatched
   dispatch_succeeds runtime_transfer runtime_conservation self_balance approve_result

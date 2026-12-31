@@ -504,9 +504,11 @@ theorem runtime_create (cd : TxCall) (s : Own) (asset owner : Address) (limit : 
     exact returned_deploy codeBytes _ _ _
   · simp only [cap, set, ll, tx_field, tx_frame]
 
-/-! No other axiom in any of it. -/
+/-- While the lock is held, no reentrant call can change the state. -/
+theorem lock_held : HoldsLock LOCK dispatch := locked (Locked LOCK)
 
 axioms_within [propext, Quot.sound] for
+  lock_held
   key_slot Apart.slots locked token_keeps callAsset_wp
   deposit_result redeem_result distribute_result deposit_price redeem_price
   reward_price round_trip total_same total_add deposit_sound

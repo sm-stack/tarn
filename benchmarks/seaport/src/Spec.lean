@@ -21,6 +21,7 @@
    offerer and the recipients get their amounts, and anything of gas. That who
    cancels an order is its offerer or its zone is part of `runtime_effects`. -/
 import Spec.Effects
+import Tarn.Tx.Spec.Patterns
 
 set_option maxRecDepth 16000
 
@@ -28,6 +29,14 @@ namespace SeaportSpec
 open Tarn hiding dispatch
 open Tarn.Tx Seaport
 open Tarn.Surface hiding CallBytes
+
+/-- With the transient lock set, even a returning call leaves the state intact. -/
+theorem lock_held : HoldsLock REENTRANCY_GUARD_SLOT dispatch :=
+  guarded (Locked REENTRANCY_GUARD_SLOT)
+
+/-- A single counter or order update has a one-word storage footprint. -/
+theorem single_write {q : Nat} {s t : Own} (lt : q < W) (h : But q s t) :
+    ChangesOnly [⟨q,1⟩] s t := ChangesOnly.one lt h
 
 /-! ### The deployed bytes -/
 
@@ -85,6 +94,7 @@ theorem runtime_increment_guarded (cd : TxCall) (s : Own) (words : List Nat) (ow
   exact this
 
 axioms_within [propext, Quot.sound] for
+  lock_held single_write
   runtime_effects runtime_guarded runtime_spent runtime_counter runtime_increment
   runtime_increment_guarded
 
