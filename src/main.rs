@@ -1068,6 +1068,96 @@ fn by_need(opt: &codegen::Options) -> codegen::Options {
     codegen::Options { by_need: true, ..*opt }
 }
 
+struct ProcedureLayout {
+    built: codegen::Structured,
+    words: tarn::words::Words,
+    outline: codegen::Outlined,
+    deployment: Option<(Vec<u8>, String)>,
+}
+
+/// A caller may have no inline schedule. Each copy has its own word
+/// numbering, so move the winning code, site map and certificate together.
+fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen::Options,
+    inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
+    if sites.is_empty() { return None; }
+    use codegen::ProcedureTrial::{All, Cold, Declared, Leaves, Substantial};
+    let better = |new: &codegen::Structured, old: &codegen::Structured| {
+        if opt.small { new.linked().len() < old.linked().len() } else { new.hot_cost(opt) < old.hot_cost(opt) }
+    };
+    let mut winner: Option<ProcedureLayout> = None;
+    let mut redraw = None;
+    for copy in kernel.copies.iter().filter(|c| c.order == Order::Graph && !c.at_once) {
+        let shared = &copy.shared;
+        let flat = kernel.lowered(shared, false);
+        let Ok(mut words) = kernel.words(shared, &flat) else { continue };
+        let mut selected = None;
+        let mut analysis = codegen::Analysis::new(flat);
+        if let Some(profile) = &kernel.profile {
+            analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
+        }
+        let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
+        // A call consumes its operands together. Schedule their reads
+        // as a group as well as trying the pressure-first layout.
+        // Price both with the same heat, including the caller.
+        let reads = codegen::Options { pressure: false, read_schedule: true, keep_spills: true, ..search };
+        let trials = [Cold, Substantial, Leaves, Declared, All].map(|mode| (mode, &search));
+        let extra = [Substantial, Leaves].into_iter().filter(|_| !opt.small).map(|mode| (mode, &reads));
+        for (mode, schedule) in trials.into_iter().chain(extra) {
+            let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, sites, &words.places, schedule, mode)).0 else { continue };
+            let bytes = new.linked().len();
+            println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
+            let incumbent = selected.as_ref().map(|(built, _, _)| built)
+                .or_else(|| winner.as_ref().map(|choice| &choice.built));
+            if let Some(old) = incumbent.or(inline) {
+                let oversized = old.linked().len() > opt.witness_limit;
+                if !oversized && bytes > opt.witness_limit { continue; }
+                // An unplaced inline candidate loses to every feasible layout.
+                if (!oversized || incumbent.is_some() && bytes > opt.witness_limit) && !better(&new, old) { continue; }
+            }
+            let remote = if bytes <= opt.witness_limit { None } else {
+                let Some(base) = opt.remote_frame else { continue };
+                if opt.marked { continue; }
+                let plan = match new.place_procedures(base, opt.witness_limit) {
+                    Ok(plan) => plan,
+                    Err(why) => {
+                        println!("  [procedures, {mode:?}] placement rejected: {why}");
+                        continue;
+                    }
+                };
+                let (text, local) = match plan.witness(&new, &done.sites) {
+                    Ok(witness) => witness,
+                    Err(why) => {
+                        println!("  [procedures, {mode:?}] witness rejected: {why}");
+                        continue;
+                    }
+                };
+                done.sites = local;
+                Some((plan.root, text))
+            };
+            if !new.under.is_empty() {
+                if shared.graph.opens() == kernel.source.graph.opens() && redraw.as_ref().is_none_or(|old| better(&new, old)) {
+                    redraw = Some(new);
+                }
+                continue;
+            }
+            done.unified = done.bodies;
+            selected = Some((new, done, remote));
+        }
+        if let Some((built, outline, deployment)) = selected {
+            if !built.foot_tests { words.omit_foot_tests(); }
+            winner = Some(ProcedureLayout { built, words, outline, deployment });
+        }
+    }
+    // A callee owns its scratch while the caller is suspended.
+    // Request a fresh drawing only if that candidate still wins.
+    let incumbent = winner.as_ref().map(|choice| &choice.built).or(inline);
+    if let Some(new) = redraw.filter(|new| incumbent.is_none_or(|old| better(new, old))) {
+        kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
+        refuse_layout("procedures", "the procedure layout needs more room below a buffer".into());
+    }
+    winner
+}
+
 /// Lay out the exported graph and write the plan the ordered checker consumes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, gas: Option<&[codegen::Method]>) -> bool {
     let text = read(path);
@@ -1159,165 +1249,100 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         kernel.profile = std::env::var_os("TARN_HEAT_PROFILE").map(|file| codegen::HeatProfile::new(file.into()));
     }
     kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
-    // Recover repeated loop helpers on the canonical schedule. When
-    // this succeeds, the remaining search over independent schedules
-    // would discard the common calling convention and price the copies
-    // as inline code again. A failed trial leaves the full search open.
+    // The fast loop probe is already a complete search for a fast
+    // request, including a negative result. Preserve that result so
+    // procedures can run even when the inline schedule is impossible.
     let mut helpers = None;
     let mut deployment = None;
-    let trial = if ordered && opt.unify && !opt.small && opt.max_regress == 0
+    let probe = ordered && opt.unify && !opt.small && opt.max_regress == 0
         && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
-            .any(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))) {
+            .any(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..)));
+    let mut layout = if probe {
         kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
-            .and_then(|(mut built, words)| {
-                let before = built.linked().len();
-                if !built.under.is_empty() { return None; }
-                if before > fit_limit(opt) || (opt.remote_frame.is_some() && before > opt.witness_limit) {
-                    // A fast build already has its canonical layout. Keep it
-                    // for the procedure trials and avoid scheduling the same
-                    // oversized caller a second time before placement.
-                    return opt.fast.then_some((built, words));
-                }
-                let done = built.factor_loops(&Objective::gas(opt))?;
-                helpers = Some((before, done));
-                Some((built, words))
-            })
     } else { None };
-    let (mut built, mut lowered) = trial.unwrap_or_else(|| kernel.structured(opt, 0, "structured"));
+    if let Some((built, _)) = &mut layout {
+        let before = built.linked().len();
+        if built.under.is_empty() && before <= fit_limit(opt)
+            && (opt.remote_frame.is_none() || before <= opt.witness_limit) {
+            helpers = built.factor_loops(&Objective::gas(opt)).map(|done| (before, done));
+        }
+    }
+    if !probe || (!opt.fast && helpers.is_none()) {
+        layout = kernel.try_structured(opt, 0, "structured");
+    }
     let opt = &codegen::Options { scout: 0, ..*opt };
-    let compare = !opt.fast && helpers.is_none();
-    if let Some((candidate, proof)) = scalar.filter(|_| compare) {
-        // Keep the array proof protocol even if all slots disappeared.
-        let trial = codegen::Options { array_base: 32, ..*opt };
-        if let Ok(other) = Kernel::try_of(candidate, share) {
-            if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
-                if new.prefer(&built, opt) {
-                    (built, lowered) = (new, words);
-                    write(&sidecar, proof);
+    if let Some((mut built, mut lowered)) = layout.take() {
+        let compare = !opt.fast && helpers.is_none();
+        if let Some((candidate, proof)) = scalar.filter(|_| compare) {
+            // Keep the array proof protocol even if all slots disappeared.
+            let trial = codegen::Options { array_base: 32, ..*opt };
+            if let Ok(other) = Kernel::try_of(candidate, share) {
+                if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
+                    if new.prefer(&built, opt) {
+                        (built, lowered) = (new, words);
+                        write(&sidecar, proof);
+                    }
                 }
             }
         }
-    }
-    if let Some((flat, n, proof)) = unrolled.filter(|_| compare) {
-        let trial = codegen::Options { array_base: 32, ..*opt };
-        if let Ok(other) = Kernel::try_of(flat, share) {
-            if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
-                // The relocation routine has a loop and a zero-length
-                // branch of its own, so improves_fixed cannot charge it
-                // as one fixed trip. Compare the straight expansion
-                // against just one turn of the dynamic layout.
-                let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
-                    b.graph.nodes.iter().any(|op| matches!(op, tarn::graph::FNode::Reserve(..))))
-                    && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
-                    && new.gas < built.gas;
-                // With an exact trip count there is no reason to use
-                // the hot mode's estimated number of turns. Charge
-                // deployment for every byte of the linked candidate.
-                let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
-                    && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
-                    && new.linked().len() <= pack::CODE_LIMIT
-                    && cost(new.gas, new.linked().len(), opt)
-                        < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
-                            built.linked().len(), opt);
-                if spend || removes_copy || new.improves_fixed(&built, n) {
-                    (built, lowered) = (new, words);
-                    write(&sidecar, proof);
+        if let Some((flat, n, proof)) = unrolled.filter(|_| compare) {
+            let trial = codegen::Options { array_base: 32, ..*opt };
+            if let Ok(other) = Kernel::try_of(flat, share) {
+                if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
+                    // The relocation routine has a loop and a zero-length
+                    // branch of its own, so improves_fixed cannot charge it
+                    // as one fixed trip. Compare the straight expansion
+                    // against just one turn of the dynamic layout.
+                    let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
+                        b.graph.nodes.iter().any(|op| matches!(op, tarn::graph::FNode::Reserve(..))))
+                        && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
+                        && new.gas < built.gas;
+                    // With an exact trip count there is no reason to use
+                    // the hot mode's estimated number of turns. Charge
+                    // deployment for every byte of the linked candidate.
+                    let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
+                        && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
+                        && new.linked().len() <= pack::CODE_LIMIT
+                        && cost(new.gas, new.linked().len(), opt)
+                            < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
+                                built.linked().len(), opt);
+                    if spend || removes_copy || new.improves_fixed(&built, n) {
+                        (built, lowered) = (new, words);
+                        write(&sidecar, proof);
+                    }
                 }
             }
         }
-    }
-    // Pre-sharing may increase stack pressure. Keep a word rewrite
-    // only where the actual layout wins with no dearer path.
-    if let Some((candidate, witness)) = alternative.filter(|_| compare) {
-        let mut other = Kernel::of(candidate, share);
-        other.profile = kernel.profile.clone();
-        if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-            if better(&new, &built, opt, ordered) {
-                (built, lowered) = (new, words);
-                write(&sidecar, witness);
+        // Pre-sharing may increase stack pressure. Keep a word rewrite
+        // only where the actual layout wins with no dearer path.
+        if let Some((candidate, witness)) = alternative.filter(|_| compare) {
+            let mut other = Kernel::of(candidate, share);
+            other.profile = kernel.profile.clone();
+            if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
+                if better(&new, &built, opt, ordered) {
+                    (built, lowered) = (new, words);
+                    write(&sidecar, witness);
+                }
             }
         }
+        layout = Some((built, lowered));
     }
     // Keep the inline word certificate. The checker follows both jumps
     // and matches each operation in the caller's numbering. A rewritten
     // graph would need its own map from the reader's procedure sites.
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
-        if !sites.is_empty() {
-            use codegen::ProcedureTrial::{All, Cold, Declared, Leaves, Substantial};
-            let better = |new: &codegen::Structured, old: &codegen::Structured| {
-                if opt.small { new.linked().len() < old.linked().len() } else { new.hot_cost(opt) < old.hot_cost(opt) }
-            };
-            let before = built.linked().len();
-            let mut redraw = None;
-            for copy in kernel.copies.iter().filter(|c| c.order == Order::Graph && !c.at_once) {
-                let shared = &copy.shared;
-                let flat = kernel.lowered(shared, false);
-                let Ok(mut words) = kernel.words(shared, &flat) else { continue };
-                let mut selected = false;
-                let mut analysis = codegen::Analysis::new(flat);
-                if let Some(profile) = &kernel.profile {
-                    analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
-                }
-                let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
-                // A call consumes its operands together. Schedule their reads
-                // as a group as well as trying the pressure-first layout.
-                // Price both with the same heat, including the caller.
-                let reads = codegen::Options { pressure: false, read_schedule: true, keep_spills: true, ..search };
-                let trials = [Cold, Substantial, Leaves, Declared, All].map(|mode| (mode, &search));
-                let extra = [Substantial, Leaves].into_iter().filter(|_| !opt.small).map(|mode| (mode, &reads));
-                for (mode, layout) in trials.into_iter().chain(extra) {
-                    let Some((new, mut done)) = codegen::worked(|| analysis.emit_procedures(shared, &sites, &words.places, layout, mode)).0 else { continue };
-                    let bytes = new.linked().len();
-                    println!("  [procedures, {mode:?}] {} bodies, {} calls, {bytes} B, modelled gas {}", done.bodies, done.calls, new.gas);
-                    let oversized = built.linked().len() > opt.witness_limit;
-                    if !oversized && bytes > opt.witness_limit { continue; }
-                    if (!oversized || deployment.is_some() && bytes > opt.witness_limit) && !better(&new, &built) { continue; }
-                    let remote = if bytes <= opt.witness_limit { None } else {
-                        let Some(base) = opt.remote_frame else { continue };
-                        if opt.marked || !new.under.is_empty() { continue; }
-                        let plan = match new.place_procedures(base, opt.witness_limit) {
-                            Ok(plan) => plan,
-                            Err(why) => {
-                                println!("  [procedures, {mode:?}] placement rejected: {why}");
-                                continue;
-                            }
-                        };
-                        let (text, local) = match plan.witness(&new, &done.sites) {
-                            Ok(witness) => witness,
-                            Err(why) => {
-                                println!("  [procedures, {mode:?}] witness rejected: {why}");
-                                continue;
-                            }
-                        };
-                        done.sites = local;
-                        Some((plan.root, text))
-                    };
-                    if !new.under.is_empty() {
-                        if shared.graph.opens() == kernel.source.graph.opens() && redraw.as_ref().is_none_or(|old| better(&new, old)) {
-                            redraw = Some(new);
-                        }
-                        continue;
-                    }
-                    deployment = remote;
-                    done.unified = done.bodies;
-                    helpers = Some((before,done));
-                    selected = true;
-                    built = new;
-                }
-                if selected {
-                    if !built.foot_tests { words.omit_foot_tests(); }
-                    lowered = words;
-                }
-            }
-            // A callee owns its scratch while the caller is suspended.
-            // Request a fresh drawing only if that candidate still wins.
-            if let Some(new) = redraw.filter(|new| better(new, &built)) {
-                kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
-                refuse_layout("procedures", "the procedure layout needs more room below a buffer".into());
-            }
+        let inline = layout.as_ref().map(|(built, _)| built);
+        if let Some(chosen) = procedure_layout(&kernel, &sites, opt, inline) {
+            let before = inline.unwrap_or(&chosen.built).linked().len();
+            deployment = chosen.deployment;
+            helpers = Some((before, chosen.outline));
+            layout = Some((chosen.built, chosen.words));
         }
     }
+    let (mut built, lowered) = layout.unwrap_or_else(|| {
+        refuse_layout("schedule", "structured: no copy of the kernel could be laid out".into())
+    });
     // Layouts are compared as they are: the copies that are left are of
     // the best one.
     let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, gas);
@@ -2157,6 +2182,27 @@ fn a_loop_has_its_steady_words_in_its_turns_as_a_second_choice() {
 
     // Assert: with nothing to put before the loop there is no choice.
     assert_eq!(orders, [[true, true], [true, false]]);
+}
+
+#[test]
+fn procedures_can_supply_the_first_feasible_layout() {
+    let mut text = String::from("W 0\nW 32\nW 64\nW 96\n");
+    for (x, y, start) in [(0, 1, 4), (2, 3, 12)] {
+        let mut prev = x;
+        for j in start..start + 8 {
+            let op = if j % 2 == 0 { "wmul" } else { "wadd" };
+            text += &format!("{op} {prev} {y}\n");
+            prev = j;
+        }
+    }
+    text += "effect Return - 10 11 18 19\nO 20\nPROC 3 2 0 1 10 11\nPROC 3 2 2 3 18 19\n";
+    let kernel = Kernel::of(tarn::graph::parse(&text), sharing(&[]));
+    let sites = codegen::WordSite::read(&text);
+    let opt = codegen::Options { witness_limit: pack::CODE_LIMIT, ..Default::default() };
+    let chosen = procedure_layout(&kernel, &sites, &opt, None).unwrap();
+    assert_eq!((chosen.outline.bodies, chosen.outline.calls), (1, 2));
+    assert!(chosen.deployment.is_none());
+    assert!(procedure_layout(&kernel, &sites, &codegen::Options { witness_limit: 1, ..opt }, None).is_none());
 }
 
 #[test]
