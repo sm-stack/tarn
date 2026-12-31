@@ -918,7 +918,7 @@ private def target (v : Nat) : List Nat :=
   [0x60,32,0x5f,0x60,96,0x37,0x61,0,16,0x5b,0x60,v,0x60,96,0x52,0x56,0x5b,0x60,32,0x60,96,0xf3]
 private def found (v count : Nat) :=
   Returning.discoverArray nodes (Procedure.localWitness nodes) (target v) 96 count 2 9 16 body
-private def pieces := layout [(9,⟨3,[]⟩),(15,⟨0,[]⟩)]
+private def pieces := layout [(9,⟨3,[]⟩),(15,⟨0,[]⟩)] [] 0 [] (some 0)
 
 #guard ((found 7 1).toOption.map fun d => d.spans.map fun x => (x.1,x.2.steps)) == some [(9,3),(15,0)]
 #guard (found 8 1).toOption.isNone
@@ -983,6 +983,15 @@ private def source : DAG.Entry := ⟨nodes,.built 96 1 (.loop zero 6 (.words 8) 
 private def separated : ArrayRegion := ⟨3,96,1,6,.poke 0 2 3 1 2
   (.require 0 [] (.peek 0 2 3 1 11 (.poke 0 2 3 1 11 (.done 6))))⟩
 #guard separated.lines == ["PROC ARRAY 3 1","PROC ARRAY 3 2 2 11"]
+private def scratch : Grow :=
+  .built 6 0 none (.loop zero 6 (.words 8) (.put 2 8 (.next [] []))
+    (.peek 1 2 3 1 11 (.poke 0 2 3 1 11 (.done 6)))) {} (.hash 12)
+    (.fork 11 (.poke 0 2 3 1 12 (.done 6)) (.done 6))
+#guard (Procedure.ArrayCall.operands scratch).isSome
+#guard (Procedure.ArrayCall.operands (.put 2 8 (.done 8))).isNone
+#guard (Procedure.ArrayCall.operands (.poke 1 2 3 1 12 (.done 6))).isNone
+#guard (Procedure.ArrayCall.operands (.built 6 0 none scratch {} .ret (.done 6))).isNone
+
 private def selectNodes : Nodes := [.wvar 0,.num 1,.num 2,.ite 0 1 2]
 #guard Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,2,3] [3]
 #guard !Procedure.ArrayCall.projected selectNodes selectNodes false 32 [0,1,3] [3]

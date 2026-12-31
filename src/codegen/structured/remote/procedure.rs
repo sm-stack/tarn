@@ -74,7 +74,9 @@ impl Procedure {
             return Err("expected a standalone array region".into());
         }
         let bytes = count.checked_mul(32).ok_or("invalid array size")?;
-        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), !unit.refs.is_empty())?;
+        // The local buffer checker verifies both table reads and zero
+        // fills past the end of the deployed runtime. Only tables relocate.
+        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), true)?;
         let end = child.code.len();
         if end + unit.data.len() > CODE_LIMIT { return Err("array procedure exceeds account limit".into()); }
         for &(at, offset) in &unit.refs {
@@ -101,7 +103,7 @@ impl Procedure {
         args: usize,
         results: usize,
         window: Option<Window>,
-        linked_data: bool,
+        local_copies: bool,
     ) -> Result<Self, String> {
         if body.first() != Some(&0x5b) || args > 1023 || results > 1023 || body.len() > CODE_LIMIT {
             return Err("invalid procedure frame".into());
@@ -137,7 +139,7 @@ impl Procedure {
                     code.extend(&body[pc..after])
                 }
                 0x20 | 0x51 | 0x52 if window.is_some() => code.push(op),
-                0x39 if linked_data => code.push(op),
+                0x39 if local_copies => code.push(op),
                 0x35 => {
                     calldata = true;
                     // A literal offset can be relocated at compile time.

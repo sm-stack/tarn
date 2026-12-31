@@ -673,7 +673,7 @@ def finish (code : List Nat) (back cursor : Nat) (_ : List Nat) (last : Stop) (_
     The full body, including each loop turn, uses the buffer checker. -/
 def check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
     (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Bool :=
-  decide (l.data = none ∧ nodeAt g cursor = some (.num (home+32*count)) ∧
+  decide (l.data = some 0 ∧ l.image = 0 ∧ nodeAt g cursor = some (.num (home+32*count)) ∧
     prologue code home count back params.length = some start) && epilogue code back home count &&
     g.all wordy && w.low.all wordy && body.still &&
     body.check g w code home (l.way w code home) (finish code back cursor)
@@ -689,7 +689,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
     Runs cd EVM.blank code
       (body.eval (value g cd) cd {} (fun a => output (contents a)) e EVM.blank) := by
   simp only [check,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨data,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
+  obtain ⟨⟨⟨⟨⟨⟨data,image,top,entry⟩,exit⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
   have endAt : ∀ a, value g cd a cursor = home + 32 * count := fun _ => den_num _ _ _ _ _ top
   have n : params.length = xs.length := by rw [resultStack _ args,List.length_map]
   rw [n] at entry
@@ -728,7 +728,7 @@ theorem check_ok {g w l code home count cursor start back body} {cd : TxCall} {e
       refine onward (m' := frame ⟨back,[],m.mem⟩ own []) ?_ ?_
       · simp [EVM.step,frame,pc,j,eq,EVM.execute,dest]
       exact leave exit)
-    (by simp [Layout.way,data])
+    (by simp [Layout.way,data,image])
     e EVM.blank ⟨start,back::xs,mem⟩ rfl bounded
     ⟨rfl,⟨rfl,args⟩,memOk_nil' _⟩ held
   rw [Extra.full_ret] at run

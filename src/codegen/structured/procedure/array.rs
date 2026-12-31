@@ -2,7 +2,7 @@
 //! The predecessor edge says where the call belongs. Value edges determine
 //! which scalars cross it. A loop owns its turn, never its continuation.
 use super::*;
-use crate::graph::{Effect, Parts};
+use crate::graph::{Effect, Parts, Taker};
 use Effect::{Back, Carry, Data, Enter, Head, Next, Open, Param, Peek, Put, Select, ZeroWords};
 
 fn effect(op: Effect, prev: Option<u32>, args: &[u32]) -> FNode {
@@ -179,12 +179,27 @@ impl ArrayBody {
                     continue;
                 }
                 FNode::Effect(Put, ..) => writes = true,
-                FNode::Effect(Head | Next(_) | Carry | Select | Data(_) | Peek | Back, ..) => {}
+                FNode::Effect(
+                    Head
+                    | Next(_)
+                    | Carry
+                    | Select
+                    | Data(_)
+                    | Peek
+                    | Back
+                    | ZeroWords
+                    | Effect::Over(Taker::Hash),
+                    ..,
+                ) => {}
                 FNode::Effect(..) | FNode::Value => return None,
                 _ => {}
             }
             todo.extend(node.reads());
         }
+        // The fill returns the fixed word count. A nested allocation uses
+        // it to compute its base. The local certificate substitutes that
+        // same constant for the fill, so it is never a scalar parameter.
+        let size_used = args.remove(&at);
         if !writes || args.len() > 15 {
             return None;
         }
@@ -198,6 +213,9 @@ impl ArrayBody {
             prior = Some(slot);
         }
         let open = local.node(effect(Open(base), prior, &[]));
+        if size_used {
+            params.insert(at, local.node(FNode::Num(n)));
+        }
         let (mut local, output) = project(&body, exit, local, params, |_| true)?;
         let FNode::Effect(_, _, pred) = local.nodes[open as usize + 1..]
             .iter_mut()
@@ -473,6 +491,31 @@ mod tests {
         ] {
             assert!(automatic(&mutant).is_none());
         }
+    }
+
+    #[test]
+    fn ordered_array_hashes_private_scratch_in_a_turn() {
+        let graph = "U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\n\
+            U 0\nU 80\neffect Carry 3 4\nwadd 6 0\neffect Head 6 6\nS 6 0\n\
+            effect ZeroWords 8 0 5\nU 20\neffect HashOver 10 5 11\neffect Put 12 1 12\n\
+            effect Carry 13 7\neffect Next 14 14\neffect Peek 8 1\neffect Return 16 16\n\
+            effect Select 8 9 15 17\nO 18\nPROC ARRAY 3 2\n";
+        let (caller, plan) = automatic(graph).unwrap();
+        let child = plan.procedures.values().next().unwrap();
+        let mut world = evmrun::World::new(&plan.root);
+        world.deploy(child.address().unwrap(), &child.code);
+        let out = world.call(&[]);
+        assert_eq!(out.error, None);
+        assert_eq!(
+            evmrun::to_hex(&out.output),
+            "290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563"
+        );
+        assert!(plan
+            .witness(&caller, "")
+            .unwrap()
+            .0
+            .contains("array 3 0 1 "));
+        assert!(automatic(&graph.replace("HashOver", "ReturnOver")).is_none());
     }
 
     #[test]

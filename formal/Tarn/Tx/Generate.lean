@@ -1563,14 +1563,14 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
     up to the jump back to the child's return wrapper. -/
 def discoverArray (g : Nodes) (w : Witness) (code : List Nat)
     (home count cursor start back : Nat) (body : Grow) (params : List Nat := []) : Except String Discovery := do
-  let l := layout []
+  let l := layout [] [] 0 [] (some 0)
   let finish := fun fs last size s => do
     let (xs,t) ← reach w code l s
     unless Procedure.ArrayCall.finish code back cursor fs last size t do
       throw s!"invalid array return at PC {t.pc}"
     return {spans := xs : Discovery}
   let found ← (grown [] g w code l home finish none body [] cursor (cut start (.lit back :: params.map Tag.is)) none).mapError (·.said)
-  unless Procedure.ArrayCall.check g w (layout found.spans found.joins) code home count cursor start back body params do
+  unless Procedure.ArrayCall.check g w (layout found.spans found.joins 0 [] (some 0)) code home count cursor start back body params do
     throw s!"invalid array procedure at PC {start}"
   return found
 

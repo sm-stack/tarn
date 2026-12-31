@@ -28,7 +28,7 @@ def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top : Nat) (body :
   EVM.isDest code r.pc && EVM.isDest code r.back &&
   (g.take (top+1)).all (avoids body.binds) &&
   (operands body).any (fun ids => projected g r.nodes r.copy r.header r.used (ids ++ r.params)) &&
-  check r.nodes (localWitness r.nodes) (layout r.spans r.joins) r.target
+  check r.nodes (localWitness r.nodes) (layout r.spans r.joins 0 [] (some 0)) r.target
     r.home r.count top r.start r.done_ body r.params
 
 /-- Never keep a fact about memory overwritten by the returned words. -/
@@ -93,7 +93,7 @@ theorem Site.call {g w code base top body s t cd} {r : Site} {ex : Extra}
     simp only [projected,List.all_append,Bool.and_eq_true] at proj ⊢
     exact ⟨proj.1.1,proj.2⟩
   obtain ⟨low,len⟩ := fit e hz
-  refine resumeUpdate (cursor := top) (l := layout r.spans r.joins) (home := r.home)
+  refine resumeUpdate (cursor := top) (l := layout r.spans r.joins 0 [] (some 0)) (home := r.home)
     (start := r.start) (done_ := r.done_) (params := r.params)
     (by rw [List.length_map]; exact stub) pin real (by rw [List.length_map]; exact room) back gw ops
     (by rw [List.length_map]; exact projection) checked ?_ ?_ he hh len stable ?_
@@ -106,7 +106,7 @@ theorem Site.call {g w code base top body s t cd} {r : Site} {ex : Extra}
   intro u ans mem update _ held _
   have kept_ := kept_ok (low_fill gw low) update.same
   have st' := lasting_stack (taken _ _) update.same steady_ (flat_stack lw flat_ tail)
-  have runs := next (wordsBytes ans) u own ⟨r.back,st,mem⟩ ⟨kept_,update.len.trans len⟩
+  have runs := next (wordsBytes ans) u own ⟨r.back,st,mem⟩ ⟨kept_,(update.len rfl).trans len⟩
     update.bounded ⟨rfl,st',memOk_nil' _⟩ held
   simpa only [Extra.full,empty,args,List.append_nil] using runs
 

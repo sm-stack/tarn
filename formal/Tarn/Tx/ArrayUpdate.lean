@@ -5,29 +5,40 @@ open DAG Kernel
 
 /-- The semantic operands of a fixed update. The addresses and the
     cursor are checked separately in the caller and the child. -/
-def operands : Grow → Option (List Nat)
+private def inputs (fixed : Bool) : Grow → Option (List Nat)
   | .done _ => some []
   | .next _ ys => some ys
-  | .peek 0 i _ _ _ p | .read (.data _ i) _ p => (operands p).map (i :: ·)
-  | .poke 0 i _ _ x p => (operands p).map (i :: x :: ·)
-  | .loop h _ (.bytes 0) b p => do
-    return h.count :: (h.xs ++ (← operands b) ++ (← operands p))
+  | .peek _ i _ _ _ p | .read (.data _ i) _ p => (inputs fixed p).map (i :: ·)
+  | .poke 0 i _ _ x p => (inputs fixed p).map (i :: x :: ·)
+  | .put x _ p => if fixed then none else (inputs fixed p).map (x :: ·)
+  | .fork i a b => do
+    return i :: ((← inputs fixed a) ++ (← inputs fixed b))
+  | .loop h _ _ b p => do
+    return h.count :: (h.xs ++ (← inputs fixed b) ++ (← inputs fixed p))
+  | .take front _ (.hash _) p => do
+    return front.lead.args ++ front.extra.map Prod.fst ++ (← inputs fixed p)
+  | .built _ _ _ b front (.hash _) p => do
+    return front.lead.args ++ (← inputs false b) ++ (← inputs fixed p)
   | _ => none
+
+def operands := inputs true
 
 def Bytes (bs : List Nat) := ∀ b ∈ bs, b < 256
 
 /-- Only the bound words may change. The output is still a byte array
     of the original length, even when a turn performs no store. -/
-structure Updated (ids : List Nat) (e u : Env) : Prop where
+structure Updated (ids : List Nat) (e u : Env) (fixed : Bool := true) : Prop where
   bounded : Bounded u
   bytes : Bytes (contents u)
-  len : (contents u).length = (contents e).length
+  lower : unders u = unders e
+  len : fixed = true → (contents u).length = (contents e).length
   same : Same ids (refill e u.arr) u
 
-private theorem Updated.chain {e a u xs ys zs}
-    (h : Updated xs e a) (k : Updated ys a u)
-    (left : ∀ i ∈ xs, i ∈ zs) (right : ∀ i ∈ ys, i ∈ zs) : Updated zs e u :=
-  ⟨k.bounded,k.bytes,k.len.trans h.len,(same_refill h.same u.arr).trans k.same left right⟩
+private theorem Updated.chain {e a u xs ys zs fixed}
+    (h : Updated xs e a fixed) (k : Updated ys a u fixed)
+    (left : ∀ i ∈ xs, i ∈ zs) (right : ∀ i ∈ ys, i ∈ zs) : Updated zs e u fixed :=
+  ⟨k.bounded,k.bytes,k.lower.trans h.lower,fun hfix => (k.len hfix).trans (h.len hfix),
+    (same_refill h.same u.arr).trans k.same left right⟩
 
 private theorem splice_bytes {bs : List Nat} (h : Bytes bs) (i x : Nat) :
     Bytes (splice bs i (bytesOf 32 x)) := by
@@ -50,24 +61,45 @@ private theorem mapped {g f cd call ids} (h : Agrees g f cd call ids)
     xs.map (value g cd e) = xs.map (value f call e) :=
   List.map_congr_left fun i hi => h e he i (mem i hi)
 
-private def Update (p : Grow) (g f : Nodes) (cd call : TxCall) :=
-  ∀ e, Bounded e → Bytes (contents e) →
-    ∃ u, Updated p.binds e u ∧ Writes p g cd e u ∧ Writes p f call e u
+private theorem lead_eq {g f cd call} {l : Lead} {a}
+    (agree : Agrees g f cd call l.args) (ha : Bounded a) :
+    l.bytes (value g cd a) = l.bytes (value f call a) := by
+  have vals := mapped agree ha l.xs (fun _ => List.mem_append_right _)
+  unfold Lead.bytes
+  rw [vals]
+  split
+  · rfl
+  · rename_i sel h
+    rw [agree a ha sel (by simp [Lead.args,h])]
 
-private theorem one {p g f cd call e u} (next : Update p g f cd call)
+private theorem extra_eq {g f cd call} {a} {xs : List (Nat × Nat)}
+    (agree : Agrees g f cd call (xs.map Prod.fst)) (ha : Bounded a) (bs) :
+    trailing (value g cd a) bs xs = trailing (value f call a) bs xs := by
+  induction xs generalizing bs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons] at agree
+    rw [trailing,trailing,agree a ha _ List.mem_cons_self]
+    exact ih (fun e he i hi => agree e he i (List.mem_cons_of_mem _ hi)) _
+
+private def Update (fixed : Bool) (p : Grow) (g f : Nodes) (cd call : TxCall) :=
+  ∀ e, Bounded e → Bytes (contents e) →
+    ∃ u, Updated p.binds e u fixed ∧ Writes p g cd e u ∧ Writes p f call e u
+
+private theorem one {p g f cd call e u fixed} (next : Update fixed p g f cd call)
     {j} (bound : Bounded e) (bytes : Bytes (contents e)) (eq : u < W) :
-    ∃ a, Updated (j::p.binds) e a ∧ Writes p g cd (bindWord e j u) a ∧
+    ∃ a, Updated (j::p.binds) e a fixed ∧ Writes p g cd (bindWord e j u) a ∧
       Writes p f call (bindWord e j u) a := by
-  have h : Updated [j] e (bindWord e j u) :=
-    ⟨bind_lt bound _ eq,bytes,rfl,same_bind _ _ _⟩
+  have h : Updated [j] e (bindWord e j u) fixed :=
+    ⟨bind_lt bound _ eq,bytes,rfl,fun _ => rfl,same_bind _ _ _⟩
   obtain ⟨a,k,x,y⟩ := next _ h.bounded h.bytes
   exact ⟨a,h.chain k (by simp) (fun _ => List.mem_cons_of_mem _),x,y⟩
 
-private theorem loop {g f cd call b p} (h : Head) (top : Nat) (gw : g.all wordy = true)
+private theorem loop {g f cd call b p fixed} (pace : Pace) (h : Head) (top : Nat) (gw : g.all wordy = true)
     (count : ∀ e, Bounded e → value g cd e h.count = value f call e h.count)
     (init : ∀ e, Bounded e → h.xs.map (value g cd e) = h.xs.map (value f call e))
-    (turn : Update b g f cd call) (rest : Update p g f cd call) :
-    Update (.loop h top (.bytes 0) b p) g f cd call := by
+    (turn : Update fixed b g f cd call) (rest : Update fixed p g f cd call) :
+    Update fixed (.loop h top pace b p) g f cd call := by
   intro e he bytes
   let n := value g cd e h.count
   have hn : n < W := value_lt gw he cd _
@@ -79,21 +111,22 @@ private theorem loop {g f cd call b p} (h : Head) (top : Nat) (gw : g.all wordy 
       (fun u => p.run (value a c) c ex o k (start m (h.js.map u.word) (contents u) (unders u)))
       (fun u => next (h.js.map u.word) (contents u) (unders u)) (start m ys bs us))
       (fun ys bs us => p.run (value a c) c ex o k (start n ys bs us)) n
-  have steps (r : Nat) (ys bs : List Nat) us (hb : Bytes bs) (len : bs.length = (contents e).length) :
-      ∃ u, Updated (h.ids ++ p.binds) e u ∧
+  have steps (r : Nat) (ys bs : List Nat) us (hb : Bytes bs) (under : us = unders e) (len : fixed = true → bs.length = (contents e).length) :
+      ∃ u, Updated (h.ids ++ p.binds) e u fixed ∧
         (∀ ex o k s, run g cd ex o k r ys bs us s = k u s) ∧
         (∀ ex o k s, run f call ex o k r ys bs us s = k u s) := by
     induction r generalizing ys bs us with
     | zero =>
-      have h0 : Updated h.ids e (start n ys bs us) := by
-        refine ⟨valid _ (Nat.le_refl _) _ _ _,hb,len,?_⟩
+      have h0 : Updated h.ids e (start n ys bs us) fixed := by
+        refine ⟨valid _ (Nat.le_refl _) _ _ _,hb,under,len,?_⟩
         exact same_refill ((same_bind e h.i n).trans (same_carry _ h.js ys)
           (zs := h.ids) (by simp [Head.ids]) (fun _ => List.mem_cons_of_mem _)) _
       obtain ⟨u,hu,x,y⟩ := rest _ h0.bounded h0.bytes
       exact ⟨u,h0.chain hu (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _),x,y⟩
     | succ r ih =>
       obtain ⟨a,ha,x,y⟩ := turn (start (n - min (r+1) n) ys bs us) (valid _ (Nat.sub_le _ _) _ _ _) hb
-      obtain ⟨u,hu,l,t⟩ := ih (h.js.map a.word) (contents a) (unders a) ha.bytes (ha.len.trans len)
+      obtain ⟨u,hu,l,t⟩ := ih (h.js.map a.word) (contents a) (unders a) ha.bytes (ha.lower.trans under)
+        (fun hfix => (ha.len hfix).trans (len hfix))
       refine ⟨u,hu,?_,?_⟩
       · intro ex o k s
         unfold run
@@ -103,18 +136,18 @@ private theorem loop {g f cd call b p} (h : Head) (top : Nat) (gw : g.all wordy 
         unfold run
         rw [grow,y]
         exact t ex o k s
-  obtain ⟨u,hu,l,t⟩ := steps n (h.xs.map (value g cd e)) (contents e) (unders e) bytes rfl
+  obtain ⟨u,hu,l,t⟩ := steps n (h.xs.map (value g cd e)) (contents e) (unders e) bytes rfl (fun _ => rfl)
   refine ⟨u,hu,l,?_⟩
   intro ex o k s
   simp only [Grow.run,Head.evalB,← count e he,← init e he]
   exact t ex o k s
 
-private theorem update {g f cd call} (gw : g.all wordy = true) (p : Grow) {ids}
-    (ops : operands p = some ids) (eq : Agrees g f cd call ids) : Update p g f cd call := by
-  induction p generalizing ids <;> try solve | cases ops
+private theorem update {g f} {cd call : TxCall} (chain : cd.chain = call.chain) {fixed} (gw : g.all wordy = true) (p : Grow) {ids}
+    (ops : inputs fixed p = some ids) (eq : Agrees g f cd call ids) : Update fixed p g f cd call := by
+  induction p generalizing ids fixed <;> try solve | cases ops
   case done =>
     intro e he hb
-    exact ⟨e,⟨he,hb,rfl,.refl _ _⟩,fun _ _ _ _ => rfl,fun _ _ _ _ => rfl⟩
+    exact ⟨e,⟨he,hb,rfl,fun _ => rfl,.refl _ _⟩,fun _ _ _ _ => rfl,fun _ _ _ _ => rfl⟩
   case next js ys =>
     cases ops
     intro e he hb
@@ -123,12 +156,14 @@ private theorem update {g f cd call} (gw : g.all wordy = true) (p : Grow) {ids}
       intro x hx
       obtain ⟨i,_,rfl⟩ := List.mem_map.mp hx
       exact value_lt gw he _ i
-    refine ⟨assign e js vs,⟨assign_lt _ _ he small,?_,?_,?_⟩,fun _ _ _ _ => rfl,?_⟩
+    refine ⟨assign e js vs,⟨assign_lt _ _ he small,?_,?_,?_,?_⟩,fun _ _ _ _ => rfl,?_⟩
     · have a := same_assign e js vs
       obtain ⟨_,h,_⟩ := a
       rw [h]; exact hb
     · obtain ⟨_,h,_⟩ := same_assign e js vs
       rw [h]
+    · obtain ⟨_,h,_⟩ := same_assign e js vs
+      rw [h]; exact fun _ => rfl
     · have same := same_assign e js vs
       obtain ⟨_,h,_⟩ := same_assign e js vs
       rw [h] at same ⊢
@@ -136,18 +171,15 @@ private theorem update {g f cd call} (gw : g.all wordy = true) (p : Grow) {ids}
     intro ex o k s
     simp only [Grow.run,vs,mapped eq he ys (fun _ h => h)]
   case peek d i n a j p ih =>
-    cases d with
-    | succ => cases ops
-    | zero =>
-      obtain ⟨xs,h,rfl⟩ := Option.map_eq_some_iff.mp ops
-      have next := ih h (fun u hu k hk => eq u hu k (List.mem_cons_of_mem _ hk))
-      intro e he hb
-      obtain ⟨u,hu,l,r⟩ := one (j := j) next he hb
-        (u := cellOf (e.arr 0) (value g cd e i)) (loadWord_lt _ _)
-      refine ⟨u,hu,l,?_⟩
-      intro ex o k s
-      simp only [Grow.run,← eq e he i List.mem_cons_self]
-      exact r ex o k s
+    obtain ⟨xs,h,rfl⟩ := Option.map_eq_some_iff.mp ops
+    have next := ih h (fun u hu k hk => eq u hu k (List.mem_cons_of_mem _ hk))
+    intro e he hb
+    obtain ⟨u,hu,l,r⟩ := one (j := j) next he hb
+      (u := cellOf (e.arr d) (value g cd e i)) (loadWord_lt _ _)
+    refine ⟨u,hu,l,?_⟩
+    intro ex o k s
+    simp only [Grow.run,← eq e he i List.mem_cons_self]
+    exact r ex o k s
   case read q j p ih =>
     cases q <;> try cases ops
     rename_i table i
@@ -168,31 +200,127 @@ private theorem update {g f cd call} (gw : g.all wordy = true) (p : Grow) {ids}
       have next := ih h (fun u hu k hk => eq u hu k (by simp [hk]))
       intro e he hb
       let bs := splice (contents e) (32 * value g cd e i) (bytesOf 32 (value g cd e x))
-      have now : Updated p.binds e (lay e bs) := ⟨he,splice_bytes hb _ _,splice_length ..,.refl _ _⟩
+      have now : Updated p.binds e (lay e bs) fixed :=
+        ⟨he,splice_bytes hb _ _,rfl,fun _ => splice_length ..,.refl _ _⟩
       obtain ⟨u,hu,l,r⟩ := next _ now.bounded now.bytes
       refine ⟨u,now.chain hu (fun _ h => h) (fun _ h => h),l,?_⟩
       intro ex o k s
       simp only [Grow.run,← eq e he i (by simp),← eq e he x (by simp)]
       exact r ex o k s
+  case put x stop p ih =>
+    cases fixed with
+    | true => cases ops
+    | false =>
+      obtain ⟨xs,h,rfl⟩ := Option.map_eq_some_iff.mp ops
+      have next := ih h (fun u hu k hk => eq u hu k (List.mem_cons_of_mem _ hk))
+      intro e he hb
+      let bs := contents e ++ bytesOf 32 (value g cd e x)
+      have now : Updated p.binds e (lay e bs) false := by
+        refine ⟨he,?_,rfl,nofun,.refl _ _⟩
+        intro v hv
+        exact (List.mem_append.mp hv).elim (hb v) (bytesOf_lt _ _ _)
+      obtain ⟨u,hu,l,r⟩ := next _ now.bounded now.bytes
+      refine ⟨u,now.chain hu (fun _ h => h) (fun _ h => h),l,?_⟩
+      intro ex o k s
+      simp only [Grow.run,← eq e he x List.mem_cons_self]
+      exact r ex o k s
+  case fork i a b left right =>
+    rw [inputs] at ops
+    obtain ⟨as,ha,ops⟩ := Option.bind_eq_some_iff.mp ops
+    obtain ⟨bs,hb,ops⟩ := Option.bind_eq_some_iff.mp ops
+    cases ops
+    intro e he bytes
+    have cond := eq e he i List.mem_cons_self
+    by_cases test : value g cd e i = 0
+    · obtain ⟨u,hu,x,y⟩ := right hb (fun e he j hj => eq e he j (by simp [hj])) e he bytes
+      refine ⟨u,⟨hu.bounded,hu.bytes,hu.lower,hu.len,hu.same.trans (.refl [] _)
+        (fun _ => List.mem_append_right _) (by simp)⟩,?_,?_⟩
+      · intro ex o k s
+        simpa only [Grow.run,test,ite_true] using x ex o k s
+      · intro ex o k s
+        simpa only [Grow.run,← cond,test,ite_true] using y ex o k s
+    · obtain ⟨u,hu,x,y⟩ := left ha (fun e he j hj => eq e he j (by simp [hj])) e he bytes
+      refine ⟨u,⟨hu.bounded,hu.bytes,hu.lower,hu.len,hu.same.trans (.refl [] _)
+        (fun _ => List.mem_append_left _) (by simp)⟩,?_,?_⟩
+      · intro ex o k s
+        simpa only [Grow.run,test,ite_false] using x ex o k s
+      · intro ex o k s
+        simpa only [Grow.run,← cond,test,ite_false] using y ex o k s
+  case take front n out p ih =>
+    cases out <;> try cases ops
+    rename_i j
+    rw [inputs] at ops
+    obtain ⟨xs,hx,ops⟩ := Option.bind_eq_some_iff.mp ops
+    cases ops
+    have rest := ih hx (fun e he i hi => eq e he i (by simp [hi]))
+    intro e he bytes
+    have header : Agrees g f cd call front.lead.args :=
+      fun e he i hi => eq e he i (by simp [hi])
+    have suffix : Agrees g f cd call (front.extra.map Prod.fst) :=
+      fun e he i hi => eq e he i (by simp [hi])
+    let bs := gathered e.arr front.span.1 front.span.2
+    let digest := cd.chain.hash (front.lead.bytes (value g cd e) ++ trailing (value g cd e) bs front.extra) % W
+    obtain ⟨u,hu,x,y⟩ := one (u := digest) (j := j) rest he bytes (Nat.mod_lt _ (by decide))
+    refine ⟨u,hu,x,?_⟩
+    intro ex o k s
+    simp only [Grow.run,Out.eval,← lead_eq header he,← extra_eq suffix he,← chain]
+    exact y ex o k s
+  case built start room wide b front out p ib ip =>
+    cases out <;> try cases ops
+    rename_i j
+    rw [inputs] at ops
+    obtain ⟨xs,hx,ops⟩ := Option.bind_eq_some_iff.mp ops
+    obtain ⟨ys,hy,ops⟩ := Option.bind_eq_some_iff.mp ops
+    cases ops
+    have body := ib hx (fun e he i hi => eq e he i (by simp [hi]))
+    have rest := ip hy (fun e he i hi => eq e he i (by simp [hi]))
+    intro e he bytes
+    let across := wide.isNone && front.across
+    let initial := refill e (if across then e.arr else topped [] e.arr)
+    have init : Bytes (contents initial) := by
+      unfold initial
+      split
+      · exact bytes
+      · exact fun _ h => nomatch h
+    obtain ⟨a,ha,l,r⟩ := body initial he init
+    have lower : (if across then e.arr else unders a) = e.arr := by
+      rw [ha.lower]
+      unfold initial
+      split <;> rfl
+    have agree : Agrees g f cd call front.lead.args :=
+      fun v hv i hi => eq v hv i (by simp [hi])
+    have header := lead_eq agree ha.bounded
+    let digest := cd.chain.hash (front.lead.bytes (value g cd a) ++ contents a) % W
+    let v := refill (bindWord a j digest) e.arr
+    have changed : Updated (b.binds ++ [j]) e v fixed := by
+      refine ⟨bind_lt ha.bounded _ (Nat.mod_lt _ (by decide : 0 < W)),bytes,rfl,fun _ => rfl,?_⟩
+      exact (same_refill ha.same e.arr).trans (same_refill (same_bind a j digest) e.arr)
+        (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _)
+    obtain ⟨u,hu,x,y⟩ := rest v changed.bounded bytes
+    have back (n : Nat) :
+        (if wide.isNone && front.across then e.arr else unders (bindWord a j n)) = e.arr := lower
+    unfold Writes at l r
+    dsimp only [initial,across] at l r
+    refine ⟨u,changed.chain hu (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _),?_,?_⟩
+    · intro ex o k s
+      simp only [Grow.run,l,Out.eval,back]
+      exact x ex o k s
+    · intro ex o k s
+      simp only [Grow.run,r,Out.eval,← header,← chain,back]
+      exact y ex o k s
   case loop h top pace b p ib ip =>
-    cases pace with
-    | words => cases ops
-    | bytes n =>
-      cases n with
-      | succ => cases ops
-      | zero =>
-        rw [operands] at ops
-        obtain ⟨ys,hy,ops⟩ := Option.bind_eq_some_iff.mp ops
-        obtain ⟨zs,hz,ops⟩ := Option.bind_eq_some_iff.mp ops
-        cases ops
-        exact loop h top gw (fun e he => eq e he _ (by simp))
-          (fun e he => mapped eq he _ (by intro j hj; simp [hj]))
-          (ib hy (fun e he i hi => eq e he i (by simp [hi])))
-          (ip hz (fun e he i hi => eq e he i (by simp [hi])))
+    rw [inputs] at ops
+    obtain ⟨ys,hy,ops⟩ := Option.bind_eq_some_iff.mp ops
+    obtain ⟨zs,hz,ops⟩ := Option.bind_eq_some_iff.mp ops
+    cases ops
+    exact loop pace h top gw (fun e he => eq e he _ (by simp))
+      (fun e he => mapped eq he _ (by intro j hj; simp [hj]))
+      (ib hy (fun e he i hi => eq e he i (by simp [hi])))
+      (ip hz (fun e he i hi => eq e he i (by simp [hi])))
 
 /-- The parent continues with the exact environment returned by the
     child. The continuation may observe the new array and carried words. -/
-theorem run_update {g f cd call p ids e count}
+theorem run_update {g f p ids e count} {cd call : TxCall} (chain : cd.chain = call.chain)
     (gw : g.all wordy = true) (ops : operands p = some ids)
     (eq : Agrees g f cd call ids) (he : Bounded e) (hb : Bytes (contents e))
     (len : (contents e).length = 32 * count) :
@@ -200,8 +328,8 @@ theorem run_update {g f cd call p ids e count}
       Writes p g cd e u ∧
       p.eval (value f call) call {} (fun a => output (contents a)) e EVM.blank =
         Run.returns ys EVM.blank := by
-  obtain ⟨u,hu,l,r⟩ := update gw p ops eq e he hb
-  have size := hu.len.trans len
+  obtain ⟨u,hu,l,r⟩ := update chain gw p ops eq e he hb
+  have size := (hu.len rfl).trans len
   have answer := returned_output hu.bytes EVM.blank
   simp only [output,size,Nat.mul_mod_right,ite_true,Nat.mul_div_cancel_left _ (by decide : 0 < 32),
     returnedBytes,Option.some.injEq,Prod.mk.injEq,and_true] at answer
@@ -307,7 +435,7 @@ theorem resumeUpdate {g f cd code target} {base addr pc stop back start done_ co
     exact bytesAt_lt _ _ _ _ h
   have eq : Agrees g f cd (input copy cd mem base (32*count) addr xs) ids :=
     projected_ok projection real room
-  obtain ⟨u,ys,hu,rfl,words,parent,child⟩ := run_update gw ops eq bounded bytes len
+  obtain ⟨u,ys,hu,rfl,words,parent,child⟩ := run_update (call := input copy cd mem base (32*count) addr xs) (cd := cd) rfl gw ops eq bounded bytes len
   unfold Grow.eval
   rw [parent]
   have top : value g cd u stop = base + 32 * ys.length := by
