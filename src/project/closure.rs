@@ -960,7 +960,8 @@ mod tests {
         let literal = |length: usize, number: &str| serde_json::json!({ "text": "bytesOf", "bytes": { "length": length, "number": number } });
         let mut json = serde_json::json!({
             "claim": at("f", "theorem"), "statement": "", "modules": [{ "name": MACHINE, "olean": "", "core": false }], "closure": [at("Tarn.EVM.Runs", "def")],
-            "hashes": [], "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
+            "hashes": [],
+            "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
             "said": { "head": ["Tarn.EVM.Runs", "def"], "names": false, "binders": [
                 binder("cd", false, false, None, serde_json::Value::Null),
                 binder("pin", true, true, None, serde_json::json!({ "hex": "a1", "at": "161",

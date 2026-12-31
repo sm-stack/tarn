@@ -1481,6 +1481,30 @@ numbers. `tarn_spec?` prints the steps it took.
 breaks after you edit `increase`, first ask whether the theorem is still true,
 then read in the error what is left to prove.
 
+#### Publishing a larger Spec
+
+When a Spec grows past about 300 lines, keep its public statements in
+`src/Spec.lean` and put readers and predicates in `src/Spec/Model.lean`.
+Put method proofs and runtime helpers in sibling modules. For example,
+[Seaport](../benchmarks/seaport/src/Spec.lean) imports `Spec.Effects` and
+writes out the runtime claims in full. No new Lake root is needed.
+
+Import `Tarn.Tx.Spec.Patterns` to use the proof tools. Use `tx_methods` to
+split a dispatch proof into one case per method. Use `tx_methods raw` to
+keep each method's decoder witness. For a storage invariant, list the
+ranges of words it reads and assume `SlotsApart` for those finite ranges.
+`tx_apart` specializes that premise to individual words. `tarn_invariant?`
+reports which method cases need a proof. A method claim can be lifted to
+a runtime claim with `tx_runtime`. Use `tx_runtime_spec?` to print the
+statement, then review and paste it into the facade.
+
+End the file with one `axioms_within [propext, Quot.sound] for` block
+listing every public theorem. Check the entire facade independently with
+`tarn audit --claims Spec --strict-axioms`. The audit also reports premises
+that put a hash under an unbounded key binder. Under strict checking these
+are errors. List the keys the call can touch, or state a possible collision
+in the conclusion as in Seaport's `runtime_counter`.
+
 ### 5. Read a vault
 
 [examples/vault](../examples/vault) is a contract of the size you may want to
