@@ -142,7 +142,10 @@ impl Heat {
             let upper = limits.get(&(id as u32)).copied().unwrap_or(U256::MAX);
             hi.push(bound.min(low.bound[id]).min(upper));
         }
-        u64::try_from(hi[count as usize]).ok()
+        // An ABI width check can bound a dynamic length at 2^64 - 1.
+        // Beyond even a 32-bit gas budget, a ceiling gives no useful
+        // frequency estimate. Leave it open to profiling or the default.
+        u32::try_from(hi[count as usize]).ok().map(u64::from)
     }
 }
 
