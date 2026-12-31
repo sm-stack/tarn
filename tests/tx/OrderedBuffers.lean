@@ -1,6 +1,7 @@
 /- Exercise the reader equations for lifted word buffers. The equations
    are kernel checked against the original surface programs. -/
 import Tarn
+import Tarn.Tx.Generate
 
 open Tarn.Surface
 open scoped Tarn.Surface.WordOps
@@ -277,3 +278,29 @@ open Tarn.Tx.DAG in
 
 /-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.bounds_ok
+
+-- A table freshly allocated inside a scalar loop still needs a known
+-- length after its zero fill. Its first read observes the initial zero.
+def nestedFillBody : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut total := 0
+    for i in [0:12] do
+      let mut row := Array.replicate 16 (0 : Nat)
+      row[i] := loadWord (32*i)
+      total := total + row[0] + row[i]
+    return [total]
+
+def nestedFill : Tx (List Nat) := Tarn.Tx.View.toTx (liftM nestedFillBody)
+plain_kernel nestedFill
+/-- info: 'nestedFill.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms nestedFill.stdCore
+open Tarn.Tx.DAG in
+#guard (lowerMany nestedFill.ap).toOption.any fun (a,g) =>
+  (draw a g []).toOption.any fun (b,h,_) =>
+    (runtimeGraph b h).nodes.any (·.startsWith "effect ZeroWords ")
+
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let g := [.num 0,.wvar 1,.num 2,.wvar 3,.num 4]
+  return kept g [3] [0,2,3,4] == [0,2] && kept g [3,1] [0,2,3,4] == [0] &&
+    kept g [] [0,2,3,4] == [0,2,3,4] && (kept g [1] []).isEmpty

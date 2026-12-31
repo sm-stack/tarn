@@ -18,7 +18,10 @@ private structure ZeroFill where
 
 private def Grow.zeroFills (g : Nodes) : Grow → List Nat → List ZeroFill
   | .loop h at_ pace body rest,fs =>
-    let more := rest.zeroFills g (kept g h.ids fs)
+    -- An enclosing turn can allocate a fresh table. Its index test is
+    -- available inside the turn only, just as in certificate discovery.
+    let facts := tallied g h (kept g h.ids fs)
+    let more := body.zeroFills g (h.test :: facts) ++ rest.zeroFills g facts
     match (bare g).node at_ with
     | some (.op .add [_,dst]) =>
       if zeroTurn g h dst at_ pace body && few (bare g) fs h.count then
