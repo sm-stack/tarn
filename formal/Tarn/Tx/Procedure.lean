@@ -584,7 +584,7 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
     (body : p.check = true) (site : s.check p w l code info bs.length = true)
     (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
     (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
-    (link : ∀ e, Bounded e → ∀ env mem own,
+    (link : s.params.length = p.arity → ∀ e, Bounded e → ∀ env mem own,
       (Program.mk p.nodes [⟨.finish p.outputs,.stop⟩]).enter
         (s.params.map (value w.low cd e)) env
           (child p.copy cd p.addr mem s.base (s.params.map (value w.low cd e))) own =
@@ -597,7 +597,7 @@ theorem Site.attach {s : Site} {p : Satellite} {w : Witness} {l : Layout}
   simp only [Site.check,hi,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at site
   obtain ⟨⟨image,data,n,_,entry,below,goal,changes,ret⟩,ok⟩ := site
   exact remoteFollows image data entry below goal changes ret words (n.symm ▸ ok) pin
-    (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) link
+    (n.symm ▸ room) body.1.1 (n.symm ▸ body.1.2) (n.symm ▸ body.2) (link n)
 
 /-- Reuse a complete local stretch before a returning procedure.
     Labels count every following block, including the already proved suffix. -/
@@ -642,6 +642,8 @@ def projected (p : Satellite) (s : Site) (caller : Nodes) (to : Nat → Nat) : B
   (List.range (limit p)).all fun i =>
     match nodeAt p.nodes i with
     | some (.wvar j) => decide (s.params[j]? = some (to i))
+    | some (.word off) => decide (p.copy = true ∧ 32*p.arity ≤ off ∧ off < W ∧
+        nodeAt caller (to i) = some (.word (off-32*p.arity)))
     | some (.num x) => decide (nodeAt caller (to i) = some (.num x))
     | some (.op op xs) => allBelowB i xs && allBelowB (to i) (xs.map to) &&
         decide (nodeAt caller (to i) = some (.op op (xs.map to)))
@@ -661,7 +663,9 @@ private theorem mappedSlot {xs : List Nat} {f : Nat → Nat} {j y : Nat}
 
 theorem projected_link {p : Satellite} {s : Site} {caller : Nodes} {to : Nat → Nat}
     (ok : projected p s caller to = true)
-    (cd input : TxCall) (e env : Kernel.Env) (own : Own) :
+    (cd input : TxCall) (e env : Kernel.Env) (own : Own)
+    (reads : p.copy = true → ∀ off, 32*p.arity ≤ off → off < W →
+      input.toCall off = cd.toCall (off-32*p.arity)) :
     (Program.mk p.nodes [⟨.finish p.outputs,.stop⟩]).enter
       (s.params.map (value caller cd e)) env input own =
         Run.returns (s.results.map (value caller cd e)) own := by
@@ -680,6 +684,10 @@ theorem projected_link {p : Satellite} {s : Site} {caller : Nodes} {to : Nat →
       · rename_i j node
         rw [den_wvar _ _ _ _ _ node]
         exact mappedSlot (f := value caller cd e) (of_decide_eq_true h) env
+      · rename_i off node
+        obtain ⟨copy,lo,hi,src⟩ := of_decide_eq_true h
+        rw [den_word _ _ _ _ _ node,den_word _ _ _ _ _ src]
+        exact reads copy off lo hi
       · rename_i x node
         rw [den_num _ _ _ _ _ node,den_num _ _ _ _ _ (of_decide_eq_true h)]
       · rename_i op args node
@@ -730,15 +738,36 @@ def Binding.check (b : Binding) (p : Satellite) (w : Witness) (l : Layout)
     (code : List Nat) (info : Trie Info) (label : Nat) : Bool :=
   b.site.check p w l code info label && projected p b.site w.low b.at_
 
+/-- A literal load can fold the prefix into its offset once the
+    checker has excluded both a wrap and a read of the parameters. -/
+private theorem literalRead {cd : TxCall} {addr base off : Nat} {xs : List Nat} {mem : Nat → Nat}
+    (real : cd.Padded) (room : 32*xs.length + cd.size < W)
+    (lo : 32*xs.length ≤ off) (hi : off < W) :
+    (child true cd addr mem base xs).toCall off = cd.toCall (off-32*xs.length) := by
+  have moved : PackedCall.shifted (32*xs.length) (off-32*xs.length) = off := by
+    change (W + 0 - (if (32*xs.length+(off-32*xs.length))%W < 32*xs.length then 1 else 0)) % W |||
+      (32*xs.length+(off-32*xs.length))%W = _
+    rw [Nat.add_sub_of_le lo,Nat.mod_eq_of_lt hi,ite_eq_right (by omega),Nat.add_zero,Nat.sub_zero,Nat.mod_self,Nat.zero_or]
+  have h := shifted_input addr base xs mem real room (off-32*xs.length) (by omega)
+  rw [moved] at h
+  exact h
+
 theorem Binding.attach {b : Binding} {p : Satellite} {w : Witness} {l : Layout}
     {code : List Nat} {info : Trie Info} {cd : TxCall} {g : Nodes} {bs : List Block}
     (body : p.check = true) (site : b.check p w l code info bs.length = true)
     (words : w.low.all wordy = true) (pin : cd.chain.codeAt p.addr = p.code)
     (room : 32 * p.arity + (if p.copy then cd.size else 0) < W)
+    (real : p.copy = true → cd.Padded)
     (rest : Checked g w l code info cd bs) :
     Checked g w l code info cd (⟨.pass,.back⟩::bs) := by
   obtain ⟨ok,link⟩ := Bool.and_eq_true_iff.mp site
-  exact Site.attach body ok words pin room (fun e _ env _ => projected_link link cd _ e env) rest
+  refine Site.attach body ok words pin room (fun arity e _ env mem own =>
+    projected_link link cd _ e env own ?_) rest
+  intro copy off lo hi
+  rw [copy] at room ⊢
+  simpa only [List.length_map,arity] using literalRead (xs := b.site.params.map (value w.low cd e)) (addr := p.addr) (mem := mem)
+    (base := b.site.base) (off := off) (real copy) (by simpa only [List.length_map,arity,ite_true] using room)
+    (by simpa only [List.length_map,arity] using lo) hi
 
 
 /-- A local proof of the caller and the checked bindings for its
@@ -771,13 +800,17 @@ structure Plan where
   accounts : List (Nat × Nat)
   calls : List Nat
   cuts : List Nat
+  largest : Nat
 
-theorem fitsWords {cd : TxCall} {p : Satellite}
-    (ok : (p.copy == false && Nat.blt (32*p.arity) W) = true) :
+theorem fitsWords {cd : TxCall} {p : Satellite} {largest : Nat}
+    (room : cd.size + largest < W)
+    (ok : (if p.copy then 32*p.arity ≤ largest else 32*p.arity < W)) :
     32 * p.arity + (if p.copy then cd.size else 0) < W := by
-  simp only [Bool.and_eq_true,beq_iff_eq,Nat.blt_eq] at ok
-  rw [ok.1]
-  exact ok.2
+  by_cases h : p.copy = true
+  · rw [ite_eq_left h] at ok ⊢
+    omega
+  · rw [ite_eq_right h] at ok ⊢
+    omega
 
 end Body
 

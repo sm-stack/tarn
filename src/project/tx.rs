@@ -16,8 +16,8 @@ fn install_procedures(name: &str) -> Result<()> {
         bytes(hex)
     }).collect::<Result<Vec<_>>>()?;
     let root = audit::input("../out/Witness.hex")?;
-    let prefix = tarn::codegen::Placement::largest_prefix(&root, &children)?;
-    if children.is_empty() || prefix != 0 {
+    tarn::codegen::Placement::largest_prefix(&root, &children)?;
+    if children.is_empty() {
         return Err("expected returning word procedures".into());
     }
     let code: Vec<_> = children.iter().map(Vec::as_slice).collect();

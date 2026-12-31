@@ -1518,12 +1518,14 @@ structure Frame where
   start : Nat
   done_ : Nat
   hex : String
+  copy : Bool
 
 def parse (row : String) : Except String Frame := do
-  let [pc,base,addr,args,results,start,back,hex] := OrderedText.words row | throw "invalid procedure frame"
+  let [pc,base,addr,args,results,start,back,copy,hex] := OrderedText.words row | throw "invalid procedure frame"
   let some [pc,base,args,results,start,back] := [pc,base,args,results,start,back].mapM String.toNat?
     | throw "invalid procedure offset"
-  return ⟨pc,base,OrderedText.hexNat addr,args,results,start,back,hex⟩
+  unless copy == "true" || copy == "false" do throw "invalid procedure input mode"
+  return ⟨pc,base,OrderedText.hexNat addr,args,results,start,back,hex,copy == "true"⟩
 
 private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Span) :
     Except String Procedure.Satellite := do
@@ -1534,7 +1536,7 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Spa
     if !needed.contains i || params.contains i then continue
     match low[i]? with
     | some (.op _ xs) => for x in xs do needed := needed.insert x
-    | some (.num _) => pure ()
+    | some (.num _) | some (.word _) => pure ()
     | _ => throw s!"procedure at {f.pc} depends on caller node {i}"
     used := i :: used
   let mut map : Std.HashMap Nat Nat := {}
@@ -1543,7 +1545,7 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Spa
   let nodes := (List.range params.length).map Kernel.Node.wvar ++
     used.map fun j => Tidying.rename rename (low.getD j (.num 0))
   let p : Procedure.Satellite :=
-    ⟨OrderedText.fromHex f.hex,f.addr,false,f.arity,f.start,f.done_,nodes,⟨index nodes,nodes.length⟩,
+    ⟨OrderedText.fromHex f.hex,f.addr,f.copy,f.arity,f.start,f.done_,nodes,⟨index nodes,nodes.length⟩,
      ys.map rename,⟨step.steps,step.witness.map rename⟩⟩
   unless p.check do throw s!"procedure at {f.pc} has no local certificate"
   return p
@@ -1551,7 +1553,7 @@ private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Spa
 private def childText (i : Nat) (hex : String) (p : Procedure.Satellite) :=
   s!"def runtime{i} : List Nat := Tarn.bytesOf {p.code.length} 0x{hex}\n" ++
   s!"def localNodes{i} : Nodes := {OrderedText.list (p.nodes.map OrderedText.node)}\n" ++
-  s!"def child{i} : Tarn.Tx.Procedure.Satellite := ⟨runtime{i},{p.addr},false,{p.arity},{p.start},{p.done_}," ++
+  s!"def child{i} : Tarn.Tx.Procedure.Satellite := ⟨runtime{i},{p.addr},{p.copy},{p.arity},{p.start},{p.done_}," ++
   s!"localNodes{i},⟨index localNodes{i},{p.nodes.length}⟩,{p.outputs},⟨{p.span.steps},{p.span.witness}⟩⟩\n"
 
 private def siteText (k : Nat) (b : Procedure.Binding) :=
@@ -1601,11 +1603,16 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
       | throw s!"unknown argument at PC {pc}"
     let tail := args.drop f.arity
     let input := params.map Tag.is
-    let (steps,out) ← span w (OrderedText.fromHex f.hex) ⟨f.start,.lit f.done_ :: input,[]⟩ none
+    -- The code reads from the child input. Keep the caller indices
+    -- during discovery and let the binding check the offset change.
+    let localView := if !f.copy then w else {w with low := w.low.map fun
+      | .word off => .word (32*f.arity + off)
+      | n => n}
+    let (steps,out) ← span localView (OrderedText.fromHex f.hex) ⟨f.start,.lit f.done_ :: input,[]⟩ none
     let .lit r :: results := out.tags | throw "lost procedure return address"
     let some ys := results.mapM (fun | .is j => some j | _ => none) | throw "unknown result"
     unless r == f.done_ && ys.length == f.results do throw "wrong procedure result count"
-    unless children.any (·.1 == i) do children := (i,← extract f w params ys steps) :: children
+    unless children.any (·.1 == i) do children := (i,← extract f localView params ys steps) :: children
     let after := results ++ tail
     spans := found.spans.reverse ++ spans
     let exit := Exit.call (count-1-k) (2*count-1-k) [link] [source.nodes.length+k]
@@ -1639,7 +1646,8 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
     let some b := p.bind w info label f.base | throw s!"no projection at label {label}"
     unless b.check p w layout code info label do throw s!"invalid binding at label {label}"
     text := text ++ siteText k b
-  let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse},{sizes.reverse}⟩\n"
+  let largest := frames.foldl (fun n f => if f.copy then max n (32*f.arity) else n) 0
+  let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse},{sizes.reverse},{largest}⟩\n"
   return (w,d,xs,text ++ plan)
 
 end Returning

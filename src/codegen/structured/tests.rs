@@ -4866,3 +4866,39 @@ fn factoring_keeps_an_existing_loop_and_its_requirement() {
         assert_eq!((a.error, a.output), (b.error, b.output));
     }
 }
+
+#[test]
+fn a_shared_input_read_copies_only_when_the_procedure_needs_it() {
+    use crate::words::{AtOnce, Shared};
+    let mut text = String::from("W 0\nW 32\nW 64\n");
+    for start in [3, 57] {
+        let mut prev = usize::from(start == 57);
+        for i in start..start + 54 {
+            let op = if i % 2 == 0 { "wmul" } else { "wadd" };
+            text += &format!("{op} {prev} 2\n");
+            prev = i;
+        }
+    }
+    text += "effect Return - 56 110\nO 111\nPROC 0 1 0 56\nPROC 0 1 1 110\n";
+    let src = crate::graph::parse(&text);
+    let shared = Shared::of(&src.graph, &src.outputs, &[], &[], true, AtOnce::Nowhere).unwrap();
+    let (low, words, inline) = laid(&text);
+    let (built, proof) = Analysis::new(low)
+        .emit_procedures(&shared, &WordSite::read(&text), &words.places, &Options::default(), ProcedureTrial::All).unwrap();
+    let plan = built.place_procedures(128, built.linked().len() - 1).unwrap();
+    let (text, _) = plan.witness(&built, &proof.sites).unwrap();
+    assert!(text.lines().nth(1).unwrap().contains(" true "));
+    let child = plan.procedures.values().next().unwrap();
+    assert_eq!(child.prefix(), 32);
+    let mut world = evmrun::World::new(&plan.root);
+    world.deploy(child.address().unwrap(), &child.code);
+    for size in [0, 32, 64, 96] {
+        let data = [13, 17, 19].map(|x| U256::from(x).to_be_bytes::<32>()).concat();
+        let input = &data[..size];
+        let expected = evmrun::World::new(&inline.linked()).call(input);
+        assert_eq!(expected.output.len(), 64);
+        let out = world.call(input);
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, expected.output);
+    }
+}

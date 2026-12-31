@@ -84,7 +84,7 @@ struct Shape {
 impl Shape {
     fn pure(node: &FNode) -> bool {
         use FNode::*;
-        matches!(*node, Num(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_) | And(..) | WAdd(..) | WSub(..) | WMul(..)
+        matches!(*node, Num(_) | Word(_) | Shr(..) | Eq(..) | Lt(..) | IsZero(_) | And(..) | WAdd(..) | WSub(..) | WMul(..)
                 | WDiv(..) | WMod(..) | Or(..) | Xor(..) | Not(_) | Clz(_) | WShl(..) | WAddMod(..) | WMulMod(..)
                 | ShlBy(..) | ShrBy(..) | Sar(..) | SDiv(..) | SMod(..) | SLt(..) | Byte(..))
     }
@@ -130,6 +130,11 @@ impl Shape {
                 if input >= id || source >= caller { return None; }
                 todo.push((input, source));
             }
+        }
+        // An unused formal is harmless. An extra input load would
+        // change the remote calling convention without a caller image.
+        if image.iter().zip(&self.nodes).any(|(id, node)| id.is_none() && matches!(node, FNode::Word(_))) {
+            return None;
         }
         Some(local.into_iter().filter_map(|(caller, id)| Some((caller, id?))).collect())
     }
@@ -184,7 +189,7 @@ impl Shape {
     }
 }
 
-// Only word arithmetic moves. Branches, loops, buffers and all effect
+// Only word arithmetic and fixed input loads move. Branches, loops, buffers and all effect
 // predecessor edges retain their original numbering in the caller.
 fn factor(
     shared: &Shared,

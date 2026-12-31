@@ -548,7 +548,7 @@ theorem pinnedResult (cd : TxCall) (pin : cd.chain.codeAt 128 = arithmetic 2) (s
     rcases this with rfl|rfl|rfl|rfl|rfl <;> rfl
   have blocks : DAG.Checked program.nodes trace cuts localCode labels cd program.blocks := by
     refine Tarn.Tx.Procedure.prepend (bs := [⟨.pass,.back⟩]) prefixBlocks prefixOk ?_
-    exact Binding.attach childOk boundSite (by decide +kernel) pin (by change 64 < W; decide) .nil
+    exact Binding.attach childOk boundSite (by decide +kernel) pin (by change 64 < W; decide) (by intro h; contradiction) .nil
   exact placed (source := logical) v (by decide +kernel) (by decide +kernel)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl rfl blocks s
 
@@ -574,7 +574,7 @@ private def discovers (back : Nat) (op : String) (mixed := false) (guarded := fa
         0x5b,0x5f,0x51,0x60,32,0x52,0x5f,0x52,0x60,64,0x5f,0xf3] ++ stubAt 34,34,[])
     else (localCode,25,[])
   let child : DAG.Returning.Frame :=
-    ⟨pc,64,128,2,1,8,13,"6020355f3561000d5b91" ++ op ++ "90565b5f5260205ff3"⟩
+    ⟨pc,64,128,2,1,8,13,"6020355f3561000d5b91" ++ op ++ "90565b5f5260205ff3",false⟩
   let (cert,_,blocks,_) ← DAG.Returning.discoverFrames a w code [child] [back] sites
   return cert.low.length == 6 && blocks.length == 3
 
@@ -585,4 +585,24 @@ private def discovers (back : Nat) (op : String) (mixed := false) (guarded := fa
 #guard (discovers 17 "02" false true).toOption.isNone
 #guard (discovers 12 "02").toOption.isNone
 #guard (discovers 13 "01").toOption.isNone
+-- The two arguments occupy the first 64 bytes. A load at caller
+-- offset one has to read at 65, with the copy enabled at the stub.
+private def readsInput (offset : String) (copy : Bool) : Except String Bool := do
+  let a : DAG.Entry := ⟨[.num 6,.num 7,.op .mul [0,1],.num 11,.word 1,.op .add [4,2]],.finish [5,3]⟩
+  let w : DAG.Witness := ⟨a.nodes,List.range 6,a.nodes,List.range 6,
+    [.node ⟨0,.lit 6,[]⟩,.node ⟨1,.lit 7,[]⟩,.node ⟨2,.is 2,[0,1]⟩,.node ⟨3,.lit 11,[]⟩,
+      .node ⟨4,.word 1,[]⟩,.node ⟨5,.is 5,[4,2]⟩],List.range 6⟩
+  let start := [0x5b,0x90,0x60,64,0x52,0x90,0x60,96,0x52,0x36,0x5f,0x60,128,0x37,
+    0x60,32,0x60,64,0x60,64,0x36,0x01,0x60,64,0x60,128,0x5f,0x19,0xfa]
+  let code := localCode.take 25 ++ start ++ [0x61,0,25+start.length+11,0x57,0x3d,0x5f,0x5f,
+    0x3e,0x3d,0x5f,0xfd,0x5b,0x60,64,0x51,0x90,0x56]
+  let child : DAG.Returning.Frame :=
+    ⟨25,64,128,2,1,8,17,"6020355f356100115b910260" ++ offset ++ "350190565b5f5260205ff3",copy⟩
+  let (_,_,_,text) ← DAG.Returning.discoverFrames a w code [child] [13] []
+  return text.contains ",[0],64⟩"
+
+#guard (readsInput "41" true).toOption == some true
+#guard (readsInput "01" true).toOption.isNone
+#guard (readsInput "40" true).toOption.isNone
+#guard (readsInput "41" false).toOption.isNone
 end Returning

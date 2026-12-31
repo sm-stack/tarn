@@ -58,7 +58,16 @@ impl Procedure {
                 }
                 0x35 => {
                     calldata = true;
-                    if prefix != 0 {
+                    // A literal offset can be relocated at compile time.
+                    // Dynamic offsets still saturate on word overflow.
+                    let adjusted = previous.and_then(|p| {
+                        Some((p, literal(body, p).ok()?.checked_add(prefix)?))
+                    });
+                    if let Some((p, off)) = adjusted {
+                        code.truncate(locations[&p]);
+                        push(&mut code, off);
+                        locations.insert(pc, code.len());
+                    } else if prefix != 0 {
                         shift(&mut code, prefix);
                     }
                     code.push(op);
@@ -308,15 +317,12 @@ impl Placement {
         let mut calls = BTreeMap::new();
         let mut rows = Vec::new();
         for (&start, child) in &self.procedures {
-            if child.calldata {
-                return Err("a returning word graph cannot read the original input".into());
-            }
             let entry = child.locations[&0];
             let back = u16::from_be_bytes([child.code[entry - 2], child.code[entry - 1]]);
             let pc = self.locations[&start];
-            rows.push(format!("{pc} {} {} {} {} {entry} {back} {}", self.scratch,
+            rows.push(format!("{pc} {} {} {} {} {entry} {back} {} {}", self.scratch,
                 evmrun::to_hex(child.address()?.as_slice()), child.args, child.results,
-                evmrun::to_hex(&child.code)));
+                child.calldata, evmrun::to_hex(&child.code)));
         }
         for &(at, _) in &caller.calls {
             let jump = at + 2;
@@ -643,6 +649,21 @@ mod tests {
         assert_eq!(invoke(&p, &[U256::MAX], &[4, 5]), [0; 32]);
         let size = Procedure::from_frame(&[0x5b, 0x36, 0x90, 0x56], 0, 1, 2).unwrap();
         assert_eq!(invoke(&size, &[U256::from(7)], &[4, 5])[31], 2);
+    }
+
+    #[test]
+    fn literal_loads_are_relocated_past_the_arguments() {
+        for offset in [0, 1, 255] {
+            let body = [0x5b, 0x90, 0x50, 0x60, offset, 0x35, 0x90, 0x56];
+            let p = Procedure::from_frame(&body, 0, 1, 1).unwrap();
+            let shifted = 32 + usize::from(offset);
+            assert_eq!(literal(&p.code, p.locations[&3]).unwrap(), shifted);
+            assert_eq!(p.code[p.locations[&5]], 0x35);
+            let mut data = vec![0; usize::from(offset)];
+            data.push(0x73);
+            assert_eq!(invoke(&p, &[U256::MAX], &data)[0], 0x73);
+            assert_eq!(invoke(&p, &[U256::MAX], &[]), [0; 32]);
+        }
     }
 
     #[test]

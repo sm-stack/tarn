@@ -616,8 +616,11 @@ private def addDeployed (plan : Procedure.Plan) (entry : CheckedEntry)
     Resume.obligation .block weight (← `(theorem $valid :
       ($site).check $child $w $l $code $infos $(quote label) = true := by decide +kernel))
     let pin := mkIdent (.mkSimple s!"pin{i}")
+    let room := mkIdent `room
+    let real := mkIdent `real
     proof ← `(Procedure.Binding.attach (bs := ($program).drop $(quote (count+2+k)))
-      $(checked i "body0") $valid $low $pin (Procedure.fitsWords (p := $child) (by decide +kernel)) $proof)
+      $(checked i "body0") $valid $low $pin (Procedure.fitsWords (p := $child)
+        (largest := $(quote plan.largest)) $room (by decide +kernel)) (fun _ => $real) $proof)
   for k in (List.range (count+1)).reverse do
     proof ← `(Checked.cons (bs := ($program).drop $(quote (k+1))) $(named k "Check") $proof)
   return proof
@@ -636,9 +639,10 @@ private def addDeployedClaim (plan : Procedure.Plan) (src : Name) (source accoun
     let pin := mkIdent (.mkSimple s!"pin{i}")
     goal ← `(∀ ($pin : ($cd).chain.codeAt $(quote addr) = $child), $goal)
     value ← `(fun $pin => $value)
+  let (real,room) := (mkIdent `real,mkIdent `room)
   elabCommand (← `(theorem $(mkIdent `bytecode) : ∀ ($cd : TxCall) ($pre : Own)
-      (_real : ($cd).Padded) (_room : ($cd).size + 0 < 2^256), $goal :=
-    fun $cd $pre _ _ => $value))
+      ($real : ($cd).Padded) ($room : ($cd).size + $(quote plan.largest) < 2^256), $goal :=
+    fun $cd $pre $real $room => $value))
 
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
     proposes. Their bodies come from the entry, and `blocksFollow` is that they
