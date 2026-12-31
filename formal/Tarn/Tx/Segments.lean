@@ -17,6 +17,15 @@ open Command hiding elabCommand
 -- A declaration that a module imported has made is not made again.
 open Resume renaming run → elabCommand
 
+/-- State the span in the same form as the last checked jump. Reducing
+    the projection of a concrete layout here would replay the path. -/
+theorem Grow.endsBelow_ok {g w l code base fin up turn p x t}
+    (step : Layout.below l w code base hops (Stage.s x) = some t)
+    (end_ : Grow.endsAt g w code turn p x t = true) :
+    grows g w l code base fin up turn p x = true :=
+  Grow.endsAt_ok (l := l) (w := w) (code := code) (base := base) (turn := turn)
+    (x := x) (p := p) (t := t) step end_
+
 theorem segmented {a : Entry} {bound} {src code m} (eq : src = a.run) (does : Does code m bound a) (size : m = 0)
     (suffix : FitsData bound 0) (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
@@ -435,7 +444,7 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       for jump in jumps do
         run ← `(heldHop_ok $jump $run)
       let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
-      `(Grow.endsAt_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
+      `(Grow.endsBelow_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
         (x := $x) (p := $p) (t := $stop) $run $end_)
     | .ending b cuts t => do
       let (stop,run) ← replaySpan (← `(($x).s)) b cuts t (some base)
