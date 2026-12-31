@@ -163,7 +163,6 @@ impl Cache {
         for tier in ["stretch", "arms", "bounds", "codes"] {
             let path = self.epoch.join(tier);
             if path.is_symlink() { continue; }
-            if tier == "stretch" { tarn::store::collect(&path); }
             for file in entries(&path) {
                 if file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".")) {
                     discard(&file);
@@ -173,13 +172,17 @@ impl Cache {
             }
         }
         let mut total = size(&self.epoch);
-        if total <= cap { return; }
-        files.sort_by_cached_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-        for path in files {
-            let n = size(&path);
-            if discard(&path) { total = total.saturating_sub(n); }
-            if total <= cap / 4 * 3 { break; }
+        if total > cap {
+            files.sort_by_cached_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+            for path in files {
+                let n = size(&path);
+                if discard(&path) { total = total.saturating_sub(n); }
+                if total <= cap / 4 * 3 { break; }
+            }
         }
+        // Bound the input to compaction even after a large fanout build.
+        let stretch = self.epoch.join("stretch");
+        if !stretch.is_symlink() { tarn::store::collect(&stretch); }
     }
 }
 

@@ -62,12 +62,38 @@ impl Segment {
     fn get(&mut self, key: &Key) -> Option<Vec<u8>> {
         let i = self.index.binary_search_by_key(key, |row| row.0).ok()?;
         let (_, at, len) = self.index[i];
-        let mut data = vec![0; len as usize];
         self.file.seek(SeekFrom::Start(at)).ok()?;
-        self.file.read_exact(&mut data).ok()?;
+        let mut data = vec![0; len as usize];
+        Self::read_blob(&mut self.file, &mut data)?;
+        Some(data)
+    }
+
+    fn read_blob(input: &mut impl Read, data: &mut [u8]) -> Option<()> {
+        input.read_exact(data).ok()?;
         let mut digest = [0; 8];
-        self.file.read_exact(&mut digest).ok()?;
-        (digest == Sha256::digest(&data)[..8]).then_some(data)
+        input.read_exact(&mut digest).ok()?;
+        (digest == Sha256::digest(data)[..8]).then_some(())
+    }
+
+    // The collector visits all entries. Read the contiguous bodies once,
+    // without a binary search, a seek and two system calls per stretch.
+    fn scan(mut self, mut into: Option<&mut Batch>) -> Option<()> {
+        let Some(&(_, first, _)) = self.index.first() else {
+            return Some(());
+        };
+        self.file.seek(SeekFrom::Start(first)).ok()?;
+        let mut input = io::BufReader::with_capacity(128 << 10, self.file);
+        let mut data = Vec::new();
+        for (key, _, len) in self.index {
+            data.resize(len as usize, 0);
+            Self::read_blob(&mut input, &mut data)?;
+            if let Some(batch) = &mut into {
+                batch
+                    .entry(key)
+                    .or_insert_with(|| std::mem::take(&mut data));
+            }
+        }
+        Some(())
     }
 }
 
@@ -119,16 +145,7 @@ pub fn collect(dir: &Path) {
     let merge = files.len() > 64;
     let mut batch = Batch::new();
     for path in &files {
-        let valid = Segment::open(path).and_then(|mut seg| {
-            for i in 0..seg.index.len() {
-                let key = seg.index[i].0;
-                let data = seg.get(&key)?;
-                if merge {
-                    batch.entry(key).or_insert(data);
-                }
-            }
-            Some(())
-        });
+        let valid = Segment::open(path).and_then(|seg| seg.scan(merge.then_some(&mut batch)));
         if valid.is_none() {
             let _ = fs::remove_file(path);
         }
