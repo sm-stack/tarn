@@ -128,3 +128,22 @@ example : PackedCall.zeroFill [1,2] [0x60,4,0x90,0x39,1] 0 4 = none := by decide
 example : PackedCall.zeroFill [1,2] [0x60,4,0x91,0x39] 0 4 = none := by decide
 /-- info: 'Tarn.Tx.PackedCall.zeroFill_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.zeroFill_ok
+
+-- A compact literal can stop after SHL or add a low byte. Neither the
+-- suggested operands nor the replacement bytecode are trusted.
+private def rebuilt := [0x60,3,0x60,72,0x1b,0x60,9,0x01]
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72) (.shifted 3 72 none) = some 5 := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+9) (.shifted 3 72 (some 9)) = some 8 := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+8) (.shifted 3 72 (some 9)) = none := by decide
+example : PackedCall.literalAt rebuilt 0 (3 * 2^72+8) (.shifted 3 72 (some 8)) = none := by decide
+example : PackedCall.literalAt [0x60,3,0x19] 0 (W-4) (.inverted 3) = some 3 := by decide
+example : PackedCall.literalAt [0x60,3,0x15] 0 (W-4) (.inverted 3) = none := by decide
+/-- info: 'Tarn.Tx.PackedCall.literalAt_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.literalAt_ok
+
+-- Branch to a local label or fall through to a relocated transfer stub.
+private def stub (to op : Nat) := [0x61,0,8,0x57,0x61,0,to,op,0x5b,0x5b]
+example : PackedCall.mappedJump (stub 9 0x56) (mapped 8 9) 66000 67000 66005 true = true := by decide
+example : PackedCall.mappedJump (stub 8 0x56) (mapped 8 9) 66000 67000 66005 true = false := by decide
+example : PackedCall.mappedJump (stub 9 0x57) (mapped 8 9) 66000 67000 66005 true = false := by decide
+example : PackedCall.edge [0x60,4,0x56,0x60,0x5b] 0 4 = false := by decide

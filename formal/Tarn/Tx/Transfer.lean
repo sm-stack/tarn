@@ -23,6 +23,83 @@ private theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) 
   subst op
   exact ⟨next,dec,h⟩
 
+/-- A page may rebuild a wide literal from smaller operands. The proposal
+    supplies those operands. Check the decoded path and its full word value. -/
+inductive Literal where
+  | direct (x : Nat)
+  | inverted (x : Nat)
+  | shifted (x bits : Nat) (low : Option Nat)
+
+private def high (x bits : Nat) := if bits < 256 then (x * 2 ^ bits) % W else 0
+
+def Literal.value : Literal → Nat
+  | .direct x => x
+  | .inverted x => W - 1 - x
+  | .shifted x bits none => high x bits
+  | .shifted x bits (some y) => (y + high x bits) % W
+
+def Literal.ops : Literal → List Instr
+  | .direct x => [.push x]
+  | .inverted x => [.push x,.not]
+  | .shifted x bits none => [.push x,.push bits,.shl]
+  | .shifted x bits (some y) => [.push x,.push bits,.shl,.push y,.add]
+
+def literalAt (page : List Nat) (pc value : Nat) (form : Literal) : Option Nat :=
+  if form.value = value then path page pc form.ops else none
+
+theorem literalAt_ok {page pc value form stop cd own ret out st mem}
+    (h : literalAt page pc value form = some stop)
+    (k : From cd page (frame ⟨stop,value::st,mem⟩ own ret) out) :
+    From cd page (frame ⟨pc,st,mem⟩ own ret) out := by
+  unfold literalAt at h
+  split at h <;> try contradiction
+  subst value
+  cases form with
+  | direct x =>
+    obtain ⟨_,p,h⟩ := cons h
+    cases h
+    exact onward (step_next (i := .push x) p rfl) k
+  | inverted x =>
+    obtain ⟨a,p,h⟩ := cons h
+    obtain ⟨_,n,h⟩ := cons h
+    cases h
+    exact onward (m' := frame ⟨a,x::st,mem⟩ own ret) (step_next (i := .push x) p rfl)
+      (onward (step_next (i := .not) n rfl) k)
+  | shifted x bits low =>
+    cases low <;>
+      obtain ⟨a,p,h₁⟩ := cons h <;>
+      obtain ⟨b,q,h₂⟩ := cons h₁ <;>
+      obtain ⟨c,r,rest⟩ := cons h₂ <;>
+      refine onward (m' := frame ⟨a,x::st,mem⟩ own ret) (step_next (i := .push x) p rfl)
+        (onward (m' := frame ⟨b,bits::x::st,mem⟩ own ret) (step_next (i := .push bits) q rfl)
+          (onward (m' := frame ⟨c,high x bits::st,mem⟩ own ret) (step_next (i := .shl) r rfl) ?_))
+    · cases rest; exact k
+    case some y =>
+      obtain ⟨d,s,h⟩ := cons rest
+      obtain ⟨_,t,h⟩ := cons h
+      cases h
+      exact onward (m' := frame ⟨d,y::high x bits::st,mem⟩ own ret) (step_next (i := .push y) s rfl)
+        (onward (step_next (i := .add) t rfl) k)
+
+/-- A fall-through may need a jump to a transfer stub when the
+    continuation is laid out at the end of a page. -/
+def edge (page : List Nat) (pc dest : Nat) : Bool :=
+  pc == dest || (EVM.isDest page dest && (path page pc [.push dest,.jump]).isSome)
+
+theorem edge_ok {page pc dest cd own ret out st mem}
+    (h : edge page pc dest = true)
+    (k : From cd page (frame ⟨dest,st,mem⟩ own ret) out) :
+    From cd page (frame ⟨pc,st,mem⟩ own ret) out := by
+  rcases Bool.or_eq_true_iff.mp h with eq | h
+  · rw [eq_of_beq eq]; exact k
+  obtain ⟨valid,jump⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨_,jump⟩ := Option.isSome_iff_exists.mp jump
+  obtain ⟨a,p,jump⟩ := cons jump
+  obtain ⟨_,j,_⟩ := cons jump
+  refine onward (m' := frame ⟨a,dest::st,mem⟩ own ret) (step_next (i := .push dest) p rfl)
+    (onward ?_ k)
+  simp only [EVM.step,frame,j,EVM.execute,EVM.ofStock,valid,ite_true]
+
 /-- A branch in a packed account uses the new destination. Check both
     possible successors against the mapping. The original PUSH width
     does not determine the size of the relocated instruction. -/
@@ -32,7 +109,7 @@ def mappedJump (page : List Nat) (loc : Nat → Option Nat)
   | some p, some d =>
     EVM.isDest page d &&
       match path page p [.push d, if conditional then .jumpi else .jump] with
-      | some q => !conditional || loc fall == some q
+      | some q => !conditional || (loc fall).any (edge page q)
       | none => false
   | _,_ => false
 
@@ -65,7 +142,8 @@ theorem mappedJump_ok {page loc pc dest fall conditional cd own ret mem st out}
       simp only [ite_true] at j ⊢
       cases test with
       | zero =>
-        refine onward ?_ (k q (eq_of_beq h))
+        obtain ⟨next,atNext,go⟩ := (Option.any_eq_true _ _).mp h
+        refine onward ?_ (edge_ok go (k next atNext))
         simp only [EVM.step,frame,j,EVM.execute,EVM.ofStock,ite_true]
       | succ n =>
         refine onward ?_ (k d to)
