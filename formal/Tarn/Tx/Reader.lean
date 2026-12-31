@@ -1675,8 +1675,9 @@ private def afterCall (t d a s : Expr) : MetaM (Option Expr) := do
     computed: one theorem for a whole table would hold every method. -/
 private def hoist (name : Name) (type h : Expr) : MetaM Expr := do
   let c ← Closure.mkValueTypeClosure (← instantiateMVars type) (← instantiateMVars h) (zetaDelta := false)
-  let decl := {name, levelParams := c.levelParams.toList, type := ShareCommon.shareCommon c.type,
-               value := ShareCommon.shareCommon c.value}
+  let (type,value) := ShareCommon.shareCommon' (c.type,c.value)
+  let decl := {name, levelParams := c.levelParams.toList, type, value}
+  Meta.resetCache
   if let some e ← addWithin (.thmDecl decl) then throw e
   return mkAppN (mkConst name c.levelArgs.toList) c.exprArgs
 
@@ -1869,10 +1870,18 @@ private def suspendedLists (suspended : List Listed) (us below : Expr) (skip : O
       mkLambdaFVars #[i] (mkApp us (mkApp2 (mkConst ``Nat.add) i (mkRawNatLit (j+1))))
     return {r with bs, us := tail, all, table, indexed := some eq}
 
+-- A turn can mention an earlier table state through many paths. Traverse
+-- the shared expression once when testing which locals remain live.
+private def freeIn (e : Expr) : FVarIdSet := (collectFVars {} e).fvarSet
+
 /-- Whether `e` has the list, and not only how many words it has. -/
 private def Listed.used (l : Listed) (e : Expr) : Bool :=
   let id := l.ws.fvarId!
-  l.table.any (e.containsFVar ·.xs.fvarId!) || e.containsFVar id && (e.replace fun t => if t.isAppOfArity ``List.length 2 && t.appArg! == l.ws then some (mkRawNatLit 0) else none).containsFVar id
+  let free := freeIn e
+  l.table.any (free.contains ·.xs.fvarId!) || free.contains id &&
+    (freeIn (e.replace fun t =>
+      if t.isAppOfArity ``List.length 2 && t.appArg! == l.ws then some (mkRawNatLit 0)
+      else none)).contains id
 
 /-- The lists before `e`. One that nothing uses any more is closed. -/
 private def Lists.before (l : Lists) (e : Expr) : Lists :=
@@ -2037,12 +2046,12 @@ private def besideTurn? (now : List Listed) (e s : Expr) : MetaM (Option Expr) :
 /-- What a linked end says without the list `ws` of the source. The bound of a
     word may still name it, as a proof does not say what it is about. -/
 private def lacks (ws to : Expr) (what : String) : MetaM Expr := do
-  unless to.containsFVar ws.fvarId! do return to
+  unless (freeIn to).contains ws.fvarId! do return to
   let bare := to.replaceFVar ws (natList [])
   unless ← isDefEq to bare do throwError what
   return bare
 private def withoutTable (xs to : Expr) : MetaM Expr := do
-  unless to.containsFVar xs.fvarId! do return to
+  unless (freeIn to).contains xs.fvarId! do return to
   let bare := to.replaceFVar xs (mkApp (mkConst ``Array.empty [0]) (mkConst ``U256))
   unless ← isDefEq to bare do throwError "a table is read and written by index, and handed over as `encoded [.ofWords (t.toList.map (·.val))]` or its words"
   return bare
@@ -2180,7 +2189,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           let now : List Listed := [{ws, bs, us, apart := true, ends := some (indexed i,mkRawNatLit w.base)}]
           let h ← linkAction cd hash eq {lists with now} s (turn.beta (#[i,whole ys ws] ++ nexts))
           let to ← without ws h "a turn uses its list other than to add a word"
-          if nexts.any (to.containsFVar ·.fvarId!) then throwError "a turn uses its list other than to add a word"
+          if nexts.any ((freeIn to).contains ·.fvarId!) then throwError "a turn uses its list other than to add a word"
           return (← mkLambdaFVars (#[i,ys,bs,us] ++ ks ++ #[s]) to,← mkLambdaFVars (#[i,ys,ws,bs,us] ++ nexts ++ ks ++ #[hk] ++ ho ++ #[s]) h)
     let opened ← opening rest
     -- After a `break` there are as many words as turns before it.
@@ -2263,7 +2272,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           let h ← linkAction cd hash eq {lists with now} s (turn.beta #[i,whole ys ws,next,out])
           let what := "a turn uses its list other than to add words, start it again and hand it over as bytes"
           let to ← bare ws h what
-          if [next,out].any (to.containsFVar ·.fvarId!) then throwError what
+          if [next,out].any ((freeIn to).contains ·.fvarId!) then throwError what
           return (← mkLambdaFVars #[i,ys,bs,us,k,o,s] to,
             ← mkLambdaFVars (#[i,ys] ++ ws.toArray ++ #[bs,us,next,out,k,o] ++ is ++ #[hn,ho,s]) h)
       let (R,hr) ← known fun is more => withLocalDeclD `s own fun s => do
@@ -2280,7 +2289,8 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         -- Name that frame by the loop result, as Grow.run does on return.
         let (to,h) ← do
           let some l := parent | pure (to,h)
-          let true := to.containsFVar l.bs.fvarId! || to.containsFVar l.us.fvarId!
+          let free := freeIn to
+          let true := free.contains l.bs.fvarId! || free.contains l.us.fvarId!
             | pure (to,h)
           let resume ← withLocalDeclD `a lower fun a => do
             let tail ← withLocalDeclD `j nat fun j => mkLambdaFVars #[j] (mkApp a (mkApp (mkConst ``Nat.succ) j))
@@ -2336,7 +2346,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       let to ← match ws with
         | some ws => without ws h "a loop goes on with a list only to add words, start it again and hand it over as bytes"
         | none => return unpaired (← inferType h).appArg!.headBeta
-      if nexts.any (to.containsFVar ·.fvarId!) then throwError what
+      if nexts.any ((freeIn to).contains ·.fvarId!) then throwError what
       return to
     match words with
     | none =>
@@ -2388,7 +2398,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let list := toTypeExpr (List Nat)
     -- An instance keeps the state as the loop had it before its lanes went.
     let src ← Core.transform src (pre := fun e => do
-      if e.isAppOf ``Link.Lane.get && !e.hasLooseBVars && e.containsFVar t.xs.fvarId! then return .visit (← whnf e)
+      if e.isAppOf ``Link.Lane.get && !e.hasLooseBVars && (freeIn e).contains t.xs.fvarId! then return .visit (← whnf e)
       return .continue)
     let f ← withLocalDeclD `m (mkConst ``Nat) fun m => withLocalDeclD `ws list fun ws => do
       mkLambdaFVars #[m,ws] ((unpaired src).replace fun e =>
@@ -3159,6 +3169,13 @@ private def addressTurn (e : Expr) : MetaM (Option Simp.Result) := do
     let body := turn.beta #[i]
     let some addr := body.find? fun a => a.isAppOfArity ``wadd 2 &&
       a.appArg!.isAppOfArity ``wmul 2 && (a.appArg!.appFn!.appArg! == i || a.appArg!.appArg! == i) | return none
+    -- A table index must stay related to the loop test. Replacing it
+    -- with a fresh carried word would discard the upper bound.
+    if (body.find? fun t =>
+      ((t.isAppOfArity ``Link.peek 2 || t.isAppOfArity ``FromPure.tableWord 2) &&
+        (t.appArg!.find? (· == addr)).isSome) ||
+      (t.isAppOfArity ``Link.poke 3 && (t.appFn!.appArg!.find? (· == addr)).isSome)).isSome then
+      return none
     let left := addr.appArg!.appArg! == i
     let start := addr.appFn!.appArg!
     let scale := if left then addr.appArg!.appFn!.appArg! else addr.appArg!.appArg!
@@ -3749,7 +3766,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     (first : Array Name := #[]) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let most ← joinAfter
-  let (value,proof) ← liftTermElabM do
+  let (value,proof) ← liftTermElabM <| withCurrHeartbeats do
     let handlers := methods.map (·.1)
     let at_ (h : Name) := (methods.find? (·.1 == h)).map (·.2)
     -- The table names every handler, and is no root of its own.
@@ -3803,7 +3820,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     for n in (accessors.getState (← getEnv)) ++ decls ++ replied ++
         #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``CallArray.slice,``CallArray.wordAt,``Element.read,``instElementU256,``instElementBytes32,``instElementAddress,``signExtend] ++ casts do
       rules ← rules.addDeclToUnfold n
-    let config : Simp.Config := {maxSteps := if delayed.isEmpty then 1000000 else 6000000}
+    let config : Simp.Config := {implicitDefEqProofs := delayed.isEmpty, maxSteps := if delayed.isEmpty then 1000000 else 6000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
     let mut full := rules
     for n in delayed do full ← full.addDeclToUnfold n
@@ -3882,14 +3899,29 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       let r ← if some_ && Joining.copied r.expr > most || !some_ && !early then pure r else
         effort.set {again := true}
         pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+      -- Check large closed transformations as separate declarations.
+      -- The kernel can release its cache for each pass before checking
+      -- the next, and later passes refer to the proofs by name.
+      let lifted := handlers.isEmpty && rulesABI.contains ``FromPure.start
+      let stage (label : Name) (lhs : Expr) (result : Simp.Result) : MetaM Simp.Result := do
+        unless lifted && result.proof?.isSome do return result
+        Meta.resetCache
+        let thm ← unused (name ++ `specialized ++ label)
+        withCurrHeartbeats <| Read.checkEquation thm (ShareCommon.shareCommon lhs) (ShareCommon.shareCommon result.expr) (← result.getProof)
+        return {expr := result.expr, proof? := some (mkConst thm)}
+      let r ← stage `control e r
       let r ← if delayed.isEmpty then pure r else do
         let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})
-        r.mkEqTrans t
+        r.mkEqTrans (← stage `scalar r.expr t)
       let r ← if !(r.expr.find? fun x => x.isAppOf ``Array.replicate ||
           (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome then pure r else do
-        let words ← FromPure.wordLoops r.expr
-        let memory ← FromPure.memory words.expr
-        let passes ← FromPure.expandPasses memory.expr
+        let check (p : Expr) : MetaM Expr := do
+          unless lifted do return p
+          let n ← unused (name ++ `specialized ++ `loop)
+          withCurrHeartbeats <| hoist n (← inferType p) p
+        let words ← stage `words r.expr (← FromPure.wordLoops r.expr check)
+        let memory ← stage `memory words.expr (← FromPure.memory words.expr)
+        let passes ← stage `passes memory.expr (← FromPure.expandPasses memory.expr)
         r.mkEqTrans (← words.mkEqTrans (← memory.mkEqTrans passes))
       -- Allocate before the first use, including the bounds check that
       -- precedes a read or write. Subsequent uses share the same table.
@@ -3897,8 +3929,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let pre (e : Expr) : Simp.SimpM Simp.Step := do
           if let some r ← replicated e then return .visit r
           return .continue
-        let (t,_) ← Simp.main r.expr (← Simp.mkContext config) (methods := {base with pre})
-        pure ({expr := t.expr,proof? := some (← mkEqTrans (← r.getProof) (← t.getProof))} : Simp.Result)
+        let (t,_) ← withCurrHeartbeats <| Simp.main r.expr (← Simp.mkContext config) (methods := {base with pre})
+        r.mkEqTrans (← stage `cells r.expr t)
       if ← isTracingEnabledFor `Tarn.reader then
         let s ← effort.get
         let nodes ← (ShareCommon.shareCommon' r.expr).numObjs
@@ -3958,7 +3990,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
   let (value,proof) ← if !(value.find? fun t => t.isAppOfArity ``Link.loop 5 && ((t.getArg! 3).find? (·.isAppOf ``wmul)).isSome).isSome then pure (value,proof) else
-    liftTermElabM do
+    liftTermElabM <| withCurrHeartbeats do
       let pre (e : Expr) : Simp.SimpM Simp.Step := do
         if let some r ← addressTurn e then return .done r
         return .continue
@@ -3967,12 +3999,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
   -- Once all method arguments are in place, try a definitionally equal
   -- straight body. The kernel checks the same equation against the result.
   let value ← if !(value.find? (·.isAppOf ``Link.loop)).isSome then pure value else
-    liftTermElabM <| Meta.transform value (pre := fun e => do
+    liftTermElabM <| withCurrHeartbeats <| Meta.transform value (pre := fun e => do
       if let some flat ← fixedTurns e then return .done flat
       return .continue)
   let spec := name ++ `specialized
-  liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
-  liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
+  liftCoreM <| withCurrHeartbeats <| addDecl (.defnDecl {info with name := spec, value})
+  liftTermElabM <| withCurrHeartbeats <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
 
 /-- How many nodes of a graph one declaration looks up in its trie. -/
 private def lookups := 1024
@@ -4032,7 +4064,7 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
     definitions of their own, each with the next behind it: Lean's compiler goes
     about six calls deeper for every element of a list that is written out. For
     the body it goes deeper with every part, and less than one call for each. -/
-def addRead (name ap : Name) : MetaM Unit := do
+def addRead (name ap : Name) : MetaM Nat := do
   let entry ← match DAG.lowerMany (← unsafe evalExpr DAG.Arms (mkConst ``DAG.Arms) (mkConst ap)) with
     | .ok (entry,_) => pure entry
     | .error msg => throwError msg
@@ -4051,6 +4083,7 @@ def addRead (name ap : Name) : MetaM Unit := do
       add part (toTypeExpr (List Kernel.Node)) rest
       rest := mkConst part
   add name (mkConst ``DAG.Entry) (mkApp2 (mkConst ``DAG.Entry.mk) rest (toExpr entry.body))
+  return nodes.size
 
 /-- The nodes of `read` as a trie, that it holds them, and its lists. -/
 private def addGraph (read : Name) : MetaM (Expr × Expr × Lists) := do
@@ -4072,6 +4105,7 @@ private def linkCreate (name source : Name) : MetaM Unit := do
   let list := toTypeExpr (List Nat)
   let lhs := mkConst source
   let read := mkConst (name ++ `read)
+  Meta.resetCache
   let (graph,ok,lists) ← addGraph (name ++ `read)
   let whole ← joins source
   let proof ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args =>
@@ -4217,7 +4251,11 @@ private partial def compareTurns (base : Name) (lhs rhs : Expr) : MetaM Expr := 
   for z in xs[offset+2:] do h ← mkCongrFun h z
   prove h
 
-private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : MetaM Unit := do
+/-- On large entries, serialize the source action proof before checking
+    its loop equations against the trie. The importing module applies
+    the theorem to the same four arguments as the unsplit proof. -/
+private def linkEntry (name source : Name) (link : Name) (doors : Array Door)
+    (bodyOnly := false) : MetaM Unit := do
   let lhs := mkConst source
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
@@ -4229,7 +4267,14 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : 
     | some n, none => mkApp2 (mkConst ``DAG.Entry.runData) read n
     | none, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
     | some n, some c => mkApp3 (mkConst ``DAG.Entry.runBoth) read (mkConst c) n
-  let (graph,ok,lists) ← addGraph (name ++ `read)
+  Meta.resetCache
+  let body := link ++ `actions
+  let staged := (← getEnv).contains body && !bodyOnly
+  let (graph,ok,lists) ← if staged then
+      pure (mkConst (name ++ `read.graph),mkConst (name ++ `read.valid),none)
+    else do
+      let (graph,ok,lists) ← addGraph (name ++ `read)
+      pure (graph,ok,some lists)
   let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
@@ -4237,21 +4282,63 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : 
       let data := mkApp3 (mkConst ``Extra.mk) nil ((image.map mkConst).getD nil)
         ((words.map fun n => mkApp2 (mkConst ``ownData) n cd).getD nil)
       let run := (← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,graph,cd,hash,pre,data])).map (·.headBeta)
-      let h ← linkAction cd hash eq lists pre lhs (run.map ({run := ·, part := link, doors, whole}))
+      Meta.resetCache
+      let args := #[cd,hash,eq,pre]
+      let h ← match lists with
+        | none => pure (mkAppN (mkConst body) args)
+        | some l => linkAction cd hash eq l pre lhs (run.map ({run := ·, part := link, doors, whole}))
+      if bodyOnly then return ← mkLambdaFVars args h
       let h ← if let some target := run then do
           let mid := (← inferType h).appArg!
           if (mid.find? (·.isAppOf ``DAG.grow)).isSome then
+            let h ← if staged then pure h else hoist (← unused (link ++ `body)) (← inferType h) h
             pure (eqTrans (mkApp2 lhs cd pre) mid target h (← compareTurns (link ++ `turn) mid target))
           else pure h
         else pure h
-      mkLambdaFVars #[cd,hash,eq,pre] h
+      mkLambdaFVars args h
+  if bodyOnly then
+    discard <| hoist body (← inferType proof) proof
+    return
   let linked := match words,image with
     | none, none => mkAppN (mkConst ``DAG.linked) #[read,graph,ok,lhs,proof]
     | some n, none => mkAppN (mkConst ``DAG.linkedData) #[read,graph,ok,n,lhs,proof]
     | none, some c => mkAppN (mkConst ``DAG.linkedImage) #[read,graph,ok,mkConst c,lhs,proof]
     | some n, some c => mkAppN (mkConst ``DAG.linkedBoth) #[read,graph,ok,mkConst c,n,lhs,proof]
+  Meta.resetCache
   let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
+  Meta.resetCache
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
+
+private def finishEntry (name source link : Name) (doors : Array Door) : CommandElabM Unit := do
+  let id := mkIdent (`_root_ ++ name)
+  let body := mkIdent (`_root_ ++ name ++ `read)
+  liftTermElabM <| withCurrHeartbeats <| linkEntry name source link doors
+  let eq := mkIdent (`_root_ ++ name ++ `stdCore)
+  let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
+  let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
+  elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
+      $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+
+/-- For a large lifted entry, check the equation in the importing module.
+    The graph is already available to the exporter. The bytecode proof
+    still has to use the checked equation for the original declaration. -/
+initialize pendingLinks : SimplePersistentEnvExtension Name (Array Name) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+def finishLink (name : Name) : CommandElabM Unit := do
+  let env ← getEnv
+  if (pendingLinks.getState env).contains name && !env.contains (name ++ `stdCore) then
+    finishEntry name (name ++ `specialized) (name ++ `link) #[]
+
+elab "tx_actions " f:ident : command => withRoom (serial := true) do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let env ← getEnv
+  if (pendingLinks.getState env).contains name && !env.contains (name ++ `link.actions) then
+    liftTermElabM <| withCurrHeartbeats <|
+      linkEntry name (name ++ `specialized) (name ++ `link) #[] (bodyOnly := true)
+
+elab "tx_link " f:ident : command => withRoom (serial := true) do
+  finishLink (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f)
 
 /-- Read the entry `f` and prove its equation. The link of each method in
     `doors` is a theorem of its own. -/
@@ -4281,16 +4368,14 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
     else specializeTx name #[] #[]
     pure (name ++ `specialized)
   else pure name
-  liftTermElabM <| checkControl source
-  let id := mkIdent (`_root_ ++ name)
+  liftTermElabM <| withCurrHeartbeats <| checkControl source
   let normalized := mkIdent (`_root_ ++ source)
-  let body := mkIdent (`_root_ ++ name ++ `read)
   let ap := mkIdent (`_root_ ++ name ++ `ap)
   let numbers := doors.map fun d => (quote d.selector : TSyntax `num)
   let methods := doors.map fun d => (⟨d.at_⟩ : Ident)
   elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized [$[$numbers $methods],*]))
   if (← get).messages.hasErrors then return
-  liftTermElabM <| addRead (name ++ `read) (name ++ `ap)
+  let size ← liftTermElabM <| withCurrHeartbeats <| addRead (name ++ `read) (name ++ `ap)
   unless (← get).messages.hasErrors do
     if create then
       -- Wrappers are normalized before, by tx_constructor.
@@ -4299,19 +4384,21 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         throwError "a constructor cannot embed initcode, its image is the runtime"
       liftTermElabM <| linkCreate name source
       return
-    liftTermElabM <| linkEntry name source (link.getD (name ++ `link)) doors
-    let eq := mkIdent (`_root_ ++ name ++ `stdCore)
-    let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
-    let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
-    elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
-        $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+    if size > 8 * lookups && doors.isEmpty && link.isNone &&
+        used.contains ``View.toTx && used.contains ``liftM then
+      modifyEnv fun env => pendingLinks.addEntry env name
+      return
+    finishEntry name source (link.getD (name ++ `link)) doors
 
 @[command_elab plainKernel] def txKernel : CommandElab := fun stx => withRoom (readEntry stx[1]) (serial := true)
 
 /-- The bytes that have to follow the code of an entry, for the exporter. -/
 elab "embedded_image% " f:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f
-  return match ← DAG.runImage (name ++ `stdCore) with
+  let image ← if (pendingLinks.getState (← getEnv)).contains name then
+      embedded (← getConstInfo (name ++ `specialized)).value!
+    else DAG.runImage (name ++ `stdCore)
+  return match image with
     | some c => mkConst c
     | none => toExpr ([] : List Nat)
 

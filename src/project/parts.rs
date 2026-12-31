@@ -117,10 +117,21 @@ impl Parts {
         part(&self.witness, i)
     }
 
+    // The action proof can be as large as the comparison of its loops
+    // with the trie. Serialize them in separate processes before Data.
+    // For a small entry both commands find the equation in Main.
+    fn source(&self) -> [(String, String); 2] {
+        let actions = format!("{}.Actions", self.witness);
+        let header = format!("{MADE} Do not edit. -/\n");
+        let first = format!("{header}import Main\nimport Tarn.Tx.Reader\n\ntx_actions {}\n", self.entry);
+        let second = format!("{header}import {actions}\n\ntx_link {}\n", self.entry);
+        [(actions, first), (format!("{}.Source", self.witness), second)]
+    }
+
     fn text(&self, i: usize) -> String {
         let Self { witness, space, entry, names, .. } = self;
         let before = if i == 0 {
-            format!("import Main\nimport {}\nimport Tarn.Tx.Segments", code(witness))
+            format!("import {witness}.Source\nimport {}\nimport Tarn.Tx.Segments", code(witness))
         } else {
             format!("import {}", self.part(0))
         };
@@ -128,6 +139,11 @@ impl Parts {
     }
 
     fn write(&self, i: usize) -> Result<()> {
+        if i == 0 {
+            for (module, text) in self.source() {
+                write_changed(&audit::module_path(&module).to_string_lossy(), &text)?;
+            }
+        }
         write_changed(&audit::module_path(&self.part(i)).to_string_lossy(), &self.text(i)).map(drop)
     }
 
@@ -173,6 +189,12 @@ impl Parts {
                 }
             }
             return Ok(modules(&self.witness));
+        }
+        for (module, text) in self.source() {
+            let file = audit::module_path(&module);
+            if !file.is_file() || fs::read_to_string(&file)? != text {
+                return again(file, "differs from the generated source equation");
+            }
         }
         let last = last(&self.witness);
         if last == 0 {
@@ -280,6 +302,8 @@ pub(super) fn modules(witness: &str) -> Vec<String> {
     let mut modules = vec![];
     if data(witness) != witness {
         modules.push(code(witness));
+        modules.push(format!("{witness}.Actions"));
+        modules.push(format!("{witness}.Source"));
         modules.extend((0..=last(witness)).map(|i| part(witness, i)));
     }
     if let Ok(Some(facets)) = facets::read() {
@@ -344,6 +368,10 @@ mod tests {
     #[test]
     fn siblings_import_only_the_common_data() {
         let p = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(), names: "".into(), bundle: vec![] };
+        let [(_, actions), (_, source)] = p.source();
+        assert!(actions.ends_with("\ntx_actions dispatch\n"));
+        assert!(source.ends_with("import Witness.Actions\n\ntx_link dispatch\n"));
+        assert!(p.text(0).contains("import Witness.Source\nimport Witness.Code\n"));
         assert_eq!(shard_count("info: Witness/Data.lean:8:0: Tx check shards 3\n").unwrap(), 3);
         assert!(shard_count("Tx check shards 0").is_err());
         assert!(shard_count("Tx check shards 3x").is_err());

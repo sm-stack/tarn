@@ -203,7 +203,23 @@ private def forwardLane (e : Expr) : MetaM (Option Simp.Result) := do
   let some (_,_,rhs) := (← inferType h).eq? | return none
   return some {expr := rhs,proof? := some h}
 
-private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
+/-- Work accumulated since the last checked loop equation. Charge only
+    the local turn, never the remaining program under its continuation.
+    A small number of large turns and a long chain of tiny ones both
+    need boundaries. Shared arithmetic is counted once per turn. -/
+private structure Pending where
+  turns : Nat := 0
+  nodes : Nat := 0
+
+private def Pending.cut (pending : IO.Ref Pending) (body : Expr) : MetaM Bool := do
+  let prev ← pending.get
+  let turns := prev.turns + 1
+  let nodes := prev.nodes + (← (ShareCommon.shareCommon' body).numObjs)
+  let full := turns ≥ 8 || nodes ≥ 8192
+  pending.set (if full then {} else ⟨turns,nodes⟩)
+  return full
+
+private partial def lower (check : Expr → MetaM Expr) (pending : IO.Ref Pending) (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
   let base := Simp.mkDefaultMethodsCore #[]
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
     -- A closed selector can discard a whole ROM read. Do this before
@@ -220,7 +236,7 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
     let env ← getEnv
     let typed := stateType env state
     if typed == state then return .continue
-    let init' ← lower ctx #[] init
+    let init' ← lower check pending ctx #[] init
     let (b,h) ← encode state init'.expr
     let h ← mkEqTrans h (← mkEqSymm (← init'.getProof))
     let get ← withLocalDeclD `x typed fun x => mkLambdaFVars #[x] (decode env state x)
@@ -232,13 +248,17 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
         let more ← old.zipWithM (fun k target => do
           let via ← mkAppM ``Link.via #[get,k]
           pure ({state,get,k,target,via} : Edge)) fresh
-        let r ← lower ctx more (turn.beta (#[i,decode env state a] ++ old))
+        let r ← lower check pending ctx more (turn.beta (#[i,decode env state a] ++ old))
         let rhs := r.expr.replace fun z => (more.find? (·.via == z)).map (·.target)
         -- Arithmetic may share the same product through many projections.
         -- Visit each subterm once when testing for an escaping continuation.
         let free := (collectFVars {} rhs).fvarSet
         if old.any (free.contains ·.fvarId!) then throwError "a loop continuation escapes a turn"
         return (← mkLambdaFVars (#[i,a] ++ fresh) rhs,← mkLambdaFVars (#[i,a] ++ old) (← r.getProof))
+    -- Check the local turn before lowering its continuation. Hoisting
+    -- the whole equality would duplicate the rest of the program in
+    -- every preceding theorem.
+    let step ← check step
     let proof ← mkAppM (if breaks then ``filled_eq else ``loop_eq) #[get,n,init,b,turn,body,rest,h,step]
     let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a loop equation"
     -- The initial state and body already have their own equality proofs.
@@ -246,13 +266,18 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
     -- the continuation sees the new decoded argument. Revisiting the
     -- full right side duplicates every nested turn under fresh binders.
     Meta.resetCache
-    let after ← lower ctx edges rhs.appArg!
-    let count ← lower ctx #[] n
+    let after ← lower check pending ctx edges rhs.appArg!
+    let count ← lower check pending ctx #[] n
     let fn := mkApp rhs.getAppFn typed
     let joined ← if count.expr == n then mkCongrArg rhs.appFn! (← after.getProof) else do
       let same ← mkCongrArg fn (← count.getProof)
       mkCongr (← mkCongrFun (← mkCongrFun same b) body) (← after.getProof)
-    return .done {expr := mkApp4 fn count.expr b body after.expr,proof? := some (← mkEqTrans proof joined)}
+    let eq ← mkEqTrans proof joined
+    let eq ← if ← Pending.cut pending body then do
+        Meta.resetCache
+        check eq
+      else pure eq
+    return .done {expr := mkApp4 fn count.expr b body after.expr,proof? := some eq}
   let post (e : Expr) : Simp.SimpM Simp.Step := do
     -- A named initializer can be written and then read by a scalar turn
     -- before the first loop carrying the array. Encode that first write
@@ -271,9 +296,9 @@ private partial def lower (ctx : Simp.Context) (edges : Array Edge) (source : Ex
     base.post e
   return (← Simp.main source ctx (methods := {base with pre, post})).1
 
-def wordLoops (e : Expr) : MetaM Simp.Result := do
+def wordLoops (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result := do
   let rules ← (← ({} : SimpTheorems).addConst ``get).addConst ``getValue
-  lower (← Simp.mkContext {maxSteps := 1000000, singlePass := true} (simpTheorems := #[rules])) #[] e
+  lower check (← IO.mkRef {}) (← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false} (simpTheorems := #[rules])) #[] e
 
 private def resultOf (proof : Expr) : MetaM Simp.Result := do
   let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a word operation equation"
@@ -358,7 +383,7 @@ def memory (e : Expr) : MetaM Simp.Result := do
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access t then return .visit r
     return .continue
-  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true}) (methods := {pre})).1
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false}) (methods := {pre})).1
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/
@@ -392,7 +417,7 @@ def expandPasses (e : Expr) : MetaM Simp.Result := do
   let post (x : Expr) : Simp.SimpM Simp.Step := do
     if let some r ← splitPass? x then return .done r
     return .continue
-  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true}) (methods := {post})).1
+  return (← Simp.main e (← Simp.mkContext {maxSteps := 1000000, singlePass := true, implicitDefEqProofs := false}) (methods := {post})).1
 
 private def buffered (ps : Expr) : MetaM (Option Simp.Result) := do
   let mut rest := ps

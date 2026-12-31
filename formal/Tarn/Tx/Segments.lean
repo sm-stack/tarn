@@ -654,6 +654,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   if ← Resume.checkShard then return
   unless ← Resume.missing `bytecode do throwErrorAt source "a module imported here has stated bytecode already"
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
+  Read.finishLink src
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
   let read := src ++ `read
   let value : CommandElabM Entry := liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) (mkCIdent read)
