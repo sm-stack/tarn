@@ -318,6 +318,8 @@ private def notBytes {α : Type} (e : Expr) : MetaM α := do
   if e.isAppOfArity ``replyBytes 1 then
     throwError "the bytes of a reply are written once their length is known: `let n ← replySize r.2` and `Core.req (decide (n < 2^64)) []` before them"
   if e.isAppOfArity ``DAG.packed 4 then throwError "what `Tx.forward` gives is the whole input of a call. `encoded` lays out any number of `bytes`"
+  if e.isAppOfArity ``DAG.held 2 && e.appArg!.isAppOfArity ``DAG.listed 1 then
+    throwError "a word list needs wordsBytes before it can be used as bytes"
   if e.isFVar then throwError "a list that a method holds is not bytes to write, unless a loop wrote it. `Tx.relay` returns a whole reply"
   throwError "bytes are made of words, bytes of the calldata or of a reply and the list that a loop wrote, not {nameOf e}"
 
@@ -2756,10 +2758,11 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         if !t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome then
           throwError "no rule for a second loop between one that writes a list and a place where paths meet. Hand the list over before it"
       unless mine do return ← openLoop type n init turn rest breaks (words.map (·.1))
-    if let some (words,_) := words then
+    if let some (words,count) := words then
       let w::more ← lists.loops.get | throwError "the graph has no loop for this one"
       lists.loops.set more
-      unless (partOf init 1).isAppOf ``List.nil do
+      -- Only a single list can have the fixed header of a packed byte buffer.
+      if count == 1 && !(partOf init 1).isAppOf ``List.nil then
         let h ← packedLoop words n init turn rest w
         let some t := run | return h
         let h ← hoist (← unused (t.part ++ `packed)) (← inferType h) h

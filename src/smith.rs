@@ -166,14 +166,17 @@ impl Case {
         out + &if effect == "return" { format!("\nreturnBytes ({whole})") } else { format!("\nlet h ← hashBytes ({whole})\nreturnBytes (wordsBytes [h])") }
     }
 
-    /// The method, called `name`, and its entry.
+    fn route(name: &str) -> String {
+        format!("{name} \"{name}(address,uint256,uint256[],bytes,(uint256,uint256))(bytes32)\"")
+    }
+
+    fn method(self, name: &str) -> String {
+        format!("def {name} (to : Address) (n : U256) (xs : CallArray U256) (data : Tarn.Tx.CallBytes) (p : Pair) : Tx (List Nat) := tarn_do\n  {}\n",
+            indent(&self.body(), 2))
+    }
+
     fn source(self, name: &str) -> String {
-        format!(
-            "@[external \"{name}(address,uint256,uint256[],bytes,(uint256,uint256))(bytes32)\"]\n\
-             def {name} (to : Address) (n : U256) (xs : CallArray U256) (data : CallBytes) (p : Pair) : Tx (List Nat) := tarn_do\n  {}\n\
-             contract {name}_entry [{name}]\n",
-            indent(&self.body(), 2)
-        )
+        format!("{}contract {name}_entry [{}]\n", self.method(name), Self::route(name))
     }
 }
 
@@ -224,7 +227,7 @@ const NO_LAYOUT: &str = "the optimizer exited with 1";
 /// The gaps by what a refusal says, from the design of the next phases. What
 /// none of these says is no known refusal, and `hold` fails on it: Lean says of
 /// a timeout or of a wrong source what it says of a gap.
-const CAUSES: [(&str, &str); 16] = [
+const CAUSES: [(&str, &str); 17] = [
     ("a loop writes a list while a table is there", "K1"),
     ("a list was handed over with other bytes behind it before", "K2"),
     ("a loop makes a table while a list or another table is there", "K4"),
@@ -232,6 +235,7 @@ const CAUSES: [(&str, &str); 16] = [
     ("up to a count", "N1"),
     ("a turn adds words to the end of its list", "R3"),
     ("a loop makes a table from an empty one", "R3"),
+    ("a word list needs wordsBytes", "R3"),
     ("No two of its paths meet", "R4a"),
     ("a loop writes a list that nothing takes", "R4b"),
     ("a loop writes at most two lists", "R2"),
@@ -307,15 +311,15 @@ fn ledger() -> BTreeMap<String, Status> {
 fn work(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_BIN_EXE_tarn")).parent().unwrap().parent().unwrap().join("smith").join(name);
     let _ = fs::remove_dir_all(&dir);
-    for part in ["formal", "out"] { fs::create_dir_all(dir.join(part)).unwrap(); }
-    fs::copy(root().join("src/lean-toolchain"), dir.join("src/lean-toolchain")).unwrap();
+    for part in ["src", "out"] { fs::create_dir_all(dir.join(part)).unwrap(); }
+    fs::copy(root().join("formal/lean-toolchain"), dir.join("src/lean-toolchain")).unwrap();
     dir
 }
 
 /// What Lean says of a file, a message in JSON a line. Exit code 1 is an error
 /// in the source, which can be a refusal. A panic or a signal gives another one.
 fn lean(dir: &Path, file: &str) -> String {
-    let out = Command::new("lean").current_dir(dir).env("LEAN_PATH", root().join("src/.lake/build/lib/lean"))
+    let out = Command::new("lean").current_dir(dir).env("LEAN_PATH", root().join("formal/.lake/build/lib/lean"))
         .env("LEAN_ABORT_ON_PANIC", "1").args(["--json", file]).output().expect("lean of the pinned toolchain");
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(matches!(out.status.code(), Some(0 | 1)), "Lean ended with {} on {file}: {said}{}", out.status, String::from_utf8_lossy(&out.stderr));
@@ -661,12 +665,12 @@ fn prove(some: &[Case]) -> Result<u64, String> {
     let head = include_str!("../tests/smith/Head.lean").split_once("/-- As TxExport").expect("the part that lays out").0;
     let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
     let names: Vec<_> = (0..some.len()).map(|i| format!("c{i}")).collect();
-    let methods: String = some.iter().zip(&names).map(|(case, name)| case.source(name).split_once("contract").unwrap().0.to_string()).collect();
+    let methods: String = some.iter().zip(&names).map(|(case, name)| case.method(name)).collect();
     write("Tarn.toml", "name = \"smith\"\nentry = \"dispatch\"\noptimizer_runs = 200\n");
-    write("src/Main.lean", &format!("{}{methods}contract dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.join(", ")));
+    write("src/Main.lean", &format!("{}{methods}contract dispatch [{}]\n", head.replace("import Tarn.Tx.Generate\n", ""), names.iter().map(|name| Case::route(name)).collect::<Vec<_>>().join(", ")));
     write("src/lakefile.toml", &format!(
         "name = \"smith\"\ndefaultTargets = [\"Statements\"]\n\n[[require]]\nname = \"tarn\"\npath = {:?}\n\n[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\"]\n",
-        root().join("src")
+        root().join("formal")
     ));
     write("src/Statements.lean",
         "import Main\nimport Witness\nimport Tarn.Tx.Segments\nopen Tarn.Tx\nnamespace Verified\ntx_segments dispatch code witness cuts states\n\
