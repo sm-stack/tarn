@@ -93,6 +93,21 @@ const LIBRARY: &[Pin] = &[
         "965e4ff06d96c7b2ad3fba48c41391d764fa0fac14f99ee36273cdb0b0370c2f",
         Optional,
     ),
+    (
+        "Surface/AbiRead",
+        "4c41d84c83e34d757c7e74219c033e80a3035f5c6155c03401b32e72e1b6e768",
+        Plain,
+    ),
+    (
+        "SolidityABI",
+        "c09206f41062816c04091e7eb2ca74967e9230b4f026cbe0b68dd2a7740f5424",
+        Plain,
+    ),
+    (
+        "Surface/Dispatch",
+        "c883824e1518528f2ccc50a753905acd3550fb58990ecc4e73a89e5ad5bfdc25",
+        Optional,
+    ),
 ];
 
 // These files implement the elaborators prohibited in user source.
@@ -129,7 +144,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/PreludeSpec",
-        "301883308b7e5edefe309e0a80d05c068f2d39ce8e28fcb50f7fe10874cfbd8c",
+        "ade4c504574d74624ae7c344d3262e42a76e7cfaf91839e355640804fc9c2654",
         HashOnly,
     ),
     (
@@ -150,16 +165,6 @@ pub const SURFACE: &[Pin] = &[
     (
         "Surface/StdDo",
         "1a4f9cebba539977ce40ce16a5e9af6a1c01952689f8cba491379dedfd10f2dd",
-        HashOnly,
-    ),
-    (
-        "Surface/Dispatch",
-        "be7769bc0763f4f558f72a9014cbfeeff317ed11ad47b4e62f817082f95ca740",
-        HashOnly,
-    ),
-    (
-        "SolidityABI",
-        "c09206f41062816c04091e7eb2ca74967e9230b4f026cbe0b68dd2a7740f5424",
         HashOnly,
     ),
     (
