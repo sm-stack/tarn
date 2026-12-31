@@ -247,3 +247,16 @@ open Tarn.Tx.DAG in
 
 /-- info: 'Tarn.Tx.DAG.Lead.lies_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.Lead.lies_ok
+
+-- The loop stops at the lesser of a fixed limit and an array length.
+-- Reversing the arms can select an unbounded word.
+open Tarn.Tx.DAG in
+#guard Id.run do
+  let c := bare [.wvar 0,.num 21,.op .lt [1,0],.ite 2 1 0,.ite 2 0 1,.num 8,.ite 0 1 5]
+  let capped := bounds c [] 2 3
+  let reversed := bounds c [] 2 4
+  let choice := bounds c [] 2 6
+  return capped.hi == 21 && reversed.hi == Tarn.W-1 && choice.lo == 8 && choice.hi == 21
+
+/-- info: 'Tarn.Tx.DAG.bounds_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.bounds_ok

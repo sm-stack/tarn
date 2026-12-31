@@ -347,10 +347,18 @@ def plain (c : Ctx) (fs : List Nat) (n : Nat) : Bounds :=
   | some (.num m) => ⟨m,m⟩
   | _ => cond (elem n fs) ⟨0,2^160-1⟩ .any
 
+/-- A choice between two words stays in the interval containing both.
+    For a minimum, either upper bound suffices even if the other word
+    is a loop result with no known bound. -/
+def Bounds.select (c : Ctx) (t x y : Nat) (a b : Bounds) : Bounds :=
+  ⟨min a.lo b.lo, if x < t ∧ y < t ∧ c.node t = some (.op .lt [x,y]) then min a.hi b.hi else max a.hi b.hi⟩
+
 /-- The same with how the node is made, where `of` is of its operands. -/
 def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bounds :=
   let s := plain c fs n
   let made := match c.node n with
+    | some (.ite t x y) =>
+      cond (Nat.blt t n && Nat.blt x n && Nat.blt y n) (Bounds.select c t x y (of x) (of y)) .any
     | some (.op o [x]) => cond (Nat.blt x n) (Bounds.one o (of x)) .any
     | some (.op o [x,y]) => cond (Nat.blt x n && Nat.blt y n) (Bounds.two o (of x) (of y)) .any
     | _ => .any
@@ -359,7 +367,7 @@ def Bounds.own (c : Ctx) (fs : List Nat) (of : Nat → Bounds) (n : Nat) : Bound
 def Bounds.operands (c : Ctx) (n : Nat) : List Nat :=
   match c.node n with
   | some (.op _ [x]) => [x]
-  | some (.op _ [x,y]) => [x,y]
+  | some (.op _ [x,y]) | some (.ite _ x y) => [x,y]
   | _ => []
 
 /-- What is known of the words `ws`: from the words that they are made of, no
@@ -457,6 +465,31 @@ private theorem own_ok {of : Nat → Bounds} (all : ∀ i, (of i).Has (value g c
   unfold Bounds.own
   refine made ?_
   split
+  · rename_i t x y nd
+    cases ok : Nat.blt t n && Nat.blt x n && Nat.blt y n
+    · exact .any (lt n)
+    simp only [Bool.and_eq_true,Nat.blt_eq] at ok
+    have den : value g cd e n = if value g cd e t = 0 then value g cd e y else value g cd e x :=
+      Kernel.den_ite P cd.toCall Kernel.noLoops e g (ctx_node hc nd) ok.1.1 ok.1.2 ok.2
+    obtain ⟨xl,xh⟩ := all x
+    obtain ⟨yl,yh⟩ := all y
+    simp only [Bool.cond_true,Bounds.Has,Bounds.select,den]
+    have lowX := Nat.le_trans (Nat.min_le_left _ (of y).lo) xl
+    have lowY := Nat.le_trans (Nat.min_le_right (of x).lo _) yl
+    rcases Decidable.em (x < t ∧ y < t ∧ (bare g).node t = some (.op .lt [x,y])) with cap | cap
+    · have test : value g cd e t = if value g cd e x < value g cd e y then 1 else 0 :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc cap.2.2)
+          (⟨cap.1,cap.2.1,trivial⟩ : allBelow _ [_,_])
+      rw [ite_eq_left cap,test]
+      split
+      · rename_i h
+        exact ⟨lowX,Nat.le_min.mpr ⟨xh,Nat.le_trans (Nat.le_of_lt h) yh⟩⟩
+      · rename_i h
+        exact ⟨lowY,Nat.le_min.mpr ⟨Nat.le_trans (Nat.le_of_not_lt h) xh,yh⟩⟩
+    · rw [ite_eq_right cap]
+      split
+      · exact ⟨lowY,Nat.le_trans yh (Nat.le_max_right ..)⟩
+      · exact ⟨lowX,Nat.le_trans xh (Nat.le_max_left ..)⟩
   · rename_i o x nd
     cases ok : Nat.blt x n
     · exact .any (lt n)
@@ -551,7 +584,7 @@ private def atIndex (c : Ctx) (fs : List Nat) (x v : Nat) : Nat → Nat → Boun
   | k+1,i =>
     if i == x then ⟨v,v⟩ else
     match c.node i with
-    | some (.op ..) => Bounds.own c fs (atIndex c fs x v k) i
+    | some (.op ..) | some (.ite ..) => Bounds.own c fs (atIndex c fs x v k) i
     | _ => bounds c fs 0 i
 
 private theorem atIndex_ok (x : Nat) : ∀ k i,
@@ -564,6 +597,7 @@ private theorem atIndex_ok (x : Nat) : ∀ k i,
       cases beq_iff_eq.mp h
       exact ⟨Nat.le_refl _,Nat.le_refl _⟩
     split
+    · exact own_ok l lt (atIndex_ok x k) i
     · exact own_ok l lt (atIndex_ok x k) i
     · exact bounds_ok l lt 0 i
 
