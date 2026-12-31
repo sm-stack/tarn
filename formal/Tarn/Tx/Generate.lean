@@ -1544,6 +1544,18 @@ def parse (row : String) : Except String Frame := do
   unless copy == "true" || copy == "false" do throw "invalid procedure input mode"
   return ⟨pc,base,OrderedText.hexNat addr,args,results,start,back,hex,copy == "true"⟩
 
+/-- Infer a child certificate in the local program's numbering. The
+    prologue supplies the arguments, and every return reaches the
+    epilogue with the selected outputs in order. -/
+def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity : Nat)
+    (outputs : List Nat) : Except String Discovery := do
+  let initial := cut start (.lit back :: (List.range arity).map Tag.is)
+  let goal := cut back ((outputs.map w.atN).map Tag.is)
+  let found ← (discover a w code (layout [] []) none a.body initial (some goal)).mapError (·.said)
+  unless Procedure.orderedBodyCheck a.nodes w (layout found.spans found.joins) code start back arity a.body outputs do
+    throw s!"invalid ordered procedure at PC {start}"
+  return found
+
 private def extract (f : Frame) (w : Witness) (params ys : List Nat) (step : Span) :
     Except String Procedure.Satellite := do
   let low := w.low.toArray

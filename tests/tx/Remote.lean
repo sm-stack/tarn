@@ -620,6 +620,13 @@ private def childCode (latch : Nat) : List Nat :=
    0x5b,0x81,0x81,0x10,0x61,0,20,0x57, 0x90,0x50,0x90,0x56,
    0x5b,0x60,1,0x01,0x61,0,latch,0x56,
    0x5b,0x5f,0x52,0x60,32,0x5f,0xf3]
+private def proposed (latch result : Nat) :=
+  Returning.discoverBody ⟨nodes,counted⟩ w (childCode latch) 5 28 1 [result]
+
+#guard (proposed 8 3).toOption.isSome
+#guard (proposed 5 3).toOption.isNone
+#guard (proposed 8 0).toOption.isNone
+
 private def pieces := layout [(5,⟨3,[]⟩),(8,⟨5,[4]⟩),(16,⟨3,[]⟩),(20,⟨4,[5]⟩)]
   [(8,cut 8 [.is 3,.is 0,.lit 28])]
 private theorem countedOk : orderedBodyCheck nodes w pieces (childCode 8) 5 28 1 counted [3] = true := by decide +kernel
