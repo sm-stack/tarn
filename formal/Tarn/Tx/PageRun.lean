@@ -110,7 +110,7 @@ theorem transfer {a : Image} {points : Point → Prop} {x : Point} {addr entry h
   subst h
   apply within.cross input ok pin fits words
   intro child data
-  exact suffix n data (by dsimp; omega) (by simp) words within run
+  exact suffix n data (by intro eq; dsimp at eq; exfalso; omega) (by simp) words within run
 
 theorem root {cd : TxCall} {code page base} {source : View (List Nat)}
     (real : cd.Padded) (pre : Own)

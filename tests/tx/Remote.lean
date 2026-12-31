@@ -1,4 +1,4 @@
-import Tarn.Tx.PageWrites
+import Tarn.Tx.PageCheck
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -257,3 +257,34 @@ example : PackedCall.copyAt (copyCodeAt 0x82) [0x37] 0 0 13 1 0 63 32 32 = false
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.storeAt_ok
 /-- info: 'Tarn.Tx.PackedCall.copyAt_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.copyAt_ok
+
+namespace PackedFixture
+open Tarn.Tx.PackedCall
+
+-- Two sibling proofs cover a straight run and its terminal. An
+-- inconsistent height or a changed terminator must fail the replay.
+private def plan (depth : Nat) : Plan :=
+  let first : Line := ⟨⟨0,0,some 0⟩,2,0,.plain [.push 0,.push 0]⟩
+  let last : Line := ⟨⟨2,2,some depth⟩,3,3,.finish false⟩
+  ⟨2,.node (some first) (.node (some last) .nil .nil) .nil,
+    .node (some 0) .nil (.node (some 1) .nil .nil)⟩
+
+private def page (depth op : Nat) : Page :=
+  ⟨[0x5f,0x5f,0xf3],[0x5f,0x5f,op],0,32,plan depth,[],none⟩
+
+private def good := page 2 0xf3
+example : (plan 1).range (page 1 0xf3).check 0 2 = false := by decide +kernel
+example : (plan 2).range (page 2 0xfd).check 0 2 = false := by decide +kernel
+
+private theorem left : good.plan.range good.check 0 1 = true := by decide +kernel
+private theorem right : good.plan.range good.check 1 1 = true := by decide +kernel
+
+theorem joined (cd : TxCall) : ∀ n, At (good.image cd) ⟨0,0,some 0⟩ n := by
+  apply Page.runs
+  · exact ⟨rfl,by simp [good,page],by simp [good,page]⟩
+  · exact Plan.range_add left right
+  · decide +kernel
+
+/-- info: 'PackedFixture.joined' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms joined
+end PackedFixture
