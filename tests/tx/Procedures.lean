@@ -109,3 +109,20 @@ private def wordBoundaries : Except String Bool := do
       (site.args ++ site.results).all (· < tidied.nodes.length))
 
 #guard wordBoundaries.toOption == some true
+
+-- Choosing between projections must preserve the symbolic call.
+def pairAt (x y : Nat) : Nat × Nat := (x * y + x, x * y + y)
+def getPair (x y : Nat) : Pure (Nat × Nat) := tarn_do
+  let p := pairAt x y
+  return (if x = 0 then p.2 else p.1, p.2)
+
+def projectPair (a b : CallBytes) : Tarn.Tx.View Bool := liftM (m := Tarn.Surface.Pure) <| tarn_do
+  let p ← getPair a.len b.len
+  return p.1 == p.2
+
+contract selectedEntry [projectPair]
+
+open Tarn.Tx.DAG in
+#guard match selectedEntry.ap with
+  | .program [(_,2,_)] _ => true
+  | _ => false

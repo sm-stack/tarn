@@ -1405,6 +1405,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let (w,_) ← Simp.main value ctx (methods := {pre := before})
     let value := w.expr
     let proof ← mkEqTrans proof (← w.getProof)
+    let bodies := wordBodies.getState (← getEnv)
     let value ← Meta.transform value (post := fun e => do
       if e.isAppOfArity ``_root_.ite 5 then
         let p := e.getArg! 1
@@ -1417,7 +1418,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           return .done (mkApp2 e.getAppFn p (← synthInstance (mkApp (mkConst ``Decidable) p)))
       if e.isApp && (← getProjectionFnInfo? (e.getAppFn.constName?.getD .anonymous)).any (!·.fromClass) then
         if let some u ← unfoldDefinition? e then
-          if let some x ← reduceProj? u then return .done x
+          -- A projection of a symbolic helper result is already a
+          -- scalar. Keep the call when folding projections of records.
+          if let some x ← withCanUnfoldPred (fun _ d => pure (!bodies.contains d.name)) (reduceProj? u) then
+            return .done x
       return .done e)
     if (value.find? (·.isAppOf ``Link.poke)).isSome then
       let mask (e : Expr) : Simp.SimpM Simp.Step := do
