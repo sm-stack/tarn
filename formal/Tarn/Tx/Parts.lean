@@ -908,7 +908,61 @@ def Grow.testAt (g : Nodes) (w : Witness) (code : List Nat) (u : CState) : Grow 
   | .loop h .. => DAG.loopFork g w code u h.test
   | _ => none
 
-def Grow.roundAt (g : Nodes) (w : Witness) (up : Stand) (t j a b : CState) :
+/-- Check the induction variable through the source trie, stability
+    through the list of word reads, and the stack separately. -/
+structure HeadChecks where
+  induction : Bool
+  stable : Bool
+  stack : Bool
+
+def Grow.headChecks (g : Nodes) (w : Witness) (s t : CState) : Grow → HeadChecks
+  | .loop h _ _ body _ =>
+    let ids := h.ids ++ body.binds
+    let n := (w.low.takeWhile (avoids ids)).length
+    let read := (bare g).node
+    let one := ((read h.up).bind fun | .op .add [_,u] => some u | _ => none).getD 0
+    ⟨decide (t.pc = s.pc ∧ h.ids.Nodup ∧ h.js.length = h.xs.length) && keeps n t.mem s.mem &&
+      h.ids.all (fun j => decide (read j = some (.wvar j))) && !elem h.i body.binds &&
+      decide (read h.start = some (.num 0) ∧ read one = some (.num 1) ∧
+        read h.up = some (.op .add [h.i,one]) ∧ read h.test = some (.op .lt [h.i,h.count])) &&
+      allBelowB h.up [h.i,one] && allBelowB h.test [h.i,h.count] && Nat.blt h.test g.length,
+     below (fun k => !elem k ids) (h.count+1) (words g 0),
+     slots g w n h.ids (h.start :: h.xs) s.tags t.tags &&
+      slots g w n h.ids (h.up :: h.js) (turned w h t).tags t.tags⟩
+  | _ => ⟨false,false,false⟩
+
+private theorem sourceRead (g : Nodes) : (bare g).node = Kernel.nodeAt g := by
+  funext i
+  have list : ∀ (xs : Nodes) (k : Nat), xs[k]? = Kernel.nodeAt xs k := by
+    intro xs
+    induction xs with
+    | nil => intro k; cases k <;> rfl
+    | cons x xs ih => intro k; cases k with
+      | zero => rfl
+      | succ k => exact ih k
+  rw [← list]
+  by_cases h : i < g.length
+  · simp [Ctx.node,bare,h,index_get g i h]
+  · simp [Ctx.node,bare,h]
+
+def Grow.roundHead (g : Nodes) (w : Witness) (t j : CState) : Grow → Bool
+  | .loop h _ _ body _ => headOk g w h body.binds t j
+  | _ => false
+
+theorem Grow.roundHead_ok {g w t j p}
+    (all : List.all g wordy = true)
+    (shape : (Grow.headChecks g w t j p).induction = true)
+    (stable : (Grow.headChecks g w t j p).stable = true)
+    (stack : (Grow.headChecks g w t j p).stack = true) :
+    Grow.roundHead g w t j p = true := by
+  cases p <;> try cases shape
+  simp only [Grow.headChecks,sourceRead] at shape stable stack
+  rw [below_words (q := avoids _) (fun nd => by cases nd <;> rfl) _ _ 0,Nat.sub_zero] at stable
+  obtain ⟨first,back⟩ := Bool.and_eq_true_iff.mp stack
+  exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr
+    ⟨Bool.and_eq_true_iff.mpr ⟨shape,all⟩,stable⟩,first⟩,back⟩
+
+def Grow.roundState (g : Nodes) (w : Witness) (up : Stand) (j a b : CState) :
     Grow → Stage → Option ((Stage × Stage) × Stand × Turn)
   | .loop h at_ pace body rest,x =>
       let far := x.most + atMost (bare g) x.fs h.count*pace.room
@@ -916,10 +970,13 @@ def Grow.roundAt (g : Nodes) (w : Witness) (up : Stand) (t j a b : CState) :
       let known := tallied g h (kept g h.ids x.fs)
       cond (Nat.ble x.most (2^241) && (pace.free || few (bare g) x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
         ((x.stop.room.split h.count).bind fun (each,left) =>
-          cond (headOk g w h body.binds t j && x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
+          cond (x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
             (some ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),{up with most := far},
                 ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩)) none) none
   | _,_ => none
+
+def Grow.roundAt (g : Nodes) (w : Witness) (up : Stand) (t j a b : CState) (p : Grow) (x : Stage) :=
+  cond (p.roundHead g w t j) (p.roundState g w up j a b x) none
 
 def Layout.headAt (l : Layout) (w : Witness) (code : List Nat) (base : Nat) (s : CState) :
     Option (CState × CState) := do
@@ -937,9 +994,10 @@ theorem Grow.roundFrom {g w l code base up t j u a b p x r}
     (entry : Layout.headAt l w code base (Stage.s x) = some (t,j))
     (step : l.below w code base hops j = some u)
     (test : Grow.testAt g w code u p = some (a,b))
-    (head : Grow.roundAt g w up t j a b p x = some r) :
+    (head : Grow.roundHead g w t j p = true)
+    (state : Grow.roundState g w up j a b p x = some r) :
     Grow.round g w l code base up p x = some r := by
-  simpa only [Grow.round,Bind.bind,entry,step,test,Option.bind_some] using head
+  simpa only [Grow.round,Bind.bind,entry,step,test,Option.bind_some,Grow.roundAt,head,Bool.cond_true] using state
 
 /-- One step, checked with what lies beside it, as in `strides`. A region on
     top and what is taken of an open one are no steps. -/
@@ -1072,11 +1130,13 @@ theorem Grow.round_ok {r} (h : p.round g w l code base up x = some r)
   obtain ⟨⟨a,b⟩,hv,h⟩ := Option.bind_eq_some_iff.mp h
   cases p <;> try cases hv
   simp only [Grow.testAt] at hv
+  obtain ⟨checked,h⟩ := of_cond h
+  simp only [Grow.roundHead] at checked
   obtain ⟨pre,h⟩ := of_cond h
   obtain ⟨⟨each,left⟩,split,h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨head,h⟩ := of_cond h
   cases h
-  simp only [grows,Grow.check,Layout.way,split,ht,hj,hu,hv,Option.any_some]
+  simp only [grows,Grow.check,Layout.way,split,ht,hj,hu,hv,Option.any_some,checked,Bool.true_and]
   apply Bool.or_eq_true_iff.mpr; right
   exact Bool.and_eq_true_iff.mpr ⟨pre,Bool.and_eq_true_iff.mpr ⟨head,Bool.and_eq_true_iff.mpr ⟨body,rest⟩⟩⟩
 

@@ -395,13 +395,18 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
-  let claim (type : Term) : CommandElabM Term := do
+  let claim (type : Term) (kind := Obligation.Kind.path) : CommandElabM Term := do
     let id ← fresh "Part"
     -- Each check reduces a path from the block root and its live buffer stack.
     -- Bound the number of these reductions retained by a single sibling.
-    Resume.obligation .path 1 (← `(kernel_rfl $id : $type))
+    Resume.obligation kind 1 (← `(kernel_rfl $id : $type))
     return id
   let part (type : Term) := do claim (← `($type = true))
+  -- Individual reductions of a split instruction or loop share one
+  -- path budget. Long walks and whole continuations keep full weight.
+  let small (type : Term) := claim type .basic
+  let check (type : Term) := do small (← `($type = true))
+  let wordy ← IO.mkRef (none : Option Term)
   let literal (type : Name) (x : Expr) : CommandElabM Term := do
     let id ← fresh "At"
     discard <| addLiteral id (mkConst type) x
@@ -444,9 +449,9 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
     | .cell t y rest => do
       let stop ← literal ``Kernel.CState (toExpr t)
       let at_ ← stage y
-      let guardProof ← part (← `(($p).cellGuard $g $base $up $x))
-      let path ← claim (← `(Layout.below $l $w $code $base hops ($x).s = some $stop))
-      let step ← claim (← `(($p).cellStep $g $w $code $base $x $stop = some $at_))
+      let guardProof ← check (← `(($p).cellGuard $g $base $up $x))
+      let path ← small (← `(Layout.below $l $w $code $base hops ($x).s = some $stop))
+      let step ← small (← `(($p).cellStep $g $w $code $base $x $stop = some $at_))
       let next ← fill base fin up turn (← `(($p).onto true)) at_ rest
       `(Grow.cell_ok $guardProof $path $step $next)
     | .via path t => do
@@ -455,13 +460,13 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let mut jumps := []
       for state in path do
         let next ← literal ``Kernel.CState (toExpr state)
-        let h ← claim (← `(heldHop $l $w $code $base $cur = some $next))
+        let h ← small (← `(heldHop $l $w $code $base $cur = some $next))
         jumps := h :: jumps
         cur := next
-      let mut run ← claim (← `(Layout.below $l $w $code $base $(quote (hops - path.length)) $cur = some $stop))
+      let mut run ← small (← `(Layout.below $l $w $code $base $(quote (hops - path.length)) $cur = some $stop))
       for jump in jumps do
         run ← `(heldHop_ok $jump $run)
-      let end_ ← part (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
+      let end_ ← check (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
       `(Grow.endsBelow_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
         (x := $x) (p := $p) (t := $stop) $run $end_)
     | .ending b cuts t => do
@@ -487,11 +492,21 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let (u,v,on,back) := (← stage y,← stage z,← literal ``Stand (toExpr on),← literal ``Turn (toExpr back))
       let state (s : Kernel.CState) := literal ``Kernel.CState (toExpr s)
       let (t,j,test) := (← state t,← state j,← state test)
-      let entry ← claim (← `(Layout.headAt $l $w $code $base ($x).s = some ($t,$j)))
-      let step ← claim (← `(Layout.below $l $w $code $base hops $j = some $test))
-      let branch ← claim (← `(Grow.testAt $g $w $code $test $p = some (($u).s,($v).s)))
-      let head ← claim (← `(Grow.roundAt $g $w $up $t $j ($u).s ($v).s $p $x = some (($u,$v),$on,$back)))
-      let first ← `(Grow.roundFrom $entry $step $branch $head)
+      let entry ← small (← `(Layout.headAt $l $w $code $base ($x).s = some ($t,$j)))
+      let step ← small (← `(Layout.below $l $w $code $base hops $j = some $test))
+      let branch ← small (← `(Grow.testAt $g $w $code $test $p = some (($u).s,($v).s)))
+      let all ← match ← wordy.get with
+        | some h => pure h
+        | none => do
+          let h ← check (← `(List.all $g DAG.wordy))
+          wordy.set (some h)
+          pure h
+      let tests ← `(Grow.headChecks $g $w $t $j $p)
+      let shape ← check (← `(($tests).induction))
+      let stable ← check (← `(($tests).stable))
+      let stack ← check (← `(($tests).stack))
+      let state ← small (← `(Grow.roundState $g $w $up $j ($u).s ($v).s $p $x = some (($u,$v),$on,$back)))
+      let first ← `(Grow.roundFrom $entry $step $branch (Grow.roundHead_ok $all $shape $stable $stack) $state)
       `(Grow.round_ok $first $(← fill base (← `(nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
         $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term

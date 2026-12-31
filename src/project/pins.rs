@@ -498,7 +498,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Segments",
-        "62829dcf15ea241a077af7ea5ac37a37281a4b4144aab994f7e1e1e48bbfac86",
+        "9089e48eba69099f5d4c63d4ece84dcd2db1ca4f85208d2523058bd6f4720cdd",
         HashOnly,
     ),
     (
