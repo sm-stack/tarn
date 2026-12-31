@@ -525,6 +525,8 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
 section ArrayPaths
 open Procedure.ArrayCall
 
+deriving instance ToExpr for Layout
+deriving instance ToExpr for Numbering
 deriving instance ToExpr for Window
 deriving instance ToExpr for Cut
 
@@ -543,6 +545,22 @@ private def constantOf {α : Type} [ToExpr α] (name : Name) (v : α) : CommandE
   discard <| addLiteral id (toTypeExpr α) (toExpr v)
   return id
 
+private def childOwner (i : Nat) := `program ++ Name.mkSimple s!"callee{i}"
+
+/-- The lookup tables are proposals. Materialize them once so every
+    sibling checks its own reads without constructing the same tries.
+    The byte list is tied to the actual deployed account by codeListed. -/
+private def indexedInterval (beside : Name) (i : Nat) (r : Site) : CommandElabM Ident := do
+  let owner := childOwner i
+  let raw := mkCIdent (beside ++ .mkSimple s!"interval{i}")
+  let id := mkIdent (owner ++ `interval)
+  let layout ← constantOf (owner ++ `layout) r.layout
+  let names ← constantOf (owner ++ `names) r.names
+  let bytes ← addBytes (mkCIdent (beside ++ .mkSimple s!"runtime{i}")) owner
+  elabCommand (← `(noncomputable def $id : Procedure.ArrayCall.Interval :=
+    {$raw with site := {($raw).site with layout := $layout, names := $names, target := $bytes}}))
+  return id
+
 /-- Child and caller use exactly the same path splitter. -/
 private def bufferPath (owner : Name) (a : Shared) (base fin up p x : Term)
     (found : Option (Found Fill)) : CommandElabM Term := do
@@ -554,15 +572,15 @@ private def bufferPath (owner : Name) (a : Shared) (base fin up p x : Term)
       grows $(a.nodes) $(a.witness) $(a.layout) $(a.code) $base $fin $up none $p $x = true := $proof))
   return run
 
-private def childPath (owner : Name) (account : Ident) (a b site g code : Term)
+private def childPath (owner : Name) (a b site g code : Term)
     (win : Window) (body : Grow) (r : Site) (limit : Nat) : CommandElabM Term := do
   let p ← constantOf (owner ++ `body) (r.localBody body)
   let lhs ← equation (owner ++ `mapped) (← `(($site).localBody $b)) p
-  let bytes ← addBytes account owner
+  let bytes := mkIdent (owner ++ `codeList)
   let boundary ← checked (owner ++ `boundary) (← `(($site).boundary $g $code ($a).base ($a).top ($a).slot $b))
   let projection ← checked (owner ++ `projection) (← `(($site).projection $g ($a).slot $b))
   let carries ← checked (owner ++ `carries) (← `(($site).carries ($a).slot $b))
-  let wrapper ← checked (owner ++ `wrapper) (← `(($site).framed $a $bytes $p))
+  let wrapper ← checked (owner ++ `wrapper) (← `(($site).framed $a $p))
   let fin ← `(Procedure.ArrayCall.finish $bytes ($site).done_ (($site).cursor $a))
   let terms : Shared := ⟨← `(($site).nodes),← `(($site).words),← `(($site).layout),bytes⟩
   let proof ← bufferPath owner terms (← `(($site).home)) fin (← `(($site).up)) p (← `(($site).stage $a))
@@ -570,17 +588,17 @@ private def childPath (owner : Name) (account : Ident) (a b site g code : Term)
       r.up none (r.localBody body) (r.stage win))
   let id := mkIdent (owner ++ `valid)
   Resume.glue (← `(theorem $id : ($site).valid $g $code ($a).base ($a).top ($a).slot $b = true :=
-    Procedure.ArrayCall.Site.assemble (a := $a) (r := $site) $boundary $projection $carries $lhs
-      $(mkIdent (owner ++ `codeListed)) $wrapper $proof))
+    Procedure.ArrayCall.Site.assemble (a := $a) (r := $site) $boundary $projection $carries $lhs $wrapper $proof))
   return id
 
 /-- Record the caller state once per return. The suffix can then be checked
     without replaying the calls that precede it. -/
-private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry : CheckedEntry)
+private def arrayPaths (name : Ident) (plan : Procedure.ArrayCall.Plan) (entry : CheckedEntry)
     (w l code : Ident) (words : Witness) (bytes : List Nat) (valid : Ident) : CommandElabM Unit := do
   unless ← Resume.missing valid.getId do return
   let limit := (← forced).getD most
   let lay ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
+  let l ← constantOf `program.entry.layout lay
   let e := entry.name
   let g ← `(($e).nodes)
   let terms : Shared := ⟨g,w,l,code⟩
@@ -589,7 +607,12 @@ private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCal
   let a ← constantOf `program.entry.window win
   let init ← constantOf `program.entry.opened rest
   let first ← constantOf `program.entry.initial x
-  let front ← checked `program.entry.front (← `(($name).front $e $w $l $code))
+  let ready ← checked `program.entry.ready (← `(($name).ready $e $w $l))
+  let prefixBody := entry.value.body.take plan.prefixSteps
+  let some prefixPath := Found.of limit [] nodes words lay bytes (some plan.entry) prefixBody [] (cut 0 [])
+    | throwError "cannot trace the caller before the first array"
+  let front ← addParts `program.entry.prefixStep terms
+    (.flow (← `((($e).body).take ($name).prefixSteps)) (← `([])) (← `(cut 0 [])) (← `(some ($name).entry)) prefixPath.parts)
   let start ← equation `program.entry.start (← `(($name).start $e $w $l $code)) (← `(some ($a,$init,$first)))
   let mut state := (rest,x)
   let mut cur : Term := init
@@ -597,7 +620,7 @@ private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCal
   let mut steps := []
   for c in plan.calls, i in [:plan.calls.length] do
     let owner := `program ++ .mkSimple s!"before{i}"
-    let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
+    let interval := mkIdent (childOwner i ++ `interval)
     let site ← `(($interval).site)
     let (rest,x) := state
     let some cut := win.splitAt c rest | throwError "invalid array interval {i}"
@@ -611,7 +634,7 @@ private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCal
     let pre ← bufferPath owner terms (← `(($a).base)) fin (← `(($a).up)) (← `(($b).before)) (← `(($a).stage $at_))
       (Found.fill limit nodes words lay bytes win.base (cut.resume win c.site nodes words bytes y)
         win.up none cut.before (win.stage x))
-    let child ← childPath (`program ++ .mkSimple s!"callee{i}") (mkCIdent (beside ++ .mkSimple s!"runtime{i}"))
+    let child ← childPath (childOwner i)
       a (← `(($b).body)) site g code win cut.body c.site limit
     let step ← `(Procedure.ArrayCall.Window.step (x := $at_) (y := $next) $split $safe $child $pre)
     steps := step :: steps
@@ -626,7 +649,7 @@ private def arrayPaths (beside : Name) (name : Ident) (plan : Procedure.ArrayCal
   let mut run ← `(Procedure.ArrayCall.Window.last (a := $a) (x := $at_) $quiet $post)
   for step in steps do run ← `($step $run)
   Resume.glue (← `(theorem $valid : ($name).check $e $w $l $code = true :=
-    Procedure.ArrayCall.Plan.assemble $front $start $run))
+    Procedure.ArrayCall.Plan.assemble $ready $front $start $run))
 
 end ArrayPaths
 
@@ -1021,16 +1044,23 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
       unsafe Term.evalTerm Procedure.ArrayCall.Plan (mkConst ``Procedure.ArrayCall.Plan) name
     let valid := mkIdent `program.entry.arrayCheck
     let mut pins ← `(True.intro)
+    let mut calls ← `([])
     for i in (List.range plan.calls.length).reverse do
       let some c := plan.calls[i]? | throwError "missing array interval"
-      let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
-      let owner := `program ++ .mkSimple s!"callee{i}"
+      let interval ← indexedInterval beside i c.site
+      calls ← `($interval :: $calls)
+      let owner := childOwner i
       let words := mkIdent (owner ++ `upperCheck)
       let localWords := mkIdent (owner ++ `words)
-      elabCommand (← `(def $localWords : Witness := ($interval).site.words))
+      elabCommand (← `(noncomputable def $localWords : Witness := ($interval).site.words))
       addUpper owner (← `(($interval).site.nodes)) c.site.nodes localWords c.site.words
-      pins ← `(And.intro $words (And.intro $(mkIdent (.mkSimple s!"pin{i}")) $pins))
-    arrayPaths beside name plan entry w l runtime witness (← evalBytes account) valid
+      let pin := mkIdent (.mkSimple s!"pin{i}")
+      let listed := mkIdent (owner ++ `codeListed)
+      pins ← `(And.intro $words (And.intro (Eq.trans $pin (Eq.symm $listed)) $pins))
+    let indexed := mkIdent `program.entry.indexed
+    elabCommand (← `(noncomputable def $indexed : Procedure.ArrayCall.Plan := {$name with calls := $calls}))
+    let name := indexed
+    arrayPaths name plan entry w l runtime witness (← evalBytes account) valid
     let proof ← `(fun eq => Procedure.ArrayCall.Plan.runs (plan := $name) eq $(entry.same)
       $(mkIdent `upperCheck) $valid $pins $(mkIdent `real) $(mkIdent `room))
     return ← addDeployedClaim (plan.calls.map fun c => (c.site.addr,0)) plan.largest src source account large proof

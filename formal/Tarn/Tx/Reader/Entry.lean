@@ -20,11 +20,19 @@ private structure Saved where
 
 /-- Entry shards and local procedure links use the same buffer traversal.
     The caller chooses how to discharge each closed equation. -/
-partial def followBuffer {M : Type → Type} [Monad M] [MonadQuotation M]
+private partial def followBuilt {M : Type → Type} [Monad M] [MonadQuotation M]
     (match_ : Ident) (m : Match) (check : Term → M Term) (known : Seen → M Term)
     (stepEquation : Term → Term → M Term)
     (js p pl st q : Term) (x y : Flow) (plan : Plan) (s : Seen) : M Term := do
-  let visits (on : Term) (state : Seen) (lo size : Nat) : M (Term × Term) := do
+  if let some next := BufferMatch.guardStep m plan s x y then
+    let z ← known next
+    let h ← stepEquation (← `(BufferMatch.guardStep $match_ $pl $st $p $q)) (← `(some $z))
+    let rest ← followBuilt match_ m check known stepEquation js (← `(($p).onto true)) (← `(($pl).next)) z
+      (← `(($q).onto true)) (x.onto true) (y.onto true) plan.next next
+    return ← `(BufferMatch.guardStep_ok $h $rest)
+  unless (x matches .built ..) && (y matches .built ..) do
+    return ← check (← `(follow $match_ $js $p $pl $st $q))
+  let visits (on : Term) (state : Seen) (lo size : Nat) : M (Seen × Term × Term) := do
     let mut proof : Option Term := none
     let mut pos := 0
     let mut s := state
@@ -40,10 +48,8 @@ partial def followBuffer {M : Type → Type} [Monad M] [MonadQuotation M]
       current := next
       pos := pos+n
       if pos ≥ size then break
-    return (current,proof.get!)
-  let close := BufferMatch.closing x && BufferMatch.closing y
-  let header ← if close then `(BufferMatch.outer $js $pl $p $q)
-    else `(BufferMatch.Pending.handoff $js $pl $p $q)
+    return (s,current,proof.get!)
+  let header ← `(BufferMatch.Pending.handoff $js $pl $p $q)
   let rec pair (fuel : Nat) (left right k turn on : Term) (a b : Grow) (v : Seen)
       (parents : List Saved) : M Term := do
     let leaf := do check (← `(BufferMatch.agree $match_ $k $turn $left $right $on))
@@ -92,20 +98,31 @@ partial def followBuffer {M : Type → Type} [Monad M] [MonadQuotation M]
             let rest ← pair n (← `(($(f.left)).afterChild)) (← `(($(f.right)).afterChild)) f.k f.turn z
               f.a.afterChild f.b.afterChild next ps
             `(BufferMatch.resume_ok $h $rest)
-          | [] => if !close then check (← `(BufferMatch.Pending.resume $match_ $k $on)) else do
-            let (z,hv) ← visits on v plan.other.lo plan.other.size
-            let hf ← check (← `(follow $match_ $js (($p).onto true) ($pl).next $z (($q).onto true)))
-            `(BufferMatch.finish (pl := $pl) $hv $hf)
+          | [] => do
+            -- The next buffer starts with the facts established by this
+            -- close or hash. Never fold its entire proof into the exit.
+            let some next := BufferMatch.exit m.pairing v x y
+              | check (← `(BufferMatch.Pending.resume $match_ $k $on))
+            let out ← known next
+            let end_ ← stepEquation (← `(BufferMatch.exit ($match_).pairing $on $p $q)) (← `(some $out))
+            let (next,z,hv) ← visits out next plan.other.lo plan.other.size
+            let hf ← followBuilt match_ m check known stepEquation js (← `(($p).onto true)) (← `(($pl).next)) z
+              (← `(($q).onto true)) (x.onto true) (y.onto true) plan.next next
+            `(BufferMatch.finish (pl := $pl) $end_ $hv $hf)
         return ← `(BufferMatch.done (m := $match_) (k := $k) (st := $on) $h $tail)
       leaf
   let on ← `(($match_).visits ($pl).size ($pl).lo $st)
   let proof ← pair (m.a.nodes+1) (← `(($p).fills)) (← `(($q).fills)) header (← `(none)) on x.fills y.fills
     (m.visits plan.size plan.lo s) []
-  unless close do
-    return ← `(follows_of (BufferMatch.handoff (m := $match_) (st := $st) (pl := $pl) (js := $js)
-      (a := $p) (b := $q) (by decide +kernel) $proof))
-  let first ← check (← `(BufferMatch.closing $p && BufferMatch.closing $q))
-  `(follows_of (BufferMatch.start (m := $match_) (st := $st) (pl := $pl) (js := $js) $first $proof))
+  `(BufferMatch.handoff (m := $match_) (st := $st) (pl := $pl) (js := $js)
+    (a := $p) (b := $q) (by decide +kernel) $proof)
+
+def followBuffer {M : Type → Type} [Monad M] [MonadQuotation M]
+    (match_ : Ident) (m : Match) (check : Term → M Term) (known : Seen → M Term)
+    (stepEquation : Term → Term → M Term)
+    (js p pl st q : Term) (x y : Flow) (plan : Plan) (s : Seen) : M Term := do
+  let h ← followBuilt match_ m check known stepEquation js p pl st q x y plan s
+  `(follows_of $h)
 
 def WordsInRange (xs : List Nat) := ∀ x ∈ xs, x < W
 

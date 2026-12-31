@@ -37,17 +37,17 @@ def Plan.openBuffer (plan : Plan) (g : Nodes) (w : Witness) (l : Layout) (code :
 def Plan.start (plan : Plan) (e : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
   plan.openBuffer e.nodes w l code (e.body.drop plan.prefixSteps)
 
-def Plan.front (plan : Plan) (e : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
+def Plan.ready (plan : Plan) (e : DAG.Entry) (w : Witness) (l : Layout) :=
   decide (l.image = 0 ∧ l.data = some 0) && e.nodes.all wordy && w.low.all wordy &&
-  (e.body.take plan.prefixSteps).still &&
-  checkWith none e.nodes w l code (e.body.take plan.prefixSteps) (cut 0 []) (some plan.entry)
+  (e.body.take plan.prefixSteps).still
 
 theorem Plan.assemble {plan : Plan} {e w l code} {a : Window} {p x}
-    (front : plan.front e w l code = true)
+    (ready : plan.ready e w l = true)
+    (front : checkIn none e.nodes w l code (e.body.take plan.prefixSteps) [] (cut 0 []) (some plan.entry) none = true)
     (start : plan.start e w l code = some (a,p,x))
     (run : a.runs e.nodes w l code plan.calls p x = true) : plan.check e w l code = true := by
   apply Bool.and_eq_true_iff.mpr
-  refine ⟨front,?_⟩
+  refine ⟨Bool.and_eq_true_iff.mpr ⟨ready,front⟩,?_⟩
   unfold Plan.start Plan.openBuffer at start
   split at start <;> try contradiction
   rename_i eq
@@ -116,13 +116,11 @@ theorem Window.last {a : Window} {g w l code rest x} (quiet : a.tail.deaf = true
   rw [Window.runs,windows]
   exact Bool.and_eq_true_iff.mpr ⟨quiet,post⟩
 
-def Site.layout (r : Site) := DAG.layout r.spans r.joins 0 r.sites (some 0)
+def Site.cursor (r : Site) (a : Window) := r.names.move a.top
 
-def Site.cursor (r : Site) (a : Window) := (numbering r.names).move a.top
+def Site.args (r : Site) := (r.params.map r.names.move).map r.words.atN
 
-def Site.args (r : Site) := (r.params.map (numbering r.names).move).map r.words.atN
-
-def Site.localBody (r : Site) (b : Grow) := b.map (numbering r.names).move
+def Site.localBody (r : Site) (b : Grow) := b.map r.names.move
 
 def Site.bound (r : Site) := r.home + 32*r.count + 1
 
@@ -131,17 +129,17 @@ def Site.stage (r : Site) (a : Window) : Stage :=
 
 def Site.up (r : Site) : Stand := ⟨none,r.bound,[]⟩
 
-def Site.framed (r : Site) (a : Window) (localCode : List Nat) (p : Grow) :=
-  wrapper r.nodes r.words r.layout localCode r.home r.count (r.cursor a) r.start r.done_ p r.args
+def Site.framed (r : Site) (a : Window) (p : Grow) :=
+  wrapper r.nodes r.words r.layout r.target r.home r.count (r.cursor a) r.start r.done_ p r.args
 
-theorem Site.assemble {a : Window} {g code body} {r : Site} {p localCode}
+theorem Site.assemble {a : Window} {g code body} {r : Site} {p}
     (boundary : r.boundary g code a.base a.top a.slot body = true)
     (projection : r.projection g a.slot body = true) (carries : r.carries a.slot body = true)
-    (rename : r.localBody body = p) (bytes : localCode = r.target)
-    (entry : r.framed a localCode p = true)
-    (run : grows r.nodes r.words r.layout localCode r.home (finish localCode r.done_ (r.cursor a))
+    (rename : r.localBody body = p)
+    (entry : r.framed a p = true)
+    (run : grows r.nodes r.words r.layout r.target r.home (finish r.target r.done_ (r.cursor a))
       r.up none p (r.stage a) = true) : r.valid g code a.base a.top a.slot body = true := by
-  subst p localCode
+  subst p
   exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr
     ⟨Bool.and_eq_true_iff.mpr ⟨boundary,projection⟩,carries⟩,Bool.and_eq_true_iff.mpr ⟨entry,run⟩⟩
 

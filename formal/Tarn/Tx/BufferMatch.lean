@@ -27,14 +27,12 @@ abbrev Carried := Option (Nat × List Nat × List Nat)
     the two continuations of its parent, with the same checked node map. -/
 inductive Pending where
   | handoff (js : Goal) (pl : Plan) (p q : Flow)
-  | last (js : Goal) (pl : Plan) (p q : Flow)
   | more (p q : Grow) (t : Carried) (parent : Pending)
 
 def Pending.resume (m : Match) : Pending → Seen → Bool
   | .handoff js pl (.built _ _ _ l o p) (.built _ _ _ r v q),st =>
     m.pairing.hands (fun s => follow m js p pl.next (m.visits pl.other.size pl.other.lo s) q) l r o v st
   | .handoff ..,_ => false
-  | .last js pl p q,st => follow m js p pl.next (m.visits pl.other.size pl.other.lo st) q
   | .more (.built _ _ _ _ l o p) (.built _ _ _ _ r u q) t k,st =>
     m.pairing.hands (p.copies m.pairing (k.resume m) q t) l.lead r.lead o u st
   | .more ..,_ => false
@@ -42,22 +40,7 @@ def Pending.resume (m : Match) : Pending → Seen → Bool
 def agree (m : Match) (k : Pending) (t : Carried) (p q : Grow) (st : Seen) :=
   p.copies m.pairing (k.resume m) q t st
 
-def closing : Flow → Bool
-  | .built _ _ _ ⟨none,[]⟩ .close _ => true
-  | _ => false
-
-def outer (js : Goal) (pl : Plan) (p q : Flow) : Pending := .last js pl (p.onto true) (q.onto true)
-
 variable {t : Carried} {m : Match} {k : Pending} {p q : Grow} {st u : Seen}
-
-theorem start {a b : Flow} {js pl} (h : closing a && closing b = true)
-    (body : agree m (outer js pl a b) none a.fills b.fills (m.visits pl.size pl.lo st) = true) :
-    follow m js a pl st b = true := by
-  have ⟨ha,hb⟩ := Bool.and_eq_true_iff.mp h
-  unfold closing at ha hb
-  split at ha <;> try contradiction
-  split at hb <;> try contradiction
-  exact body
 
 theorem handoff {a b : Flow} {js pl st}
     (built : (match a,b with | .built ..,.built .. => true | _,_ => false) = true)
@@ -82,14 +65,28 @@ theorem child (h : childOk p q = true)
 
 /-- The parent resumes after the child has handed over its bytes.
     In particular the hash result becomes a new pair of bound words. -/
+def transfer (c : Pairing Seen) (st : Seen) (l r : Lead) (o v : Out) : Option Seen :=
+  let s := c.wants (l.args ++ o.args) (r.args ++ v.args) st
+  cond (decide (r = l.map (c.at_ s)) && (l.args ++ o.args).all (c.has s))
+    (match o,v with
+     | .close,.close => some s
+     | .hash j,.hash j' => c.both s j j'
+     | _,_ => none) none
+
+theorem transfer_ok {c : Pairing Seen} {l r o v} {fin : Seen → Bool}
+    (h : transfer c st l r o v = some u) (rest : fin u = true) :
+    c.hands fin l r o v st = true := by
+  unfold transfer at h
+  obtain ⟨pre,h⟩ := of_cond h
+  unfold Pairing.hands
+  apply Bool.and_eq_true_iff.mpr
+  refine ⟨pre, ?_⟩
+  split at h <;> try contradiction
+  · cases h; exact rest
+  · simp only [h,Option.any_some]; exact rest
+
 def resume (c : Pairing Seen) (st : Seen) : Grow → Grow → Option Seen
-  | .built _ _ _ _ l o _, .built _ _ _ _ r v _ =>
-    let s := c.wants (l.lead.args ++ o.args) (r.lead.args ++ v.args) st
-    cond (decide (r.lead = l.lead.map (c.at_ s)) && (l.lead.args ++ o.args).all (c.has s))
-      (match o,v with
-       | .close,.close => some s
-       | .hash j,.hash j' => c.both s j j'
-       | _,_ => none) none
+  | .built _ _ _ _ l o _, .built _ _ _ _ r v _ => transfer c st l.lead r.lead o v
   | _,_ => none
 
 theorem resume_ok (h : resume m.pairing st p q = some u)
@@ -97,16 +94,41 @@ theorem resume_ok (h : resume m.pairing st p q = some u)
     Pending.resume m (.more p q t k) st = true := by
   unfold resume at h
   split at h <;> try contradiction
-  obtain ⟨pre,h⟩ := of_cond h
   rw [Pending.resume]
-  unfold Pairing.hands
-  apply Bool.and_eq_true_iff.mpr
-  refine ⟨pre, ?_⟩
+  exact transfer_ok h rest
+
+def exit (c : Pairing Seen) (st : Seen) : Flow → Flow → Option Seen
+  | .built _ _ _ l o _, .built _ _ _ r v _ => transfer c st l r o v
+  | _,_ => none
+
+theorem finish {js pl a b w} (h : exit m.pairing st a b = some w)
+    (visits : m.visits pl.other.size pl.other.lo w = u)
+    (rest : follow m js (a.onto true) pl.next u (b.onto true) = true) :
+    Pending.resume m (.handoff js pl a b) st = true := by
+  subst u
+  unfold exit at h
   split at h <;> try contradiction
-  · cases h
-    exact rest
-  · simp only [h,Option.any_some]
-    exact rest
+  rw [Pending.resume]
+  exact transfer_ok h rest
+
+/-- Carry facts across a retained guard between two buffer operations. -/
+def guardStep (m : Match) (pl : Plan) (st : Seen) : Flow → Flow → Option Seen
+  | .require i d _,.require j e _ =>
+    let s := m.visits pl.size pl.lo st
+    cond (!pl.skip && decide (d = e) && m.like s i j) (some (m.know 16 true i s)) none
+  | _,_ => none
+
+theorem guardStep_ok {js pl a b} (h : guardStep m pl st a b = some u)
+    (rest : follow m js (a.onto true) pl.next u (b.onto true) = true) :
+    follow m js a pl st b = true := by
+  unfold guardStep at h
+  split at h <;> try contradiction
+  obtain ⟨pre,h⟩ := of_cond h
+  simp only [Bool.and_eq_true,Bool.not_eq_true',decide_eq_true_eq] at pre
+  cases h
+  simp only [follow,pre.1.1,pre.1.2,Match.remaining,pre.2,Bool.false_and,Bool.cond_false,
+    decide_true,Bool.true_and,Bool.false_eq_true,ite_false,ite_true,Option.any_some]
+  exact rest
 
 def ends : Grow → Grow → Bool
   | .done _,.done _ => true
@@ -271,11 +293,6 @@ theorem visits_join {i a b : Nat} {mid : Seen}
     rw [Nat.succ_add,Match.visits]
     rw [Match.visits,Nat.add_succ,← Nat.succ_add] at last
     exact ih last
-
-theorem finish {js pl a b} (h : m.visits pl.other.size pl.other.lo st = u)
-    (rest : follow m js a pl.next u b = true) : Pending.resume m (.last js pl a b) st = true := by
-  rw [Pending.resume,h]
-  exact rest
 
 end BufferMatch
 end Tarn.Tx.DAG

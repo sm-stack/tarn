@@ -8,13 +8,16 @@ namespace Tarn.Tx.Procedure.ArrayCall
 open DAG Kernel
 
 structure Numbering where
-  move : Nat → Nat := id
-  back : Nat → Nat := id
+  forward : Trie Nat := .nil
+  reverse : Trie Nat := .nil
+
+def Numbering.move (r : Numbering) (i : Nat) := (r.forward.get i).getD i
+def Numbering.back (r : Numbering) (i : Nat) := (r.reverse.get i).getD i
 
 def numbering (pairs : List (Nat × Nat)) : Numbering :=
   let (a,b) := pairs.foldl (fun (a,b) (i,j) =>
     (a.put (i+1) i j,b.put (j+1) j i)) (Trie.nil,Trie.nil)
-  ⟨fun i => (a.get i).getD i,fun j => (b.get j).getD j⟩
+  ⟨a,b⟩
 
 def Numbering.start (r : Numbering) (e : Env) : Env := {e with word := e.word ∘ r.back}
 
@@ -52,20 +55,17 @@ private theorem shiftedRead_ok {g header x j} (h : shiftedRead (bare g) header x
   rfl
 
 /-- A dependency set is shared by every operand and every loop test. -/
-def members (xs : List Nat) : Trie Bool :=
-  xs.foldr (fun i t => t.put (i+1) i true) .nil
+def members (xs : List Nat) := xs.foldr (fun i t => 2^i ||| t) 0
 
-def usedBy (t : Trie Bool) (i : Nat) := (t.get i).isSome
+def usedBy (t : Nat) (i : Nat) := t.testBit i
 
 theorem usedBy_mem {xs i} (h : usedBy (members xs) i = true) : i ∈ xs := by
   induction xs with
-  | nil => cases h
+  | nil => simp [usedBy,members] at h
   | cons j xs ih =>
-    by_cases eq : i = j
-    · exact List.mem_cons.mpr (.inl eq)
-    change ((Trie.put (j+1) (members xs) j true).get i).isSome = true at h
-    rw [Trie.get_put_other _ _ _ _ _ eq] at h
-    exact List.mem_cons_of_mem _ (ih h)
+    change (2^j ||| members xs).testBit i = true at h
+    rw [Nat.testBit_or,Nat.testBit_two_pow,Bool.or_eq_true,decide_eq_true_eq] at h
+    exact List.mem_cons.mpr (h.imp Eq.symm ih)
 
 def projected (len : Length) (g f : Nodes) (copy : Bool) (header : Nat) (used ids : List Nat)
     (r : Numbering := {}) : Bool :=

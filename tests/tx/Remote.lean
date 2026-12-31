@@ -1066,7 +1066,7 @@ private def caller : List Nat :=
 private def frame := row.replace "frame 0 " "frame 35 "
 private def deployed (code : List Nat) (text : String) (back := 25) : Except String Nat := do
   let r ← Returning.parseArray text
-  let (_,d) ← Returning.discoverUpdates source (Procedure.localWitness nodes) code [r] [back] []
+  let (_,d,_) ← Returning.discoverUpdates source (Procedure.localWitness nodes) code [r] [back] []
   return d.spans.length
 #guard (deployed caller frame).toOption == some 5
 #guard (deployed caller frame 26).toOption.isNone
@@ -1078,13 +1078,19 @@ private def deployed (code : List Nat) (text : String) (back := 25) : Except Str
 private def pieces := layout [(0,⟨2,[]⟩),(15,⟨2,[]⟩),(19,⟨2,[]⟩),(25,⟨2,[]⟩),(29,⟨4,[]⟩)] [] 0 [] (some 0)
 private def site : Procedure.ArrayCall.Site :=
   ⟨Tarn.bytesOf 24 0x60205f6060376020356100125b90606052565b60206060f3,128,35,25,1,[11],false,96,12,18,
-    (nodes.set 3 (.num 1)).set 6 (.num 128),Procedure.localWitness ((nodes.set 3 (.num 1)).set 6 (.num 128)),[2,11],[(12,⟨3,[]⟩),(17,⟨0,[]⟩)],[],[],[]⟩
+    (nodes.set 3 (.num 1)).set 6 (.num 128),Procedure.localWitness ((nodes.set 3 (.num 1)).set 6 (.num 128)),[2,11],layout [(12,⟨3,[]⟩),(17,⟨0,[]⟩)] [] 0 [] (some 0),{}⟩
 private def proposal (s : Procedure.ArrayCall.Site) : Procedure.ArrayCall.Plan := ⟨1,0,cut 0 [],[⟨s,1,1⟩]⟩
 private def plan := proposal site
 private def accepts (p : Procedure.ArrayCall.Plan) :=
   p.check source (Procedure.localWitness nodes) pieces caller
 
 example : accepts (proposal {site with used := [2]}) = false := by decide +kernel
+-- Lookup tables are supplied by the generator. Each use must still
+-- match the caller operand and the deployed instruction span.
+example : accepts (proposal {site with names := Procedure.ArrayCall.numbering [(11,2)]}) = false := by decide +kernel
+example : accepts (proposal {site with layout := layout [] [] 0 [] (some 0)}) = false := by decide +kernel
+example : Procedure.ArrayCall.projected ⟨4,1⟩ [.wvar 0] [.wvar 0] false 32 [0] [0]
+    {reverse := .node (some 1) .nil .nil} = false := by decide +kernel
 example : accepts (proposal {site with back := 35}) = false := by decide +kernel
 example : accepts (proposal {site with params := [12]}) = false := by decide +kernel
 

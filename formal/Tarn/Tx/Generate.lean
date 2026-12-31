@@ -1768,15 +1768,23 @@ private def followUpdates (hints : HeadHints) (a : Entry) (w : Witness) (code : 
       let next ← followUpdates hints a w code l base top fill fin cs after id (kept a.nodes body.binds facts) top u
       return {next with spans := jump ++ next.spans}) none (pre before) fs start s none
 
+/-- Keep the sparse rows for the text witness. The checker only consumes
+    the resulting lookup tables and checks each lookup at its use. -/
+structure ArrayRows where
+  spans : Spans
+  joins : Joins
+  names : List (Nat × Nat)
+
 def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List ArrayFrame)
     (rets : List Nat) (sites : List (Nat × Nat)) (hints : HeadHints := []) :
-    Except String (Procedure.ArrayCall.Plan × Discovery) := do
+    Except String (Procedure.ArrayCall.Plan × Discovery × List ArrayRows) := do
   let first::_ := frames | throw "missing array frame"
   unless frames.length == rets.length do throw "wrong array return count"
   let some n := prefixLength first.fill a.body | throw "missing array opening"
   let .built base start (.loop h top pace turn rest) xs o p := a.body.drop n
     | throw "invalid array opening"
   let mut calls := []
+  let mut rows := []
   let mut pos := 0
   for r in frames, back in rets do
     unless r.fill == first.fill && pos ≤ r.skip do throw "unordered array calls"
@@ -1784,7 +1792,9 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
     let (nodes,words,body,names,child) ← arrayCertificate a r code
     let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
     let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex f.hex,f.addr,f.pc,back,r.count,r.params,
-      f.copy,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),child.spans,child.joins,r.sites,names⟩
+      f.copy,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),
+      layout child.spans child.joins 0 r.sites (some 0),Procedure.ArrayCall.numbering names⟩
+    rows := ArrayRows.mk child.spans child.joins names :: rows
     calls := Procedure.ArrayCall.Interval.mk site (r.skip-pos) r.steps :: calls
     pos := r.skip+r.steps
   let l := layout [] [] 0 sites (some 0)
@@ -1799,27 +1809,27 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
     return {end_ with spans := out ++ end_.spans}) plan.calls rest (.loop h top pace turn) [] start init).mapError (·.said)
   let d := {follow with spans := front.spans ++ follow.spans, joins := front.joins ++ follow.joins}
   unless plan.check a w (layout d.spans d.joins 0 sites (some 0)) code do throw "invalid returning array plan"
-  return (plan,d)
+  return (plan,d,rows.reverse)
 
-private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFrame) : String × String := Id.run do
+private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFrame) (rows : List ArrayRows) : String × String := Id.run do
   let mut lists := ""
   let mut defs := ""
   let mut intervals := []
-  for c in plan.calls, frame in frames, i in [:plan.calls.length] do
+  for c in plan.calls, frame in frames, row in rows, i in [:plan.calls.length] do
     let r := c.site
     let (nodeDefs,nodes) := literalList s!"localNodes{i}" "Tarn.Kernel.Node" (r.nodes.map OrderedText.node)
     let (wordDefs,words) := witnessText s!"child{i}" r.words
     let (spanDefs,spans) := literalList s!"child{i}Spans" "(Nat × Tarn.Tx.DAG.Span)"
-      (r.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
+      (row.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
     let (joinDefs,joins) := literalList s!"child{i}Joins" "(Nat × Tarn.Kernel.CState)"
-      (r.joins.map fun (pc,s) => s!"({pc},{OrderedText.state s})")
-    let (siteDefs,sites) := literalList s!"child{i}Sites" "(Nat × Nat)" (r.sites.map toString)
-    let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (r.names.map toString)
+      (row.joins.map fun (pc,s) => s!"({pc},{OrderedText.state s})")
+    let (siteDefs,sites) := literalList s!"child{i}Sites" "(Nat × Nat)" (frame.sites.map toString)
+    let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (row.names.map toString)
     let (usedDefs,used) := literalList s!"child{i}Used" "Nat" (r.used.map toString)
     lists := lists ++ nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs
     defs := defs ++ s!"def runtime{i} : List Nat := Tarn.bytesOf {r.target.length} 0x{frame.frame.hex}\n" ++
       s!"def interval{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨runtime{i},{r.addr},{r.pc},{r.back},{r.count}," ++
-      s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{used},{spans},{joins},{sites},{names}⟩,{c.skip},{c.steps}⟩\n"
+      s!"{r.params},{r.copy},{r.home},{r.start},{r.done_},{nodes},{words},{used},layout {spans} {joins} 0 {sites} (some 0),Tarn.Tx.Procedure.ArrayCall.numbering {names}⟩,{c.skip},{c.steps}⟩\n"
     intervals := s!"interval{i}" :: intervals
   return (lists, defs ++ s!"def arrayPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{plan.count},{plan.prefixSteps}," ++
     s!"{OrderedText.state plan.entry},{OrderedText.list intervals.reverse}⟩\n")
@@ -1952,8 +1962,8 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
     let (w,d,blocks,(lists,plan)) ← IO.ofExcept <| do
       if children.any (·.startsWith "array ") then
         let frames ← children.mapM Returning.parseArray
-        let (plan,d) ← Returning.discoverUpdates a w code frames rets sites hints
-        return (w,d,[],Returning.arrayText plan frames)
+        let (plan,d,rows) ← Returning.discoverUpdates a w code frames rets sites hints
+        return (w,d,[],Returning.arrayText plan frames rows)
       let (w,d,b,p) ← Returning.discoverFrames a w code (← children.mapM Returning.parse) rets sites
       return (w,d,b,"",p)
     let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns

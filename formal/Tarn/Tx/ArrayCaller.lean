@@ -19,10 +19,8 @@ structure Site where
   nodes : Nodes
   words : Witness
   used : List Nat
-  spans : Spans
-  joins : Joins
-  sites : List (Nat × Nat)
-  names : List (Nat × Nat)
+  layout : Layout
+  names : Numbering
 
 def Site.header (r : Site) := 32*r.count + 32*r.params.length
 
@@ -33,18 +31,18 @@ def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat)
   (g.take (top+1)).all (avoids body.binds)
 
 def Site.projection (r : Site) (g : Nodes) (slot : Nat) (body : Grow) :=
-  let m := numbering r.names
+  let m := r.names
   (operands body).any (fun ids => projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used (ids ++ r.params) m)
 
 def Site.carries (r : Site) (slot : Nat) (body : Grow) :=
-  let m := numbering r.names
+  let m := r.names
   body.copies (pairing ⟨slot,r.count⟩ m r.used) (fun _ => true) (body.map m.move) none () &&
   allBelowB r.nodes.length (r.params.map m.move)
 
 def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
-  let m := numbering r.names
+  let m := r.names
   r.boundary g code base top slot body && r.projection g slot body && r.carries slot body &&
-  check r.nodes r.words (layout r.spans r.joins 0 r.sites (some 0)) r.target
+  check r.nodes r.words r.layout r.target
     r.home r.count (m.move top) r.start r.done_ (body.map m.move) ((r.params.map m.move).map r.words.atN)
 
 /-- Never keep a fact about memory overwritten by the returned words. -/
@@ -155,7 +153,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
   rw [Extra.full,empty,args,List.append_nil,List.append_nil]
   refine onward (m' := EVM.frame ⟨r.pc,r.back :: (r.params.map (value g cd e) ++ st),m.mem⟩ own ex.ret) ?_ ?_
   · simp [EVM.step,EVM.frame,hm.1,j,hx,EVM.execute,dest]
-  let names := numbering r.names
+  let names := r.names
   have projection : projected ⟨slot,r.count⟩ g r.nodes r.copy r.header r.used ids names = true := by
     simp only [projected,List.all_append,Bool.and_eq_true] at proj ⊢
     exact ⟨proj.1.1,proj.2⟩
@@ -163,7 +161,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
     simp only [projected,List.all_append,Bool.and_eq_true] at proj
     exact fun i h => usedBy_mem (List.all_eq_true.mp proj.1.2 i h)
   obtain ⟨low,len,live⟩ := fit e hz
-  refine resumeUpdate (m := names) (cursor := names.move top) (l := layout r.spans r.joins 0 r.sites (some 0)) (home := r.home)
+  refine resumeUpdate (m := names) (cursor := names.move top) (l := r.layout) (home := r.home)
     (start := r.start) (done_ := r.done_) (params := r.params.map names.move)
     (by rw [List.length_map]; exact stub) pin real (by rw [List.length_map]; exact room) back gw ops safe live
     (by rw [List.length_map]; exact projection) same localOk checked ?_ ?_ he hh len stable ?_
