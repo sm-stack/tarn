@@ -62,11 +62,6 @@ private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String
 /-- A raw handler decodes its own calldata. -/
 syntax contractMethod := (atomic(&"raw " lookahead(ident)))? ident (ppSpace str)?
 
-private theorem payload (s : Nat) (args : List Nat) : errorPayload s args = callData s args := by
-  rw [errorPayload,callData,Kernel.flatMap_wordBytes]
-  congr 1
-  simp [selectorBytes,bytesOf,bytesRev,Nat.div_div_eq_div_mul]
-
 private def buildMethod (id : Ident) (raw : Bool) (route : Name × String) : CommandElabM (Name × Term) := do
   let (n,sig) := route
   let .ok (sel,_,_) := ABI.route sig | throwErrorAt id "invalid signature"
@@ -168,7 +163,7 @@ elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fa
   Read.specializeTx name #[name ++ `methods,``list,``sized,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey,
       ``dynamic,``dynamic.any,``memberType,``Place.fits,``Place.sized,``Place.struct,``Place.array,``Place.part,``Place.member,``Place.item,``Place.list.uint256,``Place.list.bytes32,``Place.list.address,``Place.bytes,
       ``Place.uint256,``Place.bytes32,``Place.address,``Place.bool,``Place.uint,``Place.int]
-    #[``payload,``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
+    #[``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
     (methods.zipWith (fun m f => (m.1,f.raw)) fs ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct

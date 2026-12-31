@@ -4,6 +4,12 @@ import Tarn.Tx.Reader.Staged
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
 
+/-- Both constructors and methods pass custom errors to `Link.abort_req`. -/
+private theorem errorWords (s : Nat) (args : List Nat) : errorPayload s args = callData s args := by
+  rw [errorPayload,callData,Kernel.flatMap_wordBytes]
+  congr 1
+  simp [selectorBytes,bytesOf,bytesRev,Nat.div_div_eq_div_mul]
+
 /-- The bytes of an `Error(string)` with a written text are a selector and
     words, as those of an `error!` are. -/
 private def message (e : Expr) : MetaM (Option Simp.Result) := do
@@ -1051,7 +1057,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``View.call_size,``View.call_value,``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
         ``View.wordParts,``View.addressParts,``View.power,``View.flag_decide,``View.lift_range,
         ``readNats,``writeNats,``natSize]
-    for n in rulesABI ++ viewRules ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ viewRules ++ #[``errorWords,``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,

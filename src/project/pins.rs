@@ -433,7 +433,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "165a36cdad902b34cdd9ac7a741fbf2d88c92dd3b854128f41f1a24b58c5e2ab",
+        "4dd9ae17a40b60eea1d79ddd7d3e0b57aee35933b72193a3fd5e6146710557ab",
         HashOnly,
     ),
     (
@@ -478,7 +478,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Specialize",
-        "455ed17387fe7c95a98c4c2aff98bacf36eb472137ec77a251eaff3d1e9a3177",
+        "37c19e2027c8fd8b050713c48d4173dc06ac96b2086d7ac91d50a7e23984c4d7",
         HashOnly,
     ),
     (
