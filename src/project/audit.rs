@@ -252,7 +252,8 @@ pub(super) fn before_entry() -> Result<()> {
             let stem = rel.replace('.', "/");
             if !pins::all().chain(pins::TX).any(|&(name, ..)| name == stem) {
                 let path = core.join(format!("{stem}.lean"));
-                source::unpinned(&path, &fs::read_to_string(&path)?)?;
+                source::unpinned(&path, &fs::read_to_string(&path)?)
+                    .map_err(|e| format!("unpinned import {module}: {e}"))?;
             }
             continue;
         }

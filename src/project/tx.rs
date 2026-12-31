@@ -536,6 +536,7 @@ impl Project {
             env::set_current_dir(root)?;
             checked?;
         }
+        progress::announce(src);
         project.renew(src)?;
         project.raw = raw_entry(src, &project.entry)?;
         project.check_objective()?;
@@ -550,7 +551,6 @@ impl Project {
                 renew(Path::new(".lake"), LOCKED, &lock, "Statements")?;
             }
         }
-        progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
             ("check", ..) => project.check(),
             ("build", ..) => project.make(&o),

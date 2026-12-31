@@ -123,7 +123,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["two parameters are called"], "The ABI and Solidity know a parameter by its name. Give each its own."),
     // The first is that of a large entry, which is checked in stretches, and
     // the last a number of blocks that the witness does not have.
-    ("E016", &["Stretch.ok tries witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build."),
+    ("E016", &["Stretch.ok tries witness", "upper fused.nodes witness", "upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build."),
     ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
 
@@ -870,7 +870,7 @@ mod tests {
         assert!(Diag::classify_tx(blocks).unwrap().hint.contains("after its method"));
         // `tx_segments` checks `tidied` where there is one, and a large entry
         // in stretches.
-        for check in ["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tries witness DAG.Stretch.rewrite 0 512",
+        for check in ["upper tidied.nodes witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tries witness DAG.Stretch.rewrite 0 512",
             "fused.body.methods.length = 3 ∧ states.length = 3"] {
             let stale = format!("error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  {check} = true\nis false");
             let d = Diag::classify_tx(&stale).unwrap();
@@ -922,7 +922,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "Neg ", "Element Tx", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "Neg ", "Element Tx", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "upper "];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }

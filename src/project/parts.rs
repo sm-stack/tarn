@@ -219,7 +219,18 @@ impl Parts {
     }
 
     pub(super) fn restore(&self) -> Result<()> {
-        if inline(&self.witness) { return Ok(()); }
+        if inline(&self.witness) {
+            // A proof-only build can follow a correction of the block names
+            // in Statements. Refresh only the exact generated command, just
+            // as for Data below. An audit checks the original file instead.
+            let file = audit::module_path(&self.witness);
+            let text = fs::read_to_string(&file)?;
+            if self.inline_body(&text).is_err() {
+                let updated = self.relabel(&text)?;
+                write_changed(&file.to_string_lossy(), &updated)?;
+            }
+            return Ok(());
+        }
         if !self.bundle.is_empty() {
             if packed::built() { staged::write(&self.witness, &self.entry)?; }
             for proof in &self.bundle {
@@ -232,6 +243,21 @@ impl Parts {
             self.write(i)?;
         }
         Ok(())
+    }
+
+    fn relabel(&self, text: &str) -> Result<String> {
+        let invalid = || "unexpected proof data command. Run tarn build again";
+        let close = format!("\nend {}\n", self.space);
+        let marker = tail(&self.space, &self.entry, "");
+        let open = marker.strip_suffix(&close).unwrap();
+        let (body, suffix) = text.rsplit_once(open).ok_or_else(invalid)?;
+        let old = suffix.strip_suffix(&close).ok_or_else(invalid)?;
+        let list = old.strip_prefix(" [").and_then(|s| s.strip_suffix(']'));
+        if !body.starts_with(INLINE) || !old.is_empty() && !list.is_some_and(|s|
+            s.split(", ").all(|name| name.split('.').all(valid_name))) {
+            return Err(invalid().into());
+        }
+        Ok(format!("{body}{open}{}{close}", self.names))
     }
 
     fn inline_body<'a>(&self, text: &'a str) -> Result<&'a str> {
@@ -702,6 +728,18 @@ mod tests {
     }
 
     const LINE: &str = "\ntx_segments Safe.dispatch code witness cuts states";
+
+    #[test]
+    fn proof_only_can_replace_just_the_names_of_an_inline_command() {
+        let parts = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(),
+            names: " [one, two]".into(), bundle: vec![] };
+        let make = |names| format!("{INLINE}def code := [1]\n{}", tail("Verified", "dispatch", names));
+        for names in ["", " [one]", " [one, two]"] {
+            assert_eq!(parts.relabel(&make(names)).unwrap(), make(" [one, two]"));
+        }
+        assert!(parts.relabel(&make(" [one]\ndef extra := [1]")).is_err());
+        assert!(parts.relabel(&make("").replace("dispatch", "other")).is_err());
+    }
 
     #[test]
     fn a_part_repeats_the_line_of_statements_with_its_names() {
