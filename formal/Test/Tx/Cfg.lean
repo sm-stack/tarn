@@ -525,7 +525,7 @@ private def written : List (List (Exit × Info)) :=
 open Lean Elab in
 run_cmd Command.liftTermElabM do
   for i in [0:written.length] do
-    let text := Gen.list ((written[i]?.getD []).map renderBlock)
+    let text := OrderedText.list ((written[i]?.getD []).map renderBlock)
     let stx ← ofExcept (Parser.runParserCategory (← getEnv) `term text)
     let same ← Term.elabTermAndSynthesize (← `((some $(⟨stx⟩) : Option (List (Exit × DAG.Info))) = written[$(quote i)]?)) none
     let some (_,a,b) := same.eq? | throwError "no equation"

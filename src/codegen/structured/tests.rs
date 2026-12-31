@@ -403,6 +403,44 @@ fn lowered_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words)
 }
 
 #[test]
+fn fixed_tables_reserve_their_words_until_a_scalar_return() {
+    let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let mut builder = Builder::new(&low, &Options::default());
+    builder.keep_from(32);
+    let free = builder.asides();
+    let mut seen = 0;
+    for (id, op) in low.ops.iter().enumerate() {
+        if matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)) {
+            assert_eq!(free[&id], [0]);
+            assert_eq!(builder.open[&id].places, 0);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn ordered_peek_survives_an_immediately_preceding_put() {
+    // Returning the value via DUP would compute the same result, but the
+    // ordered buffer checker must consume the read after the write.
+    let (_, _, built) = laid("U 2b5\nU 3a60\neffect Open(14944) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n");
+    let code = built.linked();
+    assert!(code.windows(5).any(|w| w == [0x52, 0x61, 0x3a, 0x60, 0x51]), "{code:x?}");
+}
+
+#[test]
+fn ordered_scalar_choice_reuses_a_sequenced_read() {
+    let (low, _, built) = laid("W 0\nW 32\nU 20\nU 7\neffect Open(32) -\neffect Put 4 2 1\neffect Peek 5 2\nT 0 3 6\neffect Return 6 7\nO 8\n");
+    assert!(!low.ops.iter().any(|op| matches!(op, LOp::Ite(..))));
+    let world = evmrun::World::new(&built.linked());
+    for (test, expected) in [(0, 99), (1, 7), (37, 7)] {
+        let input = [test, 99].map(|n| U256::from(n).to_be_bytes::<32>()).concat();
+        let (out, _) = world.profile(&input);
+        assert_eq!(out.output, U256::from(expected).to_be_bytes::<32>());
+    }
+}
+
+#[test]
 fn ordered_guard_cannot_cross_a_write() {
     let (_, _, built) = laid("W 0\nU 1\neffect SStore - 1 0\neffect Check 2 0\neffect SStore 3 0 1\neffect Finish 4 0\nO 5\n");
     let world = evmrun::World::new(&built.linked());
@@ -968,9 +1006,20 @@ fn testing_a_dynamic_bound_at_the_foot_preserves_zero_turns() {
 fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
     // The square comes before the loop and every turn reads it.
-    let (_, _, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
+    let (low, words, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
         S 4 0\nwmul 4 2\nwadd 5 8\neffect SStore 6 4 9\nU 1\nwadd 4 11\neffect Carry 10 12\neffect Carry 13 9\n\
         effect Next 14 13 14\nU ff\neffect SStore 6 16 5\neffect Return 17 5\neffect Select 6 7 15 18\nO 19\n");
+    // The index and the sum both start at zero. Name each exactly
+    // once in the hint even though the two seed literals are equal.
+    let carried = low.ops.iter().find_map(|op| match op {
+        LOp::Effect(crate::graph::Effect::Head, first, _) => Some(first.words()),
+        _ => None,
+    }).unwrap();
+    let [hint] = built.head_stacks.as_slice() else { panic!("expected one loop") };
+    assert_eq!(hint[0], words.places.node[carried[0] as usize]);
+    for v in carried {
+        assert_eq!(hint[1..].iter().filter(|&&x| x == words.places.node[v as usize]).count(), 1);
+    }
     let code = built.linked();
     let mut spent = Vec::new();
 
@@ -4533,4 +4582,25 @@ fn a_value_to_store_is_made_before_the_hash_that_is_its_slot() {
         assert_eq!(stored, [(U256::from_be_bytes(slot), U256::from(9))].into());
         assert_eq!((same, less), (stored, gas - saved), "{then}");
     }
+}
+
+#[test]
+fn ordered_program_relocates_tables_past_push2_before_packing() {
+    // A full 64 KiB table puts the second table beyond PUSH2. Neither
+    // payload can be mistaken for control flow by the address pass.
+    let table = vec![U256::MAX.to_string(); 2048].join(",");
+    let text = format!("W 0\neffect Check - 0\neffect Data({table}) 1 0\neffect Data(42,73) 2 0\neffect Return 3 2 3\nO 4\n");
+    let (low, words) = lowered_with_stops(&text, true);
+    let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+    let code = built.linked();
+    let operand = |at: usize| {
+        assert_eq!(code[at - 1], 0x62);
+        code[at..at + 3].iter().fold(0usize, |n, &b| 256 * n + b as usize)
+    };
+    assert!(built.wide_offsets);
+    assert!(!built.jumps.is_empty());
+    for &at in &built.jumps { assert_eq!(code[operand(at)], 0x5b); }
+    assert_eq!(built.refs.len(), 2);
+    for &(at, delta) in &built.refs { assert_eq!(operand(at), built.code.len() + delta); }
+    assert_eq!(&code[built.code.len() + 65536..], &[42, 73]);
 }

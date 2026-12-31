@@ -147,3 +147,8 @@ private def verifyBody (len key salt payload : Nat) : Pure (List Nat) := tarn_do
     the minimal Falcon compressed coefficient stream. -/
 def verify : Pure (List Nat) :=
   FalconHeader.parse fun h => verifyBody h.len h.key h.salt h.payload
+
+/-- The packed verifier runs without reading or changing account state. -/
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM verify)
+
+plain_kernel dispatch

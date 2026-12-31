@@ -285,9 +285,10 @@ fn walk(
                     break;
                 }
             }
-            push_target = if op == 0x61 {
-                let bytes = code.get(pc + 1..pc + 3).ok_or("truncated PUSH2")?;
-                (u16::from_be_bytes([bytes[0], bytes[1]]) as usize).checked_sub(base)
+            push_target = if matches!(op, 0x61 | 0x62) {
+                let n = usize::from(op - 0x5f);
+                let bytes = code.get(pc + 1..pc + 1 + n).ok_or("truncated jump operand")?;
+                bytes.iter().fold(0usize, |v, &b| v * 256 + usize::from(b)).checked_sub(base)
             } else {
                 None
             };

@@ -35,6 +35,13 @@ instance {τ : Type} [Carried τ] : Carried (Prod U256 τ) :=
     simp only [List.headD_cons,List.tail_cons,word_of,Carried.law],fun a => by
     simp only [List.map_cons,word_small,Carried.small]⟩
 
+/-- Flatten nested products in the same left-to-right order as the reader. -/
+instance {α β γ : Type} [Carried (α × β × γ)] : Carried ((α × β) × γ) where
+  words x := Carried.words (x.1.1,x.1.2,x.2)
+  make xs := let x : α × β × γ := Carried.make xs; ((x.1,x.2.1),x.2.2)
+  law x := by simp only [Carried.law]
+  small x := Carried.small (x.1.1,x.1.2,x.2)
+
 namespace Link
 
 variable {σ : Type}

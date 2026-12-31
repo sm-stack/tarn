@@ -11,8 +11,8 @@ git = "https://github.com/Verified-zkEVM/ArkLib.git"
 rev = "08dd9464aa25b80202f3877103676d59f24aa013"
 
 [[require]]
-name = "contract"
-path = "../.tarn"
+name = "airbender"
+path = "../src"
 
 [[lean_lib]]
 name = "Bridge"

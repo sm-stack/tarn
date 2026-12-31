@@ -341,20 +341,20 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
     go (xs,stop,t) fs
   | .require i _ p =>
     let (b,t) ← span c.w c.code s none (some i)
-    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {OrderedText.state t}"
     let (d,_) ← span c.w c.code v none
     let e ← follow p (learn (bare c.g) 16 true i fs) stop u
     return {e with spans := (s.pc,b) :: (v.pc,d) :: e.spans}
   | .fork i a b =>
     let (r,t) ← span c.w c.code s none (some i)
-    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"condition {i} at PC {t.pc}, {OrderedText.state t}"
     let yes ← follow a (learn (bare c.g) 16 true i fs) stop u
     let no ← follow b (learn (bare c.g) 16 false i fs) stop v
     return {no with spans := (s.pc,r) :: yes.spans ++ no.spans}
   | .loop h at_ pace body rest =>
     headed c.g c.w c.code l h body.binds true s (fun j => do
       let (b,u) ← span c.w c.code j none (some h.test)
-      let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+      let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {OrderedText.state u}"
       let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") none body [] at_ x
         (some ⟨pace.last at_,0,turned c.w h j,at_,y,settles c.w h.js body.binds y⟩)
       return ({d with spans := (j.pc,b) :: d.spans},y)) fun y => follow rest (kept c.g h.ids fs) at_ y
@@ -372,7 +372,7 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
 
 def find : Except String (Spans × Joins) := do
   let (b,t) ← span c.w c.code (cut 0 []) none (some 3)
-  let some (u,v) := DAG.fork c.g c.w c.code t 3 | throw s!"no guard at PC {t.pc}, {Gen.state t}"
+  let some (u,v) := DAG.fork c.g c.w c.code t 3 | throw s!"no guard at PC {t.pc}, {OrderedText.state t}"
   let (d,_) ← span c.w c.code v none
   let some u := begin c.g c.base 4 u | throw "no buffer"
   let e ← c.follow c.steps (learn (bare c.g) 16 true 3 []) 4 u

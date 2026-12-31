@@ -210,6 +210,12 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
   (← IO.getStdout).flush
   return none
 
+open Lean Elab in
+elab "packable% " entry:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo entry
+  let some (.defnInfo d) := (← getEnv).find? name | return toExpr false
+  return toExpr (d.value.consumeMData.isAppOf ``Tarn.Tx.View.toTx)
+
 def main (args : List String) : IO Unit := do
   let cmd :: args := args | throw (IO.userError "expected the optimizer command")
   -- Initcode that the entry's creations run follows the code.
@@ -226,6 +232,7 @@ def main (args : List String) : IO Unit := do
     let run (off : Nat) := do
       let args := args ++ ["--zero-offset",toString off]
       ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+    if args.contains "--frame-end" then return ← run 16777215
     run 65535
     -- Oversize measurements can exceed PUSH2 even after a region is shared.
     let hex := "../out/" ++ args[3]?.getD "Witness" ++ ".hex"
@@ -245,19 +252,32 @@ def main (args : List String) : IO Unit := do
     drop beside
     let find ← finder start
     let far ← IO.mkRef false
+    let drawn ← IO.mkRef none
+    let frame ← IO.mkRef []
+    let packedFile := "../out/Witness.packed"
+    drop [packedFile]
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
-        let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
-        let graph := Tarn.Tx.DAG.runtimeGraph (start.entry.tidied under).1 graph
+        let (a,graph,skipped) ← IO.ofExcept (Tarn.Tx.DAG.draw start.entry start.graph under)
+        drawn.set (some (a,skipped))
+        if @PACK@ && (packable% _root_.@ENTRY@) && image.isEmpty then
+          if let some (base,copy) := a.remoteFrame then
+            frame.set ["--frame-end",toString base,"--frame-copy",toString copy]
+        let graph := Tarn.Tx.DAG.runtimeGraph a graph
         IO.FS.withFile "../out/Witness.graph" .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
           try graph.print finally discard <| IO.setStdout out
       (← IO.getStdout).flush
-      if scout.isEmpty || !under.isEmpty then optimize args
+      if scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))
       else far.set (← oversized args scout optimize start find image.isEmpty)
     if ← far.get then return none
     drop ["../out/Witness.under"]
-    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
+    let some (a,skipped) ← drawn.get | throw (.otherError 1 "missing ordered graph")
+    if ← System.FilePath.pathExists packedFile then
+      timed "Lean witness (flat frame)" fun _ =>
+        Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "Verified.Flat" start.asks under (some 0)
+      return some a.body.methods.length
+    let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
     if !fast && !image.isEmpty && (small || over) then
@@ -290,7 +310,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
     -- leaves. tarn compares the number with the names in Statements.
-    return some (blocks.getD (start.entry.tidied under).1.body.methods.length)
+    return some (blocks.getD a.body.methods.length)
   let blocks ← match ← ordered cmd (args.drop 4) source with
     | none => build source
     | some start =>

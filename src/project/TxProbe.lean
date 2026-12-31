@@ -126,9 +126,10 @@ def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : 
     | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
   let mut rest : Array (String × String) := #[]
   for i in again ++ within.filter (!main.contains ·) do
-    -- One that only imports others has nothing to replay.
-    if env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     let n := env.header.moduleNames[i.toNat]!
+    -- The replay driver requires the root last, even when Statements
+    -- only imports the final claim and checks its dependencies.
+    if n != root && env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
   IO.println s!"Tx replay {(toJson rest).compress}"
 
@@ -260,7 +261,9 @@ def imageOf (env : Environment) (entry : Name) : Option Expr := do
 
 /-- The codes that a router calls: the namespace of their theorem and, for each
     facet, its address, the hash of its code, and the length and bytes of it. -/
-abbrev Bundle := Name × List (Nat × Nat × Nat × Nat)
+-- Only closed packed calls have a prefix. Rust derives the maximum
+-- from the deployed transfer sites, independently of the certificate.
+abbrev Bundle := Name × List (Nat × Nat × Nat × Nat) × Option Nat
 
 /-- The body of a constructor and the types and the names of its arguments,
     where `create` is what `tx_constructor` writes: it refuses value, takes the
@@ -341,13 +344,17 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
   unless fn.levelParams.isEmpty && Lean.Kernel.isDefEqGuarded compiled {} fn.type txType do
     stop "expected a single Tx entry returning a list of words"
+  if let some (space, _, some _) := bundle then
+    unless space == `Verified && immutables == 0 && embedded.1 == 0 && creation.isNone do
+      stop "expected a raw packed runtime without creation or embedded data"
   let claimed := (bundle.map (·.1 ++ `bytecode)).getD `Verified.bytecode
   let some (.thmInfo thm) := compiled.find? claimed
     | stop s!"missing compiled {claimed}"
   let equal := Lean.Kernel.isDefEqGuarded compiled {}
   let code := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
   -- The type below has the bytes of a router, whatever its module calls them.
-  unless bundle.isSome || equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
+  let router := bundle.any (·.2.2.isNone)
+  unless router || equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
   let words := mkApp (mkConst `List [0]) (mkConst `Nat)
   let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
   let image := imageOf compiled entry
@@ -380,7 +387,17 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
       if data.isNone then known else
         all `own (codeIs cd (mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))) installed) fun _ => known
   let sized (data : Expr) := equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data) (mkRawNatLit (32*immutables))
-  let expected := if let some (_, facets) := bundle then
+  let expected := if let some (_, accounts, some largest) := bundle then
+      all `cd call fun cd => all `pre own fun pre =>
+      all `real (mkApp (mkConst `Tarn.Tx.TxCall.Padded) cd) fun _ =>
+        let size := mkApp (mkConst `Tarn.Call.size) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
+        let total := mkApp2 (mkConst `Nat.add) size (mkRawNatLit largest)
+        all `room (mkApp2 (mkConst `Nat.lt) total (mkRawNatLit (2^256))) fun _ =>
+          let result := runs cd pre runtime (mkApp2 (mkConst entry) cd pre)
+          accounts.zipIdx.foldr (init := result) fun ((at_, _, length, bytes), i) rest =>
+            let data := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
+            all (.mkSimple s!"at{i}") (codeIs cd (mkRawNatLit at_) data) fun _ => rest
+    else if let some (_, facets, none) := bundle then
       if immutables == 0 then split facets none else all `data words fun data => all `size (sized data) fun _ => split facets data
     else if immutables == 0 then
       all `cd call fun cd => all `pre own fun pre => runs cd pre runtime (mkApp2 (mkConst entry) cd pre)
@@ -394,7 +411,11 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
         all `own (codeIs cd self installed) fun _ =>
           runs cd pre installed (mkApp2 (mkConst entry) cd pre)
   unless thm.levelParams.isEmpty && equal thm.type expected do
-    stop s!"compiled {if bundle.isSome then "theorem of the router and its facets" else "Tx theorem"} has the wrong kernel type"
+    let what := match bundle with
+      | some (_,_,some _) => "packed Tx theorem"
+      | some _ => "theorem of the router and its facets"
+      | none => "Tx theorem"
+    stop s!"compiled {what} has the wrong kernel type"
   let deps := Apart.axiomsOf compiled claimed
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
@@ -409,7 +430,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     stop "expected a constructor over its image and arguments"
   let create ← match bundle with
     | none => pure create
-    | some (space, facets) => do
+    | some (space, facets, _) => do
       let some guarded := guarded compiled fn (facets.map fun (at_, hash, _) => (at_, hash))
         | stop "the constructor of a router has to come from tx_constructor"
       unless (compiled.find? (space ++ `create)).any (·.levelParams.isEmpty) && equal (mkConst (space ++ `create)) guarded do
@@ -699,7 +720,10 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   -- entry and model imports before interpreting those names in Statements.
   if let some (_,_,_,_,creation,bundle) := claimed then
     -- `guarded` names what the constructor of a router is made of.
-    let more := if bundle.isNone then [] else `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
+    let more := match bundle with
+      | none => []
+      | some (_,_,some _) => [`Tarn.Tx.PageSegments]
+      | some _ => `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
     for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ more do
       unless (env.getModuleIdx? n).any within.contains do stop s!"Statements must import {n}"
   let modules ← closure env `Main

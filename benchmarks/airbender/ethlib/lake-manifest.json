@@ -3,10 +3,10 @@
  "packages":
  [{"type": "path",
    "scope": "",
-   "name": "contract",
+   "name": "airbender",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
-   "dir": "../.tarn",
+   "dir": "../src",
    "copy": false,
    "configFile": "lakefile.toml"},
   {"type": "path",

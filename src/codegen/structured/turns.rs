@@ -22,6 +22,13 @@ pub(super) struct Turn {
 }
 
 impl Turn {
+    /// Use the index as key so moving code cannot invalidate a hint.
+    pub(super) fn hint(&self, head: &LOp, position: &[u32]) -> Option<Vec<u32>> {
+        let LOp::Effect(Head, first, _) = head else { return None };
+        std::iter::once(first.words().first().copied()?).chain(self.stack.iter().rev().copied())
+            .map(|v| position.get(v as usize).copied()).collect()
+    }
+
     pub(super) fn tests_at_foot(&self) -> bool { self.foot.is_some() }
 }
 
@@ -487,6 +494,22 @@ impl Emitter<'_> {
             };
             at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
         } else if self.sweeps { at = self.lift_read(id, at); }
+        // A test on a buried count would spill on every turn. A break
+        // reaches the same exit without executing those spill stores.
+        if at.stack.len() > 16 && self.quits.keys().any(|&k| matches!(self.low.ops[k], LOp::Effect(Quit(h), ..) if h as usize == id)) {
+            // Select has already become an Ite. The loop test still
+            // names its head in the placement map.
+            if let Some(limit) = self.feet.iter().find_map(|(&test, &(head, _, _))| match self.low.ops[test as usize] {
+                LOp::Lt(_, limit) if head == id => Some(limit),
+                _ => None,
+            }) {
+                if at.stack[..at.stack.len() - 15].contains(&limit) {
+                    let mut target = at.stack.clone();
+                    target.sort_by_key(|&v| v == limit);
+                    at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
+                }
+            }
+        }
         let label = self.label();
         self.cut("SEG");
         self.place(label);

@@ -146,13 +146,13 @@ fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
+            if matches!(op, Built(..) | Over(_)) { break; }
             if let Open(base) = op {
                 if !takes { break; }
                 let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
                 open.extend((id as usize..=end).map(|id| (id, buffer)));
                 break;
             }
-            if !consumer && matches!(op, Built(..)) { break; }
             takes |= op == ZeroWords;
             first = id as usize;
             before = prev;

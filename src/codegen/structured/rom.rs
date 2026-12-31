@@ -72,7 +72,8 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
         built.plan.lines_mut().push(PlanLine::Raw(format!("TRANSFER {target} {copies}")));
     }
     let data_len = built.data.len() + if external { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
-    if !built.objects && base.saturating_add(code.len()).saturating_add(data_len) > 65536 {
+    if !built.objects && base.saturating_add(code.len()).saturating_add(data_len) > 65536
+        && !built.wide_offsets {
         return Err(format!("layout beyond PUSH2 at {base} ({} code bytes, {data_len} data bytes)", code.len()));
     }
     // place_rom already deduplicated the tables across every body.

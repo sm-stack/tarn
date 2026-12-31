@@ -1062,6 +1062,24 @@ fn lower_graph(
             }
         }
     }
+    // Ordered control uses Effect::Select, never a scalar Ite. Values
+    // already produced on the effect chain can feed an arithmetic mask.
+    // Do not promote an effect that is reachable only through a value.
+    let ordered = canonical && !choices.regions && !outputs.is_empty()
+        && outputs.iter().all(|&o| matches!(ops[o as usize], LOp::Effect(..)));
+    let mut sequenced = vec![false; n];
+    if ordered {
+        for &o in outputs { sequenced[o as usize] = true; }
+        for id in (0..n).rev() {
+            if !sequenced[id] { continue; }
+            if let LOp::Effect(op, args, prev) = ops[id] {
+                if let Some(p) = prev { sequenced[p as usize] = true; }
+                if matches!(op, crate::graph::Effect::Select | crate::graph::Effect::Join) {
+                    for &arm in args.words().iter().skip(1) { sequenced[arm as usize] = true; }
+                }
+            }
+        }
+    }
     // Eager evaluation must preserve every guarded access and the
     // branch that witnesses its predicate. Unrelated pure arithmetic
     // can still use a mask in the same turn.
@@ -1076,14 +1094,18 @@ fn lower_graph(
             guarded[id] |= takes_reduced(&ops[id], word[id]).into_iter().any(|(v,_)| guarded[v as usize]);
         }
     }
-    if masks {
+    if masks || ordered {
         for (id, op) in ops.iter().enumerate() {
+            if ordered {
+                effect[id] = !sequenced[id] && ((!op.traits().speculatable && !matches!(op, LOp::Ite(..)))
+                    || op.reads(word[id]).iter().any(|&(x, _)| effect[x as usize]));
+            }
             if let LOp::Ite(_, x, y) = *op {
                 guarded[id] |= effect[x as usize] || effect[y as usize];
             }
         }
     }
-    let mask_turn = masks && !choices.jumps;
+    let mask_turn = ordered || masks && !choices.jumps;
     // A returned min or max already needs both exact words for the
     // comparison. Use the same certified arithmetic as in a straight turn.
     // No other branch is made eager, including a held memory access.

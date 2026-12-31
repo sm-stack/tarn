@@ -2,25 +2,25 @@
 
 [Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,831 bytes** in one contract. The seed
-call costs **1,122,535 gas** through the [483-byte adapter](TarnVerifier.sol).
-Tarn used less gas than Fireblocks on all 100 known-answer calls, saving
-12,873,827 gas in total (7.46%).
+The verified kernel occupies **21,980 bytes** in one contract. The seed
+call costs **1,174,407 gas** through the [483-byte adapter](TarnVerifier.sol).
+Tarn used less gas than Fireblocks on 70 of 100 known-answer calls, saving
+1,228,325 gas in total (0.71%).
 
 | Forge execution gas | Tarn | Fireblocks |
 | --- | ---: | ---: |
-| Seed including adapter | 1,122,535 | 1,217,945 |
-| KATs 0–24 | 31,089,634 | 33,696,923 |
-| KATs 25–49 | 36,985,205 | 39,997,393 |
-| KATs 50–74 | 42,873,929 | 46,294,257 |
-| KATs 75–99 | 48,759,127 | 52,593,149 |
-| **100 calls including adapter** | **159,707,895** | **172,581,722** |
+| Seed including adapter | 1,174,407 | 1,217,945 |
+| KATs 0–24 | 32,794,930 | 33,696,923 |
+| KATs 25–49 | 39,497,555 | 39,997,393 |
+| KATs 50–74 | 46,188,595 | 46,294,257 |
+| KATs 75–99 | 52,872,317 | 52,593,149 |
+| **100 calls including adapter** | **171,353,397** | **172,581,722** |
 
-Without the adapter, the Forge seed call uses **1,116,021 gas**. In revm,
-[KAT 11](fixtures/kat11.bin) uses 1,233,075 gas and
-[KAT 43](fixtures/kat43.bin) uses 1,542,060 gas.
+Without the adapter, the Forge seed call uses **1,167,893 gas**. In revm,
+[KAT 11](fixtures/kat11.bin) uses 1,301,507 gas and
+[KAT 43](fixtures/kat43.bin) uses 1,651,948 gas.
 
-Runtime SHA-256 is `c7b13e3fcfc064aec27bc38dcd0de1155e391f21e6764a163e86e139ea8df426`.
+Runtime SHA-256 is `e52abdeb669759ac3576708b7343195b87a6db42696a3192518e8085732894a7`.
 
 All imperative functions use `tarn_do`.
 SHAKE uses `ByteSwap.reverse256`. Both the Keccak round constants and
@@ -32,30 +32,25 @@ and mask all four indices to expose their eight-bit bounds.
 at 51-bit spacing, and the six `&&& (N-1)` index masks in the
 [radix-4 butterflies](src/Ntt.lean) expose the eight-bit index bounds.
 
-Verification passed for **38 proof modules**. The audit matched the kernel
-to `Verified.code`, passed both tamper checks and replayed the full proof
-with `leanchecker --fresh AuditReplay`. The expanded `verify` entry and
-the proof use `[propext, Quot.sound]`. Only the kernel has a compilation
+The ordered entry `dispatch` lifts `verify` into a transaction.
+[Statements.lean](src/Statements.lean) joins the generated proof shards
+with `tx_segments` and checks the dependencies of `Verified.bytecode`
+against `[propext, Quot.sound]`. Only the kernel has a compilation
 proof. Both implementations require an authenticated 20,545-byte prepared
 key contract. Measurements exclude registration, key preparation and deployment.
 
 ## Reproduce
 
-The [manifest](Tarn.toml) inlines `commitment` to match the measured
-kernel and avoid high memory use during export.
-
 Run from the repository root with Rust, elan and Foundry installed.
 
 ```sh
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa
-tarn test
-TARN_OPT_DIAG=1 TARN_BUILD_TRACE=1 tarn build -j 2 --opt-jobs 2
-tarn audit --summary
-tarn audit -j 2
-forge test -vv
+tarn build
+tarn audit
+forge test --threads 1 -vv
 ```
 
 Read the named execution logs from `forge test -vv` and sum the four

@@ -15,7 +15,7 @@ without a selector, ABI offset or length. The two returned words match the
 The second word is the recursion chain hash. A production registry must check
 it and authorize the reporting adapter. The test registry accepts every mark.
 
-## Osaka results
+## Previous stateless Osaka results
 
 With the adapter and first registry mark, Tarn uses **3,216,788 gas vs
 3,656,477** for the published verifier (−12.02%, or 439,689 gas saved).
@@ -106,8 +106,8 @@ The [setup generator](../../tools/bench/src/airbender.rs) checks the SHA-256 of 
 It extracts the 512 level-9 nodes, 16 cap words and 3,353 bytes of gate
 records from the setup runtime. [Setup](src/Setup.lean) stores
 each 25-byte frontier entry in one word. The term table includes zero
-extension for the last cross-word load. The automatic split puts the
-frontier and base gate evaluation in the satellite and the cap in Main.
+extension for the last cross-word load. The ordered compiler stores the
+constant tables in a separate account and reads them with EXTCODECOPY.
 The Rust helper compares all three deployed regions byte for byte
 with the published data contract, including unopened frontier nodes.
 
@@ -117,8 +117,10 @@ of each module at deployment and on every call, then passes the returned
 words to the registry. The adapter and registry are outside the Lean theorem.
 
 The generated `Verified.bytecode` theorem relates Main to the Lean program
-for every modeled call given the exact satellite runtime at its pinned
-address. This covers the ROM reads. The model takes hashes from the chain
+for padded calldata with `cd.size + 29600 < 2^256` and the exact code at
+each pinned address. The largest forwarded memory and stack prefix is
+29,600 bytes. The bound prevents wraparound of the STATICCALL input size
+and the pins cover both the executable pages and the ROM. The model takes hashes from the chain
 and abstracts gas and memory limits. Protocol soundness and equivalence to
 the upstream Yul are separate questions.
 
@@ -130,7 +132,7 @@ nonces, paths, coefficients and input lengths. Other tests corrupt the PC,
 frontier, cap and gate table in deployed code and exercise adapter pins
 at construction and on calls.
 
-## Level 2 component bridge
+## Previous Level 2 component bridge
 
 The [ArkLib bridge](bridge/README.md) proves field correspondence with
 `ZMod p`, scalar WHIR folding, 14-column linear claim batching, equality
@@ -145,7 +147,7 @@ soundness results retain their own hypotheses. End-to-end soundness of
 the deployed verifier remains open. See the [verification record](bridge/Verification.md)
 for the bridge build, theorem inventory and axiom reports.
 
-## Level 3 EthLib execution
+## Previous Level 3 EthLib execution
 
 [`AirFrame.frame_result`](ethlib/README.md) carries the result to EthLib at
 Osaka: a frame that runs the raw Main and ends without an error returned the
@@ -155,7 +157,7 @@ Lean source and no upstream specification, so it is no claim about the
 protocol. It is a package of its own, beside the ArkLib bridge, and CI does
 not run it.
 
-## Verification results
+## Previous stateless verification results
 
 The build accepted all 33 trials. All 153 proof modules passed
 verification and fresh kernel replay.
@@ -207,28 +209,31 @@ the adapter and registry. The comparison deploys published creation bytes
 
 ```sh
 export ELAN_TOOLCHAIN="$(cat formal/lean-toolchain)" CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
-export LEAN_NUM_THREADS=2 CHECK_JOBS=2
+export LEAN_NUM_THREADS=1 CHECK_JOBS=1
 cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
-tarn test
-tarn build --strict-trials -j 2 --opt-jobs 2
+tarn build
 tarn audit --summary
-tarn audit -j 2
+tarn audit
 cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
-tarn test --profile
 forge test -j 2 -vv
 cargo run --release -p bench -- airbender-measure
 ```
 
 The Rust helper saves the three `evmrun prof` reports in
-`.tarn/measure/{published,raw,wrapped}.txt`. To repeat the raw profile
-for this two-contract bundle, run
+`.tarn/measure/{published,raw,wrapped}.txt`. To profile the raw program directly,
+pass each satellite runtime at its pinned address.
 
-```sh
-sat=$(sed -n 's/.*SAT_0 = address(bytes20(hex"\([0-9a-f]*\)")).*/\1/p' adapter/Pins.sol)
-evmrun prof out/airbender.hex file:.tarn/measure/proof.hex "0x$sat=out/sat_0.hex"
+```bash
+args=()
+i=0
+while read -r sat; do
+  args+=("0x$sat=out/sat_$i.hex")
+  i=$((i+1))
+done < <(jq -r '.satellites[].address' out/bundle.json)
+evmrun prof out/airbender.hex file:.tarn/measure/proof.hex "${args[@]}"
 ```
 
 Foundry checks empty input and the proof extended with 12 zero bytes.
@@ -240,9 +245,8 @@ the source modules, run the following from this benchmark directory.
 
 ```sh
 (
-  cd .tarn
-  mkdir -p replay
-  lake env lean -R ../src -o replay/Main.olean ../src/Main.lean
-  lake env sh -c 'export LEAN_PATH="replay:$LEAN_PATH"; lean --run ../test/Replay.lean'
+  cd src
+  lake build +Main
+  lake env lean --run ../test/Replay.lean
 )
 ```

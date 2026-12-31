@@ -1,4 +1,4 @@
-//! Runs a kernel's exported graph on one call, as `IR.lean` and `Kernel.lean`
+//! Runs a kernel's exported graph on one call, as `WordOp.lean` and `Kernel.lean`
 //! say what it means, and tells which requirement refused it: through which
 //! loops and functions, in which turn. `project/backtrace.rs` asks this once
 //! for a test that failed. No optimizer pass has touched the graph, so the

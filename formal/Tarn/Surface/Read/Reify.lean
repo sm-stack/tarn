@@ -119,6 +119,16 @@ private def checkPrecompileCatch (action : Expr) : ReadM Unit := do
   if usesOp (← getEnv) action isPrecompileCall then
     refuse action precompileFailure
 
+private def wideScalar (e : Expr) : Bool := Id.run do
+  let mut pending := [e]
+  for _ in [:128] do
+    let x::tail := pending | return false
+    pending := tail
+    if x.isApp then
+      for arg in x.getAppArgs do
+        if arg.getAppFn.constName?.any (·.getPrefix == ``E) then pending := arg::pending
+  return true
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -695,7 +705,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   -- Only the arm is guarded. A continuation after the join can share
   -- fallible helpers again unless the join itself is inside another arm.
   set { inner with items := outer.items, side := outer.side, stops := outer.stops,
-                   tables := outer.tables, pureLoops := outer.pureLoops }
+                   tables := outer.tables, pureLoops := outer.pureLoops, scalars := outer.scalars }
   return (inner.items, raised, rest, outs, turn)
 
 /-- An `if` of a `do` function by a test not known, `args` being those of
@@ -954,14 +964,31 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
+  -- A shared product can reach a scalar through many projections.
+  -- Keep the resulting expression shared too. Open terms require the
+  -- environment and cannot be looked up by expression alone.
+  let shared := env.isEmpty && e.isApp && e.hasExprMVar && (← get).action?.isSome
+  if shared then
+    if let some r := (← get).scalars[e]? then return r
   let v ← head env e
-  unless v.hasExprMVar && (← get).action?.isSome && v.getAppFn.constName?.any isOperation do
-    return ← atHead v (natHead v)
-  if let some r := (← get).scalars[v]? then return r
-  let (x,field) ← atHead v (natHead v)
-  let x ← if isAtom x then pure x else wbind (mkApp (mkConst ``WOp.of) x)
-  modify fun s => {s with scalars := s.scalars.insert v (x,field)}
-  return (x,field)
+  let operation := v.hasExprMVar && (← get).action?.isSome && v.getAppFn.constName?.any isOperation
+  if operation then
+    if let some r := (← get).scalars[v]? then return r
+  let r ← atHead v (natHead v)
+  let r ← if operation && !isAtom r.1 then do
+      pure (← wbind (mkApp (mkConst ``WOp.of) r.1),r.2)
+    else pure r
+  if operation then modify fun s => {s with scalars := s.scalars.insert v r}
+  -- ecomp visits an operand at every use. Bind a wide expression
+  -- before returning it to a caller that may use it on both sides
+  -- of another operation. Count occurrences only up to the budget.
+  let r ← if shared && wideScalar r.1 then do
+      let slot := (← get).depth
+      modify fun s => {s with items := s.items.push (.bind r.1), depth := slot + 1}
+      pure (mkApp (mkConst ``E.var) (mkRawNatLit slot),r.2)
+    else pure r
+  if shared then modify fun s => {s with scalars := s.scalars.insert e r}
+  return r
 
 partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
   if v.isConstOf ``Bool.true || v.isConstOf ``Bool.false then
@@ -1307,7 +1334,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) (coreCa
   let aatoms := outer.aatoms.fold (fun m id (j,l) =>
     if l < outer.level then m.insert id (acarriedFrom + outer.acarried.idxOf j, outer.level)
     else m) outer.aatoms
-  set { outer with items := #[], depth := k, pureLoops := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
+  set { outer with items := #[], depth := k, pureLoops := {}, scalars := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
                    stops := none, counts := some count, indexed := false, live := #[], tables := #[] }
   let mut state := #[]
   for i in [:k] do

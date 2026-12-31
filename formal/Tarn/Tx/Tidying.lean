@@ -98,6 +98,7 @@ private def image (m : Match) (st : Seen) (x : Nat) : Nat :=
 
 def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
   | .op o xs => .op o (xs.map f)
+  | .ite c x y => .ite (f c) (f x) (f y)
   | .read x => .read (f x)
   | .keccak xs => .keccak (xs.map f)
   | .hash xs cs => .hash (xs.map f) cs
@@ -673,9 +674,15 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           let (t,q) ← if w.lengths.contains k && !(moved && n matches .num _) then node n' path else pure (← push n',path)
           path := q
           send k t
-          -- Preserve the exit comparison immediately after a loop test.
-          if let .op .iszero [x] := n then
-            if x + 1 == k && src[x]? matches some (.op .lt _) then
+          -- Keep the exit test of a fixed fill as a fact for later reads.
+          if let .op .iszero [test] := n then
+            if k == test+1 && (w.src[test]? matches some (.op .lt _)) then
+              modify fun w => {w with held := t :: w.held}
+          -- A ROM read is followed by its exclusive bound and comparison.
+          -- Neither has a runtime consumer. readFacts checks the entries.
+          if let .op .lt [read,limit] := n then
+            if limit == read+1 && k == limit+1 && (w.src[limit]? matches some (.num _)) &&
+                w.src[read]? == some (.wvar read) then
               modify fun w => {w with held := t :: w.held}
           let m := (← get).m
           if let some v := m.own path.st k then bound k v

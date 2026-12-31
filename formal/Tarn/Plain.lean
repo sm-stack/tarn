@@ -6,7 +6,7 @@ arithmetic, with nothing of the kernel language in it. A theorem about a
 kernel read from a function (`Read.lean`) has that function on its right-hand
 side, so this file and the function are what the right-hand side means.
 `Expr.lean` proves once that each operation is the instruction of the same
-name in `IR.lean` (`un_eval`, `bin_eval`, `ter_eval`).
+name in `WordOp.lean` (`un_eval`, `bin_eval`, `ter_eval`).
 
 A kernel's field arithmetic is arithmetic modulo one number, its modulus:
 `Mod.add m a b` and the rest take it first, and a function uses one modulus

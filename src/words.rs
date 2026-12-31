@@ -537,19 +537,37 @@ fn exact_args(node: &FNode) -> Result<Vec<u32>, String> {
 fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool, again: bool) -> Result<(String, Vec<u32>, Vec<(u32, u8, u32)>), String> {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
     graph += &format!("U {:x}\n", low.modulus);
-    let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
+    let mut node = vec![u32::MAX; low.ops.len()];
+    // An ordered slot survives a rebind only when its witness precedes
+    // that effect. Give pure expressions their earliest possible witness
+    // position, without moving instructions or changing the order of
+    // effects. Stable sorting keeps dependencies with the same last
+    // effect in topological order.
+    let mut order: Vec<usize> = (0..low.ops.len()).collect();
+    if !regions && low.loops.is_empty() && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
+        let mut after = vec![0; low.ops.len()];
+        for (id, op) in low.ops.iter().enumerate() {
+            after[id] = if matches!(op, LOp::Effect(..)) {
+                id + 1
+            } else {
+                op.reads(low.word[id]).into_iter().map(|(x, _)| after[x as usize]).max().unwrap_or(0)
+            };
+        }
+        order.sort_by_key(|&id| after[id]);
+    }
     let mut next = size + 1;
     let mut results: HashMap<u32, u32> = HashMap::new();
     let mut done: HashMap<(u32, String), u32> = HashMap::new();
-    for (op, &origin) in low.ops.iter().zip(&low.origin) {
+    for id in order {
+        let (op, origin) = (&low.ops[id], low.origin[id]);
         let n = |x: u32| node[x as usize];
         let text = match *op {
             LOp::OfWord(a) => {
-                node.push(n(a));
+                node[id] = n(a);
                 continue;
             }
             LOp::Var(j) => {
-                node.push(j);
+                node[id] = j;
                 continue;
             }
             // Every component of the result, read or not: the state after
@@ -576,7 +594,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool, again: bool
                         }
                     }
                 }
-                node.push(results[&l] + j);
+                node[id] = results[&l] + j;
                 continue;
             }
             LOp::Pre(addr, status, data, xs, (base, clear)) => {
@@ -615,12 +633,12 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool, again: bool
             }
         };
         if let Some(&first) = done.get(&(origin, text.clone())).filter(|_| again && origin != u32::MAX) {
-            node.push(first);
+            node[id] = first;
             continue;
         }
         graph += &text;
         graph.push('\n');
-        node.push(next);
+        node[id] = next;
         done.insert((origin, text), next);
         next += 1;
     }

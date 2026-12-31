@@ -12,8 +12,7 @@ which gives the hash of any bytes, and a contract's meaning takes whatever
 function that is: every theorem holds for every hash function. On the EVM
 it is Keccak-256.
 
-The internal kernel graph IR (`Op`, `Node`, `Loops`, `evalNode`, `Compiled`,
-`outcomeOf`) lives separately in `Tarn/IR.lean`.
+The word operations and kernel graph live in `WordOp.lean` and `Kernel.lean`.
 -/
 
 namespace Tarn

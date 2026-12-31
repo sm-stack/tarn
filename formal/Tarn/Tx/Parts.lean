@@ -357,63 +357,64 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
   if o = .close then shut s else
   match over with
   | none => (o.leads g w code (atLit (f.lead.lies g w base stop size s)) near s).bind shut
-  | some (end_,n) => (fronts g w code base go end_ n (f.lead.words.zip f.places).reverse s).bind fun t =>
+  | some (end_,n) => (fronts g w code base go end_ 0 n (f.lead.words.zip f.places).reverse s).bind fun t =>
       (o.leads g w code (fun a l => operands g w [a,l] [f.off,size]) near t).bind shut
 
 /-- Where the steps of an open region lead, by one way. `strides` checks it. -/
-def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) (close : Bool) :
+def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) (closing : Bool) :
     Grow → (List Nat → Stop → Nat → CState → Option Spot) → Stand → List Nat → Stop → CState → Option Spot
   | .done size,fin,_,fs,stop,s =>
-      -- Closing consumes no opcode. The span here belongs to the next flow.
-      if close then (fin fs stop size s).or ((o.go s).bind (fin fs stop size))
-      else ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
+      -- Closing a table consumes no code. The next span belongs to its caller.
+      if closing then (fin fs stop size s).or ((o.go s).bind (fin fs stop size)) else ((o.go s).bind (fin fs stop size)).or (fin fs stop size s)
   | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
-      (leads g w code base o close p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (readFacts g q j fs) stop)
   | .look q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => lookB g w stop code t q j).bind
-      (leads g w code base o close p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .said off j p,fin,up,fs,stop,s => ((o.go s).bind fun t => sayB g w stop code base t off j).bind
-      (leads g w code base o close p fin up (kept g [j] fs) stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
   | .require i _ p,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      leads g w code base o close p fin up (learnt g true i fs) stop x.1
+      leads g w code base o closing p fin up (learnt g true i fs) stop x.1
   | .fork i a b,fin,up,fs,stop,s => ((o.go s).bind (DAG.fork g w code · i)).bind fun x =>
-      (leads g w code base o close a fin up (learnt g true i fs) stop x.1).or
-        (leads g w code base o close b fin up (learnt g false i fs) stop x.2)
-  | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x)).bind
-      (leads g w code base o close p fin up fs {stop with top := stop'})
+      (leads g w code base o closing a fin up (learnt g true i fs) stop x.1).or
+        (leads g w code base o closing b fin up (learnt g false i fs) stop x.2)
+  | .put x stop' p,fin,up,fs,stop,s => ((o.go s).bind (putWord g w code base stop.top stop' x 0)).bind
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .under x stop' p,fin,up,fs,stop,s => stop.low.bind fun l => ((o.go s).bind (putUnder g w code base l stop' x)).bind
-      (leads g w code base o close p fin up fs {stop with low := some stop'})
+      (leads g w code base o closing p fin up fs {stop with low := some stop'})
   | .write temp x y p,fin,up,fs,stop,s => ((o.go s).bind (store g w code · temp x y)).bind
-      (leads g w code base o close p fin up fs stop)
+      (leads g w code base o closing p fin up fs stop)
   | .peek _ _ _ a j p,fin,up,fs,stop,s => ((o.go s).bind (peekAt g w stop code a j)).bind
-      (leads g w code base o close p fin up (kept g [j] fs) stop)
-  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x)).bind (leads g w code base o close p fin up fs stop)
+      (leads g w code base o closing p fin up (kept g [j] fs) stop)
+  | .poke _ _ _ a x p,fin,up,fs,stop,s => ((o.go s).bind (pokeAt g w code base a x 0)).bind (leads g w code base o closing p fin up fs stop)
   | .bytes off len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).bind
-      (leads g w code base o close p fin up fs {stop with top := stop'})
-  | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len)).bind
-      (leads g w code base o close p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
+  | .raw off len stop' p,fin,up,fs,stop,s => ((o.go s).bind (putRaw g w code base stop.top stop' off len 0 0)).bind
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .loop h at_ pace body rest,fin,up,fs,stop,s =>
       match zeroLoop g w code base o h at_ pace body up fs stop 0 s with
-      | some t => leads g w code base o close rest fin up (filledFacts g h fs) {stop with top := at_} t
+      | some t => leads g w code base o closing rest fin up (filledFacts g h fs) {stop with top := at_} t
       | none => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.loopFork g w code · h.test)).bind fun x =>
-        leads g w code base o close rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
-  | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y)).bind
-      (leads g w code base o close p fin up fs {stop with top := stop'})
+        leads g w code base o closing rest fin up (tallied g h (kept g h.ids fs)) {stop with top := at_, low := stop.low.map h.heir} x.2
+  | .part n x y stop' p,fin,up,fs,stop,s => ((o.go s).bind (putPart g w code base stop.top stop' n x y 0)).bind
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .reply full len last stop' p,fin,up,fs,stop,s => ((o.go s).bind (putReply g w code base stop.top stop' full len last)).bind
-      (leads g w code base o close p fin up fs {stop with top := stop'})
+      (leads g w code base o closing p fin up fs {stop with top := stop'})
   | .built start n wide b f out p,fin,up,fs,stop,s =>
       if wide.isNone && f.across then
         leads g w code base o (decide (out = .close)) b (fun fs' stop' size r =>
           (f.leads g w code base o.go up.over stop'.top size (elem · fs') out r).bind fun r =>
-            leads g w code base o close p fin up (kept g out.binds fs') stop r) up fs stop s
+            leads g w code base o closing p fin up (kept g out.binds fs') stop r) up fs stop s
       else
       let inner := match wide with
         | none => up.above stop.top n 0
         | some w => {over := some (w.roof,n), most := 0}
-      (o.go s).bind fun t => leads g w code base o (decide (out = .close)) b (fun fs' stop' size r =>
+      -- Opening the nested region only forgets memory. Its first step
+      -- advances the layout, just as in Grow.check.
+      leads g w code base o (decide (out = .close)) b (fun fs' stop' size r =>
         (f.leads g w code base o.go inner.over stop'.top size (elem · fs') out r).bind fun r =>
           (match wide with | none => some stop | some _ => stop'.low.map (↑·)).bind fun on =>
-            leads g w code base o close p fin up (kept g out.binds fs') on r)
-        inner fs {top := start, low := wide.map fun _ => stop.top} {t with mem := remember flat t.mem}
+            leads g w code base o closing p fin up (kept g out.binds fs') on r)
+        inner fs {top := start, low := wide.map fun _ => stop.top} {s with mem := remember flat s.mem}
   | .take f size out p,fin,up,fs,stop,s => do
       let t ← o.go s
       let (last,origin) ← up.range stop f.span.1 f.span.2
@@ -421,8 +422,8 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
         else do
           let (end_,u) ← up.finish stop g w code base o.go f last t
           (out.leads g w code (f.sliceAt g w base end_ size u origin) (elem · fs) u).bind shut
-      leads g w code base o close p fin up (kept g out.binds fs) stop r
-  | .clear stop' p,fin,up,fs,stop,s => leads g w code base o close p fin up fs {stop with top := stop'} {s with mem := remember flat s.mem}
+      leads g w code base o closing p fin up (kept g out.binds fs) stop r
+  | .clear stop' p,fin,up,fs,stop,s => leads g w code base o closing p fin up fs {stop with top := stop'} {s with mem := remember flat s.mem}
   | .next _ _,_,_,_,_,_ | .leave _ _,_,_,_,_,_ | .relay _,_,_,_,_,_ => none
 
 variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
@@ -483,8 +484,8 @@ theorem Out.check_mono {g w code lies near s o} {go go' : CState → Bool} (h : 
   · exact h _ ok
   · contradiction
 
-theorem Front.hand_mono {g w code base go over f stop size near o s} {next next' : CState → Bool} (h : ∀ r, next r = true → next' r = true)
-    (ok : Front.hand g w code base go over f stop size near o next s = true) : Front.hand g w code base go over f stop size near o next' s = true := by
+theorem Front.hand_mono {g w code base go over cap f stop size near o s} {next next' : CState → Bool} (h : ∀ r, next r = true → next' r = true)
+    (ok : Front.hand g w code base go over cap f stop size near o next s = true) : Front.hand g w code base go over cap f stop size near o next' s = true := by
   have after (r) (c : (shut r).any next = true) : (shut r).any next' = true := by
     obtain ⟨u,hu,c⟩ := Option.any_eq_true _ _ |>.mp c
     exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ c⟩
@@ -835,7 +836,7 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
   let o := l.way w code base
   match p with
   | .read q j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => loadB g w x.stop code base x.fs t q j).map
-      ({x with fs := kept g [j] x.fs, s := ·})) none
+      ({x with fs := readFacts g q j x.fs, s := ·})) none
   | .look q j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => lookB g w x.stop code t q j).map
       ({x with fs := kept g [j] x.fs, s := ·})) none
   | .said off j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => sayB g w x.stop code base t off j).map
@@ -844,13 +845,13 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       cond (o.bad u.2 data) (some {x with fs := learnt g true i x.fs, s := u.1}) none
   | .fork .. => (p.ways g w l code base x).bind fun u =>
       cond (grows g w l code base fin up turn (p.onto (!yes)) (cond yes u.2 u.1)) (some (cond yes u.1 u.2)) none
-  | .put y stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putWord g w code base x.stop.top stop' y)).map
+  | .put y stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putWord g w code base x.stop.top stop' y x.most)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .write temp i j _ => ((o.go x.s).bind (store g w code · temp i j)).map ({x with s := ·})
   | .peek d i n a j _ => cond (up.calm g [j] && up.cell g base x.fs x.stop d a i n)
       (((o.go x.s).bind (peekAt g w x.stop code a j)).map ({x with fs := kept g [j] x.fs, s := ·})) none
   | .poke d i n a y _ => cond (up.cell g base x.fs x.stop d a i n)
-      (((o.go x.s).bind (pokeAt g w code base a y)).map ({x with s := ·})) none
+      (((o.go x.s).bind (pokeAt g w code base a y x.most)).map ({x with s := ·})) none
   | .under y stop' _ => match x.stop.low,x.stop.room with
     | some b,.bytes n => cond (Nat.ble 32 n) (((o.go x.s).bind (putUnder g w code base b stop' y)).map
         ({x with stop := {x.stop with low := some stop', room := .bytes (n-32)}, s := ·})) none
@@ -859,9 +860,9 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       (((o.go x.s).bind (putBytes g w code base x.stop.top stop' off len last)).map
         ({x with stop := {x.stop with top := stop'}, most := x.most+(2^160+32), s := ·})) none
   | .raw off len stop' _ => cond (rawRoom x.most len x.fs)
-      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len)).map
-        ({x with stop := {x.stop with top := stop'}, most := x.most+rawWidth len x.fs, s := ·})) none
-  | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b)).map
+      (((o.go x.s).bind (putRaw g w code base x.stop.top stop' off len x.most (copyBound (bare g) x.fs len))).map
+        ({x with stop := {x.stop with top := stop'}, most := x.most+copyBound (bare g) x.fs len, s := ·})) none
+  | .part n a b stop' _ => cond (Nat.ble x.most (2^241)) (((o.go x.s).bind (putPart g w code base x.stop.top stop' n a b x.most)).map
       ({x with stop := {x.stop with top := stop'}, most := x.most+32, s := ·})) none
   | .reply full len last stop' _ => cond (Nat.ble x.most (2^241) && elem len x.fs)
       (((o.go x.s).bind (putReply g w code base x.stop.top stop' full len last)).map
@@ -1006,6 +1007,61 @@ theorem Grow.walks_ok : ∀ {ds : List Bool} {p : Grow} {x y : Stage}, p.walks g
 
 end grows
 
+section
+variable (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
+
+/-- A fixed child region gets its own byte budget and stack frame. -/
+def Grow.enter (up : Stand) (x : Stage) : Grow → Option (Stage × Stand)
+  | .built start n none b f out p =>
+    let ids := b.binds ++ out.binds
+    let far := x.most + 32*n
+    cond (!f.across && Nat.ble x.most (2^241) && Nat.ble n (2^32) &&
+        (b.still || !out.still || p.deaf) && up.calm g ids && x.stop.calm g ids &&
+        beyond (bare g) start x.stop.top (32*n) && x.s.tags.all flat)
+      (some (⟨x.fs,start,far,{x.s with mem := remember flat x.s.mem}⟩,up.above x.stop.top n far)) none
+  | _ => none
+
+def Grow.child : Grow → Grow
+  | .built _ _ _ b _ _ _ => b
+  | p => p
+
+def Grow.afterChild : Grow → Grow
+  | .built _ _ _ _ _ _ p => p
+  | p => p
+
+/-- Hand the child back only at the exact stage used by the continuation. -/
+def Grow.resumeAt (x z : Stage) : Grow → List Nat → Stop → Nat → CState → Bool
+  | .built _ n none _ f out _ => fun fs stop size t =>
+    f.hand g w code base (l.way w code base).go (some (x.stop.top,n)) (x.most+32*n) stop.top size (elem · fs) out
+      (fun r => decide ((⟨kept g out.binds fs,x.stop,x.most,r⟩ : Stage) = z)) t
+  | _ => nowhere
+
+variable {g w l code base} {fin : List Nat → Stop → Nat → CState → Bool} {up : Stand} {turn : Option Turn}
+  {p : Grow} {x y z : Stage} {inner : Stand}
+
+theorem Grow.enter_ok (h : p.enter g up x = some (y,inner))
+    (body : grows g w l code base (p.resumeAt g w l code base x z) inner none p.child y = true)
+    (rest : grows g w l code base fin up turn p.afterChild z = true) :
+    grows g w l code base fin up turn p x = true := by
+  cases p <;> try cases h
+  case built start n wide b f out p =>
+    cases wide <;> try cases h
+    simp only [Grow.enter] at h
+    obtain ⟨pre,h⟩ := of_cond h
+    cases h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at pre
+    obtain ⟨⟨⟨⟨⟨⟨⟨across,small⟩,room⟩,still⟩,calm⟩,below⟩,startOk⟩,tags⟩ := pre
+    rw [grows,Grow.check,ite_eq_right (by simp [across])]
+    refine Bool.and_eq_true_iff.mpr ⟨by simp only [small,room,still,calm,below,startOk,tags,Bool.and_self],?_⟩
+    refine b.check_mono (fin := Grow.resumeAt g w l code base x z (.built start n none b f out p))
+      ?_ _ _ _ _ _ _ body
+    intro fs stop size t ok
+    rw [Grow.resumeAt] at ok
+    refine Front.hand_mono (fun r eq => ?_) ok
+    cases of_decide_eq_true eq
+    exact rest
+end
+
 /-- Of a flow that opens a region: where that lies, the steps that fill it and,
     where the check goes on from `x`, that the bytes are taken and lead there.
     An end leads nowhere. -/
@@ -1051,6 +1107,53 @@ theorem opens_last {arms g w l code goal past} {p : Flow} {fs s} {y : Stage} (h 
     (steps : grows g w l code p.base (p.closing g w code none) ⟨none,p.base+1,[]⟩ none p.fills y = true) :
     checkIn arms g w l code p fs s goal past = true := opens_with h steps fun _ eq => by cases eq
 
+/-- A long straight span at a loop latch can dominate a block. Check the
+    decoder and the stock run in separate declarations. The second check
+    still checks the memory boundary, the loop edge and any shared jumps. -/
+def Layout.decoded (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Bool :=
+  (l.spans.get (l.key s)).any fun b =>
+    let bs := suffixAt code s.pc
+    piece w.graph bs (width b.steps bs)
+
+def Layout.afterDecode (l : Layout) (w : Witness) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
+  (l.spans.get (l.key s)).bind fun b =>
+    let bs := suffixAt code s.pc
+    match crun P (context w.graph bs (width b.steps bs)) b.steps
+        {s with pc := 0, mem := tableScratch s.mem} b.witness with
+    | .at u =>
+      let t := withTable {u with pc := s.pc + u.pc} (fixedTable s.mem)
+      cond (beneath base u.mem) (match l.sites.get t.pc with
+        | some 0 => match hop code t with
+          | none => some t
+          | some v => l.below w code base (hops-1) v
+        | _ => some t) none
+    | _ => none
+
+theorem Layout.afterDecode_eq {l : Layout} {w code s} (base : Nat) (h : l.decoded w code s = true) :
+    l.afterDecode w code base s = (l.way w code base).go s := by
+  obtain ⟨b,hb,h⟩ := (Option.any_eq_true _ _).mp h
+  change _ = l.below w code base (63+1) s
+  rw [Layout.below]
+  simp only [Layout.afterDecode,hb,Option.bind_some,hold,advance,h,ite_true]
+  cases hc : crun P (context w.graph (suffixAt code s.pc) (width b.steps (suffixAt code s.pc))) b.steps
+      {s with pc := 0, mem := tableScratch s.mem} b.witness <;> try rfl
+  rename_i u
+  cases hb' : beneath base u.mem <;> simp only [Option.bind_some, hb'] <;> rfl
+
+def Grow.lastSpan (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
+    (turn : Option Turn) (p : Grow) (x : Stage) : Bool :=
+  match p with
+  | .next js ys => turn.any fun q => Nat.ble x.most q.most && (l.afterDecode w code base x.s).any fun t =>
+      endsB g w x.stop q.last code t q.head js ys
+  | .leave js ys => turn.any fun q => q.free && Nat.ble x.most q.most && (l.afterDecode w code base x.s).any fun t =>
+      endsB g w x.stop q.at_ code t q.past js ys
+  | _ => false
+
+theorem Grow.lastSpan_ok {g w l code base fin up turn} {p : Grow} {x : Stage}
+    (h : Layout.decoded l w code x.s = true) (r : p.lastSpan g w l code base turn x = true) :
+    grows g w l code base fin up turn p x = true := by
+  cases p <;> simp only [Grow.lastSpan,Layout.afterDecode_eq base h] at r <;> first | contradiction | exact r
+
 /-! ### Where to cut
 
 Nothing here is proved: a wrong part is refused. What the kernel builds for a
@@ -1064,8 +1167,10 @@ def most := 90
 inductive Fill where
   | whole
   | ending (b : Span) (cuts : List Cursor) (t : CState)
+  | lastSpan
   | walk (ds : List Bool) (x : Stage) (rest : Fill)
   | fork (x y : Stage) (yes no : Fill)
+  | nest (x y : Stage) (up : Stand) (body rest : Fill)
   | turn (x y : Stage) (up : Stand) (back : Turn) (turn rest : Fill)
 
 /-- The check of a flow from a place: whole, along a way up to `x` and from
@@ -1158,6 +1263,11 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
   let on (beside : Nat) := (p.strides g w l code base fin up turn true x).bind fun y =>
     (Found.fill most g w l code base fin up turn (p.onto true) y).map (·.under true (own+beside) y most)
   match p with
+  | .next .. | .leave .. =>
+    if let some (b,cuts,t) := directCuts l w code x.s (some base) then
+      if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
+    _root_.guard (grows g w l code base fin up turn p x)
+    return ⟨own,own,if own > 384 then .lastSpan else .whole⟩
   | .fork _ a b =>
     let (x,y) ← p.ways g w l code base x
     let c ← Found.fill most g w l code base fin up turn a x
@@ -1178,11 +1288,18 @@ partial def Found.fill (most : Nat) (g : Nodes) (w : Witness) (l : Layout) (code
     let e ← Found.fill most g w l code base fin up turn rest y
     return ⟨own,own+c.total+e.total,.turn x y up' back c.parts e.parts⟩
   | .write .. | .read .. | .look .. | .said .. | .require .. | .put .. | .peek .. | .poke .. | .under .. | .bytes .. | .raw .. | .part .. | .reply .. | .clear .. => on 0
-  | _ =>
-    if p matches .next .. | .leave .. then
-      if let some (b,cuts,t) := directCuts l w code x.s (some base) then
-        if p.endsAt g w code turn x t then return ⟨own,own,.ending b cuts t⟩
-    if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
+  | .built _ _ none b f out rest =>
+    let some (y,inner) := p.enter g up x
+      | if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
+    let o := l.way w code base
+    let (fs,s) ← b.leads g w code base o (out == .close) (fun fs stop size r =>
+      (f.leads g w code base o.go inner.over stop.top size (elem · fs) out r).map fun t =>
+        (kept g out.binds fs,t)) inner y.fs y.stop y.s
+    let z : Stage := {x with fs,s}
+    let c ← Found.fill most g w l code base (p.resumeAt g w l code base x z) inner none b y
+    let e ← Found.fill most g w l code base fin up turn rest z
+    return ⟨own,own+c.total+e.total,.nest y z inner c.parts e.parts⟩
+  | _ => if grows g w l code base fin up turn p x then some ⟨own,own,.whole⟩ else none
 
 /-- Find the parts of a check that holds, each of `most` instructions. `past`
     is as in `checkIn`. -/
@@ -1231,10 +1348,14 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     return ⟨own+span j,own+span j+c.total+e.total,.turn (fs,a) (fs,b) back c.parts e.parts⟩
   | .require .. | .read .. | .write .. | .log .. | .arg .. | .closed .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
-  | .built base start b _ o q =>
+  | .built base start b xs o q =>
     let y : Stage := ⟨fs,start,base+1,← begin g base start s⟩
     let last := match o with | .ret | .revert => true | _ => false
-    let x := if last then none else (strides arms g w l code goal past true p fs s).head?
+    -- Only propose the exit here. The kernel checks each piece of the
+    -- buffer below, so checking the whole region in strides repeats it.
+    let x := if last then none else b.leads g w code base (l.way w code base) (o == .close) (fun fs stop size t =>
+      ((o.leads g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t).bind shut).map fun r =>
+        (kept g o.binds fs,r)) {most := 0} fs start y.s
     _root_.guard (last || x.isSome)
     let c ← Found.fill most g w l code base (p.closing g w code x) ⟨none,base+1,[]⟩ none b y
     if own + c.total ≤ most then
@@ -1255,6 +1376,7 @@ so an entry that `follow` accepts as a whole is accepted in parts too. -/
 inductive Split where
   | buffer (a b : Grow) (on : Seen)
   | whole
+  | fixed (a b : Flow) (plan : Plan) (st : Seen)
   | cut (n : Nat × Nat) (on : Seen) (rest : Split)
   | fork (yes no : Split)
   | meet (yes no rest : Split)
@@ -1336,21 +1458,23 @@ partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : 
     let own := p'.steps - next.steps
     -- Leave a large buffer for its own check, including one inside a turn.
     let separate := 1024 < m.a.nodes && p'.buffered && (own > 1 || p' matches .built ..)
-    if limit < own || separate then found else match p' with
+    if separate || limit < own || (limit < at_.steps + own && !found.isEmpty) then found else match p' with
+    | .built _ _ _ _ _ (.finish _) | .built _ _ _ _ _ (.buffer ..) => found
     | .choose .. => found
     | _ => match m.past pl' at_.on p' q' with
       | none => found
       | some on =>
         let x : Stop := ⟨at_.steps+own,(at_.n.1+1,cond pl'.skip at_.n.2 (at_.n.2+1)),on⟩
-        if limit < x.steps && !found.isEmpty then found else
         let found := if good x then x::found else found
         go x next (Plan.drop p' 1 pl') (cond pl'.skip q' (q'.drop 1)) found
   go ⟨0,(0,0),st⟩ p pl q []
 
 /-- The parts of a check that holds, each of about `limit` steps. -/
 partial def split (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : Split :=
-  let deep := 1024 < m.a.nodes && p.buffered
-  if p.steps ≤ limit && !deep then .whole else match p,q with
+  if pl.other.size > 512 && (match p,q with
+      | .built _ _ _ ⟨none,[]⟩ .close _,.built _ _ _ ⟨none,[]⟩ .close _ => true
+      | _,_ => false) then .fixed p q pl st
+  else if p.steps ≤ limit && !(1024 < m.a.nodes && p.buffered) then .whole else match p,q with
   | .built _ _ a _ _ _,.built _ _ b _ _ _ => .buffer a b (m.visits pl.size pl.lo st)
   | .choose _ x y,.choose _ x' y' =>
     .fork (split limit x (pl.side true) (m.side true p pl st) x') (split limit y (pl.side false) (m.side false p pl st) y')

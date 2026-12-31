@@ -1158,7 +1158,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
             .and_then(|(mut built, words)| {
                 let before = built.linked().len();
-                if before > fit_limit(opt) || !built.under.is_empty() { return None; }
+                if before > fit_limit(opt) || (opt.remote_frame.is_some() && before > opt.witness_limit) || !built.under.is_empty() { return None; }
                 let done = built.factor_loops(&Objective::gas(opt))?;
                 helpers = Some((before, done));
                 Some((built, words))
@@ -1224,7 +1224,11 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let before = helpers.as_ref().map_or_else(|| built.linked().len(), |(bytes, _)| *bytes);
     let mut limit = fit_limit(opt);
     let over = opt.over || ordered && limit > 0 && before > limit;
-    let fitted = if let Some((_, done)) = helpers { Ok(Fitted::Shared(done)) }
+    // Remote boundaries are found on the direct CFG. Outlined return
+    // addresses would introduce indirect jumps across those boundaries.
+    let pack = ordered && before > opt.witness_limit && opt.remote_frame.is_some();
+    let fitted = if pack { Ok(Fitted::AsItIs) }
+        else if let Some((_, done)) = helpers { Ok(Fitted::Shared(done)) }
         else if ordered { share_code(&mut built, opt, None) }
         else { Ok(Fitted::AsItIs) };
     let mut outlined = match fitted {
@@ -1276,10 +1280,29 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
     }
     write_sites(outdir, name, outlined.as_ref());
+    let heads = format!("{outdir}/{name}.heads");
+    if ordered && !built.head_stacks.is_empty() {
+        let rows = built.head_stacks.iter().map(|row| row.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+        write(heads, rows.collect::<Vec<_>>().join("\n") + "\n");
+    } else {
+        remove(&heads);
+    }
     if !built.external_rom.is_empty() {
         write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
     }
-    let code = built.linked();
+    let code = if pack {
+        let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
+            .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
+        let pages: Vec<_> = accounts.pages.iter().map(|p| {
+            (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
+        }).collect();
+        let tables: Vec<_> = accounts.tables.iter().map(|b| to_hex(b)).collect();
+        write(format!("{outdir}/{name}.packed"), serde_json::to_vec(&(accounts.base, pages, tables)).unwrap());
+        accounts.witness
+    } else {
+        remove(&format!("{outdir}/{name}.packed"));
+        built.linked()
+    };
     if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
         let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
         write(format!("{outdir}/{name}.reloc"), reloc);
@@ -1300,7 +1323,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if share.save_cost {
         write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
     }
-    if ordered {
+    if pack {
+        write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.PageSegments\nnamespace Verified\ntx_image code \"{}\"\nend Verified\n", to_hex(&code)));
+    } else if ordered {
         write_code(outdir, name, &code, opt);
     }
     println!("  [structured] kept: {} B, modelled gas {}", code.len(), built.gas);
@@ -1777,6 +1802,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--fast" => opt.fast = value != 0,
             "--scout" => opt.scout = value,
             "--witness-limit" => opt.witness_limit = value,
+            "--frame-end" => opt.remote_frame = Some(value),
+            "--frame-copy" => opt.remote_copy = value,
             "--unify" => opt.unify = value != 0,
             "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,

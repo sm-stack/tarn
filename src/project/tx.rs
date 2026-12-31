@@ -623,6 +623,14 @@ impl Project {
             let path = Path::new("../out").join(file);
             if path.try_exists()? { key.file(path)?; }
         }
+        if packed::built() {
+            key.file("../out/Witness.packed")?;
+            key.file("../out/bundle.json")?;
+            for i in 0..packed::Layout::read()?.count()-1 {
+                key.file(format!("../out/sat_{i}.hex"))?;
+                key.file(format!("../out/sat_{i}.creation.hex"))?;
+            }
+        }
         for (i, _) in facets::read()?.unwrap_or_default().iter().enumerate() {
             key.file(format!("../out/Facet{i}.hex"))?;
         }
@@ -776,6 +784,7 @@ impl Project {
 
     /// The facets of the last build, if it is a router with some.
     fn bundle(&self) -> Result<Option<audit::Bundle>> {
+        if packed::built() { return Ok(Some(packed::Layout::read()?.bundle()?)); }
         facets::read()?.map(|named| audit::Bundle::new(self.module("Bundled"), named, self.constructor.is_some())).transpose()
     }
 
@@ -800,20 +809,27 @@ impl Project {
     fn export(&self) -> Result<()> {
         let bundle = self.bundle()?;
         let facets: Vec<&[u8]> = bundle.iter().flat_map(|b| b.facets.iter().map(Vec::as_slice)).collect();
-        let without = if self.raw {
+        // A direct runtime needs no method table for a zero-argument
+        // deployment. Its Solidity interface has no named methods.
+        let direct = self.raw && self.constructor.is_none() && self.immutables == 0;
+        let without = if self.raw && !direct {
             Some("a direct entry has no ABI")
         } else if self.immutables > 0 && self.constructor.is_none() {
             Some("no constructor in Tarn.toml writes the immutable words")
         } else {
             None
         };
-        let (report, runtime, init) = self.prove(None, false, without.is_none())?;
+        let (report, runtime, init) = self.prove(None, false, !direct && without.is_none())?;
         println!("Verified {}", self.name);
         if let Some(why) = without {
             println!("No Solidity export: {why}");
             return Ok(());
         }
-        let (abi, arguments) = interface::abi(&report, init.is_some())?;
+        let (abi, arguments) = if direct {
+            (Vec::new(), interface::Arguments::Typed(Vec::new()))
+        } else {
+            interface::abi(&report, init.is_some())?
+        };
         let words = match &arguments { interface::Arguments::Typed(args) => args.len(), interface::Arguments::Raw => 0 };
         let long = |init: &[u8]| init.len() + 32 * words > 2 * CODE_LIMIT;
         let init = if deployable(self.deposit(runtime.len())).is_err() {
@@ -825,6 +841,10 @@ impl Project {
             return Err(format!("the creation code exceeds the EIP-3860 limit of {} B", 2 * CODE_LIMIT).into());
         }
         let init = init.filter(|init| !long(init));
+        if bundle.as_ref().is_some_and(|b| b.packed) {
+            let creation = init.as_deref().ok_or("packed root requires deployable initcode")?;
+            packed::write_accounts(&self.name, &runtime, creation, &facets)?;
+        }
         let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &facets, &arguments)?;
         println!("Exported out/{}", files.join(", out/"));
         if init.is_none() {
@@ -873,7 +893,9 @@ impl Project {
             self.strict_trials,
         )?;
         let trace = String::from_utf8(trace)?;
-        let code = if scouted(&trace) {
+        let code = if packed::built() {
+            packed::Layout::read()?.root()?.len()
+        } else if scouted(&trace) {
             let said = fs::read_to_string(SCOUT)?;
             said.split_whitespace().nth(2).and_then(|n| n.parse().ok()).ok_or_else(|| format!("{SCOUT}: {said}"))?
         } else {
@@ -948,17 +970,22 @@ impl Project {
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
-        progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        let log = progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        facets::remove(&self.module("Bundled"))?;
+        parts::remove(&self.module("Witness"))?;
+        let staged = parts::prepare_source(&log, &self.module("Witness"), &self.entry)?;
         let workload = !self.raw && (!self.test.is_empty() || !self.profiled.is_empty());
         let mut methods = if workload || !self.weights.is_empty() { self.methods()? } else { Vec::new() };
         let weights = self.method_weights(&methods)?;
+        let closed = self.raw && self.constructor.is_none() && self.immutables == 0 && self.namespace.is_none();
+        let pack = !self.allow_oversize && (remote::Region::Frame { closed }).transfer() == remote::Transfer::StaticCall;
         let script = include_str!("TxExport.lean")
+            .replace("@PACK@", if pack { "true" } else { "false" })
             .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
+        let script = script.replacen("import Main\n", &format!("import {}\n", staged.as_deref().unwrap_or("Main")), 1);
         write_changed(".lake/TxExport.lean", &script)?;
-        facets::remove(&self.module("Bundled"))?;
-        parts::remove(&self.module("Witness"))?;
         let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false));
         let (trace, size) = if self.fast {
             match self.lay_out(asked, &weights, true) {
@@ -987,8 +1014,15 @@ impl Project {
             return Err(e);
         }
         let tail = fs::read_to_string("../out/Embedded.hex")?;
+        if packed::built() {
+            let layout = packed::Layout::read()?;
+            layout.install(&self.name, &self.entry, staged.is_some())?;
+            fs::remove_file("../out/Embedded.hex")?;
+            println!("{} built out/Witness.hex and {} packed accounts", self.name, layout.count()-1);
+            return Ok(());
+        }
         let code = audit::input("../out/Witness.hex")?.len();
-        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code)?;
+        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code, staged.is_some())?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
         } else {
@@ -1032,6 +1066,7 @@ impl Project {
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"))
             .replace("@WITNESS@", &self.module("Witness"))
             .replace("@SPACE@", &bundled)
+            .replace("@FACET_ROOM@", &remote::room(limit, remote::Transfer::DelegateCall).to_string())
             .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
         let said = optimized(

@@ -410,7 +410,7 @@ private partial def trieText (name : String) (deep : Nat) : Trie Kernel.Node →
   | .node v l r => do
     let value := match v with
       | none => "none"
-      | some n => s!"(some ({Gen.node n}))"
+      | some n => s!"(some ({OrderedText.node n}))"
     let text := s!"(.node {value} {← trieText name (deep-1) l} {← trieText name (deep-1) r})"
     unless deep == 1 do return text
     let id := s!"{name}{(← get).size}"
@@ -442,7 +442,7 @@ def entryText (name : String) (a : Entry) : String := Id.run do
   let mut out := ""
   for i in (List.range count).reverse do
     let rest := if i+1 == count then "[]" else s!"{name}Nodes{i+1}"
-    let some_ := (nodes.extract (i*most) ((i+1)*most)).toList.map fun n => s!"({Gen.node n})"
+    let some_ := (nodes.extract (i*most) ((i+1)*most)).toList.map fun n => s!"({OrderedText.node n})"
     out := out ++ s!"def {name}Nodes{i} : Nodes := {" :: ".intercalate some_} :: {rest}\n"
   let (p,defs) := (flowText (name ++ "Flow") a.body).run #[]
   return out ++ String.join defs.toList ++ s!"def {name} : Entry := ⟨{name}Nodes0,{p}⟩\n"

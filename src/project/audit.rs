@@ -309,6 +309,8 @@ pub(super) struct Bundle {
     pub(super) facets: Vec<Vec<u8>>,
     /// Whether the build wrote a constructor that looks for the facets.
     pub(super) guarded: bool,
+    /// Closed STATICCALL pages and ROM, as opposed to DELEGATECALL facets.
+    pub(super) packed: bool,
 }
 
 impl Bundle {
@@ -330,7 +332,7 @@ impl Bundle {
         if named.is_empty() {
             return Err("a router without facets".into());
         }
-        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded })
+        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded, packed: false })
     }
 
     /// Where the proxy of every chain deploys `code`.
@@ -344,6 +346,7 @@ impl Bundle {
 
     /// The modules, each after those it imports.
     pub(super) fn modules(&self) -> Vec<String> {
+        if self.packed { return vec![]; }
         let facets = (0..self.facets.len()).flat_map(|i| ["Code", "Runs", ""].map(|part| self.facet(i) + part));
         let parts = facets.chain(["Router", "RouterRuns", "Theorem"].map(|part| format!("{}.{part}", self.space)));
         parts.chain(self.guarded.then(|| format!("{}.Constructor", self.space))).chain([self.space.clone()]).collect()
@@ -351,6 +354,7 @@ impl Bundle {
 
     /// Compare each generated module with the code, before Lean does.
     fn compared(&self) -> Result<()> {
+        if self.packed { return Ok(()); } // Layout::bundle checks the deployed files.
         for (i, code) in self.facets.iter().enumerate() {
             let text = fs::read_to_string(module_path(&self.facet(i)))?;
             compare(code, &literal_after("@[irreducible] def runtime : List Nat := Tarn.bytesOf ", &text)?).map_err(|e| format!("facet {i}: {e}"))?;
@@ -360,11 +364,18 @@ impl Bundle {
 
     /// What the probe takes: the namespace, and of each facet its address, the
     /// hash that its account has and its code.
-    fn term(&self) -> Result<String> {
+    fn term(&self, root: &[u8]) -> Result<String> {
+        let bound = if self.packed {
+            let n = tarn::codegen::Accounts::largest_prefix(root, &self.facets)?;
+            println!("  Packed calls require cd.size + {n} < 2^256");
+            format!("some {n}")
+        } else {
+            "none".to_owned()
+        };
         let facets = self.facets.iter().map(|code| {
             Ok(format!("({}, 0x{}, {}, 0x0{})", Self::address(code)?, evmrun::to_hex(&evmrun::keccak(code)), code.len(), evmrun::to_hex(code)))
         }).collect::<Result<Vec<_>>>()?;
-        Ok(format!("(some (\"{}\".toName, [{}]))", self.space, facets.join(", ")))
+        Ok(format!("(some (\"{}\".toName, [{}], {bound}))", self.space, facets.join(", ")))
     }
 }
 
@@ -387,7 +398,7 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>, locked
         let bytes = |code: &[u8]| format!("{}, 0x0{}", code.len(), evmrun::to_hex(code));
         let creation = c.creation.map_or("none".into(), |c|
             format!("(some (\"{}\".toName, {}))", c.entry, bytes(&c.prologue)));
-        let bundle = c.bundle.map_or(Ok("none".into()), Bundle::term)?;
+        let bundle = c.bundle.map_or(Ok("none".into()), |bundle| bundle.term(c.code))?;
         claim = format!("(some ({}, {}, ({}), {creation}, {bundle}))", bytes(c.code), c.immutables, bytes(c.embedded));
         export = c.export;
     }
@@ -500,11 +511,12 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if immutables > 0 {
         println!("  {immutables} immutable words follow the code, as the theorem's premise on codeAt says");
     }
+    let kind = if bundle.is_some_and(|b| b.packed) { "packed account" } else { "facet" };
     for code in bundle.iter().flat_map(|b| &b.facets) {
-        println!("  facet {} · {} B · SHA-256 {:x}", Bundle::address(code)?, code.len(), Sha256::digest(code));
+        println!("  {kind} {} · {} B · SHA-256 {:x}", Bundle::address(code)?, code.len(), Sha256::digest(code));
     }
     if bundle.is_some() {
-        println!("  The theorem assumes the code of each facet at its address{}", if creation.is_some() { ", and the constructor reverts unless EXTCODEHASH says so" } else { "" });
+        println!("  The theorem assumes the code of each {kind} at its address{}", if creation.is_some() { ", and the constructor reverts unless EXTCODEHASH says so" } else { "" });
     }
     println!("  {}", objects::premise(core.parent().ok_or("missing Tarn package root")?)?);
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
@@ -571,7 +583,7 @@ mod tests {
             "Bundled.Facet0Code", "Bundled.Facet0Runs", "Bundled.Facet0", "Bundled.Facet1Code", "Bundled.Facet1Runs", "Bundled.Facet1",
             "Bundled.Router", "Bundled.RouterRuns", "Bundled.Theorem", "Bundled.Constructor", "Bundled",
         ]);
-        assert!(bundle.term().unwrap().contains(&format!("({}, 0x{}, 3, 0x05f5ffd)", at(&one), evmrun::to_hex(&evmrun::keccak(&one)))));
+        assert!(bundle.term(&[]).unwrap().contains(&format!("({}, 0x{}, 3, 0x05f5ffd)", at(&one), evmrun::to_hex(&evmrun::keccak(&one)))));
         assert!(why(&[(at(&two), &one)]).contains("the code of facet 0 belongs at"));
         assert!(why(&[(at(&one), &one), (at(&one), &one)]).starts_with("two facets at 0x"));
         assert!(why(&[]).contains("without facets"));

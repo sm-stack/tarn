@@ -708,7 +708,7 @@ theorem fork_open {g w gr stop code cd ex s i a b k} {z : Kernel.Env → Prop} (
   split at h
   · rename_i ways hj
     cases h
-    exact jumps_open hj (fun _ _ _ ok he hs => pop v ok he hs) ha hb
+    exact jumps_open hj (fun _ _ _ ok he hs => wordOperand_ok v ok he hs) ha hb
   split at h <;> try contradiction
   rename_i r hr
   obtain ⟨⟨u,t⟩,hj,eq⟩ := Option.map_eq_some_iff.mp h
@@ -775,18 +775,67 @@ private theorem held_above {g cd gr stop e mem mem'} (low : 32 ≤ gr.lit) (same
 def loadB (g : Nodes) (w : Witness) (stop : Stop) (code : List Nat) (base : Nat) (fs : List Nat) (s : CState) (q : Read) (j : Nat) : Option CState :=
   cond (stop.calm g [j] && (q.single || Nat.ble 32 base)) (reads g w code s fs q j) none
 
+/-- Two optional proof nodes following a ROM read give an exclusive upper
+    bound. Recheck every literal, including the default for a missing entry. -/
+def readFacts (g : Nodes) (q : Read) (j : Nat) (fs : List Nat) : List Nat :=
+  let rest := kept g [j] fs
+  match q with
+  | .data xs _ =>
+    let c := bare g
+    match c.node (j+1) with
+    | some (.num n) =>
+      if 0 < n ∧ xs.all (Nat.blt · n) ∧ c.node j = some (.wvar j) ∧
+          c.node (j+2) = some (.op .lt [j,j+1]) then (j+2)::rest else rest
+    | _ => rest
+  | _ => rest
+
+private theorem table_lt {xs : List Nat} {n} (pos : 0 < n) (all : xs.all (Nat.blt · n) = true)
+    (k : Nat) : xs.getD k 0 % W < n := by
+  apply Nat.lt_of_le_of_lt (Nat.mod_le ..)
+  rw [List.getD_eq_getElem?_getD]
+  cases h : xs[k]? with
+  | none => exact pos
+  | some x => exact Nat.blt_eq.mp (List.all_eq_true.mp all x (List.mem_of_getElem? h))
+
+private theorem readFacts_ok {g cd e fs} (lo : Low g cd e fs) (q : Read) (j : Nat)
+    (own : Own) (ex : Extra) :
+    Low g cd (bindWord e j (q.get cd own ex (value g cd e))) (readFacts g q j fs) := by
+  have known := kept_ok lo (same_bind e j (q.get cd own ex (value g cd e)))
+  unfold readFacts
+  dsimp only
+  split
+  · rename_i xs i
+    split
+    · rename_i n bound
+      split
+      · rename_i ok
+        obtain ⟨pos,all,node,test⟩ := ok
+        let u := bindWord e j (xs.getD (value g cd e i) 0 % W)
+        have a : value g cd u j = xs.getD (value g cd e i) 0 % W :=
+          (Kernel.den_wvar _ _ _ _ _ (ctx_node (bare_ok g) node)).trans (bound_at ..)
+        have b : value g cd u (j+1) = n := Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) bound)
+        have yes : value g cd u (j+2) = if value g cd u j < value g cd u (j+1) then 1 else 0 :=
+          Kernel.den_op P cd.toCall Kernel.noLoops u g (ctx_node (bare_ok g) test)
+            (⟨by omega,by omega,trivial⟩ : allBelow _ [_,_])
+        rw [a,b,ite_eq_left (table_lt pos all _)] at yes
+        exact known.test (Nat.le_of_eq yes) (by change value g cd u (j+2) ≠ 0; rw [yes]; decide)
+      · exact known
+    · exact known
+  · exact known
+
 theorem load_open {z g w gr stop code base fs cd ex s q j t k} (v : Valid g w) (hb : gr.lit = base) (h : loadB g w stop code base fs s q j = some t)
     (lo : ∀ e, z e → Low g cd e fs)
-    (next : Going g w gr stop code cd ex t (Reach [j] z) k) :
+    (next : Going g w gr stop code cd ex t (fun e => Reach [j] z e ∧ Low g cd e (readFacts g q j fs)) k) :
     Going g w gr stop code cd ex s z fun e own => k (bindWord e j (q.get cd own ex (value g cd e))) own := by
   intro e own m hz he hm hh
+  have facts := readFacts_ok (lo e hz) q j own ex
   obtain ⟨ok,h⟩ := of_cond h
   obtain ⟨calm,room⟩ := Bool.and_eq_true_iff.mp ok
   unfold reads at h
   split at h
   · obtain ⟨m',hm',same,run⟩ := dataAt_run (ex := ex) (own := own) v h he hm (lo e hz)
     have low : 32 ≤ gr.lit := hb ▸ Nat.le_of_ble_eq_true room
-    exact run _ (next _ own m' (reach_bind hz j _) (bounded he (Nat.mod_lt _ (by decide))) hm'
+    exact run _ (next _ own m' ⟨reach_bind hz j _,facts⟩ (bounded he (Nat.mod_lt _ (by decide))) hm'
       (held_above low same (held_same calm (same_bind _ _ _) hh)))
   simp only [load,opcode_eq] at h
   split at h <;> try contradiction
@@ -801,7 +850,7 @@ theorem load_open {z g w gr stop code base fs cd ex s q j t k} (v : Valid g w) (
       | exact Nat.mod_lt _ (by decide)
       | exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide : 2^160 < W)
   refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
-    (next _ _ _ (reach_bind hz j a) (bounded he ha) ⟨rfl,bound v ha node fr hs,rebind_mem fr a hm.2.2⟩ (held_same calm (same_bind _ _ _) hh))
+    (next _ _ _ ⟨reach_bind hz j a,facts⟩ (bounded he ha) ⟨rfl,bound v ha node fr hs,rebind_mem fr a hm.2.2⟩ (held_same calm (same_bind _ _ _) hh))
   rw [EVM.step,show (frame m own ex.ret).pc = s.pc from hm.1,dec]
   obtain ⟨pc,st,mem⟩ := m
   simp only at eq
@@ -934,15 +983,17 @@ private theorem filled_state {w : Witness} {base cd e bs ts st mem mem' ws pc} (
   exact ⟨rfl,flat_stack lw f hs,beneath_ok b same (remember_ok (fun t x f h => flat_ok lw f h) hm)⟩
 
 /-- MSTORE of node `x` at the end. -/
-def putWord (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' x : Nat) (s : CState) : Option CState :=
+def putWord (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' x cap : Nat) (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
   let ts := drop 2 s.tags
-  if opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [stop,x] = true ∧
+  if opcode code pc = some (ofStock .mstore,pc+1) ∧ operands g w s.tags [stop,x] = true ∧
       plus (bare g) stop' stop 32 = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+    some ⟨pc+1,ts,remember flat s.mem⟩ else none
 
-theorem putWord_ok {g w gr} {stop : Stop} {stop' x code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (h : putWord g w code gr.lit stop.top stop' x s = some t)
+theorem putWord_ok {g w gr} {stop : Stop} {stop' x code cd ex s t z k cap} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (h : putWord g w code gr.lit stop.top stop' x cap s = some t)
     (small : ∀ e, z e → gr.at_ + (contents e).length + 32 < W)
+    (capOk : ∀ e, z e → gr.at_ + (contents e).length ≤ cap)
     (next : Going g w gr {stop with top := stop'} code cd ex t (Grown z fun e => contents e ++ bytesOf 32 (value g cd e x)) k) :
     Going g w gr stop code cd ex s z fun e own => k (lay e (contents e ++ bytesOf 32 (value g cd e x))) own := by
   intro e own m hz he hm hh
@@ -962,7 +1013,9 @@ theorem putWord_ok {g w gr} {stop : Stop} {stop' x code cd ex s t z k} (v : Vali
   simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
   subst eq
   have len : (bytesOf 32 (value g cd e x)).length = 32 := bytesOf_length _ _
-  refine onward (m' := frame ⟨s.pc+1,rest,storeWord mem (value g cd e stop.top) (value g cd e x)⟩ own ex.ret) (step_next dec rfl)
+  have top := capOk e hz
+  refine PackedCall.boundedPc_ok (slot := 1) ex rfl (by rw [hstop]; exact top : value g cd e stop.top ≤ cap) ?_
+  refine onward (m' := frame ⟨(PackedCall.boundedPc code s.pc 1 cap)+1,rest,storeWord mem (value g cd e stop.top) (value g cd e x)⟩ own ex.ret) (step_next dec rfl)
     (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk => ?_) (held_on gw hh ?_ ?_ (fun k hk => storeWord_out _ _ _ (.inl (by rw [hstop]; omega)))))
   · exact storeWord_out _ _ _ (.inl (by rw [hstop]; omega))
   · rw [plus_ok v.given more,hstop]
@@ -1093,15 +1146,18 @@ theorem putBytes_ok {g w gr} {stop : Stop} {stop' off len last code cd ex s t z 
       exact all ⟨_,by omega⟩
 
 /-- CALLDATACOPY of `len` bytes to the end, with nothing after them. -/
-def putRaw (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' off len : Nat) (s : CState) : Option CState :=
+def putRaw (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' off len cap amount : Nat) (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code (PackedCall.boundedPc code s.pc 1 cap) 3 amount
   let ts := drop 3 s.tags
-  if opcode code s.pc = some (ofStock .cdcopy,s.pc+1) ∧ operands g w s.tags [stop,off,len] = true ∧
+  if opcode code pc = some (ofStock .cdcopy,pc+1) ∧ operands g w s.tags [stop,off,len] = true ∧
       sumOf (bare g) stop' stop len = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+    some ⟨pc+1,ts,remember flat s.mem⟩ else none
 
-theorem putRaw_ok {g w gr} {stop : Stop} {stop' off len code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true)
-    (lw : w.low.all wordy = true) (h : putRaw g w code gr.lit stop.top stop' off len s = some t)
+theorem putRaw_ok {g w gr} {stop : Stop} {stop' off len code cd ex s t z k cap amount} (v : Valid g w) (gw : g.all wordy = true)
+    (lw : w.low.all wordy = true) (h : putRaw g w code gr.lit stop.top stop' off len cap amount s = some t)
     (small : ∀ e, z e → gr.at_ + (contents e).length + value g cd e len < W)
+    (capOk : ∀ e, z e → gr.at_ + (contents e).length ≤ cap)
+    (amountOk : ∀ e, z e → value g cd e len ≤ amount)
     (next : Going g w gr {stop with top := stop'} code cd ex t
       (Grown z fun e => contents e ++ bytesAt cd.data (value g cd e off) (value g cd e len)) k) :
     Going g w gr stop code cd ex s z fun e own =>
@@ -1135,7 +1191,10 @@ theorem putRaw_ok {g w gr} {stop : Stop} {stop' off len code cd ex s t z k} (v :
     intro k hk
     simp only [copyData]
     rw [ite_eq_right (by omega)]
-  refine onward (m' := frame ⟨s.pc+1,rest,copyData cd.data (value g cd e off) (value g cd e stop.top) (value g cd e len) mem⟩ own ex.ret)
+  have top := capOk e hz
+  refine PackedCall.boundedPc_ok (slot := 1) ex rfl (by rw [hstop]; exact top : value g cd e stop.top ≤ cap) ?_
+  refine PackedCall.boundedPc_ok (slot := 3) ex rfl (amountOk e hz) ?_
+  refine onward (m' := frame ⟨(PackedCall.boundedPc code (PackedCall.boundedPc code s.pc 1 cap) 3 amount)+1,rest,copyData cd.data (value g cd e off) (value g cd e stop.top) (value g cd e len) mem⟩ own ex.ret)
     (step_next dec rfl) (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk => low k (by omega)) (held_on gw hh ?_ ?_ (fun k hk => low k (by omega))))
   · rw [vstop]
     show _ = gr.at_ + (contents e ++ _).length
@@ -1199,15 +1258,17 @@ theorem raised_bytes {n : Nat} (x : Nat) (pos : 0 < n) (le : n ≤ 32) :
 
 /-- MSTORE of node `y` at the end, whose first `n` bytes are kept: the last
     ones of node `x`. -/
-def putPart (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' n x y : Nat) (s : CState) : Option CState :=
+def putPart (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' n x y cap : Nat) (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
   let ts := drop 2 s.tags
-  if (0 < n ∧ n < 32) ∧ opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [stop,y] = true ∧
+  if (0 < n ∧ n < 32) ∧ opcode code pc = some (ofStock .mstore,pc+1) ∧ operands g w s.tags [stop,y] = true ∧
       raised (bare g) y x n = true ∧ plus (bare g) stop' stop n = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+    some ⟨pc+1,ts,remember flat s.mem⟩ else none
 
-theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (h : putPart g w code gr.lit stop.top stop' n x y s = some t)
+theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k cap} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (h : putPart g w code gr.lit stop.top stop' n x y cap s = some t)
     (small : ∀ e, z e → gr.at_ + (contents e).length + 32 < W)
+    (capOk : ∀ e, z e → gr.at_ + (contents e).length ≤ cap)
     (next : Going g w gr {stop with top := stop'} code cd ex t (Grown z fun e => contents e ++ bytesOf n (value g cd e x)) k) :
     Going g w gr stop code cd ex s z fun e own => k (lay e (contents e ++ bytesOf n (value g cd e x))) own := by
   intro e own m hz he hm hh
@@ -1227,7 +1288,9 @@ theorem putPart_ok {g w gr} {stop : Stop} {stop' n x y code cd ex s t z k} (v : 
   simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
   subst eq
   have len : (bytesOf n (value g cd e x)).length = n := bytesOf_length _ _
-  refine onward (m' := frame ⟨s.pc+1,rest,storeWord mem (value g cd e stop.top) (value g cd e y)⟩ own ex.ret) (step_next dec rfl)
+  have top := capOk e hz
+  refine PackedCall.boundedPc_ok (slot := 1) ex rfl (by rw [hstop]; exact top : value g cd e stop.top ≤ cap) ?_
+  refine onward (m' := frame ⟨(PackedCall.boundedPc code s.pc 1 cap)+1,rest,storeWord mem (value g cd e stop.top) (value g cd e y)⟩ own ex.ret) (step_next dec rfl)
     (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk => ?_) (held_on gw hh ?_ ?_ (fun k hk => storeWord_out _ _ _ (.inl (by rw [hstop]; omega)))))
   · exact storeWord_out _ _ _ (.inl (by rw [hstop]; omega))
   · rw [plus_ok v.given more,hstop]
@@ -1517,7 +1580,7 @@ def Lead.lies (g : Nodes) (w : Witness) (base stop size : Nat) (s : CState) (l :
         checkOuts P (bare w.low) s.mem off (l.xs.map w.atN)
     | some sel => decide (28 ≤ off ∧ off - 28 + 32 * (l.xs.length+1) = base) && allBelowB g.length (sel::l.xs) &&
         checkOuts P (bare w.low) s.mem (off-28) ((sel::l.xs).map w.atN)) &&
-    less (bare g) size stop off && operands g w [len] [size]
+    less (bare g) size stop off && wordOperand g w [len] size
 
 theorem Lead.lies_ok {g w base stop} {bs : List Nat} {size s l off len cd e m n} (v : Valid g w) (gw : g.all wordy = true)
     (h : Lead.lies g w base stop size s l off len = true) (he : Bounded e) (hm : At w.low cd e s m)
@@ -1526,8 +1589,8 @@ theorem Lead.lies_ok {g w base stop} {bs : List Nat} {size s l off len cd e m n}
   obtain ⟨sel,xs⟩ := l
   simp only [Lead.lies,Bool.and_eq_true] at h
   obtain ⟨⟨h,hsize⟩,args⟩ := h
-  obtain ⟨_,vals,_⟩ := pop v args he (st := [n]) ⟨hn,trivial⟩
-  simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
+  obtain ⟨_,vals,_⟩ := wordOperand_ok v args he (st := [n]) ⟨hn,trivial⟩
+  simp only [List.cons.injEq] at vals
   have top := value_lt gw he cd stop
   cases sel with
   | none =>
@@ -1772,10 +1835,16 @@ def trailing (v : Nat → Nat) : List Nat → List (Nat × Nat) → List Nat
   | bs,[] => bs
   | bs,(x,_)::xs => trailing v (bs ++ bytesOf 32 (v x)) xs
 
+def trailWord (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' x : Nat) (s : CState) : Option CState :=
+  let ts := drop 2 s.tags
+  if opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [stop,x] = true ∧
+      plus (bare g) stop' stop 32 = true ∧ tidy base ts s.mem = true then
+    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+
 def trail (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) :
     List (Nat × Nat) → Nat → CState → Option (Nat × CState)
   | [],last,s => (shut s).map (last,·)
-  | (x,last')::xs,last,s => ((putWord g w code base last last' x s).bind go).bind (trail g w code base go xs last')
+  | (x,last')::xs,last,s => ((trailWord g w code base last last' x s).bind go).bind (trail g w code base go xs last')
 
 /-- A suffix can use at most the gap to the next live frame. -/
 def Stand.finish (up : Stand) (stop : Stop) (g : Nodes) (w : Witness) (code : List Nat) (base : Nat)
@@ -1790,17 +1859,18 @@ def Stand.finish (up : Stand) (stop : Stop) (g : Nodes) (w : Witness) (code : Li
 def Lead.words (l : Lead) : List Nat := l.sel.toList ++ l.xs
 
 /-- MSTORE of node `x` at node `p`, which lies in the room. -/
-def putFront (g : Nodes) (w : Witness) (code : List Nat) (base p x : Nat) (s : CState) : Option CState :=
+def putFront (g : Nodes) (w : Witness) (code : List Nat) (base p x cap : Nat) (s : CState) : Option CState :=
   let ts := drop 2 s.tags
-  if opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [p,x] = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+  let pc := PackedCall.boundedPc code s.pc 1 cap
+  if opcode code pc = some (ofStock .mstore,pc+1) ∧ operands g w s.tags [p,x] = true ∧ tidy base ts s.mem = true then
+    some ⟨pc+1,ts,remember flat s.mem⟩ else none
 
 /-- The words before the bytes, the last one first. `c` words of the room are
     free, and `go` is the code from one write to the next. -/
-def fronts (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (o : Nat) :
+def fronts (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (o cap : Nat) :
     Nat → List (Nat × Nat) → CState → Option CState
   | _,[],s => some s
-  | c+1,(x,p)::l,s => cond (beyond (bare g) p o (32*c)) (((putFront g w code base p x s).bind go).bind (fronts g w code base go o c l)) none
+  | c+1,(x,p)::l,s => cond (beyond (bare g) p o (32*c)) (((putFront g w code base p x cap s).bind go).bind (fronts g w code base go o cap c l)) none
   | 0,_::_,_ => none
 
 /-- `bs` with the words of `l` before it. -/
@@ -1819,23 +1889,23 @@ private theorem faced_words (v : Nat → Nat) (bs : List Nat) : ∀ xs ps : List
       show bytesOf 32 (v x) ++ List.foldr _ bs (xs.zip ps) = (bytesOf 32 (v x) ++ wordsBytes (xs.map v)) ++ bs
       rw [ih ps (Nat.succ.inj len),List.append_assoc]
 
-theorem fronts_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {o} {stop : Stop} {t} {R : Own → Run} (v : Valid g w)
+theorem fronts_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {o cap} {stop : Stop} {t} {R : Own → Run} (v : Valid g w)
     (gw : g.all wordy = true) (lw : w.low.all wordy = true) {gr : Regions}
     (way : ∀ {gr' : Regions} {s t} {stop : Stop} {z k}, gr'.lit = gr.lit → go s = some t → Going g w gr' stop code cd ex t z k → Going g w gr' stop code cd ex s z k) :
-    ∀ l c s (e : Kernel.Env) own m, fronts g w code gr.lit go o c l s = some t → Bounded e → At w.low cd e s m →
-      value g cd e o = gr.keep → Held g cd (gr.withPrefix c) stop e m.mem →
+    ∀ l c s (e : Kernel.Env) own m, fronts g w code gr.lit go o cap c l s = some t → Bounded e → At w.low cd e s m →
+      value g cd e o = gr.keep → gr.keep + 32*c ≤ cap → Held g cd (gr.withPrefix c) stop e m.mem →
       (∀ own m', l.length ≤ c → At w.low cd (lay e (faced (value g cd e) l (contents e))) t m' →
         Held g cd (gr.withPrefix (c-l.length)) stop (lay e (faced (value g cd e) l (contents e))) m'.mem →
         From cd (ex.full code) (frame m' own ex.ret) (R own)) →
       From cd (ex.full code) (frame m own ex.ret) (R own)
-  | [],c,s,e,own,m,h,he,hm,_,hh,next => by
+  | [],c,s,e,own,m,h,he,hm,_,_,hh,next => by
     simp only [fronts,Option.some.injEq] at h
     subst h
     have same : lay e (faced (value g cd e) [] (contents e)) = e := lay_self e
     rw [same] at next
     exact next own m (Nat.zero_le _) hm hh
-  | (x,p)::l,0,s,e,own,m,h,he,hm,ho,hh,next => by cases h
-  | (x,p)::l,c+1,s,e,own,m,h,he,hm,ho,hh,next => by
+  | (x,p)::l,0,s,e,own,m,h,he,hm,ho,limit,hh,next => by cases h
+  | (x,p)::l,c+1,s,e,own,m,h,he,hm,ho,limit,hh,next => by
     obtain ⟨here,h⟩ := of_cond h
     obtain ⟨u,h,rest⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨u',hput,hgo⟩ := Option.bind_eq_some_iff.mp h
@@ -1858,14 +1928,15 @@ theorem fronts_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {o}
     simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
     subst eq
     have len : (bytesOf 32 (value g cd e x)).length = 32 := bytesOf_length _ _
-    refine onward (m' := frame ⟨s.pc+1,r,storeWord mem (value g cd e p) (value g cd e x)⟩ own ex.ret) (step_next dec rfl) ?_
+    refine PackedCall.boundedPc_ok (slot := 1) ex rfl (by rw [hp]; omega : value g cd e p ≤ cap) ?_
+    refine onward (m' := frame ⟨PackedCall.boundedPc code s.pc 1 cap + 1,r,storeWord mem (value g cd e p) (value g cd e x)⟩ own ex.ret) (step_next dec rfl) ?_
     let bs := bytesOf 32 (value g cd e x) ++ contents e
     let e1 := lay e bs
     have vals : value g cd e1 = value g cd e := funext fun i => fill_value gw cd e _ i
     refine way (gr' := gr.withPrefix c) (stop := stop) (z := (e1 = ·)) (k := fun _ => R) rfl hgo ?_ e1 own _ rfl he
       (filled_state lw tid hs hm.2.2 fun k hk => storeWord_out _ _ _ (.inl (by rw [hp]; omega))) ⟨⟨?_,?_⟩,?_,?_,?_⟩
     · rintro _ own' m' rfl _ hm' hh'
-      have go := fronts_ok (R := R) v gw lw way l c u e1 own' m' rest he hm' (by rw [vals]; exact ho) hh'
+      have go := fronts_ok (R := R) v gw lw way l c u e1 own' m' rest he hm' (by rw [vals]; exact ho) (by omega) hh'
       rw [vals] at go
       refine go fun own2 m2 le hm2 hh2 => next own2 m2 (Nat.succ_le_succ le) hm2 ?_
       rw [List.length_cons,Nat.add_sub_add_right]
@@ -1889,7 +1960,7 @@ theorem fronts_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {o}
 /-- Hands a region over: the words of `f` and then its bytes, `size` in all,
     to `o`. `next` checks what follows, where the region can still be open. -/
 def Front.hand (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CState → Option CState) (over : Option (Nat × Nat))
-    (f : Front) (stop size : Nat) (near : Nat → Bool) (o : Out) (next : CState → Bool) (s : CState) : Bool :=
+    (cap : Nat) (f : Front) (stop size : Nat) (near : Nat → Bool) (o : Out) (next : CState → Bool) (s : CState) : Bool :=
   let after := fun r => (shut r).any next
   -- Closing discards the frame without presenting an offset or length.
   if o = .close then after s else
@@ -1899,7 +1970,7 @@ def Front.hand (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : CS
     let ws := f.lead.words
     decide (ws.length = f.places.length ∧ ws.length ≤ n) && allBelowB g.length ws &&
       beyond (bare g) f.off end_ (32*(n-ws.length) + (if f.lead.sel.isSome then 28 else 0)) && gap (bare g) size stop f.off &&
-      (fronts g w code base go end_ n (ws.zip f.places).reverse s).any fun t =>
+      (fronts g w code base go end_ cap n (ws.zip f.places).reverse s).any fun t =>
         o.check g w code (fun a l => operands g w [a,l] [f.off,size]) near t after
 
 /-- A slice starting in a suspended region cannot write a prefix in
@@ -1956,7 +2027,8 @@ private theorem Out.eval_fill {g : Nodes} (gw : g.all wordy = true) (cd : TxCall
 theorem hand_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {over f} {stop : Stop} {size near o next s z} {k : List Nat → Tail}
     (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true) {gr : Regions} {most}
     (way : ∀ {gr' : Regions} {s t} {stop : Stop} {z k}, gr'.lit = gr.lit → go s = some t → Going g w gr' stop code cd ex t z k → Going g w gr' stop code cd ex s z k)
-    (h : Front.hand g w code gr.lit go over f stop.top size near o next s = true)
+    (h : Front.hand g w code gr.lit go over most f stop.top size near o next s = true)
+    (limit : gr.at_ ≤ most)
     (fit : ∀ e, z e → (∀ i, near i = true → value g cd e i < 2^160) ∧ Stand.Top ⟨over,most,[]⟩ g cd gr e)
     (then_ : ∀ d t, next t = true → (o.still = true → d = ex.ret) → ∀ e own m, Reach o.binds (fun e => z e ∧ Placed g cd gr stop e) e → Bounded e → (∀ a, At w.low cd (refill e a) t m) →
       Lies gr stop.low e m.mem → From cd (ex.full code) (frame m own d) (k d e own)) :
@@ -1995,7 +2067,7 @@ theorem hand_ok {g w code cd} {ex : Extra} {go : CState → Option CState} {over
     have count : ((f.lead.words.zip f.places).reverse).length = f.lead.words.length := by
       rw [List.length_reverse,List.length_zip,← len,Nat.min_self]
     refine fronts_ok (R := o.eval (value g cd) cd ex (fun e => f.lead.bytes (value g cd e) ++ contents e) k e) v gw lw way _ _ _ e own m hf he hm ho
-      (by rw [← same]; exact hh) fun own1 m1 _ hm1 hh1 => ?_
+      (by rw [same] at limit; exact limit) (by rw [← same]; exact hh) fun own1 m1 _ hm1 hh1 => ?_
     rw [faced_words _ _ _ _ len] at hm1 hh1
     rw [count] at hh1
     generalize hbs : wordsBytes (f.lead.words.map (value g cd e)) ++ contents e = bs at hm1 hh1
@@ -2806,6 +2878,21 @@ def stated (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
   | some (.num m) => m
   | _ => fs.foldl (limit c n) (cond (elem n fs) (2^160) W)
 
+/-- A raw copy can use a masked length even in a suffix, where
+    only its own bound is available, not bounds for every live word. -/
+def copyBound (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
+  let b := stated c fs n
+  match c.node n with
+  | some (.op .and [x,y]) =>
+    if x < n ∧ y < n then
+      match c.node x with
+      | some (.num m) => Bounds.least b m
+      | _ => match c.node y with
+        | some (.num m) => Bounds.least b m
+        | _ => b
+    else b
+  | _ => b
+
 /-- The same, and where that leaves more than 2^64 also what follows from how
     the word is made. A bound above 2^160 is of no use to a loop. -/
 def atMost (c : Ctx) (fs : List Nat) (n : Nat) : Nat :=
@@ -2883,6 +2970,32 @@ private theorem stated_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e
     cases is : elem n fs
     · rw [Bool.cond_false]; exact Nat.le_of_lt lt
     · rw [Bool.cond_true]; exact Nat.le_of_lt (l.small _ (mem_of is))
+
+private theorem copyBound_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : value g cd e n < W) :
+    value g cd e n ≤ copyBound (bare g) fs n := by
+  have h := stated_ok n l lt
+  unfold copyBound
+  dsimp only
+  split
+  · rename_i x y nd
+    split
+    · rename_i below
+      have den : value g cd e n = wand (value g cd e x) (value g cd e y) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) nd)
+          (⟨below.1,below.2,trivial⟩ : allBelow _ [_,_])
+      split
+      · rename_i m hx
+        apply Bounds.le_least h
+        rw [den]
+        exact Nat.le_trans Nat.and_le_left (Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) hx)))
+      · split
+        · rename_i m hy
+          apply Bounds.le_least h
+          rw [den]
+          exact Nat.le_trans Nat.and_le_right (Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) hy)))
+        · exact h
+    · exact h
+  · exact h
 
 private theorem atMost_ok {g cd e fs} (n) (l : Low g cd e fs) (lt : ∀ i, value g cd e i < W) : value g cd e n ≤ atMost (bare g) fs n := by
   have h := stated_ok n l (lt n)
@@ -3007,7 +3120,7 @@ private theorem words32_ok {g cd e x i} (hc : CtxOk g (bare g)) (h : words32 (ba
 
 /-- Node `a` is `32 * i` past a node that is `first`. Where the region starts at
     the literal `lit` the sum can be a number. -/
-def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
+private def directSpot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
   match c.node a with
   | some (.op .add [x,y]) => decide (x < a ∧ y < a) && ((words32 c x i && first y) || (first x && words32 c y i))
   | some (.num b) => match lit,c.node i with
@@ -3017,10 +3130,10 @@ def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool 
 
 private theorem wadd_comm (a b : Nat) : wadd a b = wadd b a := congrArg (· % W) (Nat.add_comm a b)
 
-private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : spot (bare g) first lit a i = true)
+private theorem directSpot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : directSpot (bare g) first lit a i = true)
     (hf : ∀ x, first x = true → value g cd e x = A) (hl : ∀ z, lit = some z → z = A) :
     value g cd e a = wadd (wshl 5 (value g cd e i)) A := by
-  unfold spot at h
+  unfold directSpot at h
   split at h
   · rename_i x y nd
     simp only [Bool.and_eq_true,decide_eq_true_eq,Bool.or_eq_true] at h
@@ -3038,6 +3151,49 @@ private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : sp
       exact Nat.eq_of_beq_eq_true h
     · cases h
   · cases h
+
+
+private theorem advance_word (x y z : Nat) :
+    wadd (wadd (wshl 5 x) z) (wshl 5 y) = wadd (wshl 5 (wadd x y)) z := by
+  simp only [wshl, ite_eq_left (show 5 < 256 by decide), wadd]
+  simp only [Nat.mod_add_mod, Nat.add_mod_mod, Nat.mod_mul_mod, Nat.add_mul]
+  rw [Nat.add_right_comm]
+
+
+/-- A fixed displacement from another cell can reuse its byte address.
+    The index is still checked against the table length independently. -/
+private def spotFrom (c : Ctx) (first : Nat → Bool) (lit : Option Nat) : Nat → Nat → Nat → Bool
+  | 0,a,i => directSpot c first lit a i
+  | fuel+1,a,i => directSpot c first lit a i ||
+    match c.node a,c.node i with
+    | some (.op .add [prev,step]),some (.op .add [j,d]) =>
+      decide (prev < a ∧ step < a ∧ j < i ∧ d < i) && words32 c step d && spotFrom c first lit fuel prev j
+    | _,_ => false
+
+def spot (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (a i : Nat) : Bool :=
+  spotFrom c first lit 4 a i
+
+private theorem spot_ok {g cd e a i first lit A} (hc : CtxOk g (bare g)) (h : spot (bare g) first lit a i = true)
+    (hf : ∀ x, first x = true → value g cd e x = A) (hl : ∀ z, lit = some z → z = A) :
+    value g cd e a = wadd (wshl 5 (value g cd e i)) A := by
+  unfold spot at h
+  generalize 4 = fuel at h
+  induction fuel generalizing a i with
+  | zero => exact directSpot_ok hc h hf hl
+  | succ fuel ih =>
+    rw [spotFrom] at h
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · exact directSpot_ok hc h hf hl
+    split at h
+    · rename_i prev step j d na ni
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨lp,ls,lj,ld⟩,hd⟩,hp⟩ := h
+      have addr : value g cd e a = wadd (value g cd e prev) (value g cd e step) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc na) (⟨lp,ls,trivial⟩ : allBelow _ [_,_])
+      have idx : value g cd e i = wadd (value g cd e j) (value g cd e d) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc ni) (⟨lj,ld,trivial⟩ : allBelow _ [_,_])
+      rw [addr,idx,ih hp,words32_ok hc hd,advance_word]
+    · cases h
 
 /-- Cheap literal and direct test checks before computing bounds. -/
 private def directlyBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
@@ -3072,15 +3228,18 @@ private theorem directlyBelow_ok {g cd e fs i n} (l : Low g cd e fs) (hc : CtxOk
     · cases h
 
 def isBelow (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
-  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n
+  directlyBelow c fs i n || ordered c fs i n 1 || belowBySub c fs i n || belowMod c fs i n || belowReverse c fs i n || belowByCases c fs i n
 
 private theorem isBelow_ok {g cd e fs i n} (l : Low g cd e fs) (lt : ∀ j, value g cd e j < W)
     (h : isBelow (bare g) fs i n = true) : value g cd e i < value g cd e n := by
   simp only [isBelow,Bool.or_eq_true] at h
-  rcases h with (h | h) | h
+  rcases h with ((((h | h) | h) | h) | h) | h
   · exact directlyBelow_ok l (bare_ok g) h
   · exact ordered_ok l lt h
   · exact belowBySub_ok l lt h
+  · exact belowMod_ok l lt h
+  · exact belowReverse_ok l lt h
+  · exact belowByCases_ok l lt h
 
 /-- Node `a` is where word `i` of the region lies, which ends after `n` words. -/
 def inTable (c : Ctx) (first : Nat → Bool) (lit : Option Nat) (fs : List Nat) (stop a i n : Nat) : Bool :=
@@ -3103,10 +3262,11 @@ def peekAt (g : Nodes) (w : Witness) (stop : Stop) (code : List Nat) (a j : Nat)
     some ⟨s.pc+1,.is r :: ts,stamp (remember (live r) s.mem) (fixedTable s.mem)⟩ else none
 
 /-- MSTORE of node `x` at node `a`, which lies in the region. -/
-def pokeAt (g : Nodes) (w : Witness) (code : List Nat) (base a x : Nat) (s : CState) : Option CState :=
+def pokeAt (g : Nodes) (w : Witness) (code : List Nat) (base a x cap : Nat) (s : CState) : Option CState :=
+  let pc := PackedCall.boundedPc code s.pc 1 cap
   let ts := drop 2 s.tags
-  if opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [a,x] = true ∧ tidy base ts s.mem = true then
-    some ⟨s.pc+1,ts,stamp (remember flat s.mem) (fixedTable s.mem)⟩ else none
+  if opcode code pc = some (ofStock .mstore,pc+1) ∧ operands g w s.tags [a,x] = true ∧ tidy base ts s.mem = true then
+    some ⟨pc+1,ts,stamp (remember flat s.mem) (fixedTable s.mem)⟩ else none
 
 private theorem cell_mem {mem : Nat → Nat} {at_ i : Nat} {bs : List Nat} (h : bytesAt mem at_ bs.length = bs) (fits : 32*i+32 ≤ bs.length) :
     loadWord mem (at_+32*i) = cellOf bs i := by
@@ -3150,9 +3310,10 @@ private theorem length_setRegion (a : Nat → List Nat) (d : Nat) (bs : List Nat
   · rw [eq,setRegion_eq,len]
   · rw [setRegion_ne _ _ eq]
 
-theorem poke_ok {g w gr} {stop : Stop} {d a i x code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (h : pokeAt g w code gr.lit a x s = some t)
+theorem poke_ok {g w gr} {stop : Stop} {d a i x code cd ex s t z k cap} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (h : pokeAt g w code gr.lit a x cap s = some t)
     (there : ∀ e, z e → Bounded e → ∀ mem, Held g cd gr stop e mem → (d = 0 ∨ gr.edit d = true) ∧ d ≤ gr.below ∧ value g cd e a = gr.base d + 32 * value g cd e i ∧ 32 * value g cd e i + 32 ≤ (e.arr d).length)
+    (capOk : ∀ e, z e → gr.at_ + (contents e).length ≤ cap)
     (next : Going g w gr stop code cd ex t (fun e' => ∃ e, z e ∧ e' =
       refill e (setRegion e.arr d (splice (e.arr d) (32 * value g cd e i) (bytesOf 32 (value g cd e x))))) k) :
     Going g w gr stop code cd ex s z fun e own =>
@@ -3198,7 +3359,20 @@ theorem poke_ok {g w gr} {stop : Stop} {d a i x code cd ex s t z k} (v : Valid g
       rw [show gr.base d + o + 32 = gr.base d + (o+32) by omega,part _ _ (by omega)]
       exact List.take_of_length_le (by rw [List.length_drop]; exact Nat.le_refl _)
 
-  refine onward (m' := frame ⟨s.pc+1,rest,mem'⟩ own ex.ret) (step_next dec rfl)
+  have top := capOk e hz
+  have limit : value g cd e a ≤ cap := by
+    rw [at_]
+    cases d with
+    | zero =>
+      change gr.base 0 + (e.arr 0).length ≤ cap at top
+      omega
+    | succ j =>
+      have bound := (hh.2.2.1 j live).2.1
+      have le := Nat.le_trans (gr.floor_le (Nat.zero_le j)) (gr.room 0)
+      unfold Regions.at_ at top
+      omega
+  refine PackedCall.boundedPc_ok (slot := 1) ex rfl limit ?_
+  refine onward (m' := frame ⟨(PackedCall.boundedPc code s.pc 1 cap)+1,rest,mem'⟩ own ex.ret) (step_next dec rfl)
     (next _ own _ ⟨e,hz,rfl⟩ he (withTable_ok _ (filled_state lw tid hs hm.2.2 fun k hk =>
       storeWord_out _ _ _ (.inl (by rw [at_]; omega)))) ?_)
   have len := length_setRegion e.arr d bs all
@@ -3359,22 +3533,19 @@ private theorem filledFacts_ok {g cd e u fs} {h : Head}
 def rawRoom (B len : Nat) (fs : List Nat) : Bool :=
   Nat.ble B 1 || (Nat.ble B (2^241) && elem len fs)
 
-def rawWidth (len : Nat) (fs : List Nat) : Nat :=
-  cond (elem len fs) (2^160) W
-
 private theorem rawRoom_ok {g cd e fs B start len} (gw : g.all wordy = true)
     (he : Bounded e) (low : Low g cd e fs) (lt : start < B)
     (ok : rawRoom B len fs = true) :
-    start + value g cd e len < W ∧ value g cd e len ≤ rawWidth len fs := by
+    start + value g cd e len < W ∧ value g cd e len ≤ copyBound (bare g) fs len := by
   have bound := value_lt gw he cd len
   have big : 2^241 + 2^160 < W := by decide
   simp only [rawRoom,Bool.or_eq_true,Bool.and_eq_true,Nat.ble_eq] at ok
-  unfold rawWidth
+  have width := copyBound_ok _ low bound
   cases near : elem len fs
   · simp only [near,Bool.false_eq_true,and_false,or_false] at ok
-    exact ⟨by omega,Nat.le_of_lt bound⟩
+    exact ⟨by omega,width⟩
   · have := low.small _ (mem_of near)
-    exact ⟨by omega,Nat.le_of_lt this⟩
+    exact ⟨by omega,width⟩
 
 /-- `fs` are what is known, as in `checkFrom`. The region on top stands on
     `up`, and ends below `B` and at node `stop`. `turn` is where a turn of the
@@ -3389,7 +3560,7 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
     Grow → (List Nat → Stop → Nat → CState → Bool) → Stand → List Nat → Stop → Nat → CState → Option Turn → Bool
   | .done size,fin,_,fs,stop,_,s,turn => turn.isNone && ((o.go s).any (fin fs stop size) || fin fs stop size s)
   | .read q j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => loadB g w stop code base fs t q j).any
-      (check g w code base o p fin up (kept g [j] fs) stop B · turn)
+      (check g w code base o p fin up (readFacts g q j fs) stop B · turn)
   | .look q j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => lookB g w stop code t q j).any
       (check g w code base o p fin up (kept g [j] fs) stop B · turn)
   | .said off j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && ((o.go s).bind fun t => sayB g w stop code base t off j).any
@@ -3401,12 +3572,12 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       check g w code base o b fin up (learnt g false i fs) stop B y turn
   | .write temp x y p,fin,up,fs,stop,B,s,turn => ((o.go s).bind (store g w code · temp x y)).any
       (check g w code base o p fin up fs stop B · turn)
-  | .put x stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putWord g w code base stop.top stop' x)).any
+  | .put x stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putWord g w code base stop.top stop' x B)).any
       (check g w code base o p fin up fs {stop with top := stop'} (B+32) · turn)
   | .peek d i n a j p,fin,up,fs,stop,B,s,turn => up.calm g [j] && up.cell g base fs stop d a i n &&
       ((o.go s).bind (peekAt g w stop code a j)).any (check g w code base o p fin up (kept g [j] fs) stop B · turn)
   | .poke d i n a x p,fin,up,fs,stop,B,s,turn => up.cell g base fs stop d a i n &&
-      ((o.go s).bind (pokeAt g w code base a x)).any (check g w code base o p fin up fs stop B · turn)
+      ((o.go s).bind (pokeAt g w code base a x B)).any (check g w code base o p fin up fs stop B · turn)
   | .under x stop' p,fin,up,fs,stop,B,s,turn => match stop.low,stop.room with
     | some l,.bytes n => Nat.ble 32 n && ((o.go s).bind (putUnder g w code base l stop' x)).any
       (check g w code base o p fin up fs {stop with low := some stop', room := .bytes (n-32)} B · turn)
@@ -3415,9 +3586,9 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       ((o.go s).bind (putBytes g w code base stop.top stop' off len last)).any
         (check g w code base o p fin up fs {stop with top := stop'} (B+(2^160+32)) · turn)
   | .raw off len stop' p,fin,up,fs,stop,B,s,turn => rawRoom B len fs &&
-      ((o.go s).bind (putRaw g w code base stop.top stop' off len)).any
-        (check g w code base o p fin up fs {stop with top := stop'} (B+rawWidth len fs) · turn)
-  | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y)).any
+      ((o.go s).bind (putRaw g w code base stop.top stop' off len B (copyBound (bare g) fs len))).any
+        (check g w code base o p fin up fs {stop with top := stop'} (B+copyBound (bare g) fs len) · turn)
+  | .part n x y stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop.top stop' n x y B)).any
       (check g w code base o p fin up fs {stop with top := stop'} (B+32) · turn)
   | .reply full len last stop' p,fin,up,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
       ((o.go s).bind (putReply g w code base stop.top stop' full len last)).any
@@ -3443,13 +3614,13 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .built start room none b f out p,fin,up,fs,stop,B,s,turn =>
       if f.across then
         b.suffix && up.calm g out.binds && stop.calm g out.binds &&
-          check g w code base o b (fun _ stop' size t => f.hand g w code base o.go up.over stop'.top size (elem · fs) out
+          check g w code base o b (fun _ stop' size t => f.hand g w code base o.go up.over up.most stop'.top size (elem · fs) out
             (check g w code base o p fin up (kept g out.binds fs) stop B · turn) t) up fs stop B s none
       else
       let ids := b.binds ++ out.binds
       Nat.ble B (2^241) && Nat.ble room (2^32) && (b.still || !out.still || p.deaf) && up.calm g ids && stop.calm g ids &&
       beyond (bare g) start stop.top (32*room) && s.tags.all flat &&
-        check g w code base o b (fun fs' stop' size t => f.hand g w code base o.go (some (stop.top,room)) stop'.top size (elem · fs') out
+        check g w code base o b (fun fs' stop' size t => f.hand g w code base o.go (some (stop.top,room)) (B+32*room) stop'.top size (elem · fs') out
             (check g w code base o p fin up (kept g out.binds fs') stop B · turn) t)
           (up.above stop.top room (B+32*room)) fs start (B+32*room) {s with mem := remember flat s.mem} none
   | .built start room (some ⟨roof,each,count⟩) b f out p,fin,up,fs,stop,B,s,turn =>
@@ -3459,13 +3630,13 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (b.still || !out.still || p.deaf) && up.calm g ids && reserved (bare g) roof stop.top each count &&
       beyond (bare g) start roof (32*room) && s.tags.all flat &&
         check g w code base o b (fun fs' stop' size t => stop'.low.any fun l => (g.take (l+1)).all (avoids out.binds) &&
-            f.hand g w code base o.go (some (roof,room)) stop'.top size (elem · fs') out
+            f.hand g w code base o.go (some (roof,room)) (far+32*room) stop'.top size (elem · fs') out
               (check g w code base o p fin up (kept g out.binds fs') l far · turn) t)
           ⟨some (roof,room),far+32*room,[]⟩ fs {top := start, low := some stop.top, room := .turns each count} (far+32*room)
           {s with mem := remember flat s.mem} none
   | .take f size out p,fin,up,fs,stop,B,s,turn => up.calm g out.binds && stop.calm g out.binds && (o.go s).any fun t =>
       let next := (check g w code base o p fin up (kept g out.binds fs) stop B · turn)
-      if f.span == (0,0) then f.extra.isEmpty && f.hand g w code base o.go up.over stop.top size (elem · fs) out next t
+      if f.span == (0,0) then f.extra.isEmpty && f.hand g w code base o.go up.over up.most stop.top size (elem · fs) out next t
       else (up.range stop f.span.1 f.span.2).any fun (last,origin) =>
         (up.finish stop g w code base o.go f last t).any fun (end_,u) =>
           out.check g w code (f.sliceAt g w base end_ size u origin) (elem · fs) u (fun r => (shut r).any next)
@@ -3757,7 +3928,7 @@ private theorem trail_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = tru
   | (x,p)::xs,last,s,e,own,m,h,he,hm,hh,len,room,next => by
     obtain ⟨u,h,rest⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨u',put,go⟩ := Option.bind_eq_some_iff.mp h
-    simp only [putWord,opcode_eq] at put
+    simp only [trailWord,opcode_eq] at put
     split at put <;> try contradiction
     rename_i ok
     cases put
@@ -3945,7 +4116,7 @@ private theorem Grow.suffix_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy
     have room := Nat.le_of_ble_eq_true room
     let ws := bytesOf 32 (value g cd e x)
     have len : ws.length = 32 := bytesOf_length ..
-    refine way.go rfl ht (putWord_ok v gw lw hu ?_ ?_)
+    refine way.go rfl ht (putWord_ok v gw lw hu ?_ (by rintro _ rfl; omega) ?_)
     · rintro _ rfl
       have big : 2^241 + 32 < W := by decide
       omega
@@ -3963,11 +4134,11 @@ private theorem Grow.suffix_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy
     intro a own m eq he
     subst a
     obtain ⟨safe,near⟩ := rawRoom_ok gw he low lt room
-    refine way.go rfl ht (putRaw_ok (z := (· = e)) v gw lw hu ?_ ?_) e own m rfl he
+    refine way.go rfl ht (putRaw_ok (z := (· = e)) v gw lw hu ?_ (by rintro _ rfl; omega) (by rintro _ rfl; exact near) ?_) e own m rfl he
     · rintro _ rfl
       exact safe
     refine (suffix_ok v gw lw way b _ _ _ (lay e (contents e ++ ws)) ok h ?_ (low_fill gw low) ?_).mono ?_
-    · show gr.at_ + (contents e ++ ws).length < B+rawWidth len fs
+    · show gr.at_ + (contents e ++ ws).length < B+copyBound (bare g) fs len
       unfold ws
       rw [List.length_append,bytesAt_length]
       omega
@@ -4125,8 +4296,12 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
   | .read q j p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨calm,u,⟨t,ht,hu⟩,h⟩ := h
-    exact way.go hb ht (load_open v hb hu (fun e hz => (fit e hz).1) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (inside_reach calm (Bool.and_eq_true_iff.mp (of_cond hu).1).1 fit)
-      (ends.mono (reachB_reach (by simp [Grow.binds]) fun _ h => List.mem_cons_of_mem _ h) fun _ h => h)))
+    refine way.go hb ht (load_open v hb hu (fun e hz => (fit e hz).1)
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h (fun e hz => ?_)
+        (ends.mono (fun e r => ?_) fun _ h => h)))
+    · exact ⟨hz.2,(inside_reach calm (Bool.and_eq_true_iff.mp (of_cond hu).1).1 fit e hz.1).2⟩
+    · exact reachB_reach (xs := [j]) (ys := p.binds) (by simp)
+        (fun _ h => List.mem_cons_of_mem _ h) e (reachB_le (fun _ h => h) (fun _ h => h.1) e r)
   | .look q j p,ex,tail,fin,gr,up,fs,stop,B,t0,u0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨calm,u,⟨t,ht,hu⟩,h⟩ := h
@@ -4176,7 +4351,8 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
     obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
     have room := Nat.le_of_ble_eq_true room
-    refine way.go hb ht (putWord_ok v gw lw (hb ▸ hu) (fun e hz => ?_) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
+    refine way.go hb ht (putWord_ok v gw lw (hb ▸ hu) (fun e hz => ?_)
+      (fun e hz => by have := (fit e hz).2.1; omega) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
       (inside_grown (n := 32) gw fit fun e _ => by rw [List.length_append,bytesOf_length]; exact Nat.le_refl _)
       (ends.mono reachB_grown fun _ h => h)))
     have := (fit e hz).2.1
@@ -4214,6 +4390,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     obtain ⟨there,u,⟨t,ht,hu⟩,h⟩ := h
     refine way.go hb ht (poke_ok (d := d) v gw lw (hb ▸ hu) (fun e hz he _ held =>
       ⟨?_,cell_ok v gw he hb there (fit e hz).1 (fit e hz).2.2.2.1 held⟩)
+      (fun e hz => by have := (fit e hz).2.1; omega)
       (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h ?_ (ends.mono reachB_laid fun _ h => h)))
     · cases d with
       | zero => exact .inl rfl
@@ -4248,9 +4425,9 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       have := (fit a ha).2.1
       omega
     obtain ⟨safe,near⟩ := rawRoom_ok gw he (fit a ha).1 lt room
-    refine way.go hb ht (putRaw_ok (z := (· = a)) v gw lw (hb ▸ hu) ?_
+    refine way.go hb ht (putRaw_ok (z := (· = a)) v gw lw (hb ▸ hu) ?_ (by rintro _ rfl; omega) (by rintro _ rfl; exact near)
       (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
-        (inside_grown (n := rawWidth len fs) gw fit' ?_)
+        (inside_grown (n := copyBound (bare g) fs len) gw fit' ?_)
         (ends.mono ?_ fun _ h => h))) a own m rfl he
     · rintro _ rfl
       exact safe
@@ -4268,7 +4445,9 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       split at hu <;> try contradiction
       rename_i ok
       exact Nat.le_of_lt ok.1.2
-    refine way.go hb ht (putPart_ok v gw lw (hb ▸ hu) (fun e hz => ?_) (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
+    refine way.go hb ht (putPart_ok v gw lw (hb ▸ hu) (fun e hz => ?_)
+      (fun e hz => by have := (fit e hz).2.1; omega)
+      (run_ok v gw lw way p ex tail _ _ _ _ _ _ _ _ _ _ _ out k hb h
       (inside_grown (n := 32) gw fit fun e _ => by rw [List.length_append,bytesOf_length]; exact Nat.add_le_add_left few _)
       (ends.mono reachB_grown fun _ h => h)))
     have := (fit e hz).2.1
@@ -4455,7 +4634,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     · simp only [beq_iff_eq,plain,ite_true,Bool.and_eq_true] at h
       obtain ⟨nil,h⟩ := h
       rw [plain,List.isEmpty_iff.mp nil]
-      refine hand_ok (most := up.most) (z := (e = ·)) v gw lw (fun is => way.go is) h ?_ (fun d r hr st e' own' m' reach he' hm' lies => ?_) e own m rfl he hm hh
+      refine hand_ok (most := up.most) (z := (e = ·)) v gw lw (fun is => way.go is) h (by have := (fit e hz).2.2.1; omega) ?_ (fun d r hr st e' own' m' reach he' hm' lies => ?_) e own m rfl he hm hh
       · rintro _ rfl
         obtain ⟨low,_,_,fits,_⟩ := fit e hz
         exact ⟨fun i m => low i (mem_of m),fits.1⟩
@@ -4510,7 +4689,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       refine Grow.suffix_ok (ex := ex) (k := o'.eval (value g cd) cd ex (fun a => f.lead.bytes (value g cd a) ++ contents a)
         fun d a => p.run (value g cd) cd {ex with ret := d} out k (refill a e.arr)) v gw lw way b stop B s e only h
         (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) here.2.1) here.1 (fun last size t xs hf => ?_) e own m rfl he hm hh
-      refine hand_ok (most := up.most) v gw lw (fun is => way.go is) hf ?_ fun d r hr st a own' m' reach he' hm' lies => ?_
+      refine hand_ok (most := up.most) v gw lw (fun is => way.go is) hf (by have := here.2.2.1; omega) ?_ fun d r hr st a own' m' reach he' hm' lies => ?_
       · rintro _ rfl
         exact ⟨fun i m => low_fill gw here.1 i (mem_of m),(fits_fill gw here.2.2.2.1).1⟩
       obtain ⟨_,⟨rfl,_⟩,same⟩ := reach
@@ -4545,7 +4724,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       ⟨hm.1,flat_stack lw ts hm.2.1,remember_ok (fun t x f h => flat_ok lw f h) hm.2.2⟩ ⟨⟨?_,nofun⟩,rfl,
         hh.2.2.1.push hh.2.1 (Nat.le_of_eq end_.symm) (fun _ _ _ eq => by cases eq; unfold Regions.Keeps; split <;> rfl),nofun⟩
     · rw [← Out.eval_ret _ cd ex d _ o' (fun d e2 => p.run (value g cd) cd {ex with ret := d} out k (refill e2 (unders e2))) _ (fun st => ?_) fun _ => rfl]
-      · refine hand_ok (most := B+32*n) (gr := top) v gw lw (fun is => way.go is) hf (fun e1 h1 => ?_) fun d' r hr st e2 own' m' reach he' hm' lies => ?_
+      · refine hand_ok (most := B+32*n) (gr := top) v gw lw (fun is => way.go is) hf (Nat.le_of_lt inner.2.2.1) (fun e1 h1 => ?_) fun d' r hr st e2 own' m' reach he' hm' lies => ?_
         · obtain ⟨⟨low,fits,_⟩,_⟩ := le e1 h1
           exact ⟨fun i m => low i (mem_of m),fits.1⟩
         · obtain ⟨e1,⟨h1,_⟩,s'⟩ := reach
@@ -4617,7 +4796,7 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
     · obtain ⟨l,is,hf⟩ := Option.any_eq_true _ _ |>.mp hf
       obtain ⟨past,hf⟩ := Bool.and_eq_true_iff.mp hf
       rw [← Out.eval_ret _ cd ex d _ o' (fun d e2 => p.run (value g cd) cd {ex with ret := d} out k (refill e2 (unders e2))) _ (fun st => ?_) fun _ => rfl]
-      · refine hand_ok (most := B+each*2^160+32*n) (gr := top) v gw lw (fun is => way.go is) hf (fun e1 h1 => ?_) fun d' r hr st e2 own' m' reach he' hm' lies => ?_
+      · refine hand_ok (most := B+each*2^160+32*n) (gr := top) v gw lw (fun is => way.go is) hf (Nat.le_of_lt inner.2.2.1) (fun e1 h1 => ?_) fun d' r hr st e2 own' m' reach he' hm' lies => ?_
         · obtain ⟨⟨low,fits,_⟩,_⟩ := le e1 h1
           exact ⟨fun i m => low i (mem_of m),fits.1⟩
         · obtain ⟨e1,⟨h1,at1⟩,s'⟩ := reach

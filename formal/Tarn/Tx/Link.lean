@@ -65,6 +65,12 @@ private def lookup (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Na
       match Nat.blt j i with
       | true => cd.toCall (lookup x g cd hash e n j)
       | false => value g cd e i
+    -- Keep conditional selections on the same trie path as arithmetic.
+    -- Falling back to den here forces the entire preceding graph.
+    | some (.ite t a b) =>
+      match allBelowB i [t,a,b] with
+      | true => choose (lookup x g cd hash e n t) (lookup x g cd hash e n a) (lookup x g cd hash e n b)
+      | false => value g cd e i
     | some (.hashOf ps) =>
       match cutsOf ps with
       | some (xs,cuts) =>
@@ -175,6 +181,11 @@ private theorem lookup_eq {x : Graph} {g : Nodes} (ok : x.Valid g) (cd : TxCall)
       · rename_i lt
         rw [ih]
         exact (den_read hn (Nat.blt_eq.mp lt)).symm
+      · rfl
+    · split
+      · have lt := allBelowB_sound _ ‹_›
+        rw [ih]
+        exact (Kernel.den_ite _ _ _ _ _ hn lt.1 lt.2.1 lt.2.2.1).symm
       · rfl
     · split
       · rename_i cut

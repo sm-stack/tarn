@@ -303,7 +303,7 @@ impl<'a> Diag<'a> {
             (
                 "E018",
                 "Tarn.toml",
-                "Move the literal tables to a ROM: set external_rom = true under [build] and rebuild. A contract with satellites cannot have one, so change or reorder the table there.",
+                "No checked layout covers this copy. Inspect the account pin and the literal table layout.",
             )
         } else if has(&[
             "core hash mismatch",
@@ -711,7 +711,7 @@ mod tests {
             assert!(d.to_string().contains(message) && d.to_string().contains("Hint: "));
         }
         let table = render(&tarn::copies::refusal(7));
-        assert!(table.starts_with("[E018] Tarn.toml") && table.contains("external_rom = true"), "{table}");
+        assert!(table.starts_with("[E018] Tarn.toml") && table.contains("account pin"), "{table}");
         let msg =
             "src/Math.lean:12:4 in f: stack arrangement\n  How to fix: shorten the expression";
         let d = Diag::classify(msg).unwrap();
