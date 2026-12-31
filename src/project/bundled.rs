@@ -414,12 +414,13 @@ fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
         assert_eq!((new.0, new.1), (succeeds, Some(expected)), "call {at}");
     }
 
-    // The failed target must be identifiable among the other proof modules.
+    // A replacement of the generated join must be attributed to that
+    // module before Lake could elaborate the injected command.
     let file = root.join("src/Bundled/Facet0Runs.lean");
     let source = fs::read_to_string(&file).unwrap();
     fs::write(file, format!("{source}\nexample : Nat := missingFacetProof\n")).unwrap();
     let failed = tarn_command(root, &["audit"], false);
-    assert!(failed.contains("Bundled/Facet0Runs.lean:") && failed.contains("missingFacetProof"), "{failed}");
+    assert!(failed.contains("src/Bundled/Facet0Runs.lean has no checked siblings"), "{failed}");
     assert!(!failed.contains("fresh Tx replay passed"), "{failed}");
 }
 
