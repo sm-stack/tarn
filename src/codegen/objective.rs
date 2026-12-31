@@ -142,7 +142,10 @@ impl Heat {
             let upper = limits.get(&(id as u32)).copied().unwrap_or(U256::MAX);
             hi.push(bound.min(low.bound[id]).min(upper));
         }
-        u64::try_from(hi[count as usize]).ok()
+        // A nonliteral range covering every representable trip count
+        // (notably the ABI length check) supplies no frequency estimate.
+        // Keep the bound during propagation: a derived count may be tighter.
+        u64::try_from(hi[count as usize]).ok().filter(|&n| n < u64::MAX)
     }
 }
 

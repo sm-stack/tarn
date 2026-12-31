@@ -4580,6 +4580,13 @@ fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
     let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
     assert_eq!(Heat::bounded(&low, args.words()[0], *prev), Some(31));
     assert_eq!(Heat::known(&low, args.words()[0]), None);
+
+    // The ABI guard constrains the input word, but the count could still
+    // be any u64. A count of pairs does have a narrower range.
+    let (low, _) = lowered_with_stops("W 0\nU 10000000000000000\nS 0 1\neffect Check - 2\nU 2\nwdiv 0 4\neffect Return 3 0 5\nO 6\n", true);
+    let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
+    assert_eq!(Heat::bounded(&low, args.words()[0], *prev), None);
+    assert_eq!(Heat::bounded(&low, args.words()[1], *prev), Some(u64::MAX / 2));
 }
 
 #[test]
