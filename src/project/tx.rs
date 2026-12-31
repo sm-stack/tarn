@@ -958,16 +958,18 @@ impl Ordered {
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
-        progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        let log = progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        facets::remove(&self.module("Bundled"))?;
+        parts::remove(&self.module("Witness"))?;
+        let staged = parts::prepare_source(&log, &self.module("Witness"), &self.entry)?;
         let mut methods = if self.weights.is_empty() { Vec::new() } else { self.methods()? };
         let weights = weighted(&self.weights, &methods)?;
         let script = include_str!("TxExport.lean")
             .replace("@IMMUTABLE_BYTES@", &self.deposit(0).to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
+        let script = script.replacen("import Main\n", &format!("import {}\n", staged.as_deref().unwrap_or("Main")), 1);
         write_changed(".lake/TxExport.lean", &script)?;
-        facets::remove(&self.module("Bundled"))?;
-        parts::remove(&self.module("Witness"))?;
         let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false));
         let (trace, size) = if self.fast {
             match self.lay_out(asked, &weights, true) {
@@ -997,7 +999,7 @@ impl Ordered {
         }
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let code = audit::input("../out/Witness.hex")?.len();
-        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code)?;
+        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code, staged.is_some())?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
         } else {

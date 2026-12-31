@@ -868,28 +868,37 @@ private theorem turned {p q : Prop} [Decidable p] [Decidable q] (is : q ↔ ¬ p
 private theorem refused {cd : TxCall} {s : Own} {r : Run}
     (h : (if 1 = 0 then pure [] else throw [] : Link.Entry) cd s = r) : (throw [] : Link.Entry) cd s = r := h
 
+private def flipped (b : Bool) : Decidable ((!b) = true) := inferInstance
+
 private theorem flag_turned (b : Bool) : (!b) = true ↔ ¬ b = true := by cases b <;> decide
 
 /-- `if p then throw [] else b`, or `throw []` alone, as a guard, and the rule
     from the run of that to the run of `e`. -/
 private def guarding (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  -- Every scalar visited by the ordered reader comes here. Only a
+  -- failing branch needs a new throw and its typeclass instance.
+  let fails := refuses e
+  unless fails || (e.isAppOfArity ``_root_.ite 5 && refuses (e.getArg! 3) && !refuses e.appArg!) do return none
   let entry := mkApp (mkConst ``Tx) (toTypeExpr (List Nat))
   let no ← mkAppOptM ``throw #[toTypeExpr (List Nat),mkConst ``Tx,none,toTypeExpr (List Nat),toExpr ([] : List Nat)]
   let nat (n : Nat) := mkNatLit n
-  if refuses e then
+  if fails then
     let never ← mkEq (nat 1) (nat 0)
     let none_ ← mkAppOptM ``Pure.pure #[mkConst ``Tx,none,none,toExpr ([] : List Nat)]
     return some (← mkAppOptM ``_root_.ite #[entry,never,mkApp2 (mkConst ``instDecidableEqNat) (nat 1) (nat 0),none_,no],
       mkConst ``refused)
-  unless e.isAppOfArity ``_root_.ite 5 && refuses (e.getArg! 3) && !refuses e.appArg! do return none
   let p := (e.getArg! 1).consumeMData
   let (q,is) ← if let some b := isFlag? p then
       pure (← mkEq (mkApp (mkConst ``Bool.not) b) (mkConst ``Bool.true),mkApp (mkConst ``flag_turned) b)
     else if p.isAppOfArity ``Not 1 then pure (p.appArg!,← mkAppM ``Iff.symm #[← mkAppOptM ``Decidable.not_not #[p.appArg!,none]])
     else pure (mkNot p,mkApp (mkConst ``Iff.refl) (mkNot p))
-  let i ← synthInstance (mkApp (mkConst ``Decidable) q)
+  -- Reuse the decision procedure for the original test. Instance
+  -- search on the expanded arithmetic can traverse an entire turn.
+  let i ← if let some b := isFlag? p then pure (mkApp (mkConst ``flipped) b)
+    else if p.isAppOfArity ``Not 1 then synthInstance (mkApp (mkConst ``Decidable) q)
+    else pure (mkApp2 (mkConst ``instDecidableNot) p (e.getArg! 2))
   let same ← mkExpectedTypeHint (← mkEqRefl no) (← mkEq (e.getArg! 3) no)
-  return some (← mkAppOptM ``_root_.ite #[entry,q,i,e.appArg!,no],
+  return some (mkApp5 (mkConst ``_root_.ite [1]) entry q i e.appArg! no,
     mkAppN (mkConst ``turned) #[p,q,e.getArg! 2,i,is,e.getArg! 3,e.appArg!,same])
 
 /-- Stands for the end of an arm that goes on to its join, while it is read. -/
@@ -1377,7 +1386,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
   return mkApp (mkConst last) (← block xs.toArray)
 
 /-- The arms of `f`. An error in the arm of a selector stands at its method. -/
-elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => do
+elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => withCurrHeartbeats do
   let name ← realizeGlobalConstNoOverloadWithInfo f
   let fault ← IO.mkRef #[]
   -- A constructor also takes its image and its arguments. Neither may
@@ -3757,6 +3766,25 @@ private def replied : Array Name := #[``dynamic,``dynamic.any,``memberType,``Rep
   ``ReplyPlace.part,``ReplyPlace.member,``ReplyPlace.item,``ReplyPlace.uint256,``ReplyPlace.bytes32,``ReplyPlace.address,``ReplyPlace.bool,
   ``ReplyPlace.uint,``ReplyPlace.int,``ReplyPlace.wordAt]
 
+/-- A large source can outlive one elaborator process. Each checkpoint
+    stores only the name of a checked equation from the original entry.
+    Importing its RHS avoids replaying the preceding simplifier passes. -/
+initialize sourceStages : SimplePersistentEnvExtension (Name × Name) (Array (Name × Name)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+private def sourceStage (env : Environment) (name : Name) : Option Name :=
+  let stages := sourceStages.getState env
+  [`cells,`words,`scalars].find? fun pass => stages.contains (name,pass)
+
+private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
+
+private def largeSource (e : Expr) : MetaM Bool := do
+  if (← (ShareCommon.shareCommon' e).numObjs) ≥ 65536 then return true
+  let count ← IO.mkRef 0
+  e.forEach fun t => do
+    if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then count.modify (·+1)
+  return (← count.get) ≥ 32
+
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
     normalized with its `handlers` closed. A rule in `first` goes before one
@@ -3766,6 +3794,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     (first : Array Name := #[]) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let most ← joinAfter
+  let resume := sourceStage (← getEnv) name
+  let paused ← IO.mkRef false
   let (value,proof) ← liftTermElabM <| withCurrHeartbeats do
     let handlers := methods.map (·.1)
     let at_ (h : Name) := (methods.find? (·.1 == h)).map (·.2)
@@ -3891,14 +3921,6 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       post e
     -- As one path after another where that repeats little.
     let run (method : Name) (e : Expr) (ctx : Simp.Context) : MetaM Simp.Result := do
-      met.set false
-      early.set false
-      effort.set {}
-      let (r,_) ← Simp.main e ctx (methods := {base with pre := named true, post := joining})
-      let (some_,early) := (← met.get,← early.get)
-      let r ← if some_ && Joining.copied r.expr > most || !some_ && !early then pure r else
-        effort.set {again := true}
-        pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
       -- Check large closed transformations as separate declarations.
       -- The kernel can release its cache for each pass before checking
       -- the next, and later passes refer to the proofs by name.
@@ -3909,20 +3931,46 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let thm ← unused (name ++ `specialized ++ label)
         withCurrHeartbeats <| Read.checkEquation thm (ShareCommon.shareCommon lhs) (ShareCommon.shareCommon result.expr) (← result.getProof)
         return {expr := result.expr, proof? := some (mkConst thm)}
-      let r ← stage `control e r
-      let r ← if delayed.isEmpty then pure r else do
-        let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})
-        r.mkEqTrans (← stage `scalar r.expr t)
-      let r ← if !(r.expr.find? fun x => x.isAppOf ``Array.replicate ||
-          (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome then pure r else do
+      let save (pass : Name) (r : Simp.Result) : MetaM Simp.Result := do
+        let thm := checkpoint name pass
+        Meta.resetCache
+        withCurrHeartbeats <| Read.checkEquation thm (mkConst name) (ShareCommon.shareCommon r.expr) (← r.getProof)
+        modifyEnv fun env => sourceStages.addEntry env (name,pass)
+        paused.set true
+        return {expr := r.expr,proof? := some (mkConst thm)}
+      let r ← if let some pass := resume then do
+          let thm := checkpoint name pass
+          let some (_,_,rhs) := (← getConstInfo thm).type.eq? | throwError "expected a source equation"
+          pure ({expr := rhs, proof? := some (mkConst thm)} : Simp.Result)
+        else do
+          met.set false
+          early.set false
+          effort.set {}
+          let (r,_) ← Simp.main e ctx (methods := {base with pre := named true, post := joining})
+          let (some_,early) := (← met.get,← early.get)
+          let r ← if some_ && Joining.copied r.expr > most || !some_ && !early then pure r else
+            effort.set {again := true}
+            pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+          let r ← stage `control e r
+          if delayed.isEmpty then pure r else do
+            let (t,_) ← Simp.main r.expr scalarCtx (methods := {base with post})
+            r.mkEqTrans (← stage `scalar r.expr t)
+      if resume == some `cells then return r
+      if lifted && resume.isNone && (← largeSource r.expr) then
+        return ← save `scalars r
+      let arrays := (r.expr.find? fun x => x.isAppOf ``Array.replicate ||
+          (rulesABI.contains ``FromPure.start && (x.isAppOf ``Link.loop || x.isAppOf ``Link.filled))).isSome
+      let r ← if !arrays || resume == some `words then pure r else do
         let check (p : Expr) : MetaM Expr := do
           unless lifted do return p
           let n ← unused (name ++ `specialized ++ `loop)
           withCurrHeartbeats <| hoist n (← inferType p) p
-        let words ← stage `words r.expr (← FromPure.wordLoops r.expr check)
-        let memory ← stage `memory words.expr (← FromPure.memory words.expr)
+        r.mkEqTrans (← stage `words r.expr (← FromPure.wordLoops r.expr check))
+      if resume == some `scalars then return ← save `words r
+      let r ← if !arrays then pure r else do
+        let memory ← stage `memory r.expr (← FromPure.memory r.expr)
         let passes ← stage `passes memory.expr (← FromPure.expandPasses memory.expr)
-        r.mkEqTrans (← words.mkEqTrans (← memory.mkEqTrans passes))
+        r.mkEqTrans (← memory.mkEqTrans passes)
       -- Allocate before the first use, including the bounds check that
       -- precedes a read or write. Subsequent uses share the same table.
       let r ← if !(r.expr.find? (·.isAppOf ``Array.replicate)).isSome then pure r else do
@@ -3931,6 +3979,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           return .continue
         let (t,_) ← withCurrHeartbeats <| Simp.main r.expr (← Simp.mkContext config) (methods := {base with pre})
         r.mkEqTrans (← stage `cells r.expr t)
+      if resume == some `words then return ← save `cells r
       if ← isTracingEnabledFor `Tarn.reader then
         let s ← effort.get
         let nodes ← (ShareCommon.shareCommon' r.expr).numObjs
@@ -3939,6 +3988,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       return r
     if handlers.isEmpty then
       let r ← run name info.value closed
+      if ← paused.get then return (r.expr,← r.getProof)
       return (← plainTests r.expr,← r.getProof)
     for n in handlers do rules ← rules.addDeclToUnfold n
     let opened ← Simp.mkContext config (simpTheorems := #[rules])
@@ -3989,6 +4039,9 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let r ← r.mkEqTrans filled
     for (hole,_,whole) in arms do hole.mvarId!.assign whole
     return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
+  if ← paused.get then
+    if resume.isNone then logInfo m!"Tx staged source {name}"
+    return
   let (value,proof) ← if !(value.find? fun t => t.isAppOfArity ``Link.loop 5 && ((t.getArg! 3).find? (·.isAppOf ``wmul)).isSome).isSome then pure (value,proof) else
     liftTermElabM <| withCurrHeartbeats do
       let pre (e : Expr) : Simp.SimpM Simp.Step := do
@@ -4351,13 +4404,15 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
   unless create || info.type.isAppOf ``Tx do throwUnsupportedSyntax
   let used := info.value.getUsedConstants
   let wrappers := accessors.getState (← getEnv)
-  let source ← if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,``Core.tableGet,
+  let staged := (sourceStage (← getEnv) name).isSome
+  let lowered := staged && (← getEnv).contains (name ++ `specialized)
+  let source ← if lowered then pure (name ++ `specialized) else if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,``Core.tableGet,
       ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static,``Tx.create].any used.contains then do
     if used.contains ``View.toTx && used.contains ``liftM then
       elabCommand (← `(section))
       try
         elabCommand (← `(attribute [local implicit_reducible] Tarn.Surface.StdDo.Action))
-        specializeTx name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callRange,
+        specializeTx name #[] #[``FromPure.enterCall,``FromPure.noCall,``FromPure.callBind,``FromPure.callBranch,``FromPure.callRange,
           ``FromPure.digestArray,``FromPure.prefixRange,``FromPure.hashes,``FromPure.slices,``FromPure.readWord,``FromPure.digest_eq,``FromPure.packedNat,``FromPure.wordsNat,``List.map_cons,``List.map_nil,
           ``FromPure.start,``FromPure.seq,``FromPure.req,``FromPure.bind,``FromPure.ret,
           ``FromPure.fail,``FromPure.branch,``FromPure.read,``FromPure.may,``FromPure.nested,``FromPure.loadWord,
@@ -4368,6 +4423,9 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
     else specializeTx name #[] #[]
     pure (name ++ `specialized)
   else pure name
+  -- Check the final specialization and the reified arms in separate
+  -- processes. Reification starts with the checked specialized constant.
+  if !lowered && (sourceStage (← getEnv) name).isSome then return
   liftTermElabM <| withCurrHeartbeats <| checkControl source
   let normalized := mkIdent (`_root_ ++ source)
   let ap := mkIdent (`_root_ ++ name ++ `ap)
@@ -4384,11 +4442,18 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
         throwError "a constructor cannot embed initcode, its image is the runtime"
       liftTermElabM <| linkCreate name source
       return
-    if size > 8 * lookups && doors.isEmpty && link.isNone &&
+    if (staged || size > 8 * lookups) && doors.isEmpty && link.isNone &&
         used.contains ``View.toTx && used.contains ``liftM then
       modifyEnv fun env => pendingLinks.addEntry env name
       return
     finishEntry name source (link.getD (name ++ `link)) doors
+
+/-- Continue only an entry suspended by the reader in an imported module. -/
+elab "tx_continue " f:ident : command => withRoom (serial := true) do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let env ← getEnv
+  if (sourceStage env name).isSome && !env.contains (name ++ `read) then
+    readEntry f
 
 @[command_elab plainKernel] def txKernel : CommandElab := fun stx => withRoom (readEntry stx[1]) (serial := true)
 

@@ -71,6 +71,37 @@ fn needs_parts(bytes: usize, witness: &str) -> bool {
     bytes >= bounds().0 || witness.matches(".node ").nth(512).is_some()
 }
 
+// These imports are a chain. Each command consumes one kernel-checked
+// source equation and leaves the next one for a fresh Lean process.
+const STAGES: [&str; 4] = ["Words", "Memory", "Specialized", "Entry"];
+const STAGED: &str = "/- Staged source equation. -/\n";
+
+fn staged(witness: &str) -> bool {
+    fs::read_to_string(audit::module_path(&code(witness))).is_ok_and(|s| s.lines().nth(1) == Some(STAGED.trim_end()))
+}
+
+fn continuations(witness: &str, entry: &str) -> Vec<(String, String)> {
+    let mut previous = "Main".to_owned();
+    STAGES.iter().map(|stage| {
+        let text = format!("{MADE} Do not edit. -/\nimport {previous}\nimport Tarn.Tx.Reader\n\ntx_continue {entry}\n");
+        previous = format!("{witness}.{stage}");
+        (previous.clone(), text)
+    }).collect()
+}
+
+pub(super) fn prepare_source(log: &str, witness: &str, entry: &str) -> Result<Option<String>> {
+    if !log.lines().any(|line| line.ends_with(&format!("Tx staged source {entry}"))) {
+        return Ok(None);
+    }
+    let mut last = None;
+    for (module, text) in continuations(witness, entry) {
+        write_changed(&audit::module_path(&module).to_string_lossy(), &text)?;
+        last = Some(module);
+    }
+    if let Some(module) = &last { progress::lake_build(&[&format!("+{module}")])?; }
+    Ok(last)
+}
+
 /// The parts of the proof of one build.
 pub(super) struct Parts {
     witness: String,
@@ -99,14 +130,16 @@ impl Parts {
 
     /// Write the witness `text` of a code with `size` bytes, divided if it is
     /// large. The parts themselves come with the proof.
-    pub(super) fn install(witness: &str, space: &str, entry: &str, text: &str, size: usize) -> Result<()> {
+    pub(super) fn install(witness: &str, space: &str, entry: &str, text: &str, size: usize, staged: bool) -> Result<()> {
         let write = |module: &str, text: &str| write_changed(&audit::module_path(module).to_string_lossy(), text).map(drop);
-        if needs_parts(size, text) {
+        if staged || needs_parts(size, text) {
             match names(&fs::read_to_string("Statements.lean").unwrap_or_default(), space, entry) {
                 Ok(_) => {
-                    write(&code(witness), &format!("{MADE} Do not edit. -/\n{text}"))?;
+                    let marker = if staged { STAGED } else { "" };
+                    write(&code(witness), &format!("{MADE} Do not edit. -/\n{marker}{text}"))?;
                     return write(witness, &hub(witness, 0));
                 }
+                Err(why) if staged => return Err(format!("cannot join the staged source proof because Statements.lean {why}").into()),
                 Err(why) => println!("The proof stays in one module, since formal/Statements.lean {why}: 'tx_segments {entry} code witness cuts states' in the namespace {space}, on a line of its own. It may take more than 4 GB"),
             }
         }
@@ -120,12 +153,15 @@ impl Parts {
     // The action proof can be as large as the comparison of its loops
     // with the trie. Serialize them in separate processes before Data.
     // For a small entry both commands find the equation in Main.
-    fn source(&self) -> [(String, String); 2] {
+    fn source(&self) -> Vec<(String, String)> {
+        let mut modules = if staged(&self.witness) { continuations(&self.witness, &self.entry) } else { vec![] };
+        let before = modules.last().map_or("Main", |(name, _)| name.as_str());
         let actions = format!("{}.Actions", self.witness);
         let header = format!("{MADE} Do not edit. -/\n");
-        let first = format!("{header}import Main\nimport Tarn.Tx.Reader\n\ntx_actions {}\n", self.entry);
+        let first = format!("{header}import {before}\nimport Tarn.Tx.Reader\n\ntx_actions {}\n", self.entry);
         let second = format!("{header}import {actions}\n\ntx_link {}\n", self.entry);
-        [(actions, first), (format!("{}.Source", self.witness), second)]
+        modules.extend([(actions, first), (format!("{}.Source", self.witness), second)]);
+        modules
     }
 
     fn text(&self, i: usize) -> String {
@@ -302,6 +338,7 @@ pub(super) fn modules(witness: &str) -> Vec<String> {
     let mut modules = vec![];
     if data(witness) != witness {
         modules.push(code(witness));
+        if staged(witness) { modules.extend(STAGES.map(|stage| format!("{witness}.{stage}"))); }
         modules.push(format!("{witness}.Actions"));
         modules.push(format!("{witness}.Source"));
         modules.extend((0..=last(witness)).map(|i| part(witness, i)));
@@ -368,7 +405,13 @@ mod tests {
     #[test]
     fn siblings_import_only_the_common_data() {
         let p = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(), names: "".into(), bundle: vec![] };
-        let [(_, actions), (_, source)] = p.source();
+        let modules = p.source();
+        let [.., (_, actions), (_, source)] = modules.as_slice() else { panic!("missing source equations") };
+        let chain = continuations("Contract.Witness", "dispatch");
+        for ((_, text), previous) in chain.iter().zip(["Main", "Contract.Witness.Words", "Contract.Witness.Memory", "Contract.Witness.Specialized"]) {
+            assert!(text.contains(&format!("import {previous}\n")));
+            assert!(text.ends_with("tx_continue dispatch\n"));
+        }
         assert!(actions.ends_with("\ntx_actions dispatch\n"));
         assert!(source.ends_with("import Witness.Actions\n\ntx_link dispatch\n"));
         assert!(p.text(0).contains("import Witness.Source\nimport Witness.Code\n"));

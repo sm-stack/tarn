@@ -39,8 +39,10 @@ osaka: regen
 .PHONY: ordered
 ordered:
 	mkdir -p out
-	cd src && lake build +Ordered +Tarn.Tx.Build +Tarn.Tx.Relay +Tarn.Tx.RemoteData +Tarn.Tx.Transport +Pipeline
+	cd src && lake build +Ordered +Tarn.Tx.Build +Tarn.Tx.PageCheck +Tarn.Tx.Relay +Tarn.Tx.RemoteData +Tarn.Tx.Transport +Pipeline
 	cd src && lake env lean ../PureLink.lean
+	cd src && lake env lean ../SourceChunks.lean
+	cd src && lake env lean ../SourceStages.lean
 	cd src && lake env lean ../OrderedBuffers.lean
 	cd src && lake env lean ../Remote.lean
 	cd src && lake env lean --run OrderedExport.lean sh -ec 'cd ..; while read n counted; do \

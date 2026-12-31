@@ -695,7 +695,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   -- Only the arm is guarded. A continuation after the join can share
   -- fallible helpers again unless the join itself is inside another arm.
   set { inner with items := outer.items, side := outer.side, stops := outer.stops,
-                   tables := outer.tables, pureLoops := outer.pureLoops }
+                   tables := outer.tables, pureLoops := outer.pureLoops, scalars := outer.scalars }
   return (inner.items, raised, rest, outs, turn)
 
 /-- An `if` of a `do` function by a test not known, `args` being those of
@@ -954,8 +954,16 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
+  -- A shared product can reach a scalar through many projections.
+  -- Keep the resulting expression shared too. Open terms require the
+  -- environment and cannot be looked up by expression alone.
+  let shared := env.isEmpty && e.isApp && e.hasExprMVar && (← get).action?.isSome
+  if shared then
+    if let some r := (← get).scalars[e]? then return r
   let v ← head env e
-  atHead v (natHead v)
+  let r ← atHead v (natHead v)
+  if shared then modify fun s => {s with scalars := s.scalars.insert e r}
+  return r
 
 partial def natHead (v : Expr) : ReadM (Expr × Bool) := do
   if v.isConstOf ``Bool.true || v.isConstOf ``Bool.false then
@@ -1301,7 +1309,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) (coreCa
   let aatoms := outer.aatoms.fold (fun m id (j,l) =>
     if l < outer.level then m.insert id (acarriedFrom + outer.acarried.idxOf j, outer.level)
     else m) outer.aatoms
-  set { outer with items := #[], depth := k, pureLoops := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
+  set { outer with items := #[], depth := k, pureLoops := {}, scalars := {}, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
                    stops := none, counts := some count, indexed := false, live := #[], tables := #[] }
   let mut state := #[]
   for i in [:k] do

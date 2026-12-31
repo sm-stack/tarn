@@ -122,6 +122,13 @@ theorem callBind (x : CallCtx → StdDo.Action α) (k : CallCtx → α → StdDo
   unfold Core.seq
   rfl
 
+/-- A branch with a test independent of the call reads calldata only
+    on the path it takes. Retain both continuations under the context. -/
+theorem callBranch (p : Prop) [Decidable p] (yes no : CallCtx → StdDo.Action α) :
+    contextual (fun c => if p then yes c else no c) =
+      if p then contextual yes else contextual no := by
+  by_cases h : p <;> simp [h]
+
 theorem callRange (r : Std.Legacy.Range) (init : σ) (f : CallCtx → Nat → σ → StdDo.Action (ForInStep σ)) :
     contextual (fun c => forIn r init (f c)) =
       forIn r init (fun i a => contextual fun c => f c i a) := by
