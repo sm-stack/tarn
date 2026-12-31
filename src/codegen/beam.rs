@@ -450,6 +450,11 @@ fn run_past(
             _ if op.forgets() || !across && op.calls_out() => Some((i, 0)),
             places => Some((i, places?)),
         }).collect();
+    let mut best: FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State> = FxHashMap::default();
+    let mut ranked = Vec::new();
+    let mut soon = Vec::new();
+    let mut dup_ok = vec![false; need.len()];
+    let mut strict_ok = vec![false; need.len()];
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {
             return Err(LayoutError::BudgetExceeded(
@@ -457,7 +462,14 @@ fn run_past(
             ));
         }
         // Operands of this operation may be copied; p may also be placed ahead of time.
-        let mut dup_ok = vec![false; need.len()];
+        if i>0 {
+            for v in ops[i-1].values() {
+                dup_ok[v as usize]=false;
+                strict_ok[v as usize]=false;
+            }
+            if let Some(slot)=dup_ok.get_mut(p as usize) { *slot=false; }
+            if let Some(slot)=strict_ok.get_mut(p as usize) { *slot=false; }
+        }
         for v in op.values() {
             let used = op.req.iter().filter(|&&r| r == v).count() as u32;
             // An operation that takes a value twice needs its copy.
@@ -486,10 +498,8 @@ fn run_past(
             }
             kept
         };
-        let soon: Vec<u32> = ops
-            .get(i + 1)
-            .map(|o| o.values().collect())
-            .unwrap_or_default();
+        soon.clear();
+        if let Some(op) = ops.get(i+1) { soon.extend(op.values()); }
 
         // With `strict`, the arrangements that copy no value read for the
         // last time come first, then those of the search as given. Not for
@@ -497,15 +507,16 @@ fn run_past(
         // deep as a call's may.
         let may_copy = !tidy && !(op.is_call() && op.req.len() > 4);
         if may_copy { Uses::strict(); }
-        let strict = (opt.strict && may_copy).then(|| {
-            let mut strict = dup_ok.clone();
+        let mut different = false;
+        if opt.strict && may_copy {
+            if let Some(slot)=strict_ok.get_mut(p as usize) { *slot=dup_ok[p as usize]; }
             for v in op.values().filter(|&v| v != p) {
                 let used = op.req.iter().filter(|&&r| r == v).count() as u32;
-                strict[v as usize] = need[v as usize] > used || used > 1;
+                strict_ok[v as usize] = need[v as usize] > used || used > 1;
+                different |= strict_ok[v as usize] != dup_ok[v as usize];
             }
-            strict
-        });
-        let strict = strict.filter(|strict| *strict != dup_ok);
+        }
+        let strict = different.then_some(strict_ok.as_slice());
 
         let next = |v: u32| {
             reads.get(&v)
@@ -519,7 +530,6 @@ fn run_past(
                 .collect::<Result<_, _>>()?;
         }
         // Ranking breaks every tie by the complete key (stack, memory).
-        let mut best: FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State> = FxHashMap::default();
         let offer = |best: &mut FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
                      from: &State,
                      stack: Vec<u32>,
@@ -586,7 +596,7 @@ fn run_past(
                     .collect();
                 offer(&mut best, state, stack, state.cost, Vec::new());
             }
-            let moved = strict.as_ref().map_or(Vec::new(), |strict| {
+            let moved = strict.map_or(Vec::new(), |strict| {
                 arrangements(&state.stack, op, need, strict, opt, false, &state.mem)
             });
             let given = arrangements(&state.stack, op, need, &dup_ok, opt, false, &state.mem);
@@ -780,21 +790,20 @@ fn run_past(
         let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
         // Debt can affect only the order, never a lone candidate.
         if best.len() > 1 { Uses::idle(); }
-        let mut ranked: Vec<(u32, State)> = best
-            .into_iter()
+        ranked.extend(best.drain()
             .map(|((stack,mem),s)| {
                 debug_assert_eq!((&stack,&mem),(&s.stack,&s.mem));
                 let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
                 (s.cost + debt(&s.stack, need, &soon, opt.idle) + moves, s)
-            })
-            .collect();
+            }));
         keep_best(&mut ranked, opt.beam);
         // A place is free once its value was read for the last time.
         ranked
             .iter_mut()
             .for_each(|(_, s)| s.mem.retain(|&(v, _)| need[v as usize] > 0));
 
-        beam = ranked.into_iter().map(|(_, s)| s).collect();
+        beam.clear();
+        beam.extend(ranked.drain(..).map(|(_,s)| s));
     }
     Ok(beam)
 }
