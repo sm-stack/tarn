@@ -1,6 +1,6 @@
 /- Statement definitions for signed words in a stateful project: the names of
    the types, constants, casts, and the signed field of a storage word. The
-   type itself is `IntN` in `Surface/Types`: a word that holds the number in
+   type itself is `IntN` in `Surface/Word`: a word that holds the number in
    two's complement, extended to 256 bits. Its checked `+`, `-`, `*`, `/` and
    `%` are `signedAdd` to `signedMod` in `Surface/Checked`. -/
 import Tarn.Tx.Actions
@@ -8,7 +8,7 @@ import Tarn.Surface.Checked
 
 namespace Tarn.Tx
 
-/-! `I128` and `I256` are in `Surface/Types`. -/
+/-! `I128` and `I256` are in `Surface/Word`. -/
 abbrev I8 := IntN 8
 abbrev I16 := IntN 16
 abbrev I24 := IntN 24
@@ -44,18 +44,10 @@ abbrev I248 := IntN 248
     back with copies of the sign. -/
 def signExtend (bits w : Nat) : Nat := sarW (256-bits) (wshl (256-bits) w)
 
-private theorem shl_lt (s w : Nat) : wshl s w < W := by
-  unfold wshl
-  split
-  · exact Nat.mod_lt _ (by decide)
-  · decide
-
-theorem signExtend_lt (bits w : Nat) : signExtend bits w < W := Kernel.sarW_lt _ (shl_lt ..)
-
 /-- The signed field of `bits` bits that starts at bit `shift` of a storage
     word. Whatever lies above and below it is dropped. -/
 def IntN.field (bits shift : Nat) (w : U256) : IntN bits :=
-  ⟨sarW (256-bits) (wshl (256-bits-shift) w.val),Kernel.sarW_lt _ (shl_lt ..)⟩
+  ⟨sarW (256-bits) (wshl (256-bits-shift) w.val),Kernel.sarW_wshl_lt ..⟩
 
 end Tarn.Tx
 
@@ -66,10 +58,7 @@ variable {n : Nat}
     of Lean. `-x` has no meaning here, see `neg`. -/
 def ofInt {bits : Nat} (x : Int)
     (_fits : -((2^(bits-1) : Nat) : Int) ≤ x ∧ x < ((2^(bits-1) : Nat) : Int) := by decide) : IntN bits :=
-  ⟨(x % (W : Nat)).toNat,by
-    have low := Int.emod_nonneg x (b := (W : Nat)) (by decide)
-    have high := Int.emod_lt_of_pos x (b := (W : Nat)) (by decide)
-    omega⟩
+  ⟨(x % (W : Nat)).toNat, Kernel.ofInt_lt x⟩
 
 /-- `0 - x`, which panics for the least number as Solidity's `-x` does. -/
 def neg (x : IntN n) : May (IntN n) := (0 : IntN n) - x

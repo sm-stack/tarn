@@ -615,12 +615,17 @@ mod tests {
         let plain = vec!["Tx/Encode", "Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
         assert_eq!(sorted(tx(Role::Semantic)), sorted(semantic));
         assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/External", "Tx/Ghost", "Tx/Signed", "Tx/Typed"]);
-        assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(), ["Bn254", "Surface/Return"]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(),
+            ["Bn254", "Surface/Return", "Surface/Types"]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Plain).map(|p| p.0).collect::<Vec<_>>(),
+            ["Surface/Word"]);
         assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
         let core = |role: Role| pins::CORE.iter().filter(|p| p.2 == role).map(|p| p.0).collect::<Vec<_>>();
         assert_eq!(core(Role::Semantic), ["Lang", "Plain", "Tx/Tree", "Machine", "Core"]);
         assert_eq!(core(Role::Proved), ["Check", "Proof/WordBounds"]);
-        assert_eq!(tx(Role::Proved), [""; 0]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Proved).map(|p| p.0).collect::<Vec<_>>(),
+            ["Check", "Proof/WordBounds", "Proof/TypedBounds"]);
+        assert_eq!(tx(Role::Proved), ["Proof/TxBounds"]);
         assert!(pins::SURFACE.iter().all(|p| p.2 == Role::HashOnly));
         let names = sorted(pins::all().chain(pins::TX).map(|p| p.0).collect());
         assert!(names.windows(2).all(|w| w[0] != w[1]), "a file has two pins");
@@ -656,7 +661,7 @@ mod tests {
     }
 
     /// A stateful statement is read without a proof between its definitions. The
-    /// four that stay in Tier 2 are bounds needed to construct typed words.
+    /// bounds needed to construct typed words are in lemma files.
     /// Of the files of `Tx` that have their hash alone, such a file imports none
     /// but `Schema`, for a standard module.
     #[test]
@@ -675,7 +680,7 @@ mod tests {
             }
         }
         lemmas.sort_unstable();
-        assert_eq!(lemmas, ["codeWord_lt", "replyAt_lt", "shl_lt", "signExtend_lt"]);
+        assert!(lemmas.is_empty(), "{lemmas:?}");
     }
 
     /// A file of lemmas has no definition, and the soundness of the checker is a
@@ -684,9 +689,11 @@ mod tests {
     fn what_is_called_proved_is_no_definition_or_has_a_soundness_proof() {
         let read = |stem: &str| fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
         let commands = |stem: &str| read(stem).lines().filter_map(|l| l.split_whitespace().next().filter(|_| !l.starts_with(' ')).map(str::to_owned)).collect::<Vec<_>>();
-        let bounds = commands("Proof/WordBounds");
-        assert!(bounds.iter().any(|c| c == "theorem"));
-        assert!(["def", "abbrev", "structure", "inductive", "class", "instance", "opaque"].iter().all(|c| !bounds.contains(&c.to_string())));
+        for stem in ["Proof/WordBounds", "Proof/TypedBounds", "Proof/TxBounds"] {
+            let bounds = commands(stem);
+            assert!(bounds.iter().any(|c| c == "theorem"), "{stem}");
+            assert!(bounds.iter().all(|c| matches!(c.as_str(), "import" | "namespace" | "theorem" | "end" | "/-" | "/--")), "{stem}: {bounds:?}");
+        }
         assert!(read("Proof/Sound").contains("import Tarn.Check\n"));
         // No file of definitions reads the checker.
         for &(stem, _, role) in pins::all().chain(pins::TX) {
@@ -698,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [5, 2, 2, 22]), (pins::TX, [12, 15, 2, 78])] {
+        for (extra, counts) in [(&[][..], [5, 4, 3, 22]), (pins::TX, [12, 17, 4, 78])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));

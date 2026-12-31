@@ -2,32 +2,32 @@
 import Tarn.Tx.Query
 import Tarn.Tx.Encode
 import Tarn.Surface.Types
-import Tarn.Proof.WordBounds
+import Tarn.Proof.TxBounds
 
 namespace Tarn.Tx
 open Kernel Surface
 
+/-- For `who = owner` as a test. Words have this from `Types`. -/
+instance : DecidableEq Address := fun a b =>
+  decidable_of_iff _ (Address.eqVal a b).symm
+
 def U256.field (shift mask : Nat) (w : U256) : U256 :=
-  ⟨fieldOf shift mask w.val,Nat.lt_of_le_of_lt Nat.and_le_left (by
-    unfold wshr
-    split
-    · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) w.bound
-    · decide)⟩
+  ⟨fieldOf shift mask w.val, fieldOf_lt shift mask w.bound⟩
 
 def argument (off : Nat) : Tx U256 := fun cd s =>
   .pure ⟨cd.toCall off, cd.toCall.word_lt off⟩ s
 
 /-- The ether sent with the call, as a word with a type. -/
-def received : Tx U256 := fun cd s => .pure ⟨callValue cd.toCall,Nat.mod_lt _ (by decide)⟩ s
+def received : Tx U256 := fun cd s => .pure ⟨callValue cd.toCall,Kernel.mod_W_lt _⟩ s
 
 def readSlot (key : Nat) : Tx U256 := fun _ s =>
-  .pure ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩ s
+  .pure ⟨s.slot key % W, Kernel.mod_W_lt _⟩ s
 
 def logWord (topics : List Nat) (word : U256) : Tx Unit :=
   emit ⟨topics, bytesOf 32 (word.val % W)⟩
 
 def View.readSlot (key : Nat) : View U256 := fun _ s =>
-  .ok ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩
+  .ok ⟨s.slot key % W, Kernel.mod_W_lt _⟩
 
 def View.argument (off : Nat) : View U256 := fun cd _ =>
   .ok ⟨cd.toCall off, cd.toCall.word_lt off⟩
@@ -78,8 +78,6 @@ def flag (args : List Nat) (i : Nat) (k : Bool → Entry) : Entry :=
 
 end Constructor
 
-theorem codeWord_lt (bs : List Nat) (off i : Nat) : codeWord bs off i < W := Kernel.loadWord_lt _ _
-
 /-- One EXTCODECOPY of `n` words of an account's code, from byte `off` on.
     The result gives word `i` of them, and zero past the last. -/
 def codeWords (addr off n : Nat) : Tx (Nat → U256) := fun cd s =>
@@ -113,8 +111,6 @@ def _root_.Tarn.CallArray.wordAt (b : CallBytes) (i : Nat) : View U256 :=
 protected def forward (sel : Nat) (args : List Nat) (b : CallBytes) : Tx (List Nat) := do
   Core.req (decide (b.len < 2^64)) []
   Tx.packed sel (args ++ [32 * (args.length + 1), b.len]) b.off b.len
-
-theorem replyAt_lt (data : List Nat) (off : Nat) : replyAt data off < W := Kernel.loadWord_lt _ _
 
 /-- RETURNDATACOPY of one word. Past the end of the reply it halts, so
     check `replySize` first to revert instead. -/

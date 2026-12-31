@@ -73,6 +73,21 @@ const LIBRARY: &[Pin] = &[
         "d486969ee62309761d0b3f1dcfcda70a757aa3aa785ecd42f4f77c0f73157cbf",
         Optional,
     ),
+    (
+        "Surface/Word",
+        "92ad40774170f8859ea1dbba522f52671c0dafd3416959342c3438f4b147c65b",
+        Plain,
+    ),
+    (
+        "Proof/TypedBounds",
+        "55e5b7a17ac0db566443c1fcdd97704281148cde6a48793a78ac4f1c0d411b24",
+        Proved,
+    ),
+    (
+        "Surface/Types",
+        "68af0c97a20d54cd211679bf4d0a30bba45265d1b7256c7d32410c0e3633c259",
+        Optional,
+    ),
 ];
 
 // These files implement the elaborators prohibited in user source.
@@ -93,11 +108,6 @@ pub const SURFACE: &[Pin] = &[
         HashOnly,
     ),
     (
-        "Surface/Types",
-        "2fec4dd72a6deeb0f4c45dbb9ff427191092578e2078c52841aa9b2923063c95",
-        HashOnly,
-    ),
-    (
         "Surface/Checked",
         "522676067eaa893bd181e9b813c1dcf978face2a4fd75686eda71edb44ab1a4f",
         HashOnly,
@@ -114,7 +124,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/PreludeSpec",
-        "91d4e7688618ea923bff70a6edae551444467610bc47e671fbdb7e3e262bb61e",
+        "301883308b7e5edefe309e0a80d05c068f2d39ce8e28fcb50f7fe10874cfbd8c",
         HashOnly,
     ),
     (
@@ -149,7 +159,7 @@ pub const SURFACE: &[Pin] = &[
     ),
     (
         "Surface/Forward",
-        "394bf719d5921af2b7be40974bfbfea68a39aae520d0c0a7d8ad0c3bb0b871d3",
+        "a429323120e28c2160c334c296e004a343caa6e0c5174dc202d20b06af306236",
         HashOnly,
     ),
     (
@@ -185,6 +195,11 @@ pub const SURFACE: &[Pin] = &[
     (
         "Surface/ByteSwap",
         "11d2850b406c24438eff0e042f20e5a4d864dfe8e22dab81a16728a5ea4ce740",
+        HashOnly,
+    ),
+    (
+        "Surface/TypesProof",
+        "e79335992e084cb6b424eb4208910e49f75b37f6236625b7fe3fe9d9ff956a4b",
         HashOnly,
     ),
 ];
@@ -257,7 +272,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Schema",
-        "8669aae71583c37851da6043be0d0f78ac9b82918164a6d646af3a545343b60b",
+        "ea19c2e6270e89cd57c2617f0ecd064ce247ff323a8379e7b505cce4a716cbd7",
         HashOnly,
     ),
     (
@@ -352,7 +367,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Signed",
-        "a8866b31aed1ebe992499f664c5104737238d79cb6c56a99ebade00eeca47359",
+        "8b872e654ee903d83e1d034aa498340f6914f3ae6b4d642788d03fc83e918974",
         Optional,
     ),
     (
@@ -387,7 +402,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Typed",
-        "d55d5cc9284f64cf928d02e0e2ed0ab08ea6164f2fa70f6c12b4f4ee61df3dda",
+        "14cdf95c074154393e43e81cc7d4db33b93166b29a3ab7fdd8d9b6aebcc85a19",
         Optional,
     ),
     (
@@ -397,7 +412,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/External",
-        "40fa01b17750ea5776bdff033e015a5337b57f806496a4aad9f16ef2d526f1d9",
+        "6c8e31f86c1efedd20dbe384a77d8088c2784e7b3ddd18953b28090e1564d1c8",
         Optional,
     ),
     (
@@ -407,7 +422,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Field",
-        "e9817cbb1eb30d02a693da569ec44ec806619e95130db9bdfd61fcab3cbc95c7",
+        "cb6785990cfb1be899e1e9d29ffe3143b44774b317ccfda05a612e0bb66d77ab",
         Plain,
     ),
     (
@@ -574,5 +589,10 @@ pub const TX: &[Pin] = &[
         "Tx/Normalize",
         "e2042d6fc6b5a6da6c600eb76971ec2ba20fd7b028522121521f5c53ee952e50",
         HashOnly,
+    ),
+    (
+        "Proof/TxBounds",
+        "cb11168ba07f25e19a0564e2da58255f145d7150acc3a0e9e1fdaddd0b8dd823",
+        Proved,
     ),
 ];

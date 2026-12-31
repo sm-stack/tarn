@@ -1,6 +1,7 @@
 /- Runtime definitions used by contract entries. The syntax and entry
    generator live in Tarn.Prelude. May comes from Tarn.Plain. -/
-import Tarn.Surface.Types
+import Tarn.Surface.TypesProof
+import Tarn.Surface.Helpers
 import Tarn.Surface.Pure
 import Tarn.Surface.For
 

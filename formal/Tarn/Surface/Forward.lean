@@ -10,7 +10,7 @@ open Lean Elab Term Meta Parser.Term
 -- primitives and library leaves registered at their definitions.
 private def primitive (env : Environment) (n : Name) : Bool :=
   leafHelpers.hasTag env n ||
-  [``Surface.foldRange, ``Surface.mapRange, ``Surface.Pure.byteAt, ``ChainCtx, ``CallCtx,
+  [``Surface.foldRange, ``Surface.mapRange, ``Surface.Pure.byteAt, ``ChainCtx, ``CallCtx, ``Tarn.Domain.digest, ``Tarn.hashTwo,
    ``_root_.ite, ``Array.size, ``Call.word, ``Tarn.dataSize, ``Tarn.Word256.read, ``Tarn.currentCall, ``Tarn.wmulmod,
    ``Tarn.waddmod, ``Tarn.wclz, ``Tarn.wnot, ``stringPayload, ``Tarn.wordBytes, ``Tarn.sltW,
    ``Tarn.sarW, ``Tarn.sdivW, ``Option.some, ``Option.none, ``panicPayload, ``Tarn.wadd,
