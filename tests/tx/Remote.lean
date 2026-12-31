@@ -1,5 +1,5 @@
 import Tarn.Tx.RemoteData
-import Tarn.Tx.Transfer
+import Tarn.Tx.Page
 
 open Tarn Tarn.Tx
 open Tarn.EVM (frame From)
@@ -165,3 +165,18 @@ example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 2 4096 8 
 example : PackedCall.crossing (sender 0xfa 0xfd) (receiver 64) 0 96 64 1 4097 8 = false := by decide
 /-- info: 'Tarn.Tx.PackedCall.crossing_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.PackedCall.crossing_ok
+
+-- A PUSH2 can shrink and a fallthrough can end in an explicit jump.
+-- An altered slot, an unproved jump or a frame-dependent read cannot.
+private def spanSrc := [0x61,0,32,0x51,0x80,1]
+private def spanDst (slot target : Nat) := [0x60,slot,0x51,0x80,1,0x60,target,0x56,0x5b]
+private def matchesSpan (slot target : Nat) :=
+  PackedCall.straight spanSrc (spanDst slot target) 0 0 6 8 [.push 32,.mload,.dup 1,.add]
+example : matchesSpan 32 8 = true := by decide
+example : matchesSpan 64 8 = false := by decide
+example : matchesSpan 32 7 = false := by decide
+example : PackedCall.straight [0x36] [0x36] 0 0 1 1 [.cdsize] = false := by decide
+example : PackedCall.straight [0x39] [0x39] 0 0 1 1 [.codecopy] = false := by decide
+example : PackedCall.straight [0x34] [0x34] 0 0 1 1 [.callvalue] = false := by decide
+/-- info: 'Tarn.Tx.PackedCall.straight_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.PackedCall.straight_ok

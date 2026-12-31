@@ -14,7 +14,7 @@ def path (code : List Nat) (pc : Nat) : List Instr → Option Nat
     let (op,next) ← DAG.opcode code pc
     if op = EVM.ofStock i then path code next is else none
 
-private theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) :
+theorem cons {code pc i is stop} (h : path code pc (i::is) = some stop) :
     ∃ next, EVM.fetch code pc = some (EVM.ofStock i,next) ∧ path code next is = some stop := by
   rw [path,DAG.opcode_eq] at h
   obtain ⟨⟨op,next⟩,dec,h⟩ := Option.bind_eq_some_iff.mp h
