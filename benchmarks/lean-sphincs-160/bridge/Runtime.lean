@@ -5,7 +5,7 @@ namespace Bridge
 set_option maxRecDepth 131072 in
 set_option maxHeartbeats 64000000 in
 theorem runtime_local :
-    Verified.code.length = 24558 ∧ Osaka.callFree true Verified.code 0 = true := by
+    Verified.code.length = 1719 ∧ Osaka.callFree true Verified.code 0 = true := by
   decide +kernel
 
 namespace Fusaka
@@ -21,7 +21,7 @@ def runtimeNumber : Nat := by
     closeMainGoalUsing `runtimeNumber fun _ _ => pure (mkRawNatLit n)
 
 @[irreducible] def runtime : List Nat :=
-  (List.range 24558).reverse.map fun i => (runtimeNumber >>> (8*i)) % 256
+  (List.range 1719).reverse.map fun i => (runtimeNumber >>> (8*i)) % 256
 
 set_option maxRecDepth 131072 in
 set_option maxHeartbeats 32000000 in
