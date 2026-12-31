@@ -38,7 +38,7 @@ private theorem wordFact_ok {t : Tries} {w : Witness} {k : Nat}
   rename_i j low
   obtain ⟨lt,mid⟩ := of_decide_eq_true h
   simp only [factOk,fact,factAt,low,readsOk,ruleOk,mid,Witness.frame,wordSlot lt,
-    beq_self_eq_true,decide_true,Bool.true_or,Bool.true_and]
+    (show (j == j) = true from Nat.beq_refl j),decide_true,Bool.true_or,Bool.true_and]
 
 def wordFacts (t : Tries) (w : Witness) (lo : Nat) : Nat → Bool
   | 0 => true

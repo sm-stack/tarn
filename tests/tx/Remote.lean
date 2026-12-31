@@ -37,6 +37,8 @@ example : validWord 1 0 = false := by decide +kernel
 -- The original rule admits the slot exactly at the end of the frame.
 example : validWord 2 2 = true := by decide +kernel
 example : validWord 3 3 = false := by decide +kernel
+/-- info: 'Tarn.Tx.DAG.wordFacts_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms wordFacts_ok
 end
 
 -- A complete closed step with the callee proved by an ordinary Runs.
