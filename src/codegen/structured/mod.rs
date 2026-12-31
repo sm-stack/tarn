@@ -681,11 +681,27 @@ impl Structured {
         if opt.hot { self.hot_cost(opt) < old.hot_cost(opt) } else { self.improves(old) }
     }
 
-    /// Require a strict improvement without increasing memory, code,
+    /// Reusing slots can give a slow layout the lowest peak. For fixed
+    /// frames compare expansion gas as well as instruction costs. Require
+    /// every returning path to pay for any increase in the peak. Dynamic
+    /// buffers and unlinked frames still need the original space bound.
+    fn fits_memory(&self, old: &Self) -> bool {
+        if self.memory_end <= old.memory_end && self.top <= old.top { return true; }
+        let extra = self.memory.saturating_sub(old.memory);
+        !self.grows && !old.grows && !self.objects && !old.objects
+            && self.memory > 0 && self.memory_end <= self.top
+            && self.code.len() < old.code.len() && self.gas < old.gas
+            && self.whole.succeeding().next().is_some()
+            && self.whole.nowhere_dearer(&old.whole)
+            && self.whole.succeeding().zip(old.whole.succeeding())
+                .all(|(a, b)| u64::from(a).saturating_add(extra) <= u64::from(b))
+    }
+
+    /// Require a strict improvement without increasing code,
     /// returning path or turn costs. See no_way_dearer for failures.
     pub fn improves(&self, old: &Self) -> bool {
-        self.code.len() <= old.code.len() && self.memory_end <= old.memory_end
-            && self.top <= old.top && self.gas_at <= old.gas_at && self.gas <= old.gas
+        self.code.len() <= old.code.len() && self.fits_memory(old)
+            && self.gas_at <= old.gas_at && self.gas <= old.gas
             && self.loops_at.len() == old.loops_at.len()
             && self.loops_at.iter().zip(&old.loops_at).all(|(a, b)| a.1 <= b.1)
             && (self.gas < old.gas || self.code.len() < old.code.len() || self.turns != old.turns)
@@ -763,7 +779,7 @@ impl Structured {
     /// allowed is spent once from there, not again by each layout kept.
     pub fn improves_ways(&self, old: &Self, first: &Method, objective: &Objective) -> bool {
         (objective.shared || self.whole.succeeding().next().is_some())
-            && self.memory_end <= old.memory_end && self.top <= old.top
+            && self.fits_memory(old)
             && self.methods.len() == old.methods.len()
             && self.whole.allowed(&old.whole, first, objective)
             && self.total(objective) < old.total(objective)
@@ -1098,6 +1114,7 @@ impl LiveState {
 }
 
 struct Emitter<'a> {
+    caches: HashMap<usize, rom::Cache>,
     heat: Heat,
     low: &'a Lowered,
     opt: &'a Options,
@@ -1141,9 +1158,8 @@ struct Emitter<'a> {
     /// The operation before a buffer that a loop writes first, with the head of
     /// the loop (`Builder::eves`).
     eves: HashMap<usize, usize>,
-    /// The start of the buffer that is open at an operation, and the bytes of
-    /// the words in front of it.
-    leads: HashMap<usize, (usize, usize)>,
+    /// Buffer bounds for emitted operations and synthetic branch operands.
+    buffers: HashMap<usize, super::builder::Buffer>,
     /// The lowest base of a buffer for what is kept below it.
     least: BTreeMap<usize, usize>,
     /// The buffers that open while words are in memory.
@@ -1644,8 +1660,9 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
     if !arrays {
         let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
         // Only an ordered frame reads its own code or calls ecrecover.
-        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
+        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::InputRun { .. } | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
             append_tables(&mut built, &low.tables)?;
+            rom::append_runs(&mut built, low)?;
             link_rom(&mut built, Vec::new(), base, false)?;
         }
         return Ok(built);

@@ -118,15 +118,16 @@ state and `Tx` to write it. List the public methods together in `contract`.
 
 ## Verification, Scope & Limits
 
-- **Translation validation**: an untrusted Rust optimizer searches layouts and
-  emits a witness; a sound checker in Lean (`formal/Tarn/Check.lean`) verifies
-  the chosen bytes inside Lean's kernel. `tarn audit --claim` lists the library pins reached by the statement.
-  `tarn audit` checks the [library and its macros](CLAUDE.md#trust-boundary) for each
-  version, enforces `[propext, Quot.sound]`, and replays with
-  `leanchecker --fresh` (plus optional `--checker both` dual-kernel replay with
-  `leap-kernel` on stateless projects).
-  See the [TCB reading guide](docs/tcb-guide.md) for the exact files to review,
-  in order.
+- **Translation validation** uses an untrusted Rust optimizer to propose bytecode
+  and a witness. Lean checks the proof. `tarn audit` verifies 105 library pins,
+  enforces `[propext, Quot.sound]` for compiler proofs and replays them with
+  `leanchecker` in a fresh kernel.
+- **Two reading tiers** separate core compiler semantics (1,863 lines) from
+  optional spec and library definitions (908 lines). The proved checker and
+  proof generators have supply-chain integrity pins. Use
+  `tarn audit --claim Statements.Verified.bytecode` and the
+  [TCB reading guide](docs/tcb-guide.md) to review the definitions your
+  statement actually reaches.
 - For explicit method tables, `tarn audit --summary` shows the routing
   table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
   `tarn build` generates `Verified.encodedCall` to relate a canonical

@@ -94,4 +94,30 @@ contract tables [readTable, fixedTable, echo]
 #guard_msgs in
 #print axioms tables.stdCore
 
+-- A lifted loop may write a computed choice before the reader groups
+-- decisions. Both arms must fit the word stored in the array.
+open Tarn.Surface.WordOps in
+def storeChoice : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut a := Array.replicate 4 0
+    for i in [0:4] do
+      let x ← Pure.loadWord (32 * i)
+      let v := x + 1
+      a[i] := if x != 0 then 7 - v else v
+    let mut pos := 0
+    for _ in [0:4] do
+      if pos >= 4 then break
+      pos := a[pos]
+    return [pos, a[pos]]
+
+def liftedChoice : Tx (List Nat) := Tarn.Tx.View.toTx (liftM storeChoice)
+plain_kernel liftedChoice
+
+/-- info: 'Test.Tx.PureLift.liftedChoice.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms liftedChoice.stdCore
+
+-- Only the last read can miss. The bound in the body ends at the exit.
+#guard (Tarn.Tx.DAG.lowerMany liftedChoice.ap).toOption.any fun (_,g) =>
+  (g.nodes.filter (·.startsWith "wmod ")).length == 1
+
 end Test.Tx.PureLift

@@ -24,8 +24,9 @@ compared with their texts by `#guard`, which evaluates and proves nothing.
 
 The precompile fails only for lack of gas, which the model does not have. The
 checker still requires that status zero reaches REVERT with empty data right
-after the call ([Recover](../../formal/Tarn/Tx/Recover.lean)).
-[Negative](formal/Negative.lean) drops that guard in four ways, and changes
+after the call. See [the definition](../../formal/Tarn/Tx/Precompiles.lean)
+and [the checker rule](../../formal/Tarn/Tx/Closed.lean).
+[Negative](src/Negative.lean) drops that guard in four ways, and changes
 the gas, the address, the input, the output and the tests of the source.
 Each is refused.
 

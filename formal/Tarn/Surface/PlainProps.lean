@@ -14,7 +14,7 @@ the bounds of a count it knows.
 
 Not here: anything about the words or the arithmetic modulo a number.
 -/
-import Tarn.Plain
+import Tarn.Bn254
 
 namespace Tarn
 

@@ -434,4 +434,16 @@ contract clipped [hashPrefix]
 /-- info: 'Frontend.clipped.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms clipped.stdCore
 
+-- A constructor has no method table to supply the custom error rule.
+error! InvalidOwner (who : Address)
+
+def construct (who : Address) : Tx Unit := do
+  Core.req (who.val ≠ 0) (InvalidOwner who)
+  Shop.owner.set who
+
+tx_constructor deployShop := construct
+
+/-- info: 'Frontend.deployShop.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms deployShop.stdCore
+
 end Frontend

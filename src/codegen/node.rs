@@ -1098,7 +1098,14 @@ impl<'a> Builder<'a> {
         }
         for instruction in &mut ops[before..] {
             if instruction.result == r || matches!(op, LOp::Effect(..)) {
-                instruction.traits = Some(op.traits());
+                let mut traits = op.traits();
+                // Only these stores target fixed whole words that checkClosed
+                // or checkProbe reads from memory when it reaches the call.
+                use crate::graph::Effect::{Closed, Probe};
+                if matches!(op, LOp::Effect(Closed(_) | Probe(..), ..)) && instruction.tail == [0x52] {
+                    traits.writes = traits.writes | MemDomain::PRECOMPILE_SCRATCH;
+                }
+                instruction.traits = Some(traits);
             }
         }
         // Between the start of a buffer and what takes it a word that is kept

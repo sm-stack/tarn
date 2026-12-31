@@ -330,6 +330,50 @@ fn no_split(e: &(dyn std::error::Error + 'static)) -> bool {
     !e.is::<Unfinished>() && !e.is::<diag::Failure>()
 }
 
+/// An elaborated entry includes the lifted program. On small entries the
+/// native link alone can cost as much as running the interpreter. A staged
+/// entry spreads that program over several modules outside Main.
+fn large_entry(main: &Path, staged: bool) -> bool {
+    staged || fs::metadata(main).is_ok_and(|m| m.len() >= 16 * 1024 * 1024)
+}
+
+/// Add one executable to a private copy of the checked package description.
+/// Lake keeps the package root, lock file and build directory. Rehashing
+/// tracks the driver, transitive oleans (including staged imports), generated
+/// C and Lean toolchain even when a trial has just replaced Main. Compile
+/// the project's large data initializers cheaply. Tarn keeps its release
+/// settings and its objects are shared by all projects using that checkout.
+fn build_exporter() -> Result<()> {
+    use std::io::Write;
+    let _phase = crate::Phase::start("TxExport native build");
+    let mut config = tempfile::Builder::new().suffix(".toml").tempfile_in(".lake")?;
+    writeln!(config, "moreLeancArgs = [\"-O0\"]")?;
+    writeln!(config, "{}", fs::read_to_string("lakefile.toml")?)?;
+    writeln!(config, "[[lean_exe]]\nname = \"TxExport\"\nsrcDir = \".lake\"")?;
+    run_command(lake_command().args(["--rehash", "-f"]).arg(config.path())
+        .args(["build", "TxExport"]).env("LEAN_ABORT_ON_PANIC", "1"))?;
+    Ok(())
+}
+
+/// Only compilation may fall back, for example on hosts without a linker.
+/// Once the exporter starts its status and trace belong to `optimized`.
+fn export_command(native: bool) -> Result<Command> {
+    let mut command = lake_command();
+    command.arg("env");
+    if native {
+        match build_exporter() {
+            Ok(()) => {
+                command.arg(format!(".lake/build/bin/TxExport{}", env::consts::EXE_SUFFIX));
+                return Ok(command);
+            }
+            Err(e) if e.is::<Unfinished>() => return Err(e),
+            Err(e) => eprintln!("Native TxExport failed to build, using the interpreter: {e}"),
+        }
+    }
+    command.args(["lean", "--run", ".lake/TxExport.lean"]);
+    Ok(command)
+}
+
 /// Run a script that starts the optimizer. Its error says whose it is: that of
 /// an optimizer that was stopped from outside is `Unfinished`, and any other
 /// but a refusal (1) or a file that failed (2) is a bug of Tarn. A `panic!` of
@@ -370,6 +414,14 @@ fn scouted(trace: &str) -> bool {
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
+/// The automatic growth allowance for Main and the copy saved with
+/// the selected layout. Neither can authorize a change in semantics.
+const TURNS: &str = "turns";
+const TURN_PLAN: &str = "../out/Witness.turns";
+/// Bound the complete certificate as well as the copied source nodes.
+/// This includes live state at the cuts, which a term count cannot see.
+/// A 122 KiB witness with nested loops took 2.77 million KiB to check.
+const TURN_WITNESS: u64 = 128 * 1024;
 /// There too: the lock that Statements was last compiled with.
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
@@ -592,6 +644,8 @@ impl Project {
 
     /// Main reads the stamp during elaboration, including the first grade probe.
     pub(super) fn renew(&self, src: &Path) -> Result<()> {
+        let turns = fs::read_to_string(src.join(TURN_PLAN)).unwrap_or_default();
+        renew(&src.join(".lake"), TURNS, &turns, "Main")?;
         renew(&src.join(".lake"), READ, &self.join_key(), "Main")
     }
 
@@ -657,7 +711,7 @@ impl Project {
     /// The outputs of the layout, before any proof or Forge export.
     fn artifacts() -> Result<cache::Key> {
         let mut key = cache::Key::default();
-        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json"] {
+        for file in ["Witness.hex", "Creation.hex", "Embedded.hex", "facets.json", "Witness.turns"] {
             let path = Path::new("../out").join(file);
             if path.try_exists()? { key.file(path)?; }
         }
@@ -929,17 +983,17 @@ impl Project {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
         let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
         if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
-        let mut command = lake_command();
+        let mut command = export_command(native)?;
+        let _phase = crate::Phase::start("TxExport");
         command.env_remove("TARN_HEAT_PROFILE");
         if let Some(path) = profile { command.env("TARN_HEAT_PROFILE", path); }
         let trace = optimized(
-            command.args(["env", "lean", "--run", ".lake/TxExport.lean"])
-                .arg(own_exe()?)
+            command.arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
@@ -1001,6 +1055,8 @@ impl Project {
         // Invalidate the old mode before replacing any bytes, including
         // when a proof or audit has to build missing artifacts.
         write_new(MODE, if self.fast { FAST } else { "" })?;
+        if Path::new(TURN_PLAN).try_exists()? { fs::remove_file(TURN_PLAN)?; }
+        renew(Path::new(".lake"), TURNS, "", "Main")?;
         self.compile(asked)?;
         if !self.fast { Self::artifacts()?.save(Path::new(MODE))?; }
         Ok(())
@@ -1022,6 +1078,71 @@ impl Project {
         // Case weights are u64. Preserve nonzero weights on the u32 wire.
         let scale = peak.div_ceil(u64::from(u32::MAX));
         Ok(counts.into_iter().map(|(id, n)| (id, n.div_ceil(scale) as u32)).collect())
+    }
+
+    /// A clean proof build must read the same entry as the layout. Lake
+    /// tracks Main's Lean inputs but does not track this compiler decision.
+    fn set_turns(&self, bytes: usize) -> Result<bool> {
+        let key = if bytes == 0 { String::new() } else { bytes.to_string() };
+        renew(Path::new(".lake"), TURNS, &key, "Main")?;
+        let log = progress::lake_build(&["+Main"])?;
+        Ok(log.contains("[turns] linked"))
+    }
+
+    /// Trial and original are independently linked to the same source.
+    /// Compare only explicit profiles. Test data is never executed here.
+    fn specialized(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)],
+        original: (String, usize), lay: impl Fn() -> Result<(String, usize)>) -> Result<(String, usize)> {
+        use tarn::codegen::{Objective, Options};
+        let price = Objective::gas(&Options { runs: asked.runs, byte_gas: self.fork.byte_gas(), ..Options::default() });
+        let bytes = price.turn_bytes(weights);
+        if self.fast || self.raw || asked.goal != Goal::Gas || bytes == 0 || self.fits_monolith(original.1).is_err()
+            || scouted(&original.0) || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS
+            || !fs::read_to_string("../out/Witness.graph")?.contains("effect Head ") {
+            return Ok(original);
+        }
+        let first = audit::input("../out/Witness.hex")?;
+        let mut touched = false;
+        let mut trial = || -> Result<Option<(String, usize)>> {
+            if !self.set_turns(bytes)? { return Ok(None); }
+            touched = true;
+            let candidate = lay()?;
+            if scouted(&candidate.0) || self.deposit(candidate.1) > facets::limit().min(CODE_LIMIT)
+                || fs::metadata("../out/Witness.lean")?.len() > TURN_WITNESS {
+                return Ok(None);
+            }
+            let next = audit::input("../out/Witness.hex")?;
+            if first == next { return Ok(None); }
+            let mut calls = 0u64;
+            let mut gas = [0u128; 2];
+            for case in &self.profiled {
+                let (weight, value, data) = case.heat_input(methods)?;
+                let value = value.parse()?;
+                let data = evmrun::from_hex(&data);
+                let run = |code| evmrun::World::new(code).sending(value).call(&data);
+                let (before, after) = (run(&first), run(&next));
+                if before.error != after.error || before.output != after.output || before.reverted != after.reverted
+                    || after.gas > before.gas { return Ok(None); }
+                calls += weight;
+                gas[0] += u128::from(weight) * u128::from(before.gas);
+                gas[1] += u128::from(weight) * u128::from(after.gas);
+            }
+            if calls > 0 && price.total(candidate.1, calls, gas[1]) >= price.total(original.1, calls, gas[0]) {
+                return Ok(None);
+            }
+            Ok(Some(candidate))
+        };
+        match trial() {
+            Ok(Some(done)) => {
+                write_new(TURN_PLAN, bytes.to_string())?;
+                return Ok(done);
+            }
+            Err(e) if self.strict_trials => return Err(e),
+            Err(e) => eprintln!("  [turns] kept counted loops: {e}"),
+            Ok(None) => {}
+        }
+        self.set_turns(0)?;
+        if touched { lay() } else { Ok(original) }
     }
 
     fn compile(&self, asked: Asked) -> Result<()> {
@@ -1051,9 +1172,10 @@ impl Project {
             Some(file)
         };
         let profile = file.as_ref().map(|f| f.path());
-        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile));
+        let native = large_entry(Path::new(".lake/build/lib/lean/Main.olean"), staged.is_some());
+        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile, native));
         let (trace, size) = if self.fast {
-            match self.lay_out(asked, &weights, true, profile) {
+            match self.lay_out(asked, &weights, true, profile, native) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
                 Err(why) if !no_layout(&*why) => return Err(why),
                 _ => {
@@ -1062,6 +1184,7 @@ impl Project {
                 }
             }
         } else { full()? };
+        let (trace, size) = self.specialized(asked, &weights, &methods, (trace, size), full)?;
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
             if methods.is_empty() { methods = self.methods().unwrap_or_default(); }
@@ -1223,6 +1346,19 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_large_or_staged_entries_pay_for_the_native_link() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(8 << 20).unwrap();
+        assert!(!large_entry(file.path(), false));
+        assert!(large_entry(file.path(), true));
+        file.as_file().set_len(56 << 20).unwrap();
+        assert!(large_entry(file.path(), false));
+        let command = export_command(false).unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["--keep-toolchain", "env", "lean", "--run", ".lake/TxExport.lean"]);
+    }
 
     #[test]
     fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {

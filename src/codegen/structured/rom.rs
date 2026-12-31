@@ -41,12 +41,45 @@ pub(super) fn append_tables(built: &mut Structured, tables: &[Vec<U256>]) -> Res
         places.insert(t, built.data.len());
         table.iter().for_each(|word| built.data.extend(&word.to_be_bytes::<32>()[32 - width..]));
     }
-    built.exact = !places.is_empty();
+    built.exact |= !places.is_empty();
+    let end = built.data.len();
     for site in &mut built.relocs {
         site.kind = match site.kind {
             RelocKind::RomTable(t) => RelocKind::CodeEnd(places[&t]),
-            RelocKind::CodeEnd(offset) => RelocKind::CodeEnd(built.data.len() + offset),
+            RelocKind::CodeEnd(offset) => RelocKind::CodeEnd(end + offset),
             kind => kind,
+        };
+    }
+    Ok(())
+}
+
+/// Pool only surviving runs. Move image references past the appended data,
+/// leaving existing table references relative to their original bases.
+pub(super) fn append_runs(built: &mut Structured, low: &Lowered) -> Result<(), String> {
+    let start = built.data.len();
+    let mut offsets = HashMap::new();
+    for site in &built.relocs {
+        let RelocKind::InputRun { node, first, count } = site.kind else { continue };
+        let Some(LOp::Effect(_, xs, _)) = low.ops.get(node) else { return Err("missing input run".into()) };
+        let mut bytes = Vec::with_capacity(32 * count);
+        for &id in xs.words().get(first..first + count).ok_or("bad input range")? {
+            let LOp::Num(v) = low.ops[id as usize] else { return Err("nonliteral input run".into()) };
+            bytes.extend(v.to_be_bytes::<32>());
+        }
+        let at = built.data.windows(bytes.len()).position(|w| w == bytes).unwrap_or_else(|| {
+            let base = built.data.len();
+            built.data.extend(bytes);
+            base
+        });
+        offsets.insert(site.kind, at);
+    }
+    if offsets.is_empty() { return Ok(()); }
+    built.exact = true;
+    for site in &mut built.relocs {
+        site.kind = match site.kind {
+            RelocKind::InputRun { .. } => RelocKind::CodeEnd(offsets[&site.kind]),
+            RelocKind::CodeEnd(k) if k >= start => RelocKind::CodeEnd(k + built.data.len() - start),
+            other => other,
         };
     }
     Ok(())
@@ -99,6 +132,7 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
             Ok(())
         };
         match kind {
+            RelocKind::InputRun { .. } => return Err("unlinked input run".into()),
             RelocKind::CallCopy => {
                 patch(1, base + at + 7)?;
                 patch(4, base + entry)?;
@@ -149,4 +183,114 @@ pub(super) fn jumps(kind: RelocKind) -> Vec<(usize, usize)> {
         }
         _ => vec![],
     }
+}
+
+/// Move only disjoint full-word stores to the end of input staging.
+/// The checker replays the copy from the linked runtime, then checks
+/// all arguments, including the dynamic words already in memory.
+pub(super) fn stage_runs(low: &Lowered, ops: &mut [Vec<Op>], opt: &Options, heat: &Heat) {
+    use crate::graph::Effect::{Closed, Probe};
+    use crate::codegen::{schedule::input_word, objective::Residency};
+    for (node, block) in ops.iter_mut().enumerate() {
+        let LOp::Effect(call @ (Closed(_) | Probe(..)), args, _) = low.ops[node] else { continue };
+        let base = if matches!(call, Probe(..)) { 128 } else { 0 };
+        let xs = args.words();
+        let price = Options { runs: heat.runs(opt.runs, node), ..*opt };
+        let price = Residency(&price);
+        let Some(end) = block.iter().position(|op| op.result == Some(node as u32)) else { continue };
+        let mut copies = Vec::new();
+        let mut i = 0;
+        while i < end {
+            let Some((_, at)) = input_word(&block[i]) else { i += 1; continue };
+            let Some(offset) = at.checked_sub(base) else { i += 1; continue };
+            let first = offset / 32;
+            let mut j = i;
+            let mut inline = 0;
+            while j < end && input_word(&block[j]).is_some_and(|(v, a)| v & IMM != 0 && a == at + 32 * (j - i))
+                && xs.get(first + j - i).is_some_and(|&id| matches!(low.ops[id as usize], LOp::Num(_))) {
+                inline += price.make(&block[j]);
+                j += 1;
+            }
+            let count = j - i;
+            let gas = 12 + 3 * count as u32;
+            if count > 1 && at <= 65535 && count <= 65535 / 32 && price.price(10 + 32 * count, gas.into()) < inline {
+                let [a, b] = (at as u16).to_be_bytes();
+                let [h, l] = ((count * 32) as u16).to_be_bytes();
+                let mut copy = block[i].clone();
+                copy.req.clear();
+                copy.imms.clear();
+                copy.places.clear();
+                copy.tail = vec![0x61,h,l,0x61,0,0,0x61,a,b,0x39];
+                copy.relocate(RelocKind::InputRun { node, first, count }, 3, 3);
+                copy.gas = gas;
+                copies.push((i..j, copy));
+            }
+            i = j.max(i + 1);
+        }
+        for (range, _) in copies.iter().rev() { block.drain(range.clone()); }
+        if !copies.is_empty() {
+            let pos = block.iter().position(|op| op.result == Some(node as u32)).unwrap();
+            block.splice(pos..pos, copies.into_iter().map(|(_, op)| op));
+        }
+    }
+}
+
+/// Only a straight turn has a single immutable interval on every back
+/// edge. A buffer, a second table or another effect keeps per-read copies.
+#[derive(Clone, Copy)]
+pub(super) struct Cache {
+    pub table: usize,
+    pub dst: usize,
+    pub len: usize,
+}
+
+pub(super) fn cache_tables(low: &Lowered, ops: &mut [Vec<Op>], opt: &Options, heat: &Heat,
+    turns: &HashMap<usize, crate::codegen::builder::Turns>) -> HashMap<usize, Cache> {
+    use crate::graph::Effect::{Carry, Data, Next};
+    use crate::codegen::objective::Residency;
+    let mut cached = HashMap::new();
+    let dst = (opt.kept_from + 32 * opt.places).max(32);
+    'heads: for (&head, turn) in turns {
+        let trips = heat.trips(head);
+        if trips <= 1 || heat.heads.get(&head).is_none_or(|h| !h.parents.is_empty()) { continue; }
+        let mut reads = Vec::new();
+        let mut table = None;
+        for &id in &turn.ops {
+            match low.ops[id] {
+                LOp::Effect(Data(t), ..) => {
+                    if table.replace(t).is_some_and(|prev| prev != t) { continue 'heads; }
+                    if !matches!(&ops[id][..], [op] if op.result == Some(id as u32) && op.call.is_some()) { continue 'heads; }
+                    reads.push(id);
+                }
+                LOp::Effect(Carry, ..) => {}
+                LOp::Effect(Next(h), ..) if h as usize == head => {}
+                LOp::Effect(..) | LOp::Ite(..) => continue 'heads,
+                _ => {}
+            }
+        }
+        let Some(t) = table else { continue };
+        let table = t as usize;
+        let words = &low.tables[table];
+        let width = rom_width(words);
+        let len = width * words.len();
+        if len == 0 || dst + len > u16::MAX as usize { continue; }
+        let expansion = (dst + len + 32 - width).div_ceil(32) as u64;
+        let copy = 12 + 3 * len.div_ceil(32) as u64 + 3 * expansion + expansion * expansion / 512;
+        let by = Options { runs: heat.runs(opt.runs, head), ..*opt };
+        let price = Residency(&by);
+        let saved = (reads.len() as u64).saturating_mul(trips).saturating_mul(16);
+        if price.price(10, copy) >= price.price(4 * reads.len(), saved) { continue; }
+        for id in reads {
+            let op = &mut ops[id][0];
+            op.req.remove(0);
+            op.imms.pop();
+            op.call = None;
+            let at = if width > 1 { 3 } else { 0 };
+            let [hi, lo] = (dst as u16).to_be_bytes();
+            op.tail.splice(at..at+8, [0x61, hi, lo, 0x01, 0x51]);
+            op.gas -= 13;
+        }
+        cached.insert(head, Cache { table, dst, len });
+    }
+    cached
 }

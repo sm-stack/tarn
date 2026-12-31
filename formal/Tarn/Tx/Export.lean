@@ -53,6 +53,9 @@ private structure Emission where
       nodes have distinct identifiers, including every load and loop input. -/
   words : Std.HashMap String Nat := {}
   lines : Array String := #[]
+  /-- Start of the current arithmetic run in emission order. `last` is
+      the effect predecessor and can move backwards at a fork. -/
+  runStart : Nat := 0
   last : Option Nat := none
   list : Option Listing := none
   /-- The list that grows under it. -/
@@ -86,8 +89,7 @@ private def scalarNode (n : Kernel.Node) : Emit Nat := do
   -- expression into thousands of copies before the next effect. Keep
   -- one node per operation there, just as inside a fixed table.
   let g ← get
-  let first := g.last.elim 0 Nat.succ
-  unless g.list.any (·.size.isSome) || g.nodes.size - first ≥ 128 do return ← appendLine n line
+  unless g.list.any (·.size.isSome) || g.nodes.size - g.runStart ≥ 128 do return ← appendLine n line
   match n with
   | .num _ | .op .. | .ite .. | .read _ | .word _ =>
     if let some i := (← get).words[line]? then
@@ -114,7 +116,8 @@ private def scalar (ctx : Trie Nat) (x : E) : Emit Nat := do
 private def effect (op : String) (xs : List Nat) : Emit Nat := do
   let prev := (← get).last.map toString |>.getD "-"
   let i ← appendLine (.wvar (← get).nodes.size) (String.intercalate " " (["effect", op, prev] ++ xs.map toString))
-  modify fun g => {g with last := some i}
+  -- Outside a fixed table the next run can belong to a sibling method.
+  modify fun g => {g with last := some i, runStart := i+1, words := if g.list.any (·.size.isSome) then g.words else {}}
   return i
 
 -- Each test has its own straight-line prefix. Only a leaf has a return ABI.

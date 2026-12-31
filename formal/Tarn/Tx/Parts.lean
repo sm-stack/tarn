@@ -338,7 +338,7 @@ theorem follows_visited (a b : Entry) (m : Match) (js : Goal) (p : Flow) (pl : P
   have en : pl.remaining.next = pl.next := by cases pl <;> rfl
   have eo : pl.remaining.other = pl.other := by cases pl <;> rfl
   have es : pl.remaining.skip = pl.skip := by cases pl <;> rfl
-  cases p <;> first | contradiction | simpa only [follow,ev,en,eo,es] using h
+  cases p <;> first | contradiction | simpa only [follow,Match.remaining,ev,en,eo,es] using h
 
 theorem body_of_check (m : Match) (arity : Nat) (a b : Entry) (t : Tidy)
     (ok : m.bodyCheck arity a b t = true) : m.BodyFollows arity a b := by
@@ -654,8 +654,8 @@ theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms
     obtain ⟨⟨a,b⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨hb,rfl⟩ := ends h
     obtain ⟨free,hb⟩ := Bool.and_eq_true_iff.mp hb
-    simp only [checkIn,hs,hj,hu,hf,Option.any_some,ok,free,hb,Bool.true_and]
-    exact next
+    simp only [checkIn,hs,hj,hu,hf,Option.any_some,ok,free,hb,Bool.true_and,Bool.or_eq_true]
+    exact .inl next
   | alias y j p =>
     obtain ⟨t,mem,rfl⟩ := List.mem_map.mp h
     simp only [checkIn,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
@@ -749,7 +749,10 @@ theorem turns_ok {goal past} {p : Flow} {fs s} {x y : Spot} {back} (h : turns g 
   subst eq
   rw [← hx] at turn
   rw [← hy] at rest
-  simp only [checkIn,hs,hj,hu,hf,Option.any_some,Bool.and_eq_true]
+  simp only [checkIn,hs,hj,hu,hf,Option.any_some]
+  apply Bool.or_eq_true_iff.mpr
+  left
+  simp only [Bool.and_eq_true]
   exact ⟨⟨head,still⟩,⟨free,turn⟩,rest⟩
 
 theorem meets_ok {goal past} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p fs s x y z = true)
@@ -1362,6 +1365,8 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
       c.parts d.parts e.parts⟩
   | .loop h body rest =>
     let t ← l.next w code s
+    if (residentCopy code t).isSome then
+      if checkIn arms g w l code p fs s goal past then return ⟨own,own,.whole⟩ else failure
     let j ← l.join t
     let u ← l.next w code j
     let (a,b) ← DAG.loopFork g w code u h.test

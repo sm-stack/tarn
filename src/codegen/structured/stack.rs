@@ -342,6 +342,11 @@ impl<'a> Emitter<'a> {
             crate::codegen::beam::look_ahead(at.stack.iter().filter_map(|&v| Some((v, next(v)?))).collect());
         }
         let opt = &Options { sweep: self.sweeps, ..if self.in_body { self.body_opt } else { *self.opt } };
+        let mut local = *opt;
+        if opt.pressure && !opt.objects {
+            local.runs = self.heat.runs(opt.runs, self.here);
+        }
+        let opt = &local;
         let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
         let ops = if self.pool.is_empty() && (at.parked.is_empty() || self.in_body) { ops } else {
@@ -349,8 +354,11 @@ impl<'a> Emitter<'a> {
             for op in &mut loaded {
                 for (j, c) in op.imms.iter().enumerate() {
                     if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
-                        op.places.resize(op.imms.len(), None);
-                        op.places[j].get_or_insert(addr);
+                        let price = super::super::objective::Residency(opt);
+                        if price.memory(addr) < price.immediate(*c) {
+                            op.places.resize(op.imms.len(), None);
+                            op.places[j].get_or_insert(addr);
+                        }
                     }
                 }
                 if self.in_body { continue; }
@@ -498,14 +506,40 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            let mut beam = schedule_segment(ops, vec![start], need, self.p, opt, tidy)?;
+            // A direct input store can end a live range before DUP16
+            // overflows. Try it even on layouts without pressure scheduling.
+            // Compare the two complete schedules at the normal frame price.
+            let mut staged = None;
+            if self.ordered && !opt.pressure && ops.iter().any(|o| crate::codegen::schedule::input_word(o).is_some()) {
+                let mut direct = ops.to_vec();
+                if crate::codegen::schedule::stage_inputs(&mut direct) {
+                    let mut counts = need.clone();
+                    if let Ok(states) = schedule_segment(&direct, vec![start.clone()], &mut counts, self.p, opt, tidy) {
+                        staged = Some((states, counts));
+                    }
+                }
+            }
+            let mut beam = match schedule_segment(ops, vec![start], need, self.p, opt, tidy) {
+                Ok(states) => {
+                    if let Some((direct, counts)) = staged {
+                        debug_assert_eq!(counts, *need);
+                        candidates.extend(direct);
+                    }
+                    states
+                }
+                Err(e) => {
+                    let Some((states, counts)) = staged else { return Err(e) };
+                    *need = counts;
+                    states
+                }
+            };
             beam.extend(candidates);
             if opt.pin {
                 beam.sort_by_cached_key(|s| (s.cost, s.byte_len()));
             }
             beam
         };
-        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.leads.is_empty()) {
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.buffers.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
@@ -661,7 +695,7 @@ impl<'a> Emitter<'a> {
         if below == 0 { return; }
         for (buffer, opens) in ops.iter().filter_map(|op| op.traits).flat_map(|t| [(t.buffer, false), (t.opens, true)]) {
             let Some(start) = buffer.map(|buffer| buffer.start as usize) else { continue };
-            let lead = self.leads.get(&start).map_or(0, |lead| lead.1);
+            let lead = self.buffers.get(&start).map_or(0, |buffer| buffer.lead);
             let places = if opens { self.crossed.insert(start); self.mem_top } else { below };
             self.raise(start, MemoryMap::slot(self.opt.kept_from, usize::from(places)) + lead);
         }
@@ -751,7 +785,7 @@ impl<'a> Emitter<'a> {
                 let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
                 let end = free[..slots].last().map_or(0, |last| last + 32);
                 self.inner_end = self.inner_end.max(end);
-                if let Some(&(start, _)) = self.leads.get(&self.here) { self.raise(start, end); }
+                if let Some(buffer) = self.buffers.get(&self.here) { self.raise(buffer.start, end); }
                 return Some((target, cost, bytes));
             }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));

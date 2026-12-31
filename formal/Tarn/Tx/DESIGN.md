@@ -97,7 +97,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 97 pins, and the import closure of Main |
+| Audit | `tarn audit`, 105 pins | `tarn audit`, 105 pins |
 | Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -699,18 +699,17 @@ are checked U256 actions. Both arithmetic failures revert with the full
    checks with the source equation for all calls and initial states.
 6. From the fixture's Lake package, `tarn audit --entry dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
-   dependencies and fresh replay. It reports the 29 stateless pins and
-   68 additional SHA-256 pins for the kernel language, checked
+   dependencies and fresh replay. It reports the 31 shared pins and
+   74 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-   `Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec reads,
+   `Tx/Precompiles`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec reads,
    `Tx/Claims` and `Tx/Ghost`, are scanned for prohibited tokens too, and `Tx/Field`, `Tx/Place` and
    `Tx/Std` for syntax, instances and attributes besides.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only, as are
-   the lemmas in `Tx/RunProof`, `Tx/AnswersProof`, `Tx/GhostProof` and
-   `Tx/RecoverProof` and the registration in `Tx/ActionTypes`. The dispatch closure requires pins even for proof
+   the lemmas in `Tx/RunProof`, `Tx/AnswersProof`, `Tx/GhostProof` and the registration in `Tx/ActionTypes`. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors,
    those of `interface!` stubs among them, and event topic0 independently with
@@ -1006,10 +1005,10 @@ its model for these changes too, so none of them is an equivalent program.
 
 ### ecrecover
 
-`Tx.recover h v r s` in [Recover](Recover.lean) is precompile 1 under all the
+`Tx.recover h v r s` in [Precompiles](Precompiles.lean) is precompile 1 under all the
 gas there is. It returns the answered word, zero for an invalid signature,
 and reverts with empty data when the call fails. The rule in
-[RecoverProof](RecoverProof.lean) accepts one
+[Closed](Closed.lean) accepts one
 sequence of 27 bytes: the output word at 128 is cleared, STATICCALL runs with
 gas `W - 1` on the 128 bytes at 0, a zero status falls into PUSH0, PUSH0,
 REVERT, and the word is loaded. In a [facet](#a-router-and-its-facets) three
@@ -1730,9 +1729,9 @@ such failure continuation reverts or halts. An open tree alone permits
 a program to handle failure and commit. The discipline rules out that
 success leaf wherever a gas-induced failure must roll back. This
 distinction also requires explicit open-call classification for fallible
-queries to known addresses. [RecoverProof](RecoverProof.lean) applies this gate to
-precompile 1. Every other call in generated code is an open one, whose
-failure the source decides about. A source that goes on after status zero is
+queries to known addresses. [Closed](Closed.lean) applies this gate to
+precompile 1 and other closed word calls. For open calls the source
+decides how to handle failure. A source that goes on after status zero is
 still proved, for every answer.
 
 ### Claims about a source

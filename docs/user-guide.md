@@ -1168,13 +1168,13 @@ business rules separately.
 
 For `contract`, inspect the generated entry and the handlers
 it calls. Compare selectors, decoding checks and return encoding with the
-intended ABI. The [two layers of the specification](../CLAUDE.md#trust-boundary)
-include the core semantics and the surface definitions used by the entry.
+intended ABI. The [TCB reading guide](tcb-guide.md) separates core semantics from optional
+specification and library definitions.
 The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
 and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semantic TCB. Review their output with
 `tarn audit --expanded` or prove properties of the entry with `Tarn.Tx.Spec.Auto`.
-The audit pins the Core Semantic TCB files and `Check.lean`. Review
-the surface library revision separately.
+Use `tarn audit --claim Statements.Verified.bytecode` to identify every
+definition the theorem uses, including definitions in integrity-only files.
 
 ### Measure code over the size limit
 
@@ -2960,20 +2960,15 @@ hex digits with an optional `0x` prefix or pass the `0x` string directly.
 Use the runtime at the address of interest. Creation code includes a
 constructor, and a proxy's runtime typically differs from its implementation.
 
-A successful audit compares decoded bytes and SHA-256 with the length and
-literal in `Verified.code`. It regenerates the proof, checks
-`src/Statements.lean` again even on a warm build, and replays the
-entry and generated proof modules with Lean's `leanchecker`. The certificate
-shows the `Verified.bytecode` statement, the exact axiom list
-`[propext, Quot.sound]`, both tamper checks, and SHA-256 for each of
-`Lang.lean`, `Plain.lean`, `Tx/Tree.lean`, `Machine.lean`, `Core.lean` and
-`Check.lean`. Compare those file hashes against your reviewed checkout. The statement hash
-covers the UTF-8 theorem header from `theorem bytecode` up to, excluding, ` := by`.
-Record the runtime hash too, since the theorem names the code by reference.
+A full audit compares decoded bytes with `Verified.code`, checks
+`src/Statements.lean` and replays the proofs with Lean's `leanchecker`.
+Compare the 105 library hashes with your reviewed checkout and record the
+runtime hash. The report separates Tier 1 core semantics, Tier 2 optional
+spec and library definitions, and supply-chain integrity pins.
 
-The extra source scan checks Lean files under `src/` and the nine core
-files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`,
-the terms inside `s!"{..}"` and other interpolated strings included. It also
+The source scan checks project Lean files under `src/`, both tiers and the
+two proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`
+and `term_elab`, including terms inside interpolated strings. It also
 refuses what would change how a source is read, a parser attribute, the option
 `doc.verso` or a header with `prelude` for example, and a string whose reading depends on the parser: bind
 the term with `let` first. A word right after `#` has to be a command of Lean or
@@ -2981,15 +2976,11 @@ the library, so write `0#(w)` for a width `w`. A command or an attribute that ru
 code of the project while Lean compiles or imports it is refused as well:
 `simproc`, `register_option` and `@[init]` for example. `init` stays free as a
 name.
-For a stateful project it checks those under `src/` and also the library's
-`Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-`Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec
-reads, `Tx/Claims` and `Tx/Ghost`.
-`Tx/Immutable` and `Tx/Constructor` define
-elaborators and have only their pins. No statement names a definition of theirs.
-This lexical check is separate from the transitive axiom check. The audit
-queries `#print axioms _root_.Verified.bytecode` in `AuditReplay.lean` and
-requires exactly `[propext, Quot.sound]`.
+The six plain library files for fields, calldata and standard modules
+also have restrictions on syntax, instances and attributes. Elaborators
+such as `Tx/Immutable` and `Tx/Constructor` are covered by exact hashes.
+The separate axiom check requires `[propext, Quot.sound]` for
+`Verified.bytecode`.
 
 A single differing byte causes a nonzero exit with its zero-based offset,
 both byte values and both digests. Check the address, chain, block, build

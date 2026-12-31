@@ -6,8 +6,8 @@ export type PinnedFile = {
   layer: 'core' | 'abi' | 'checker' | 'surface'
 }
 
-/** Semantic TCB files for Level 1 high-level contracts (1,159 core lines + optional 58 + 148 ABI). */
-export const coreFiles: PinnedFile[] = [
+/** Shared Tier 1 definitions. */
+const sharedCore: PinnedFile[] = [
   {
     file: 'Machine.lean',
     role: 'EVM instruction semantics, Runs and ended (487 lines)',
@@ -20,12 +20,12 @@ export const coreFiles: PinnedFile[] = [
   },
   {
     file: 'Lang.lean',
-    role: 'Call, Chain oracles, signed word ops, precompiles, byte helpers and Outcome (192 lines)',
+    role: 'Call, Chain oracles, signed word ops, precompiles, byte helpers and Outcome (179 lines)',
     layer: 'core',
   },
   {
     file: 'Plain.lean',
-    role: 'Pure Lean primitives, wrapping arithmetic and Kernel.preAt (256 lines)',
+    role: 'Pure Lean primitives, wrapping arithmetic and Kernel.preAt (200 lines)',
     layer: 'core',
   },
   {
@@ -33,27 +33,37 @@ export const coreFiles: PinnedFile[] = [
     role: 'Imperative core combinators targeted by normalization (113 lines)',
     layer: 'core',
   },
-  {
-    file: 'DynamicReturnDef.lean',
-    role: 'Returns of dynamic slices, pairs and raw bytes, only when used (58 lines)',
-    layer: 'core',
-  },
-  {
-    file: 'SolidityABI.lean',
-    role: 'Standalone canonical Solidity ABI codec, zero imports (148 lines)',
-    layer: 'abi',
-  },
 ]
 
-/** Base and transaction pins together. */
-export const statefulPins = 94
+export const coreFiles: PinnedFile[] = [
+  ...sharedCore,
+  { file: 'Tx/Run.lean', role: 'Transaction execution', layer: 'core' },
+  { file: 'Tx/Actions.lean', role: 'Storage, events and method grades', layer: 'core' },
+  { file: 'Tx/External.lean', role: 'Method dispatch', layer: 'core' },
+  { file: 'Tx/Calls.lean', role: 'External calls and replies', layer: 'core' },
+  { file: 'Tx/Query.lean', role: 'Read-only queries', layer: 'core' },
+  { file: 'Tx/Precompiles.lean', role: 'Precompile calls including recovery', layer: 'core' },
+  { file: 'Tx/ImageDef.lean', role: 'Deployment and immutables', layer: 'core' },
+  { file: 'Tx/Bundle.lean', role: 'Execution across facets', layer: 'core' },
+]
+
+export const pinCount = 105
+export const tiers =
+  'Tier 1 covers 13 core compiler semantics files (1,863 lines). Tier 2 covers 12 optional specification and library files (908 lines).'
 
 /** Integrity pins shared by all projects. */
 export const pinnedFiles: PinnedFile[] = [
-  ...coreFiles.slice(0, 6),
+  ...sharedCore,
+  { file: 'Bn254.lean', role: 'Optional scalar field operations', layer: 'surface' },
+  { file: 'Surface/Return.lean', role: 'Optional slice, pair and raw return encoders', layer: 'abi' },
+  {
+    file: 'SolidityABI.lean',
+    role: 'Standalone canonical Solidity ABI codec',
+    layer: 'abi',
+  },
   {
     file: 'Check.lean',
-    role: 'Bytecode checker, proved sound once in Sound.lean; outside TCB, pinned for integrity (986 lines)',
+    role: 'Bytecode checker, proved sound once in Sound.lean. Outside TCB, pinned for integrity (986 lines)',
     layer: 'checker',
   },
   {
@@ -61,7 +71,6 @@ export const pinnedFiles: PinnedFile[] = [
     role: 'Bounds of the words of a call, a lemma that typed reads carry (64 lines)',
     layer: 'checker',
   },
-  coreFiles[6],
   {
     file: 'Surface/Dispatch.lean',
     role: 'Typed method tables, fixed ABI interpreter and Verified.encodedCall definitions',
@@ -100,7 +109,7 @@ export const outside: Outside[] = [
   {
     name: 'Bytecode checker & proof generator',
     where: 'Check.lean · Tx/Generate.lean',
-    why: 'Check.lean is proved sound once in Sound.lean; every generated proof is replayed from scratch by the kernel.',
+    why: 'Check.lean is proved sound once in Sound.lean. Every generated proof is replayed from scratch by the kernel.',
   },
   {
     name: 'Frontend normalizer',

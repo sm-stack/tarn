@@ -109,6 +109,8 @@ pub(super) enum RelocKind {
     PackLow,
     CopyWords,
     RomTable(usize),
+    /// A run of literal arguments of one closed call.
+    InputRun { node: usize, first: usize, count: usize },
     ExternalRom(usize),
     SwitchTable,
     CallCopy,

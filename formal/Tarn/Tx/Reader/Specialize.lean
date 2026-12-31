@@ -4,6 +4,12 @@ import Tarn.Tx.Reader.Staged
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
 
+/-- Both constructors and methods pass custom errors to `Link.abort_req`. -/
+private theorem errorWords (s : Nat) (args : List Nat) : errorPayload s args = callData s args := by
+  rw [errorPayload,callData,Kernel.flatMap_wordBytes]
+  congr 1
+  simp [selectorBytes,bytesOf,bytesRev,Nat.div_div_eq_div_mul]
+
 /-- The bytes of an `Error(string)` with a written text are a selector and
     words, as those of an `error!` are. -/
 private def message (e : Expr) : MetaM (Option Simp.Result) := do
@@ -62,7 +68,7 @@ private partial def bounded? (v : Expr) : MetaM (Option Expr) := do
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
-private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
+private def chosen (lifted : Bool) (e : Expr) : MetaM (Option Simp.Result) := do
   if e.isAppOfArity ``Min.min 4 && (e.getArg! 0).isConstOf ``Nat then
     let x := e.getArg! 2
     let y := e.appArg!
@@ -77,7 +83,9 @@ private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
   let easy (x : Expr) := !x.hasFVar || x.isAppOf ``Word256.val || x.isFVar
   -- A pair of literals is cheaper as one mask. A computed operand can
   -- instead be left in its own arm, sharing the test with other words.
-  let proof ← if easy (e.getArg! 3) && easy e.appArg! then do
+  -- The lifted word loop encoder sees the selection before grouping.
+  -- Use its original Boolean flag directly when both bounds are available.
+  let proof ← if lifted || (easy (e.getArg! 3) && easy e.appArg!) then do
       let some hm ← bounded? (e.getArg! 3) | return none
       let some hn ← bounded? e.appArg! | return none
       pure (mkAppN (mkConst ``Link.nat_ite) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4,hm,hn])
@@ -1085,7 +1093,7 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
         ``View.call_size,``View.call_value,``View.load_word,``View.load_byte,``View.load_bytes32,``View.load_scalar,``View.packed,
         ``View.wordParts,``View.addressParts,``View.power,``View.flag_decide,``View.lift_range,
         ``readNats,``writeNats,``natSize]
-    for n in rulesABI ++ viewRules ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ viewRules ++ #[``errorWords,``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -1247,7 +1255,7 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
         if selected then
           let h := mkApp3 (mkConst ``boundedRead) (e.getArg! 3) (e.getArg! 4).appArg! e.appArg!
           return .visit {expr := (← inferType h).appArg!,proof? := some h}
-      if let some r ← chosen e then return .visit r
+      if let some r ← chosen lifted e then return .visit r
       if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e (rulesABI.contains ``FromPure.start) then return .visit r

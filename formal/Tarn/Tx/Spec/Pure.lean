@@ -1,5 +1,5 @@
 import Tarn.CoreSpec
-import Tarn.DynamicReturnDef
+import Tarn.Surface.Return
 import Tarn.Proof.Machine
 import Std.WP
 

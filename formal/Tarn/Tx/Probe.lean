@@ -93,7 +93,7 @@ private theorem retain_ok {w : Witness} {cd e mem ws} {js : List Nat} {ts : List
     exact Bool.and_eq_true_iff.mpr ⟨f.1,by simpa using List.all_eq_true.mp ht j hj⟩
   exact (rebinds (ts := [t]) (st := [x]) js xs (fun j hj => ⟨_,one j hj⟩) ⟨hx,trivial⟩).1
 
-def checkProbe (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
+def checkProbeAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
     (p : Precompile) (len : Nat) (xs : List Nat) (j : Nat) (js : List Nat) : Option CState :=
   let ts := Tag.is (w.atN j) :: s.tags
   if ((probeCode p len).all fun (k,i,n) => decide (opcode code (s.pc+k) = some (ofStock i,s.pc+n))) = true ∧
@@ -105,8 +105,12 @@ def checkProbe (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
     some ⟨s.pc+29,ts,atWords 0 (js.map w.atN) ++ Rom.lost 0 128 :: retain w js (remember (live (w.atN j)) s.mem)⟩
   else none
 
-theorem probe_ok {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Nat → Tail} (v : Valid g w)
-    (h : checkProbe g w code s p len xs j js = some t)
+def checkProbe (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
+    (p : Precompile) (len : Nat) (xs : List Nat) (j : Nat) (js : List Nat) : Option CState :=
+  checkProbeAt g w code (stageInputs code xs.length s) p len xs j js
+
+theorem probe_okAt {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Nat → Tail} (v : Valid g w)
+    (h : checkProbeAt g w code s p len xs j js = some t)
     (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach (j::js) z) (k d)) :
     Resume w.low code cd ex s z fun e own =>
       closedRun cd (.probe p len) (xs.map (value g cd e)) fun d a =>
@@ -115,7 +119,7 @@ theorem probe_ok {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Nat 
   letI : Modulus P := ⟨by decide, by decide⟩
   have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
   have small := Nat.not_le_of_lt (PureCall.precompile_addr_lt addr)
-  simp only [checkProbe,opcode_eq] at h
+  simp only [checkProbeAt,opcode_eq] at h
   split at h <;> try contradiction
   rename_i ok
   cases h
@@ -196,6 +200,14 @@ theorem probe_ok {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Nat 
     rw [out] at call
     refine onward (m' := frame ⟨s.pc+29,1::st,result μ bs⟩ own bs) ?_ (go bs 1 (by decide))
     exact (step_precompile (ex.fetch d28) small addr).trans (by rw [call]; rfl)
+
+theorem probe_ok {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Nat → Tail} (v : Valid g w)
+    (h : checkProbe g w code s p len xs j js = some t)
+    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach (j::js) z) (k d)) :
+    Resume w.low code cd ex s z fun e own =>
+      closedRun cd (.probe p len) (xs.map (value g cd e)) fun d a =>
+        k d (assign (bindWord e j a) js (pick (lane d) js.length 0)) own :=
+  stageInputs_ok xs.length (probe_okAt v h next)
 
 /-- info: 'Tarn.Tx.DAG.probe_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms probe_ok

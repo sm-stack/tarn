@@ -1,9 +1,4 @@
-/-
-Statement-level definitions for checked dynamic-slice returns and for a
-return of a fixed number of bytes.
-The exit bytecode and soundness proofs live separately in
-`Tarn/Surface/DynamicReturn.lean`.
--/
+/- ABI return encoders for checked slices and fixed byte counts. -/
 import Tarn.Lang
 
 namespace Tarn.Kernel.CountedReturn

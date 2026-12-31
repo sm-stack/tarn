@@ -271,14 +271,14 @@ fn read_lines(path: &Path) -> Result<usize> {
     Ok(fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.lines().count())
 }
 
-fn pin(module: &str) -> Option<&'static str> {
+fn pin(module: &str) -> Option<&'static pins::Pin> {
     let rel = module.strip_prefix("Tarn.")?.replace('.', "/");
-    pins::all().chain(pins::TX).find(|&&(n, ..)| n == rel).map(|&(_, hash, _)| hash)
+    pins::all().chain(pins::TX).find(|&&(n, ..)| n == rel)
 }
 
 fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
     match pin(module) {
-        Some(hash) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
+        Some(&(_, hash, _)) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
         Some(_) => Owner::Edited,
         // The root has exports but no statement definitions. Check it as
         // frontend source without adding it to the semantic pin count.
@@ -477,6 +477,19 @@ fn closure(report: &Report, sources: &[Option<Source>]) -> String {
     }
     let rows = |i: usize| report.closure.iter().filter(move |c| c.module == i).collect::<Vec<_>>();
     let used: Vec<usize> = (0..report.modules.len()).filter(|&i| report.closure.iter().any(|c| c.module == i)).collect();
+    // Only the type's transitive dependencies belong in the reading list.
+    // An import used solely during elaboration still gets checked below.
+    let reached = used.iter().filter_map(|&i| {
+        let name = &report.modules[i].name;
+        let &(_, _, role) = pin(name)?;
+        (sources[i].as_ref()?.owner == Owner::Pinned).then_some((name, role))
+    }).collect::<Vec<_>>();
+    out.push_str("  Pin roles for this statement. Read every reached definition, even in integrity-only files.\n");
+    for (roles, title) in audit::GROUPS {
+        let names = reached.iter().filter(|(_, role)| roles.contains(role));
+        writeln!(out, "  {title} · modules reached: {}", names.clone().count()).unwrap();
+        wrapped(&mut out, "    ", names.map(|(name, _)| (*name).clone()));
+    }
     out.push_str("  Modules to read. `reached` counts the lines of the constants listed.\n");
     out.push_str("     lines  reached  constants  module\n");
     for &i in &used {
@@ -894,11 +907,15 @@ mod tests {
         let mut sources = [file(Owner::Pinned), file(Owner::Pinned), file(Owner::Pinned)];
         let (pure, error) = imported(&report, &sources);
         assert!(error.is_none() && pure.contains("Tarn.Tx.Tree") && !pure.contains(CLAIMS));
+        let before = closure(&report, &sources);
+        assert!(before.contains("Tier 1: core compiler semantics · modules reached: 2"));
+        assert!(before.contains("Tier 2: optional spec and library definitions · modules reached: 0"));
         sources[2] = file(Owner::Edited);
         assert!(imported(&report, &sources).1.unwrap().contains(CLAIMS));
         sources[2] = file(Owner::Pinned);
         report.closure.push(serde_json::from_value(at("Tarn.Tx.Tx.OnSuccess", 2)).unwrap());
         assert!(imported(&report, &sources).0.contains(CLAIMS));
+        assert!(closure(&report, &sources).contains("Tier 2: optional spec and library definitions · modules reached: 1\n    Tarn.Tx.Claims"));
     }
 
     #[test]

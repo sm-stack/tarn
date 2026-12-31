@@ -301,6 +301,29 @@ fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
 }
 
 #[test]
+fn a_larger_spill_peak_must_pay_for_itself_on_each_return() {
+    let (_, _, mut old) = laid(summing(false));
+    old.whole.returns = vec![80, 120];
+    old.whole.reverts.clear();
+    old.top = 32;
+    old.memory_end = 32;
+    old.memory = memory_gas(1);
+    old.gas = 123;
+    let mut new = old.clone();
+    new.code.pop();
+    new.top = 64;
+    new.memory_end = 64;
+    new.memory = memory_gas(2);
+    new.gas = 116;
+    new.whole.returns = vec![78, 110];
+    assert!(!new.fits_memory(&old));
+    new.whole.returns[0] = 77;
+    assert!(new.fits_memory(&old));
+    new.grows = true;
+    assert!(!new.fits_memory(&old));
+}
+
+#[test]
 fn only_dominating_spills_stay_parked_below_the_transient_area() {
     let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, below: 0, cost: 0, code: None };
     let mut bytes = vec![];
@@ -2500,7 +2523,8 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), leads: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
+        caches: HashMap::new(),
+        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), buffers: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
@@ -2540,6 +2564,17 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     for slot in [64, 96] {
         assert!(e.code.windows(3).any(|w| w == [0x60, slot, 0x51]));
     }
+
+    // An earlier predicate (0) is used at a branch inside a live
+    // buffer (2). The jump cannot evict a word into the buffer.
+    e.here = 2;
+    e.buffers.insert(2, super::super::builder::Buffer {
+        start: 1, first: 2, end: 3, base: 128, lead: 0, places: 1,
+    });
+    let test = e.branch_ops(0, &mut [1]);
+    assert_eq!(test[0].buffer(), Some(crate::lower::Beneath { start: 1, places: 1, filled: true }));
+    e.here = 3;
+    assert_eq!(e.branch_ops(0, &mut [1])[0].buffer(), None);
 }
 
 #[test]
@@ -4678,9 +4713,14 @@ fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
     let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
     assert_eq!(Heat::bounded(&low, args.words()[0], *prev), Some(31));
     assert_eq!(Heat::known(&low, args.words()[0]), None);
-    let (low, _) = lowered_with_stops("W 0\nU 10000000000000000\nS 0 1\neffect Check - 2\neffect Return 3 0\nO 4\n", true);
+
+    // The ABI guard and the pair count are both too wide to price.
+    // Keep the bound through propagation for smaller derived counts.
+    let (low, _) = lowered_with_stops("W 0\nU 10000000000000000\nS 0 1\neffect Check - 2\nU 2\nwdiv 0 4\nU 100000000\nwdiv 0 6\neffect Return 3 0 5 7\nO 8\n", true);
     let [LOp::Effect(_, args, prev)] = &low.ops[low.outputs[0] as usize..] else { panic!() };
     assert_eq!(Heat::bounded(&low, args.words()[0], *prev), None);
+    assert_eq!(Heat::bounded(&low, args.words()[1], *prev), None);
+    assert_eq!(Heat::bounded(&low, args.words()[2], *prev), Some(u32::MAX.into()));
 }
 
 #[test]
@@ -4901,4 +4941,45 @@ fn a_shared_input_read_copies_only_when_the_procedure_needs_it() {
         assert_eq!(out.error, None);
         assert_eq!(out.output, expected.output);
     }
+}
+
+#[test]
+fn a_constant_run_is_linked_before_the_closed_call() {
+    let a = "12".repeat(32);
+    let b = "34".repeat(32);
+    let c = "56".repeat(32);
+    let d = "78".repeat(32);
+    let graph = format!("U {a}\nU {b}\nU {c}\nU {d}\nW 0\neffect Caller -\neffect Closed(4) 5 0 1 2 3 4\neffect Return 6 6\nO 7\n");
+    let code = laid(&graph).2.linked();
+    assert!(code.ends_with(&[[0x12; 32], [0x34; 32], [0x56; 32], [0x78; 32]].concat()), "{code:x?}");
+    let (out, trace) = evmrun::World::new(&code).profile(&[0; 32]);
+    assert_eq!(out.output, [0x12; 32]);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+}
+
+#[test]
+fn a_table_read_in_every_turn_copies_only_once() {
+    let graph = "U 10\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        S 2 0\nU 1\nwadd 2 6\neffect Data(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) 4 2\n\
+        wadd 3 8\neffect Carry 8 7\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Return 4 3\neffect Select 4 5 12 13\nO 14\n";
+    let code = laid(graph).2.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[]);
+    assert_eq!(out.output, U256::from(136).to_be_bytes::<32>());
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x39).count(), 1);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x51).count(), 16);
+}
+
+#[test]
+fn a_hot_turn_stores_its_stable_hash_prefix_at_entry() {
+    let graph = "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nkeccak 0 3\neffect Carry 4 8\neffect Carry 10 9\n\
+        effect Next 11 10 11\neffect Return 4 3\neffect Select 4 6 12 13\nO 14\n";
+    let (low, _, built) = laid(graph);
+    let code = built.linked();
+    let (out, trace) = evmrun::World::new(&code).profile(&[7; 32]);
+    assert_eq!(out.error, None);
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x20).count(), 16);
+    // One prefix store, a varying suffix on each turn, and the return.
+    assert_eq!(trace.steps.iter().filter(|s| s.1 == 0x52).count(), 18, "{:?} {code:x?}", low.ops);
 }

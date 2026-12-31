@@ -215,6 +215,8 @@ pub struct Options {
     pub sink: bool,
     /// Split cheap live ranges in the pressure layout.
     pub remat: bool,
+    /// Charge repeated reloads when choosing the release-first trial's victim.
+    pub price_spills: bool,
 }
 
 impl Default for Options {
@@ -302,6 +304,7 @@ impl Default for Options {
             idle: false,
             sink: false,
             remat: false,
+            price_spills: false,
         }
     }
 }

@@ -50,7 +50,70 @@ def closedCode (p : Precompile) (n b d z : Nat) : List (Nat × Instr × Nat) :=
 def isRoom (code : List Nat) (pc z : Nat) : Bool :=
   (List.range z).all fun i => decide (opcode code (pc+i) = some (.stop,pc+i+1))
 
-def checkClosed (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (p : Precompile) (xs : List Nat) (j : Nat) :
+/-- A copy has three literal arguments. Its source must lie wholly in the
+    checked runtime, even when the installed image has a variable suffix. -/
+def inputCopy (code : List Nat) (s : CState) : Option CState := do
+  let some (.push len,a) := opcode code s.pc | none
+  let some (.push src,b) := opcode code a | none
+  let some (.push dst,c) := opcode code b | none
+  if opcode code c = some (ofStock .codecopy,c+1) ∧ src + len ≤ code.length ∧
+      32 * (len / 32) = len then
+    some ⟨c+1,s.tags,copyTags (suffixAt code src) dst (len / 32) s.mem⟩
+  else none
+
+theorem inputCopy_ok {g code cd ex s t z k} (h : inputCopy code s = some t)
+    (next : Resume g code cd ex t z k) : Resume g code cd ex s z k := by
+  intro e own m hz he hm
+  unfold inputCopy at h
+  split at h <;> try contradiction
+  rename_i len a d0
+  split at h <;> try contradiction
+  rename_i src b d1
+  split at h <;> try contradiction
+  rename_i dst c d2
+  split at h <;> try contradiction
+  rename_i ok
+  obtain ⟨d3,room,size⟩ := ok
+  cases h
+  rw [opcode_eq] at d0 d1 d2 d3
+  obtain ⟨pc,st,mem⟩ := m
+  have pc_eq : pc = s.pc := hm.1
+  subst pc
+  have copied := copy_ok code (len / 32) src dst _ _ hm.2.2
+  rw [size] at copied
+  have same : copyCode (ex.full code) src dst len mem = copyCode code src dst len mem := by
+    funext i
+    unfold copyCode
+    split
+    · simp [Extra.full,List.getD_eq_getElem?_getD,List.getElem?_append_left (by omega : src + (i - dst) < code.length)]
+    · rfl
+  refine onward (step_next (i := .push _) (ex.fetch d0) rfl) <|
+    onward (step_next (i := .push _) (ex.fetch d1) rfl) <|
+    onward (step_next (i := .push _) (ex.fetch d2) rfl) <|
+    onward (step_next (i := .codecopy) (m' := ⟨c+1,st,copyCode (ex.full code) src dst len mem⟩) (ex.fetch d3) rfl) <|
+    next e own _ hz he ⟨rfl,hm.2.1,?_⟩
+  simp only [suffix_eq,same]
+  exact copied
+
+/-- A bounded prefix of copies. Ordinary MSTORE staging stays in the
+    preceding span. The call still checks the entire resulting buffer. -/
+def stageInputs (code : List Nat) : Nat → CState → CState
+  | 0,s => s
+  | fuel+1,s => match inputCopy code s with
+    | some t => stageInputs code fuel t
+    | none => s
+
+theorem stageInputs_ok {g code cd ex s z k} (n : Nat)
+    (next : Resume g code cd ex (stageInputs code n s) z k) : Resume g code cd ex s z k := by
+  induction n generalizing s with
+  | zero => exact next
+  | succ n ih =>
+    rw [stageInputs] at next
+    split at next
+    · exact inputCopy_ok (by assumption) (ih next)
+    · exact next
+
+def checkClosedAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (p : Precompile) (xs : List Nat) (j : Nat) :
     Option CState :=
   let r := w.atN j
   let n := 32 * xs.length
@@ -63,8 +126,12 @@ def checkClosed (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (p : Pr
     some ⟨s.pc+(27+5*b+z),.is r :: s.tags,Seg.word n (.is r) :: remember (live r) s.mem⟩
   else none
 
-theorem closed_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Tail} (v : Valid g w)
-    (h : checkClosed g w code s p xs j = some t) (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
+def checkClosed (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (p : Precompile) (xs : List Nat) (j : Nat) :
+    Option CState :=
+  checkClosedAt g w code (stageInputs code xs.length s) p xs j
+
+theorem closed_okAt {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Tail} (v : Valid g w)
+    (h : checkClosedAt g w code s p xs j = some t) (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
     Resume w.low code cd ex s z fun e own =>
       closedCall cd p (xs.map (value g cd e)) fun d a => k d (bindWord e j a) own := by
   intro e own m hz he hm
@@ -73,7 +140,7 @@ theorem closed_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Ta
   let b := wideCall p n
   have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
   have small := Nat.not_le_of_lt (PureCall.precompile_addr_lt addr)
-  simp only [checkClosed,opcode_eq] at h
+  simp only [checkClosedAt,opcode_eq] at h
   generalize hn : 32 * xs.length = len at h
   generalize hb : wideCall p len = width at h
   generalize cond (isDest code (s.pc+(23+4*width))) 0 3 = room at h
@@ -197,6 +264,12 @@ theorem closed_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Ta
   · exact step_next p11 rfl
   · exact step_next p13 rfl
   · exact step_next p14 rfl
+
+theorem closed_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Tail} (v : Valid g w)
+    (h : checkClosed g w code s p xs j = some t) (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
+    Resume w.low code cd ex s z fun e own =>
+      closedCall cd p (xs.map (value g cd e)) fun d a => k d (bindWord e j a) own :=
+  stageInputs_ok xs.length (closed_okAt v h next)
 
 end DAG
 end Tarn.Tx

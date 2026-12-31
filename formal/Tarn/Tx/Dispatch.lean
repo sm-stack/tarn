@@ -1,3 +1,4 @@
+import Tarn.Tx.Unroll
 import Tarn.Prelude
 import Tarn.Tx.ExternalProof
 import Tarn.Tx.Reader
@@ -60,11 +61,6 @@ private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String
 
 /-- A raw handler decodes its own calldata. -/
 syntax contractMethod := (atomic(&"raw " lookahead(ident)))? ident (ppSpace str)?
-
-private theorem payload (s : Nat) (args : List Nat) : errorPayload s args = callData s args := by
-  rw [errorPayload,callData,Kernel.flatMap_wordBytes]
-  congr 1
-  simp [selectorBytes,bytesOf,bytesRev,Nat.div_div_eq_div_mul]
 
 private def buildMethod (id : Ident) (raw : Bool) (route : Name × String) : CommandElabM (Name × Term) := do
   let (n,sig) := route
@@ -167,7 +163,7 @@ elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fa
   Read.specializeTx name #[name ++ `methods,``list,``sized,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey,
       ``dynamic,``dynamic.any,``memberType,``Place.fits,``Place.sized,``Place.struct,``Place.array,``Place.part,``Place.member,``Place.item,``Place.list.uint256,``Place.list.bytes32,``Place.list.address,``Place.bytes,
       ``Place.uint256,``Place.bytes32,``Place.address,``Place.bool,``Place.uint,``Place.int]
-    #[``payload,``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
+    #[``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
     (methods.zipWith (fun m f => (m.1,f.raw)) fs ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
@@ -178,13 +174,14 @@ elab "contract " id:(ident)? " [" ms:contractMethod,* "]" recv:(receiveDoor)? fa
   let mut parts := #[]
   for s in selectors, m in methods, f in fs do parts := parts.push ⟨s,last m.1,f⟩
   if let some x := recv then parts := parts.push ⟨0,link ++ `receive,x.raw[1]⟩
-  Read.readEntry (sub `specialized) link parts
+  let chosen ← liftTermElabM <| Specialize.link name
+  Read.readEntry (sub chosen) link parts
   unless (← get).messages.hasErrors do
-    elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
-    elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))
-    let run ← liftTermElabM <| DAG.runOf (name ++ `specialized.stdCore) (sub `read)
+    elabCommand (← `(abbrev $(sub `ap) := $(sub (chosen ++ `ap))))
+    elabCommand (← `(abbrev $(sub `read) := $(sub (chosen ++ `read))))
+    let run ← liftTermElabM <| DAG.runOf (name ++ chosen ++ `stdCore) (sub `read)
     elabCommand (← `(theorem $(sub `stdCore) : $id = $run :=
-      Eq.trans $(sub `specialized.same) $(sub `specialized.stdCore)))
+      Eq.trans $(sub (chosen ++ `same)) $(sub (chosen ++ `stdCore))))
     elabCommand (← `(theorem $(sub `run_eq) (cd : TxCall) (pre : Own) :
       $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))

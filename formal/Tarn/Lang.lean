@@ -1,24 +1,11 @@
 /-
-Core call, chain, word, and outcome definitions shared by `Evm.lean`,
-`Plain.lean`, and `Core.lean`.
+Calls, chain services, EVM words and outcomes.
 
-A call's data is bytes: `Call.data` has one at every offset, and a word of
-it is the 32 from an offset on, big end first (`Call.word`, which `cd o`
-is). A read is total, as the EVM's is: nothing here says which offsets are
-within the data.
-
-The hash is no function defined here. A call runs on a chain (`Chain`),
-which gives the hash of any bytes, and a contract's meaning takes whatever
-function that is: every theorem holds for every hash function. On the EVM
-it is Keccak-256.
-
-The word operations and kernel graph live in `WordOp.lean` and `Kernel.lean`.
+Calldata reads are total. The chain supplies the hash function, precompile
+results and account code, so proofs can quantify over those services.
 -/
 
 namespace Tarn
-
-/-- The BN254 scalar field's order: the modulus of a kernel that names none. -/
-def P : Nat := 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 
 /-- Words are the numbers below this. -/
 def W : Nat := 2 ^ 256
@@ -61,7 +48,7 @@ where
     | 0, m => m
     | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
 
-/-- Pure stateless precompiles on Osaka. -/
+/-- Precompiles available on Osaka. -/
 inductive Precompile where
   | ecRecover
   | sha256
