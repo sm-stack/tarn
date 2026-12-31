@@ -389,23 +389,68 @@ private inductive CheckPath where
   | flow (p fs s goal : Term) (found : Part)
   | buffer (base fin up p x : Term) (found : Fill)
 
+-- Frontend extensions belong to the pinned generator.
+syntax (name := kernelAllCmd) "kernel_all " ident " : " "[" (ident " : " term),+ "]" : command
+
+elab_rules : command
+  | `(kernel_all $group:ident : [$[$ids:ident : $ts:term],*]) =>
+    Resume.kernelAll group ids ts
+
+elab "kernel_part " id:ident " : " group:ident k:num : command =>
+  Resume.kernelPart id group k.getNat
+
+private def groupCap := 4
+
+private structure Member where
+  id : Ident
+  type : Term
+  kind : Obligation.Kind
+
 /-- The check of `p` from `s` as a term, with a declaration `<name>Part<i>`
     for each of the parts found. -/
-private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElabM Term := do
+private def addParts (name : Name) (a : Shared) (path : CheckPath)
+    (saved : Option Name := none) : CommandElabM Term := do
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
-  let claim (type : Term) (kind := Obligation.Kind.path) : CommandElabM Term := do
+  -- Remember classes in encounter order. A group spends the original
+  -- budget of all its members and never consumes a Part or At number.
+  let pending ← IO.mkRef (#[] : Array (Name × Array Member))
+  let groups ← IO.mkRef 0
+  let flush (ms : Array Member) : CommandElabM Unit := do
+    if h : ms.size = 1 then
+      let m := ms[0]
+      Resume.obligation m.kind 1 (← `(kernel_rfl $(m.id) : $(m.type)))
+    else if !ms.isEmpty then
+      let n ← groups.modifyGet fun i => (i,i+1)
+      let group := mkIdent (name.appendAfter s!"Group{n}")
+      let ids := ms.map (·.id)
+      let ts := ms.map (·.type)
+      let weight := ms.foldl (fun w m => w + m.kind.weight 1) 0
+      Resume.weighted weight (← `(kernel_all $group : [$[$ids : $ts],*]))
+      for id in ids, k in [:ids.size] do
+        let c ← `(kernel_part $id : $group $(quote k))
+        -- A saved buffer path skips addParts at join time.
+        match saved with
+        | some key => Resume.savePath key c
+        | none => Resume.glue c
+  let claim (type : Term) (kind := Obligation.Kind.path) (cls : Option Name := none) :
+      CommandElabM Term := do
     let id ← fresh "Part"
-    -- Each check reduces a path from the block root and its live buffer stack.
-    -- Bound the number of these reductions retained by a single sibling.
-    Resume.obligation kind 1 (← `(kernel_rfl $id : $type))
+    let some cls := cls | do
+      Resume.obligation kind 1 (← `(kernel_rfl $id : $type))
+      return id
+    let bins ← pending.get
+    let i := bins.findIdx (·.1 == cls)
+    let ms := ((bins[i]?).map Prod.snd |>.getD #[]).push ⟨id,type,kind⟩
+    let full := ms.size ≥ (if cls == `head || cls == `step then min 3 groupCap else groupCap)
+    let bin := (cls, if full then #[] else ms)
+    pending.set (if i == bins.size then bins.push bin else bins.set! i bin)
+    if full then flush ms
     return id
-  let part (type : Term) := do claim (← `($type = true))
-  -- Individual reductions of a split instruction or loop share one
-  -- path budget. Long walks and whole continuations keep full weight.
-  let small (type : Term) := claim type .basic
-  let check (type : Term) := do small (← `($type = true))
+  let part (type : Term) (cls : Option Name := none) := do claim (← `($type = true)) .path cls
+  let small (type : Term) (cls : Option Name := none) := claim type .basic cls
+  let check (type : Term) (cls : Option Name := none) := do small (← `($type = true)) cls
   let wordy ← IO.mkRef (none : Option Term)
   let literal (type : Name) (x : Expr) : CommandElabM Term := do
     let id ← fresh "At"
@@ -429,7 +474,7 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let id ← fresh "Cut"
       discard <| addLiteral id (toTypeExpr Cursor) (toExpr cut)
       let h ← match held with
-        | some base => claim (← `(heldPortion $w $code $base $u = some $id))
+        | some base => claim (← `(heldPortion $w $code $base $u = some $id)) .path (some `span)
         | none => claim (← `(portionAt ($w).graph $code strideSize $u = some $id))
       checks := h :: checks
       u := id
@@ -449,9 +494,9 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
     | .cell t y rest => do
       let stop ← literal ``Kernel.CState (toExpr t)
       let at_ ← stage y
-      let guardProof ← check (← `(($p).cellGuard $g $base $up $x))
-      let path ← small (← `(Layout.below $l $w $code $base hops ($x).s = some $stop))
-      let step ← small (← `(($p).cellStep $g $w $code $base $x $stop = some $at_))
+      let guardProof ← check (← `(($p).cellGuard $g $base $up $x)) (some `guard)
+      let path ← small (← `(Layout.below $l $w $code $base hops ($x).s = some $stop)) (some `span)
+      let step ← small (← `(($p).cellStep $g $w $code $base $x $stop = some $at_)) (some `step)
       let next ← fill base fin up turn (← `(($p).onto true)) at_ rest
       `(Grow.cell_ok $guardProof $path $step $next)
     | .via path t => do
@@ -460,10 +505,10 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let mut jumps := []
       for state in path do
         let next ← literal ``Kernel.CState (toExpr state)
-        let h ← small (← `(heldHop $l $w $code $base $cur = some $next))
+        let h ← small (← `(heldHop $l $w $code $base $cur = some $next)) (some `hop)
         jumps := h :: jumps
         cur := next
-      let mut run ← small (← `(Layout.below $l $w $code $base $(quote (hops - path.length)) $cur = some $stop))
+      let mut run ← small (← `(Layout.below $l $w $code $base $(quote (hops - path.length)) $cur = some $stop)) (some `span)
       for jump in jumps do
         run ← `(heldHop_ok $jump $run)
       let end_ ← check (← `(Grow.endsAt $g $w $code $turn $p $x $stop))
@@ -492,8 +537,8 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       let (u,v,on,back) := (← stage y,← stage z,← literal ``Stand (toExpr on),← literal ``Turn (toExpr back))
       let state (s : Kernel.CState) := literal ``Kernel.CState (toExpr s)
       let (t,j,test) := (← state t,← state j,← state test)
-      let entry ← small (← `(Layout.headAt $l $w $code $base ($x).s = some ($t,$j)))
-      let step ← small (← `(Layout.below $l $w $code $base hops $j = some $test))
+      let entry ← small (← `(Layout.headAt $l $w $code $base ($x).s = some ($t,$j))) (some `hop)
+      let step ← small (← `(Layout.below $l $w $code $base hops $j = some $test)) (some `span)
       let branch ← small (← `(Grow.testAt $g $w $code $test $p = some (($u).s,($v).s)))
       let all ← match ← wordy.get with
         | some h => pure h
@@ -502,46 +547,46 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
           wordy.set (some h)
           pure h
       let tests ← `(Grow.headChecks $g $w $t $j $p)
-      let shape ← check (← `(($tests).induction))
-      let stable ← check (← `(($tests).stable))
-      let stack ← check (← `(($tests).stack))
+      let shape ← check (← `(($tests).induction)) (some `head)
+      let stable ← check (← `(($tests).stable)) (some `head)
+      let stack ← check (← `(($tests).stack)) (some `head)
       let state ← small (← `(Grow.roundState $g $w $up $j ($u).s ($v).s $p $x = some (($u,$v),$on,$back)))
       let first ← `(Grow.roundFrom $entry $step $branch (Grow.roundHead_ok $all $shape $stable $stack) $state)
       `(Grow.round_ok $first $(← fill base (← `(nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
         $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
-    | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past))
+    | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past)) (some `checkIn)
     | .long d b cuts t x rest => do
       let (stop,run) ← replaySpan s b cuts t none
       let at_ ← spot x
-      let step ← part (← `((stridesAt none $g $w $l $code (some $stop) $goal $past $(quote d) $p $fs $s).any (fun y => decide (y = $at_))))
+      let step ← part (← `((stridesAt none $g $w $l $code (some $stop) $goal $past $(quote d) $p $fs $s).any (fun y => decide (y = $at_)))) (some `stridesAt)
       let next ← go (← `(($p).walkNext $(quote d))) (← `(($at_).1)) (← `(($at_).2)) goal past rest
       `(stride_at $run $step $next)
     | .walk ds x rest => do
       let at_ ← spot x
       let way ← steps ds
-      let first ← part (← `(walked none $g $w $l $code $goal $past $way $p $fs $s $at_))
+      let first ← part (← `(walked none $g $w $l $code $goal $past $way $p $fs $s $at_)) (some `walked)
       `(walked_ok $first $(← go (← `(($p).past $way)) (← `(($at_).1)) (← `(($at_).2)) goal past rest))
     | .fork x y yes no => do
       let (u,v) := (← spot x,← spot y)
-      let first ← part (← `(forked $g $w $l $code $p $fs $s $u $v))
+      let first ← part (← `(forked $g $w $l $code $p $fs $s $u $v)) (some `forked)
       `(forked_ok $first $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past yes)
         $(← go (← `(($p).onto false)) (← `(($v).1)) (← `(($v).2)) goal past no))
     | .meet x y z yes no rest => do
       let (u,v,j) := (← spot x,← spot y,← spot z)
-      let first ← part (← `(meets $g $w $l $code $p $fs $s $u $v $j))
+      let first ← part (← `(meets $g $w $l $code $p $fs $s $u $v $j)) (some `meets)
       let (meet,none_) := (← `(some ($j).2),← `(none))
       `(meets_ok $first $(← go (← `(($p).arm true)) (← `(($u).1)) (← `(($u).2)) meet none_ yes)
         $(← go (← `(($p).arm false)) (← `(($v).1)) (← `(($v).2)) meet none_ no)
         $(← go (← `(($p).onto true)) (← `(($j).1)) (← `(($j).2)) goal past rest))
     | .turn x y back turn rest => do
       let (u,v,z) := (← spot x,← spot y,← spot ([],back))
-      let first ← part (← `(turns $g $w $l $code $p $fs $s $u $v ($z).2))
+      let first ← part (← `(turns $g $w $l $code $p $fs $s $u $v ($z).2)) (some `turns)
       `(turns_ok $first $(← go (← `(($p).inside)) (← `(($u).1)) (← `(($u).2)) (← `(some ($z).2)) (← `(($p).leaves ($v).2)) turn)
         $(← go (← `(($p).onto true)) (← `(($v).1)) (← `(($v).2)) goal past rest))
     | .opens y filled rest => do
       let at_ ← stage y
-      let first ← part (← `(opens $g $w $p $fs $s $at_))
+      let first ← part (← `(opens $g $w $p $fs $s $at_)) (some `opens)
       let base ← `(($p).base)
       let inside (x : Term) : CommandElabM Term := do
         fill base (← `(($p).closing $g $w $code $x)) (← `(⟨none,$base+1,[]⟩)) (← `(none)) (← `(($p).fills)) at_ filled
@@ -550,9 +595,12 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath) : CommandElab
       | some (x,rest) => do
         let u ← spot x
         `(opens_ok (x := $u) $first $(← inside (← `(some $u))) $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past rest))
-  match path with
+  let result ← match path with
   | .flow p fs s goal found => go p fs s goal (← `(none)) found
   | .buffer base fin up p x found => fill base fin up (← `(none)) p x found
+
+  for (_, ms) in ← pending.get do flush ms
+  return result
 
 section ArrayPaths
 open Procedure.ArrayCall
@@ -599,7 +647,7 @@ private def bufferPath (owner : Name) (a : Shared) (base fin up p x : Term)
   let run := mkIdent (owner ++ `walk)
   if (← Resume.missing run.getId) && !(← Resume.replayPath run.getId) then
     let some path := found () | throwError "cannot trace buffer path {owner}"
-    let proof ← addParts (owner ++ `step) a (.buffer base fin up p x path.parts)
+    let proof ← addParts (owner ++ `step) a (.buffer base fin up p x path.parts) (some run.getId)
     Resume.savePath run.getId (← `(theorem $run :
       grows $(a.nodes) $(a.witness) $(a.layout) $(a.code) $base $fin $up none $p $x = true := $proof))
   return run

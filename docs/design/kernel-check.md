@@ -138,3 +138,20 @@ Report which replay mode produced a result.
 Regenerate from the selected artifacts after correcting the cause.
 Do not hand-edit generated proofs or relax the checker to accept an
 incorrect witness. See [testing](testing.md) for regression coverage.
+
+## Grouping independent equations
+
+[Resume](../../formal/Tarn/Tx/Resume.lean) checks up to four equations in
+one declaration with `kernel_all`. A right-nested conjunction of reflexivity
+proofs lets the kernel share reductions. Each member contributes its full
+heartbeat allowance and scheduling weight. If the conjunction fails, the
+generator retries members individually to name the failing equation.
+
+[Segments](../../formal/Tarn/Tx/Segments.lean) batches guards, steps, spans,
+hops and each flow predicate separately. Steps have a tighter cap of three
+to bound peak memory. The three checks of one loop head
+stay together. Long walks and continuation checks keep their own cache.
+A singleton uses `kernel_rfl`. At the join, `kernel_part` projects the
+original proposition directly from the group type. Saved paths replay these
+projections before their consumers. No member proof is an input to another
+check in the same group.

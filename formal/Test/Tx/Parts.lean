@@ -6,9 +6,45 @@ import Tarn.Tx.Generate
 import Tarn.Tx.Following
 import Tarn.Tx.Parts
 import Tarn.Tx.Reader
+import Tarn.Tx.Segments
 
 namespace Test.Tx.Parts
 open Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
+
+namespace Equations
+open Lean
+
+-- The projections must expose the exact types of the original declarations,
+-- including the binder of a universally quantified equation.
+kernel_rfl single0 : 2 + 2 = (4 : Nat)
+kernel_rfl single1 : ∀ n : Nat, n + 0 = n
+kernel_rfl single2 : ([1, 2] : List Nat).length = 2
+kernel_rfl single3 : (none : Option Nat).isSome = false
+
+kernel_all together : [part0 : 2 + 2 = (4 : Nat), part1 : ∀ n : Nat, n + 0 = n,
+  part2 : ([1, 2] : List Nat).length = 2, part3 : (none : Option Nat).isSome = false]
+kernel_part part0 : together 0
+kernel_part part1 : together 1
+kernel_part part2 : together 2
+kernel_part part3 : together 3
+
+run_cmd do
+  let ns ← getCurrNamespace
+  for i in [:4] do
+    let one ← getConstInfo (ns ++ .mkSimple s!"single{i}")
+    let member ← getConstInfo (ns ++ .mkSimple s!"part{i}")
+    unless one.type == member.type do throwError "changed type of {member.name}"
+
+/-- error: kernel rejected equation Test.Tx.Parts.Equations.bad -/
+#guard_msgs in
+kernel_all rejected : [good : 1 = (1 : Nat), bad : 1 + 2 = (4 : Nat), last : 3 = (3 : Nat)]
+
+run_cmd do
+  let ns ← getCurrNamespace
+  for id in [`rejected, `good, `bad, `last] do
+    if (← getEnv).contains (ns ++ id) then throwError "unexpected declaration {id}"
+
+end Equations
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
 private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩

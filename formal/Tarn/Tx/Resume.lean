@@ -9,6 +9,55 @@ open Lean Elab Command
 
 open Obligation
 
+/-- Check several equations with one kernel reduction cache. -/
+def kernelAll (group : Ident) (ids : Array Ident) (ts : Array Term) : CommandElabM Unit := do
+  unless !ids.isEmpty && ids.size == ts.size do throwError "invalid equation group"
+  let space ← getCurrNamespace
+  let mut members := #[]
+  for (id : Ident) in ids, t in ts do
+    let (type, value) ← liftTermElabM do
+      let type ← instantiateMVars (← Term.elabType t)
+      Meta.forallTelescope type fun xs body => do
+        let some (_, lhs, _) := body.eq? | throwError "not an equation for {id}: {body}"
+        return (type, ← Meta.mkLambdaFVars xs (← Meta.mkEqRefl lhs))
+    members := members.push (space ++ id.getId, type, value)
+  let mut (_, type, value) := members.back!
+  for (_, t, p) in members.pop.reverse do
+    value := mkApp4 (mkConst ``And.intro) t type p value
+    type := mkApp2 (mkConst ``And) t type
+  let name := space ++ group.getId
+  let env ← getEnv
+  let limit := Read.tarn.kernelHeartbeats.get (← getOptions)
+  let failure ← liftCoreM <| withOptions (fun opts =>
+    Read.tarn.kernelHeartbeats.set opts (limit * members.size)) <|
+      Read.addWithin (.thmDecl { name, levelParams := [], type, value })
+  if let some e := failure then
+    setEnv env
+    -- Diagnose individual members only on failure. Publish none of them.
+    for (name, t, p) in members do
+      let bad ← liftCoreM <| Read.addWithin (.thmDecl { name, levelParams := [], type := t, value := p })
+      setEnv env
+      if bad.isSome then throwError "kernel rejected equation {name}"
+    throw e
+
+/-- Project a member without elaborating or reducing its equation again. -/
+def kernelPart (id group : Ident) (k : Nat) : CommandElabM Unit := do
+  let space ← getCurrNamespace
+  let src := space ++ group.getId
+  let mut type := (← getConstInfo src).type
+  let mut value := mkConst src
+  for _ in [:k] do
+    let_expr And a b := type | throwError "no member {k} of {src}"
+    value := mkApp3 (mkConst ``And.right) a b value
+    type := b
+  if type.isAppOfArity ``And 2 then
+    let (a,b) := (type.appFn!.appArg!, type.appArg!)
+    value := mkApp3 (mkConst ``And.left) a b value
+    type := a
+  let name := space ++ id.getId
+  if let some e ← liftCoreM <| Read.addWithin (.thmDecl { name, levelParams := [], type, value }) then
+    throw e
+
 private def budget : CommandElabM Nat := do
   let opts ← getOptions
   let limit := if opts.get `tarn.pageChecks false then pageBin else Obligation.bin
@@ -65,9 +114,9 @@ def savePath (name : Name) (c : Syntax) : CommandElabM Unit := do
 
 def replayPath (name : Name) : CommandElabM Bool := do
   let key := (← getCurrNamespace) ++ name
-  let some (_,c) := (paths.getState (← getEnv)).find? (·.1 == key) | return false
-  elabCommand c
-  return true
+  let saved := (paths.getState (← getEnv)).filter (·.1 == key)
+  for (_, c) in saved do elabCommand c
+  return !saved.isEmpty
 
 def missing (name : Name) : CommandElabM Bool := do
   let env ← getEnv
@@ -119,7 +168,7 @@ def valid (name : Name) (nodes graph : Expr) (size : Nat) : CommandElabM Unit :=
   schedule name (.valid ((← getCurrNamespace) ++ name) nodes graph size) .graph size
 
 private def declares (c : Syntax) : Option Name :=
-  if c[0].isToken "kernel_rfl" then some c[1].getId
+  if ["kernel_rfl", "kernel_all", "kernel_part"].any c[0].isToken then some c[1].getId
   else (c.find? (·.isOfKind ``Parser.Command.declId)).map (·[0].getId)
 
 def obligation (kind : Kind) (size : Nat) (c : Syntax) : CommandElabM Unit := do
