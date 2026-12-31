@@ -496,6 +496,7 @@ fn tx_audit_reads_every_method_of_a_long_table() {
 fn tx_audit_rejects_tampered_topic() {
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
 abbrev wrongTopic : Nat := 42
 run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
 "#,
@@ -508,6 +509,8 @@ fn tx_audit_rejects_tampered_error() {
     // The selector of another signature.
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
+open Tarn hiding dispatch
 error! Short (held : U256) (asked : U256)
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Short, ``Short.selector)
 "#,
@@ -516,6 +519,8 @@ run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Sh
     // Bytes that begin with another selector than the one that is reported.
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
+open Tarn hiding dispatch
 error! Short (held : U256) (asked : U256)
 def Other (a b : Nat) : List Nat := callData 42 [a, b]
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Other, ``Short.selector)
@@ -787,7 +792,7 @@ fn attributes_commands_and_symbols_of_lean_are_sorted() {
     const ATTRIBUTES: &str = "$ Std.Internal.tree_tac always_inline backward_defeq bitvec_to_nat bool_to_prop bv_normalize \
         cases_eliminator cbv_eval cbv_opaque class coe coe_decl computed_field congr default_instance defeq deprecated \
         deprecated_arg elab_as_elim elab_without_expected_type export expose ext external gen_constructor_elims grind grind! \
-        grind!? grind? ident implicit_reducible incremental induction_eliminator inherit_doc inline inline_if_reduce instance \
+        grind!? grind? ident impl implicit_reducible incremental induction_eliminator inherit_doc inline inline_if_reduce instance \
         instance_reducible int_toBitVec int_toBitVec_meta int_toBitVec_sym internal irreducible lia lia! lia!? lia? \
         macro_inline match_pattern method_specs method_specs_simp mvcgen_simp never_extract no_expose no_fallback noinline \
         norm_cast nospecialize partial_fixpoint_monotone payable pp_nodot pp_using_anonymous_constructor pure push_cast \
@@ -798,17 +803,17 @@ fn attributes_commands_and_symbols_of_lean_are_sorted() {
     const COMMANDS: &str = "#check #check_assertions #check_failure #check_simp #check_tactic #check_tactic_failure \
         #discr_tree_key #discr_tree_simp_key #dump_async_env_state #exit #grind_lint #guard #guard_expr #guard_msgs \
         #guard_panic #import_path #info_trees #measure_tx #print #reduce #show_deprecated_modules #synth #time #version #where \
-        #with_exporting $ ? @[ abbrev abi_struct! assert_not_exists assert_not_imported attribute class coinductive \
+        #with_exporting $ ? @[ abbrev abi_struct! buffer! assert_not_exists assert_not_imported attribute class coinductive \
         declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_decidable_int_quantifiers \
         declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred \
         declare_int_theorems declare_uint_theorems def deprecated_module deprecated_syntax deriving end end_local_scope \
         ensure_eval_expr_instance ensure_eval_term_expr_instances ensure_eval_term_instance error! event! example export \
         frame_body gen_injective_theorems% grind_annotated grind_pattern immutables! import include inductive \
         init_grind_norm init_quot instance interface! kernel_rfl local meta mutual namespace noncomputable nonrec \
-        norm_cast_add_elim omit open partial plain_kernel private protected public recall recall? recommended_spelling \
+        norm_cast_add_elim omit open packedLayout! partial plain_kernel private protected public recall recall? recommended_spelling \
         register_sym_dsimp register_sym_simp register_tactic_tag register_try?_tactic reprove reset_grind_attrs% scoped seal \
-        section set_option storage! store_traces_as struct! structure tactic_extension theorem contract tx_encoded_call \
-        tx_inline tx_segments tx_tidied unif_hint universe unlock_limits unseal variable wait_for_cancel_once_command \
+        section set_option storage! store_traces_as struct! structure table! tactic_extension theorem contract tx_encoded_call \
+        tx_actions tx_continue tx_image tx_inline tx_link tx_segments tx_tidied tx_turns unif_hint universe unlock_limits unseal variable wait_for_cancel_once_command \
         with_weak_namespace";
     // Tokens in some namespaces alone. The scan reads their characters.
     const LOCAL: &str = "+1] -[ /. <+ ~m →ₚ ⇓? ∧ₚ ⊢ₑ ⊢ₚ ⊢ₛ ⊣⊢ₛ";
@@ -919,7 +924,7 @@ fn tx_projects_may_set_only_the_listed_lake_keys() {
     refused(&lib("srcDir='../evil'"), "outside the sources of the package", &COMMANDS);
     refused(&lib("moreLeanArgs=['-Dweak.x=1']"), "key \"moreLeanArgs\" of [[lean_lib]] is not allowed", &COMMANDS);
     refused(&format!("leanOptions={{debug.x=true}}\n{good}"), "key \"leanOptions\" is not allowed", &COMMANDS);
-    for dir in ["link", "../formal/../evil", "/", "..", ".lake/../../evil"] {
+    for dir in ["link", "../src/../evil", "/", "..", ".lake/../../evil"] {
         fs::create_dir_all(formal.join(".lake")).unwrap();
         refused(&lib(&format!("srcDir='{dir}'")), "outside the sources of the package", &COMMANDS[..1]);
     }
@@ -1634,6 +1639,9 @@ fn only_the_script_of_this_tarn_fetches_ethlib() {
     let bridge = root.join("checkout/bridges/ethlib");
     fs::create_dir_all(&bridge).unwrap();
     fs::create_dir_all(root.join("checkout/formal")).unwrap();
+    for file in ["lakefile.toml", "lean-toolchain"] {
+        fs::copy(Path::new("formal").join(file), root.join("checkout/formal").join(file)).unwrap();
+    }
     fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../checkout/formal'\n").unwrap();
     let mark = root.join("ran");
     let good = ["fetch.sh", "ethlib.pin"].map(|file| (file, fs::read_to_string(Path::new("bridges/ethlib").join(file)).unwrap()));
@@ -2712,6 +2720,16 @@ fn bridged_project() -> tempfile::TempDir {
     for dir in ["library/formal", "library/bridges/ethlib/Bridge", "library/bridges/abi/SolidityABI", "src"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
+    // The entry probe checks the library before the bridge. Give it a
+    // complete local package, keeping edits to bridge files isolated.
+    let library = root.join("library/formal");
+    fs::copy("formal/Tarn.lean", library.join("Tarn.lean")).unwrap();
+    super::lifecycle::copy_tree(Path::new("formal/Tarn"), &library.join("Tarn"));
+    for dir in [".lake/build/lib/lean", ".lake/build/ir"] {
+        let cache = Path::new("formal").join(dir);
+        if cache.is_dir() { super::lifecycle::copy_tree(&cache, &library.join(dir)); }
+    }
+    fs::copy("src/project/tx-init/Main.lean", root.join("src/Main.lean")).unwrap();
     fs::copy("formal/lean-toolchain", root.join("library/formal/lean-toolchain")).unwrap();
     fs::copy("formal/lakefile.toml", root.join("library/formal/lakefile.toml")).unwrap();
     fs::copy("formal/lean-toolchain", root.join("src/lean-toolchain")).unwrap();
@@ -2726,12 +2744,13 @@ fn bridged_project() -> tempfile::TempDir {
         fs::copy(format!("bridges/abi/{name}"), root.join("library/bridges/abi").join(name)).unwrap();
     }
     fs::write(root.join("Tarn.toml"), "name='client'\nentry='dispatch'\n").unwrap();
-    fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n").unwrap();
+    fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n[[lean_lib]]\nname='Main'\n").unwrap();
     tmp
 }
 
 #[test]
 fn ethlib_audit_refuses_other_sources() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = bridged_project();
     let root = tmp.path();
     let bridge = root.join("library/bridges/ethlib");
@@ -2765,6 +2784,7 @@ fn ethlib_audit_refuses_other_sources() {
 
 #[test]
 fn ethlib_audit_refuses_projects_it_does_not_cover() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = bridged_project();
     let root = tmp.path();
     let refused = |args: &[&str], expected: &str| {
@@ -2780,8 +2800,10 @@ fn ethlib_audit_refuses_projects_it_does_not_cover() {
     refused(&["audit", "--ethlib"], "a module of the bridge to EthLib is named Bridge too");
     fs::write(root.join("src/lean-toolchain"), "leanprover/lean4:v4.35.0\n").unwrap();
     refused(&["audit", "--ethlib"], "src/lean-toolchain is leanprover/lean4:v4.35.0");
+    // With no entry specified the default is `contract`, absent here.
+    fs::copy("formal/lean-toolchain", root.join("src/lean-toolchain")).unwrap();
     fs::write(root.join("Tarn.toml"), "name='client'\n").unwrap();
-    refused(&["audit", "--ethlib"], "audit --ethlib is for stateful projects");
+    refused(&["audit", "--ethlib"], "expected a contract or a raw Tx entry at contract");
 }
 
 /// `tarn audit --ethlib` writes the name of the embedded initcode into a
