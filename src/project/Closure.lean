@@ -303,62 +303,95 @@ private def keyArg (x : FVarId) (e : Expr) : Bool :=
   let e := e.consumeMData
   e == .fvar x || ((e.isAppOf `Tarn.Address.val || e.isAppOf `Tarn.Word256.val) && e.appArg! == .fvar x)
 
-/-- A list membership, upper bound or named account restricts the key.
-    Both sides of a disjunction must restrict it. -/
-private partial def restricted (x : FVarId) (t : Expr) : Bool :=
+/-- A restriction must be independent of all keys still being quantified.
+    A cycle of equalities has no first finite bound. -/
+private partial def restricted (pending : Array FVarId) (x : FVarId) (t : Expr) : Bool :=
   let t := t.consumeMData
   let args := t.getAppArgs
-  if t.isAppOfArity ``Or 2 then restricted x args[0]! && restricted x args[1]!
-  else if t.isAppOfArity ``And 2 then restricted x args[0]! || restricted x args[1]!
+  let independent := fun (v : Expr) => !pending.any v.containsFVar
+  if t.isAppOfArity ``Or 2 then restricted pending x args[0]! && restricted pending x args[1]!
+  else if t.isAppOfArity ``And 2 then restricted pending x args[0]! || restricted pending x args[1]!
   else if t.isAppOfArity ``Membership.mem 5 then
-    args[1]!.isAppOf ``List && !args[3]!.containsFVar x && keyArg x args[4]!
+    args[1]!.isAppOf ``List && independent args[3]! && keyArg x args[4]!
   else if t.isAppOf ``LT.lt || t.isAppOf ``LE.le then
-    args.size ≥ 2 && keyArg x args[args.size-2]! && !args.back!.containsFVar x
+    args.size ≥ 2 && keyArg x args[args.size-2]! && independent args.back!
   else if let some (_,l,r) := t.eq? then
-    let named := fun a b => (keyArg x a || (a.isAppOf ``Option.some && keyArg x a.appArg!)) && !b.containsFVar x
+    let named := fun a b => (keyArg x a || (a.isAppOf ``Option.some && keyArg x a.appArg!)) && independent b
     named l r || named r l
   else false
 
-private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := {}) : MetaM (Array String) := do
+private def methodClaim (n : Name) : Bool :=
+  [`Tarn.Tx.Tx.Succeeds, `Tarn.Tx.Tx.OnSuccess, `Tarn.Tx.Tx.Keeps, `Tarn.Tx.Tx.Reverts,
+   `Tarn.Tx.Tx.RevertsWith, `Tarn.Tx.Tx.Refines, `Tarn.Tx.Tx.RefinesTotal].contains n
+
+private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := {})
+    (outer : Array FVarId := #[]) : MetaM (Array String) := do
   let e := e.consumeMData.headBeta
   if e.isForall then
     return ← forallTelescope e fun xs body => do
       let mut bad := #[]
+      let mut keys := #[]
+      let mut guards := #[]
       for x in xs do
         let t ← inferType x
         if ← isProp t then
-          bad := bad ++ (← unbounded env t seen)
+          guards := guards.push t
         else if [`Nat, `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.Word256].any t.isAppOf then
-          if ← xs.anyM (fun y => do return restricted x.fvarId! (← inferType y)) then continue
-          if usesHash env x.fvarId! body || (← xs.anyM fun y => do return usesHash env x.fvarId! (← inferType y)) then
-            bad := bad.push (toString (← ppExpr x))
-      return bad ++ (← unbounded env body seen)
+          keys := keys.push x.fvarId!
+      -- Only propagate bounds from keys already proved finite.
+      for _ in [:keys.size] do
+        let pending := outer ++ keys
+        let next := keys.filter fun x => !guards.any (restricted pending x)
+        if next.size == keys.size then break
+        keys := next
+      let pending := outer ++ keys
+      for guard in guards do
+        bad := bad ++ (← unbounded env guard seen pending)
+      for x in keys do
+        if usesHash env x body || guards.any (usesHash env x ·) then
+          bad := bad.push (toString (← ppExpr (.fvar x)))
+      return bad ++ (← unbounded env body seen pending)
   if e.isAppOf ``And || e.isAppOf ``Or || e.isAppOf ``Iff then
-    return (← unbounded env e.getAppArgs[0]! seen) ++ (← unbounded env e.getAppArgs[1]! seen)
-  if e.isAppOf ``Not then return ← unbounded env e.appArg! seen
-  if let .letE _ _ v b _ := e then return ← unbounded env (b.instantiate1 v) seen
+    return (← unbounded env e.getAppArgs[0]! seen outer) ++ (← unbounded env e.getAppArgs[1]! seen outer)
+  if e.isAppOf ``Not then return ← unbounded env e.appArg! seen outer
+  if let .letE _ _ v b _ := e then return ← unbounded env (b.instantiate1 v) seen outer
   let some n := e.getAppFn.constName? | return #[]
-  if !project env n || seen.contains n then return #[]
+  if seen.contains n || !(project env n || methodClaim n) then return #[]
   match env.find? n with
-  | some (.defnInfo d) => unbounded env (d.value.beta e.getAppArgs) (seen.insert n)
+  | some (.defnInfo d) => unbounded env (d.value.beta e.getAppArgs) (seen.insert n) outer
   | some (.inductInfo d) =>
     let mut out := #[]
     for ctor in d.ctors do
       let t := (← getConstInfo ctor).type
       let fields := e.getAppArgs[:d.numParams].foldl (fun b a => b.bindingBody!.instantiate1 a) t
-      out := out ++ (← unbounded env fields (seen.insert n))
+      out := out ++ (← unbounded env fields (seen.insert n) outer)
     return out
   | _ => return #[]
 
+/-- In a method claim the precondition is a premise even when the claim
+    itself is the conclusion. Leave ordinary postconditions alone. -/
+private partial def methodPremises (env : Environment) (body : Expr) (seen : NameSet := {}) :
+    MetaM (Array String) := do
+  let body := body.consumeMData.headBeta
+  if let .letE _ _ v b _ := body then return ← methodPremises env (b.instantiate1 v) seen
+  if body.isAppOf ``And || body.isAppOf ``Or || body.isAppOf ``Iff then
+    return (← methodPremises env body.getAppArgs[0]! seen) ++ (← methodPremises env body.getAppArgs[1]! seen)
+  let some n := body.getAppFn.constName? | return #[]
+  if methodClaim n then
+    return (← unbounded env body).map fun b => s!"{n} precondition (binder {b})"
+  if !project env n || seen.contains n then return #[]
+  let some (.defnInfo d) := env.find? n | return #[]
+  methodPremises env (d.value.beta body.getAppArgs) (seen.insert n)
+
 private def hashPremises (env : Environment) (type : Expr) : MetaM (Array String) :=
-  forallTelescope type fun xs _ => do
+  forallTelescope type fun xs body => do
     let mut found := #[]
     for x in xs do
       let t ← inferType x
       unless ← isProp t do continue
       for b in ← unbounded env t do
         found := found.push s!"{← ppExpr x} (binder {b})"
-    return found
+    return found ++ (← methodPremises env body)
 
 /-- Select only actual public theorem declarations of this module. -/
 def publicClaims (m : Name) : MetaM Unit := do
@@ -368,9 +401,14 @@ def publicClaims (m : Name) : MetaM Unit := do
   for c in env.header.moduleData[i.toNat]!.constants do
     let .thmInfo t := c | continue
     let n := t.name
-    if isPrivateName n || n.isInternalDetail || n.hasMacroScopes || isAuxRecursor env n ||
-        isNoConfusion env n || (env.getProjectionFnInfo? n).isSome then continue
-    if n.getString! == "eq_def" && env.contains n.getPrefix then continue
+    -- Mirror the build check using metadata, never a prefix or suffix of the name.
+    if isPrivateName n || isAuxRecursor env n || isNoConfusion env n ||
+        (env.getProjectionFnInfo? n).isSome || Meta.Match.isMatchEqnTheorem env n then continue
+    if n.isInternal && env.contains n.getPrefix &&
+        (declRangeExt.find? (level := .server) env n).isNone &&
+        (declRangeExt.find? (level := .exported) env n).isNone then continue
+    -- The local equation extension need not survive an asynchronous proof.
+    if isReservedName env n && (Meta.declFromEqLikeName env n).isSome then continue
     if ← withEnv env (Meta.isEqnThm n) then continue
     names := names.push n.toString
   IO.println s!"PublicClaims {(toJson (names.qsort (· < ·))).compress}"

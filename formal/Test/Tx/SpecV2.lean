@@ -17,7 +17,17 @@ theorem extensional (x y : Prop) (h : x ↔ y) : x = y := propext h
 #guard_msgs in
 axioms_within [Quot.sound] for visible extensional
 
+theorem proof_1 (x y : Prop) (h : x ↔ y) : x = y := propext h
+
+/-- error: missing public theorem SpecChecks.proof_1 in axioms_within -/
+#guard_msgs in
 axioms_within [propext, Quot.sound] for visible extensional
+
+/-- error: SpecChecks.proof_1 depends on propext, outside the allowed set -/
+#guard_msgs in
+axioms_within [Quot.sound] for proof_1 visible extensional
+
+axioms_within [propext, Quot.sound] for visible extensional proof_1
   Tarn.Tx.SlotsApart.fits Tarn.Tx.SlotsApart.«exists»
 
 end SpecChecks

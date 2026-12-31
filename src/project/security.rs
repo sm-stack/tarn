@@ -1759,10 +1759,27 @@ theorem Verified.chosen (p : Prop) : p ∨ ¬p := Classical.em p
 }
 
 #[test]
+fn claims_include_public_theorems_with_generated_looking_names() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    fs::write(tmp.path().join("src/Spec.lean"), r#"import Main
+private theorem hidden : True := True.intro
+theorem visible : True := True.intro
+theorem visible._proof_1 : True := True.intro
+theorem proof_1 (p : Prop) : p ∨ ¬p := Classical.em p
+"#).unwrap();
+    let log = tarn(tmp.path(), &["audit", "--claims", "Spec", "--strict-axioms"], false);
+    assert!(log.contains("Claim visible ") && log.contains("Claim visible._proof_1 "), "{log}");
+    assert!(!log.contains("Claim hidden "), "{log}");
+    assert!(log.contains("Claim proof_1 ") && log.contains("proof_1 rests on axioms that are not allowed"), "{log}");
+}
+
+#[test]
 fn claims_inventory_and_hash_premises() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = claims_project();
     fs::write(tmp.path().join("src/Spec.lean"), r#"import Main
+import Tarn.Tx.Claims
 open Tarn.Tx
 def key (cd : TxCall) (a : Nat) := hashPair cd a 3
 structure Global (cd : TxCall) : Prop where
@@ -1774,16 +1791,33 @@ theorem bounded (cd : TxCall) (n : Nat) (_h : ∀ a, a < n → key cd a ≠ 0) :
 theorem named (cd : TxCall) (xs : List Nat) (account : Option Tarn.Address)
     (_h : ∀ a : Tarn.Address, a.val ∈ xs ∨ account = some a → key cd a.val ≠ 0) : True := True.intro
 theorem badBound (cd : TxCall) (_h : ∀ a, key cd a < 12 → key cd a ≠ 0) : True := True.intro
+theorem diagonal (cd : TxCall) (_h : ∀ a b, a = b → key cd a ≠ 0) : True := True.intro
+theorem nested (cd : TxCall) (_h : ∀ b, True ∧ ∀ a, a = b → key cd a ≠ 0) : True := True.intro
+theorem linked (cd : TxCall) (xs : List Nat)
+    (_h : ∀ a b, a = b → b ∈ xs → key cd a ≠ 0) : True := True.intro
+def wide (cd : TxCall) (_ : Own) : Prop := ∀ a, key cd a ≠ 0
+theorem succeeds : Tx.Succeeds .any wide dispatch (fun _ _ out _ => out = [1]) := fun _ _ _ => rfl
+theorem onSuccess : Tx.OnSuccess .any wide dispatch (fun _ _ out _ => out = [1]) := fun _ _ _ => rfl
+theorem reverts : Tx.Reverts .any wide (fun _ _ => .reverts [] : Tx Unit) := fun _ _ _ => trivial
+theorem finiteCall (xs : List Nat) :
+    Tx.Succeeds .any (fun cd _ => ∀ a ∈ xs, key cd a ≠ 0) dispatch (fun _ _ out _ => out = [1]) :=
+  fun _ _ _ => rfl
 theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
 "#).unwrap();
     let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
-    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 6, "{log}");
-    assert_eq!(log.matches("hash under an unbounded binder").count(), 2, "{log}");
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 13, "{log}");
+    assert_eq!(log.matches("hash under an unbounded binder").count(), 7, "{log}");
+    for name in ["diagonal", "nested", "succeeds", "onSuccess", "reverts"] {
+        assert!(log.contains(&format!("WARNING {name} has a hash under an unbounded binder")), "{log}");
+    }
     assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
     assert!(!log.contains("Claim hidden"));
-    let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--strict-axioms"], false);
+    let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--claim", "Spec.diagonal",
+        "--claim", "Spec.succeeds", "--strict-axioms"], false);
     assert!(bad.contains("unbounded binder in premise _bad"), "{bad}");
-    tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--strict-axioms"], true);
+    assert!(bad.contains("REFUSED diagonal") && bad.contains("REFUSED succeeds"), "{bad}");
+    tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--claim", "Spec.linked",
+        "--claim", "Spec.finiteCall", "--strict-axioms"], true);
 }
 
 #[test]

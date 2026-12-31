@@ -5,10 +5,19 @@ import Lean
 namespace Tarn.Tx.Spec
 open Lean Elab Command
 
-/-- Exclude implementation details and declarations generated for inductives. -/
+/-- Tactics emit nested lemmas under the declaration being elaborated.
+    Authored declarations have their own source ranges, even with internal names. -/
+private def nestedProof (env : Environment) (n : Name) : Bool :=
+  n.isInternal && env.contains n.getPrefix &&
+    (declRangeExt.find? (level := .server) env n).isNone &&
+    (declRangeExt.find? (level := .exported) env n).isNone
+
+/-- Only skip declarations Lean identifies as private or generated.
+    Names like proof_1 are valid public claims. Keep Closure.publicClaims in sync. -/
 def publicTheorem (env : Environment) (n : Name) : Bool :=
-  !isPrivateName n && !n.isInternalDetail && !n.hasMacroScopes &&
-  !(n.getString! == "eq_def" && env.contains n.getPrefix) && !(env.getProjectionFnInfo? n).isSome && !isAuxRecursor env n && !isNoConfusion env n &&
+  !isPrivateName n && !nestedProof env n && !isAuxRecursor env n && !isNoConfusion env n &&
+  (env.getProjectionFnInfo? n).isNone && !Meta.Match.isMatchEqnTheorem env n &&
+  !(isReservedName env n && (Meta.declFromEqLikeName env n).isSome) &&
   (env.find? n).any (· matches .thmInfo _)
 
 /-- List the allowed dependencies and the complete public surface of this file. -/
