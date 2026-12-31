@@ -180,11 +180,11 @@ high-level project, divide the reading list into three categories:
 1. **Definitions reachable from the theorem statement**:
    - `Machine.lean` (487 lines: the EVM, with `Runs`, and `ended`, the end of
      a frame that does what a pure function says) over `Tx/Tree.lean` (111
-     lines: `TxCall`, `Own`, `Run`), `Lang.lean` (193 lines: `Call`, `Chain`,
+     lines: `TxCall`, `Own`, `Run`), `Lang.lean` (192 lines: `Call`, `Chain`,
      `Precompile`, signed word ops, `maskFor`, `bytesOf`, `wordsBytes`,
      `readWords` and `Outcome`), `Plain.lean` (256 lines: pure primitives and
      `Kernel.preAt`), and `Core.lean` (113 lines; imports `Plain.lean`, not
-     `Kernel.lean` or `IR.lean`). Stateful projects read the same machine.
+     `Kernel.lean`). Stateful projects read the same machine.
      `Evm.lean` is in no statement: `Check.lean` is proved against that
      stock machine, `Verified.stock` states its result, and
      `Proof/Machine.lean` takes it over (`runs_of_pins`).
@@ -192,9 +192,6 @@ high-level project, divide the reading list into three categories:
      `count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
      `Pair.result`, where slice length wraps by `n % 2^248`, and
      `RawReturn` with its `result`): only for dynamic-slice and raw returns.
-   - `IR.lean` (552 lines: internal graph IR `Op`, `Node`, `Loops`, `evalNode`,
-     `Compiled`, `outcomeOf`, and helper lemmas) — only for low-level `Build`
-     kernels, never in high-level `Verified.bytecode`.
    - For standard `contract` contracts, `Surface/Dispatch.lean` and
      `SolidityABI.AbiType` enter the `Verified.bytecode` dependency closure.
      `Verified.encodedCall` also depends on the codec in `SolidityABI.lean`
@@ -233,10 +230,10 @@ whose type does not reduce far enough to tell is refused too. Turning on an
 instance that the library has, by `open` of a namespace with `scoped` ones or
 by `let _ : C := <library instance>`, defines nothing new: it is visible in the
 source and outside this check. The
-audit also scans project sources and the nine core, IR and checker files (`Lang`, `Plain`,
-`Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
+audit also scans project sources and the eight core and checker files (`Lang`, `Plain`,
+`Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
-`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}` as well,
+`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Query,Signed,Claims,Ghost,Bundle}` as well,
 and none of them runs a command. `Tx/Field`, `Tx/Place`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
 as an unpinned module: they may define no syntax, instance or attribute.
 Only a Spec imports `Claims` and `Ghost`. But for `Schema`, which those
@@ -536,21 +533,16 @@ handler output. The EthLib layer retains its own assumptions.
   digest as a word, big end first) is checked empirically by running
   each artifact against its baseline in revm.
 
-- What a call of a function means is part of what is read of a kernel
-  written with `Build`: `applied`, `callEnv` and `loopsBelow` in
-  `IR.lean`. A function read from an ordinary Lean function adds
-  nothing to read: `@[internal]` is the reader's, and the theorem states
-  the function that calls, as written.
+- The ordered entry theorem states the function as written. The reader
+  checks the equations for any helpers it expands.
 - An ordinary function that uses a signed operation adds to what is read
   `sdivW`, `smodW`, `sltW` and `sarW` with `signed`, `isNeg` and `mag` in
   `Lang.lean`: its `Statements.lean` names them.
-- A kernel's modulus is part of what is read: `Compiled.modulus` in
-  `IR.lean` and its default `P` in `Lang.lean`, the `Mod` operations in
-  `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
-  pins it.
+- Read the default field modulus `P` in `Lang.lean` and the `Mod`
+  operations in `Plain.lean` when a contract uses field arithmetic.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
-  `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Claims,Ghost,Bundle}.lean`,
+  `Core.lean`, `DynamicReturnDef.lean` or
+  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Query,Signed,Claims,Ghost,Bundle}.lean`,
   `Tx/{Field,Place,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
@@ -638,7 +630,7 @@ measured: `docs/design/kernel-check.md`.
 
 Never hand-edit a file that says "Generated ... Do not edit": the example's
 `Consts.lean`, `Artifact.lean`, `LoopArtifact.lean`, `consts.rs` and the
-`*Tamper.lean` files. Change the generator (`Tarn.Gen`, or the example
+`*Tamper.lean` files. Change the generator (`Tarn.Tx.Generate`, or the example
 crate's `consts`) and rerun `make regen`, `make tamper` or `make consts`. Commit a derived file only when `make check` reads it and rebuilding it is
 slow: the bytecode, the witness and what the cost model says of the code
 (`<name>.gas`) under `examples/*/artifacts/` (three minutes of

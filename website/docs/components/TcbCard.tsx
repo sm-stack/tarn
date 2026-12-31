@@ -36,9 +36,9 @@ export function TcbCard() {
         <p>
           For supply-chain tamper detection, <code>tarn audit</code> pins {pinnedFiles.length} files
           under <code>formal/Tarn/</code> and enforces exact axioms{' '}
-          <code>[propext, Quot.sound]</code>. This list includes <code>Check.lean</code> and{' '}
-          <code>IR.lean</code> for build integrity even though <code>Check.lean</code> sits outside
-          the semantic TCB, plus the 20 Surface and ABI library files audited once per Tarn release. The full inventory covers {statefulPins} files. A claim report adds imported transaction
+          <code>[propext, Quot.sound]</code>. The list includes <code>Check.lean</code> for
+          build integrity. The full inventory covers {statefulPins} files.
+          A claim report adds imported transaction
           modules to the reading list when the statement reaches their definitions.
         </p>
         <table aria-label="All SHA-256 pinned files">

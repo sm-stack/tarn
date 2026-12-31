@@ -120,9 +120,9 @@ output. Reusing the same buffer requires a liveness argument.
 
 For a staged transfer, check the length prefix, word alignment,
 source and destination bounds and the restoring permutation.
-[GenHandoff](../../formal/Tarn/Gen/GenHandoff.lean) handles operations
-between transfers. [ArrLoop](../../formal/Tarn/Proof/ArrLoop.lean) handles
-the transition between array views and the accompanying bounds.
+[Transfer](../../formal/Tarn/Tx/Transfer.lean) checks jumps and table
+reads on packed pages. [Buffer](../../formal/Tarn/Tx/Buffer.lean)
+checks memory bounds and the continuation of each region.
 
 ## Satellite endpoints
 

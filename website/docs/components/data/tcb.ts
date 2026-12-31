@@ -1,5 +1,4 @@
-// Core semantic definitions and the 29 files that `tarn audit` pins by SHA-256 in every project.
-// A stateful project has 68 more pins: `src/project/pins.rs` lists them all.
+// Base and transaction pins follow src/project/pins.rs.
 
 export type PinnedFile = {
   file: string
@@ -7,7 +6,7 @@ export type PinnedFile = {
   layer: 'core' | 'abi' | 'checker' | 'surface'
 }
 
-/** Semantic TCB files for Level 1 high-level contracts (1,160 core lines + optional 58 + 148 ABI). */
+/** Semantic TCB files for Level 1 high-level contracts (1,159 core lines + optional 58 + 148 ABI). */
 export const coreFiles: PinnedFile[] = [
   {
     file: 'Machine.lean',
@@ -21,7 +20,7 @@ export const coreFiles: PinnedFile[] = [
   },
   {
     file: 'Lang.lean',
-    role: 'Call, Chain oracles, signed word ops, precompiles, byte helpers and Outcome (193 lines)',
+    role: 'Call, Chain oracles, signed word ops, precompiles, byte helpers and Outcome (192 lines)',
     layer: 'core',
   },
   {
@@ -46,20 +45,15 @@ export const coreFiles: PinnedFile[] = [
   },
 ]
 
-/** What `tarn audit` pins in a stateful project: `pinnedFiles` and 68 files more, most of them in `Tx/`. */
-export const statefulPins = 97
+/** Base and transaction pins together. */
+export const statefulPins = 94
 
-/** The 29 files pinned by SHA-256 in every project for supply-chain integrity (pinning != TCB). */
+/** Integrity pins shared by all projects. */
 export const pinnedFiles: PinnedFile[] = [
   ...coreFiles.slice(0, 6),
   {
-    file: 'IR.lean',
-    role: 'Graph IR; outside high-level TCB, used only by low-level Build kernels (552 lines)',
-    layer: 'checker',
-  },
-  {
     file: 'Check.lean',
-    role: 'Bytecode checker, proved sound once in Sound.lean; outside TCB, pinned for integrity (1,475 lines)',
+    role: 'Bytecode checker, proved sound once in Sound.lean; outside TCB, pinned for integrity (986 lines)',
     layer: 'checker',
   },
   {
@@ -90,6 +84,8 @@ export const pinnedFiles: PinnedFile[] = [
   { file: 'Surface/Buffer.lean', role: 'buffer! syntax and expansion', layer: 'surface' },
   { file: 'Surface/Table.lean', role: 'table! elaboration', layer: 'surface' },
   { file: 'Surface/Helpers.lean', role: 'Surface helper registration', layer: 'surface' },
+  { file: 'Swar/Fields.lean', role: 'Word lane field constants', layer: 'surface' },
+  { file: 'Swar/Library.lean', role: 'Packed word operations', layer: 'surface' },
   { file: 'Surface/ByteSwap.lean', role: 'Little-endian reads and byte reversal', layer: 'surface' },
 ]
 
@@ -103,7 +99,7 @@ export const outside: Outside[] = [
   },
   {
     name: 'Bytecode checker & proof generator',
-    where: 'Check.lean · Gen/',
+    where: 'Check.lean · Tx/Generate.lean',
     why: 'Check.lean is proved sound once in Sound.lean; every generated proof is replayed from scratch by the kernel.',
   },
   {

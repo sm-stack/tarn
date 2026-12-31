@@ -38,19 +38,16 @@ closure of constants reached by a statement.
 | 5 | `Types`, `Checked`, `PreludeSpec`, `Pure` in [Surface](../formal/Tarn/Surface) | `U256`, `Address`, checked arithmetic, and parameter decoders |
 | 6 | [Surface/Dispatch](../formal/Tarn/Surface/Dispatch.lean), [SolidityABI](../formal/Tarn/SolidityABI.lean) | Method selectors, parameter decoding, and canonical ABI encoding |
 
-**Stateless projects (`Pure`)** stop here, plus
-[DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) if a method returns
-`bytes`, an array, or `RawReturn`, and [IR](../formal/Tarn/IR.lean) only for
-low-level `Build` kernels. Their theorem replaces `dispatch cd pre` with
-`ended own (Outcome.of ..)`: the call terminates with the function's output and
-leaves account state unchanged.
+A lifted `Pure` entry uses the same ordered theorem as other contracts.
+Read [DynamicReturnDef](../formal/Tarn/DynamicReturnDef.lean) when the
+claim uses its dynamic return encodings.
 
 **Claims that reach ordered actions** continue in [Tx](../formal/Tarn/Tx):
 
 | Order | Files | When to read |
 | --- | --- | --- |
 | 7 | `Run`, `Actions`, `Field`, `External` | Always: storage, events, `msg.sender`, and the method dispatch table |
-| 8 | `Calls`, `Query`, `Place`, `Signed`, `Recover` | When used: external calls and bytes, read-only `Query` methods, nested ABI values, signed integers, and `ecrecover` |
+| 8 | `Calls`, `Query`, `Place`, `Signed` | When used: external calls and bytes, read-only `Query` methods, nested ABI values, signed integers, and `ecrecover` |
 | 9 | `ImageDef`, `Bundle` | When used: constructors or immutables, or a contract split into facets |
 | 10 | `Std` | The `Tarn.Tx.Std` helpers (`Ownable`, `ReentrancyGuard`, `SafeERC20`) that the contract calls |
 | 11 | `Answers`, `Claims`, `Ghost` | Only when reviewing specifications in `Spec.lean` |
