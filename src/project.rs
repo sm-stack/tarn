@@ -85,6 +85,8 @@ struct Project {
     raw: bool,
     #[serde(skip)]
     fast: bool,
+    #[serde(skip)]
+    cache: Option<cache::Cache>,
     /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
     /// that one module can import the witnesses of several projects.
     namespace: Option<String>,

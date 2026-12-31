@@ -82,6 +82,7 @@
 //! Budget is the estimated number of additional bytes for expansion.
 mod frame_plan;
 mod project;
+mod whole;
 mod schedules;
 mod scout;
 
@@ -181,6 +182,7 @@ fn on_disk<T>(result: std::io::Result<T>, doing: &str, path: &Path) -> T {
 }
 
 fn remove(path: &str) {
+    whole::record(path.as_ref(), None);
     if Path::new(path).exists() {
         on_disk(std::fs::remove_file(path), "remove", path.as_ref());
     }
@@ -201,6 +203,7 @@ fn make_dir(path: &str) {
 /// Write an output, in a directory that may not exist yet.
 fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
     let path = path.as_ref();
+    whole::record(path, Some(data.as_ref()));
     let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
     on_disk(made.and_then(|()| std::fs::write(path, data)), "write", path)
 }
@@ -1969,6 +1972,7 @@ fn main() {
             println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
         Some("lean") => {
+            whole::run(&args);
             let phase = Phase::start("Rust layout");
             if phase.is_some() { codegen::start_counting(); }
             or_refuse(codegen::slots::join());

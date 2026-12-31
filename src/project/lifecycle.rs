@@ -88,13 +88,14 @@ fn a_fast_tx_export_is_for_testing_only() {
 
     // Act and assert: neither proof-only nor a successful Forge test
     // promotes a development layout to a deployable one.
-    tarn(&project, &["build", "--fast"], true);
+    assert!(tarn(&project, &["build", "--fast"], true).contains("First layout:"));
     refused();
     fs::remove_dir_all(project.join("src/.lake")).unwrap();
     tarn(&project, &["build", "--proof-only"], true);
     refused();
     assert!(!project.join("src/.lake/exported").exists());
     let log = tarn(&project, &["test", "--fast"], true);
+    assert!(log.contains("Tested the first layout"), "{log}");
     assert!(log.contains("[PASS] testIncrement()"), "{log}");
     refused();
 
@@ -398,7 +399,7 @@ fn the_tutorial_works_to_the_letter() {
     edit(&project.join("src/Main.lean"), &line("contract", method.to_owned()));
     edit(&project.join("test/Mycounter.t.sol"), &|text| Some(format!("{}\n{test}\n}}\n", text.trim_end().strip_suffix('}')?)));
     let log = shell(&project, again);
-    assert!(log.contains("Verified mycounter") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
+    assert!(log.contains("Tested unproved bytes") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
 
     // 4. Prove something about it.
     fs::write(project.join("src/Spec.lean"), format!("{spec}\n")).unwrap();
@@ -679,4 +680,31 @@ fn tx_sources_finds_a_git_dependency() {
     }
     refused(&format!("{fork} is not in the history of main or of a release"));
     assert!(!formal.join(".lake/packages").exists());
+}
+
+#[test]
+fn a_test_export_is_refused_by_deploy() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "counter", "--local"], true);
+    let project = tmp.path().join("counter");
+    let files = ["ICounter.sol", "CounterDeploy.sol"].map(|f| project.join("out").join(f));
+    let marked = |p: &std::path::PathBuf| fs::read_to_string(p).unwrap().starts_with("// UNPROVED: written by tarn test.");
+    let stamp = project.join("src/.lake/exported");
+
+    let log = tarn(&project, &["test"], true);
+    assert!(log.contains("Tested unproved bytes of the full search") && !log.contains("Verified counter"), "{log}");
+    assert!(!stamp.exists() && project.join("src/.lake/tested").exists());
+    assert!(files.iter().all(marked));
+    assert!(tarn(&project, &["deploy", "41"], false).contains("Run 'tarn build'"));
+    let graph = project.join("out/Witness.graph");
+    fs::remove_file(&graph).unwrap();
+    let again = tarn(&project, &["test"], true);
+    assert!(!graph.exists() && !again.contains("Building counter first"), "{again}");
+
+    let log = tarn(&project, &["test", "--verified"], true);
+    assert!(log.contains("Verified counter") && stamp.is_file(), "{log}");
+    assert!(!files.iter().any(marked));
+    assert!(tarn(&project, &["test"], true).contains("Testing the proved build"));
+    assert!(tarn(&project, &["deploy", "41"], true).contains("Script ran successfully"));
 }

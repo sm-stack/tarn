@@ -756,3 +756,34 @@ fn tx_schedules_match_across_worker_counts() {
     assert!(trace.contains("first layout") && !trace.contains("each method"));
     assert!(!dir.join("1/Witness.lean").exists());
 }
+
+#[test]
+fn a_warm_whole_code_is_the_cold_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, "effect Param(0) -\nW 4\nU 0\neffect SStore 0 1 2\neffect Back 3\nO 4\n").unwrap();
+    let cache = root.join("cache");
+    let run = |name: &str, cached: bool, verify: bool, scout: &str| {
+        let out = root.join(name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("lean").arg(&graph).arg(&out).args(["Witness", "--scout", scout])
+            .env_remove("TARN_TIME").env_remove("TARN_CACHE");
+        if cached { command.env("TARN_CACHE", &cache); }
+        if verify { command.env("TARN_CACHE_VERIFY", "1"); }
+        let log = command.output().unwrap();
+        assert!(log.status.success(), "{log:?}");
+        let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+            let e = e.unwrap();
+            (e.file_name(), fs::read(e.path()).unwrap())
+        }).collect();
+        (files, log.stdout, log.stderr)
+    };
+    for (i, limit) in ["24576", "1"].into_iter().enumerate() {
+        let cold = run(&format!("cold{i}"), false, false, limit);
+        assert_eq!(cold, run(&format!("first{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("warm{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("verified{i}"), true, true, limit));
+    }
+    assert_eq!(fs::read_dir(cache.join("codes")).unwrap().count(), 2);
+}

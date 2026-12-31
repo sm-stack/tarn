@@ -155,9 +155,12 @@ too, and adds the frames of every case with their gas.
 
 ### Test a stateful project
 
-With a contract with storage, `tarn test` runs `forge test`. It builds and proves the
-contract first if the source changed since the last build, so the tests are
-always of proved bytes. The source is `Tarn.toml` and what `Main.lean` and
+With a contract with storage, `tarn test` runs `forge test`. It reuses the proved
+build when current. After an edit it searches all layouts and tests unproved
+bytes. Each test Solidity export says UNPROVED. Run `tarn test --verified` to
+require a proof or `tarn build` to replace the export before deployment.
+`tarn test --fast` uses only the first layout, so gas and size may differ.
+See [incremental builds](design/incremental.md) for cache controls. The source is `Tarn.toml` and what `Main.lean` and
 `Statements.lean` import. An edit of a Spec that they do not import asks for no
 build, and `tarn test` does not check that Spec either. What follows `--` goes to Forge, `--trace` is its
 `-vvvv` and `--fuzz N` its `--fuzz-runs N`:
