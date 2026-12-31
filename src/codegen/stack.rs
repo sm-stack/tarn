@@ -274,9 +274,7 @@ fn search_moves(
             let Some((current, cost)) = nodes.get(at) else {
                 continue;
             };
-            stack.clear();
-            stack.extend_from_slice(current);
-            if matches(&stack, op) && legal(&stack, op, need, mem) {
+            if matches(current, op) && legal(current, op, need, mem) {
                 goals.push(at);
                 last = last.min(depth + opt.slack);
                 continue;
@@ -287,6 +285,8 @@ fn search_moves(
             if depth >= last || nodes.len() >= MOVE_LAYOUTS {
                 continue;
             }
+            stack.clear();
+            stack.extend_from_slice(current);
             let len = stack.len();
             for (k, &(slot, takes, gas, _)) in loads.iter().enumerate() {
                 if stack.iter().filter(|&&s| s == slot).take(takes).count() < takes {
