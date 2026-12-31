@@ -95,10 +95,10 @@ private def forced : CommandElabM (Option Nat) := do
     files that evaluate it. No proof does, and one too deep for the compiler
     stays without code: `trace.Tarn.segments` says why. Returns whether it
     has some. -/
-private def addLiteral (id : Ident) (type x : Expr) (run := false) : CommandElabM Bool := do
+private def addLiteral (id : Ident) (type : Expr) (x : Thunk Expr) (run := false) : CommandElabM Bool := do
   let name := (← getCurrNamespace) ++ id.getId
   if (← getEnv).contains name then return !isNoncomputable (← getEnv) name
-  let value := ShareCommon.shareCommon x
+  let value := ShareCommon.shareCommon x.get
   let decl := .defnDecl {name, levelParams := [], type, value, hints := .regular 0, safety := .safe}
   liftTermElabM <| addDecl decl
   unless run && (← forced).isNone do
@@ -603,7 +603,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         discard <| addLiteral (mkIdent (x.getId.appendAfter what)) (mkConst type) (mkConst (here ++ (named k what).getId))
           (run := entry.runs)
   let type := mkApp (mkConst ``List [0]) (mkConst ``Block)
-  discard <| addLiteral names type ((List.range n).foldr
+  discard <| addLiteral names type (Thunk.mk fun _ => (List.range n).foldr
     (fun k t => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Block) (mkConst (here ++ (named k "Block").getId)) t)
     (mkApp (mkConst ``List.nil [0]) (mkConst ``Block))) (run := entry.runs)
   discard <| addLiteral infos (mkApp (mkConst ``Trie) (mkConst ``Info)) (toExpr (index (blocks.reverse.map (·.2))))
@@ -667,7 +667,6 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
 /-- `bytecode`, from a proof that `code`, the bytes of `account`, does what
     the entry of `src` says. -/
 private def addClaims (src : Name) (source account l : Ident) (large : Bool) (does : Term) : CommandElabM Unit := do
-  if ← Resume.partly then Resume.stop
   let bytecode := mkIdent `bytecode
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   -- What is stated names the code itself.
@@ -716,6 +715,13 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   unless ← Resume.missing `bytecode do throwErrorAt source "a module imported here has stated bytecode already"
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   Read.finishLink src
+  let given : Option (Array Ident) := names.map fun xs => xs.raw[1].getSepArgs.map (⟨·⟩)
+  let ids := #[source,runtime,w,l,states]
+  let resolved ← ids.mapM fun x => liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
+  let args := resolved ++ ids.map (·.getId) ++
+    (match given with | none => #[] | some xs => #[`labels] ++ xs.map (·.getId))
+  if let some (large,proof) ← Resume.joinProof args then
+    return ← addClaims src source runtime l large proof
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
   let read := src ++ `read
   let value : CommandElabM Entry := liftTermElabM <| Read.entryValue read
@@ -754,7 +760,6 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
       pure {entry with same}
   let (body,flow) := (entry.name,entry.value.body)
   let count := flow.methods.length
-  let given : Option (Array Ident) := names.map fun xs => xs.raw[1].getSepArgs.map (⟨·⟩)
   let labels ← match given,asked with
     | some xs,_ => pure xs
     | none,some (_,t) => orderedNames source src t flow none
@@ -781,6 +786,10 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let xs ← if !(← getEnv).contains blocks then pure [(.stop,{entry := cut 0 []})] else liftTermElabM do
     let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
     unsafe Term.evalTerm (List (Exit × Info)) (mkApp (mkConst ``List [0]) type) (mkCIdent blocks)
-  addClaims src source account l large (← addBlocks entry w l runtime labels witness (← evalBytes account) xs split)
+  let proof ← addBlocks entry w l runtime labels witness (← evalBytes account) xs split
+  if ← Resume.partly then
+    Resume.finish args large proof
+    Resume.stop
+  addClaims src source account l large proof
 
 end Tarn.Tx.DAG
