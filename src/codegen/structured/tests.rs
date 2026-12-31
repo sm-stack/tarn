@@ -301,6 +301,29 @@ fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
 }
 
 #[test]
+fn a_larger_spill_peak_must_pay_for_itself_on_each_return() {
+    let (_, _, mut old) = laid(summing(false));
+    old.whole.returns = vec![80, 120];
+    old.whole.reverts.clear();
+    old.top = 32;
+    old.memory_end = 32;
+    old.memory = memory_gas(1);
+    old.gas = 123;
+    let mut new = old.clone();
+    new.code.pop();
+    new.top = 64;
+    new.memory_end = 64;
+    new.memory = memory_gas(2);
+    new.gas = 116;
+    new.whole.returns = vec![78, 110];
+    assert!(!new.fits_memory(&old));
+    new.whole.returns[0] = 77;
+    assert!(new.fits_memory(&old));
+    new.grows = true;
+    assert!(!new.fits_memory(&old));
+}
+
+#[test]
 fn only_dominating_spills_stay_parked_below_the_transient_area() {
     let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, below: 0, cost: 0, code: None };
     let mut bytes = vec![];

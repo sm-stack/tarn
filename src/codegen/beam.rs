@@ -160,7 +160,7 @@ fn evict(
             // A distant read gives the slot on the stack to more intervening
             // instructions. Charge repeated reloads against that benefit.
             let distance = next(v);
-            let penalty = if opt.remat {
+            let penalty = if opt.price_spills {
                 super::objective::Residency(opt).spill(MemoryMap::slot(opt.kept_from, slot.into()), need[v as usize])
             } else { 1 };
             Some(((distance as u128 * u128::from(u64::MAX)) / penalty.max(1), std::cmp::Reverse(penalty), distance, at))

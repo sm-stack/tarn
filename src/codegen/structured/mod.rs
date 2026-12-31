@@ -672,11 +672,27 @@ impl Structured {
         if opt.hot { self.hot_cost(opt) < old.hot_cost(opt) } else { self.improves(old) }
     }
 
-    /// Require a strict improvement without increasing memory, code,
+    /// Reusing slots can give a slow layout the lowest peak. For fixed
+    /// frames compare expansion gas as well as instruction costs. Require
+    /// every returning path to pay for any increase in the peak. Dynamic
+    /// buffers and unlinked frames still need the original space bound.
+    fn fits_memory(&self, old: &Self) -> bool {
+        if self.memory_end <= old.memory_end && self.top <= old.top { return true; }
+        let extra = self.memory.saturating_sub(old.memory);
+        !self.grows && !old.grows && !self.objects && !old.objects
+            && self.memory > 0 && self.memory_end <= self.top
+            && self.code.len() < old.code.len() && self.gas < old.gas
+            && self.whole.succeeding().next().is_some()
+            && self.whole.nowhere_dearer(&old.whole)
+            && self.whole.succeeding().zip(old.whole.succeeding())
+                .all(|(a, b)| u64::from(a).saturating_add(extra) <= u64::from(b))
+    }
+
+    /// Require a strict improvement without increasing code,
     /// returning path or turn costs. See no_way_dearer for failures.
     pub fn improves(&self, old: &Self) -> bool {
-        self.code.len() <= old.code.len() && self.memory_end <= old.memory_end
-            && self.top <= old.top && self.gas_at <= old.gas_at && self.gas <= old.gas
+        self.code.len() <= old.code.len() && self.fits_memory(old)
+            && self.gas_at <= old.gas_at && self.gas <= old.gas
             && self.loops_at.len() == old.loops_at.len()
             && self.loops_at.iter().zip(&old.loops_at).all(|(a, b)| a.1 <= b.1)
             && (self.gas < old.gas || self.code.len() < old.code.len() || self.turns != old.turns)
@@ -754,7 +770,7 @@ impl Structured {
     /// allowed is spent once from there, not again by each layout kept.
     pub fn improves_ways(&self, old: &Self, first: &Method, objective: &Objective) -> bool {
         (objective.shared || self.whole.succeeding().next().is_some())
-            && self.memory_end <= old.memory_end && self.top <= old.top
+            && self.fits_memory(old)
             && self.methods.len() == old.methods.len()
             && self.whole.allowed(&old.whole, first, objective)
             && self.total(objective) < old.total(objective)

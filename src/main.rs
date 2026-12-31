@@ -986,11 +986,14 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     let dispatches = [(true, false, false, "pressure"), (false, false, false, "plain"), (true, true, false, "bare pressure"), (false, true, false, "bare plain"), (true, false, true, "sunk pressure"), (false, false, true, "sunk plain")];
     let rounds = [false, true].into_iter().filter(|&idle| late || !idle).flat_map(|idle| dispatches.map(|dispatch| (idle, dispatch)))
         .filter(|&(idle, (_, _, sink, _))| idle || sink == late);
+    // A cheaper layout found in this round must not suppress a later
+    // dispatch with a different entry stack in the same round.
+    let previous = laid.kept;
     for (idle, (pressure, bare, sink, dispatch)) in rounds {
         // Constants go below the forks after the dispatch that is best without,
         // and with every form: one arm that gets dearer there refuses them all.
         if sink && !(constants && laid.kept.is_none_or(|kept| kept.0 == pressure)) { continue; }
-        if either && !sink && laid.kept.is_some_and(|kept| kept != (pressure, bare, sink)) { continue; }
+        if either && !sink && previous.is_some_and(|kept| kept != (pressure, bare, sink)) { continue; }
         let trial = |arm_forms| codegen::Options { pressure, bare, sink, shapes: false, trim: either, arm_forms, ..*opt };
         // The form that is the dispatch's own is form 0.
         let own = if pressure { 5 } else { 1 };

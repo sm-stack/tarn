@@ -284,7 +284,6 @@ fn scheduled(
         p,
         &Options {
             pressure: false,
-            remat: false,
             ..*opt
         },
         tidy,
@@ -312,10 +311,12 @@ pub(super) fn schedule(
     if !closed && opt.places == 0 { return scheduled(ops, beam, need, p, opt, tidy); }
     let mut left = need.clone();
     let start = work_done();
-    let usual = scheduled(ops, beam.clone(), need, p, opt, tidy);
+    // A failed beam triggers frame-wide spill recovery. Replacing it
+    // locally can suppress a cheaper layout of the entire frame.
+    let mut states = scheduled(ops, beam.clone(), need, p, opt, tidy)?;
     let spent = work_done().saturating_sub(start);
-    if work_done() >= opt.limit || !closed && usual.as_ref().is_ok_and(|states| states.iter().all(|s| s.top == 0)) {
-        return usual;
+    if work_done() >= opt.limit || !closed && states.iter().all(|s| s.top == 0) {
+        return Ok(states);
     }
 
     let mut plan = Vec::with_capacity(ops.len());
@@ -332,18 +333,20 @@ pub(super) fn schedule(
         for v in run.iter().flat_map(Op::values) { left[v as usize] -= 1; }
     }
     if closed { changed |= stage_inputs(&mut plan); }
-    if !changed && !opt.remat { return usual; }
+    if !changed && opt.places == 0 { return Ok(states); }
     let trial = Options {
         pressure: false,
-        remat: true,
+        // Change one decision per trial. For a new order retain the
+        // ordinary eviction policy, so a different victim cannot hide
+        // the gain. If the order is unchanged, vary the victim instead.
+        price_spills: !changed,
         limit: opt.limit.min(work_done().saturating_add(spent)),
         ..*opt
     };
     for v in plan.iter().flat_map(Op::values) { left[v as usize] += 1; }
-    let Ok(other) = run_with(&plan, beam, &mut left, p, &trial, tidy) else { return usual };
-    if work_done() > trial.limit { return usual; }
-    *need = left;
-    let Ok(mut states) = usual else { return Ok(other) };
+    let Ok(other) = run_with(&plan, beam, &mut left, p, &trial, tidy) else { return Ok(states) };
+    if work_done() > trial.limit { return Ok(states); }
+    debug_assert_eq!(*need, left);
     let price = Residency(opt);
     // The beam charges the emitted tail (including mandatory table
     // reads), any rematerialized operands, and the actual spill traffic.
