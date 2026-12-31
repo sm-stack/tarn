@@ -1014,7 +1014,7 @@ impl Project {
             return self.cut(asked, &weights, &methods, &trace, size);
         }
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
-        if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
+        if methods.is_empty() && trace.contains("\n  [fit]   0x") {
             // The names are for the reader alone, and asking takes a second.
             methods = self.methods().unwrap_or_default();
         }
@@ -1376,8 +1376,8 @@ revert = ""
         assert_eq!(said, trace.replace("[fit]   0x69fe0e2d", "[fit]   setFee(uint256)"));
         assert_eq!(with_names(trace, &[]), trace);
 
-        let trace = "  [region] none: a loop in 0x69fe0e2d, 0x00000001, 0x69fe0e2d";
-        assert_eq!(with_names(trace, &methods), "  [region] none: a loop in setFee(uint256), 0x00000001, setFee(uint256)");
+        let trace = "  [region] calls in 0x69fe0e2d, 0x00000001, 0x69fe0e2d";
+        assert_eq!(with_names(trace, &methods), "  [region] calls in setFee(uint256), 0x00000001, setFee(uint256)");
     }
 
     #[test]

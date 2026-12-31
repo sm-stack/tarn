@@ -48,14 +48,14 @@ bytes:
 	grep -q '^def asks' bytes/src/Witness.lean
 	cd bytes/src && lake env lean ../Mutants.lean
 
-# Within the limit an entry with a loop has no region, and the build says why.
+# Try shared code beside a loop even when the original code would fit.
 # Under 500 B, which no other build of it meets, the script that `tarn build`
 # leaves finds one. The same script under 450 B says what takes the bytes.
 FITTED = cd loop/src && lake env lean --run .lake/TxExport.lean $(abspath $(TARN)) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530
 
 loop:
 	cd loop && ../$(TARN) build --runs $(RUNS) --opt size --no-verify
-	grep -q "region. none: a loop in 0x" loop/out/Witness.trace
+	test -f loop/out/Shared.region.graph
 	$(FITTED) --fit 450 > ../out/over.log
 	grep -q "B before any code is shared" loop/out/over.log
 	$(FITTED) --fit 500

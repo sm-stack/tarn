@@ -31,8 +31,8 @@ weight on `extSloads` the build asks for it first, and
 [Mutants.lean](bytes/Mutants.lean) changes what a method writes in that entry.
 
 [loop](loop) has a method that sums words in a loop and then enters the region
-with the sum. An entry with a loop has a region only over its limit of bytes, so
-the Makefile builds this one under 500 B, where no other build of it fits, and
+with the sum. The Makefile also builds it under 500 B, where only the
+shared layout fits, and
 [Mutants.lean](loop/Mutants.lean) changes the loop of the entry. [Parts.lean](loop/Parts.lean)
 has the entry with the region checked in parts, as a large one is, and another state
 at each cut refused.

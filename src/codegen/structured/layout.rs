@@ -886,6 +886,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         minus, delayed: HashMap::new(),
         ordered: b.ordered,
         direct_returns,
+        return_slot: frame.as_ref().filter(|_| direct_returns && turn.is_none()).and_then(|(_, end)| end.last().copied()),
         here: usize::MAX,
         asides: b.asides(),
         leads: b.open.iter().map(|(&id, buffer)| (id, (buffer.start, buffer.lead))).collect(),
@@ -1191,15 +1192,20 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
             e.steps = 1;
             end.iter().for_each(|&v| need[v as usize] += 1);
             let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1, ..initial }, &mut need)?;
-            let at = e.region(0, at, &mut need, tail, Some(end))?;
-            if direct_returns {
-                let mut ways = vec![at.cost + 8];
-                e.stray(&mut ways);
-                e.whole.returns = ways;
+            if direct_returns && matches!(low.ops[low.outputs[0] as usize], LOp::Ite(..)) {
+                // The loop continuation emits RET at the Back instruction.
+                e.region(0, at, &mut need, tail, None)?.cost as u64
+            } else {
+                let at = e.region(0, at, &mut need, tail, Some(end))?;
+                if direct_returns {
+                    let mut ways = vec![at.cost + 8];
+                    e.stray(&mut ways);
+                    e.whole.returns = ways;
+                }
+                e.cut("RET");
+                e.code.push(0x56);
+                at.cost as u64 + 8
             }
-            e.cut("RET");
-            e.code.push(0x56);
-            at.cost as u64 + 8
         }
     };
 

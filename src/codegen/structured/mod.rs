@@ -1130,6 +1130,8 @@ struct Emitter<'a> {
     compact: bool,
     ordered: bool,
     direct_returns: bool,
+    /// The return address is invariant across every turn in a procedure.
+    return_slot: Option<u32>,
     /// The operation laid out last, and where a word can wait at each one while
     /// a buffer is open (`Builder::asides`).
     here: usize,

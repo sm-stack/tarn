@@ -621,7 +621,7 @@ impl Emitter<'_> {
         let (first, next) = (first.words(), next.words());
         let target: Vec<u32> = turn.stack.iter()
             // Around a loop in a side of a join lies what is read after both.
-            .map(|v| first.iter().position(|x| x == v).map(|j| next[j]).or((!self.met.is_empty() && need[*v as usize] > 0).then_some(*v)).ok_or("a word at a head that no turn keeps"))
+            .map(|v| first.iter().position(|x| x == v).map(|j| next[j]).or(((!self.met.is_empty() || self.return_slot == Some(*v)) && need[*v as usize] > 0).then_some(*v)).ok_or("a word at a head that no turn keeps"))
             .collect::<Result<_, _>>()?;
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);

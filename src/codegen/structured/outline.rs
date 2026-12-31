@@ -3,12 +3,9 @@
 //! from: a helper that was inlined at several places is found where its copies
 //! were laid out alike.
 //!
-//! First, `factor_loops` recovers common helpers in nested loops.
-//! `opt = "size"` shares all the rest (`outline`). A build for gas shares no more,
-//! unless it may cost a call more (`max_regress`) or is over the limit of a
-//! deployed code (`fit`). Then a copy is shared where its bytes are worth
-//! more than the gas of the calls that pass it (`Objective::gain`), and one
-//! that hot methods pass stays in place.
+//! The loop trial prices repeated code with the observed method weights
+//! and trip counts. It may keep one use inline while sharing colder sites.
+//! The size objective and the deployment limit can justify further calls.
 //!
 //! A stretch of code is entered from above and left at its end. It may hold
 //! branches whose arms revert, end the call or come back to it. One copy
@@ -31,8 +28,8 @@
 //! `unify.rs` gives a body to copies that were laid out in different ways. A
 //! build over the limit tries those first.
 //!
-//! No loop goes into a body and no body calls another. Nothing here is
-//! trusted: the checker follows each use through the shared code.
+//! A loop may move when its header is private and the return slot is
+//! invariant on every back edge. The checker follows each use of the code.
 use super::*;
 use super::passes::{weights, Passes};
 use super::unify::Shapes;
@@ -332,16 +329,12 @@ impl Structured {
         program.passed(self, &weights);
         // A failed selector lookup never reaches the loop.
         let calls = weights[..self.methods.len()].iter().sum::<u64>().max(1);
-        // Only nested loops have repeated helpers to recover here. A
-        // single long loop is not evidence of nesting.
-        if !self.heat.heads.values().any(|lp| !lp.parents.is_empty())
-            || !program.kinds.iter().any(|p| p.turns && p.heat > calls) { return None; }
         let shapes = Shapes::of(&program);
         let done = program.share(&mut Sharing {
             objective: *objective, calls, left: None,
             work: 0, paid: vec![Paid::default(); self.methods.len()], unify: Some(&shapes),
         });
-        if done.unified == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
+        if done.bodies == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
         self.take(&program, done, None).ok().flatten()
     }
 
@@ -767,11 +760,13 @@ impl Program {
     }
 
     /// Whether two jumps from `i` lead to the same: a place of both copies
-    /// further on, one end that both have, or arms apart that are the same.
+    /// at the same offset, one end that both have, or identical separate arms.
     #[allow(clippy::type_complexity)]
     fn targets(&self, (p, q): (usize, usize), i: usize, (x, y): (usize, usize), out: &mut (Vec<(Range, Range)>, Vec<usize>), depth: usize) -> bool {
         let (a, b) = (self.dest[x], self.dest[y]);
-        if a > p + i && b > q + i && a - p == b - q && a < q {
+        // A local back edge is a reference to an already matched label.
+        // The entire loop must move, including its private header (alone).
+        if a >= p && b >= q && a - p == b - q && a < q {
             out.1.push(a - p + 1);
             return true;
         }
@@ -1214,7 +1209,11 @@ impl Carry<'_> {
                     (None, Some((above, swaps))) => Here { above, swaps },
                     (None, None) => return None,
                 });
-                out.push(Step { item: item.clone(), above: here.map(|h| h.above) });
+                // Remember fallthrough even if the first jump to this label
+                // appears later in the body.
+                let state = here?;
+                self.known.insert(label, (state.above, state.swaps));
+                out.push(Step { item: item.clone(), above: Some(state.above) });
                 at += 1;
                 continue;
             }
@@ -1225,7 +1224,12 @@ impl Carry<'_> {
                 if now.above < test { self.lower(out, now, test, false)?; }
                 let inside = (self.copy.from..self.copy.from + self.len).contains(&self.program.dest[label]);
                 let arm = self.copy.apart.iter().find(|r| r.start == self.program.dest[label]).cloned();
-                if let Some(&(above, _)) = self.known.get(&label) {
+                if let Some(&(above, swaps)) = self.known.get(&label) {
+                    // The call surcharge is paid once. Do not introduce
+                    // stack moves on a cycle or change the header layout.
+                    if self.program.dest[label] <= at && (now.above - test != above || now.swaps != swaps) {
+                        return None;
+                    }
                     let by = above.checked_sub(now.above - test)?;
                     if by > 0 && test > 0 { return None; }
                     self.lower(out, now, by, false)?;
@@ -1538,11 +1542,41 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_loop_and_a_place_entered_from_elsewhere_stay() {
+    fn two_cold_sites_share_while_the_hot_copy_stays_inline() {
+        let mut p = program("6001 6002 6003 00");
+        p.by = vec![0, 1, 2, 2];
+        p.kinds = [1, 1000, 1].map(|heat| Passes { heat, returns: true, ..Default::default() }).to_vec();
+        let objective = Objective::gas(&Options { runs: 100, byte_gas: 200, ..Options::default() });
+        let trial = Sharing { objective, ..Sharing::all(&objective) };
+        let (_, kept) = p.worth(&[0, 1, 2], &[(100, 24); 3], 108, &trial).unwrap();
+        assert_eq!(kept, [0, 2]);
+    }
+
+    #[test]
+    fn private_loops_can_return_to_independent_callers() {
+        // Both copies count down and add the same constant once per turn.
+        // The accumulated value and counter stay above the return slot.
+        let body = |k| format!("6004 h{k}: 90 7f112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00 01 90 6001 90 03 80 @h{k} 57 50");
+        let text = format!("5f35 {} {} {RETURN}", body(0), body(1));
+        let (out, done) = outlined(&text, &[words(&[1]), words(&[255])], 2);
+        assert_eq!((done.bodies, done.calls), (1, 2));
+        assert_eq!(out.steps.iter().filter(|s| s.item.op() == 0x57).count(), 1);
+    }
+
+    #[test]
+    fn a_loop_with_an_external_entry_cannot_move() {
+        let p = program("5f35 @head 57 6004 head: 6001 90 03 80 @head 57 50 00");
+        let head = p.dest[pushed(&p, 0)];
+        let copy = Copy { from: head, apart: vec![] };
+        assert!(!p.alone(&copy, p.steps.len() - head));
+    }
+
+    #[test]
+    fn a_second_entry_to_the_loop_keeps_both_headers_in_place() {
         // The JUMPDEST in the middle of the second copy has another way in.
         let run = "6b112233445566778899aabbcc 01 6002 02";
         let looped = |k: usize| format!("h{k}: 6001 90 03 {run} 80 @h{k} 57 {run}");
-        let text = format!("5f35 {} {} {RETURN}", looped(0), looped(1));
+        let text = format!("5f35 80 @h1 57 {} {} {RETURN}", looped(0), looped(1));
 
         let mut program = program(&text);
         let before = program.steps.iter().filter(|step| step.item.op() == 0x57).count();

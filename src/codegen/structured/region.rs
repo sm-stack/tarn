@@ -7,7 +7,7 @@
 //! What a region runs on is not checked here: the checker follows it for each
 //! depth it is entered at (`formal/Tarn/Tx/Cfg.lean`).
 use super::*;
-use crate::graph::Effect::{Back, Param};
+use crate::graph::Effect::{Back, Head, Param, Select};
 
 /// The number that stands for a region where a function has one of its own.
 pub(super) const NUMBER: usize = usize::MAX;
@@ -24,6 +24,24 @@ pub struct Callee {
 /// The frame of a region and what its callers know of it.
 pub type Entered<'a> = (&'a Structured, Callee);
 
+/// A counted loop owns its closing Select. Its continuation is the false
+/// arm, even when the graph ends with several such nested selections.
+fn goes_back(low: &Lowered) -> bool {
+    let &[mut id] = low.outputs.as_slice() else { return false };
+    loop {
+        match low.ops[id as usize] {
+            LOp::Effect(Back, ..) => return true,
+            LOp::Effect(Select, args, Some(head)) if matches!(low.ops[head as usize], LOp::Effect(Head, ..)) => {
+                let words = args.words();
+                let &[_, _, next] = words.as_slice() else { return false };
+                if next >= id { return false; }
+                id = next;
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// How many arguments `low` takes if it is a region, which goes back at its
 /// last operation and nowhere else.
 pub(super) fn arguments(low: &Lowered) -> Result<Option<usize>, LayoutError> {
@@ -31,7 +49,7 @@ pub(super) fn arguments(low: &Lowered) -> Result<Option<usize>, LayoutError> {
     let args = at(|op| matches!(op, LOp::Effect(Param(_), ..)));
     match (at(|op| matches!(op, LOp::Effect(Back, ..))), args) {
         (0, 0) => Ok(None),
-        (1, _) if matches!(low.outputs[..], [last] if matches!(low.ops[last as usize], LOp::Effect(Back, ..))) => Ok(Some(args)),
+        (1, _) if goes_back(low) => Ok(Some(args)),
         _ => Err("a region has one end, and only a region has parameters".into()),
     }
 }

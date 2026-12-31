@@ -160,14 +160,9 @@ def oversized (args scout : List String) (optimize : List String → IO Unit) (s
     `Witness.graph` and what else is of the source stay those of the source.
     Where the checker does not follow a body for copies laid out in different
     ways, the build is made `again` without them. -/
-partial def region (strict : Bool) (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool)
+partial def region (strict : Bool) (args : List String) (optimize : List String → IO Unit) (start : Start)
     (find : Finder) (again : Bool := false) : IO (Option Nat) := do
   let result ← try
-    -- Under the limit an entry with a loop stays as it is.
-    let loops := (Tarn.Tx.DAG.Asking.looped start.entry).map named
-    if !over && !loops.isEmpty then
-      IO.println s!"  [region] none: a loop in {", ".intercalate loops}"
-      return none
     let first ← match ← find [] with
       | .ok (some made) => pure made
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
@@ -205,7 +200,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
   if unified && !again then
     IO.println s!"  [region] again without bodies for copies laid out in different ways. The checker did not follow the code: {result}"
     (← IO.getStdout).flush
-    return ← region strict (args ++ ["--unify","0"]) optimize start over find true
+    return ← region strict (args ++ ["--unify","0"]) optimize start find true
   IO.println s!"  [region] not used: {result}"
   (← IO.getStdout).flush
   return none
@@ -244,8 +239,8 @@ def main (args : List String) : IO Unit := do
   let (entry,graph) ← timed "Lean export (lowerMany)" fun _ =>
     IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
   let source : Start := {entry, graph}
-  -- Code is shared whatever a call pays for size, or over the limit of a
-  -- deployed code. A region runs in no code that has an image after it.
+  -- The optimizer prices shared code against the inline candidate under
+  -- the requested objective. A region cannot precede an embedded image.
   let fast := args.contains "--fast"
   let small := (args.dropWhile (· != "--small"))[1]? == some "1"
   let build (start : Start) : IO (Option Nat) := do
@@ -279,7 +274,8 @@ def main (args : List String) : IO Unit := do
       return some a.body.methods.length
     let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region (args : List String) := if !fast && image.isEmpty && (small || over) then region strict args optimize start over find else pure none
+    let trial := small || over || a.body.methods.length ≥ 3
+    let region (args : List String) := if !fast && image.isEmpty && trial then region strict args optimize start find else pure none
     if !fast && !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args

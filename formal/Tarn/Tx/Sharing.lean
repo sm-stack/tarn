@@ -1,5 +1,5 @@
 /- Finds steps that several ways through an entry share and makes a region of
-   them, for `opt = "size"`. Nothing here is trusted: `Mirror` compares each
+   them. Nothing here is trusted: `Mirror` compares each
    entry with the one before it, and `Regions` puts the calls back.
 
    There are three steps. `rejoin` gives a `choose` whose arms both go on
@@ -10,8 +10,8 @@
    A region starts at a step and has whole steps of one way, a `branch` with
    all of its arms among them. It ends where the last one goes on. Its
    parameters are the words and the hashes from before it. What else it reads
-   it computes again. A loop is in no region and calls none, and bytes of any
-   length are in none either: their method keeps them as they are, and what
+   it computes again. A counted loop can move as a whole. Bytes of any
+   length stay in their method, and what
    comes before and after them can be shared. -/
 import Tarn.Tx.Mirror
 import Tarn.Tx.Tidying
@@ -92,7 +92,7 @@ def flow : Tree → Flow
 
 /-- The effect of the first step. -/
 def first : Tree → Option Nat
-  | .step _ at_ .. | .meet _ _ _ _ _ at_ .. => some at_
+  | .step _ at_ .. | .meet _ _ _ _ _ at_ .. | .loop _ at_ .. => some at_
   | _ => none
 
 /-- Where its nodes start. -/
@@ -104,13 +104,14 @@ def low : Tree → Nat
 /-- What follows the first `n` steps. -/
 def past : Nat → Tree → Tree
   | 0,t => t
-  | n+1,.step _ _ _ _ t | n+1,.meet _ _ _ _ _ _ _ t => t.past n
+  | n+1,.step _ _ _ _ t | n+1,.meet _ _ _ _ _ _ _ t | n+1,.loop _ _ _ _ t _ => t.past n
   | _,t => t
 
 /-- The first node after the first step. -/
 def after : Tree → Nat
   | .step _ at_ more .. => at_+more+1
   | .meet _ _ _ _ _ at_ words _ => at_+words+1
+  | .loop _ _ _ _ t _ => t.low
   | t => t.low
 
 end Tree
@@ -292,18 +293,26 @@ private partial def emit (stands : Bool) : (n : Option Nat) → Tree → Emit (N
       closes.forM within_
       return (← (closes.getLast?.map moved).getD (pure e),f.then_ p)
     | .loop lo head h a b at_ => do
-      unless stands do throw "a loop in a region"
+      unless stands do
+        for i in reads (.loop h .pass .pass) do
+          if i < lo then need i
       let through (lo hi : Nat) : Emit Unit := do for i in [lo:hi] do
         if (← readThe Source).nodes[i]? matches some (.wvar _) then discard <| told i else pure_ i
       through lo (max (head+1) (h.test+1))
       let f ← renamed (.loop h .pass .pass)
       let test ← moved h.test
       let (x,p) ← arm a
-      let (y,q) ← arm b
+      let (y,q) ← if n.isNone then arm b else do
+        let o ← get
+        let result ← next b
+        modify fun u => {u with last := o.last}
+        pure result
       let .loop h _ _ := f | throw "no loop"
       return (← effect "Select" [test,x,y] (some at_),.loop h p q)
     | .next lo at_ f => do
-      unless stands do throw "a turn ends in a region"
+      unless stands do
+        for i in reads f do
+          if i < lo then need i
       for i in [lo:at_+1] do
         if (← readThe Source).nodes[i]? matches some (.wvar _) then discard <| told i else pure_ i
       return (← moved at_,← renamed f)
@@ -438,9 +447,9 @@ private def madeIn : Tree → List Nat
 /-- The steps of one way between two forks. Each has what follows it. -/
 private def runs : Tree → (steps : Array Tree) → List (Array Tree)
   | t,xs => match t with
-    | .step _ _ _ _ r | .meet _ _ _ _ _ _ _ r => runs r (xs.push t)
+    | .step _ _ _ _ r | .meet _ _ _ _ _ _ _ r | .loop _ _ _ _ r _ => runs r (xs.push t)
     | .fork _ _ _ a b _ => xs :: runs a #[] ++ runs b #[]
-    | .mark r | .bytes _ _ _ _ _ r | .loop _ _ _ _ r _ => xs :: runs r #[]
+    | .mark r | .bytes _ _ _ _ _ r => xs :: runs r #[]
     | _ => [xs]
 
 /-- A step without its nodes. -/
@@ -448,6 +457,7 @@ private def shape (t : Tree) : Flow :=
   Tidying.Flow.map (fun _ => 0) (match t with
     | .step _ _ _ f _ => f
     | .meet _ _ i a b _ _ _ => .branch i a.flow b.flow .pass
+    | .loop _ _ h a _ _ => .loop h a.flow .pass
     | t => t.flow)
 
 /-- What is found of a region while its steps are compared at all of its
@@ -496,8 +506,15 @@ private partial def alongside (src : Array Kernel.Node) (starts : List Nat) (n :
   | some (.step ..) => do
     let steps ← ts.mapM fun | .step _ _ _ f r => pure (f,r) | _ => throw "other steps"
     see (steps.map (·.1)); bind (steps.map (·.1)); on (steps.map (·.2))
-  | some (.last ..) => do
-    let ends ← ts.mapM fun | .last _ _ f => pure f | _ => throw "other steps"
+  | some (.loop ..) => do
+    let loops ← ts.mapM fun | .loop _ _ h a b _ => pure (h,a,b) | _ => throw "other steps"
+    let heads := loops.map fun (h,_,_) => Flow.loop h .pass .pass
+    see heads
+    bind heads
+    alongside src starts none (loops.map (·.2.1))
+    on (loops.map (·.2.2))
+  | some (.last ..) | some (.next ..) => do
+    let ends ← ts.mapM fun | .last _ _ f | .next _ _ f => pure f | _ => throw "other steps"
     see ends; bind ends
   | some (.fork ..) => do
     let forks ← ts.mapM fun | .fork _ _ i a b _ => pure (i,a,b) | _ => throw "other steps"
@@ -537,11 +554,12 @@ private def fewest := 3
     all steps beside it that are the same there. Of several the one that saves
     most. -/
 private def choose (src : Array Kernel.Node) (t : Tree) : Option Sites := Id.run do
-  let all := (runs t #[]).toArray.filter (·.any (· matches .meet ..))
+  let anchor (step : Tree) := step matches .meet .. | .loop ..
+  let all := (runs t #[]).toArray.filter (·.any anchor)
   let mut groups : Array (Flow × Array (Array Tree × Nat)) := #[]
   for r in all do
     for i in [0:r.size] do
-      if (r.getD i .hole) matches .meet .. then
+      if anchor (r.getD i .hole) then
         let s := shape (r.getD i .hole)
         match groups.findIdx? (·.1 == s) with
         | some k => groups := groups.modify k fun (s,xs) => (s,xs.push (r,i))
@@ -659,7 +677,8 @@ def split (a : Entry) (lines : Array String) (s : Sites) : Except String Split :
 /-- Whether a call is what `p` starts with: only the region and the names of
     its parameters have nodes from `base` on. -/
 def begins (base : Nat) : Flow → Bool
-  | .choose .. | .loop .. | .method _ => false
+  | .loop h _ _ => base ≤ h.i
+  | .choose .. | .method _ => false
   | p => let (xs,ys) := Tidying.named (p.then_ .pass); (xs ++ ys).any (base ≤ ·)
 
 private abbrev Pairs := Array (Nat × Nat)
@@ -849,6 +868,7 @@ private def fence : Nat → Tree → Flow
   | 0,t => .method t.flow
   | n+1,.step _ _ _ f r => f.then_ (fence n r)
   | n+1,.meet _ _ i a b _ _ r => .branch i a.flow b.flow (fence n r)
+  | n+1,.loop _ _ h a r _ => .loop h a.flow (fence n r)
   | _,t => t.flow
 
 /-- A flow with a mark wherever a block starts, since what is known of the bits
@@ -861,7 +881,7 @@ private def fenced (s : Sites) (t : Tree) : Bool × Flow :=
   | .meet lo hi i a b j m r => let (x,p) := fenced s r; begun (.meet lo hi i a b j m r) (x,.branch i a.flow b.flow p)
   | .mark r => let (x,p) := fenced s r; (x,.method p)
   | .bytes _ _ _ _ f r => let (x,p) := fenced s r; (x,f.then_ p)
-  | .loop _ _ h a r _ => let (x,p) := fenced s r; (x,.loop h a.flow p)
+  | .loop lo k h a r j => let (x,p) := fenced s r; begun (.loop lo k h a r j) (x,.loop h a.flow p)
   | .fork _ _ i a b _ =>
     let ((x,p),(y,q)) := (fenced s a,fenced s b)
     if x || y then (true,.choose i (.method p) (.method q)) else (false,.choose i p q)
@@ -885,7 +905,7 @@ partial def find (a : Entry) (lines : Array String) (under : List Nat := []) : E
       -- Only the `branch`es in the region are wanted.
       let inside := (places s.starts t).flatMap fun t =>
         let rec made : Nat → Tree → List Nat
-          | n+1,.step _ _ _ _ r => made n r
+          | n+1,.step _ _ _ _ r | n+1,.loop _ _ _ _ r _ => made n r
           | n+1,.meet _ _ _ a b k _ r => k :: all a ++ all b ++ made n r
           | _,_ => []
         made s.steps t

@@ -1161,7 +1161,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut helpers = None;
     let trial = if ordered && opt.unify && !opt.small && opt.max_regress == 0
         && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
-            .filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))).nth(1).is_some() {
+            .any(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..))) {
         kernel.try_structured(&codegen::Options { fast: true, ..*opt }, 0, "loops")
             .and_then(|(mut built, words)| {
                 let before = built.linked().len();

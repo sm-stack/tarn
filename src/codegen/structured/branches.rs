@@ -1089,6 +1089,16 @@ impl<'a> Emitter<'a> {
             if let LOp::Effect(crate::graph::Effect::Pass(to), ..) = self.low.ops[last] {
                 return self.pass(to, at, need, join, falls);
             }
+            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Back, ..)) {
+                // The exit of the last loop goes straight back to the caller.
+                // A jump to a common epilogue would be another exit of the block.
+                let end = [self.return_slot.ok_or("no return address at the loop exit")?];
+                let at = self.settle(at, need, |stack| stack == end, Some(&end))?;
+                self.cut("RET");
+                self.code.push(0x56);
+                join.costs.push(at.cost + 8);
+                return Ok(());
+            }
             let cost = self.return_tail(last).ok_or("expected a terminal return")?;
             use crate::graph::{Effect::*, Taker};
             if matches!(self.low.ops[last], LOp::Effect(Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert), ..)) {

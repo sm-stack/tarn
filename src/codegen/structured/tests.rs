@@ -2504,7 +2504,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
-        heat: Heat::default(), orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
+        heat: Heat::default(), orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false, return_slot: None,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), feet: &HashMap::new(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: &[0; 4], within: vec![vec![0, 1, 2, 3]], laid: vec![vec![(0, 3)]], arms: &HashMap::from([(3, (1, 2))]),
@@ -4244,6 +4244,22 @@ fn entered(callers: &str, region: &str, args: usize) -> (Structured, Callee, Str
     let (low, words) = lowered_with_stops(callers, true);
     let opt = Options { region: Some(callee), ..Options::default() };
     (region, callee, emit_structured(&low, &words.places, &opt, 0).unwrap())
+}
+
+#[test]
+fn a_procedure_can_end_after_its_loop() {
+    let body = "U 0\nU 4\neffect Carry - 0\nU 1\nwadd 2 3\neffect Head 2 2\nS 2 1\n\
+        effect SStore 5 2 4\neffect Carry 7 4\neffect Next 8 8\neffect Back 5\neffect Select 5 6 9 10\nO 11\n";
+    let (region, callee, mut built) = entered("effect Enter -\neffect Enter 0\neffect Return 1\nO 2\n", body, 0);
+    built.outline(&Objective::size(&Options::default()), Some((&region, callee))).unwrap().unwrap();
+    let mut world = evmrun::World::new(&built.linked());
+    let (out, _) = world.transact(Default::default(), U256::ZERO, &[]);
+    assert!(out.is_success());
+    let slots = world.storage(evmrun::TARGET);
+    for i in 0..4u64 {
+        assert_eq!(slots.get(&U256::from(i)), Some(&U256::from(i + 1)));
+    }
+    assert_eq!(slots.len(), 4);
 }
 
 #[test]

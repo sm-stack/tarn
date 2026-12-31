@@ -1,7 +1,6 @@
 /- A region beside a method with a loop. Four methods enter `touch`, and
    `spread` after its loop. No region goes into the loop, and the methods share
-   theirs all the same. An entry with a loop gets a region only over the limit
-   of its bytes, so the Makefile builds this one under a limit made up there. -/
+   theirs both under the deployment limit and when the code already fits. -/
 import Tarn
 
 open Tarn hiding dispatch
