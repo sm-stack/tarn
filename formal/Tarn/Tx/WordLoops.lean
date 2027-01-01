@@ -419,6 +419,9 @@ private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
 
 private partial def carrySizes (sizes : Extents) (init next : Expr) : MetaM Extents := do
   if init.isAppOfArity ``tableWord 2 then
+    -- Only an allocation can seed this list. Before it we are in
+    -- Flow.checkIn, which does not learn Buffer.readFacts on a read.
+    if sizes.isEmpty then return sizes
     let xs := init.getArg! 0
     if xs.hasFVar || xs.hasMVar || xs.hasLooseBVars then return sizes
     let some n ← tableHigh xs | return sizes
@@ -442,6 +445,20 @@ private def outerRead (e : Expr) : Option Expr := do
     turn := turn.bindingBody!
   _root_.guard (turn.isAppOfArity ``Link.leave 3 && (turn.find? (·.isAppOf ``_root_.ite)).isNone)
   turn.find? fun z => tableRead z && !z.hasLooseBVars && z.appArg!.isFVar
+
+/-- Ordinary Flow has neither the buffer's loop-index fact nor its
+    table-result facts. Bound the selected index explicitly. The two
+    occurrences of n can be distinct graph nodes, so Bounds.select
+    cannot always recognize the clamp as a minimum. -/
+private theorem flowLiteral (a : Array Nat) (i n : Nat) (len : a.toList.length = n)
+    (small : a.toList.all (Nat.blt · W) = true) (k : U256 → Link.Entry) :
+    k ⟨StdDo.uncheckedRead a i, table_lt a i small⟩ =
+      (tableWord (a.toList ++ [0]) (choose (wlt i n) (wmod i n) n) >>= k) := by
+  refine (guardedLiteral a i n len small k).trans ?_
+  by_cases h : i < n
+  · rw [wmod, ite_eq_right (Nat.ne_of_gt (Nat.zero_lt_of_lt h)), Nat.mod_eq_of_lt h]
+  · rw [wlt, ite_eq_right h]
+    rfl
 
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
@@ -477,14 +494,15 @@ private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Opt
         else if z.isAppOfArity ``table_lt 3 && z.getArg! 0 == a && z.getArg! 1 == i then some bound
         else none
       mkLambdaFVars #[y] body
-    if indirect i then
+    if indirect i || sizes.isEmpty then
       let size := mkApp2 (mkConst ``Array.size [0]) (mkConst ``Nat) a
       let some length ← getNatValue? (← withTransparency .all <| whnf size)
         | throwError "a table has no literal length"
       if indexHigh (← getEnv) sizes 8 i ≥ length then
         let n := mkRawNatLit length
         let len ← mkEqRefl n
-        return some (← resultOf (mkApp6 (mkConst ``guardedLiteral) a i n len small k))
+        let rule := if sizes.isEmpty then ``flowLiteral else ``guardedLiteral
+        return some (← resultOf (mkApp6 (mkConst rule) a i n len small k))
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
       z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then

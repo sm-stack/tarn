@@ -752,6 +752,20 @@ fn word_loop_table_indices_use_the_largest_entry_including_the_boundary() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn unbuffered_nested_tables_keep_the_checked_index() {
+    let graph = prove_word_loop("    let offsets : Array Nat := #[1, 2, 3, 5, 7]
+    let table : Array Nat := #[7, 6, 5, 4, 3, 2, 1, 0]
+    let mut acc := loadWord 0
+    for i in [0:5] do
+      acc := acc + table[offsets[i]]
+    return [acc]
+");
+    assert!(!graph.contains("effect Open"), "{graph}");
+    assert!(graph.contains("effect Data(7,6,5,4,3,2,1,0,0)"), "{graph}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn word_loop_binds_a_shared_table_read_before_the_inner_head() {
     let graph = prove_word_loop("    let widths : Array Nat := #[1, 2, 4, 2, 8]
     let counts : Array Nat := #[0, 3, 4, 5, 1]
