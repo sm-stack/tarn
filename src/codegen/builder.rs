@@ -143,27 +143,31 @@ fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
     for (id, op) in low.ops.iter().enumerate() {
         let LOp::Effect(effect, _, before) = *op else { continue };
         if let Open(base) = effect {
-            active[id] = Some((buffers.len(), false));
-            buffers.push(Buffer { start: id, base: base.into(), first: usize::MAX, end: id, lead: 0, places: 0 });
+            active[id] = Some(buffers.len());
+            let buffer = Buffer { start: id, base: base.into(), first: usize::MAX, end: id, lead: 0, places: 0 };
+            buffers.push((buffer, false));
             continue;
         }
-        let Some((index, table)) = before.and_then(|prev| active[prev as usize]) else { continue };
-        let table = table || matches!(effect, ZeroWords | Peek);
-        active[id] = Some((index, table));
-        let buffer = &mut buffers[index];
+        let Some(index) = before.and_then(|prev| active[prev as usize]) else { continue };
+        active[id] = Some(index);
+        // A turn can be the first to read a table initialized by Put.
+        // Keep that fact on the opening shared by the head, its back
+        // edges and the continuation, even across nested turns.
+        let (buffer, table) = &mut buffers[index];
+        *table |= matches!(effect, ZeroWords | Peek);
         if let Built(_, span) = effect {
             buffer.lead = buffer.lead.max(32 * span.stored());
         }
         // A table may survive until a scalar exit, even past its last Peek.
         if matches!(effect, Built(..) | Over(_))
-            || table && (matches!(effect, Next(_) | Quit(_) | Finish) || effect.exits())
+            || *table && (matches!(effect, Next(_) | Quit(_) | Finish) || effect.exits())
         {
             buffer.end = id;
         }
         if !matches!(effect, Built(..) | Over(_)) { buffer.first = buffer.first.min(id); }
     }
     // Expand each interval once, even for a long chain of borrowers.
-    for buffer in buffers.into_iter().filter(|b| b.end > b.start) {
+    for (buffer, _) in buffers.into_iter().filter(|(b, _)| b.end > b.start) {
         open.extend((buffer.start..=buffer.end).map(|id| (id, buffer)));
     }
     open
@@ -840,7 +844,11 @@ impl<'a> Builder<'a> {
         // All operations in the buffer must respect the same held words.
         // A redraw may reserve up to one EVM stack, once per open buffer.
         let mut windows = HashMap::new();
-        self.open.iter().filter(|(&id, buffer)| id != buffer.end).map(|(&id, buffer)| {
+        self.open.iter().filter(|(&id, buffer)| {
+            // A final Next still has to restore the stack for another
+            // turn, even when the exit path opens a different buffer.
+            id != buffer.end || matches!(self.low.ops[id], LOp::Effect(crate::graph::Effect::Next(_), ..))
+        }).map(|(&id, buffer)| {
             let slots = windows.entry(buffer.start).or_insert_with(|| {
                 let held = self.under.get(&buffer.start);
                 let end = if self.free { usize::MAX } else { (buffer.base - buffer.lead) / 32 };

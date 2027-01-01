@@ -477,6 +477,74 @@ fn borrowing_a_suffix_keeps_the_table_reserved_between_and_after_hashes() {
 }
 
 #[test]
+fn a_final_back_edge_keeps_its_table_when_the_exit_opens_another_buffer() {
+    use crate::graph::Effect::Next;
+    let (low, _) = lowered_with_stops(
+        "U 0\nU 1\nU 20\neffect Open(32) -\neffect Put 3 2 1\neffect Carry 4 0\neffect Head 5 5\n\
+         S 5 1\neffect Peek 6 2\nwadd 5 8\neffect Carry 8 9\neffect Next 10 10\n\
+         effect Open(0) 6\neffect ReturnBytes(0,0,0) 12 0\neffect Select 6 7 11 13\nO 14\n", true);
+    let builder = Builder::new(&low, &Options::default());
+    let edge = low.ops.iter().position(|op| matches!(op, LOp::Effect(Next(_), ..))).unwrap();
+    assert_eq!(builder.open[&edge].end, edge);
+    assert_eq!(&*builder.asides(std::iter::empty())[&edge], &[0]);
+}
+
+#[test]
+fn a_first_peek_in_a_turn_reserves_the_table_through_deep_back_edge_spills() {
+    use crate::graph::Effect::{Next, Return};
+    let lay = |base: usize, under: bool| {
+        // Put initializes the table without ZeroWords. The loop reads it
+        // twice, reversing 19 carried words between reads, beyond SWAP16.
+        let mut text = vec!["U 0".into(), "U 1".into(), "U 2".into(), "U 63".into(), format!("U {base:x}")];
+        let mut line = |s: String| { text.push(s); text.len() - 1 };
+        let open = line(format!("effect Open({base}) -"));
+        let put = line(format!("effect Put {open} 4 3"));
+        let index = line(format!("effect Carry {put} 0"));
+        let mut state = vec![index];
+        for k in 5..24 {
+            let word = line(format!("U {k:x}"));
+            state.push(line(format!("effect Carry {} {word}", state.last().unwrap())));
+        }
+        let result = line(format!("effect Carry {} 0", state.last().unwrap()));
+        state.push(result);
+        let names = |xs: &[usize]| xs.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
+        let head = line(format!("effect Head {result} {}", names(&state)));
+        let test = line(format!("S {index} 2"));
+        let read = line(format!("effect Peek {head} 4"));
+        let inc = line(format!("wadd {index} 1"));
+        let next = line(format!("effect Carry {read} {inc}"));
+        let last = line(format!("effect Carry {next} {read}"));
+        state.pop();
+        state[0] = next;
+        state[1..].reverse();
+        state.push(last);
+        let turn = line(format!("effect Next {last} {}", names(&state)));
+        let done = line(format!("effect Return {head} {result}"));
+        let fork = line(format!("effect Select {head} {test} {turn} {done}"));
+        line(format!("O {fork}"));
+        let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+        let opt = Options { places: 32, mends: true, under, beam: 1, ..Options::default() };
+        let builder = Builder::new(&low, &opt);
+        let edge = low.ops.iter().position(|op| matches!(op, LOp::Effect(Next(_), ..))).unwrap();
+        assert!(matches!(low.ops[builder.open[&edge].end], LOp::Effect(Return, ..)));
+        emit_structured(&low, &words.places, &opt, 0).unwrap()
+    };
+
+    // Four words suffice on entry. The back edge needs more, and used
+    // to write the fifth directly over the table at byte 128.
+    let trial = lay(128, true);
+    let [Raise { buffer: 0, base, .. }] = trial.under[..] else { panic!("{:?}", trial.under) };
+    assert!(base > 128);
+    let built = lay(base, false);
+    assert!(built.under.is_empty());
+    let (out, trace) = evmrun::World::new(&built.linked()).profile(&[]);
+    assert_eq!(out.output, U256::from(99).to_be_bytes::<32>());
+    let edge = trace.steps.windows(2).position(|w| w[1].0 < w[0].0).unwrap();
+    let body = trace.steps[edge + 1].0;
+    assert!(trace.steps[..edge].iter().any(|s| s.0 >= body && s.1 == 0x52));
+}
+
+#[test]
 fn fixed_tables_reserve_their_words_until_a_scalar_return() {
     let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
     let mut builder = Builder::new(&low, &Options::default());
