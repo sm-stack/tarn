@@ -414,6 +414,19 @@ private partial def carrySizes (sizes : Extents) (init next : Expr) : MetaM Exte
   if let some n ← extent sizes init then return (next,n) :: sizes
   return sizes
 
+/-- Scalar substitution has already erased the let that named the read.
+    Recover its outer scope for a straight-line turn indexed by an enclosing
+    range variable. Never pull a branch, a mutable buffer or a turn-local
+    index across the head. A zero-trip loop still pays for this read. -/
+private def outerRead (e : Expr) : Option Expr := do
+  _root_.guard (e.isAppOfArity ``Link.loop 5)
+  let mut turn := e.getArg! 3
+  for _ in [:3] do
+    _root_.guard turn.isLambda
+    turn := turn.bindingBody!
+  _root_.guard (turn.isAppOfArity ``Link.leave 3 && (turn.find? (·.isAppOf ``_root_.ite)).isNone)
+  turn.find? fun z => tableRead z && !z.hasLooseBVars && z.appArg!.isFVar
+
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
 private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
@@ -434,7 +447,8 @@ private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Opt
     let k ← withLocalDeclD `cell (← inferType x) fun y => do
       mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
     resultOf (← mkAppM rule (args.push k))
-  if let some x := use.find? fun z => tableRead z && !z.hasLooseBVars then
+  let table := use.find? fun z => tableRead z && !z.hasLooseBVars
+  if let some x := table <|> outerRead e then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     let a := x.appFn!.appArg!
     let i := x.appArg!

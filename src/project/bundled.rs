@@ -712,6 +712,28 @@ fn word_loop_bounds_are_strict_for_both_loads_and_stores() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_binds_a_shared_table_read_before_the_inner_head() {
+    let graph = prove_word_loop("    let widths : Array Nat := #[1, 2, 4, 2, 8]
+    let counts : Array Nat := #[0, 3, 4, 5, 1]
+    let mut xs := Array.replicate 8 (0 : Nat)
+    let mut acc := loadWord 0
+    for i in [0:5] do
+      let stride := 2 + widths[i]
+      let bits := (1 <<< (8 * widths[i])) - 1
+      for _ in [0:(counts[i] &&& 7)] do
+        acc := (acc &&& bits) + stride
+        xs[i] := xs[i] + acc
+    return [acc + xs[3]]
+");
+    let heads: Vec<_> = graph.match_indices("effect Head ").map(|(i, _)| i).collect();
+    assert_eq!(heads.len(), 2);
+    let table = "effect Data(1,2,4,2,8)";
+    assert_eq!(graph.matches(table).count(), 1);
+    assert!(graph[heads[0]..heads[1]].contains(table), "{graph}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn a_deep_loop_parks_invariant_array_reads_once() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = project();
