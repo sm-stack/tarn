@@ -120,12 +120,17 @@ impl Packing<'_> {
         };
         let mut offers = Vec::new();
         let mut reads = BTreeMap::<usize, (u64, usize)>::new();
-        let mut cost = 0u64;
+        // Accumulate only penalties that survive selection. Subtracting
+        // an upgrade from a saturated sum loses other hot sites.
+        let mut fixed = 0u64;
+        let mut penalties = 0u64;
         let mut offer = |item, gas: u64, bytes: usize| {
             let saving = u128::from(gas) * u128::from(opt.runs);
             let price = u128::from(opt.byte_gas) * bytes as u128;
             if !opt.small && saving > price {
                 offers.push((item, gas, bytes, saving - price));
+            } else {
+                penalties = penalties.saturating_add(gas);
             }
         };
         for &(start, end, _, _) in &page.blocks {
@@ -154,7 +159,6 @@ impl Packing<'_> {
                         _ => 12,
                     };
                     let gas = visits.saturating_mul(penalty);
-                    cost = cost.saturating_add(gas);
                     totals.shortened += 1;
                     offer(Item::Push(pc), gas, extra);
                 }
@@ -165,7 +169,7 @@ impl Packing<'_> {
                         0x37 => 29, // two swaps and a shift
                         _ => 0,
                     };
-                    cost = cost.saturating_add(visits.saturating_mul(delta));
+                    fixed = fixed.saturating_add(visits.saturating_mul(delta));
                 }
                 pc = after;
             }
@@ -174,7 +178,6 @@ impl Packing<'_> {
             if picks.local.contains(&base) {
                 continue;
             }
-            cost = cost.saturating_add(gas);
             offer(Item::Table(base), gas, self.extents[&base] - saved);
         }
         // Compare ratios without rounding the cheaper choices to zero.
@@ -192,10 +195,10 @@ impl Packing<'_> {
             let need =
                 bytes + usize::from(matches!(item, Item::Table(_)) && picks.local.is_empty());
             if need > room {
+                penalties = penalties.saturating_add(gas);
                 continue;
             }
             room -= need;
-            cost = cost.saturating_sub(gas);
             match item {
                 Item::Push(pc) => {
                     picks.plain.insert(pc);
@@ -214,7 +217,10 @@ impl Packing<'_> {
         }
         totals.plain += picks.plain.len();
         totals.local += picks.local.len();
-        totals.overhead = totals.overhead.saturating_add(cost);
+        totals.overhead = totals
+            .overhead
+            .saturating_add(fixed)
+            .saturating_add(penalties);
         Ok(picks)
     }
 }

@@ -1397,6 +1397,43 @@ mod tests {
     }
 
     #[test]
+    fn restoring_one_saturated_literal_still_charges_the_other() {
+        let mut code = vec![0x5b];
+        for k in [3, 5] {
+            code.extend(push_bytes((U256::from(k) << 120) + U256::ONE));
+            code.push(0x50);
+        }
+        code.extend([0x36, 0x61, 0, 0, 0x57, 0x5f, 0x5f, 0xf3]);
+        let opt = Options {
+            runs: 1,
+            byte_gas: 1,
+            ..Options::default()
+        };
+        let pack = |limit| {
+            pack_frame(
+                &loop_heat(5, 0, u64::MAX),
+                &opt,
+                0,
+                &code,
+                &[],
+                &[],
+                32,
+                0,
+                limit,
+            )
+            .unwrap()
+        };
+        let tight = pack(code.len() - 1);
+        assert_eq!(tight.pages.len(), 1);
+        assert_eq!(
+            tight.pages[0].code.iter().filter(|&&b| b == 0x6f).count(),
+            1
+        );
+        assert_eq!(tight.overhead, u64::MAX);
+        assert_eq!(pack(code.len()).overhead, 0);
+    }
+
+    #[test]
     fn another_page_has_to_pay_for_its_transfer() {
         let mut code = [0x5f, 0x50].repeat(70);
         let head = code.len();
