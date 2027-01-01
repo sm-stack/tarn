@@ -139,7 +139,17 @@ fn scheduled<T, E: std::fmt::Debug>(result: Result<T, E>) -> Option<T> {
         .ok()
 }
 
-fn body(g: &FGraph, shape: &[FNode], copies: &[Copy], opt: &Options) -> Option<Body> {
+// A failed group does not preclude sharing the others. Preserve the
+// redraw request in case no alternative ultimately fits.
+fn frame(result: Result<Structured, LayoutError>, scratch: &mut Option<LayoutError>) -> Option<Structured> {
+    scheduled(result.inspect_err(|e| {
+        if matches!(e, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
+            *scratch = Some(e.clone());
+        }
+    }))
+}
+
+fn body(g: &FGraph, shape: &[FNode], copies: &[Copy], opt: &Options, scratch: &mut Option<LayoutError>) -> Option<Body> {
     let first = copies.first()?;
     let mut graph = FGraph::over(g.modulus);
     let mut params = Vec::new();
@@ -178,7 +188,7 @@ fn body(g: &FGraph, shape: &[FNode], copies: &[Copy], opt: &Options) -> Option<B
         moved[k] = graph.node(n);
     }
     let output = graph.node(effect(Back, moved.last().copied(), &[]));
-    let built = scheduled(unit(
+    let built = frame(unit(
         &Projection {
             graph,
             output,
@@ -189,7 +199,7 @@ fn body(g: &FGraph, shape: &[FNode], copies: &[Copy], opt: &Options) -> Option<B
             region: None,
             ..*opt
         },
-    ))?;
+    ), scratch)?;
     if !built.data.is_empty() || !built.relocs.is_empty() || built.code.len() < 32 {
         return None;
     }
@@ -216,6 +226,7 @@ pub(super) fn layout(
     rows: &[Site],
     parent: Option<&Projection>,
     opt: &Options,
+    scratch: &mut Option<LayoutError>,
 ) -> Option<Local> {
     if rows.len() < 2 || !g.loops.is_empty() {
         return None;
@@ -264,7 +275,7 @@ pub(super) fn layout(
         if copies.len() < 2 || frames.len() >= 1023 {
             continue;
         }
-        let Some(frame) = body(g, &key, &copies, opt) else {
+        let Some(frame) = body(g, &key, &copies, opt, scratch) else {
             continue;
         };
         for c in copies {
@@ -299,14 +310,14 @@ pub(super) fn layout(
             .filter_map(|&(orig, id)| Some((orig, *caller.ids.get(&id)?)))
             .collect();
     }
-    let mut built = scheduled(scheduled_unit(
+    let mut built = frame(scheduled_unit(
         &caller,
         &Options {
             region: Some(region),
             ..*opt
         },
         &targets,
-    ))?;
+    ), scratch)?;
     let sites = scheduled(built.link_effects(&frames, targets.len()))?;
     Some(Local {
         built,

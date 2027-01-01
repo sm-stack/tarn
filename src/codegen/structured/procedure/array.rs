@@ -493,19 +493,23 @@ impl ArrayBody {
         let cost = inline.as_ref().ok().map(|b| b.hot_cost(opt));
         let wide = inline.as_ref().map_or(0, |b| b.code.len());
         let direct = inline.as_ref().ok().and_then(|b| Some((make(b, &[]).ok()?, b.gas)));
+        let mut scratch = None;
         if let Some((child, frame_gas)) = direct.or_else(|| {
             let p = &self.child;
-            let local = local::layout(&p.graph, p.output, rows, Some(p), opt)?;
+            let local = local::layout(&p.graph, p.output, rows, Some(p), opt, &mut scratch)?;
             Some((make(&local.built, &local.sites).ok()?, local.built.gas))
         }) {
             let gas = frame_gas.try_into().map_err(|_| "procedure gas overflow")?;
             return Ok(Compiled { cost, body: self, child, gas, work: 0, wide, cheaper: None });
         }
-        let mut built = inline?;
+        // Sharing the inline frame can still succeed. On failure prefer
+        // the local schedule's redraw request over a size refusal.
+        let mut built = inline.map_err(|e| scratch.clone().unwrap_or(e))?;
+        let fallback = |e: String| scratch.clone().unwrap_or_else(|| e.into());
         let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
         let mut small = built.clone();
-        let (sites, work) = small.share_returning(opt, None)?;
-        let child = make(&small, &sites)?;
+        let (sites, work) = small.share_returning(opt, None).map_err(&fallback)?;
+        let child = make(&small, &sites).map_err(fallback)?;
         // Relocating calldata offsets can widen instructions. Reserve
         // the measured expansion of the first fit and the table bytes.
         let room = opt
@@ -583,15 +587,16 @@ fn layout(
         Err(LayoutError::Unlinked { code, data }) => size(*code, *data),
         Err(_) => usize::MAX,
     };
+    let mut scratch = None;
     let local = (wide > opt.witness_limit).then(|| {
-        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options)
+        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options, &mut scratch)
     }).flatten().filter(|l| size(l.built.code.len(), l.built.data.len()) <= opt.witness_limit);
     let (source, local_sites) = match local {
         Some(l) => (l.built, Some(l.sites)),
         None => match inline {
             Ok(b) => (b, None),
             Err(LayoutError::Unlinked { code, data }) => {
-                return Err(LayoutError::Unlinked { code: size(code, data) - data, data });
+                return Err(scratch.unwrap_or(LayoutError::Unlinked { code: size(code, data) - data, data }));
             }
             Err(e) => return Err(format!("caller: {e}").into()),
         }
@@ -626,7 +631,7 @@ fn layout(
         let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
         Ok(Layout { original: local_sites.is_none().then(|| source.clone()), caller: built, plan, wide, work })
     };
-    let mut choices = vec![fit(thrift_only)?];
+    let mut choices = vec![fit(thrift_only).map_err(|e| scratch.unwrap_or(e))?];
     if !thrift_only {
         if let Ok(other) = fit(true) { choices.push(other); }
     }
@@ -756,7 +761,7 @@ impl Structured {
             let ids = map.iter().enumerate().map(|(i,&id)| (i as u32,id)).collect();
             rows = rows.iter().filter_map(|row| row.moved(&ids)).collect();
         }
-        let local = local::layout(graph, root, &rows, None, opt)?;
+        let local = local::layout(graph, root, &rows, None, opt, &mut None)?;
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
         }
@@ -1153,6 +1158,39 @@ mod tests {
         let err = failure(&text);
         assert!(!err.measured, "{}", err.reason);
         assert!(err.reason.contains("scratch"), "{}", err.reason);
+    }
+
+    #[test]
+    fn an_oversized_child_keeps_the_local_effect_scratch_request() {
+        use std::fmt::Write;
+        // The inline child has room below its buffer. Each extracted
+        // update must instead fit its live reads below Open(0).
+        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\n");
+        let mut rows = String::new();
+        let mut prev = 3;
+        for _ in 0..2 {
+            let first = prev + 1;
+            for _ in 0..24 {
+                writeln!(text, "effect Peek {prev} 1").unwrap();
+                prev += 1;
+            }
+            for i in 0..23 {
+                writeln!(text, "wadd {} {}", prev + i, first + i).unwrap();
+            }
+            writeln!(text, "effect Put {prev} 1 {}", prev + 23).unwrap();
+            prev += 24;
+            writeln!(rows, "PROC EFFECT {first} {prev}{}", " 1".repeat(25)).unwrap();
+        }
+        writeln!(text, "effect Return {prev} 0\nO {}\nPROC ARRAY 3 50", prev + 1).unwrap();
+        let src = crate::graph::parse(&text);
+        let steps = spine(&src.graph, src.outputs[0]).unwrap();
+        let cut = &candidates(&src.graph, &steps, &text)[0];
+        let child = || ArrayBody::extract(&src.graph, &steps, cut).unwrap();
+        let opt = Options { witness_limit: 32, ..options() };
+        assert!(unit(&child().child, &opt).unwrap().code.len() > opt.witness_limit);
+        assert!(matches!(child().compile(&opt), Err(LayoutError::Other(_))));
+        let error = child().compile_with(&opt, &local::Site::read(&rows)).err().unwrap();
+        assert!(matches!(error, LayoutError::ScratchOverlap { .. }), "{error}");
     }
 
     #[test]
