@@ -865,7 +865,10 @@ partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (fo
     if pc > last then break
     let some q := seek code is (last+1-pc) pc | break
     if q > last then break
-    if let .ok (b,t) := if q == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some q) focus then
+    -- The consuming effect distinguishes a named expression from an
+    -- equal literal. Include it in the span's bounded search.
+    if let .ok (b,t) := if q == s.pc then .ok (⟨0,[]⟩,s) else
+        span w code s (some q) focus (takes := fun t => (rule t).isSome) then
       if let some x := rule t then return ([(l.key s,b)],x)
     let some (_,r) := opcode code q | break
     pc := r

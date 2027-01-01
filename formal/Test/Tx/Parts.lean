@@ -48,6 +48,21 @@ end Equations
 
 namespace Literals
 
+-- PUSH0 NOT can name node 1, but this write needs the literal at node 2.
+-- The same instruction sequence must also serve a named source operation.
+private def literalStore (value : Nat) : Bool :=
+  let g : Nodes := [.num 0, .op .not [0], .num (2^256-1)]
+  let w := Returning.arrayWords g
+  let code := [0x5f,0x19,0x5f,0x52]
+  match placeAt w code (layout []) none "store" (· == 3)
+      (pokeAt g w code 0 0 value 0) (cut 0 []) with
+  | .ok (_, t) => t.pc == 4
+  | .error _ => false
+
+#guard literalStore 2
+#guard literalStore 1
+#guard !literalStore 0
+
 -- One cell at 64, index 0, length 1, end 96. Change just the end node.
 private def source : Nodes := [.num 64, .num 0, .num 1, .num 96]
 private def table (last : Nat) : Graph :=

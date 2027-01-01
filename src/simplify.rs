@@ -1026,6 +1026,16 @@ pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
     let mut seen = Vec::new();
     for &node in &g.nodes {
         let next = node.reading(|x| to[x as usize]);
+        // Fold only in the caller copy. The child still sees the
+        // original parameter. Keep a distinct MAP row at each boundary.
+        if caller {
+            if let Some(n) = word::fold(&out, next) {
+                changed = true;
+                to.push(out.nodes.len() as u32);
+                out.nodes.push(Num(n));
+                continue;
+            }
+        }
         if caller || matches!(next, WMod(..) | WAddMod(..) | WMulMod(..)) {
             while caller && seen.len() < out.nodes.len() {
                 seen.push(bits(&out, &seen, out.nodes[seen.len()]));
@@ -1310,6 +1320,18 @@ mod tests {
             assert!(matches!(mid.graph.nodes[to[i] as usize], ShlBy(_, x) if x == to[2]));
         }
         assert_eq!(to[8], to[2]);
+    }
+
+    #[test]
+    fn inline_literal_cones_fold_with_a_complete_source_map() {
+        let p = parse("U f6\nU 7\nwadd 0 1\nU 3\nshrby 3 2\nshlby 3 4\nwsub 5 1\n\
+            effect Return - 4 6\nO 7\nPROC HELD 0 0 0 0\n");
+        let (mid, to, proof) = ordered_modular(&p).unwrap();
+        assert_eq!(p.graph.nodes[2], WAdd(0, 1));
+        assert_eq!(to, (0..8).collect::<Vec<_>>());
+        assert_eq!(mid.graph.nodes[4], Num(U256::from(31)));
+        assert_eq!(mid.graph.nodes[6], Num(U256::from(241)));
+        assert!(proof.starts_with("MAP 0 0 1 2 3 4 5 6 7\n"));
     }
 
     #[test]
