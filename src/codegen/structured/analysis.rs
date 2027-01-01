@@ -69,6 +69,8 @@ impl HeatProfile {
 /// cached regions. Turns, subfunctions and rewritten array graphs have their
 /// own inputs even when they have the same number of operations.
 pub struct Analysis {
+    /// Execution charge per local array call, indexed like Places.updates.
+    pub(super) local_costs: Vec<u32>,
     pub(super) low: Lowered,
     profile: Option<(HeatProfile, BTreeMap<usize, usize>)>,
     pub(super) tree: OnceLock<Result<Lowered, LayoutError>>,
@@ -113,7 +115,7 @@ impl Analysis {
     }
 
     pub fn new(low: Lowered) -> Self {
-        Self { low, profile: None, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
+        Self { low, local_costs: Vec::new(), profile: None, tree: OnceLock::new(), regions: Default::default(), jumps: Default::default() }
     }
 
     pub fn with_profile(mut self, profile: &HeatProfile, source: &crate::graph::FGraph, copy: &crate::words::Shared) -> Self {
@@ -135,6 +137,7 @@ impl Analysis {
     /// through the surviving graph nodes and reuse the original measurements.
     pub(super) fn relowered(&self, low: Lowered) -> Self {
         let mut next = Self::new(low);
+        next.local_costs.clone_from(&self.local_costs);
         if let Some((profile, keys)) = &self.profile {
             let heads = keys.iter().filter_map(|(&head, &key)| {
                 let &node = self.low.origin.get(head)?;

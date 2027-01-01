@@ -359,7 +359,10 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
     // with exactly that prefix so transient and nested slots follow it.
     // GenArr.inParkingWindow recognizes at most 128 new words per frame.
     // This is a ceiling for measurement, never a fixed memory charge.
-    let deep = b.ordered && (local || opt.mends) && !reserve && turn.is_none();
+    // A returning array child takes all scratch below its buffer. Do
+    // not rely on a parked invariant surviving a call inside a turn.
+    let local_costs = frame.analysis.map_or(&[][..], |a| a.local_costs.as_slice());
+    let deep = b.ordered && local_costs.is_empty() && (local || opt.mends) && !reserve && turn.is_none();
     let capacity = if reserve || deep && local && turns::crowded(low) {
         parking.unwrap_or(n.min(turns::MAX_PARKED))
     } else if deep { parking.unwrap_or(requested.len()) } else { 0 };
@@ -538,7 +541,13 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
     };
     for (id, seq) in ops.iter_mut().enumerate() {
         for op in seq {
-            site(op, &places.number, Some(&landed), places.updates.get(&(id as u32)).copied());
+            let update = places.updates.get(&(id as u32)).copied();
+            if let Some(&gas) = update.and_then(|i| local_costs.get(i)) {
+                if matches!(op.call, Some(TailSite::Call(_))) {
+                    op.gas = gas.saturating_add(15);
+                }
+            }
+            site(op, &places.number, Some(&landed), update);
         }
     }
     let mut values = b.values() as u32;

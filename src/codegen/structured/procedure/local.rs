@@ -3,6 +3,7 @@
 mod discover;
 #[cfg(test)]
 mod tests;
+mod witness;
 
 use super::*;
 use crate::graph::Effect::{Carry, Enter, Open};
@@ -16,16 +17,22 @@ struct Child {
     summary: depth::Summary,
 }
 
-fn schedule(p: &Projection, targets: &HashMap<u32, usize>, opt: &Options) -> Option<Structured> {
+fn schedule(
+    p: &Projection,
+    targets: &HashMap<u32, usize>,
+    costs: &[u32],
+    opt: &Options,
+) -> Option<Structured> {
     let mut best: Option<Structured> = None;
     for steady in [false, true] {
         let order = Shared::first_use(&p.graph, &[p.output], &[], false, steady);
         if steady && order.is_none() {
             continue;
         }
-        let Ok(schedule) = unit::prepare(p, targets, &[], order.as_ref()) else {
+        let Ok(mut schedule) = unit::prepare(p, targets, &[], order.as_ref()) else {
             continue;
         };
+        schedule.analysis.local_costs.extend_from_slice(costs);
         for pin in [false, true] {
             if pin
                 && !schedule
@@ -68,11 +75,64 @@ fn schedule(p: &Projection, targets: &HashMap<u32, usize>, opt: &Options) -> Opt
 }
 
 impl Child {
+    // Held trip counts are opaque during compilation. Price their actual
+    // values at the call edge without specializing the shared bytecode.
+    fn charge(&self, g: &FGraph, site: &Site) -> Option<u32> {
+        let mut counts = BTreeMap::new();
+        let mut visit = |id: u32| {
+            if let FNode::Effect(crate::graph::Effect::Select, xs, Some(head)) =
+                g.nodes[id as usize]
+            {
+                if let FNode::Lt(_, n) = g.nodes[xs.words()[0] as usize] {
+                    if let FNode::Num(count) = g.nodes[n as usize] {
+                        counts.insert(head, count.saturating_to::<u64>());
+                    }
+                }
+            }
+        };
+        for &id in &site.ids {
+            visit(id);
+        }
+        for &(id, _) in &site.bypass {
+            visit(id);
+        }
+        let heat = &self.code.heat;
+        let heads = |&&id: &&u32| {
+            matches!(
+                g.nodes[id as usize],
+                FNode::Effect(crate::graph::Effect::Head, ..)
+            )
+        };
+        let mut source: Vec<_> = site.ids.iter().filter(heads).copied().collect();
+        source.sort_unstable();
+        let mut trips = BTreeMap::new();
+        if source.len() == heat.heads.len() {
+            for (id, &head) in source.into_iter().zip(heat.heads.keys()) {
+                if let Some(&n) = counts.get(&id) {
+                    trips.insert(head, n);
+                }
+            }
+        }
+        let count = |id| trips.get(&id).copied().unwrap_or_else(|| heat.trips(id));
+        let mut gas = self.code.gas;
+        for (&id, &turn) in heat.latches.iter().zip(&self.code.whole.turns) {
+            let visits = heat
+                .heads
+                .get(&id)?
+                .parents
+                .iter()
+                .fold(count(id), |n, &outer| n.saturating_mul(count(outer)));
+            gas = gas.saturating_add(visits.saturating_mul(u64::from(turn)));
+        }
+        u32::try_from(gas).ok()
+    }
+
     fn compile(g: &FGraph, group: Group, opt: &Options) -> Option<Self> {
         let p = group.body.frame_at(g, Some(group.window.base));
         let code = schedule(
             &p,
             &HashMap::new(),
+            &[],
             &Options {
                 region: None,
                 frame_order: 0,
@@ -114,6 +174,7 @@ fn assemble<'a>(
     g: &FGraph,
     root: u32,
     children: &[&'a Child],
+    max_weight: u64,
     opt: &Options,
 ) -> Option<Linked<'a>> {
     let mut graph = g.clone();
@@ -130,8 +191,11 @@ fn assemble<'a>(
         let body = &c.group.body;
         callee.args = callee.args.max(body.params.len());
         callee.peak = callee.peak.max(c.summary.peak);
-        callee.gas = callee.gas.max(c.code.gas.try_into().ok()?);
+
         for (site, interval) in body.sites.iter().zip(&c.group.intervals) {
+            if interval.weight > max_weight {
+                continue;
+            }
             if removed.range(site.first..=site.end).next().is_some() || calls.len() >= 1023 {
                 return None;
             }
@@ -181,7 +245,37 @@ fn assemble<'a>(
         frame_order: 0,
         ..*opt
     };
-    let mut code = schedule(&p, &plan.targets, &options)?;
+    let costs = calls
+        .iter()
+        .map(|call| children[call.child].charge(g, call.site))
+        .collect::<Option<Vec<_>>>()?;
+    let mut code = schedule(&p, &plan.targets, &costs, &options)?;
+    // Each child reopens the same buffer at local ordinal zero.
+    // A redraw is requested only after measuring the complete caller.
+    let fill = children.first()?.group.window.fill as usize;
+    let buffer = g.nodes[..fill]
+        .iter()
+        .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))
+        .count()
+        .checked_sub(1)?;
+    for child in children {
+        code.top = code.top.max(child.code.top);
+        code.memory_end = code.memory_end.max(child.code.memory_end);
+        code.memory = code.memory.max(child.code.memory);
+        for request in &child.code.under {
+            if request.buffer != 0 {
+                return None;
+            }
+            let raise = Raise { buffer, ..*request };
+            if let Some(old) = code.under.iter_mut().find(|r| r.buffer == buffer) {
+                if old.base < raise.base {
+                    *old = raise;
+                }
+            } else {
+                code.under.push(raise);
+            }
+        }
+    }
     let mut summaries = HashMap::new();
     for &(_, number) in &code.calls {
         let child = children[calls.get(region::update(number)?)?.child];
@@ -195,11 +289,170 @@ fn assemble<'a>(
     }
     let frames: Vec<_> = children.iter().map(|c| &c.code).collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
-    let pcs = code.link_local(&frames, &targets).ok()?;
+    let pcs = code.link_local(&frames, &targets, &mut quiet).ok()?;
     Some(Linked {
         code,
         calls,
         pcs,
         quiet,
     })
+}
+
+/// A body is scheduled just once. Compare complete callers, retaining
+/// only the best linked frame and never charging a hot site for the
+/// most expensive child in the account.
+impl Structured {
+    pub fn local_procedures(
+        g: &FGraph,
+        outputs: &[u32],
+        opt: &Options,
+        incumbent: Option<&Self>,
+        redraw: bool,
+    ) -> Option<(Self, Outlined)> {
+        let &[root] = outputs else { return None };
+        if g.held_args.is_empty() || opt.marked || opt.region.is_some() || !g.loops.is_empty() {
+            return None;
+        }
+        let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
+        let mut occupied = BTreeMap::new();
+        let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
+        for group in discover::groups(g, root, opt) {
+            // Prefer the largest repeated window if anchors overlap.
+            if group.body.sites.iter().any(|s| {
+                occupied
+                    .range(..=s.end)
+                    .next_back()
+                    .is_some_and(|(_, &end)| end >= s.first)
+            }) {
+                continue;
+            }
+            let fill = group.window.fill;
+            let Some(child) = Child::compile(g, group, opt) else {
+                continue;
+            };
+            if !child.code.under.is_empty() && (!redraw || old.is_some()) {
+                continue;
+            }
+            for site in &child.group.body.sites {
+                occupied.insert(site.first, site.end);
+            }
+            buffers.entry(fill).or_default().push(child);
+        }
+        let mut best: Option<(Self, Outlined)> = None;
+        let price = if opt.small {
+            Objective::size(opt)
+        } else {
+            Objective::gas(opt)
+        };
+        let cost = |b: &Self| {
+            let [(calls, gas), (_, repeated)] = b.weighted(price.weights);
+            price.total(b.linked().len(), calls.max(1), gas.saturating_add(repeated))
+        };
+        for children in buffers.values() {
+            // A cold prefix, the profitable prefix at the current byte
+            // price, and the maximal sharing trial bound the search.
+            let weights = children
+                .iter()
+                .flat_map(|c| c.group.intervals.iter().map(|i| i.weight));
+            let Some(cold) = weights.clone().min() else {
+                continue;
+            };
+            let Some(hot) = weights.max() else { continue };
+            let profitable = children
+                .iter()
+                .filter_map(|c| {
+                    let bytes = c
+                        .code
+                        .linked()
+                        .len()
+                        .saturating_sub(8 + c.group.body.params.len());
+                    let threshold =
+                        price.byte_gas.saturating_mul(bytes as u128) / price.runs.max(1) / 24;
+                    c.group
+                        .intervals
+                        .iter()
+                        .filter(|i| u128::from(i.weight) <= threshold)
+                        .map(|i| i.weight)
+                        .max()
+                })
+                .max()
+                .unwrap_or(cold);
+            let mut tried = Vec::new();
+            for limit in [cold, profitable, hot] {
+                let picked: Vec<_> = children
+                    .iter()
+                    .filter(|c| {
+                        c.group
+                            .intervals
+                            .iter()
+                            .filter(|i| i.weight <= limit)
+                            .nth(1)
+                            .is_some()
+                    })
+                    .collect();
+                if picked.is_empty() || tried.contains(&limit) {
+                    continue;
+                }
+                tried.push(limit);
+                let Some(linked) = assemble(g, root, &picked, limit, opt) else {
+                    continue;
+                };
+                let new = &linked.code;
+                if !new.inline_size(opt).is_some_and(|(_, fits)| fits) {
+                    continue;
+                }
+                if !new.under.is_empty() && (!redraw || old.is_some()) {
+                    continue;
+                }
+                if let Some(old) = old {
+                    if cost(new) >= cost(old) || !allowed(new, old, &price) {
+                        continue;
+                    }
+                }
+                let rank = |b: &Self| (!b.under.is_empty(), cost(b), b.linked().len());
+                if best.as_ref().is_some_and(|(b, _)| rank(new) >= rank(b)) {
+                    continue;
+                }
+                let Some(local) = linked.witness(&picked) else {
+                    continue;
+                };
+                best = Some((
+                    linked.code,
+                    Outlined {
+                        local,
+                        bodies: picked.len(),
+                        calls: linked.calls.len(),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        best
+    }
+}
+
+// Loops moved into a child no longer appear as separate caller turns.
+// Compare the remaining execution budgets with their visit counts folded
+// in, retaining the independent allowance on each reverting path.
+fn allowed(new: &Structured, old: &Structured, objective: &Objective) -> bool {
+    let (a, b) = (&new.whole, &old.whole);
+    if a.returns.len() != b.returns.len() || a.reverts != b.reverts {
+        return false;
+    }
+    let repeated = |m: &Method| u32::try_from(m.turn_cost()).unwrap_or(u32::MAX);
+    let (extra, before) = (repeated(a), repeated(b));
+    a.returns
+        .iter()
+        .zip(&b.returns)
+        .enumerate()
+        .all(|(i, (&x, &y))| {
+            let revert = a.reverts.contains(&i);
+            let old = if revert { y } else { y.saturating_add(before) };
+            objective.allows(
+                if revert { x } else { x.saturating_add(extra) },
+                old,
+                old,
+                revert,
+            )
+        })
 }

@@ -393,17 +393,29 @@ impl Structured {
 
     /// The position of each local call is a property of final bytecode.
     /// Carry its site ordinal on the entry PUSH through label relocation.
-    pub(super) fn link_local(&mut self, children: &[&Structured], targets: &[usize])
+    pub(super) fn link_local(&mut self, children: &[&Structured], targets: &[usize], quiet: &mut [usize])
         -> Result<Vec<usize>, Unshared> {
         let mut program = Program::read(self)?;
         self.calls.sort_unstable();
+        let mut shallow = vec![usize::MAX; children.len()];
+        for (&target, &depth) in targets.iter().zip(quiet.iter()) {
+            shallow[target] = shallow[target].min(depth);
+        }
         let mut sites = self.calls.iter();
-        for step in &mut program.steps {
-            if step.item != Item::Data(Site::Region) { continue; }
+        for at in 0..program.steps.len() {
+            if program.steps[at].item != Item::Data(Site::Region) { continue; }
             let &(_, number) = sites.next().ok_or("missing local call")?;
             let id = region::update(number).ok_or("unresolved remote call")?;
-            step.item = Item::Data(Site::Local(*targets.get(id).ok_or("invalid local site")?));
-            step.above = Some(id);
+            let child = *targets.get(id).ok_or("invalid local site")?;
+            program.steps[at].item = Item::Data(Site::Local(child));
+            program.steps[at].above = Some(id);
+            // Postpone independent literals from the suspended tail
+            // until the resume point. This costs no bytes or spills.
+            let extra = quiet[id] - shallow[child];
+            if extra > 0 && region::results(number) == 0
+                && program.defer_tail(at, region::arity(number).ok_or("bad local arity")?, extra) {
+                quiet[id] -= extra;
+            }
         }
         for (i, child) in children.iter().enumerate() {
             let mut body = Program::read(child)?;
@@ -814,6 +826,20 @@ impl Program {
             step.above = depth.map(|n| REGION + n);
         }
         self.append(target, region)
+    }
+
+    // [quiet literals, literal arguments, back, entry, jump, resume].
+    // The unique incoming edge at resume must be this call's return.
+    fn defer_tail(&mut self, at: usize, args: usize, extra: usize) -> bool {
+        let Some(start) = at.checked_sub(1 + args + extra) else { return false };
+        let Some(Item::Push(back)) = self.item(at - 1) else { return false };
+        if self.item(at + 2) != Some(&Item::Dest(*back)) || self.pushes[*back].len() != 1
+            || !self.steps[start..at-1].iter().all(|s| matches!(&s.item, Item::Code(v)
+                if matches!(v.first(), Some(0x5f..=0x7f)) && v.len() == 1 + push_len(v[0]))) {
+            return false;
+        }
+        self.steps[start..at + 3].rotate_left(extra);
+        true
     }
 
     fn append(&mut self, target: Site, mut region: Program) -> Result<(), Unshared> {

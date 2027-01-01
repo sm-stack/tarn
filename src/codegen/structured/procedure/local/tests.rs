@@ -87,8 +87,16 @@ fn run(text: &str) -> Vec<u8> {
     let mut groups = discover::groups(g, root, &opt);
     assert_eq!(groups.len(), 1, "discovery");
     let child = Child::compile(g, groups.remove(0), &opt).expect("child");
-    let linked = assemble(g, root, &[&child], &opt).expect("caller");
+    let linked = assemble(g, root, &[&child], u64::MAX, &opt).expect("caller");
     assert_eq!(linked.calls.len(), 2);
+    let witness = linked.witness(&[&child]).expect("local witness");
+    assert_eq!(
+        witness
+            .lines()
+            .filter(|l| l.starts_with("local site "))
+            .count(),
+        2
+    );
     let code = linked.code.linked();
     let out = evmrun::World::new(&code).call(&[]);
     assert_eq!(out.error, None);
@@ -144,4 +152,123 @@ fn a_loop_returns_a_live_read() {
         run(&updates(true)),
         [0, 35].map(|x| U256::from(x).to_be_bytes::<32>()).concat()
     );
+}
+
+fn selected(text: &str, limit: usize) -> Option<(Structured, Outlined)> {
+    let p = parse(text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        witness_limit: limit,
+        ..Default::default()
+    };
+    Structured::local_procedures(&p.graph, &p.outputs, &opt, None, false)
+}
+
+#[test]
+fn local_witness_uses_source_numbers_and_absolute_program_counters() {
+    let (built, outline) = selected(&updates(false), 24576).unwrap();
+    let code = built.linked();
+    let mut lines = outline.local.lines();
+    assert_eq!(lines.next(), Some("local root 3"));
+    let block = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+    assert_eq!(&block[..3], ["local", "child", "0"]);
+    assert_eq!(block.len(), 12);
+    assert_eq!(&block[4..6], ["0", "8"]);
+    assert_eq!(&block[7..9], ["0", "1,2"]);
+    let start = block[3].parse::<usize>().unwrap();
+    assert_eq!(code[start], 0x5b);
+    let count = block[11].parse::<usize>().unwrap();
+    let rows: Vec<_> = lines.by_ref().take(count).collect();
+    assert_eq!(rows[block[6].parse::<usize>().unwrap()], "U 100");
+    for (id, row) in rows.iter().enumerate() {
+        // WV numbers are absolute in a local source graph, unlike
+        // the argument ordinals of a Rust function graph.
+        let mut parts = row.split_whitespace();
+        match parts.next().unwrap() {
+            "WV" => assert_eq!(parts.next().unwrap().parse::<usize>().unwrap(), id),
+            "U" => {
+                U256::from_str_radix(parts.next().unwrap(), 16).unwrap();
+            }
+            _ => assert!(parts.all(|arg| arg.parse::<usize>().unwrap() < id)),
+        }
+    }
+    for (skip, limit, args) in [("0", "10", "8,9"), ("2", "27", "25,26")] {
+        let site = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+        assert_eq!(site.len(), 14);
+        assert_eq!(&site[..5], ["local", "site", "0", "root", "-"]);
+        assert_eq!(&site[7..12], [skip, "1", limit, args, "-"]);
+        let pc = site[5].parse::<usize>().unwrap();
+        let back = site[6].parse::<usize>().unwrap();
+        assert_eq!(code[pc], 0x56);
+        assert_eq!(back, pc + 1);
+        assert_eq!(code[back], 0x5b);
+        assert_eq!(
+            usize::from(u16::from_be_bytes([code[pc - 2], code[pc - 1]])),
+            start
+        );
+        let pairs = site[12]
+            .split(',')
+            .map(|s| s.split_once(':').unwrap())
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(pairs["6"], block[6]);
+        assert_eq!(pairs[args.split(',').next().unwrap()], "1");
+        assert!(!site[13].split(',').any(|s| s == "6"));
+    }
+    assert_eq!(lines.next(), None);
+    assert!(selected(&updates(false), code.len() - 1).is_none());
+    assert!(selected(updates(false).split("PROC").next().unwrap(), 24576).is_none());
+}
+
+#[test]
+fn enclosing_turn_uses_the_original_index_and_whole_step_offsets() {
+    let (_, outline) = selected(in_turn(), 24576).unwrap();
+    let sites = outline
+        .local
+        .lines()
+        .filter(|r| r.starts_with("local site "))
+        .map(|r| {
+            let xs: Vec<_> = r.split_whitespace().collect();
+            (xs[4], xs[7], xs[8])
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(sites, [("10", "0", "2"), ("10", "2", "2")]);
+}
+
+#[test]
+fn local_and_inline_execute_identically_for_held_values() {
+    for returning in [false, true] {
+        let s = updates(returning)
+            .replace("U 3\nU 4\n", "W 0\nW 32\n")
+            .replace("U 5\nU 6\n", "W 64\nW 96\n");
+        let p = parse(&s);
+        let proj = Projection::root(&p.graph, p.outputs[0]);
+        let inline = schedule(
+            &proj,
+            &HashMap::new(),
+            &[],
+            &Options {
+                small: true,
+                zero_offset: Some(65535),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (shared, _) = selected(&s, 24576).unwrap();
+        let before = evmrun::World::new(&inline.linked());
+        let after = evmrun::World::new(&shared.linked());
+        for a in 0u64..16 {
+            for b in 0u64..16 {
+                let input = [a * 73 + 2, b, b * 101 + 3, a]
+                    .map(|x| U256::from(x).to_be_bytes::<32>())
+                    .concat();
+                let want = before.call(&input);
+                let got = after.call(&input);
+                assert_eq!(want.error, None);
+                assert_eq!(got.error, None);
+                assert!(!want.reverted && !got.reverted);
+                assert_eq!(want.output, got.output);
+            }
+        }
+    }
 }
