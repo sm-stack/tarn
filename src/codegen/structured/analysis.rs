@@ -8,6 +8,8 @@ use crate::codegen::{order_untried, repeats, slots, untried, worked};
 /// in the source graph. Both the lowered indices and PCs change by schedule.
 #[derive(Clone, Default)]
 pub struct HeatProfile {
+    // Unset only until the first serial probe finishes. An empty map
+    // records an unavailable sample and can never be replaced by a worker.
     samples: std::sync::Arc<OnceLock<BTreeMap<usize, u64>>>,
     file: std::path::PathBuf,
 }
@@ -109,8 +111,7 @@ impl Analysis {
     /// The most layouts at once, in all processes of a build together
     /// (`slots`).
     pub fn workers() -> usize {
-        ["TARN_JOBS", "RAYON_NUM_THREADS"].into_iter()
-            .find_map(|name| std::env::var(name).ok()?.parse::<usize>().ok().filter(|&n| n > 0))
+        std::env::var("TARN_JOBS").ok().and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0)
             .unwrap_or_else(slots::default_workers).min(8)
     }
 
@@ -163,19 +164,21 @@ impl Analysis {
 
     pub(super) fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, LayoutError> {
         let cache = cache.filter(|_| self.ready() && opt.limit == u64::MAX);
-        let mut built = emit_frame(Frame { cache, ..Frame::from(self) }, places, opt, base)?;
-        if let Some((profile, keys)) = &self.profile {
-            if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
-                // Reuse the first feasible layout, before sharing or searching
-                // the other schedules. No extra layout or witness is built.
-                profile.samples.get_or_init(|| profile.measure(&built, keys));
+        let mut result = emit_frame(Frame { cache, ..Frame::from(self) }, places, opt, base);
+        if let Some((profile, keys)) = self.profile.as_ref().filter(|(p, _)| !p.ready()) {
+            // Only the serial probe may publish heat. A failed, relocated
+            // or scratch-dependent frame cannot be executed as the entry.
+            if let Some(built) = result.as_mut().ok().filter(|b| base == 0 && b.under.is_empty() && !b.heat.heads.is_empty()) {
+                profile.samples.get_or_init(|| profile.measure(built, keys));
                 for (&head, lp) in &mut built.heat.heads {
                     lp.trips = lp.trips.or_else(|| self.measured(head));
                 }
                 built.price_turns();
+            } else {
+                profile.samples.get_or_init(BTreeMap::new);
             }
         }
-        Ok(built)
+        result
     }
 
     /// Only uniform schedules are independent. The caller compares them,
@@ -188,8 +191,7 @@ impl Analysis {
     // tree must have interned its parts before workers take their snapshots.
     // Keep budgets on the caller and sample loop heat in form order.
     fn ready(&self) -> bool {
-        let sampling = self.profile.as_ref().is_some_and(|(profile, keys)| !keys.is_empty() && profile.samples.get().is_none());
-        !effort::limited() && self.tree.get().is_some() && !sampling
+        !effort::limited() && self.tree.get().is_some() && self.profile.as_ref().is_none_or(|(p, _)| p.ready())
     }
 
     pub(super) fn uniform_jobs(&self, workers: usize) -> usize {

@@ -489,40 +489,44 @@ fn a_final_back_edge_keeps_its_table_when_the_exit_opens_another_buffer() {
     assert_eq!(&*builder.asides(std::iter::empty())[&edge], &[0]);
 }
 
+fn reversing_loop(base: usize) -> String {
+    // Put initializes the table without ZeroWords. The loop reads it
+    // twice, reversing 19 carried words between reads, beyond SWAP16.
+    let mut text = vec!["U 0".into(), "U 1".into(), "U 2".into(), "U 63".into(), format!("U {base:x}")];
+    let mut line = |s: String| { text.push(s); text.len() - 1 };
+    let open = line(format!("effect Open({base}) -"));
+    let put = line(format!("effect Put {open} 4 3"));
+    let index = line(format!("effect Carry {put} 0"));
+    let mut state = vec![index];
+    for k in 5..24 {
+        let word = line(format!("U {k:x}"));
+        state.push(line(format!("effect Carry {} {word}", state.last().unwrap())));
+    }
+    let result = line(format!("effect Carry {} 0", state.last().unwrap()));
+    state.push(result);
+    let names = |xs: &[usize]| xs.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
+    let head = line(format!("effect Head {result} {}", names(&state)));
+    let test = line(format!("S {index} 2"));
+    let read = line(format!("effect Peek {head} 4"));
+    let inc = line(format!("wadd {index} 1"));
+    let next = line(format!("effect Carry {read} {inc}"));
+    let last = line(format!("effect Carry {next} {read}"));
+    state.pop();
+    state[0] = next;
+    state[1..].reverse();
+    state.push(last);
+    let turn = line(format!("effect Next {last} {}", names(&state)));
+    let done = line(format!("effect Return {head} {result}"));
+    let fork = line(format!("effect Select {head} {test} {turn} {done}"));
+    line(format!("O {fork}"));
+    text.join("\n") + "\n"
+}
+
 #[test]
 fn a_first_peek_in_a_turn_reserves_the_table_through_deep_back_edge_spills() {
     use crate::graph::Effect::{Next, Return};
     let lay = |base: usize, under: bool| {
-        // Put initializes the table without ZeroWords. The loop reads it
-        // twice, reversing 19 carried words between reads, beyond SWAP16.
-        let mut text = vec!["U 0".into(), "U 1".into(), "U 2".into(), "U 63".into(), format!("U {base:x}")];
-        let mut line = |s: String| { text.push(s); text.len() - 1 };
-        let open = line(format!("effect Open({base}) -"));
-        let put = line(format!("effect Put {open} 4 3"));
-        let index = line(format!("effect Carry {put} 0"));
-        let mut state = vec![index];
-        for k in 5..24 {
-            let word = line(format!("U {k:x}"));
-            state.push(line(format!("effect Carry {} {word}", state.last().unwrap())));
-        }
-        let result = line(format!("effect Carry {} 0", state.last().unwrap()));
-        state.push(result);
-        let names = |xs: &[usize]| xs.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
-        let head = line(format!("effect Head {result} {}", names(&state)));
-        let test = line(format!("S {index} 2"));
-        let read = line(format!("effect Peek {head} 4"));
-        let inc = line(format!("wadd {index} 1"));
-        let next = line(format!("effect Carry {read} {inc}"));
-        let last = line(format!("effect Carry {next} {read}"));
-        state.pop();
-        state[0] = next;
-        state[1..].reverse();
-        state.push(last);
-        let turn = line(format!("effect Next {last} {}", names(&state)));
-        let done = line(format!("effect Return {head} {result}"));
-        let fork = line(format!("effect Select {head} {test} {turn} {done}"));
-        line(format!("O {fork}"));
-        let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+        let (low, words) = lowered_with_stops(&reversing_loop(base), true);
         let opt = Options { places: 32, mends: true, under, beam: 1, ..Options::default() };
         let builder = Builder::new(&low, &opt);
         let edge = low.ops.iter().position(|op| matches!(op, LOp::Effect(Next(_), ..))).unwrap();
@@ -542,6 +546,62 @@ fn a_first_peek_in_a_turn_reserves_the_table_through_deep_back_edge_spills() {
     let edge = trace.steps.windows(2).position(|w| w[1].0 < w[0].0).unwrap();
     let body = trace.steps[edge + 1].0;
     assert!(trace.steps[..edge].iter().any(|s| s.0 >= body && s.1 == 0x52));
+}
+
+#[test]
+fn unavailable_heat_unlocks_workers_without_changing_the_layout() {
+    use crate::words::{AtOnce, Shared};
+    use std::{env, fs, process::Command};
+    // Isolate process-wide permits and environment from concurrent tests.
+    const OUTPUT: &str = "TARN_TEST_HEAT_OUTPUT";
+    let Some(output) = env::var_os(OUTPUT) else {
+        let dir = tempfile::tempdir().unwrap();
+        let mut expected = None;
+        for jobs in ["default", "1", "2", "4"] {
+            let path = dir.path().join(jobs);
+            let mut cmd = Command::new(env::current_exe().unwrap());
+            cmd.arg("unavailable_heat_unlocks_workers_without_changing_the_layout")
+                .env(OUTPUT, &path).env("RAYON_NUM_THREADS", "1").env_remove("TARN_SLOTS").env_remove("TARN_JOBS");
+            if jobs != "default" { cmd.env("TARN_JOBS", jobs); }
+            assert!(cmd.status().unwrap().success(), "{jobs}");
+            let bytes = fs::read(path).unwrap();
+            assert!(expected.get_or_insert_with(|| bytes.clone()) == &bytes, "{jobs}");
+        }
+        return;
+    };
+    let workers = Analysis::workers();
+    assert_eq!(workers, env::var("TARN_JOBS").map_or_else(|_| crate::codegen::slots::default_workers(), |s| s.parse().unwrap()));
+    let graph = reversing_loop(128);
+    let (low, words) = lowered_with_stops(&graph, true);
+    let source = crate::graph::parse(&graph);
+    let copy = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, true).unwrap();
+    let profile = HeatProfile::default();
+    let analysis = Analysis::new(low).with_profile(&profile, &source.graph, &copy);
+    let probe = Options { places: 32, mends: true, under: true, beam: 1, ..Options::default() };
+    assert!(!profile.ready());
+    let first = analysis.emit(&words.places, &probe, 0).unwrap();
+    assert!(!first.under.is_empty() && !first.heat.heads.is_empty());
+    assert!(profile.ready());
+    assert_eq!(analysis.uniform_jobs(workers), workers);
+    let trials = [probe, Options { pressure: true, ..probe }, Options { remat: true, ..probe }, Options { bare: true, ..probe }];
+    // Hold the first task on every lane until all of them have entered.
+    // A serial scheduler fails on the deadline instead of hanging the test.
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::time::{Duration, Instant};
+    let entered = AtomicUsize::new(0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    analysis.ordered_trials(&trials, workers, |_| {
+        entered.fetch_add(1, SeqCst);
+        while entered.load(SeqCst) < workers.min(trials.len()) {
+            assert!(Instant::now() < deadline, "only {} lanes entered", entered.load(SeqCst));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let results = analysis.uniform(&words.places, &trials, 0).into_iter().map(|layout| {
+        let built = layout.unwrap();
+        (built.linked(), built.plan.join("\n"), built.model(), built.under, built.notes)
+    }).collect::<Vec<_>>();
+    fs::write(output, format!("{results:?}")).unwrap();
 }
 
 #[test]
@@ -5214,6 +5274,18 @@ fn heat_uses_literal_then_bound_then_successful_profile_then_default() {
             serde_json::to_writer(file.as_file(), &cases).unwrap();
             let source = crate::graph::parse(&graph);
             let copy = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, true).unwrap();
+            if bound == "W 32" {
+                // The next layout could measure six trips. After a failed
+                // serial probe it must leave the shared sample unavailable.
+                let profile = HeatProfile::new(file.path().into());
+                let failed = Analysis::new(analysis.low().clone()).with_profile(&profile, &source.graph, &copy);
+                assert!(failed.emit(&words.places, &Options { beam: 0, ..Default::default() }, 0).is_err());
+                assert!(profile.ready());
+                let later = failed.emit(&words.places, &Options::default(), 0).unwrap();
+                let head = *later.heat.heads.keys().next().unwrap();
+                assert_eq!(failed.measured(head), None);
+                assert_eq!(later.heat.trips(head), TURNS);
+            }
             analysis = analysis.with_profile(&HeatProfile::new(file.path().into()), &source.graph, &copy);
         }
         let opt = Options { runs, fast: true, ..Default::default() };
