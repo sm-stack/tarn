@@ -8,7 +8,7 @@ open scoped Tarn.Tx.DAG
 /-- What a build with a region has beside `Witness`: `Shared` is its code and
     what calls the region, and `Shared.region` the region. -/
 def beside : List String :=
-  (["hex","lean","gas","plan","sites","unified","under"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
+  (["hex","lean","gas","plan","sites","unified","under","local"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
 
 def drop (files : List String) : IO Unit := do
   for file in files do if ← System.FilePath.pathExists file then IO.FS.removeFile file
@@ -190,7 +190,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
     -- An oversized regional candidate cannot replace a deployable entry.
     unless ← System.FilePath.pathExists "../out/Shared.lean" do drop beside; return none
     timed "Lean witness (emitRegion)" fun _ => Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks) (data := some @IMMUTABLE_BYTES@)
-    drop ["../out/Witness.unified"]
+    drop ["../out/Witness.unified","../out/Witness.local"]
     for x in ["hex","lean","gas","plan","sites","unified"] do
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
         IO.FS.rename s!"../out/Shared.{x}" s!"../out/Witness.{x}"
@@ -225,13 +225,17 @@ def main (args : List String) : IO Unit := do
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
   let optimize (args : List String) := do
+    let stem := "../out/" ++ args[3]?.getD "Witness"
     let run (off : Nat) := do
+      -- A retry can choose an ordinary layout. Only the current candidate
+      -- may select a special witness path, including on an offset redraw.
+      drop [stem ++ ".packed",stem ++ ".satellites",stem ++ ".local"]
       let args := args ++ ["--zero-offset",toString off]
       ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
     if args.contains "--frame-end" then return ← run 16777215
     run 65535
     -- Oversize measurements can exceed PUSH2 even after a region is shared.
-    let hex := "../out/" ++ args[3]?.getD "Witness" ++ ".hex"
+    let hex := stem ++ ".hex"
     -- A scout can stop after writing just the size estimate.
     unless ← System.FilePath.pathExists hex do return
     let bytes := (← IO.FS.readFile hex).trimAscii.toString.length / 2
@@ -252,7 +256,6 @@ def main (args : List String) : IO Unit := do
     let frame ← IO.mkRef []
     let packedFile := "../out/Witness.packed"
     let satelliteFile := "../out/Witness.satellites"
-    drop [packedFile,satelliteFile]
     let under ← roomy "Witness" fun under => do
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)

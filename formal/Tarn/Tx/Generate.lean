@@ -1998,7 +1998,7 @@ def parse (text : String) : Except String File := do
   let ["local","root",n] := OrderedText.words head | throw "expected local root"
   let some fill := n.toNat? | throw "invalid local fill"
   let mut children := #[]
-  let mut calls := []
+  let mut calls : List Call := []
   let rows := rest.toArray
   let mut next := 0
   for line in rows, i in [:rows.size] do
@@ -2020,6 +2020,10 @@ def parse (text : String) : Except String File := do
       let parent := owner.toNat?
       unless id < children.size && steps > 0 && (owner == "root" || parent.any (· < id)) do
         throw "invalid local owner, child or interval"
+      -- Root comes first, followed by contiguous groups in child ID order.
+      if let prev :: _ := calls then
+        if prev.owner.elim 0 Nat.succ > parent.elim 0 Nat.succ then throw "out of order local owner"
+      unless rs.all used.contains do throw "local result missing from used"
       calls := Call.mk id parent turns pc back skip steps limit ps rs names used :: calls
     | _ => throw "expected local child or site"
   if calls.isEmpty then throw "empty local plan"
@@ -2086,7 +2090,7 @@ private partial def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code :
   | .round n inside more,.loop h cursor (.bytes 0) body rest,_,fs,_,s => do
     unless cursor == top do throw "loop changes the buffer cursor"
     let some (part,end_@(.next ..)) := body.splitAt top n | throw "invalid local back edge"
-    let known := kept g h.ids fs
+    let known := tallied g h (kept g h.ids fs)
     headed hints g w code l h body.binds true s (fun _ j => do
       let (f,u) ← reach w code l j (some (w.atN h.test))
       let some (x,y) := loopFork g w code u h.test | .error (stopped code u "local loop test")

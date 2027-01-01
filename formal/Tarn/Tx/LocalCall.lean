@@ -188,7 +188,7 @@ def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat)
     (∀ j ∈ r.child.lengthSlot.toList, r.names.back j = slot ∧ j ∉ r.child.slots) ∧
     r.child.results = r.results.map r.names.move ∧
     (∀ i ∈ r.results, r.names.back (r.names.move i) = i ∧ r.names.move i ∉ r.child.slots ∧
-      i ∈ body.binds ∧ nodeAt g i = some (.wvar i))) &&
+      i ∈ body.binds ∧ i ∈ r.used ∧ nodeAt g i = some (.wvar i))) &&
   Tarn.isDest code r.child.start && Tarn.isDest code r.back &&
   (g.take (top+1)).all (independent (members body.binds)) &&
   (g.take r.limit).all (frozen r.limit) && r.params.all (fun i => decide (i < r.limit))

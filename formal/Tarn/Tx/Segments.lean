@@ -275,6 +275,10 @@ def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
 /-- The simpler entry alone: `tidied`, or `fused`, with why it runs the same. -/
 elab "tx_tidied " read:ident : command => discard (addFused read)
 
+-- Tables contains an elaborator action. Neither it nor Shared needs
+-- generated equality or size theorems about that action.
+set_option genInjectivity false in
+set_option genSizeOfSpec false in
 private structure Tables where
   src : Term
   low : Term
@@ -417,6 +421,8 @@ private def addBytes (code : Ident) (owner := Name.anonymous) : CommandElabM Ide
   elabCommand (← `(kernel_rfl $(mkIdent (owner ++ `codeListed)) : $list = $code))
   return list
 
+set_option genInjectivity false in
+set_option genSizeOfSpec false in
 /-- What the checks of an entry's flows share. -/
 private structure Shared where
   nodes : Term

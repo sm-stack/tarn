@@ -1063,13 +1063,26 @@ private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.ru
     if some_.getD i false then for x in args (src.getD i (.num 0)) do some_ := some_.setIfInBounds x true
   return (List.range src.size).filter (some_.getD · false)
 
-def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := [])
-    (under : List Nat := []) (arity : Nat := 0) : Except String Result := do
+/-- Unused self-selections after the terminal effect record parameter
+    rows in the raw graph. They are ordinary well-formed pure nodes, with
+    no consumers, discarded by liveness. This lets independent proof
+    replay recover the same proposals from Entry alone. -/
+def parameterMark (i : Nat) : Kernel.Node := .ite i i i
+
+private def markedParameters (src : Array Kernel.Node) : Array Nat := Id.run do
+  let mut ids := #[]
+  for k in [:src.size] do
+    let some (.ite i x y) := src[src.size-1-k]? | break
+    unless i == x && i == y do break
+    ids := ids.push i
+  return ids
+
+private def propose (a : Entry) (src : Array Kernel.Node) (form : List Nat) (merged : Option (List Nat))
+    (sized under : List Nat) (arity : Nat) (parameters : Array Nat) : Except String Result := do
   unless a.plain do throw "words have other numbers than their nodes"
   let c := bare a.nodes
   let n := a.nodes.length
   let first := forward c n [] a.body
-  let src := a.nodes.toArray
   -- The source has a node for each place where it says a length. That and its
   -- test have to read one, and the test keeps its form.
   let is x := sized.any (twin c 16 x)
@@ -1100,6 +1113,8 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
     of := of.modify j (y :: ·)
     count := (count.modify j (· - 1)).modify y (· - 1)
   let mut live := count.map (· != 0)
+  for x in parameters do
+    if let some j := w.m.to.get x then live := live.setIfInBounds j true
   for x in w.held do live := live.setIfInBounds x true
   for i in [0:w.nodes.size] do
     if w.lines[i]?.join.isSome && !reads.contains i && (of.getD i []).isEmpty then live := live.setIfInBounds i true
@@ -1124,6 +1139,31 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
   return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked,
     w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)},
     w.checks.map fun check => {check with test := f check.test}⟩
+
+/-- Treat a held literal as an independent unknown word in the proposal,
+    including when its bits reach a loop index or a guard indirectly.
+    Offsets above every input and the direct-read range are fresh names
+    only. Restore the exact literal before returning a graph or checking
+    the proposal. Neither the proof nor the exported code has these reads. -/
+def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := [])
+    (under : List Nat := []) (arity : Nat := 0) (parameters : Array Nat := #[]) : Except String Result := do
+  let src := a.nodes.toArray
+  let parameters := if parameters.isEmpty then markedParameters src else parameters
+  if parameters.isEmpty then return ← propose a src form merged sized under arity parameters
+  let fresh := src.foldl (init := 2^32) fun off n => match n with
+    | .word i => max off (i+1)
+    | _ => off
+  let mut symbolic := src
+  for j in parameters do
+    if src[j]? matches some (.num _) then symbolic := symbolic.set! j (.word (fresh+j))
+  let r ← propose {a with nodes := symbolic.toList} symbolic form merged sized under arity parameters
+  let nodes ← r.entry.nodes.mapM fun n => do
+    if let .word off := n then
+      if off ≥ fresh then
+        let some (.num x) := src[off-fresh]? | throw "missing parameter literal"
+        return Kernel.Node.num x
+    return n
+  return {r with entry := {r.entry with nodes}}
 
 def _root_.Tarn.Tx.DAG.Out.near (c : Ctx) (fs : List Nat) : Out → List Bool
   | .ask q _ => [narrow c q.addr || fs.contains q.addr]

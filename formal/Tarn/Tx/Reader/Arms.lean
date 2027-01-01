@@ -282,6 +282,12 @@ def txHead (e : Expr) : MetaM (Option ActionHead) := do
       | .bind op args k => .bind op args (.lam `size (mkConst ``Nat) (k.beta #[mkApp (mkConst ``DAG.whole) (.bvar 0)]) .default)
       | h => h
   if a.isAppOfArity ``Tx.packed 4 then return some (.unfold (k.beta #[mkAppN (mkConst ``DAG.packed) a.getAppArgs]))
+  if a.isAppOfArity ``Link.parameter 2 then
+    let word := (a.getArg! 0).isConstOf ``U256
+    let value := if word then scalarArg a.appArg! else a.appArg!
+    unless value.isAppOfArity ``Link.held 4 do return none
+    let #[h,s,i,x] := value.getAppArgs | return none
+    return marked DAG.heldCount #[h,s,i,scalarArg x] (if word then taggedCont k else k)
   if a.isAppOfArity ``Link.named 1 then return marked DAG.namedCount #[scalarArg a.appArg!] (taggedCont k)
   if a.isConstOf ``Tx.gas then return marked DAG.lookCount #[mkRawNatLit 0] k
   for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do

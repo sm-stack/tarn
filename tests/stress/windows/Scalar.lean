@@ -14,6 +14,11 @@ def entry : DAG.Entry := ⟨nodes,.built 0 1 (.loop zero 6 (.words 8) (.put 2 8 
 def result := do
   let file ← LocalText.parse (include_str "Scalar.local")
   LocalText.discoverLocal entry (arrayWords nodes) code file
+
+-- The result list names caller rows, even when they are not operands.
+#guard match LocalText.parse ((include_str "Scalar.local").replace "2,14,15" "2,14") with
+  | .error "local result missing from used" => true
+  | _ => false
 end Scalar
 
 open Scalar
@@ -26,4 +31,11 @@ def wrongArity : Procedure.ArrayCall.Local.Plan :=
   {localPlan with route := match localPlan.route with
     | .call skip steps r rest => .call skip steps {r with results := [15]} rest
     | other => other}
-example : wrongArity.check entry witness cuts code = false := by decide +kernel"
+example : wrongArity.check entry witness cuts code = false := by decide +kernel
+
+-- Bypassing the parser must not allow an unprojected result either.
+def missingResult : Procedure.ArrayCall.Local.Plan :=
+  {localPlan with route := match localPlan.route with
+    | .call skip steps r rest => .call skip steps {r with used := [2,14]} rest
+    | other => other}
+example : missingResult.check entry witness cuts code = false := by decide +kernel"
