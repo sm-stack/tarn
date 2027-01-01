@@ -767,6 +767,7 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
   let mut failed : Fault := s!"no loop head after PC {s.pc}"
   let mut initial : Option String := none
   let mut mismatch : Option String := none
+  let mut matched := false
   -- The open slots of the loops around this one that some way here waits for.
   let mut waits := if first.isSome then some [] else none
   -- A guard's landing pad may be followed by a long stack setup. Try
@@ -799,8 +800,10 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
     let mut start := start
     if let some row := hints.lookup h.i then
       match start.suggest w h row with
-      | .ok preferred => start := preferred
-      | .error why => mismatch := mismatch <|> some why
+      | .ok preferred =>
+        matched := true
+        start := preferred
+      | .error why => mismatch := mismatch <|> some s!"at PC {t.pc}, {why}"
     let mut left := [start]
     -- Names for a slot that no failure asked for. They wait until none is left
     -- of a slot that one did, since a wrong name there can be all that failed.
@@ -849,8 +852,10 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
       failed := {failed with said := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed.said}"}
       waits := none
   let said := initial.getD failed.said
+  -- A guard landing pad can disagree with a hint accepted at the actual
+  -- loop head. Backtracking to that pad does not invalidate the hint.
   let said := match mismatch with
-    | some m => s!"{said} (head hint rejected: {m})"
+    | some m => if matched then said else s!"{said} (head hint rejected: {m})"
     | none => said
   failed := {said, waits}
   -- A guard that ends in shared code goes back from there first.

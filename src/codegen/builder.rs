@@ -131,30 +131,40 @@ pub(super) struct Buffer {
 /// in the order of their effects.
 fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
     use crate::graph::Effect::{Built, Finish, Next, Open, Over, Peek, Quit, ZeroWords};
-    let tables = low.ops.iter().any(|op| matches!(op, LOp::Effect(ZeroWords | Peek, ..)));
     let mut open = HashMap::new();
-    for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(taken, _, mut before) = *op else { continue };
-        // An indexed table need never be handed to a Built. Its words
-        // must survive every turn, including spills after the last Peek.
-        let consumer = matches!(taken, Built(..) | Over(_));
-        if !consumer && !(tables && (matches!(taken, Next(_) | Quit(_) | Finish) || taken.exits())) { continue; }
-        let mut takes = consumer;
-        let lead = if let Built(_, span) = taken { 32 * span.stored() } else { 0 };
-        let mut first = usize::MAX;
-        while let Some(id) = before {
-            let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
-            if matches!(op, Built(..) | Over(_)) { break; }
-            if let Open(base) = op {
-                if !takes { break; }
-                let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
-                open.extend((id as usize..=end).map(|id| (id, buffer)));
-                break;
-            }
-            takes |= matches!(op, ZeroWords | Peek);
-            first = id as usize;
-            before = prev;
+    if !low.ops.iter().any(|op| matches!(op, LOp::Effect(Open(_), ..))) { return open; }
+
+    // Follow effect edges, not textual adjacency: the continuation of a
+    // loop follows its head, not its Next. An Over borrows a suffix and a
+    // Built can take the current contents without closing the list. Neither
+    // ends the lifetime of the words a later effect still needs.
+    let mut active = vec![None; low.ops.len()];
+    let mut buffers = Vec::new();
+    for (id, op) in low.ops.iter().enumerate() {
+        let LOp::Effect(effect, _, before) = *op else { continue };
+        if let Open(base) = effect {
+            active[id] = Some((buffers.len(), false));
+            buffers.push(Buffer { start: id, base: base.into(), first: usize::MAX, end: id, lead: 0, places: 0 });
+            continue;
         }
+        let Some((index, table)) = before.and_then(|prev| active[prev as usize]) else { continue };
+        let table = table || matches!(effect, ZeroWords | Peek);
+        active[id] = Some((index, table));
+        let buffer = &mut buffers[index];
+        if let Built(_, span) = effect {
+            buffer.lead = buffer.lead.max(32 * span.stored());
+        }
+        // A table may survive until a scalar exit, even past its last Peek.
+        if matches!(effect, Built(..) | Over(_))
+            || table && (matches!(effect, Next(_) | Quit(_) | Finish) || effect.exits())
+        {
+            buffer.end = id;
+        }
+        if !matches!(effect, Built(..) | Over(_)) { buffer.first = buffer.first.min(id); }
+    }
+    // Expand each interval once, even for a long chain of borrowers.
+    for buffer in buffers.into_iter().filter(|b| b.end > b.start) {
+        open.extend((buffer.start..=buffer.end).map(|id| (id, buffer)));
     }
     open
 }
@@ -254,7 +264,7 @@ impl<'a> Builder<'a> {
             let room = (buffer.base - buffer.lead).saturating_sub(from) / 32;
             buffer.places = if self.free { u16::MAX } else { room.min(usize::from(u16::MAX)) as u16 };
         }
-        for buffer in self.open.values().filter(|buffer| buffer.places > 0) {
+        for buffer in self.open.iter().filter_map(|(&id, b)| (id == b.start && b.places > 0).then_some(b)) {
             let LOp::Effect(_, _, mut before) = self.low.ops[buffer.start] else { continue };
             while let Some(id) = before.map(|id| id as usize) {
                 let LOp::Effect(op, _, prev) = self.low.ops[id] else { break };
@@ -845,7 +855,8 @@ impl<'a> Builder<'a> {
     /// region, with the head of that loop.
     pub(super) fn eves(&self) -> HashMap<usize, usize> {
         let region = |id: usize| self.regions.get(id);
-        self.open.values().filter_map(|buffer| {
+        self.open.iter().filter_map(|(&id, buffer)| {
+            if id != buffer.start { return None; }
             let LOp::Effect(_, _, Some(eve)) = self.low.ops[buffer.start] else { return None };
             let head = (buffer.start..buffer.end).find(|&id| matches!(self.low.ops[id], LOp::Effect(crate::graph::Effect::Head, ..)))?;
             let same = region(eve as usize) == region(buffer.start) && region(head) == region(buffer.start);

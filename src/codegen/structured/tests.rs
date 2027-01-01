@@ -454,6 +454,29 @@ fn a_buffer_redraw_can_reach_beyond_the_first_sixty_four_spills() {
 }
 
 #[test]
+fn borrowing_a_suffix_keeps_the_table_reserved_between_and_after_hashes() {
+    use crate::graph::Effect::{Over, Peek, Put, Return};
+    let (low, _) = lowered_with_stops(
+        "W 0\nU 20\nU 40\neffect Open(32) -\neffect Put 3 1 0\neffect Peek 4 1\n\
+         effect HashOver 5 2 1\neffect Put 6 1 6\neffect HashOver 7 2 1\n\
+         effect Put 8 1 8\neffect Peek 9 1\neffect Return 10 10\nO 11\n", true);
+    let mut builder = Builder::new(&low, &Options::default());
+    builder.keep_from(32);
+    let free = builder.asides(std::iter::empty());
+    let mut seen = 0;
+    for (id, op) in low.ops.iter().enumerate() {
+        if matches!(op, LOp::Effect(Put | Peek | Over(_), ..)) {
+            let buffer = builder.open[&id];
+            assert!(matches!(low.ops[buffer.end], LOp::Effect(Return, ..)));
+            assert_eq!(buffer.places, 0);
+            assert_eq!(&*free[&id], &[0]);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 7);
+}
+
+#[test]
 fn fixed_tables_reserve_their_words_until_a_scalar_return() {
     let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
     let mut builder = Builder::new(&low, &Options::default());

@@ -4,8 +4,8 @@ TARN := ../../../target/release/tarn
 PROBES := scratch fills hashes forks results condition
 
 .NOTPARALLEL:
-.PHONY: check steps nested accounts reads tables countdown branches flowtable $(PROBES)
-check: steps nested accounts reads tables countdown branches flowtable $(PROBES)
+.PHONY: check steps nested accounts reads tables countdown branches flowtable borrow $(PROBES)
+check: steps nested accounts reads tables countdown branches flowtable borrow $(PROBES)
 	cd ../.. && cargo run --offline --release -p bench -- stress --check
 	cd ../.. && cargo test --offline --release -p evmrun --test steps -- --ignored
 
@@ -50,6 +50,14 @@ branches:
 	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 3)" | grep -F "ret=$$(printf '%064x' 28) "
 	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 4)" | grep -F "ret=$$(printf '%064x' 35) "
 	cd branches && $(TARN) build --proof-only
+
+borrow:
+	cd borrow && $(TARN) build --no-verify --fast
+	grep '^effect HashOver ' borrow/out/Witness.graph
+	# With multiplier one, the seed and x2 each add 37 to keccak256 of 64 zero bytes.
+	../../target/release/evmrun call borrow/out/Witness.hex "$$(printf '%064x%064x%064x%064x' 37 1 2 2)" | \
+		grep -F "ret=$$(printf '%064x' 0)ad3228b676f7d3cd4284a5443f17f1962b36e491b30a40b2405849e597ba5fff "
+	cd borrow && $(TARN) build --proof-only
 
 flowtable:
 	cd flowtable && $(TARN) build --no-verify --fast
