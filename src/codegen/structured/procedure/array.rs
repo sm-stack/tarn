@@ -331,8 +331,8 @@ impl Schedule {
             ..*opt
         };
         let mut built = emit_frame((&self.analysis).into(), &self.places, &options, 0)?;
-        if !built.under.is_empty() {
-            return Err("array region needs more scratch".into());
+        if let Some(needed) = built.under.iter().map(|r| r.base).max() {
+            return Err(LayoutError::ScratchOverlap { needed });
         }
         for slot in built.head_stacks.iter_mut().flatten() {
             *slot = self.binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
@@ -461,16 +461,16 @@ impl ArrayBody {
     }
 
     #[cfg(test)]
-    fn compile(self, opt: &Options) -> Result<Compiled, String> {
+    fn compile(self, opt: &Options) -> Result<Compiled, LayoutError> {
         self.compile_with(opt, &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, String> {
+    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, LayoutError> {
         let inline = unit(&self.child, opt);
         self.wrap(opt, rows, inline)
     }
 
-    fn wrap(self, opt: &Options, rows: &[local::Site], inline: Result<Structured, LayoutError>) -> Result<Compiled, String> {
+    fn wrap(self, opt: &Options, rows: &[local::Site], inline: Result<Structured, LayoutError>) -> Result<Compiled, LayoutError> {
         let make = |frame: &Structured, sites: &[_]| {
             let child =
                 RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
@@ -798,18 +798,12 @@ impl Structured {
         let rows = local::Site::read(text);
         // A placement uses one buffer. Try buffers in order of their
         // highest-ranked span, with independent cuts and failure state.
-        let mut groups: Vec<Vec<Candidate>> = Vec::new();
-        let mut indices = HashMap::new();
-        for c in candidates(graph, &steps, text) {
-            let i = *indices.entry(c.fill).or_insert_with(|| {
-                groups.push(Vec::new());
-                groups.len() - 1
-            });
-            groups[i].push(c);
-        }
+        let mut pending = candidates(graph, &steps, text);
         let mut failure = None;
         let mut exhausted = true;
-        for group in groups {
+        while let Some(first) = pending.first() {
+            let fill = first.fill;
+            let group = pending.iter().filter(|c| c.fill == fill);
             match Self::try_fill(graph, &steps, view, group, opt, profile, &rows) {
                 Some(Ok(fit)) => return Some(Ok(fit)),
                 Some(Err(why)) => {
@@ -817,18 +811,20 @@ impl Structured {
                 }
                 None => exhausted = false,
             }
+            pending.retain(|c| c.fill != fill);
         }
         let mut failure = failure?;
         failure.measured &= exhausted;
         Some(Err(failure))
     }
 
-    fn try_fill(
-        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: Vec<Candidate>,
+    fn try_fill<'a>(
+        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: impl Iterator<Item = &'a Candidate>,
         opt: &Options, profile: Option<&HeatProfile>, rows: &[local::Site],
     ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
+        let mut scratch = None;
         let mut first: Option<(usize, Vec<Layout>)> = None;
         let mut left = 0usize;
         let mut data_left = 0usize;
@@ -848,7 +844,7 @@ impl Structured {
             {
                 continue;
             }
-            let Some(body) = ArrayBody::extract(graph, steps, &c) else {
+            let Some(body) = ArrayBody::extract(graph, steps, c) else {
                 continue;
             };
             if caller(view, &[&body]).is_none() {
@@ -866,7 +862,12 @@ impl Structured {
             let ready = match body.compile_with(opt, rows) {
                 Ok(r) => r,
                 Err(why) => {
-                    log(&why);
+                    log(&why.to_string());
+                    // A redraw may make this child available even when
+                    // every caller we could measure was too large.
+                    if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
+                        scratch = Some(format!("child at fill {fill}, {skip}+{size}: {why}"));
+                    }
                     continue;
                 }
             };
@@ -918,9 +919,12 @@ impl Structured {
         let (n, mut choices) = first?;
         let mut calls: Vec<_> = kept.iter().collect();
         calls.sort_by_key(|k| k.body.skip);
-        let over = |bytes| ArrayFailure {
-            measured: true,
-            reason: format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len()),
+        let over = |bytes| match scratch {
+            Some(reason) => ArrayFailure { measured: false, reason },
+            None => ArrayFailure {
+                measured: true,
+                reason: format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len()),
+            },
         };
         // Only the last measured caller can confirm exhaustion. Stack
         // traffic and table ownership may have changed after the last probe.
@@ -1105,6 +1109,39 @@ mod tests {
         let (caller, plan) = automatic(&text).expect("try the other buffer");
         let (rows, _) = plan.witness(&caller, "").unwrap();
         assert!(rows.lines().nth(1).unwrap().starts_with("array 9 "));
+    }
+
+    #[test]
+    fn a_child_needing_scratch_keeps_an_unlinked_buffer_recoverable() {
+        use std::fmt::Write;
+        // Rank the straight-line update first. An uncut table keeps the
+        // caller beyond PUSH2 even after this child has been placed.
+        let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
+        for i in 4..68 {
+            writeln!(text, "wadd {i} 0").unwrap();
+        }
+        text += "effect Put 3 1 68\n";
+        // All 24 reads stay live until the last one, forcing spills
+        // below the buffer when the second update is compiled alone.
+        for i in 69..93 {
+            writeln!(text, "effect Peek {i} 1").unwrap();
+        }
+        for i in 0..23 {
+            writeln!(text, "wadd {} {}", 93+i, 70+i).unwrap();
+        }
+        let table = vec!["7"; 65_536].join(",");
+        writeln!(text, "effect Put 93 1 116\neffect Data({table}) 117 4\neffect Return 118 118\nO 119").unwrap();
+        text += "PROC ARRAY 3 1\n";
+        let failure = |text: &str| {
+            let src = crate::graph::parse(text);
+            Structured::array_caller(&src.graph, &src.outputs, text, &options(), None, None)
+                .unwrap().err().unwrap()
+        };
+        assert!(failure(&text).measured);
+        text += "PROC ARRAY 3 25 1 70\n";
+        let err = failure(&text);
+        assert!(!err.measured, "{}", err.reason);
+        assert!(err.reason.contains("scratch"), "{}", err.reason);
     }
 
     #[test]
