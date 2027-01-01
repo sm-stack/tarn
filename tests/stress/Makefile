@@ -4,8 +4,8 @@ TARN := ../../../target/release/tarn
 PROBES := scratch fills hashes forks results condition
 
 .NOTPARALLEL:
-.PHONY: check steps nested accounts reads $(PROBES)
-check: steps nested accounts reads $(PROBES)
+.PHONY: check steps nested accounts reads tables $(PROBES)
+check: steps nested accounts reads tables $(PROBES)
 	cd ../.. && cargo run --offline --release -p bench -- stress --check
 	cd ../.. && cargo test --offline --release -p evmrun --test steps -- --ignored
 
@@ -39,6 +39,16 @@ reads:
 	# Only the second dynamic load sees the last byte. Both calls add the length.
 	../../target/release/evmrun call reads/out/Witness.hex "$$(printf '%074x' 1)" | grep -F "ret=$$(printf '%064x' 75) "
 	cd reads && TARN_SPLIT_LIMIT=130 $(TARN) build --proof-only
+
+tables:
+	cd tables && TARN_SPLIT_LIMIT=220 $(TARN) build --no-verify --fast
+	test -s tables/out/Witness.packed
+	cd tables && sat="0x$$(jq -r '.satellites[0].address' out/bundle.json)=out/sat_0.hex" && \
+		../../../target/release/evmrun call out/tables.hex '' "$$sat" | grep -F "ret=$$(printf '%064x' 481) " && \
+		../../../target/release/evmrun prof out/tables.hex cd: "$$sat" > out/profile
+	grep -E ' EXTCODECOPY +n=1 ' tables/out/profile
+	grep -E ' CODECOPY +n=65 ' tables/out/profile
+	cd tables && TARN_SPLIT_LIMIT=220 $(TARN) build --proof-only
 
 scratch: LIMIT := 680
 fills: LIMIT := 650
