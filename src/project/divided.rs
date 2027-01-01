@@ -12,9 +12,9 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
     log
 }
 
-/// tests/batch in a directory of its own.
-fn project() -> tempfile::TempDir {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/batch");
+/// A clean contract directory without generated modules or Lake results.
+fn project(name: &str) -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name);
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("src")).unwrap();
     for file in ["Tarn.toml", "src/Main.lean", "src/Statements.lean", "src/lean-toolchain", "storage.lock.json"] {
@@ -29,7 +29,7 @@ fn project() -> tempfile::TempDir {
 }
 
 fn built() -> (tempfile::TempDir, Vec<String>) {
-    let tmp = project();
+    let tmp = project("batch");
     let src = tmp.path().join("src");
     assert!(!fs::read_to_string(src.join("Statements.lean")).unwrap().contains("Part"));
     tarn(tmp.path(), &["build"], true);
@@ -38,6 +38,95 @@ fn built() -> (tempfile::TempDir, Vec<String>) {
     let hub = fs::read_to_string(src.join("Witness.lean")).unwrap();
     assert!(last >= 2 && hub.contains(&format!("\nimport Witness.Part{last}\n")), "{parts:?}");
     (tmp, parts)
+}
+
+// Give the fixture 8 GiB of available memory and normal pressure.
+// Lake, the process sampler and the host lane cap stay real.
+#[cfg(target_os = "macos")]
+fn proof_probes(dir: &Path) -> std::ffi::OsString {
+    use std::{env, os::unix::fs::PermissionsExt};
+    for (name, script) in [
+        ("sysctl", r#"#!/bin/sh
+if [ "$*" = "-n kern.memorystatus_vm_pressure_level" ]; then
+    echo 1
+else
+    exec /usr/sbin/sysctl "$@"
+fi
+"#),
+        ("vm_stat", r#"#!/bin/sh
+echo 'Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free: 524288.
+Pages inactive: 0.
+Pages speculative: 0.'
+"#),
+    ] {
+        let file = dir.join(name);
+        fs::write(&file, script).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let paths = env::var_os("PATH").unwrap();
+    env::join_paths([dir.to_owned()].into_iter().chain(env::split_paths(&paths))).unwrap()
+}
+
+#[test]
+fn dx1_forced_erc20_shards_preserve_modules_and_output() {
+    use std::path::PathBuf;
+    fn files(root: &Path, dir: &Path, paths: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(root, &path, paths);
+            } else if path.starts_with(root.join("out"))
+                || path.extension().is_some_and(|ext| ext == "lean" || ext == "olean") {
+                paths.push(path.strip_prefix(root).unwrap().to_owned());
+            }
+        }
+    }
+
+    let _guard = super::lake_guard();
+    // Below the scheduler's 12 GiB threshold even the static cap is one.
+    if tarn::codegen::slots::host_ram_bytes().is_none_or(|bytes| bytes < 12 << 30) {
+        eprintln!("Skipping the two-lane ERC-20 comparison: requires at least 12 GiB of host RAM");
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    let probes = tempfile::tempdir().unwrap();
+    #[cfg(target_os = "macos")]
+    let path = proof_probes(probes.path());
+    let [(serial, left), (parallel, right)] = [1, 2].map(|cap| {
+        let tmp = project("erc20");
+        let dir = tmp.path();
+        let mut build = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        #[cfg(target_os = "macos")]
+        build.env("PATH", &path);
+        let out = build.current_dir(dir).arg("build").env("TARN_PARTS", "0,3")
+            .env("LEAN_NUM_THREADS", cap.to_string()).output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && !log.contains('\x1b'), "{log}");
+        for claim in ["Verified", "Created"] {
+            assert!(log.contains(&format!("{claim}.bytecode Tx kernel type checked [propext, Quot.sound]")), "{log}");
+        }
+        // Check the actual cold proof window, before any cached replay.
+        let summary = log.lines().find(|line| line.starts_with("proof: ") && line.contains("lanes 1 to ")).unwrap();
+        println!("cap {cap}: {summary}");
+        let peak_lanes = summary.rsplit_once("lanes 1 to ").unwrap().1.parse::<usize>().unwrap();
+        assert_eq!(peak_lanes, cap, "{summary}");
+
+        let mut paths = vec![PathBuf::from("src/Witness.lean"), PathBuf::from("src/Creation.lean")];
+        for tree in ["out", "src/Witness", "src/.lake/build/lib/lean/Witness"] {
+            files(dir, &dir.join(tree), &mut paths);
+        }
+        paths.sort();
+        for file in ["out/Witness.hex", "src/Witness/Part2.lean", "src/.lake/build/lib/lean/Witness/Part2.olean"] {
+            assert!(paths.iter().any(|p| p == Path::new(file)), "missing {file}");
+        }
+        (tmp, paths)
+    });
+    assert_eq!(left, right);
+    for path in left {
+        assert!(fs::read(serial.path().join(&path)).unwrap() == fs::read(parallel.path().join(&path)).unwrap(),
+            "different bytes in {}", path.display());
+    }
 }
 
 const RAW: [&str; 4] = ["audit", "--entry", "dispatch", "../out/Witness.hex"];

@@ -443,9 +443,9 @@ pub(super) fn jobs() -> usize {
 }
 
 pub(super) fn build_modules(modules: &[String]) -> Result<()> {
-    batches(modules, jobs(), |targets| {
-        if sibling(&targets[0]).is_some() { progress::sibling(targets[0]) }
-        else { progress::lake_build(targets).map(drop) }
+    batches(modules, jobs(), memory::probe, |target, lane| match lane {
+        Some(lane) => progress::sibling(target, lane),
+        None => progress::lake_build(&[target]).map(|_| false),
     })
 }
 
@@ -453,33 +453,84 @@ fn sibling(s: &str) -> Option<usize> {
     s.rsplit_once("Part")?.1.parse().ok().filter(|&n| n > 0)
 }
 
-fn batches(mut modules: &[String], jobs: usize, build: impl Fn(&[&str]) -> Result<()> + Sync) -> Result<()> {
-    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+fn batches(mut modules: &[String], jobs: usize, probe: impl Fn() -> (Option<u64>, bool),
+    build: impl Fn(&str, Option<&memory::Lane>) -> Result<bool> + Sync) -> Result<()> {
+    use std::sync::{atomic::{AtomicBool, Ordering::{Relaxed, SeqCst}}, mpsc};
+    use std::time::{Instant, Duration};
+    let mut pilot = 0;
     while let Some(first) = modules.first() {
         let count = modules.iter().take_while(|s| sibling(s).is_some()).count();
         if count == 0 {
-            build(&[&format!("+{first}")])?;
+            build(&format!("+{first}"), None)?;
             modules = &modules[1..];
             continue;
         }
-        let mut siblings: Vec<_> = modules[..count].iter().collect();
-        siblings.sort_by_key(|s| (std::cmp::Reverse(sibling(s)), *s));
-        siblings.dedup();
+        let mut names: Vec<_> = modules[..count].iter().map(String::as_str).collect();
+        names.sort_by_key(|s| (std::cmp::Reverse(sibling(s)), *s));
+        names.dedup();
+        let lanes: Vec<_> = names.iter().map(|_| memory::Lane::default()).collect();
+        let previous: Vec<_> = names.iter().map(|name| memory::previous(name)).collect();
         let stopped = AtomicBool::new(false);
-        let results = parallel(jobs, siblings, |name| {
-            if stopped.load(SeqCst) { return Ok(()); }
-            build(&[&format!("+{name}")]).map_err(|e| {
-                stopped.store(true, SeqCst);
-                (e.is::<Unfinished>(), e.to_string())
-            })
-        });
-        for result in results {
-            match result {
-                Err((true, why)) => return Err(Unfinished(why).into()),
-                Err((false, why)) => return Err(why.into()),
-                Ok(()) => {}
+        let mut status = progress::Proof::new(names.len(), jobs);
+        let mut completed = Vec::new();
+        let result = memory::monitor(&lanes, || std::thread::scope(|scope| -> Result<()> {
+            let (send, receive) = mpsc::channel();
+            let mut active = Vec::<usize>::new();
+            let mut next = 0;
+            let mut failures = Vec::new();
+            while !active.is_empty() || (next < names.len() && failures.is_empty()) {
+                let state = probe();
+                let mut promised: Vec<_> = active.iter().map(|&i|
+                    (previous[i].need(pilot), lanes[i].rss())).collect();
+                while next < names.len() && !stopped.load(SeqCst)
+                    && memory::admit(&promised, previous[next].need(pilot), jobs, state) {
+                    let i = next;
+                    let name = names[i];
+                    let lane = &lanes[i];
+                    let (send, stopped, build) = (send.clone(), &stopped, &build);
+                    scope.spawn(move || {
+                        let start = Instant::now();
+                        // Notify the coordinator even when a worker unwinds.
+                        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+                            build(&format!("+{name}"), Some(lane))
+                                .map_err(|e| (e.is::<Unfinished>(), e.to_string()))));
+                        if !matches!(answer, Ok(Ok(_))) { stopped.store(true, SeqCst); }
+                        let _ = send.send((i, start.elapsed().as_millis() as u64, answer));
+                    });
+                    promised.push((previous[i].need(pilot), 0));
+                    active.push(i);
+                    next += 1;
+                }
+                let estimates: Vec<_> = active.iter().map(|&i| previous[i])
+                    .chain(previous[next..].iter().copied()).collect();
+                let eta = memory::remaining(&estimates, &completed, active.len());
+                let display: Vec<_> = active.iter().map(|&i| (names[i], lanes[i].rss())).collect();
+                status.show(completed.len(), &display, state.0, eta);
+                let Ok((i, ms, answer)) = receive.recv_timeout(Duration::from_secs(1)) else { continue };
+                active.retain(|&j| j != i);
+                let built = match answer {
+                    Ok(Ok(built)) => built,
+                    Ok(Err(error)) => { failures.push((i, Ok(error))); continue; }
+                    Err(panic) => { failures.push((i, Err(panic))); continue; }
+                };
+                completed.push(ms);
+                let peak = lanes[i].peak.load(Relaxed);
+                // A cached Lake invocation measures startup, not proof memory.
+                if built { pilot = pilot.max(peak); }
+                memory::record(names[i], ms, peak, built);
+                status.finished(names[i], peak, completed.len());
             }
-        }
+            // Drain all admitted work before choosing a failure. Panics take
+            // precedence, then the earliest sibling in scheduling order.
+            match failures.into_iter().min_by_key(|(i, error)| (error.is_ok(), *i)) {
+                Some((_, Err(panic))) => std::panic::resume_unwind(panic),
+                Some((_, Ok((true, why)))) => Err(Unfinished(why).into()),
+                Some((_, Ok((false, why)))) => Err(why.into()),
+                None => Ok(()),
+            }
+        }));
+        status.end(completed.len());
+        result?;
         modules = &modules[count..];
     }
     Ok(())
@@ -712,6 +763,80 @@ mod tests {
     }
 
     #[test]
+    fn a_cold_pilot_finishes_before_the_window_widens() {
+        use std::sync::{Barrier, atomic::{AtomicBool, Ordering::SeqCst}};
+        let names = ["Witness.Part1", "Witness.Part2", "Witness.Part3", "Witness.Part4"].map(String::from);
+        let pilot = AtomicBool::new(false);
+        let pair = Barrier::new(2);
+        batches(&names, 2, || (Some(8 << 30), false), |target, lane| {
+            if target == "+Witness.Part4" {
+                lane.unwrap().peak.store(64 << 20, SeqCst);
+                return Ok(false);
+            }
+            if target == "+Witness.Part3" {
+                lane.unwrap().peak.store(2 << 30, SeqCst);
+                pilot.store(true, SeqCst);
+            } else {
+                assert!(pilot.load(SeqCst));
+                pair.wait();
+            }
+            Ok(true)
+        }).unwrap();
+        for gib in [8, 16, 32] {
+            let cap = lanes(Some(gib << 30), None);
+            let mut active = vec![];
+            while memory::admit(&active, None, cap, (None, false)) { active.push((None, 0)); }
+            assert_eq!(active.len(), cap);
+        }
+    }
+
+    #[test]
+    fn a_cached_sibling_cannot_supply_the_cold_pilot() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let names = ["Pilot.Part1", "Pilot.Part2", "Pilot.Part3"].map(String::from);
+        let probes = AtomicUsize::new(0);
+        batches(&names, 2, || {
+            probes.fetch_add(1, SeqCst);
+            (Some(8 << 30), false)
+        }, |target, lane| {
+            lane.unwrap().peak.store(64 << 20, SeqCst);
+            if target == "+Pilot.Part1" {
+                // One admission round per cache hit, even with ample room.
+                assert!(probes.load(SeqCst) >= 3);
+            }
+            Ok(false)
+        }).unwrap();
+    }
+
+    #[test]
+    fn concurrent_failures_drain_and_prefer_panics_then_scheduling_order() {
+        use std::sync::{mpsc, Barrier, Mutex};
+        let names = ["Fail.Part1", "Fail.Part2", "Fail.Part3"].map(String::from);
+        let run = |panic_late| {
+            let start = Barrier::new(2);
+            let (send, rounds) = mpsc::channel();
+            let rounds = Mutex::new(rounds);
+            let probe = || { send.send(()).unwrap(); (None, false) };
+            batches(&names, 2, probe, |target, _| {
+                assert_ne!(target, "+Fail.Part1", "admission after failure");
+                start.wait();
+                if target == "+Fail.Part2" { return Err("second".into()); }
+                // Wait for the coordinator to enter the drain round after Part2.
+                for _ in 0..2 {
+                    rounds.lock().unwrap().recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+                }
+                if panic_late { panic!("late panic"); }
+                Err(Unfinished("first".into()).into())
+            })
+        };
+        let error = run(false).unwrap_err();
+        assert!(error.is::<Unfinished>());
+        assert_eq!(error.to_string(), "first");
+        let panic = std::panic::catch_unwind(|| run(true)).unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"late panic"));
+    }
+
+    #[test]
     fn the_sibling_window_is_bounded_and_largest_first() {
         use std::sync::{Mutex, Barrier, atomic::{AtomicUsize, Ordering::SeqCst}};
         assert_eq!([11,12,23,24].map(|n| lanes(Some(n << 30),None)), [1,2,2,4]);
@@ -720,20 +845,20 @@ mod tests {
         let seen = Mutex::new(Vec::new());
         let start = Barrier::new(2);
         let active = AtomicUsize::new(0);
-        batches(&names, 2, |args| {
+        batches(&names, 2, || (None, false), |target, _| {
             assert!(active.fetch_add(1, SeqCst) < 2);
-            let id = args[0].rsplit_once("Part").unwrap().1.parse::<usize>().unwrap();
+            let id = target.rsplit_once("Part").unwrap().1.parse::<usize>().unwrap();
             seen.lock().unwrap().push(id);
             if id >= 7 { start.wait(); }
             active.fetch_sub(1, SeqCst);
-            Ok(())
+            Ok(true)
         }).unwrap();
         let mut got = seen.into_inner().unwrap();
         assert_eq!(got[..2].iter().sum::<usize>(), 15);
         got.sort();
         assert_eq!(got, (1..=8).collect::<Vec<_>>());
-        let error = batches(&names, 1, |args| {
-            assert_eq!(args, ["+Witness.Part8"]);
+        let error = batches(&names, 1, || (None, false), |target, _| {
+            assert_eq!(target, "+Witness.Part8");
             Err(Unfinished("stopped".into()).into())
         }).unwrap_err();
         assert!(error.is::<Unfinished>());
@@ -741,24 +866,22 @@ mod tests {
 
     #[test]
     fn a_clean_audit_bounds_siblings_and_stops_before_a_failed_join() {
-        batches(&[], 1, |_| panic!("no default targets")).unwrap();
+        batches(&[], 1, || (None, false), |_, _| panic!("no default targets")).unwrap();
         let modules = ["Witness.Code", "Witness.Data", "Witness.Part1", "Witness.Part2",
             "Bundled.RouterRunsData", "Bundled.RouterRunsPart1", "Bundled.RouterRuns"].map(String::from);
         let built = std::sync::Mutex::new(vec![]);
-        batches(&modules, 2, |targets| {
-            assert_eq!(targets.len(), 1);
-            built.lock().unwrap().push(targets[0].to_string());
-            Ok(())
+        batches(&modules, 2, || (None, false), |target, _| {
+            built.lock().unwrap().push(target.to_string());
+            Ok(true)
         }).unwrap();
         let mut built = built.into_inner().unwrap();
         built[2..4].sort();
         assert_eq!(built, modules.each_ref().map(|s| format!("+{s}")));
-        let err = batches(&modules, 1, |targets| {
-            assert_eq!(targets.len(), 1);
-            match targets[0] {
+        let err = batches(&modules, 1, || (None, false), |target, _| {
+            match target {
                 "+Bundled.RouterRunsPart1" => Err("failed shard".into()),
                 "+Bundled.RouterRuns" => panic!("join after a failed shard"),
-                _ => Ok(()),
+                _ => Ok(true),
             }
         }).unwrap_err();
         assert_eq!(err.to_string(), "failed shard");

@@ -555,6 +555,7 @@ impl Project {
                 cache.warm = !o.fast && !o.rebalance && (o.no_verify || cmd == "test" && !o.verified);
             }
         }
+        let _timings = memory::session(project.cache.as_ref());
         // Proof-only builds and audits compile missing artifacts. Load their
         // profile inputs relative to the project before entering src/.
         let needs_cases = match cmd {
@@ -1143,7 +1144,9 @@ impl Project {
         write_new(MODE, if self.fast { FAST } else { "" })?;
         if Path::new(TURN_PLAN).try_exists()? { fs::remove_file(TURN_PLAN)?; }
         renew(Path::new(".lake"), TURNS, "", "Main")?;
+        let started = std::time::Instant::now();
         self.compile(asked)?;
+        memory::search(started);
         if !self.fast { Self::artifacts()?.save(Path::new(MODE))?; }
         Ok(())
     }
