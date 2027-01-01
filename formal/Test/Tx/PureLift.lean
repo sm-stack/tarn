@@ -120,4 +120,28 @@ plain_kernel liftedChoice
 #guard (Tarn.Tx.DAG.lowerMany liftedChoice.ap).toOption.any fun (_,g) =>
   (g.nodes.filter (·.startsWith "wmod ")).length == 1
 
+-- The symbolic length has no word bound. The packed caller supplies
+-- a u32, enough for the slice including its fixed prefix.
+packedLayout! SliceHeader [
+  len : u32, nonpayable, prefixBytes : bytes 8,
+  slice message : len max < 65536, rest tail] <
+
+open Tarn.Surface.WordOps in
+def sliceBody (len off : Nat) : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut a := Array.replicate 4 0
+    for i in [0:4] do
+      a[i] := 7
+    let h ← Pure.keccakBytes off (Tarn.wadd 8 len)
+    return [a[1], h.val]
+
+def sliceCaller : Pure (List Nat) :=
+  SliceHeader.parse fun h => sliceBody h.len h.prefixBytes
+
+def liftedSlice : Tx (List Nat) := Tarn.Tx.View.toTx (liftM sliceCaller)
+plain_kernel liftedSlice
+
+/-- info: 'Test.Tx.PureLift.liftedSlice.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms liftedSlice.stdCore
+
 end Test.Tx.PureLift

@@ -516,7 +516,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Specialize",
-        "d8b0a37a4c72ac7d9dfedaef55c8e744d8270d83b9520ea6181fe5e2c1e670c0",
+        "98199232f04379f7b1237a6a433878e4e98c3fc87b3d4f5d3ff32b0e13624896",
         HashOnly,
     ),
     (

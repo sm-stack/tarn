@@ -1231,7 +1231,7 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
       if let some r ← closedAction e then return .visit r
       defaultMethods.pre e}
     let effort ← IO.mkRef ({} : Effort)
-    let links ← IO.mkRef ({} : NameMap Name)
+    let links ← IO.mkRef ({} : NameMap (Name × Bool))
     let views ← IO.mkRef ({} : NameMap Name)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
       if !lifted && e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5 then
@@ -1243,13 +1243,13 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
       if !procedures.isEmpty && (valueCall || !lifted || e.isAppOfArity ``FromPure.action 2 ||
           (e.isAppOfArity ``View.toTx 2 && e.appArg!.isAppOfArity ``liftM 5)) then
         let call := (if valueCall || !lifted then e else if e.isAppOf ``View.toTx then e.appArg!.appArg! else e.appArg!).consumeMData
-        if let some h := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
+        if let some (h,atCaller) := (← links.get).find? (call.getAppFn.constName?.getD .anonymous) then
           unless (← getConstInfo h).type.getNumHeadForalls == call.getAppNumArgs do return .continue
           let site := h.getPrefix ++ `call_eq
-          let called := lifted && !valueCall && (← getEnv).contains site
+          let called := lifted && !valueCall && !atCaller && (← getEnv).contains site
           let proof := mkAppN (mkConst (if called then site else h)) call.getAppArgs
           let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected a procedure equation"
-          if valueCall || called || (lifted && (actionCall? (← getEnv) rhs).isSome) ||
+          if valueCall || called || (lifted && !atCaller && (actionCall? (← getEnv) rhs).isSome) ||
               (← views.get).contains (h.getPrefix ++ `body) then return .done {expr := rhs, proof? := some proof}
           return .visit {expr := (← delta? rhs).getD rhs, proof? := some proof}
       let steps := (← get).numSteps
@@ -1371,15 +1371,22 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
         let link ← linkHelper name helper lifted (if own then scalarCtx else closed) {base with post := bodyPost}
           (if hold then some (heldId,substantial) else none)
         if (← getEnv).contains (link.getPrefix ++ `heldId) then heldId := heldId + 1
+        let mut atCaller := false
         if !valueHelpers.contains helper then
-          if lifted then action link.getPrefix
+          if lifted then
+            -- A symbolic action can lack a bound supplied by the caller.
+            -- Open its checked equation at the actual arguments, even for
+            -- an array handoff, before trying to reify the action.
+            let body ← getConstInfo (link.getPrefix ++ `body)
+            atCaller := (body.value!.find? (·.isAppOfArity ``FromPure.action 2)).isSome
+            unless atCaller do action link.getPrefix
           else
             let n := link.getPrefix ++ `view
             linkView link.getPrefix closed {base with post}
             if (← getEnv).contains (n ++ `link0) then action n
             if (← getEnv).contains (n ++ `call_eq) then
               views.modify (·.insert (link.getPrefix ++ `body) (n ++ `call_eq))
-        links.modify (·.insert helper link)
+        links.modify (·.insert helper (link,atCaller))
       pending := rest
     -- The same with joins, and whether there was one to make.
     let met ← IO.mkRef false
