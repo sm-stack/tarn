@@ -1426,7 +1426,7 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known));
         if lead > 0 { before = before.max(needed.max(base)); }
         if needed <= base { continue; }
-        if !opt.under { return Err(LayoutError::UnderBuffer { needed, base }); }
+        if !opt.under { return Err(LayoutError::UnderBuffer { buffer: k, needed, base }); }
         under.push(Raise { buffer: k, base: needed, words: (needed - base) / 32 });
     }
     if opt.places > 0 || opt.mends {

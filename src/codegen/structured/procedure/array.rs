@@ -11,6 +11,7 @@ use super::steps::{effect, spine, Step};
 #[derive(Clone)]
 pub(crate) struct ArrayBody {
     pub fill: u32,
+    buffer: usize,
     pub skip: usize,
     pub steps: usize,
     pub base: usize,
@@ -149,6 +150,7 @@ impl ArrayBody {
         };
         Some(Self {
             fill: at,
+            buffer: local::buffer_index(graph, at)?,
             skip,
             steps: length(&steps[start..end]),
             base: base as usize,
@@ -315,7 +317,10 @@ impl ArrayBody {
     pub(super) fn compile_with(self, opt: &Options, rows: &[WordSite]) -> Result<Compiled, LayoutError> {
         let mut scratch = None;
         let frame = scheduled_unit(&self.child, opt, rows, &mut scratch);
-        frame.and_then(|unit| self.wrap(opt, unit)).map_err(|e| scratch.unwrap_or(e))
+        // The extracted child has one artificial Open at ordinal zero.
+        let buffer = self.buffer;
+        frame.and_then(|unit| self.wrap(opt, unit))
+            .map_err(|e| scratch.unwrap_or(e).remap_buffer(|k| (k == 0).then_some(buffer)))
     }
 
     fn wrap(self, opt: &Options, unit: Unit) -> Result<Compiled, LayoutError> {
@@ -548,6 +553,16 @@ pub(super) struct Candidate {
 pub struct ArrayFailure {
     pub measured: bool,
     pub reason: String,
+    pub room: BTreeMap<usize, usize>,
+}
+
+impl ArrayFailure {
+    fn record(&mut self, error: &LayoutError) {
+        if let Some((buffer, needed)) = error.request() {
+            let base = self.room.entry(buffer).or_default();
+            *base = (*base).max(needed);
+        }
+    }
 }
 
 impl Structured {
@@ -624,12 +639,17 @@ impl Structured {
         let mut pending = candidates(graph, &steps, text);
         let mut failure = None;
         let mut exhausted = true;
+        let mut room = BTreeMap::<usize, usize>::new();
         while let Some(first) = pending.first() {
             let fill = first.fill;
             let group = pending.iter().filter(|c| c.fill == fill);
             match Self::try_fill(graph, &steps, view, group, opt, profile, &rows) {
                 Some(Ok(fit)) => return Some(Ok(fit)),
-                Some(Err(why)) => {
+                Some(Err(mut why)) => {
+                    for (buffer, needed) in std::mem::take(&mut why.room) {
+                        let base = room.entry(buffer).or_default();
+                        *base = (*base).max(needed);
+                    }
                     if failure.is_none() || !why.measured { failure = Some(why); }
                 }
                 None => exhausted = false,
@@ -637,7 +657,8 @@ impl Structured {
             pending.retain(|c| c.fill != fill);
         }
         let mut failure = failure?;
-        failure.measured &= exhausted;
+        failure.room = room;
+        failure.measured &= exhausted && failure.room.is_empty();
         Some(Err(failure))
     }
 
@@ -647,7 +668,7 @@ impl Structured {
     ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
-        let mut scratch = None;
+        let mut scratch = ArrayFailure { measured: false, reason: String::new(), room: BTreeMap::new() };
         let mut first: Option<(usize, Vec<Layout>)> = None;
         let mut left = 0usize;
         let mut data_left = 0usize;
@@ -689,7 +710,8 @@ impl Structured {
                     // A redraw may make this child available even when
                     // every caller we could measure was too large.
                     if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
-                        scratch = Some(format!("child at fill {fill}, {skip}+{size}: {why}"));
+                        scratch.record(&why);
+                        scratch.reason = format!("child at fill {fill}, {skip}+{size}: {why}");
                     }
                     continue;
                 }
@@ -731,7 +753,8 @@ impl Structured {
                         // A later size measurement only describes that cut.
                         // A redraw may still make this earlier caller fit.
                         if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
-                            scratch = Some(format!("caller at fill {fill}, {skip}+{size}: {why}"));
+                            scratch.record(&why);
+                            scratch.reason = format!("caller at fill {fill}, {skip}+{size}: {why}");
                         }
                         // Without a fresh size, try the next cut directly.
                         log(&why.to_string());
@@ -745,16 +768,16 @@ impl Structured {
             }
         }
         let Some((n, mut choices)) = first else {
-            return scratch.map(|reason| Err(ArrayFailure { measured: false, reason }));
+            return (!scratch.reason.is_empty()).then_some(Err(scratch));
         };
         let mut calls: Vec<_> = kept.iter().collect();
         calls.sort_by_key(|k| k.body.skip);
-        let over = |bytes| match scratch {
-            Some(reason) => ArrayFailure { measured: false, reason },
-            None => ArrayFailure {
-                measured: true,
-                reason: format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len()),
-            },
+        let over = |mut failure: ArrayFailure, bytes: usize| {
+            if failure.reason.is_empty() {
+                failure.measured = true;
+                failure.reason = format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len());
+            }
+            failure
         };
         // Only the last measured caller can confirm exhaustion. Stack
         // traffic and table ownership may have changed after the last probe.
@@ -762,17 +785,19 @@ impl Structured {
             match layout(view, &calls, opt, None, !choices.is_empty(), rows) {
                 Ok(fits) => choices.extend(fits),
                 Err(LayoutError::Unlinked { code, data }) if choices.is_empty() => {
-                    return Some(Err(over((code + data).saturating_sub(opt.witness_limit))));
+                    return Some(Err(over(scratch, (code + data).saturating_sub(opt.witness_limit))));
                 }
                 Err(why) if choices.is_empty() => {
-                    return Some(Err(ArrayFailure { measured: false, reason: why.to_string() }));
+                    scratch.record(&why);
+                    scratch.reason = why.to_string();
+                    return Some(Err(scratch));
                 }
                 Err(_) => {}
             }
         }
         if choices.is_empty() {
             // No cut was added after the last measured unlinked frame.
-            return Some(Err(over(left)));
+            return Some(Err(over(scratch, left)));
         }
         let cases = profile.map(HeatProfile::cases).unwrap_or_default();
         let mut best = choices.into_iter().min_by_key(|l| {

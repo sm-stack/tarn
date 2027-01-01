@@ -12,7 +12,7 @@ pub(super) fn emit_arrays(frame: Frame<'_>, places: &Places, opt: &Options, base
         let built = emit_whole(frame, places, &Options { array_base: from, ..*opt }, base)?;
         match MemoryMap::check_array(&built, opt, from) {
             Ok(()) => break built,
-            Err(LayoutError::ScratchOverlap { needed }) if needed > from && attempts < 4 => from = needed,
+            Err(LayoutError::ScratchOverlap { needed, .. }) if needed > from && attempts < 4 => from = needed,
             Err(e) => return Err(e),
         }
     };

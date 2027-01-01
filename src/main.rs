@@ -1139,7 +1139,7 @@ fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Opt
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
 fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
-    inline: Option<&codegen::Structured>, defer: bool, rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
+    inline: Option<&codegen::Structured>, defer: bool, room: &mut [usize], rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
     if opt.marked { return None; }
     let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
     let source = &kernel.source;
@@ -1168,9 +1168,17 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
         kernel.profile.as_ref(), map.map(|ids| (&source.graph, ids)))?;
     let (built, plan) = match split {
         Ok(fit) => fit,
-        // Keep the original graph and any request for room available.
-        Err(_) if map.is_some() || inline.is_some() || defer => return None,
         Err(why) => {
+            // Keep requests pending until every caller has had a chance
+            // to deploy. Oversized inline code is only a packing fallback.
+            for (buffer, needed) in why.room {
+                if let Some(base) = room.get_mut(buffer) {
+                    *base = (*base).max(needed);
+                }
+            }
+            if map.is_some() || defer || room.iter().any(|&n| n > 0) { return None; }
+            // Only try packing once every recoverable cut was exhausted.
+            if inline.is_some() { return None; }
             if why.measured {
                 if let Some(path) = ROOM.get() { remove(path); }
                 refuse_layout("array", format!("[array] {} [measured]", why.reason));
@@ -1474,44 +1482,44 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let inline = layout.as_ref().map(|(built, _)| built);
         // Local sharing may need higher buffers. Finish the search for
         // a deployable alternative before requesting a new drawing.
-        let mut room = if deployment.is_none() && !kernel.source.graph.held_args.is_empty() {
+        let mut room = if deployment.is_none() && opt.remote_frame.is_some() {
             vec![0; kernel.source.graph.opens()]
         } else { vec![] };
         let local = local_layout(&kernel, &text, opt, inline, &mut room);
         if local.is_some() { remove(&sidecar); }
-        let retry = room.iter().any(|&n| n > 0);
-        let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>| {
+        let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>, room: &mut [usize]| {
+            let retry = room.iter().any(|&n| n > 0);
             let words = procedure_layout(entry, sites, opt, inline, retry);
             // Compare whole schedules. A split keeps the source intervals
             // for its children even if its caller uses a modular rewrite.
             let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
             let deployed = words.as_ref().is_some_and(|p| p.deployment.is_some());
-            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed || retry, map.map(|ids| (&kernel.source, ids)));
+            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed || retry, room, map.map(|ids| (&kernel.source, ids)));
             match (words, combined) {
                 (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
                     && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),
                 (word, unit) => unit.or(word),
             }
         };
-        let rewritten = || {
+        let rewritten = |room: &mut [usize]| {
             let (other, map, proof) = modular?;
             let moved: Vec<_> = sites.iter().filter_map(|site| site.after(&map)).collect();
-            let candidate = choose(&other, &moved, Some(&map))?;
+            let candidate = choose(&other, &moved, Some(&map), room)?;
             write(&sidecar, proof);
             Some(candidate)
         };
-        let original = || {
+        let original = |room: &mut [usize]| {
             if std::path::Path::new(&sidecar).exists() { return None; }
-            choose(&kernel, &sites, None)
+            choose(&kernel, &sites, None, room)
         };
-        if let Some(chosen) = local.or_else(rewritten).or_else(original) {
+        if let Some(chosen) = local.or_else(|| rewritten(&mut room)).or_else(|| original(&mut room)) {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));
             layout = Some((chosen.built, chosen.words));
-        } else if retry {
-            Kernel::request_room(&room, "local");
-            refuse_layout("local", "the local frame needs more room below a buffer".into());
+        } else if room.iter().any(|&base| base > 0) {
+            Kernel::request_room(&room, "procedures");
+            refuse_layout("procedures", "the caller or a child needs more room below a buffer".into());
         }
     }
     let (mut built, lowered) = layout.unwrap_or_else(|| {
@@ -2550,4 +2558,26 @@ fn weights_are_read_by_selector() {
         assert!(parsed(&["--weight", wrong]).unwrap_err().contains("--weight expects"), "{wrong}");
     }
     assert!(parsed(&["--weight", "0x1=1", "--weight", "0x00000001=2"]).unwrap_err().contains("two weights for 0x00000001"));
+}
+
+#[test]
+fn oversized_inline_preserves_the_second_buffers_scratch_request() {
+    use std::fmt::Write;
+    let mut text = String::from("U 1\nU 0\neffect Open(96) -\neffect HashBytes(96,0,0) 2 1\n\
+        effect Open(0) 3\neffect ZeroWords 4 0 1\n");
+    // The extracted child has one Open, but it belongs to buffer 1.
+    for i in 5..29 { writeln!(text, "effect Peek {i} 1").unwrap(); }
+    for i in 0..23 { writeln!(text, "wadd {} {}", 29+i, 6+i).unwrap(); }
+    text += "effect Put 29 1 52\neffect Return 53 0\nO 54\nPROC ARRAY 5 25\n";
+    let kernel = Kernel::of(tarn::graph::parse(&text), sharing(&[]));
+    let opt = codegen::Options { witness_limit: 256, zero_offset: Some(65535),
+        remote_frame: Some(0), ..Default::default() };
+    let small = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let (mut inline, _) = small.try_structured(&opt, 0, "test").unwrap();
+    let mut room = [0; 2];
+    assert!(array_layout(&kernel, &text, &[], &opt, Some(&inline), false, &mut room, None).is_none());
+    assert_eq!(room, [0, 0]);
+    inline.code.resize(opt.witness_limit + 1, 0);
+    assert!(array_layout(&kernel, &text, &[], &opt, Some(&inline), false, &mut room, None).is_none());
+    assert_eq!(room, [0, 288]);
 }

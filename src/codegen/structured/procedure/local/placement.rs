@@ -13,7 +13,6 @@ pub(super) fn split(
     room: &mut [usize],
 ) -> Option<(Structured, Outlined, Placement)> {
     let window = children.first()?.group.window;
-    let buffer = buffer_index(g, window.fill)?;
     let path = steps::spine(g, root)?;
     let mut spans = array::candidates(g, &path, text);
     let sites = children
@@ -74,15 +73,14 @@ pub(super) fn split(
         }
         let cut = match body.compile_with(opt, &words) {
             Ok(cut) => cut,
-            Err(
-                LayoutError::ScratchOverlap { needed } | LayoutError::UnderBuffer { needed, .. },
-            ) => {
-                if let Some(base) = room.get_mut(buffer) {
-                    *base = (*base).max(needed);
+            Err(why) => {
+                if let Some((buffer, needed)) = why.request() {
+                    if let Some(base) = room.get_mut(buffer) {
+                        *base = (*base).max(needed);
+                    }
                 }
                 continue;
             }
-            Err(_) => continue,
         };
         if kept.iter().any(|r| r.child.code == cut.child.code) {
             continue;

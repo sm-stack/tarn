@@ -347,7 +347,7 @@ fn remember(room: &mut [usize], raises: &[Raise]) {
     }
 }
 
-fn buffer_index(g: &FGraph, fill: u32) -> Option<usize> {
+pub(super) fn buffer_index(g: &FGraph, fill: u32) -> Option<usize> {
     g.nodes[..fill as usize]
         .iter()
         .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))

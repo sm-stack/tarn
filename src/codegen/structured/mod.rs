@@ -140,9 +140,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum LayoutError {
     StackDepth(String),
-    ScratchOverlap { needed: usize },
+    /// Synthetic frames and standalone arrays have no source Open.
+    ScratchOverlap { buffer: Option<usize>, needed: usize },
     /// A buffer starts at `base`, and what is kept below it needs it at `needed`.
-    UnderBuffer { needed: usize, base: usize },
+    UnderBuffer { buffer: usize, needed: usize, base: usize },
     JoinDivergence(String),
     BudgetExceeded(String),
     Other(String),
@@ -162,14 +163,29 @@ impl std::fmt::Display for LayoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unlinked { code, data } => write!(f, "layout beyond PUSH2 ({code} code bytes, {data} data bytes)"),
-            Self::ScratchOverlap { needed } => write!(f, "scratch requires an array base of at least {needed}"),
-            Self::UnderBuffer { needed, base } => write!(f, "a buffer starts at {base}, and what is kept below it needs it at {needed}"),
+            Self::ScratchOverlap { needed, .. } => write!(f, "scratch requires an array base of at least {needed}"),
+            Self::UnderBuffer { needed, base, .. } => write!(f, "a buffer starts at {base}, and what is kept below it needs it at {needed}"),
             Self::StackDepth(s) | Self::JoinDivergence(s) | Self::BudgetExceeded(s) | Self::Other(s) => f.write_str(s),
         }
     }
 }
 
 impl LayoutError {
+    fn request(&self) -> Option<(usize, usize)> {
+        match *self {
+            Self::ScratchOverlap { buffer: Some(buffer), needed }
+            | Self::UnderBuffer { buffer, needed, .. } => Some((buffer, needed)),
+            _ => None,
+        }
+    }
+
+    fn remap_buffer(self, map: impl FnOnce(usize) -> Option<usize>) -> Self {
+        match self.request() {
+            Some((buffer, needed)) => Self::ScratchOverlap { buffer: map(buffer), needed },
+            None => self,
+        }
+    }
+
     /// The body that was being laid out, by its number in the source.
     fn inside(self, body: usize) -> Self {
         let message = crate::site::Site::unit(body + 1).mark(&self);

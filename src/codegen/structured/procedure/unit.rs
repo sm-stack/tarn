@@ -365,8 +365,8 @@ impl Schedule {
         pin_wide: bool,
     ) -> Result<Structured, LayoutError> {
         let built = self.trial(opt, remat, pin_wide)?;
-        if let Some(needed) = built.under.iter().map(|r| r.base).max() {
-            return Err(LayoutError::ScratchOverlap { needed });
+        if let Some(r) = built.under.iter().max_by_key(|r| r.base) {
+            return Err(LayoutError::ScratchOverlap { buffer: Some(r.buffer), needed: r.base });
         }
         Ok(built)
     }
@@ -377,7 +377,9 @@ fn remember(scratch: &mut Option<LayoutError>, e: &LayoutError) {
         e,
         LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }
     ) {
-        *scratch = Some(e.clone());
+        if e.request().is_some() || scratch.is_none() {
+            *scratch = Some(e.clone());
+        }
     }
 }
 
@@ -431,13 +433,15 @@ fn schedule(
     // alternative fails to fit. Never select it inside a fixed frame.
     let emit_trial = |analysis: &Analysis, places: &Places| {
         let built = analysis.emit_cached(places, &options, 0, None)?;
-        if let Some(needed) = built.under.iter().map(|r| r.base).max() {
+        if let Some(r) = built.under.iter().max_by_key(|r| r.base) {
             if !matches!(frame, Frame::Root)
                 || order
                     .as_ref()
                     .is_some_and(|g| g.graph.opens() != graph.opens())
             {
-                return Err(LayoutError::ScratchOverlap { needed });
+                let buffer = (local.is_none() && order.as_ref().is_none_or(|g|
+                    g.graph.opens() == graph.opens())).then_some(r.buffer);
+                return Err(LayoutError::ScratchOverlap { buffer, needed: r.base });
             }
         }
         Ok(built)
@@ -745,10 +749,11 @@ impl Bodies<'_> {
             },
             ..*opt
         };
-        let mut u = schedule(&caller, &options, &calls, frame, &words, None, scratch).ok()?;
+        let mut pending = None;
+        let result = schedule(&caller, &options, &calls, frame, &words, None, &mut pending);
         // Extraction can remove nested buffers. Translate each request
         // back through the projection instead of renumbering the entry.
-        if !u.built.under.is_empty() {
+        let mut u = if pending.is_some() || result.as_ref().is_ok_and(|u| !u.built.under.is_empty()) {
             let opens = |g: &FGraph| {
                 g.nodes
                     .iter()
@@ -764,10 +769,18 @@ impl Bodies<'_> {
                 .filter_map(|(k, id)| Some((*caller.ids.get(&id)?, k)))
                 .collect();
             let ids = opens(&caller.graph);
-            for raise in &mut u.built.under {
-                raise.buffer = *sources.get(ids.get(raise.buffer)?)?;
+            let original = |k| sources.get(ids.get(k)?).copied();
+            if let Some(e) = pending {
+                remember(scratch, &e.remap_buffer(original));
             }
-        }
+            let mut u = result.ok()?;
+            for raise in &mut u.built.under {
+                raise.buffer = original(raise.buffer)?;
+            }
+            u
+        } else {
+            result.ok()?
+        };
         if frames.is_empty() {
             return Some(u);
         }
