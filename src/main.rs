@@ -1164,6 +1164,27 @@ fn deployed_gas(frame: u64, crossings: usize) -> u64 {
     frame.saturating_add(2600u64.saturating_mul(crossings as u64))
 }
 
+// The pooled retry may eliminate the need for a partition altogether.
+// A fitting frame need not even satisfy the page decoder's restrictions.
+fn pooled_placement(retry: &codegen::Structured, opt: &codegen::Options, base: usize,
+                    profile: Option<&codegen::HeatProfile>) -> Result<Option<codegen::Accounts>, String> {
+    if retry.inline_size(opt).is_some_and(|(_, fits)| fits) {
+        return Ok(None);
+    }
+    retry.remote_regions(base, opt, profile).map(Some)
+}
+
+#[test]
+fn fitting_pooled_retry_bypasses_partitioning() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { page_pool: true, ..Default::default() };
+    let (mut built, _) = kernel.try_structured(&opt, 0, "pooled").unwrap();
+    built.code = vec![0x5f, 0x54, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3];
+    let bytes = built.linked().len();
+    assert!(pooled_placement(&built, &codegen::Options { witness_limit: bytes, ..opt }, 0, None).unwrap().is_none());
+    assert!(pooled_placement(&built, &codegen::Options { witness_limit: bytes-1, ..opt }, 0, None).is_err());
+}
+
 fn independent_fills(text: &str) -> bool {
     let mut fills = text.lines().filter_map(|line| line.strip_prefix("PROC ARRAY ")?
         .split_whitespace().next()?.parse::<u32>().ok());
@@ -1567,6 +1588,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // A single-buffer cut cannot combine savings from independent
     // fills. In a fast build accept an already packable multi-fill
     // frame before scheduling that entire caller for every cut set.
+    let mut pooled_inline = false;
     if pack_first {
         if let (Some((built, _)), Some(base)) = (&layout, opt.remote_frame) {
             if built.linked().len() > opt.witness_limit {
@@ -1581,9 +1603,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                             shapes: false, under: true, pin_wide: false, ..*opt
                         };
                         if let Some((retry, words)) = kernel.try_structured(&compact, 0, "pooled") {
-                            match retry.remote_regions(base, &compact, kernel.profile.as_ref()) {
+                            match pooled_placement(&retry, &compact, base, kernel.profile.as_ref()) {
                                 Ok(pages) => {
-                                    partition = Some(pages);
+                                    pooled_inline = pages.is_none();
+                                    partition = pages;
                                     layout = Some((retry, words));
                                 }
                                 Err(why) => trace!("  [packing] pooled layout unavailable: {why}"),
@@ -1597,7 +1620,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // A modular trial is independent of general pre-sharing and can also
     // run for a fast build. Keep the original source intervals for children
     // and publish the caller's map only with its winning layout.
-    if partition.is_none() && ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
+    if !pooled_inline && partition.is_none() && ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
         let modular = share.simplify.then(|| tarn::simplify::ordered_modular(&kernel.source)).flatten()
             .and_then(|(source, map, proof)| {
