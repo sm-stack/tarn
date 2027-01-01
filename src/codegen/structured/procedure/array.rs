@@ -587,7 +587,8 @@ fn layout(
             Err(LayoutError::Unlinked { code, data }) => {
                 return Err(scratch.unwrap_or(LayoutError::Unlinked { code: size(code, data) - data, data }));
             }
-            Err(e) => return Err(format!("caller: {e}").into()),
+            Err(e @ (LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. })) => return Err(e),
+            Err(e) => return Err(scratch.unwrap_or_else(|| format!("caller: {e}").into())),
         }
     };
     let source = Arc::new(source);
@@ -910,6 +911,11 @@ impl Structured {
                         first = Some((kept.len() + 1, Vec::new()));
                     }
                     Err(why) => {
+                        // A later size measurement only describes that cut.
+                        // A redraw may still make this earlier caller fit.
+                        if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
+                            scratch = Some(format!("caller at fill {fill}, {skip}+{size}: {why}"));
+                        }
                         // Without a fresh size, try the next cut directly.
                         log(&why.to_string());
                         left = 0;
@@ -921,7 +927,9 @@ impl Structured {
                 break;
             }
         }
-        let (n, mut choices) = first?;
+        let Some((n, mut choices)) = first else {
+            return scratch.map(|reason| Err(ArrayFailure { measured: false, reason }));
+        };
         let mut calls: Vec<_> = kept.iter().collect();
         calls.sort_by_key(|k| k.body.skip);
         let over = |bytes| match scratch {
@@ -1149,14 +1157,9 @@ mod tests {
         assert!(err.reason.contains("scratch"), "{}", err.reason);
     }
 
-    #[test]
-    fn an_oversized_child_keeps_the_local_effect_scratch_request() {
+    fn repeated_reads(text: &mut String, mut prev: usize) -> (usize, String) {
         use std::fmt::Write;
-        // The inline child has room below its buffer. Each extracted
-        // update must instead fit its live reads below Open(0).
-        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\n");
         let mut rows = String::new();
-        let mut prev = 3;
         for _ in 0..2 {
             let first = prev + 1;
             for _ in 0..24 {
@@ -1170,6 +1173,44 @@ mod tests {
             prev += 24;
             writeln!(rows, "PROC EFFECT {first} {prev}{}", " 1".repeat(25)).unwrap();
         }
+        (prev, rows)
+    }
+
+    #[test]
+    fn a_later_unlinked_caller_keeps_an_earlier_scratch_request() {
+        use std::fmt::Write;
+        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\nW 0\n");
+        // Rank a long, cheap update first. The two local groups left in
+        // the caller need scratch. Cutting both out leaves only the ROM.
+        for i in 4..112 {
+            writeln!(text, "wadd {i} 0").unwrap();
+        }
+        text += "effect Put 3 1 112\n";
+        let (prev, rows) = repeated_reads(&mut text, 113);
+        let table = vec!["7"; 65536].join(",");
+        writeln!(text, "effect Data({table}) {prev} 4\neffect Return {0} {0}\nO {1}", prev+1, prev+2).unwrap();
+        text += "PROC ARRAY 3 1\nPROC ARRAY 3 50 1 114\n";
+        let src = crate::graph::parse(&text);
+        let failure = |sites: &str| {
+            EMISSIONS.set(0);
+            let err = Structured::array_caller(&src.graph, &src.outputs, &format!("{text}{sites}"), &options(), None, None)
+                .unwrap().err().unwrap();
+            assert_eq!(EMISSIONS.get(), 2);
+            err
+        };
+        assert!(failure("").measured);
+        let err = failure(&rows);
+        assert!(!err.measured, "{}", err.reason);
+        assert!(err.reason.contains("caller") && err.reason.contains("scratch"), "{}", err.reason);
+    }
+
+    #[test]
+    fn an_oversized_child_keeps_the_local_effect_scratch_request() {
+        use std::fmt::Write;
+        // The inline child has room below its buffer. Each extracted
+        // update must instead fit its live reads below Open(0).
+        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\n");
+        let (prev, rows) = repeated_reads(&mut text, 3);
         writeln!(text, "effect Return {prev} 0\nO {}\nPROC ARRAY 3 50", prev + 1).unwrap();
         let src = crate::graph::parse(&text);
         let steps = spine(&src.graph, src.outputs[0]).unwrap();
