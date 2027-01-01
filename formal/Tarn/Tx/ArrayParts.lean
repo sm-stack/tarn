@@ -211,3 +211,46 @@ theorem Site.assemble {a : Window} {g code body} {r : Site} {p}
     ⟨Bool.and_eq_true_iff.mpr ⟨boundary,projection⟩,carries⟩,Bool.and_eq_true_iff.mpr ⟨entry,run⟩⟩
 
 end Tarn.Tx.Procedure.ArrayCall
+
+namespace Tarn.Tx.Procedure.ArrayCall.Local
+open DAG Kernel
+
+def Cut.resume (b : Cut) (a : Window) (r : Site) (g : Nodes) (w : Witness) (code : List Nat)
+    (y : Spot) (fs : List Nat) (stop : Stop) (size : Nat) (t : CState) :=
+  decide (b.arrive a r g w code fs stop size t = some y)
+
+theorem Window.step {a : Window} {g w l code fin skip steps r more p fs s mid y} {b : Cut}
+    (left : Grow.splitAt a.top skip p = some (b.before,mid))
+    (right : mid.splitAt a.top steps = some (b.body,b.after))
+    (safe : b.safe a r g l p = true)
+    (site : r.valid g code a.base a.top a.slot b.body = true)
+    (pre : b.before.check g w code a.base (l.way w code a.base) (b.resume a r g w code y)
+      ⟨none,a.bound,[]⟩ fs a.top a.bound s none = true)
+    (post : windows g w l code a fin more b.after y.1 y.2 = true) :
+    windows g w l code a fin (.call skip steps r more) p fs s = true := by
+  simp only [windows,left,Option.any_some,right]
+  refine Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨safe,site⟩,?_⟩
+  refine b.before.check_mono (fin := b.resume a r g w code y)
+    (fun fs stop size t ok => ?_) _ _ _ _ _ _ pre
+  exact (Option.any_eq_true _ _).mpr ⟨y,of_decide_eq_true ok,post⟩
+
+def childCheck (c : Child) (code : List Nat) (route : Route) :=
+  match c.lengthSlot with
+  | none => match route with
+    | .last => check c code
+    | _ => false
+  | some j => wrapper c code && windows c.nodes c.words c.layout code ⟨c.base,c.cursor,c.count,j⟩
+      (finish c code) route c.body [] (cut c.start (c.tags c.slots))
+
+theorem child_ok {c code route} (h : childCheck c code route = true) (kids : Evidence code route) :
+    Proven c code := by
+  unfold childCheck at h
+  split at h
+  · cases route <;> first | exact proven h | contradiction
+  · rename_i j hj
+    obtain ⟨wrap,run⟩ := Bool.and_eq_true_iff.mp h
+    refine ⟨wrap,?_⟩
+    rw [hj]
+    exact windows_ok kids run
+
+end Tarn.Tx.Procedure.ArrayCall.Local

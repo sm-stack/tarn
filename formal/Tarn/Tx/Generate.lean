@@ -3,7 +3,7 @@
 import Tarn.Tx.Export
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
-import Tarn.Tx.ArrayCaller
+import Tarn.Tx.ArrayParts
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
 import Tarn.Tx.OrderedText
@@ -1951,6 +1951,181 @@ def discoverFrames (source : Entry) (initial : Witness) (code : List Nat) (frame
   let plan := s!"def deployment : Tarn.Tx.Procedure.Plan := ⟨{OrderedText.list (extra.map OrderedText.node)},{accounts.reverse},{calls.reverse},{sizes.reverse},{largest}⟩\n"
   return (w,d,xs,text ++ plan)
 
+namespace LocalText
+open Procedure.ArrayCall.Local
+
+structure Header where
+  start : Nat
+  base : Nat
+  count : Nat
+  cursor : Nat
+  link : Nat
+  params : List Nat
+  quiet : List Nat
+  results : List Nat
+  nodes : Nodes
+
+structure Call where
+  id : Nat
+  owner : Option Nat
+  turns : List Nat
+  pc : Nat
+  back : Nat
+  skip : Nat
+  steps : Nat
+  limit : Nat
+  params : List Nat
+  results : List Nat
+  pairs : List (Nat × Nat)
+  used : List Nat
+
+structure File where
+  fill : Nat
+  children : Array Header
+  calls : List Call
+
+private def numbers (s : String) : Option (List Nat) :=
+  if s == "-" then some [] else (s.splitOn ",").mapM String.toNat?
+
+private def pairs (s : String) : Option (List (Nat × Nat)) := do
+  if s == "-" then return []
+  (s.splitOn ",").mapM fun t => do
+    let [a,b] := t.splitOn ":" | none
+    return (← a.toNat?,← b.toNat?)
+
+def parse (text : String) : Except String File := do
+  let head::rest := text.trimAscii.toString.splitOn "\n" | throw "missing local root"
+  let ["local","root",n] := OrderedText.words head | throw "expected local root"
+  let some fill := n.toNat? | throw "invalid local fill"
+  let mut children := #[]
+  let mut calls := []
+  let rows := rest.toArray
+  let mut next := 0
+  for line in rows, i in [:rows.size] do
+    if i < next then continue
+    match OrderedText.words line with
+    | ["local","child",id,start,base,count,cursor,link,ps,qs,rs,n] =>
+      let some [id,start,base,count,cursor,link,n] := [id,start,base,count,cursor,link,n].mapM String.toNat?
+        | throw "invalid local child"
+      let some [ps,qs,rs] := [ps,qs,rs].mapM numbers | throw "invalid local signature"
+      next := i+1+n
+      unless calls.isEmpty && id == children.size && next ≤ rows.size do throw "unordered or truncated child"
+      let some nodes := (rows.extract (i+1) next).toList.mapM OrderedText.parseNode | throw "invalid local graph"
+      children := children.push (Header.mk start base count cursor link ps qs rs nodes)
+    | ["local","site",id,owner,turns,pc,back,skip,steps,limit,ps,rs,map,used] =>
+      let some [id,pc,back,skip,steps,limit] := [id,pc,back,skip,steps,limit].mapM String.toNat?
+        | throw "invalid local site"
+      let some [turns,ps,rs,used] := [turns,ps,rs,used].mapM numbers | throw "invalid local operands"
+      let some names := pairs map | throw "invalid local mapping"
+      let parent := owner.toNat?
+      unless id < children.size && steps > 0 && (owner == "root" || parent.any (· < id)) do
+        throw "invalid local owner, child or interval"
+      calls := Call.mk id parent turns pc back skip steps limit ps rs names used :: calls
+    | _ => throw "expected local child or site"
+  if calls.isEmpty then throw "empty local plan"
+  return ⟨fill,children,calls.reverse⟩
+
+private def atSite (c : Call) (top : Nat) (p : Grow) : Except String Grow := do
+  unless c.turns.isEmpty do throw "expected a straight local window"
+  let some (_,mid) := p.splitAt top c.skip | throw "missing local prefix"
+  let some (body,_) := mid.splitAt top c.steps | throw "incomplete local interval"
+  return body.map (Procedure.ArrayCall.numbering c.pairs).move
+
+private def route (kids : Array Child) (calls : List Call) : Except String (Route × String) := do
+  let mut pos := 0
+  let mut list := []
+  for c in calls do
+    let some child := kids[c.id]? | throw "missing local child"
+    unless pos ≤ c.skip && c.results.isEmpty do throw "overlapping or invalid local sites"
+    let r : Site := ⟨child,c.pc,c.back,c.params,Procedure.ArrayCall.numbering c.pairs,c.used,c.limit⟩
+    let text := s!"⟨localChild{c.id},{c.pc},{c.back},{c.params},Tarn.Tx.Procedure.ArrayCall.numbering {c.pairs},{c.used},{c.limit}⟩"
+    list := (c.skip-pos,c.steps,r,text) :: list
+    pos := c.skip+c.steps
+  return list.foldl (fun (tail,str) (skip,n,r,txt) =>
+    (.call skip n r tail,s!".call {skip} {n} {txt} ({str})")) (.last,".last")
+
+private def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base top : Nat)
+    (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
+    Route → Grow → (Grow → Grow) → List Nat → Nat → CState → Except Fault Discovery
+  | .last,p,pre,fs,start,s => grown hints g w code l base fin none (pre p) fs start s none
+  | .call skip steps r more,p,pre,fs,start,s => do
+    let some (before,mid) := p.splitAt top skip | throw "missing local prefix"
+    let some (body,after) := mid.splitAt top steps | throw "missing local update"
+    grown hints g w code l base (fun facts _ _ t => do
+      let (jump,v) ← reach w code l t
+      let some u := r.after g w code body v | throw s!"invalid local call at PC {r.pc}, got {OrderedText.state v}"
+      let next ← follow hints g w code l base top fin more after id (kept g body.binds facts) top u
+      return {next with spans := jump ++ next.spans}) none (pre before) fs start s none
+
+private def childText (i : Nat) (c : Child) (d : Discovery) (path : String) (sites : List (Nat × Nat)) : String :=
+  let (nd,nodes) := literalList s!"localNodes{i}" "Tarn.Kernel.Node" (c.nodes.map OrderedText.node)
+  let (wd,words) := witnessText s!"local{i}" c.words
+  let (sd,spans) := literalList s!"localSpans{i}" "(Nat × Tarn.Tx.DAG.Span)"
+    (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
+  let (jd,joins) := literalList s!"localJoins{i}" "(Nat × Tarn.Kernel.CState)"
+    (d.joins.map fun (pc,s) => s!"({pc},{OrderedText.state s})")
+  let ns := "Tarn.Tx.Procedure.ArrayCall.Local"
+  nd ++ wd ++ sd ++ jd ++ s!"def localChild{i} : {ns}.Child := ⟨{nodes},{words}," ++
+    s!"layout {spans} {joins} 0 {sites} (some 0),{c.base},{c.count},{c.cursor},{c.start},{c.link},{c.params},{c.quiet}," ++
+    s!"{reprStr c.body},{reprStr c.lengthSlot}⟩\ndef localRoute{i} : {ns}.Route := {path}\n"
+
+/-- Derive each body from its first source occurrence, then discover
+    instruction ranges bottom up. Only data enters the generated file. -/
+def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
+    (sites : List (Nat × Nat) := []) (hints : HeadHints := []) :
+    Except String (Procedure.ArrayCall.Local.Plan × Discovery × String) := do
+  let some n := prefixLength file.fill a.body | throw "missing local opening"
+  let .built base start (.loop h top pace turn rest) xs o p := a.body.drop n | throw "invalid local opening"
+  let some (.num count) := nodeAt a.nodes h.count | throw "expected fixed length"
+  let l := layout [] [] 0 sites (some 0)
+  let mut kids : Array Child := #[]
+  for hdr in file.children, i in [:file.children.size] do
+    let some c := file.calls.find? (·.id == i) | throw "unused local child"
+    let (src,cursor,slot) ← match c.owner with
+      | none => pure (rest,top,file.fill)
+      | some j => do
+        let some parent := kids[j]? | throw "missing parent"
+        let some slot := parent.lengthSlot | throw "missing parent length"
+        pure (parent.body,parent.cursor,slot)
+    let body ← atSite c cursor src
+    let length := if file.calls.any (·.owner == some i) then
+      some ((Procedure.ArrayCall.numbering c.pairs).move slot) else none
+    unless hdr.base == base && hdr.count == count && hdr.results.isEmpty do throw "invalid child signature"
+    kids := kids.push ⟨hdr.nodes,arrayWords hdr.nodes,l,base,count,hdr.cursor,hdr.start,hdr.link,hdr.params,hdr.quiet,body,length⟩
+  let mut defs := ""
+  let mut refs := []
+  for i in (List.range kids.size).reverse do
+    let some c := kids[i]? | throw "missing local body"
+    let calls := file.calls.filter (·.owner == some i)
+    let (r,path) ← route kids calls
+    let d ← (follow [] c.nodes c.words code l base c.cursor (fun fs last size s => do
+      let (ranges,t) ← reach c.words code l s
+      unless Procedure.ArrayCall.Local.finish c code fs last size t do throw s!"wrong return stack at PC {t.pc}"
+      return {spans := ranges}) r c.body id [] c.cursor (cut c.start (c.tags c.slots))).mapError (·.said)
+    let child := {c with layout := layout d.spans d.joins 0 sites (some 0)}
+    unless childCheck child code r do throw s!"invalid local child {i}"
+    kids := kids.set! i child
+    defs := defs ++ childText i child d path sites
+    refs := calls.map (·.id) :: refs
+  let root := file.calls.filter (·.owner.isNone)
+  let (r,path) ← route kids root
+  let front ← (discoverWith hints a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
+  let some entry := front.exit | throw "unreachable local opening"
+  let some init := begin a.nodes base start entry | throw "cannot open local buffer"
+  let plan : Procedure.ArrayCall.Local.Plan := ⟨count,n,entry,r⟩
+  let body ← (follow hints a.nodes w code l base top (fun fs stop size end_ => do
+    let (out,tail) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o end_
+    let some tail := tail | return {spans := out}
+    let end_ ← discoverWith hints a w code l none p tail none (fs := kept a.nodes o.binds fs)
+    return {end_ with spans := out ++ end_.spans}) r rest (.loop h top pace turn) [] start init).mapError (·.said)
+  let d := {body with spans := front.spans ++ body.spans, joins := front.joins ++ body.joins}
+  unless plan.check a w (layout d.spans d.joins 0 sites (some 0)) code do throw "invalid local plan"
+  defs := defs ++ s!"def localRefs : List (List Nat) := {root.map (·.id) :: refs}\n" ++
+    s!"def localPlan : Tarn.Tx.Procedure.ArrayCall.Local.Plan := ⟨{count},{n},{OrderedText.state entry},{path}⟩\n"
+  return (plan,d,defs)
+
+end LocalText
+
 end Returning
 
 -- Generate only data. Statements imports the compiler's actual runtime
@@ -1965,6 +2140,15 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
   let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← proposal a.nodes ("../out/" ++ graphName) path
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
+  if ← System.FilePath.pathExists (path ++ ".local") then
+    unless data == some 0 && image == 0 && a.body.methods.isEmpty do throw (IO.userError "expected a raw local caller")
+    let file ← IO.ofExcept <| Returning.LocalText.parse (← IO.FS.readFile (path ++ ".local"))
+    let hints ← headHints (path ++ ".heads") w true
+    let (_,d,defs) ← IO.ofExcept <| Returning.LocalText.discoverLocal a w code file sites hints
+    let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
+    let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
+    return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.ArrayParts\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++
+      render ns code "" w d (data := data) (sites := sites) (more := more ++ under ++ defs))
   if ← System.FilePath.pathExists (path ++ ".satellites") then
     unless data == some 0 && image == 0 && a.body.methods.isEmpty do throw (IO.userError "expected a raw caller")
     let rows := ((← IO.FS.readFile (path ++ ".satellites")).trimAscii.toString.splitOn "\n")

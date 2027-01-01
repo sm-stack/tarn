@@ -19,6 +19,7 @@ structure Child where
   params : List Nat
   quiet : List Nat
   body : Grow
+  lengthSlot : Option Nat := none
 
 def Child.slots (c : Child) := c.link :: (c.params ++ c.quiet)
 def Child.returns (c : Child) := c.link :: c.quiet
@@ -61,10 +62,48 @@ private theorem tagged (he : Bounded e) {ids : List Nat}
       simp only [List.map_cons,List.cons.injEq]
       exact ⟨fun h => ⟨h.1.1,h.2⟩,fun h => ⟨⟨h.1,h.1.symm ▸ he i⟩,h.2⟩⟩
 
+abbrev Last := List Nat → Stop → Nat → CState → Bool
+
+/-- Semantic interface of a checked window. Its continuation gets the
+    effect footprint of the original source interval, even across calls. -/
+def Windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (base top count : Nat) (slot : Option Nat) (fin : Last)
+    (p : Grow) (fs : List Nat) (s : CState) : Prop :=
+  ∀ (cd : TxCall) (ex : Extra), Valid g w → g.all wordy = true → w.low.all wordy = true →
+    l.data.map (l.image + ·) = some (ex.image.length + ex.args.length) →
+    ∀ (z : Env → Prop) (k : Tail),
+    (∀ e, z e → Low g cd e fs ∧ (contents e).length = 32*count ∧ ∀ j, slot = some j → e.word j = count) →
+    (∀ d, (p.still = true → d = ex.ret) → ∀ facts stop size t y, fin facts stop size t = true →
+      (∀ e, y e → Low g cd e facts ∧ ReachB p.binds z e) →
+      Going g w (.first base) stop code cd {ex with ret := d} t y k) →
+    Going g w (.first base) top code cd ex s z (p.eval (value g cd) cd ex k)
+
+theorem Windows.last {g w l code base} {top : Nat} {count slot fin p fs s}
+    (ok : Grow.check g w code base (Layout.way l w code base) p fin
+      ⟨none,base+32*count+1,[]⟩ fs top (base+32*count+1) s none = true) :
+    Windows g w l code base top count slot fin p fs s := by
+  intro cd ex v gw lw suffix z k fit last
+  refine Grow.check_ok (o := l.way w code base) (fin := fin) v gw lw (way_ok v) p fs top _ s z k ok ?_ ?_ ?_
+  · intro e h
+    exact ⟨(fit e h).1,by rw [(fit e h).2.1]; exact Nat.lt_succ_self _⟩
+  · intro d hd f stop size t y h seen
+    exact last d hd f stop size t y h fun e he => ⟨(seen e he).1.1,(seen e he).2⟩
+  · simp [Layout.way,suffix]
+
+structure Proven (c : Child) (code : List Nat) : Prop where
+  header : wrapper c code = true
+  run : Windows c.nodes c.words c.layout code c.base c.cursor c.count c.lengthSlot
+    (finish c code) c.body [] (cut c.start (c.tags c.slots))
+
+theorem proven (h : check c code = true) : Proven c code :=
+  let a := Bool.and_eq_true_iff.mp h
+  ⟨a.1,Windows.last a.2⟩
+
 /-- The return jump checks the original link and every suspended word.
     No scratch fact survives the call. -/
 theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs st : List Nat} {k : Tail}
-    (v : Valid c.nodes c.words) (ok : check c code = true)
+    (v : Valid c.nodes c.words) (proof : Proven c code)
+    (live : ∀ j, c.lengthSlot = some j → e.word j = c.count)
     (suffix : c.layout.data.map (c.layout.image + ·) = some (ex.image.length + ex.args.length))
     (dest : Tarn.isDest code back = true) (he : Bounded e)
     (link : e.word c.link = back) (params : c.params.map e.word = xs)
@@ -75,8 +114,9 @@ theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs s
       From cd (ex.full code) (frame ⟨back,st,mem'⟩ own' ex.ret) (k u own')) :
     From cd (ex.full code) (frame ⟨c.start,back :: (xs ++ st),mem⟩ own ex.ret)
       (c.body.eval (value c.nodes cd) cd ex k e own) := by
-  simp only [check,wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨lt,top,_⟩,_⟩,nodes⟩,free⟩,gw⟩,lw⟩,still⟩,steps⟩ := ok
+  have ok := proof.header
+  simp only [wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨lt,top,_⟩,_⟩,nodes⟩,free⟩,gw⟩,lw⟩,still⟩ := ok
   have endAt : ∀ a, Bounded a → value c.nodes cd a c.cursor = c.base + 32*c.count :=
     fun a ha => (v.refines cd a c.cursor ha lt).symm.trans (den_num _ _ _ _ _ top)
   have held : Held c.nodes cd (.first c.base) (c.cursor : Nat) e mem := by
@@ -85,10 +125,8 @@ theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs s
     rw [endAt _ he,len]
   have enter := (tagged (cd := cd) (c := c) he nodes _).mpr
     (show back :: (xs ++ st) = c.slots.map e.word by simp [Child.slots,link,params,tail])
-  exact Grow.check_ok (cd := cd) (ex := ex) (B := c.base+32*c.count+1)
-    (o := c.layout.way c.words code c.base) (fin := finish c code) v gw lw (way_ok v)
-    c.body [] c.cursor _ (e = ·) k steps
-    (by rintro _ rfl; exact ⟨Low.nil,by rw [len]; exact Nat.lt_succ_self _⟩)
+  exact proof.run cd ex v gw lw suffix (e = ·) k
+    (by rintro _ rfl; exact ⟨Low.nil,len,live⟩)
     (by
       intro reply unchanged fs stop size t z done reached u own' m hu bound at_ filled
       obtain ⟨rfl,tags,j⟩ := of_decide_eq_true done
@@ -109,7 +147,6 @@ theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs s
       refine onward (m' := frame ⟨back,st,m.mem⟩ own' ex.ret) ?_ (next u own' m.mem bound ?_ eq.symm filled.2.1)
       · simp [EVM.step,frame,at_.1,j,stack,EVM.execute,dest]
       · rw [same_arr same]; exact same)
-    (by simp [Layout.way,suffix])
     e own ⟨c.start,back :: (xs ++ st),mem⟩ rfl he ⟨rfl,enter,memOk_nil' _⟩ held
 
 /-- The generator resolves a child index to the same Child at every site.
@@ -144,7 +181,8 @@ private theorem independent_eq (ids : List Nat) : independent (members ids) = av
 
 def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
   decide (DAG.opcode code r.pc = some (.jump,r.pc+1) ∧ r.child.base = base ∧ r.back < W ∧ slot ∉ body.binds ∧
-    r.child.params = r.params.map r.names.move) &&
+    r.child.params = r.params.map r.names.move ∧
+    (∀ j ∈ r.child.lengthSlot.toList, r.names.back j = slot ∧ j ∉ r.child.slots)) &&
   Tarn.isDest code r.child.start && Tarn.isDest code r.back &&
   (g.take (top+1)).all (independent (members body.binds)) &&
   (g.take r.limit).all (frozen r.limit) && r.params.all (fun i => decide (i < r.limit))
@@ -212,20 +250,20 @@ private theorem assigned_map {ids xs : List Nat} (e : Env) (nd : ids.Nodup) (len
 
 /-- Check the child once and instantiate it at a caller boundary. The
     continuation can depend on the changed array and all caller bindings. -/
-theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
+theorem Site.invoke {r : Site} {g w base top slot body s t} {ex : Extra}
     (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (child : check r.child code = true) (localOk : Valid r.child.nodes r.child.words)
+    (child : Proven r.child code) (localOk : Valid r.child.nodes r.child.words)
     (suffix : r.child.layout.data.map (r.child.layout.image + ·) = some (ex.image.length + ex.args.length))
     (valid : r.valid g code base top slot body = true)
     (jump : r.after g w code body s = some t)
     (fs : List Nat) (z : Env → Prop) (k : Tail)
     (fit : ∀ e, z e → Low g cd e fs ∧ (contents e).length = 32*r.child.count ∧ e.word slot = r.child.count)
     (next : Going g w (.first base) top code cd ex t
-      (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.child.count ∧ e.word slot = r.child.count) k) :
+      (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.child.count ∧ e.word slot = r.child.count ∧ ReachB body.binds z e) k) :
     Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
   intro e own m hz he hm held
   simp only [Site.valid,Site.boundary,Site.carries,independent_eq,Bool.and_eq_true,decide_eq_true_eq] at valid
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,rfl,small,free,params⟩,dest⟩,back⟩,stable⟩,frozen_⟩,early⟩,proj⟩,⟨_,inv⟩,paired⟩ := valid
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,rfl,small,free,params,access⟩,dest⟩,back⟩,stable⟩,frozen_⟩,early⟩,proj⟩,⟨_,inv⟩,paired⟩ := valid
   simp only [Site.after,independent_eq] at jump
   split at jump <;> try contradiction
   rename_i pc ret ts tags
@@ -249,9 +287,9 @@ theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
   obtain ⟨sl,flat_,bounded⟩ := suspended safe tail
   obtain ⟨low,len,live⟩ := fit e hz
   have nodup : r.child.slots.Nodup := by
-    have ok := child
-    simp only [check,wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,_,nd⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
+    have ok := child.header
+    simp only [wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
+    obtain ⟨⟨⟨⟨⟨⟨⟨_,_,nd⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
     exact nd
   let vals := r.back :: (r.params.map (value g cd e) ++ st)
   let u := r.names.start e r.child.slots vals
@@ -284,7 +322,12 @@ theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
   have data : bytesAt m.mem r.child.base (contents u).length = contents u := by
     simp only [contents,← arr]
     exact held.2.1
-  refine check_ok localOk child suffix back ub seating.1 ps quiet (by simp only [contents,← arr]; exact len) data ?_
+  have access' : ∀ j, r.child.lengthSlot = some j → u.word j = r.child.count := by
+    intro j hj
+    obtain ⟨rev,out⟩ := access j (by simp [hj])
+    exact ((same_assign (r.names.start e) r.child.slots vals).word out).trans
+      ((congrArg e.word rev).trans live)
+  refine check_ok localOk child access' suffix back ub seating.1 ps quiet (by simp only [contents,← arr]; exact len) data ?_
   intro a own' mem ha same size bytes
   have changed := restore_same same inv
   have b : Bounded (restore r.names r.child.slots e a) := by
@@ -298,7 +341,21 @@ theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
   have tail' := lasting_stack (taken _ _) changed lasts (flat_stack lw flat_ tail)
   exact next _ own' ⟨r.back,st,mem⟩
     ⟨kept_ok (low_fill gw low) changed,size,
-      Length.keep (n := ⟨slot,r.child.count⟩) (e := refill e a.arr) live changed free⟩
+      Length.keep (n := ⟨slot,r.child.count⟩) (e := refill e a.arr) live changed free,⟨e,_,hz,changed⟩⟩
     b ⟨rfl,tail',memOk_nil' _⟩ ⟨⟨cursor,nofun⟩,bytes,fun _ => nofun,nofun⟩
+
+theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (child : check r.child code = true) (localOk : Valid r.child.nodes r.child.words)
+    (suffix : r.child.layout.data.map (r.child.layout.image + ·) = some (ex.image.length + ex.args.length))
+    (valid : r.valid g code base top slot body = true)
+    (jump : r.after g w code body s = some t)
+    (fs : List Nat) (z : Env → Prop) (k : Tail)
+    (fit : ∀ e, z e → Low g cd e fs ∧ (contents e).length = 32*r.child.count ∧ e.word slot = r.child.count)
+    (next : Going g w (.first base) top code cd ex t
+      (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.child.count ∧ e.word slot = r.child.count) k) :
+    Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
+  refine Site.invoke v gw lw (proven child) localOk suffix valid jump fs z k fit ?_
+  exact fun e o m h => next e o m ⟨h.1,h.2.1,h.2.2.1⟩
 
 end Tarn.Tx.Procedure.ArrayCall.Local

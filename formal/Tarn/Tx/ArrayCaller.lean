@@ -1,4 +1,4 @@
-import Tarn.Tx.ArrayProjection
+import Tarn.Tx.LocalCall
 
 namespace Tarn.Tx.Procedure.ArrayCall
 open DAG Kernel
@@ -424,5 +424,195 @@ theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : 
   rw [eq]
   unfold DAG.Entry.run at run ⊢
   rwa [same [] []] at run
+
+
+namespace Local
+
+/-- The site points at a definition shared by all calls of this helper. -/
+inductive Route where
+  | last
+  | call (skip steps : Nat) (site : Site) (next : Route)
+
+def Evidence (code : List Nat) : Route → Prop
+  | .last => True
+  | .call _ _ r next => Proven r.child code ∧ Valid r.child.nodes r.child.words ∧ Evidence code next
+
+structure Window where
+  base : Nat
+  top : Nat
+  count : Nat
+  slot : Nat
+
+def Window.bound (a : Window) := a.base + 32*a.count + 1
+
+structure Cut where
+  before : Grow
+  body : Grow
+  after : Grow
+
+def Cut.arrive (b : Cut) (a : Window) (r : Site) (g : Nodes) (w : Witness) (code : List Nat)
+    (fs : List Nat) (stop : Stop) (_ : Nat) (t : CState) : Option Spot := do
+  if stop = (a.top : Stop) then
+    return (kept g b.body.binds fs,← r.after g w code b.body t)
+  else none
+
+def Cut.safe (b : Cut) (a : Window) (r : Site) (g : Nodes) (l : Layout) (rest : Grow) :=
+  decide (a.count = r.child.count ∧ a.slot ∉ b.before.binds ∧
+    rest.binds = b.before.binds ++ (b.body.binds ++ b.after.binds) ∧
+    (rest.still = true → b.after.still = true) ∧
+    r.child.layout.data.map (r.child.layout.image + ·) = l.data.map (l.image + ·)) &&
+  b.before.still && b.body.still && (g.take (a.top+1)).all (avoids b.before.binds)
+
+def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Window) (fin : Last) :
+    Route → Grow → List Nat → CState → Bool
+  | .last,p,fs,s =>
+    p.check g w code a.base (l.way w code a.base) fin ⟨none,a.bound,[]⟩ fs a.top a.bound s none
+  | .call skip steps r more,p,fs,s =>
+    (p.splitAt a.top skip).any fun (before,mid) =>
+      (mid.splitAt a.top steps).any fun (body,after) =>
+        let b : Cut := ⟨before,body,after⟩
+        b.safe a r g l p && r.valid g code a.base a.top a.slot body &&
+        before.check g w code a.base (l.way w code a.base) (fun facts stop size t =>
+          (b.arrive a r g w code facts stop size t).any fun y =>
+            windows g w l code a fin more after y.1 y.2)
+          ⟨none,a.bound,[]⟩ fs a.top a.bound s none
+
+theorem reach_append {xs ys : List Nat} {z y : Env → Prop} {e}
+    (h : ∀ b, y b → ReachB xs z b) (k : ReachB ys y e) : ReachB (xs ++ ys) z e := by
+  obtain ⟨b,bs,hb,t⟩ := k
+  obtain ⟨a,_,ha,s⟩ := h b hb
+  exact ⟨a,bs,ha,(same_refill s bs).trans t (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _)⟩
+
+theorem windows_ok {g w l code a fin route p fs s}
+    (proof : Evidence code route) (ok : windows g w l code a fin route p fs s = true) :
+    Windows g w l code a.base a.top a.count (some a.slot) fin p fs s := by
+  induction route generalizing p fs s with
+  | last => exact Windows.last ok
+  | call skip steps r more ih =>
+    simp only [windows,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq,Cut.safe] at ok
+    obtain ⟨before,mid,left,body,after,right,⟨⟨⟨⟨⟨count,free,ids,quiet,data⟩,still⟩,unchanged⟩,stable⟩,valid⟩,pre⟩ := ok
+    obtain ⟨child,cert,post⟩ := proof
+    intro cd ex v gw lw suffix z k fit last
+    intro init own state hi bound at_ filled
+    rw [← Grow.splitAt_eval left _ _ _ _ (by simp [still]),
+      ← Grow.splitAt_eval right _ _ _ _ (by simp [unchanged])]
+    refine Windows.last (l := l) (count := a.count) (slot := some a.slot) (top := a.top)
+      pre cd ex v gw lw suffix (init = ·) _
+      (by rintro _ rfl; exact fit init hi) ?_ init own state rfl bound at_ filled
+    intro d hd facts stop size t y exit seen
+    rw [hd still]
+    obtain ⟨spot,jump,run⟩ := (Option.any_eq_true _ _).mp exit
+    unfold Cut.arrive at jump
+    split at jump <;> try contradiction
+    rename_i eq
+    subst stop
+    obtain ⟨u,arrive,jump⟩ := Option.bind_eq_some_iff.mp jump
+    cases jump
+    intro b owner m hb he hm held
+    obtain ⟨low,orig,arr,hz,changed⟩ := seen b hb
+    subst orig
+    have len : (contents b).length = 32*r.child.count := by
+      have cur := steady (cd := cd) stable (Nat.lt_succ_self _) changed
+      rw [fill_value gw] at cur
+      have top : value g cd init a.top = a.base + 32*a.count := by
+        rw [← (fit init hi).2.1]; exact filled.1.1
+      rw [top,count] at cur
+      exact Nat.add_left_cancel ((show value g cd b a.top = a.base + (contents b).length from held.1.1).symm.trans cur)
+    have live := Length.keep (n := ⟨a.slot,a.count⟩) (e := refill init arr)
+      ((fit init hi).2.2 a.slot rfl) changed free
+    refine Site.invoke v gw lw child cert (data.trans suffix) valid arrive facts (b = ·) _
+      (by rintro _ rfl; exact ⟨low,len,Eq.trans live count⟩) ?_ b owner m rfl he hm held
+    refine ih post run cd ex v gw lw suffix _ k ?_ ?_
+    · intro e h
+      rw [count]
+      exact ⟨h.1,h.2.1,by rintro _ h'; cases h'; exact h.2.2.1⟩
+    intro d hd f stop n t y ok' got
+    refine last d (fun h => hd (quiet h)) f stop n t y ok' ?_
+    intro e hy
+    obtain ⟨low,u,bs,hu,change⟩ := got e hy
+    refine ⟨low,?_⟩
+    rw [ids]
+    exact reach_append (y := (b = ·)) (by rintro _ rfl; exact ⟨init,arr,hi,changed⟩)
+      (reach_append (y := (u = ·)) (by rintro _ rfl; exact hu.2.2.2) ⟨u,bs,rfl,change⟩)
+
+structure Plan where
+  count : Nat
+  prefixSteps : Nat
+  entry : CState
+  route : Route
+
+def Plan.opening (plan : Plan) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) : Flow → Bool
+  | .built base start (.loop h top pace turn rest) xs o p =>
+    decide (nodeAt g h.count = some (.num plan.count)) && p.deaf &&
+    (begin g base start plan.entry).any fun s =>
+      (zeroLoop g w code base (l.way w code base) h top pace turn ⟨none,base+1,[]⟩ [] start (base+1) s).any
+        (windows g w l code ⟨base,top,plan.count,h.i⟩ (finishFlow g w l code base xs o p) plan.route rest (filledFacts g h []))
+  | _ => false
+
+theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flow}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (proof : Evidence code plan.route)
+    (ok : plan.opening g w l code flow = true) (z : Env → Prop) (k : Tail) :
+    Resume w.low code cd {} plan.entry z (flow.run g cd {} k) := by
+  unfold Plan.opening at ok
+  split at ok <;> try contradiction
+  rename_i base start h top pace turn rest xs o p
+  simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨⟨num,deaf⟩,s,init,t,copy,window⟩ := ok
+  obtain ⟨pre,step⟩ := of_cond copy
+  simp only [Bool.and_eq_true] at pre
+  obtain ⟨⟨⟨⟨⟨_,zero⟩,small⟩,few_⟩,calm⟩,free⟩ := pre
+  obtain ⟨u,hu,copy⟩ := Option.bind_eq_some_iff.mp step
+  intro e own m hz he hm
+  let way := l.way w code base
+  have size : ∀ n, way.suffix = some n → 0 + 0 = n := by simp [way,Layout.way,image,data]
+  let result := following g cd xs o p k e
+  refine begin_ok v gw lw init (z := (e = ·))
+    (k := h.evalB (value g cd) (turn.run (value g cd) cd {}) (rest.eval (value g cd) cd {} result))
+    ?_ e own m rfl he hm
+  refine (way_ok (l := l) v).go rfl hu
+    (zeroCopy_ok (t0 := 0) (u0 := 0) v gw lw size zero small few_ calm free copy ?_ ?_)
+  · rintro _ ⟨_,rfl,rfl⟩
+    exact ⟨.nil,Nat.lt_succ_self _,Nat.lt_succ_self _,⟨rfl,by simp⟩,nofun⟩
+  refine windows_ok proof window cd {} v gw lw (by simp [data,image]) _ _ ?_ ?_
+  · rintro a ⟨⟨b,⟨_,rfl,rfl⟩,live,len⟩,_,inside⟩
+    rw [show value g cd (fill e []) h.count = plan.count from den_num _ _ _ _ _ num] at len live
+    exact ⟨inside.1,len.trans (Nat.zero_add _),by rintro _ h'; cases h'; exact live⟩
+  intro d _ f stop size t y h seen
+  exact finishFlow_ok v gw lw image data deaf h y (fun b hb => (seen b hb).1) k e
+
+def Plan.check (plan : Plan) (a : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
+  let front := a.body.take plan.prefixSteps
+  decide (l.image = 0 ∧ l.data = some 0) &&
+  a.nodes.all wordy && w.low.all wordy && front.still &&
+  checkWith none a.nodes w l code front (cut 0 []) (some plan.entry) &&
+  plan.opening a.nodes w l code (a.body.drop plan.prefixSteps)
+
+theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
+    {code : List Nat} {cd : TxCall} {plan : Plan}
+    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
+    (ok : plan.check b w l code = true) (proof : Evidence code plan.route) (pre : Own) :
+    Runs cd pre code (source cd pre) := by
+  simp only [Plan.check,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨image,data⟩,gw⟩,lw⟩,still⟩,front⟩,body⟩ := ok
+  have run : Runs cd pre code (b.run cd pre) := by
+    unfold DAG.Entry.run DAG.Entry.runWith Flow.run
+    rw [← take_eval _ _ _ plan.prefixSteps _ _ (by simp [still])]
+    have ready := checkWith_ok v cd {} image.symm (by rw [data]; rfl) (by simp) _ _ _
+      (fun _ => True) ((b.body.drop plan.prefixSteps).run b.nodes cd {} (fun _ _ => .halts)) front
+      (by
+        intro d t h hd
+        cases h
+        rw [hd still]
+        exact opening_ok v gw lw image data proof body _ _)
+      noEnv pre ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+    rwa [Extra.full_ret] at ready
+  rw [eq]
+  unfold DAG.Entry.run at run ⊢
+  rwa [same [] []] at run
+
+
+end Local
 
 end Tarn.Tx.Procedure.ArrayCall

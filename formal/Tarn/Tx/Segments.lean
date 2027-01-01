@@ -1208,6 +1208,47 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
     return ← `(Program.does_selective (n := $(quote n)) $(entry.same) $upper (by decide +kernel) $follow $routing $expand $start (by decide +kernel) $checked)
   `(Program.does (n := $(quote n)) $(entry.same) $upper $follow $start (by decide +kernel) $checked)
 
+namespace LocalProof
+open Procedure.ArrayCall.Local
+
+theorem does {a b : Entry} {w l code} {plan : Procedure.ArrayCall.Local.Plan}
+    (same : b.Same a) (v : Valid b.nodes w)
+    (ok : plan.check b w l code = true) (calls : Evidence code plan.route) :
+    Does code 0 (some 0) a := by
+  constructor
+  intro image args hi ha cd pre
+  have len : args.length = 0 := Eq.symm ha
+  rw [List.length_eq_zero_iff.mp hi,List.length_eq_zero_iff.mp len,List.append_nil,List.append_nil]
+  exact Procedure.ArrayCall.Local.Plan.runs (a := a) rfl same v ok calls pre
+
+/-- Parents precede their children in the text. Schedule independent
+    kernel checks, then link the child theorems in reverse order. -/
+def assemble (ns : Name) (code : Ident) : CommandElabM Term := do
+  let refs ← liftTermElabM do
+    unsafe Term.evalTerm (List (List Nat)) (toTypeExpr (List (List Nat))) (mkCIdent (ns ++ `localRefs))
+  let root::children := refs | throwError "missing local root"
+  let name (i : Nat) := Name.mkSimple s!"localChild{i}"
+  let facts (ids : List Nat) : CommandElabM Term := do
+    let mut h ← `(True.intro)
+    for i in ids.reverse do
+      let proven := mkIdent (name i ++ `proven)
+      let valid := mkIdent (name i ++ `valid)
+      h ← `(And.intro $proven (And.intro $valid $h))
+    return h
+  for i in (List.range children.length).reverse do
+    let c := mkCIdent (ns ++ name i)
+    let route := mkCIdent (ns ++ .mkSimple s!"localRoute{i}")
+    let words ← checked (name i ++ `words) (← `(upper ($c).nodes ($c).words))
+    let steps ← checked (name i ++ `steps) (← `(childCheck $c $code $route))
+    let valid := mkIdent (name i ++ `valid)
+    let proven := mkIdent (name i ++ `proven)
+    Resume.glue (← `(theorem $valid : Valid ($c).nodes ($c).words := upper_ok $words))
+    let some ids := children[i]? | throwError "missing local route"
+    Resume.glue (← `(theorem $proven : Proven $c $code := child_ok $steps $(← facts ids)))
+  facts root
+
+end LocalProof
+
 /-- `bytecode`, from a proof that `code`, the bytes of `account`, does what
     the entry of `src` says. -/
 private def addClaims (src : Name) (source account l : Ident) (large : Bool) (does : Term) : CommandElabM Unit := do
@@ -1342,6 +1383,18 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let large ← entry.value.large
   let account := runtime
   let runtime ← if let some shared ← sharedFrames then pure shared.code else if large then addBytes runtime else pure runtime
+  let locals := beside ++ `localPlan
+  if (← getEnv).contains locals then
+    unless deployed.isNone && split.isNone && asked.isNone && count == 0 do
+      throwError "expected a raw local caller"
+    let calls ← LocalProof.assemble beside runtime
+    let plan := mkCIdent locals
+    let path ← checked `program.entry.localCheck (← `(($plan).check $(entry.name) $w $l $runtime))
+    let proof ← `(LocalProof.does (plan := $plan) $(entry.same) $(mkIdent `upperCheck) $path $calls)
+    if ← Resume.partly then
+      Resume.finish args large proof
+      Resume.stop
+    return ← addClaims src source account l large proof
   let array := beside ++ `arrayPlan
   if (← getEnv).contains array then
     unless deployed.isNone && split.isNone && asked.isNone && count == 0 do
