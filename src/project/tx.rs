@@ -365,7 +365,7 @@ fn split_refused(e: &(dyn std::error::Error + 'static)) -> bool {
 /// An elaborated entry includes the lifted program. On small entries the
 /// native link alone can cost as much as running the interpreter. A staged
 /// entry spreads that program over several modules outside Main.
-fn large_entry(main: &Path, staged: bool) -> bool {
+pub(super) fn large_entry(main: &Path, staged: bool) -> bool {
     staged || fs::metadata(main).is_ok_and(|m| m.len() >= 16 * 1024 * 1024)
 }
 
@@ -375,15 +375,17 @@ fn large_entry(main: &Path, staged: bool) -> bool {
 /// C and Lean toolchain even when a trial has just replaced Main. Compile
 /// the project's large data initializers cheaply. Tarn keeps its release
 /// settings and its objects are shared by all projects using that checkout.
-fn build_exporter(dir: &Path) -> Result<()> {
+pub(super) fn build_tool(dir: &Path, tool: &str) -> Result<()> {
     use std::io::Write;
-    let _phase = crate::Phase::start("TxExport native build");
+    let _phase = crate::Phase::start(format!("{tool} native build"));
     let mut config = tempfile::Builder::new().suffix(".toml").tempfile_in(dir.join(".lake"))?;
     writeln!(config, "moreLeancArgs = [\"-O0\"]")?;
     writeln!(config, "{}", fs::read_to_string(dir.join("lakefile.toml"))?)?;
-    writeln!(config, "[[lean_exe]]\nname = \"TxExport\"\nsrcDir = \".lake\"")?;
+    writeln!(config, "[[lean_exe]]\nname = \"{tool}\"\nsrcDir = \".lake\"")?;
+    // The scheduler elaborates commands against dynamically imported modules.
+    if tool == "TxFlat" { writeln!(config, "supportInterpreter = true")?; }
     run_command(lake_command().current_dir(dir).args(["--rehash", "-f"]).arg(config.path())
-        .args(["build", "TxExport"]).env("LEAN_ABORT_ON_PANIC", "1"))?;
+        .args(["build", tool]).env("LEAN_ABORT_ON_PANIC", "1"))?;
     Ok(())
 }
 
@@ -392,7 +394,7 @@ fn export_command(native: bool) -> Result<Command> {
     let mut command = lake_command();
     command.arg("env");
     if native {
-        build_exporter(Path::new("."))?;
+        build_tool(Path::new("."), "TxExport")?;
         command.arg(format!(".lake/build/bin/TxExport{}", env::consts::EXE_SUFFIX));
     } else {
         command.args(["lean", "--run", ".lake/TxExport.lean"]);
@@ -1687,7 +1689,7 @@ def main : IO Unit := do
         write_new(&source, "import Support\ndef answer := \"1\" ++ suffix\n")?;
         write_new(&driver, "import Main\ndef main : IO Unit := IO.println answer\n")?;
         let export = || -> Result<String> {
-            build_exporter(dir)?;
+            build_tool(dir, "TxExport")?;
             Ok(String::from_utf8(run_command(lake_command().current_dir(dir).args(["env", ".lake/build/bin/TxExport"]))?)?)
         };
         // Same length and mtime, so only a content change can invalidate it.

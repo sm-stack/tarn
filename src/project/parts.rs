@@ -381,14 +381,9 @@ impl Parts {
     fn flat_files(&self) -> Result<FlatFiles> {
         progress::lake_build(&["+Witness.Source"])?;
         progress::lake_build(&["+Witness.Code"])?;
-        let entry = &self.entry;
-        let tool = format!("{}\nset_option maxRecDepth 131072\nset_option maxHeartbeats 8000000\n\
-            namespace Verified.Flat\nset_option tarn.plainFlat true in\n{}\
-            tx_segments {entry} code witness cuts states\nend Verified.Flat\n\
-            run_cmd FlatWriter.emit `{entry}\n", include_str!("TxFlat.lean"), options(0));
-        let path = ".lake/TxFlat.lean";
-        write_changed(path, &tool)?;
-        let log = String::from_utf8(run_command(lake_command().args(["env", "lean", path]))?)?;
+        let native = tx::large_entry(Path::new(".lake/build/lib/lean/Main.olean"), staged::active(&self.witness))
+            || tx::large_entry(Path::new(".lake/build/lib/lean/Witness/Code.olean"), false);
+        let log = flat_schedule(Path::new("."), &self.entry, native)?;
         let mut output = log.lines().filter_map(|s| s.strip_prefix("Flat files "));
         let (data, files): (Vec<String>, Vec<String>) = serde_json::from_str(output.next().ok_or("missing flat checks")?)?;
         if output.next().is_some() || !(1..=MOST).contains(&data.len()) || !(3..=MOST+2).contains(&files.len()) {
@@ -468,6 +463,28 @@ fn siblings(part: impl Fn(usize) -> String, count: usize) -> Result<()> {
         if fs::read_to_string(&old)?.starts_with(MADE) { fs::remove_file(old)?; }
     }
     build_modules(&(1..=count).map(part).collect::<Vec<_>>())
+}
+
+// Keep small certificates free of native link costs. Both drivers run the
+// same command in the same namespace and regenerate every file on audit.
+fn flat_schedule(dir: &Path, entry: &str, native: bool) -> Result<String> {
+    let script = format!("open Lean Elab Command Tarn.Tx.DAG\n\
+        set_option maxRecDepth 131072\nset_option maxHeartbeats 8000000\n\
+        namespace Verified.Flat\nset_option tarn.plainFlat true in\n{}\
+        tx_segments {entry} code witness cuts states\nend Verified.Flat\n", options(0));
+    let path = ".lake/TxFlat.lean";
+    let writer = include_str!("TxFlat.lean");
+    let mut command = lake_command();
+    command.current_dir(dir).arg("env").env("LEAN_ABORT_ON_PANIC", "1");
+    if native {
+        write_new(dir.join(path), format!("{writer}\nunsafe def main := FlatWriter.run\n"))?;
+        tx::build_tool(dir, "TxFlat")?;
+        command.arg(format!(".lake/build/bin/TxFlat{}", env::consts::EXE_SUFFIX)).args([entry, &script]);
+    } else {
+        write_new(dir.join(path), format!("import Witness.Source\nimport Witness.Code\n{writer}\n{script}run_cmd FlatWriter.emit `{entry}\n"))?;
+        command.args(["lean", path]);
+    }
+    Ok(String::from_utf8(run_command(&mut command)?)?)
 }
 
 // Data leaves depend only on Tarn.Tx.Flat. Build them in the same bounded
@@ -851,6 +868,30 @@ pub(super) fn data(witness: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a built tarn binary, Lake and a native linker"]
+    fn native_flat_schedule_matches_the_interpreted_certificate() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("src");
+        let tables = Path::new("tests/stress/tables");
+        fs::create_dir(&dir)?;
+        for file in ["Tarn.toml", "src/Main.lean", "src/Statements.lean", "src/lean-toolchain"] {
+            fs::copy(tables.join(file), tmp.path().join(file))?;
+        }
+        let library = Path::new("formal").canonicalize()?;
+        let config = fs::read_to_string(tables.join("src/lakefile.toml"))?;
+        write_new(dir.join("lakefile.toml"), config.replace("../../../../formal", &library.to_string_lossy()))?;
+        let bin = env::current_exe()?.parent().unwrap().parent().unwrap().join(format!("tarn{}", env::consts::EXE_SUFFIX));
+        run_command(Command::new(bin).current_dir(tmp.path()).env("TARN_SPLIT_LIMIT", "220").arg("build"))?;
+
+        let files = |native| -> Result<String> {
+            let log = flat_schedule(&dir, "dispatch", native)?;
+            Ok(log.lines().find(|l| l.starts_with("Flat files ")).ok_or("missing certificate")?.to_owned())
+        };
+        assert_eq!(files(false)?, files(true)?);
+        Ok(())
+    }
 
     #[test]
     fn imported_siblings_need_no_deployment_files() {

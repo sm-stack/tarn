@@ -1,7 +1,6 @@
 /- Build tool only. Freeze the ordered scheduler's output as ordinary
    declarations. The proof files never import the scheduler or its syntax. -/
-import Witness.Source
-import Witness.Code
+import Tarn.Tx.PageSegments
 
 open Lean Elab Command Tarn.Tx.DAG
 
@@ -258,5 +257,25 @@ def emit (source : Name) : CommandElabM Unit := do
   let body := "def code := _root_.Verified.Flat.code\n" ++ String.join d.body.toList ++
     String.join (← positions.get).defs.toList
   IO.println ("Flat files " ++ (toJson (leaves, #[file header body] ++ files)).compress)
+
+-- The native driver links only the scheduler. Load the same two project
+-- inputs as the interpreted script after the audit has checked their closure.
+-- This process imports once and keeps its initializer regions until exit.
+private def checkMessages (log : MessageLog) : IO Unit := do
+  if log.hasErrors then
+    for msg in log.toList do IO.eprintln (← msg.toString)
+    throw <| IO.userError "flat discovery failed"
+
+unsafe def run (args : List String) : IO Unit := do
+  let [entry, script] := args | throw <| IO.userError "expected entry and flat schedule"
+  initSearchPath (← findSysroot)
+  enableInitializersExecution
+  let env ← importModules #[{module := `Witness.Source}, {module := `Witness.Code}] {}
+    (loadExts := true) (leakEnv := true)
+  let ctx := Parser.mkInputContext script "Flat.lean"
+  let state ← IO.processCommands ctx {} (Command.mkState (env.setMainModule `_stdin) {} {})
+  checkMessages state.commandState.messages
+  let (_, state) ← ((Frontend.runCommandElabM (emit entry.toName)) {inputCtx := ctx}).run state
+  checkMessages state.commandState.messages
 
 end FlatWriter
