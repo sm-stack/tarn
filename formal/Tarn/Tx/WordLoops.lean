@@ -448,13 +448,34 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
 
 /-- A word taken from a mutable table or carried by a previous turn
     does not have the static bound of a range index. -/
-private def indirect (ranges : List Expr) (i : Expr) : Bool :=
-  (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8 ||
-    (t.isFVar && ranges.contains t)).isSome
+private abbrev Ranges := List (Expr × Nat)
 
-/-- Exclusive bounds, keyed by the array for allocations and by the
-    bound word's value for literal reads. Only array sizes cross a carry. -/
-private abbrev Extents := List (Expr × Nat)
+private def indirect (ranges : Ranges) (i : Expr) : Bool :=
+  (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8 ||
+    (t.isFVar && (ranges.lookup t).isSome)).isSome
+
+/-- Array lengths and table read bounds are exclusive. Only held
+    literals supply exact scalar values inside their continuation. -/
+private structure Extents where
+  limits : List (Expr × Nat) := []
+  literals : List (Expr × Nat) := []
+
+/-- Evaluate small concrete trip counts without mistaking an upper
+    estimate (such as the range of a remainder) for an exact value. -/
+private def literalCount (sizes : Extents) : Nat → Expr → Option Nat
+  | 0, _ => none
+  | fuel+1, v => do
+    let v := v.consumeMData
+    if let some n := v.nat? then return n
+    if v.isAppOfArity ``Word256.val 2 then sizes.literals.lookup v
+    else
+      _root_.guard (v.isAppOfArity ``wmul 2 || v.isAppOfArity ``wadd 2 || v.isAppOfArity ``wsub 2)
+      let x ← literalCount sizes fuel (v.getArg! 0)
+      let y ← literalCount sizes fuel v.appArg!
+      if v.isAppOf ``wmul then return wmul x y
+      if v.isAppOf ``wadd then return wadd x y
+      _root_.guard (y ≤ x && x < W)
+      return x - y
 
 /-- Include the default zero. Only closed tables with numeric entries
     supply a bound, just as for the reader's table instruction. -/
@@ -474,7 +495,9 @@ private def indexHigh (env : Environment) (sizes : Extents) (fuel : Nat) (v : Ex
   | fuel+1 => Id.run do
     let v := v.consumeMData
     if let some n := v.nat? then return n
-    if v.isAppOfArity ``Word256.val 2 then return (sizes.lookup v).getD W - 1
+    if v.isAppOfArity ``Word256.val 2 then
+      if let some n := sizes.literals.lookup v then return n
+      return (sizes.limits.lookup v).getD W - 1
     let high := indexHigh env sizes fuel
     if let some name := v.getAppFn.constName? then
       if (Read.wordBodies.getState env).contains name then
@@ -493,7 +516,7 @@ private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
   if a.isAppOfArity ``Array.replicate 3 then
     let n := a.getArg! 1
     if !n.hasFVar && !n.hasLooseBVars then return ← getNatValue? (← whnfD n)
-  return sizes.lookup a
+  return sizes.limits.lookup a
 
 private partial def carrySizes (buffered : Bool) (sizes : Extents) (init next : Expr) : MetaM Extents := do
   -- A held literal remains a parameter in the graph. Its exact value
@@ -503,7 +526,7 @@ private partial def carrySizes (buffered : Bool) (sizes : Extents) (init next : 
     if x.isAppOfArity ``Word256.mk 3 && (x.getArg! 1).isAppOfArity ``Link.held 4 then
       if let some n := (x.getArg! 1).appArg!.consumeMData.nat? then
         let v := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) next
-        return (v,n+1) :: sizes
+        return {sizes with literals := (v,n) :: sizes.literals}
     return sizes
   if init.isAppOfArity ``tableWord 2 then
     -- Extents survive the last access. Only a turn with a live array
@@ -513,11 +536,11 @@ private partial def carrySizes (buffered : Bool) (sizes : Extents) (init next : 
     if xs.hasFVar || xs.hasMVar || xs.hasLooseBVars then return sizes
     let some n ← tableHigh xs | return sizes
     let v := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) next
-    return (v,n+1) :: sizes
+    return {sizes with limits := (v,n+1) :: sizes.limits}
   if init.isAppOfArity ``Prod.mk 4 then
     let sizes ← carrySizes buffered sizes (proj init 0) (proj next 0)
     return ← carrySizes buffered sizes (proj init 1) (proj next 1)
-  if let some n ← extent sizes init then return (next,n) :: sizes
+  if let some n ← extent sizes init then return {sizes with limits := (next,n) :: sizes.limits}
   return sizes
 
 /-- Scalar substitution has already erased the let that named the read.
@@ -549,7 +572,7 @@ private theorem flowLiteral (a : Array Nat) (i n : Nat) (len : a.toList.length =
 
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
-private def access (ranges : List Expr) (buffered : Bool) (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
+private def access (ranges : Ranges) (buffered : Bool) (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
   let loop := e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5
   let use ← if loop then pure e.appFn!.appFn! else if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
     else if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then pure (e.getArg! 1)
@@ -557,10 +580,15 @@ private def access (ranges : List Expr) (buffered : Bool) (sizes : Extents) (bel
     else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
     else return none
   unless ← isDefEq (← inferType e) (mkConst ``Link.Entry) do return none
+  -- A concrete trip count bounds the bare index only. Offsets and
+  -- other derived indices must pass their own access check.
+  let high (i : Expr) : MetaM Nat := do
+    if let some n := ranges.lookup i.consumeMData then return n - 1
+    return indexHigh (← getEnv) sizes 8 i
   let guardAccess (a i : Expr) : MetaM Bool := do
     unless indirect ranges i do return false
     let some n ← extent sizes a | return true
-    return indexHigh (← getEnv) sizes 8 i ≥ n
+    return (← high i) ≥ n
   let read (a i : Expr) : MetaM Name := do
     return if !below.contains i && (← guardAccess a i) then ``guardedLoad else ``load
   let bind (x : Expr) (rule : Name) (args : Array Expr) : MetaM Simp.Result := do
@@ -585,7 +613,7 @@ private def access (ranges : List Expr) (buffered : Bool) (sizes : Extents) (bel
       let size := mkApp2 (mkConst ``Array.size [0]) (mkConst ``Nat) a
       let some length ← getNatValue? (← withTransparency .all <| whnf size)
         | throwError "a table has no literal length"
-      if indexHigh (← getEnv) sizes 8 i ≥ length then
+      if (← high i) ≥ length then
         let n := mkRawNatLit length
         let len ← mkEqRefl n
         let rule := if !buffered then ``flowLiteral else ``guardedLiteral
@@ -621,7 +649,7 @@ private def access (ranges : List Expr) (buffered : Bool) (sizes : Extents) (bel
 /-- Recognize the successful side of an index check against the fixed
     extent. The memory checker independently checks the bound on each
     direct read. Other indices still need the default on a miss. -/
-private def checkedIndex (ranges : List Expr) (size p : Expr) : Option (Bool × Expr) := do
+private def checkedIndex (ranges : Ranges) (size p : Expr) : Option (Bool × Expr) := do
   let p := p.consumeMData
   let p := if p.isAppOfArity ``Eq 3 && p.appArg!.isConstOf ``Bool.true &&
       (p.getArg! 1).isAppOfArity ``Decidable.decide 2 then (p.getArg! 1).getArg! 0 else p
@@ -635,24 +663,19 @@ private def checkedIndex (ranges : List Expr) (size p : Expr) : Option (Bool × 
 /-- Keep the transformed turn out of the congruence proof for its
     continuation. In particular the array stores of one turn must not
     keep the simplifier cache of every later turn live. -/
-private partial def memoryPart (ranges : List Expr) (buffered : Bool) (sizes : Extents) (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
+private partial def memoryPart (ranges : Ranges) (buffered : Bool) (sizes : Extents) (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
     (ctx : Simp.Context) (e : Expr) : MetaM Simp.Result := do
   let visitState (count : Option Expr) (init : Expr) (slot : Nat) (vars : Nat) (keep : List Expr) (f : Expr) : MetaM Simp.Result := do
     lambdaBoundedTelescope f vars fun xs inner => do
       let some next := xs[slot]? | return ← memoryPart ranges buffered sizes size keep check pending ctx f
       let more ← carrySizes buffered sizes init next
-      let live := buffered || (count.isSome && more.length > sizes.length)
-      -- A count formed by word subtraction can wrap. Even a direct
-      -- use of this index may need a guarded read or write. Keep the
-      -- marker within the body, including nested turns and binds.
-      let env ← getEnv
+      let live := buffered || (count.isSome && more.limits.length > sizes.limits.length)
+      -- Keep the marker for every subtraction, including within nested
+      -- turns. A non-wrapping symbolic count alone cannot justify a load.
       let ranges := match count, xs[0]? with
         | some n, some i =>
-          let n := n.consumeMData
-          if n.isAppOfArity ``wsub 2 && n.hasFVar then
-            match (n.getArg! 0).consumeMData.nat? with
-            | some c => if c < W && indexHigh env sizes 8 n.appArg! ≤ c then ranges else i :: ranges
-            | none => i :: ranges
+          if n.consumeMData.isAppOfArity ``wsub 2 then
+            (i,(literalCount sizes 8 n).getD W) :: ranges
           else ranges
         | _,_ => ranges
       let r ← memoryPart ranges live more size keep check pending ctx inner
@@ -720,7 +743,7 @@ def memory (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result 
     _root_.guard (!n.hasLooseBVars && !n.hasFVar && (e.find? fun t =>
       t.isAppOfArity ``Array.replicate 3 && t.getArg! 1 != n).isNone)
     pure n
-  memoryPart [] false [] size [] check (← IO.mkRef {}) ctx e
+  memoryPart [] false {} size [] check (← IO.mkRef {}) ctx e
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/

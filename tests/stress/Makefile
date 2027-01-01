@@ -42,8 +42,8 @@ reads:
 
 countdown:
 	cd countdown && $(TARN) build --no-verify --fast
-	../../target/release/evmrun call countdown/out/Witness.hex '' | grep -F "ret=$$(printf '%064x%064x%064x' 1 4 0) "
-	../../target/release/evmrun call countdown/out/Witness.hex "$$(printf '%064x' 3)" | grep -F "ret=$$(printf '%064x%064x%064x' 1 0 7) "
+	../../target/release/evmrun call countdown/out/Witness.hex '' | grep -F "ret=$$(printf '%064x%064x%064x' 2 5 0) "
+	../../target/release/evmrun call countdown/out/Witness.hex "$$(printf '%064x' 3)" | grep -F "ret=$$(printf '%064x%064x%064x' 2 1 7) "
 	cd countdown && $(TARN) build --proof-only
 
 tables:

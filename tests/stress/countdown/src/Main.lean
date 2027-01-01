@@ -18,6 +18,10 @@ def fill : Pure (List Nat) := Pure.withCall <| tarn_do
     -- subtraction safe to execute even on empty calldata.
     for i in [0:(used-1)] do
       xs[i] := i+7
+    -- Subtraction cannot wrap, but the fifth turn would access index 8.
+    -- The out-of-range write must leave cell zero unchanged.
+    for i in [0:(5-(used % 2))] do
+      xs[4+i] := xs[4+i]+1
     return [xs[4],xs[7],xs[0]]
 
 def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM fill)
