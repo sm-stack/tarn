@@ -1151,6 +1151,27 @@ fn drawing_price(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
     if opt.small { bytes as u128 } else { cost(gas, bytes, opt) }
 }
 
+fn packed_bytes(accounts: &codegen::Accounts) -> usize {
+    accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
+        + accounts.tables.iter().map(Vec::len).sum::<usize>()
+}
+
+// Compare complete deployments. Only a successfully partitioned oversized
+// frame is a possible incumbent. Its proof input is not deployed code.
+fn prefer_split(split: (u64, usize), flat: (u64, usize), opt: &codegen::Options) -> bool {
+    let rank = |(gas, bytes)| drawing_price(gas, bytes, opt);
+    (opt.small || split.0 <= flat.0) && rank(split) < rank(flat)
+}
+
+#[test]
+fn returning_calls_must_pay_for_their_entire_deployment() {
+    let opt = codegen::Options { runs: 100, byte_gas: 200, ..Default::default() };
+    assert!(!prefer_split((1200, 600), (1000, 900), &opt));
+    assert!(!prefer_split((900, 1200), (1000, 900), &opt));
+    assert!(prefer_split((900, 800), (1000, 900), &opt));
+    assert!(prefer_split((1200, 600), (1000, 900), &codegen::Options { small: true, ..opt }));
+}
+
 struct ProcedureLayout {
     built: codegen::Structured,
     words: tarn::words::Words,
@@ -1427,6 +1448,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // procedures can run even when the inline schedule is impossible.
     let mut helpers = None;
     let mut deployment = None;
+    let mut partition = None;
     let probe = ordered && opt.unify && !opt.small && opt.max_regress == 0
         && opt.fit > 0 && opt.region.is_none() && kernel.source.graph.nodes.iter()
             .any(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Head, ..)));
@@ -1570,8 +1592,31 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         };
         // No trial writes a proof until the winner and its numbering are known.
         let original = || !rewritten_inline || inline.is_none_or(|old| old.linked().len() > opt.witness_limit);
-        let (choice, mapped) = caller_choice(local.or_else(|| rewritten(&mut room)),
+        let (mut choice, mut mapped) = caller_choice(local.or_else(|| rewritten(&mut room)),
             rewritten_inline, original(), || choose(&kernel, &sites, None, &mut room));
+        if let (Some(old), Some(candidate)) = (inline, &choice) {
+            if candidate.deployment.is_some() || !candidate.outline.local.is_empty() {
+                let bytes = if old.inline_size(opt).is_some_and(|(_, fits)| fits) {
+                    Some(old.linked().len())
+                } else {
+                    partition = opt.remote_frame.and_then(|base|
+                        old.remote_regions(base, opt.remote_copy, opt.witness_limit).ok());
+                    partition.as_ref().map(packed_bytes)
+                };
+                if let Some(bytes) = bytes {
+                    let deployed = candidate.deployment.as_ref().map_or_else(
+                        || candidate.built.linked().len(), |plan| plan.bytes);
+                    let split = (candidate.built.gas, deployed);
+                    let flat = (old.gas, bytes);
+                    if !prefer_split(split, flat, opt) {
+                        trace!("  [placement] kept flat {flat:?} over split {split:?} (gas, bytes)");
+                        choice = None;
+                        mapped = rewritten_inline;
+                        room.fill(0);
+                    }
+                }
+            }
+        }
         if mapped {
             if let Some((_, _, proof)) = &modular { write(&sidecar, proof); }
         }
@@ -1664,10 +1709,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(satellites, witness);
         root
     } else if pack {
-        let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
-            .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
-        deployed = accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
-            + accounts.tables.iter().map(Vec::len).sum::<usize>();
+        let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
+            .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}"))));
+        deployed = packed_bytes(&accounts);
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
             (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
         }).collect();

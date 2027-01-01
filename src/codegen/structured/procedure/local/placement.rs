@@ -28,32 +28,21 @@ pub(super) fn split(
     let window = children.first()?.group.window;
     let path = steps::spine(g, root)?;
     let mut spans = array::candidates(g, &path, text);
-    let sites = children
-        .iter()
-        .flat_map(|c| c.group.body.sites.iter().zip(&c.group.intervals));
+    // The local schedule owns its sites, including calls inside a turn.
+    // The remaining contiguous runs are already ranked largest first.
+    let picked: Vec<_> = children.iter().map(Arc::as_ref).collect();
     let extent = |span: &array::Candidate| (path[span.start].id, path[span.end - 1].end(g));
     spans.retain(|s| {
-        if path[s.fill].id != window.fill {
-            return false;
-        }
         let (a, b) = extent(s);
-        sites
-            .clone()
-            .all(|(site, _)| site.end < a || site.first > b || (site.first >= a && site.end <= b))
-    });
-    // Charge lost local uses per byte released. Prefer a cut that
-    // preserves every use over one that scatters a shared helper.
-    spans.sort_by_cached_key(|s| {
-        let (a, b) = extent(s);
-        let lost = sites
-            .clone()
-            .filter(|(site, _)| (a..=b).contains(&site.first))
-            .map(|(_, i)| u128::from(i.weight))
-            .sum::<u128>();
-        (
-            lost * (1 << 32) / u128::from(s.weight.max(1)),
-            std::cmp::Reverse(s.weight),
-        )
+        path[s.fill].id == window.fill
+            && picked.iter().all(|child| {
+                child
+                    .group
+                    .body
+                    .sites
+                    .iter()
+                    .all(|site| site.end < a || site.first > b)
+            })
     });
     let words = WordSite::read(text);
     let mut kept = Vec::<Arc<Compiled>>::new();
@@ -62,10 +51,15 @@ pub(super) fn split(
         .witness_limit
         .min(crate::pack::CODE_LIMIT)
         .saturating_sub(opt.image);
-    let mut pending = None;
+    let mut pending = false;
     let mut left = 0usize;
     let mut prior_stubs = 0usize;
     for s in spans {
+        // Gas mode budgets one caller and at most two contiguous
+        // satellites. The size search can still exhaust all cuts.
+        if !opt.small && kept.len() >= 2 {
+            break;
+        }
         let (a, b) = extent(&s);
         if kept.iter().any(|r| r.body.before < b && a <= r.body.last) || tried.contains(&b) {
             continue;
@@ -73,25 +67,6 @@ pub(super) fn split(
         let Some(body) = closed_cut(g, root, &path, &s) else {
             continue;
         };
-        let available =
-            |site: &Site| !body.contains(site) && !kept.iter().any(|r| r.body.contains(site));
-        let picked: Vec<_> = children
-            .iter()
-            .map(Arc::as_ref)
-            .filter(|child| {
-                child
-                    .group
-                    .body
-                    .sites
-                    .iter()
-                    .filter(|x| available(x))
-                    .nth(1)
-                    .is_some()
-            })
-            .collect();
-        if picked.is_empty() {
-            continue;
-        }
         let cut = match cache.compile(body, &words) {
             Ok(cut) => cut,
             Err(why) => {
@@ -124,9 +99,12 @@ pub(super) fn split(
         // Only a complete linked caller decides whether deployment fits.
         let stub = stubs.saturating_sub(prior_stubs);
         let saving = (cut.wide + cut.body.table_bytes()).saturating_sub(stub);
+        if saving == 0 && !opt.small {
+            continue;
+        }
         left = left.saturating_sub(saving);
         if left > 0 {
-            pending = Some(picked);
+            pending = true;
             prior_stubs = stubs;
             tried.insert(b);
             kept.push(cut);
@@ -141,12 +119,14 @@ pub(super) fn split(
             prior_stubs = stubs;
             tried.insert(b);
             kept.push(cut);
-            pending = None;
+            pending = false;
         }
     }
     // Stack traffic can shrink by more than the isolated child size.
     // Always measure the last unprobed set before giving it up.
-    let picked = pending?;
+    if !pending {
+        return None;
+    }
     let mut calls: Vec<_> = kept.iter().map(Arc::as_ref).collect();
     calls.sort_unstable_by_key(|r| r.body.skip);
     probe(
