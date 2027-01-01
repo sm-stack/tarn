@@ -580,10 +580,11 @@ private def access (ranges : Ranges) (buffered : Bool) (sizes : Extents) (below 
     else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
     else return none
   unless ← isDefEq (← inferType e) (mkConst ``Link.Entry) do return none
-  -- A concrete trip count bounds the bare index only. Offsets and
-  -- other derived indices must pass their own access check.
+  -- Only Buffer carries the loop test as a bound on the bare index.
+  -- Ordinary Flow and derived indices need independent bounds.
   let high (i : Expr) : MetaM Nat := do
-    if let some n := ranges.lookup i.consumeMData then return n - 1
+    if buffered then
+      if let some n := ranges.lookup i.consumeMData then return n - 1
     return indexHigh (← getEnv) sizes 8 i
   let guardAccess (a i : Expr) : MetaM Bool := do
     unless indirect ranges i do return false

@@ -4,8 +4,8 @@ TARN := ../../../target/release/tarn
 PROBES := scratch fills hashes forks results condition
 
 .NOTPARALLEL:
-.PHONY: check steps nested accounts reads tables countdown branches $(PROBES)
-check: steps nested accounts reads tables countdown branches $(PROBES)
+.PHONY: check steps nested accounts reads tables countdown branches flowtable $(PROBES)
+check: steps nested accounts reads tables countdown branches flowtable $(PROBES)
 	cd ../.. && cargo run --offline --release -p bench -- stress --check
 	cd ../.. && cargo test --offline --release -p evmrun --test steps -- --ignored
 
@@ -48,6 +48,14 @@ branches:
 	../../target/release/evmrun call branches/out/Witness.hex '' | grep -F "ret=$$(printf '%064x' 17) "
 	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 1)" | grep -F "ret=$$(printf '%064x' 23) "
 	cd branches && $(TARN) build --proof-only
+
+flowtable:
+	cd flowtable && $(TARN) build --no-verify --fast
+	grep '^effect Data(3,5,7,11,13,0) ' flowtable/out/Witness.graph
+	grep '^wmod ' flowtable/out/Witness.graph
+	../../target/release/evmrun call flowtable/out/Witness.hex '' | grep -F "ret=$$(printf '%064x' 39) "
+	../../target/release/evmrun prof flowtable/out/Witness.hex cd: | grep -E ' CODECOPY +n=1 '
+	cd flowtable && $(TARN) build --proof-only
 
 countdown:
 	cd countdown && $(TARN) build --no-verify --fast

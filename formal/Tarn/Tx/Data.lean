@@ -160,6 +160,19 @@ theorem indexed_ok (hc : CtxOk g (bare g)) {fs i n} (h : indexed (bare g) fs i n
     rename_i lt
     exact Nat.lt_of_lt_of_le lt (upTo_ok hc few)
 
+/-- A guarded index can be bounded independently of the loop test.
+    Copying the table once or on every read uses the same bound. -/
+private def tableIndex (g : Nodes) (fs : List Nat) (i n : Nat) : Bool :=
+  indexed (bare g) fs i n || (g.all wordy && Nat.blt (bounds (bare g) fs 8 i).hi n)
+
+private theorem tableIndex_ok (hc : CtxOk g (bare g)) {fs i n}
+    (h : tableIndex g fs i n = true) (lo : Low g cd e fs) (he : Bounded e) :
+    value g cd e i < n := by
+  rcases Bool.or_eq_true_iff.mp h with direct | inferred
+  · exact indexed_ok hc direct lo
+  obtain ⟨gw,b⟩ := Bool.and_eq_true_iff.mp inferred
+  exact Nat.lt_of_le_of_lt (bounds_ok lo (value_lt gw he cd) 8 i).2 (Nat.blt_eq.mp b)
+
 /-! ### The read -/
 
 /-- The index times the width of an entry: a shift, or nothing for bytes. -/
@@ -239,7 +252,7 @@ def dataAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs xs : Lis
           opcode code (q+2) = some (ofStock .codecopy,q+3) ∧ opcode code (q+3) = some (ofStock (.push 0),q+4) ∧
           opcode code (q+4) = some (ofStock .mload,q+5) ∧ n ≤ 5 ∧ base + (2^n + gap) * xs.length ≤ min code.length (2^32)) &&
           operands g w [x] [i] &&
-          (indexed (bare g) fs i xs.length || (g.all wordy && Nat.blt (bounds (bare g) fs 8 i).hi xs.length)) &&
+          tableIndex g fs i xs.length &&
           tableEntries (2^n) gap xs (suffixAt code base) &&
           decide ((bare w.low).node r = some (.wvar j)) && fresh w.low j r ts)
         ((trims code n (q+5)).map fun pc => ⟨pc,.is r :: ts,Seg.word 0 .any :: remember (live r) s.mem⟩) none
@@ -339,11 +352,7 @@ theorem dataAt_run {g w code cd} {ex : Extra} {s fs xs i j t e own m} (v : Valid
   replace d3 := ex.fetch d3
   replace d4 := ex.fetch d4
   replace d5 := ex.fetch d5
-  have lt : value g cd e i < xs.length := by
-    rcases Bool.or_eq_true_iff.mp below with direct | inferred
-    · exact indexed_ok v.given direct lo
-    obtain ⟨gw,b⟩ := Bool.and_eq_true_iff.mp inferred
-    exact Nat.lt_of_le_of_lt (bounds_ok lo (value_lt gw he cd) 8 i).2 (Nat.blt_eq.mp b)
+  have lt := tableIndex_ok v.given below lo he
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨a,_,eq,ha,h1⟩ := rel_cons stack
@@ -477,7 +486,7 @@ def residentAt (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (fs xs :
     | some (.push base,q) =>
       cond (decide (opcode code q = some (ofStock .add,q+1) ∧ opcode code (q+1) = some (ofStock .mload,q+2) ∧
           n ≤ 5 ∧ base = r.dst ∧ 2^n * xs.length ≤ r.len ∧ r.dst + r.len ≤ 2^32) &&
-          operands g w [x] [i] && indexed (bare g) fs i xs.length && lies (2^n) xs (suffixAt code r.src) &&
+          operands g w [x] [i] && tableIndex g fs i xs.length && lies (2^n) xs (suffixAt code r.src) &&
           decide ((bare w.low).node id = some (.wvar j)) && fresh w.low j id ts)
         ((trims code n (q+2)).map fun pc => ⟨pc,.is id :: ts,remember (live id) s.mem⟩) none
     | _ => none
@@ -504,7 +513,7 @@ theorem residentAt_ok {g w code cd} {ex : Extra} {s fs xs i j t z k} {table : Re
   obtain ⟨⟨⟨⟨⟨⟨d1,d2,small,rfl,room,few⟩,args⟩,below⟩,bytes⟩,node⟩,fr⟩ := ok
   obtain ⟨last,tr,rfl⟩ := Option.map_eq_some_iff.mp result
   rw [opcode_eq] at d0 d1 d2
-  have lt := indexed_ok v.given below (lo e hz)
+  have lt := tableIndex_ok v.given below (lo e hz) he
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨a,r,eq,ha,hs⟩ := rel_cons stack
