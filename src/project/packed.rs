@@ -19,20 +19,11 @@ pub(super) fn built() -> bool {
 }
 
 // A page's only input beyond the shared bytes is a constructor tree and
-// interval endpoints. Audit reconstructs the siblings and balanced join
-// from these data without executing a discovery program or loading objects.
+// interval endpoints. Derive both from bytes and boundaries on every audit.
 #[derive(Deserialize)]
 struct Plan(Vec<usize>, String);
 
 impl Plan {
-    fn read(data: &str) -> Result<Self> {
-        let cuts = data.lines().find_map(|s| s.strip_prefix("-- Page cuts "))
-            .ok_or("missing page cuts")?;
-        let term = data.lines().find_map(|s| s.strip_prefix("noncomputable def ")
-            .and_then(|s| s.split_once(" : Plan := "))).ok_or("missing page plan")?.1;
-        Ok(Self(serde_json::from_str(cuts)?, term.to_owned()))
-    }
-
     fn check(&self) -> Result<()> {
         let Self(cuts, term) = self;
         if cuts.len() < 2 || cuts.len() > parts::MOST + 1 || cuts[0] != 0
@@ -187,9 +178,12 @@ impl Layout {
         (0..self.1.len()).map(|i| format!("Witness.Page{i}"))
     }
 
-    pub(super) fn make_pages(&self) -> Result<()> {
+    // The discovery tool imports only library modules. In particular the
+    // audited project's objects may be stale, absent or inconsistent.
+    fn for_pages(&self, flat: &str, visit: fn(&str, &[String]) -> Result<()>) -> Result<()> {
+        let hex = flat.lines().find_map(|s| s.strip_prefix("-- Flat bytes ")).ok_or("missing flat image")?;
         let inputs: Vec<_> = self.1.iter().map(|p| (p.2, (&p.3, &p.4))).collect();
-        write_changed(".lake/pages.json", &serde_json::to_string(&inputs)?)?;
+        write_changed(".lake/pages.json", &serde_json::to_string(&(hex, inputs))?)?;
         let path = ".lake/TxPages.lean";
         write_changed(path, include_str!("TxPages.lean"))?;
         let log = String::from_utf8(run_command(lake_command().args(["env", "lean", "--run", path]))?)?;
@@ -197,10 +191,14 @@ impl Layout {
         for (i, name) in self.pages().enumerate() {
             let plan: Plan = serde_json::from_str(plans.next().ok_or("missing page plan")?)?;
             let files = plan.files(i, self.1[i].2, self.0, self.relay_limit(i))?;
-            parts::page(&name, &files)?;
+            visit(&name, &files)?;
         }
         if plans.next().is_some() { return Err("unexpected extra page plan".into()); }
         Ok(())
+    }
+
+    pub(super) fn make_pages(&self) -> Result<()> {
+        self.for_pages(&fs::read_to_string("Witness/Code.lean")?, parts::page)
     }
 
     pub(super) fn checked_pages(&self) -> Result<()> {
@@ -213,13 +211,8 @@ impl Layout {
         if code != self.page_code(&flat, &accounts, &addrs)? {
             return Err("Witness.PageCode differs from the generated page bytes".into());
         }
-        for (i, name) in self.pages().enumerate() {
-            let data = fs::read_to_string(audit::module_path(&format!("{name}Data")))?;
-            let plan = Plan::read(&data)?;
-            let files = plan.files(i, self.1[i].2, self.0, self.relay_limit(i))?;
-            parts::check_page(&name, &files)?;
-        }
-        Ok(())
+        progress::lake_build(&["+Tarn.Tx.PageSegments"])?;
+        self.for_pages(&flat, parts::check_page)
     }
 
     // Split the literal bytes from the ordered graph. All pages and the
@@ -410,7 +403,6 @@ mod tests {
         assert!(code.contains("0 :: Flat.codeChunk1\n"));
         let plan = Plan(vec![0, 3, 4, 22], "(.mk 22 .nil .nil)".into());
         let files = plan.files(0, 0, 32, None).unwrap();
-        assert_eq!(Plan::read(&files[0]).unwrap().files(0, 0, 32, None).unwrap(), files);
         assert_eq!(files.len(), 5);
         assert!(files[0].contains("import Witness.PageCode\n"));
         assert!(files[1].contains("import Witness.Page0Data\n"));
@@ -420,7 +412,6 @@ mod tests {
             source::unpinned(Path::new("Page.lean"), text).unwrap();
             assert!(!text.contains("PageSegments") && !text.contains("import Witness.Code"));
         }
-        assert!(Plan::read(&files[0].replace("[0,3,4,22]", "[0,3,4,21]")).unwrap().check().is_err());
         for cuts in [vec![], vec![1,22], vec![0,4,3,22], vec![0,4,4,22]] {
             assert!(Plan(cuts, plan.1.clone()).check().is_err());
         }

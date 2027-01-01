@@ -495,6 +495,20 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     let log = tarn(dir, &["audit"], true);
     let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
     assert!(bound > 0);
+    // The transfer rule does not consume next or stop. Even these fields
+    // must agree with the independent decoding of the packed boundaries.
+    let file = "src/Witness/Page0Data.lean";
+    let data = fs::read_to_string(dir.join(file)).unwrap();
+    let before = data.split_once(" .send)").unwrap().0;
+    let (_, stop) = before.rsplit_once(' ').unwrap();
+    let start = before.rsplitn(3, ' ').nth(1).unwrap();
+    let from = format!(" {start} {stop} .send)");
+    for to in [format!(" {} {stop} .send)", start.parse::<usize>().unwrap()+1),
+               format!(" {start} {} .send)", stop.parse::<usize>().unwrap()+1)] {
+        let _changed = Changed::of(dir, &[(file, &from, &to)]);
+        let log = tarn(dir, &["audit"], false);
+        assert!(log.contains("Witness.Page0Data differs from the generated page check"), "{log}");
+    }
     // The standalone constructor and the deployment library must both
     // check the accounts that the packed theorem assumes.
     let read = |file: &str| evmrun::from_hex(&fs::read_to_string(dir.join("out").join(file)).unwrap());

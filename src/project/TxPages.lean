@@ -1,6 +1,5 @@
 /- Build tool only. Decode all accounts in one process, before starting
    any sibling. No proof module imports the decoder or this program. -/
-import Witness.PageCode
 import Tarn.Tx.PageSegments
 
 open Lean Tarn.Tx.PackedCall
@@ -37,9 +36,10 @@ private def endpoints (p : Plan) : Except String (Array Nat) := do
 
 def main : IO Unit := do
   let json ← IO.ofExcept <| Json.parse (← IO.FS.readFile ".lake/pages.json")
-  let pages : Array (Nat × String × String) ← IO.ofExcept (fromJson? json)
+  let (flat, pages) : String × Array (Nat × String × String) ← IO.ofExcept (fromJson? json)
+  let code := Tarn.Kernel.OrderedText.fromHex flat
   for (header, hex, bounds) in pages do
-    let p ← IO.ofExcept <| discoverPlan Verified.Flat.code (Tarn.Kernel.OrderedText.fromHex hex) header bounds
+    let p ← IO.ofExcept <| discoverPlan code (Tarn.Kernel.OrderedText.fromHex hex) header bounds
     let cuts ← IO.ofExcept <| endpoints p
     let term ← IO.ofExcept <| literal (toExpr p)
     IO.println ("Page plan " ++ (toJson (cuts, term)).compress)
