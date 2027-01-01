@@ -21,7 +21,7 @@ impl Structured {
         } else {
             (self.linked().len(), opt.witness_limit.min(CODE_LIMIT))
         };
-        if opt.marked && opt.fit > 0 { room = room.min(opt.fit); }
+        if opt.fit > 0 { room = room.min(opt.fit); }
         Some((bytes, bytes.checked_add(opt.image).is_some_and(|n| n <= room)))
     }
 

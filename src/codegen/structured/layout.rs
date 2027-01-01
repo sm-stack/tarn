@@ -249,18 +249,19 @@ pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: 
     let price = |b: &mut Structured| {
         // The linker pools surviving runs with literal tables after layout.
         // Size that exact payload without consuming the winning relocations.
+        // Compare the hard deployment ceiling before the optional search target.
+        let hard = Options { fit: 0, ..*opt };
         let (bytes, fits) = if b.relocs.iter().any(|r| matches!(r.kind, RelocKind::RomTable(_) | RelocKind::InputRun { .. })) {
             let mut linked = b.clone();
             linked.exact |= rom::append_data(&mut linked.data, &mut linked.relocs, low).ok()?;
-            linked.inline_size(opt)?
+            linked.inline_size(&hard)?
         } else {
-            b.inline_size(opt)?
+            b.inline_size(&hard)?
         };
         b.price_turns();
         let objective = Objective::gas(opt);
         let gas = u128::from(b.typical(&objective));
         let total = if opt.objects { gas } else { objective.total(bytes, 1, gas) };
-        // An optional smaller search target must not hide the hard limit.
         let over = opt.fit > 0 && bytes.saturating_add(opt.image) > opt.fit;
         Some((!fits, over, if opt.small { bytes } else { 0 }, total, bytes))
     };

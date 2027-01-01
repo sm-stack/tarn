@@ -232,7 +232,7 @@ pub struct Outlined {
     /// `<pc> <words above the return address>` for each instruction of a body
     /// and `<pc> 0` for each jump into one, for `Layout.sites`.
     pub sites: String,
-    /// By the arms of the dispatch, where `fit` counted it.
+    /// One entry per method, then the paths outside all methods (see passes).
     pub paid: Vec<Paid>,
 }
 
@@ -337,7 +337,7 @@ impl Structured {
         let shapes = Shapes::of(&program);
         let done = program.share(&mut Sharing {
             objective: *objective, calls, left: None,
-            work: 0, paid: vec![Paid::default(); self.methods.len()], unify: Some(&shapes),
+            work: 0, paid: vec![Paid::default(); weights.len()], unify: Some(&shapes),
         });
         if done.unified == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
         self.take(&program, done, None).ok().flatten()
@@ -546,7 +546,7 @@ impl Structured {
         let calls = weights.iter().sum::<u64>().max(1);
         let share = |byte_gas: u128, left: Option<Vec<u32>>, unify: Option<&Shapes>| {
             let mut program = whole.clone();
-            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, work: 0, paid: vec![Paid::default(); self.methods.len()], unify };
+            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, work: 0, paid: vec![Paid::default(); weights.len()], unify };
             let done = program.share(&mut sharing);
             (program, done, sharing.work)
         };
@@ -1656,6 +1656,22 @@ pub(super) mod tests {
 
         assert!(built.factor_loops(&Objective::gas(&opt)).is_none());
         assert_eq!(built.linked(), before);
+    }
+
+    #[test]
+    fn sharing_charges_the_returning_arm_outside_the_method_table() {
+        let (low, words) = super::super::tests::alike(3, 4);
+        let opt = Options::default();
+        let mut built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        built.methods.clear();
+        let text = format!("5f35 6020 35 {HELPER} 6040 35 {HELPER} 6060 35 {HELPER} {RETURN}");
+        program(&text).write(&mut built).unwrap();
+        let limit = built.linked().len() - 1;
+        let Fitted::Shared(done) = built.fit(&Objective::size(&opt), limit, Unify::Never, None).unwrap()
+            else { panic!("expected a shared fallback") };
+        assert_eq!(done.paid.len(), 1);
+        assert_eq!(done.paid[0].calls, 3);
+        assert!(done.paid[0].gas > 0);
     }
 
     #[test]

@@ -366,6 +366,10 @@ fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize
         let not = if unknown { ", beside a layout with other ways" } else { "" };
         lines.push(format!("  {name}: {} gas{of_it}{turns}{shared}{not}", paid.gas + way));
     }
+    if let Some(paid) = done.paid.get(built.methods.len()).filter(|p| p.calls > 0) {
+        lines.push(format!("  outside the method table: {} gas, and {} in each turn, in {} places",
+            paid.gas, paid.turn, paid.calls));
+    }
     lines.push(format!("  {free} other methods: nothing"));
     lines
 }
@@ -445,25 +449,33 @@ fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::
 /// Outlining changes the linked bytes but leaves the inline path costs
 /// for reporting. Price a copy so the final report charges each call once.
 /// Paid bounds a method's overhead on a returning path and on each turn.
-fn probe_price<'a>(built: &'a codegen::Structured, helpers: &Option<(usize, codegen::Outlined)>)
+fn outlined_price<'a>(built: &'a codegen::Structured, outline: Option<&codegen::Outlined>)
     -> std::borrow::Cow<'a, codegen::Structured> {
     use std::borrow::Cow;
-    let Some((_, done)) = helpers else { return Cow::Borrowed(built) };
+    let Some(done) = outline.filter(|d| !d.paid.is_empty()) else { return Cow::Borrowed(built) };
     let mut priced = built.clone();
     // Only the final schedule was factored.
     priced.early = None;
-    let mut worst = 0;
+    // The last arm covers receive and fallback paths. Named methods own
+    // disjoint ranges and take their own charge instead of that default.
+    let fallback = done.paid.get(built.methods.len()).copied().unwrap_or_default();
+    let mut ways = vec![fallback.gas; built.whole.returns.len()];
+    let mut turns = vec![fallback.turn; built.whole.turns.len()];
     for (method, paid) in built.methods.iter().zip(&done.paid) {
-        worst = worst.max(u64::from(paid.gas) + u64::from(paid.turn));
-        for (i, gas) in priced.whole.returns.iter_mut().skip(method.from.0).take(method.returns.len()).enumerate() {
-            if !method.reverts.contains(&i) { *gas = gas.saturating_add(paid.gas); }
-        }
-        for gas in priced.whole.turns.iter_mut().skip(method.from.1).take(method.turns.len()) {
-            *gas = gas.saturating_add(paid.turn);
-        }
+        ways.iter_mut().skip(method.from.0).take(method.returns.len()).for_each(|v| *v = paid.gas);
+        turns.iter_mut().skip(method.from.1).take(method.turns.len()).for_each(|v| *v = paid.turn);
     }
+    for &i in &built.whole.reverts { if let Some(extra) = ways.get_mut(i) { *extra = 0; } }
+    for (gas, extra) in priced.whole.returns.iter_mut().zip(ways) { *gas = gas.saturating_add(extra); }
+    for (gas, extra) in priced.whole.turns.iter_mut().zip(turns) { *gas = gas.saturating_add(extra); }
+    let worst = done.paid.iter().map(|p| u64::from(p.gas) + u64::from(p.turn)).max().unwrap_or(0);
     priced.gas = priced.gas.saturating_add(worst);
     Cow::Owned(priced)
+}
+
+fn probe_price<'a>(built: &'a codegen::Structured, helpers: &Option<(usize, codegen::Outlined)>)
+    -> std::borrow::Cow<'a, codegen::Structured> {
+    outlined_price(built, helpers.as_ref().map(|(_, done)| done))
 }
 
 /// Only a fast request is complete after the loop probe. Its call sites
@@ -1687,7 +1699,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
-        let inline = layout.as_ref().map(|(built, _)| built);
+        let priced = layout.as_ref().map(|(built, _)| probe_price(built, &helpers));
+        let inline = priced.as_deref();
         // The exporter owns the retry budget. Once spent, accept only
         // layouts that can use the existing drawing.
         let mut room = if redraw && deployment.is_none() && opt.remote_frame.is_some() {
@@ -1733,9 +1746,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     partition.as_ref().map(|a| a.packed_cost(old.deployment_gas()))
                 };
                 if let Some(flat) = flat {
+                    let gas = outlined_price(&candidate.built, Some(&candidate.outline)).deployment_gas();
                     let split = candidate.deployment.as_ref().map_or_else(
-                        || (candidate.built.deployment_gas(), candidate.built.linked().len()),
-                        |plan| (deployed_gas(candidate.built.deployment_gas(), plan.crossings), plan.bytes));
+                        || (gas, candidate.built.linked().len()),
+                        |plan| (deployed_gas(gas, plan.crossings), plan.bytes));
                     if !prefer_split(split, flat, opt) {
                         trace!("  [placement] kept flat {flat:?} over split {split:?} (gas, bytes)");
                         choice = None;
@@ -1835,8 +1849,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let satellites = format!("{outdir}/{name}.satellites");
     remove(&satellites);
+    let frame_gas = outlined_price(&built, outlined.as_ref()).deployment_gas();
     let mut deployed = deployment.as_ref().map_or_else(
-        || (built.deployment_gas(), built.linked().len()), |plan| (deployed_gas(built.deployment_gas(), plan.crossings), plan.bytes));
+        || (frame_gas, built.linked().len()), |plan| (deployed_gas(frame_gas, plan.crossings), plan.bytes));
     let code = if let Some(Deployment { root, witness, .. }) = deployment {
         remove(&format!("{outdir}/{name}.packed"));
         write(satellites, witness);
@@ -1844,7 +1859,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     } else if pack {
         let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt, kernel.profile.as_ref())
             .unwrap_or_else(|why| refuse_layout("pack", format!("cannot partition the ordered frame: {why}"))));
-        deployed = accounts.packed_cost(built.deployment_gas());
+        deployed = accounts.packed_cost(frame_gas);
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
             (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
         }).collect();
@@ -2142,11 +2157,22 @@ struct Price {
 impl Price {
     /// `gas` has the methods of the build for gas.
     fn of(built: &codegen::Structured, paid: &[codegen::Paid], over: bool, gas: &[codegen::Method]) -> Self {
-        let calls = built.methods.iter().enumerate().filter_map(|(k, m)| {
+        let mut calls: Vec<_> = built.methods.iter().enumerate().filter_map(|(k, m)| {
             let shared = paid.get(k).map_or(0, |paid| paid.gas);
             let now = m.succeeding().max()? + shared;
             Some((m.selector, now, gas.get(k).and_then(|m| m.succeeding().max()).unwrap_or(now)))
         }).collect();
+        // Region comparisons use these returning-path prices directly.
+        // Include the same non-method arm on both sides, even if free.
+        let mut outside = vec![true; built.whole.returns.len()];
+        for m in &built.methods {
+            outside.iter_mut().skip(m.from.0).take(m.returns.len()).for_each(|v| *v = false);
+        }
+        for &i in &built.whole.reverts { if let Some(v) = outside.get_mut(i) { *v = false; } }
+        if let Some(base) = built.whole.returns.iter().zip(outside).filter_map(|(&g, yes)| yes.then_some(g)).max() {
+            let extra = paid.get(built.methods.len()).map_or(0, |p| p.gas);
+            calls.push((None, base.saturating_add(extra), base));
+        }
         Price { bytes: built.linked().len(), over, calls }
     }
 
@@ -2794,6 +2820,42 @@ fn probe_calls_are_charged_against_full_and_simplified_schedules() {
             || Some((other.clone(), false))).unwrap();
         assert!(!chosen && helpers.is_none());
     }
+}
+
+#[test]
+fn unmarked_fit_reserves_image_bytes_even_with_a_larger_witness_limit() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let mut opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut probe, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    opt.image = 10;
+    opt.fit = probe.linked().len() + opt.image;
+    assert!(opt.fit < opt.witness_limit);
+    let mut full = probe.clone();
+    full.code.push(0);
+    probe.gas += 100;
+    assert!(better(&probe, &full, &opt, true));
+    assert!(!better(&full, &probe, &opt, true));
+}
+
+#[test]
+fn fallback_calls_count_in_placement_and_drawing_rank() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { runs: 100, byte_gas: 0, ..Default::default() };
+    let (mut built, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    built.whole = codegen::Method { returns: vec![10, 10, 5], turns: vec![7, 7], visits: vec![2, 3],
+        reverts: vec![2], ..Default::default() };
+    built.methods = vec![codegen::Method { returns: vec![10], turns: vec![7], ..Default::default() }];
+    let paid = vec![codegen::Paid::default(), codegen::Paid { calls: 2, gas: 20, turn: 6 }];
+    let done = codegen::Outlined { paid, ..Default::default() };
+    let priced = outlined_price(&built, Some(&done));
+    assert_eq!(priced.whole.returns, [10, 30, 5]);
+    assert_eq!(priced.whole.turns, [7, 13]);
+    assert_eq!(Price::of(&built, &done.paid, false, &[]).calls.last(), Some(&(None, 30, 10)));
+    let base = built.deployment_gas();
+    let charged = priced.deployment_gas();
+    assert_eq!(charged, base + 26 + 3 * 6);
+    assert!(prefer_split((base + 1, 100), (charged, 100), &opt));
+    assert!(drawing_price(charged, 100, &opt) > drawing_price(base, 100, &opt));
 }
 
 #[test]
