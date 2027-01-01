@@ -419,6 +419,15 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
 /// Compare the actual deployment before consulting the early schedules
 /// used for pricing. Appended image bytes share the runtime's limit.
 fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
+    if opt.marked {
+        // TxSplit already reserves the mark suffix in --fit, but the
+        // witness and deployment limits refer to the complete runtime.
+        let mut room = opt.witness_limit.min(project::facets::limit())
+            .saturating_sub(project::facets::STUB);
+        if opt.fit > 0 { room = room.min(opt.fit); }
+        let room = room.saturating_sub(opt.image);
+        return new.marked_len().is_ok_and(|n| n <= room || kept.marked_len().is_ok_and(|k| k > room));
+    }
     let limit = opt.witness_limit.min(pack::CODE_LIMIT).saturating_sub(opt.image);
     new.linked().len() <= limit || kept.linked().len() > limit
 }
@@ -2433,6 +2442,30 @@ fn a_cheaper_rewrite_must_still_fit_after_final_scheduling() {
     assert!(better(&new, &kept, &opt, true));
     assert!(!better(&new, &kept, &codegen::Options { witness_limit: bytes, ..opt }, true));
     assert!(!better(&new, &kept, &codegen::Options { image: pack::CODE_LIMIT - bytes, ..opt }, true));
+}
+
+#[test]
+fn a_marked_rewrite_must_fit_with_revert_padding_and_the_facet_suffix() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { marked: true, hot: true, byte_gas: 0, ..Default::default() };
+    let (mut old, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    old.early = None;
+    old.code = vec![0x5f, 0x5f, 0xf3];
+    let mut new = old.clone();
+    old.gas += 100;
+    new.code[2] = 0xfd;
+    assert_eq!(old.linked().len(), new.linked().len());
+    let mut padded = new.clone();
+    padded.leave_room("").unwrap();
+    let bytes = padded.linked().len() + project::facets::STUB;
+    assert_eq!(bytes, 18);
+    assert_eq!(new.marked_len().unwrap(), padded.linked().len());
+    let wins = |witness_limit| better(&new, &old, &codegen::Options { witness_limit, ..opt }, true);
+    assert!(wins(bytes));
+    assert!(!wins(bytes - 1));
+    let room = bytes - project::facets::STUB;
+    assert!(better(&new, &old, &codegen::Options { fit: room, ..opt }, true));
+    assert!(!better(&new, &old, &codegen::Options { fit: room - 1, ..opt }, true));
 }
 
 #[test]

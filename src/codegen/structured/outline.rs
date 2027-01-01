@@ -568,9 +568,13 @@ impl Structured {
 
     /// How many bytes the linked code has with `program` for its own.
     fn linked_as(&self, program: &Program) -> usize {
-        let whole = self.linked().len();
-        let Ok(bytes) = program.bytecode() else { return whole };
-        whole - self.code.len() + narrowed(&bytes.code, &bytes.jumps, &bytes.relocs)
+        self.try_linked_as(program).unwrap_or_else(|_| self.linked().len())
+    }
+
+    pub(super) fn try_linked_as(&self, program: &Program) -> Result<usize, String> {
+        let bytes = program.bytecode()?;
+        let data = self.linked().len() - self.code.len();
+        Ok(data + narrowed(&bytes.code, &bytes.jumps, &bytes.relocs))
     }
 }
 

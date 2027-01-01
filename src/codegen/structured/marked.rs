@@ -12,6 +12,14 @@ use super::*;
 const ROOM: usize = 3;
 
 impl Structured {
+    /// Size the widened program with the same jump narrowing as leave_room.
+    /// Return-depth annotations move with the code without changing its size.
+    pub fn marked_len(&self) -> Result<usize, String> {
+        let mut program = Program::read(self)?;
+        program.widen(&HashMap::new(), self);
+        self.try_linked_as(&program)
+    }
+
     /// Leave the room in a finished ordered frame. `sites` are the lines that a
     /// code with shared parts has, and come back as they are afterwards.
     pub fn leave_room(&mut self, sites: &str) -> Result<String, String> {
