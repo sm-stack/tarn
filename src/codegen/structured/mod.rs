@@ -276,6 +276,8 @@ pub struct Structured {
     pub under: Vec<Raise>,
     /// Modelled gas of the costlier path.
     pub gas: u64,
+    /// Included in gas, but linked after the per-path u32 costs were recorded.
+    child_gas: u64,
     pub plan: Plan,
     /// Whether the plan reads a comparison added for a Tx back edge.
     pub foot_tests: bool,
@@ -788,6 +790,10 @@ impl Structured {
             returning.0 += weight;
             returning.1 += u128::from(gas) * u128::from(weight);
         }
+        // Top-level remote calls run once on every returning path. Add
+        // their work before averaging, independently of caller loop visits.
+        let children = u128::from(self.child_gas) * u128::from(returning.0.max(1));
+        returning.1 = returning.1.saturating_add(children);
         let mut repeated = (0, 0u128);
         for (i, (&gas, weight)) in self.whole.turns.iter().zip(turns).enumerate() {
             repeated.0 += weight;

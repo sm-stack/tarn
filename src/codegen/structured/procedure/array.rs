@@ -296,6 +296,7 @@ pub(super) struct Compiled {
 pub(super) fn charge_children(caller: &mut Structured, calls: &[&Compiled]) {
     for call in calls {
         caller.gas = caller.gas.saturating_add(call.gas);
+        caller.child_gas = caller.child_gas.saturating_add(call.gas);
     }
 }
 
@@ -1392,6 +1393,29 @@ PROC ARRAY 3 2 2 7
         let result = world.call(&U256::from(41).to_be_bytes::<32>());
         assert_eq!(result.error, None);
         assert_eq!(result.output, U256::from(42).to_be_bytes::<32>());
+    }
+
+    #[test]
+    fn hot_caller_with_a_remaining_loop_charges_the_remote_child_once() {
+        let graph = "U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\n\
+            U 0\nU 4\neffect Put 3 1 5\neffect Carry 6 4\nwadd 7 0\neffect Head 7 7\nS 7 5\n\
+            effect Put 9 1 7\neffect Carry 11 8\neffect Next 12 12\neffect Peek 9 1\n\
+            effect Return 14 14\neffect Select 9 10 13 15\nO 16\nPROC ARRAY 3 1\n";
+        let source = crate::graph::parse(graph);
+        let g = &source.graph;
+        let root = source.outputs[0];
+        let steps = spine(g, root).unwrap();
+        let cut = candidates(g, &steps, graph).remove(0);
+        let opt = Options { runs: 3, ..options() };
+        let mut child = ArrayBody::extract(g, &steps, &cut).unwrap().compile(&opt).unwrap();
+        let caller = |c: &Compiled| deploy(g, root, &[c], &opt).unwrap().0;
+        let old = caller(&child);
+        assert!(!old.whole.turns.is_empty());
+        let extra = u64::from(u32::MAX) + 42;
+        child.gas += extra;
+        let new = caller(&child);
+        assert_eq!(new.deployment_gas(), old.deployment_gas() + extra);
+        assert_eq!(new.hot_cost(&opt).1, old.hot_cost(&opt).1 + 3 * u128::from(extra));
     }
 
     #[test]
