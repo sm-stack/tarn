@@ -194,6 +194,7 @@ fn account_runs(entry: &str, count: usize) -> Vec<RunProof> {
     let source = if staged::active("Witness") { "Witness.Source" } else { "Main" };
     let run = |suffix: &str, imports: String, cmd: String| RunProof {
         name: format!("Witness.Returning{suffix}"),
+        relay: None,
         imports: format!("{MADE} Do not edit. -/\n{imports}import Tarn.Tx.Segments\n"),
         body: format!("namespace Verified\nset_option maxRecDepth 131072\n{cmd}\nend Verified\n"),
     };
@@ -299,10 +300,11 @@ impl Parts {
             return Ok(());
         }
         if !self.bundle.is_empty() {
+            if packed::built() { packed::Layout::read()?.restore_theorem(&self.entry)?; }
             if packed::built() || returning_hub() { staged::write(&self.witness, &self.entry)?; }
             for proof in &self.bundle {
-                proof.write(0)?;
-                for i in 1..=proof.count() { proof.write(i)?; }
+                let count = proof.count();
+                for i in 0..=count { proof.write(i, count)?; }
             }
             return Ok(());
         }
@@ -358,7 +360,7 @@ impl Parts {
             }
             return Ok(());
         }
-        let count = fanout(|i| self.part(i), |i| self.write(i))?;
+        let count = fanout(|i| self.part(i), |i, _| self.write(i))?;
         write_changed(&audit::module_path(&self.witness).to_string_lossy(), &hub(&self.witness, count))?;
         println!("The proof has {count} sibling checks below src/{} and joins in Statements", self.witness.replace('.', "/"));
         Ok(())
@@ -382,13 +384,13 @@ impl Parts {
         }
         if !self.bundle.is_empty() {
             for proof in &self.bundle {
-                let count = proof.count();
-                if fs::read_to_string(audit::module_path(&proof.name))? != proof.join(count) {
+                let count = run_count(&proof.name);
+                if !proof.matches_join(count, &fs::read_to_string(audit::module_path(&proof.name))?) {
                     return again(audit::module_path(&proof.name), "has no checked siblings");
                 }
                 for i in 0..=count {
                     let file = audit::module_path(&proof.part(i));
-                    if fs::read_to_string(&file)? != proof.text(i) {
+                    if fs::read_to_string(&file)? != proof.shard(i, count) {
                         return again(file, "differs from the generated check");
                     }
                 }
@@ -413,11 +415,11 @@ impl Parts {
 }
 
 /// Generate all siblings from the same data and bound concurrent Lean jobs.
-fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -> Result<usize> {
-    write(0)?;
+fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize, usize) -> Result<()>) -> Result<usize> {
+    write(0, 0)?;
     let module = part(0);
     let count = required(&progress::lake_build(&[&format!("+{module}")])?, &module, "checks", None)?;
-    for i in 1..=count { write(i)?; }
+    for i in 1..=count { write(i, count)?; }
     for i in count+1..=MOST {
         let old = audit::module_path(&part(i));
         if !old.exists() { break; }
@@ -610,6 +612,9 @@ pub(super) struct RunProof {
     pub(super) name: String,
     pub(super) imports: String,
     pub(super) body: String,
+    // A page ending in a transfer to a table-bearing satellite has an
+    // independent final relay proof. Its data and prefix stay identical.
+    pub(super) relay: Option<packed::Relay>,
 }
 
 impl RunProof {
@@ -619,7 +624,7 @@ impl RunProof {
         let (imports, body) = source.split_once("open Tarn hiding dispatch")
             .filter(|(imports, rest)| imports.starts_with(MADE) && imports.ends_with("import Tarn.Tx.Segments\n") && rest.matches("\ntx_segments ").count() == 1)
             .ok_or_else(|| format!("expected a generated tx_segments command for {name}"))?;
-        Ok(Self { name, imports: imports.into(), body: format!("open Tarn hiding dispatch{body}") })
+        Ok(Self { name, imports: imports.into(), relay: None, body: format!("open Tarn hiding dispatch{body}") })
     }
 
     fn part(&self, i: usize) -> String { run_part(&self.name, i) }
@@ -633,28 +638,52 @@ impl RunProof {
         imports + &self.body.replacen(command, &options, 1)
     }
 
-    fn join(&self, n: usize) -> String {
+    fn shard(&self, i: usize, count: usize) -> String {
+        if i != 0 && i == count {
+            if let Some(relay) = &self.relay {
+                return format!("{MADE} Do not edit. -/\nimport {}\nimport Tarn.Tx.PageRelay\n{}",
+                    self.part(0), relay.shard());
+            }
+        }
+        self.text(i)
+    }
+
+    fn join(&self, n: usize, starts: &[usize]) -> Result<String> {
         let mut text = format!("{MADE} Do not edit. -/\n");
         if n == 0 { text.push_str(&format!("import {}\n", self.part(0))); }
         for i in 1..=n { text.push_str(&format!("import {}\n", self.part(i))); }
         if self.name == "Witness.Returning" {
             for i in 0..account_count() { text.push_str(&format!("import Witness.Returning{i}\n")); }
         }
-        text + &self.body
+        match &self.relay {
+            Some(relay) => text.push_str(&relay.join(starts)?),
+            None => text.push_str(&self.body),
+        }
+        Ok(text)
+    }
+
+    fn matches_join(&self, n: usize, text: &str) -> bool {
+        let starts = if self.relay.is_some() {
+            let Some(values) = text.lines().find_map(|s| s.strip_prefix("-- Relay starts ")) else { return false };
+            let Ok(starts) = serde_json::from_str::<Vec<usize>>(values) else { return false };
+            starts
+        } else { vec![] };
+        self.join(n, &starts).is_ok_and(|generated| text == generated)
     }
 
     fn count(&self) -> usize {
         let n = run_count(&self.name);
-        if fs::read_to_string(audit::module_path(&self.name)).is_ok_and(|s| s == self.join(n)) { n } else { 0 }
+        if fs::read_to_string(audit::module_path(&self.name)).is_ok_and(|s| self.matches_join(n, &s)) { n } else { 0 }
     }
 
-    fn write(&self, i: usize) -> Result<()> {
-        write_changed(&audit::module_path(&self.part(i)).to_string_lossy(), &self.text(i)).map(drop)
+    fn write(&self, i: usize, count: usize) -> Result<()> {
+        write_changed(&audit::module_path(&self.part(i)).to_string_lossy(), &self.shard(i, count)).map(drop)
     }
 
     fn make(&self) -> Result<()> {
-        let count = fanout(|i| self.part(i), |i| self.write(i))?;
-        write_changed(&audit::module_path(&self.name).to_string_lossy(), &self.join(count))?;
+        let count = fanout(|i| self.part(i), |i, n| self.write(i, n))?;
+        let starts = self.relay.as_ref().map(packed::Relay::starts).transpose()?.unwrap_or_default();
+        write_changed(&audit::module_path(&self.name).to_string_lossy(), &self.join(count, &starts)?)?;
         // Join before starting the next account. Otherwise Lake may
         // schedule all page joins at once when it imports the root.
         if packed::built() { progress::lake_build(&[&format!("+{}",self.name)])?; }
@@ -951,7 +980,7 @@ mod tests {
         assert_eq!(names, ["My.Bundled.Facet0Runs", "My.Bundled.RouterRuns"]);
         for name in names {
             let proof = RunProof {
-                name: name.clone(), imports: "import Main\nimport Tarn.Tx.Segments\n".into(),
+                name: name.clone(), relay: None, imports: "import Main\nimport Tarn.Tx.Segments\n".into(),
                 body: "namespace My.Bundled\ntx_segments source code witness cuts states [part0]\nend My.Bundled\n".into(),
             };
             assert!(proof.text(0).contains("import Main"));
@@ -959,9 +988,9 @@ mod tests {
                 let text = proof.text(i);
                 assert_eq!(text.lines().filter(|s| s.starts_with("import ")).collect::<Vec<_>>(), [format!("import {name}Data")]);
                 assert!(text.contains(&format!("set_option tarn.shard {i} in\ntx_segments")));
-                assert!(proof.join(3).contains(&format!("import {name}Part{i}\n")));
+                assert!(proof.join(3, &[]).unwrap().contains(&format!("import {name}Part{i}\n")));
             }
-            assert!(proof.join(3).ends_with(&proof.body));
+            assert!(proof.join(3, &[]).unwrap().ends_with(&proof.body));
         }
     }
 
@@ -1001,5 +1030,37 @@ mod tests {
         ] {
             assert_eq!(names(&text, "Verified", "Safe.dispatch"), Err(why), "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_sibling_and_join_use_the_direct_relay() {
+        let layout = serde_json::from_str::<packed::Layout>(
+            r#"[32,[[0,0,0,"",""],[1,5,32,"60fe506000fe47545c",""]],[]]"#,
+        ).unwrap();
+        let runs = layout.runs("dispatch");
+        assert!(runs[0].relay.is_none());
+        assert!(runs[2].relay.is_none());
+        let page = &runs[1];
+        assert_eq!(page.shard(0, 0), page.text(0));
+        assert_eq!(page.shard(1, 2), page.text(1));
+        let last = page.shard(2, 2);
+        assert!(last.contains("import Witness.Page0Data\nimport Tarn.Tx.PageRelay\n"));
+        assert!(last.contains("page0Plan.range (Relay.check page0 5) (page0Plan.count - 1) 1"));
+        let join = page.join(3, &[0, 4, 7]).unwrap();
+        assert!(join.contains("Plan.range_add (i := 0) (m := 4) (n := 3) page0PlanAt0 page0PlanAt4"));
+        assert!(page.matches_join(3, &join));
+        assert!(!page.matches_join(3, &join.replace("page0PlanAt4", "page0PlanAt5")));
+        assert!(!page.matches_join(3, &join.replace("[0,4,7]", "[0,4,3]")));
+        assert!(page.join(3, &[1, 4]).is_err());
+        for file in ["Direct", "PageRelay"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("formal/Tarn/Tx/{file}.lean"));
+            source::unpinned(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+        }
+        assert_eq!(tarn::codegen::Accounts::page_data_boundary(&[0x60, 0xfe, 0x50]), None);
     }
 }

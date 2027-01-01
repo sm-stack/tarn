@@ -287,10 +287,23 @@ fn transfer(code: &mut Vec<u8>, prefix: usize, mem: usize, height: usize, to: Ad
     code.push(0xf3);
 }
 
-/// Recover the exact calldata premise from the deployed transfer sites.
-/// Skip PUSH data and STOP-prefixed ROM. Every executable successor must
-/// be the next CREATE2 account, and the last one must make no transfer.
 impl Accounts {
+    /// Propose a bound for the satellite relay proof. Lean decodes the
+    /// image again and checks every jump and the data boundary itself.
+    pub fn page_data_boundary(code: &[u8]) -> Option<usize> {
+        let mut pc = 0;
+        while pc < code.len() {
+            if code[pc] == 0xfe {
+                return Some(pc);
+            }
+            pc = next(code, pc).ok()?;
+        }
+        None
+    }
+
+    /// Recover the exact calldata premise from the deployed transfer sites.
+    /// Skip PUSH data and STOP-prefixed ROM. Every executable successor must
+    /// be the next CREATE2 account, and the last one must make no transfer.
     pub fn largest_prefix(root: &[u8], accounts: &[Vec<u8>]) -> Result<usize, String> {
         let pages = accounts.partition_point(|code| code.first() != Some(&0));
         if accounts[pages..]

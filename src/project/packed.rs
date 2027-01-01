@@ -18,6 +18,80 @@ pub(super) fn built() -> bool {
     Path::new(LAYOUT).is_file()
 }
 
+/// A transfer to a page containing tables has one extra obligation:
+/// the code must never execute the data as instructions.
+pub(super) struct Relay {
+    page: usize,
+    limit: usize,
+}
+
+impl Relay {
+    pub(super) fn shard(&self) -> String {
+        let Self { page: i, limit } = self;
+        format!("namespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}\
+            theorem page{i}PlanRelay : page{i}Plan.range (Relay.check page{i} {limit}) \
+            (page{i}Plan.count - 1) 1 = true := by decide +kernel\nend Verified\n")
+    }
+
+    // Query only the data module just built by tx_page. This build tool
+    // never enters a proof import or runs during a fresh audit.
+    pub(super) fn starts(&self) -> Result<Vec<usize>> {
+        let i = self.page;
+        let query = format!(r#"import Witness.Page{i}Data
+open Lean Tarn.Tx.PackedCall
+#eval show CoreM Unit from do
+  let some (_,cuts) := (intervals.getState (← getEnv)).find? (·.1 == `Verified.page{i}Plan)
+    | throwError "missing page intervals"
+  IO.println s!"Relay starts {{(toJson (cuts.map (·.1))).compress}}"
+"#);
+        let path = ".lake/PageIntervals.lean";
+        write_changed(path, &query)?;
+        let log = String::from_utf8(run_command(lake_command().args(["env", "lean", path]))?)?;
+        let values = log.lines().find_map(|s| s.strip_prefix("Relay starts "))
+            .ok_or("missing page intervals")?;
+        Ok(serde_json::from_str(values)?)
+    }
+
+    // Each subproof covers [cuts[lo], cuts[hi]). Keep the proof tree
+    // balanced even when one page has many independent range checks.
+    fn prefix(&self, cuts: &[usize], text: &mut String) {
+        if cuts.len() == 2 {
+            write!(text, "page{}PlanAt{}", self.page, cuts[0]).unwrap();
+            return;
+        }
+        let mid = cuts.len() / 2;
+        let (i, m, n) = (cuts[0], cuts[mid] - cuts[0], cuts[cuts.len()-1] - cuts[mid]);
+        write!(text, "(Plan.range_add (i := {i}) (m := {m}) (n := {n}) ").unwrap();
+        self.prefix(&cuts[..=mid], text);
+        text.push(' ');
+        self.prefix(&cuts[mid..], text);
+        text.push(')');
+    }
+
+    // Keep the numeric witness with the join. Audit regenerates every
+    // declaration from these numbers without loading any project objects.
+    // Lean checks the endpoints, every subinterval and the final send.
+    pub(super) fn join(&self, starts: &[usize]) -> Result<String> {
+        if starts.first() != Some(&0) || starts.len() > CODE_LIMIT
+            || starts.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err("invalid relay intervals".into());
+        }
+        let Self { page: i, limit } = self;
+        let last = starts[starts.len()-1];
+        let mut text = format!("-- Relay starts {}\nnamespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}\
+            theorem page{i}PlanChecked : Relay.Covered page{i} {limit} :=\n  \
+            ⟨{last}, by decide +kernel, ", serde_json::to_string(starts)?);
+        if starts.len() == 1 {
+            text.push_str("rfl");
+        } else {
+            self.prefix(starts, &mut text);
+        }
+        writeln!(text, ", page{i}PlanRelay⟩\nend Verified").unwrap();
+        Ok(text)
+    }
+}
+
 impl Layout {
     pub(super) fn read() -> Result<Self> {
         let layout: Self = serde_json::from_str(&fs::read_to_string(LAYOUT)?)?;
@@ -65,11 +139,17 @@ impl Layout {
         audit::Bundle::pages(named)
     }
 
+    fn relay_limit(&self, i: usize) -> Option<usize> {
+        let successor = bytes(&self.1.get(i + 1)?.3).ok()?;
+        tarn::codegen::Accounts::page_data_boundary(&successor)
+    }
+
     // Only Code imports the literal witness. Each page proof and the flat
     // proof get their own fan-out, then Packed connects their conclusions.
     pub(super) fn runs(&self, entry: &str) -> Vec<parts::RunProof> {
         let mut runs = vec![parts::RunProof {
             name: "Witness.Flat".into(),
+            relay: None,
             imports: format!("{HEADER}import Witness.Source\nimport Witness.Code\n"),
             body: format!("namespace Verified.Flat\ntx_segments {entry} code witness cuts states\nend Verified.Flat\n"),
         }];
@@ -77,6 +157,7 @@ impl Layout {
             let map = serde_json::to_string(bounds).unwrap();
             runs.push(parts::RunProof {
                 name: format!("Witness.Page{i}"),
+                relay: self.relay_limit(i).map(|limit| Relay { page: i, limit }),
                 imports: format!("{HEADER}import Witness.Code\n"),
                 body: format!("open Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}tx_page page{i} Flat.code image{i} {header} {} {map} tables next{i}\nend Verified\n",self.0),
             });
@@ -157,10 +238,22 @@ impl Layout {
                 let next = self.1[j].2;
                 writeln!(text,"    cases Option.some.inj ht\n    exact ⟨pin{j}.trans listed{j}.symm, PackedCall.fits (n := {next}) room (by decide +kernel), run{j}⟩")?;
             }
-            writeln!(text,"  have run{i} := Page.runs (x := ⟨{pc}, {pos}, some {depth}⟩) ready{i} page{i}PlanChecked (by decide +kernel)")?;
+            let rule = if self.relay_limit(i).is_some() { "Relay" } else { "Page" };
+            writeln!(text,"  have run{i} := {rule}.runs (x := ⟨{pc}, {pos}, some {depth}⟩) ready{i} page{i}PlanChecked (by decide +kernel)")?;
         }
         writeln!(text,"  rw [← listed0]\n  exact PackedCall.root (source := tx_view% _root_.{entry}) (base := {}) real pre (Flat.bytecode cd pre) run0\nend Verified",self.0)?;
         Ok(text)
+    }
+
+    // A proof-only build may be resuming a layout emitted before the
+    // direct relay rule. Reconstruct just the root proof from the saved
+    // accounts. A fresh audit never calls this writer.
+    pub(super) fn restore_theorem(&self, entry: &str) -> Result<()> {
+        let accounts = self.accounts()?;
+        let largest = tarn::codegen::Accounts::largest_prefix(&accounts[0], &accounts[1..])?;
+        let addrs = accounts.iter().map(|code| audit::Bundle::address(code)).collect::<Result<Vec<_>>>()?;
+        write_changed("Witness/Packed.lean", &self.theorem(entry, &addrs, largest)?)?;
+        Ok(())
     }
 
     pub(super) fn install(&self, name: &str, entry: &str, staged: bool) -> Result<()> {
