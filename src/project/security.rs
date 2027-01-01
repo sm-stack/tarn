@@ -1017,18 +1017,24 @@ fn packed_discovery_is_scanned_before_running_the_toolchain() {
     }
     fs::write(root.join("dependency/lakefile.toml"),
         "name='fault'\n[[require]]\nname='tarn'\npath='../lib'\n").unwrap();
-    fs::create_dir(root.join("out")).unwrap();
-    fs::write(root.join("out/Witness.packed"), "[]").unwrap();
-    for (parent, child) in [("PageSegments", "PageDiscovery"), ("Flat", "Parts")] {
+    for (parent, child) in [("PageSegments", "PageDiscovery"), ("Flat", "Parts"), ("PageRelay", "Direct")] {
         fs::write(lib.join(format!("Tarn/Tx/{parent}.lean")), format!("import Tarn.Tx.{child}\n")).unwrap();
         fs::write(lib.join(format!("Tarn/Tx/{child}.lean")), "").unwrap();
     }
-    for child in ["PageDiscovery", "Parts"] {
-        let path = lib.join(format!("Tarn/Tx/{child}.lean"));
-        fs::write(&path, "run_cmd pure ()\n").unwrap();
-        let (log, called) = stubbed(root, &["audit"]);
-        assert!(!called && log.contains(&format!("unpinned import Tarn.Tx.{child}")), "{log}");
-        fs::write(path, "").unwrap();
+    for existing in [false, true] {
+        if existing {
+            fs::create_dir(root.join("out")).unwrap();
+            fs::write(root.join("out/Witness.packed"), "[]").unwrap();
+            fs::write(root.join("out/Witness.hex"), "00").unwrap();
+        }
+        assert_eq!(root.join("out/Witness.packed").exists(), existing);
+        for child in ["PageDiscovery", "Parts", "Direct"] {
+            let path = lib.join(format!("Tarn/Tx/{child}.lean"));
+            fs::write(&path, "run_cmd pure ()\n").unwrap();
+            let (log, called) = stubbed(root, &["audit"]);
+            assert!(!called && log.contains(&format!("unpinned import Tarn.Tx.{child}")), "{log}");
+            fs::write(path, "").unwrap();
+        }
     }
 }
 

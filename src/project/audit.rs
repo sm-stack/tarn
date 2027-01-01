@@ -233,7 +233,10 @@ pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
     imports::check(modules, library, &[], Path::new(".")).map(drop)
 }
 
-const DISCOVERY: [&str; 2] = ["Tarn.Tx.PageSegments", "Tarn.Tx.Flat"];
+// Include the optional relay proof. A first audit may build it before
+// Statements can name the newly generated page siblings.
+const DISCOVERY: [&str; 3] = ["Tarn.Tx.PageSegments", "Tarn.Tx.Flat", "Tarn.Tx.PageRelay"];
+const INPUTS: [&str; 3] = ["Witness.Source", "Witness.Code", "Witness.PageCode"];
 
 fn scan_imports(core: &Path, modules: &[String]) -> Result<()> {
     for module in modules {
@@ -275,8 +278,9 @@ pub(super) fn preflight_discovery(core: &Path) -> Result<()> {
 
 /// The entry probe imports Main. Check every project file it will load
 /// and discard project objects before running the first elaborator.
-pub(super) fn before_entry() -> Result<()> {
-    if packed::built() { lakefile::check_packages(Path::new("."), true)?; }
+pub(super) fn before_entry(may_pack: bool) -> Result<()> {
+    // A first audit can create Witness.packed after inspecting Main.
+    if may_pack { lakefile::check_packages(Path::new("."), true)?; }
     scan_tx()?;
     objects::clear(Path::new("."), &tx::kept("Witness", vec![], &["Main"])?)?;
     clone::renew(Path::new("."), false)?;
@@ -288,7 +292,7 @@ pub(super) fn before_entry() -> Result<()> {
         return Err("unexpected imports in Tarn.lean".into());
     }
     let mut roots = vec!["Main", "Tarn"];
-    if packed::built() { roots.extend(DISCOVERY); }
+    if may_pack { roots.extend(DISCOVERY); }
     scan_imports(&core, &imports::check(&roots, library, &[], Path::new("."))?)
 }
 
@@ -306,15 +310,21 @@ fn tx_sources(entry: &str, roots: &[&str], fresh: bool) -> Result<(PathBuf, Vec<
     library_origins(&core, pins::TX)?;
     origin::check_own(roots.iter().copied())?;
     let library = core.parent().ok_or("missing Tarn package root")?;
-    let loaded = if fresh && packed::built() && roots.contains(&"Statements") {
-        let mut all = roots.to_vec();
-        all.extend(DISCOVERY);
-        all.extend(["Witness.Code", "Witness.Source"]);
-        let loaded = imports::check(&all, library, &[], Path::new("."))?;
-        scan_imports(&core, &loaded)?;
-        loaded
-    } else if fresh { imports::check(roots, library, &[], Path::new("."))? } else { vec![] };
+    if !fresh { return Ok((core, vec![])); }
+    let mut all = roots.to_vec();
+    if packed::built() && roots.contains(&"Statements") { all.extend(INPUTS); }
+    let discovery = all.contains(&"Witness.Code");
+    if discovery { all.extend(DISCOVERY); }
+    let loaded = imports::check(&all, library, &[], Path::new("."))?;
+    if discovery { scan_imports(&core, &loaded)?; }
     Ok((core, loaded))
+}
+
+/// Before a first audit has any Flat or Page proofs, only their inputs
+/// exist. Check those roots directly, including split literal modules.
+pub(super) fn discovery_inputs(entry: &str) -> Result<()> {
+    tx_sources(entry, &INPUTS, true)?;
+    Ok(())
 }
 
 /// A constructor in Main and the code that runs it before the runtime.
@@ -523,7 +533,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     }
     bundle.map_or(Ok(()), Bundle::compared)?;
     if let Some(parts) = parts.filter(|_| !fresh) {
-        parts.make()?;
+        parts.make(false)?;
         checks = parts.checked(false)?;
     }
     let files = tx::written(&files[0], bundle.map(Bundle::modules).unwrap_or_default());

@@ -57,6 +57,25 @@ private def file (imports body : String) : String :=
   "set_option maxRecDepth 131072\nset_option maxHeartbeats 8000000\n" ++
   body ++ "end Verified.Certificate\n"
 
+-- Each definition is visited once, including long chains of byte tails.
+-- Rank by the earliest pass in which the previous name-ordered scan
+-- would emit the definition. A later name requires one extra pass.
+-- This preserves the canonical text of already audited certificates.
+private partial def rank (env : Environment) (n : Name) (memo : NameMap (Option Nat)) :
+    CommandElabM (NameMap (Option Nat) × Nat) := do
+  if let some r := memo.find? n then
+    let some r := r | throwError "cyclic flat data at {n}"
+    return (memo,r)
+  let some (.defnInfo d) := env.find? n | throwError "missing flat definition {n}"
+  let mut ranks := memo.insert n none
+  let mut r := 0
+  for dep in d.value.getUsedConstants do
+    unless (`Verified.Flat).isPrefixOf dep && env.constants.map₂.contains dep do continue
+    let (next,k) ← rank env dep ranks
+    ranks := next
+    r := max r (if Name.lt dep n then k else k+1)
+  return (ranks.insert n (some r),r)
+
 private def data (names : Names) : CommandElabM String := do
   let env ← getEnv
   let a ← liftTermElabM <| Tarn.Read.entryValue names.src
@@ -73,19 +92,16 @@ private def data (names : Names) : CommandElabM String := do
     match c with
     | .defnInfo d => if (`Verified.Flat).isPrefixOf n then some d else none
     | _ => none
-  let mut done : NameSet := {}
-  let mut todo := defs.mergeSort (fun x y => Name.lt x.name y.name)
-  while !todo.isEmpty do
-    let mut more := []
-    for d in todo do
-      if d.value.getUsedConstants.any (fun n => (`Verified.Flat).isPrefixOf n && env.constants.map₂.contains n && !done.contains n) then
-        more := d :: more
-        continue
-      let ty ← liftTermElabM <| Meta.ppExpr d.type
-      text := text ++ s!"noncomputable def {localName d.name} : {ty} := {← literal names env d.value}\n"
-      done := done.insert d.name
-    if more.length == todo.length then throwError "cyclic flat data"
-    todo := more.reverse
+  let mut memo := {}
+  let mut ranked := #[]
+  for d in defs do
+    let (next,k) ← rank env d.name memo
+    memo := next
+    ranked := ranked.push (k,d)
+  let sorted := ranked.qsort fun (i,x) (j,y) => if i == j then Name.lt x.name y.name else i < j
+  for (_,d) in sorted do
+    let ty ← liftTermElabM <| Meta.ppExpr d.type
+    text := text ++ s!"noncomputable def {localName d.name} : {ty} := {← literal names env d.value}\n"
   return file "import Tarn.Tx.Flat\nimport Witness.PageCode\n" text
 
 private def term (s : Syntax) : CommandElabM String := do

@@ -582,7 +582,7 @@ impl Project {
         if cmd == "audit" {
             let root = env::current_dir()?;
             env::set_current_dir(src)?;
-            let checked = audit::before_entry();
+            let checked = audit::before_entry(packed::built() || (look.is_none() && project.missing_artifacts(Path::new("../out"))));
             env::set_current_dir(root)?;
             checked?;
         }
@@ -940,7 +940,7 @@ impl Project {
             // An audit takes them as they are. Of objects that came with the
             // project none may be there when Lean compiles against them.
             objects::clear(Path::new("."), &[])?;
-            parts.make()?;
+            parts.make(true)?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
         self.sized(&bytes)?;

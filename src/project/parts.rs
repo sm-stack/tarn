@@ -337,7 +337,7 @@ impl Parts {
             .ok_or_else(|| "unexpected proof data command. Run tarn build again".into())
     }
 
-    pub(super) fn make(&self) -> Result<()> {
+    pub(super) fn make(&self, fresh: bool) -> Result<()> {
         if inline(&self.witness) {
             let log = progress::lake_build(&[&format!("+{}", self.witness)])?;
             if required(&log, &self.witness, "checks", None)? == 0 { return Ok(()); }
@@ -348,9 +348,18 @@ impl Parts {
             write_code(&self.witness, &self.space, body, false)?;
             write_changed(&file.to_string_lossy(), &hub(&self.witness, 0))?;
         }
+        if fresh && packed::built() {
+            // Only write the source templates. Nothing may compile against
+            // the freshly installed Code, PageCode or source chain yet.
+            staged::write(&self.witness, &self.entry)?;
+            audit::discovery_inputs(&self.entry)?;
+        }
         staged::make(&self.witness, &self.entry)?;
         if packed::built() {
             let layout = packed::Layout::read()?;
+            // The turn count can change while staging. Validate the final
+            // import closure before the writer loads either input.
+            if fresh { audit::discovery_inputs(&self.entry)?; }
             page("Witness.Flat", &self.flat_files()?)?;
             return layout.make_pages();
         }
