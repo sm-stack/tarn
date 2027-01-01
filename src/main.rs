@@ -1134,11 +1134,28 @@ fn oversized_modular_inline_does_not_block_the_original_split() {
     assert_eq!(caller_choice(None::<()>, true, true, || None), (None, true));
 }
 
+struct Deployment {
+    root: Vec<u8>,
+    witness: String,
+    bytes: usize,
+}
+
+impl Deployment {
+    fn new(plan: codegen::Placement, witness: String) -> Self {
+        let bytes = plan.root.len() + plan.procedures.values().map(|p| p.code.len()).sum::<usize>();
+        Self { root: plan.root, witness, bytes }
+    }
+}
+
+fn drawing_price(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
+    if opt.small { bytes as u128 } else { cost(gas, bytes, opt) }
+}
+
 struct ProcedureLayout {
     built: codegen::Structured,
     words: tarn::words::Words,
     outline: codegen::Outlined,
-    deployment: Option<(Vec<u8>, String)>,
+    deployment: Option<Deployment>,
 }
 
 // Local cuts and their sidecar always refer to the complete source
@@ -1155,7 +1172,7 @@ fn local_layout(kernel: &Kernel, cuts: &codegen::CutCache, inline: Option<&codeg
     if !built.foot_tests { words.omit_foot_tests(); }
     let deployment = if let Some(plan) = remote {
         let (witness, _) = plan.witness(&built, "").ok()?;
-        Some((plan.root, witness))
+        Some(Deployment::new(plan, witness))
     } else { None };
     println!("  [local] {} bodies, {} calls", outline.bodies, outline.calls);
     Some(ProcedureLayout { built, words, outline, deployment })
@@ -1215,7 +1232,7 @@ fn array_layout(kernel: &Kernel, cuts: &codegen::CutCache, sites: &[codegen::Wor
     let words = certificate()?;
     let count = plan.procedures.len();
     let outline = codegen::Outlined { bodies: count, calls: count, unified: count, sites, ..Default::default() };
-    Some(ProcedureLayout { built, words, outline, deployment: Some((plan.root, frames)) })
+    Some(ProcedureLayout { built, words, outline, deployment: Some(Deployment::new(plan, frames)) })
 }
 
 /// A caller may have no inline schedule. Each copy has its own word
@@ -1283,7 +1300,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
                     }
                 };
                 done.sites = local;
-                Some((plan.root, text))
+                Some(Deployment::new(plan, text))
             };
             if !new.under.is_empty() {
                 if shared.graph.opens() == kernel.source.graph.opens() && redraw.as_ref().is_none_or(|old| better(&new, old)) {
@@ -1628,10 +1645,6 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let sites = built.leave_room(outlined.as_ref().map_or("", |done| &done.sites)).unwrap_or_else(|why| fail(format!("a bug in tarn: {why}")));
         if let Some(done) = &mut outlined { done.sites = sites; }
     }
-    if ordered {
-        let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
-        write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text() + &for_split(outlined.is_some(), &built.methods));
-    }
     write_sites(outdir, name, outlined.as_ref());
     let heads = format!("{outdir}/{name}.heads");
     if ordered && !built.head_stacks.is_empty() {
@@ -1645,13 +1658,16 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let satellites = format!("{outdir}/{name}.satellites");
     remove(&satellites);
-    let code = if let Some((root, text)) = deployment {
+    let mut deployed = deployment.as_ref().map_or_else(|| built.linked().len(), |d| d.bytes);
+    let code = if let Some(Deployment { root, witness, .. }) = deployment {
         remove(&format!("{outdir}/{name}.packed"));
-        write(satellites, text);
+        write(satellites, witness);
         root
     } else if pack {
         let accounts = built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
             .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}")));
+        deployed = accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
+            + accounts.tables.iter().map(Vec::len).sum::<usize>();
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
             (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
         }).collect();
@@ -1662,6 +1678,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         remove(&format!("{outdir}/{name}.packed"));
         built.linked()
     };
+    if ordered {
+        let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
+        let rank = drawing_price(built.gas, deployed, opt);
+        let price = Price::of(&built, paid, over, gas.unwrap_or(&built.methods));
+        write(format!("{outdir}/{name}.price"), price.text() + &format!("rank {rank}\n") + &for_split(outlined.is_some(), &built.methods));
+    }
     if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
         let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
         write(format!("{outdir}/{name}.reloc"), reloc);

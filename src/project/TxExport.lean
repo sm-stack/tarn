@@ -66,6 +66,39 @@ partial def roomy (name : String) (run : List Nat → Bool → IO Unit) (under :
     (← IO.getStdout).flush
     roomy name run next (left-1)
 
+/-- After a speculative refusal, also try the original with redraw disabled.
+    Replaying the winner restores its graph, frame and every numbered sidecar.
+    A crash or protocol error must never be interpreted as a refusal. -/
+def bestDrawing (run : List Nat → Bool → IO Unit) : IO (List Nat) := do
+  try run [] false; return []
+  catch why =>
+    let .userError said := why | throw why
+    unless said == noLayout do throw why
+    let some next ← higher "Witness" [] | throw why
+    let price := do
+      let rows := (← IO.FS.readFile "../out/Witness.price").splitOn "\n"
+      let some row := rows.find? (·.startsWith "rank ") | throw (IO.Error.protocolError 1 "missing drawing price")
+      let some n := (row.drop 5).toString.toNat? | throw (IO.Error.protocolError 1 "invalid drawing price")
+      pure n
+    let original ← try
+        run [] true
+        pure (some (← price))
+      catch err =>
+        let .userError _ := err | throw err
+        pure none
+    IO.println s!"  [room] the buffers start at {next} or higher"
+    try
+      let raised ← roomy "Witness" run next 3
+      let some old := original | return raised
+      if (← price) < old then return raised
+      IO.println "  [room] keeping the cheaper original drawing"
+    catch err =>
+      let .userError msg := err | throw err
+      if original.isNone then throw err
+      IO.println s!"  [room] keeping the original drawing after redraw refusal: {msg}"
+    run [] true
+    return []
+
 /-- What a build starts from: the entry, its graph and what the witness says
     of the order that it asks for the methods in. -/
 structure Start where
@@ -277,7 +310,9 @@ def main (args : List String) : IO Unit := do
     let artifacts := ["hex","lean","satellites","local","sites","rewrite","heads","plan","graph","ir","facts"].map
       ("../out/Witness." ++ ·)
     drop (artifacts.map (· ++ ".rejected"))
-    let under ← roomy "Witness" fun under last => do
+    let under ← bestDrawing fun under last => do
+      frame.set []
+      far.set false
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
         drawn.set (some (a,skipped))
@@ -301,7 +336,7 @@ def main (args : List String) : IO Unit := do
               for site in sites do IO.println site.line
           finally discard <| IO.setStdout out
       (← IO.getStdout).flush
-      if scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))
+      if last || scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))
       else far.set (← oversized args scout optimize start find image.isEmpty)
     if ← far.get then return none
     drop ["../out/Witness.under"]

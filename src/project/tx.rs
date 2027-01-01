@@ -1558,6 +1558,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Lean"]
+    fn exporter_restores_the_original_graph_after_a_refused_or_costlier_redraw() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("driver");
+        fs::create_dir_all(tmp.path().join("out"))?;
+        write_new(dir.join("lean-toolchain"), include_str!("../../formal/lean-toolchain"))?;
+        let template = include_str!("TxExport.lean");
+        let source = &template[template.find("/-- That the optimizer").unwrap()..template.find("/-- What a build starts").unwrap()];
+        let run = r#"
+def main : IO Unit := do
+  for rank in [0, 20, 5] do
+    let result ← bestDrawing fun under last => do
+      IO.FS.writeFile "../out/Witness.graph" s!"{under}"
+      if under.isEmpty && !last then
+        IO.FS.writeFile "../out/Witness.under" "64"
+        throw (IO.userError noLayout)
+      if !under.isEmpty && rank == 0 then throw (IO.userError "cannot draw")
+      let cost := if under.isEmpty then 10 else rank
+      IO.FS.writeFile "../out/Witness.price" s!"rank {cost}\n"
+    let expected := if rank == 5 then [64] else []
+    unless result == expected && (← IO.FS.readFile "../out/Witness.graph") == s!"{expected}" do
+      throw (IO.userError "inconsistent drawing")
+"#;
+        write_new(dir.join("Driver.lean"), &format!("import Lean\n{source}\n{run}"))?;
+        run_command(std::process::Command::new("lean").current_dir(dir).args(["--run", "Driver.lean"]))?;
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires Lake and a native linker"]
     fn native_exporter_relinks_after_source_or_library_changes() -> Result<()> {
         let tmp = tempfile::tempdir()?;
