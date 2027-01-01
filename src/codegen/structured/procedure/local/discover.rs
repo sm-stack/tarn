@@ -94,8 +94,24 @@ struct Sequence {
     skip: usize,
 }
 
-fn sequences(g: &FGraph, root: u32, opt: &Options) -> (Vec<Sequence>, Turns) {
+fn sequences(g: &FGraph, root: u32, text: &str, opt: &Options) -> (Vec<Sequence>, Turns) {
     let mut out = Vec::new();
+    // A nested build can lower to a partial fill, several updates and
+    // a hash. Resume at the source offset, not the lowered effect count.
+    // Loop anchors name the first Carry, not the Head.
+    let offsets: BTreeMap<(u32, u32), usize> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.strip_prefix("PROC ARRAY ")?.split_whitespace();
+            let fill = fields.next()?.parse().ok()?;
+            let _length = fields.next()?;
+            let skip = fields.next()?.parse().ok()?;
+            if skip > g.nodes.len() {
+                return None;
+            }
+            Some(((fill, fields.next()?.parse().ok()?), skip))
+        })
+        .collect();
     let mut turns = Turns::default();
     let mut pending = vec![(root, None, None, None, 1u64)];
     while let Some((end, stop, mut current, turn, weight)) = pending.pop() {
@@ -103,7 +119,8 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> (Vec<Sequence>, Turns) {
             continue;
         };
         let mut next = None;
-        let mut skip = 0;
+        let mut skip = 0usize;
+        let mut resume: Option<(u32, usize)> = None;
         let mut nested = 0;
         let mut separate = true;
         for (i, s) in path.iter().enumerate() {
@@ -118,18 +135,52 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> (Vec<Sequence>, Turns) {
                 }
                 continue;
             }
+            if let Some((anchor, offset)) = resume {
+                if s.id == anchor {
+                    skip = offset;
+                    next = None;
+                    resume = None;
+                }
+            }
+            if turn.is_none()
+                && matches!(
+                    op,
+                    ZeroWords
+                        | crate::graph::Effect::Over(_)
+                        | crate::graph::Effect::PutRaw
+                        | crate::graph::Effect::Built(..)
+                )
+            {
+                if let Some(Window { fill, .. }) = current {
+                    resume = offsets
+                        .range((fill, s.id)..=(fill, u32::MAX))
+                        .next()
+                        .map(|(&(_, anchor), &offset)| (anchor, offset));
+                }
+            }
             match op {
-                Open(_) if current.is_some() => {
+                Open(_)
+                    if current.is_some()
+                        && !path.get(i + 1).is_some_and(|s| {
+                            matches!(g.nodes[s.id as usize], FNode::Effect(ZeroWords, ..))
+                        }) =>
+                {
                     // A nested build is one opaque Grow step.
                     nested = 1;
+                    next = None;
                     separate = true;
                     skip += 1;
                     continue;
                 }
                 ZeroWords => {
-                    current = Window::read(g, s.id);
+                    if let Some(window) = Window::read(g, s.id) {
+                        current = Some(window);
+                        resume = None;
+                        skip = 0;
+                    } else {
+                        skip += 1;
+                    }
                     next = None;
-                    skip = 0;
                     separate = true;
                     continue;
                 }
@@ -144,12 +195,19 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> (Vec<Sequence>, Turns) {
                 Head | Put | Peek | Data(_) | Check | Panic(_) => {}
                 Next(_) => break,
                 _ => {
-                    current = None;
+                    next = None;
+                    separate = true;
+                    skip += 1;
                     continue;
                 }
             }
             let Some(window) = current else { continue };
+            if resume.is_some() {
+                next = None;
+                continue;
+            }
             let from = next.take().unwrap_or(i);
+
             if let Some(close) = s.close {
                 let FNode::Effect(Select, args, _) = g.nodes[close as usize] else {
                     break;
@@ -377,8 +435,14 @@ fn extend(limit: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
     good
 }
 
-pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut(Group) -> bool) {
-    let (seqs, turns) = sequences(g, root, opt);
+pub(super) fn visit(
+    g: &FGraph,
+    root: u32,
+    text: &str,
+    opt: &Options,
+    mut accept: impl FnMut(Group) -> bool,
+) {
+    let (seqs, turns) = sequences(g, root, text, opt);
     let turns = Arc::new(turns);
     let uses = steps::last_uses(g);
     let indices = folded_indices(g);
@@ -478,7 +542,7 @@ pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut
 #[cfg(test)]
 pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
     let mut out = Vec::new();
-    visit(g, root, opt, |group| {
+    visit(g, root, "", opt, |group| {
         out.push(group);
         true
     });
@@ -530,7 +594,7 @@ fn deep_sequences_share_one_parent_link_per_loop() {
         let after = push(rest);
         end = push(effect(Select, Some(head), &[1, end, after]));
     }
-    let (seqs, turns) = sequences(&g, end, &Options::default());
+    let (seqs, turns) = sequences(&g, end, "", &Options::default());
     assert_eq!(seqs.len(), indices.len() + 1);
     assert_eq!(turns.0.len(), indices.len());
     assert_eq!(turns.path(seqs.last().unwrap().turn), indices);

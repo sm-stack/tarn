@@ -530,7 +530,7 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
     }
     let p = parse(&text);
     let mut attempts = 0;
-    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_| {
+    discover::visit(&p.graph, p.outputs[0], "", &Options::default(), |_| {
         attempts += 1;
         attempts > 1
     });
@@ -706,4 +706,21 @@ fn mixed_retry(text: String) {
     let result = placement::split(g, root, &text, &[child], &opt, &mut room);
     assert!(result.is_none());
     assert!(room[0] > 0);
+}
+
+#[test]
+fn held_calls_after_nested_fill_hash_and_raw_copy_use_source_offsets() {
+    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 1\nU 20\neffect ZeroWords 3 7 6\neffect Put 9 6 7\neffect HashOver 10 6 8\n\
+        effect PutRaw 11 6 8 1\neffect HashOver 12 6 8\neffect Peek 13 1\n\
+        U 3\neffect Put 14 1 15\nU 7\neffect Put 16 1 17\neffect Return 18\nO 19\n\
+        PROC ARRAY 3 3 2 14\nPROC HELD 2 0 0 15\nPROC HELD 2 1 0 17\n";
+    let (_, outline) = selected(text, 24576).unwrap();
+    let sites: Vec<_> = outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "))
+        .map(|s| s.split_whitespace().nth(7).unwrap())
+        .collect();
+    assert_eq!(sites, ["3", "4"]);
 }

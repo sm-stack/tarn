@@ -399,7 +399,7 @@ impl Structured {
         for retry in [false, true] {
             let mut deferred = false;
             let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-            discover::visit(g, root, opt, |group| {
+            discover::visit(g, root, text, opt, |group| {
                 let fill = group.window.fill;
                 let Some(child) = Child::compile(g, group, opt) else {
                     return false;
