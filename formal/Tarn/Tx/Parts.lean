@@ -943,21 +943,24 @@ structure HeadChecks where
   stable : Bool
   stack : Bool
 
-def Grow.headChecks (g : Nodes) (w : Witness) (s t : CState) : Grow → HeadChecks
+def Grow.headChecksIn (c : Ctx) (size : Nat) (g : Nodes) (w : Witness) (s t : CState) : Grow → HeadChecks
   | .loop h _ _ body _ =>
     let ids := h.ids ++ body.binds
     let n := (w.low.takeWhile (avoids ids)).length
-    let read := (bare g).node
+    let read := c.node
     let one := ((read h.up).bind fun | .op .add [_,u] => some u | _ => none).getD 0
     ⟨decide (t.pc = s.pc ∧ h.ids.Nodup ∧ h.js.length = h.xs.length) && keeps n t.mem s.mem &&
       h.ids.all (fun j => decide (read j = some (.wvar j))) && !elem h.i body.binds &&
       decide (read h.start = some (.num 0) ∧ read one = some (.num 1) ∧
         read h.up = some (.op .add [h.i,one]) ∧ read h.test = some (.op .lt [h.i,h.count])) &&
-      allBelowB h.up [h.i,one] && allBelowB h.test [h.i,h.count] && Nat.blt h.test g.length,
+      allBelowB h.up [h.i,one] && allBelowB h.test [h.i,h.count] && Nat.blt h.test size,
      below (fun k => !elem k ids) (h.count+1) (words g 0),
      slots g w n h.ids (h.start :: h.xs) s.tags t.tags &&
       slots g w n h.ids (h.up :: h.js) (turned w h t).tags t.tags⟩
   | _ => ⟨false,false,false⟩
+
+def Grow.headChecks (g : Nodes) (w : Witness) (s t : CState) (p : Grow) :=
+  p.headChecksIn (bare g) g.length g w s t
 
 private theorem sourceRead (g : Nodes) : (bare g).node = Kernel.nodeAt g := by
   funext i
@@ -984,24 +987,45 @@ theorem Grow.roundHead_ok {g w t j p}
     (stack : (Grow.headChecks g w t j p).stack = true) :
     Grow.roundHead g w t j p = true := by
   cases p <;> try cases shape
-  simp only [Grow.headChecks,sourceRead] at shape stable stack
+  simp only [Grow.headChecks,Grow.headChecksIn,sourceRead] at shape stable stack
   rw [below_words (q := avoids _) (fun nd => by cases nd <;> rfl) _ _ 0,Nat.sub_zero] at stable
   obtain ⟨first,back⟩ := Bool.and_eq_true_iff.mp stack
   exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr
     ⟨Bool.and_eq_true_iff.mpr ⟨shape,all⟩,stable⟩,first⟩,back⟩
 
-def Grow.roundState (g : Nodes) (w : Witness) (up : Stand) (j a b : CState) :
+private def pacedIn (c : Ctx) (g : Nodes) (h : Head) (body : List Nat) (start at_ last : Nat) : Bool :=
+  (match c.node at_ with
+    | some (.op .add [o,p]) => decide (p = start ∧ o < at_ ∧ p < at_) && (match c.node o with
+      | some (.op .shl [f,i]) => decide (i = h.i ∧ f < o ∧ i < o) && isNum c f 5
+      | _ => false)
+    | _ => false) && plus c last at_ 32 && (g.take (start+1)).all (avoids (h.ids ++ body))
+
+private def Pace.holdsIn (c : Ctx) (g : Nodes) (h : Head) (body : List Nat) (start at_ : Nat) : Pace → Bool
+  | .words last => pacedIn c g h body start at_ last
+  | .bytes _ => h.heeds g body start at_
+
+private def Stop.leadsIn (start : Stop) (c : Ctx) (at_ : Stop) (g : Nodes) (h : Head) (body : List Nat) (pace : Pace) : Bool :=
+  pace.holdsIn c g h body start.top at_.top && heirs (h.heeds g body) start.low at_.low
+
+def turnedIn (ids : Trie Nat) (h : Head) (s : CState) : CState :=
+  {s with tags := s.tags.map fun t => if t = .is (mw ids h.i) then .is (mw ids h.up) else t}
+
+def Grow.roundStateIn (c : Ctx) (ids : Trie Nat) (g : Nodes) (w : Witness) (up : Stand) (j a b : CState) :
     Grow → Stage → Option ((Stage × Stage) × Stand × Turn)
   | .loop h at_ pace body rest,x =>
-      let far := x.most + atMost (bare g) x.fs h.count*pace.room
+      let far := x.most + atMost c x.fs h.count*pace.room
       let head := fun n => ({top := at_, low := x.stop.low.map h.heir, room := .bytes n} : Stop)
-      let known := tallied g h (kept g h.ids x.fs)
-      cond (Nat.ble x.most (2^241) && (pace.free || few (bare g) x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
+      let fs := kept g h.ids x.fs
+      let known := cond (few c fs h.count) (note c h.i fs) fs
+      cond (Nat.ble x.most (2^241) && (pace.free || few c x.fs h.count) && (body.still || (body.deaf && rest.deaf)) && up.calm g h.ids)
         ((x.stop.room.split h.count).bind fun (each,left) =>
-          cond (x.stop.leads (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
+          cond (x.stop.leadsIn c (head left) g h body.binds pace && j.tags.all flat && decide (remember flat j.mem = j.mem))
             (some ((⟨h.test :: known,head each,far,a⟩,⟨known,head left,far+pace.room,b⟩),{up with most := far},
-                ⟨(head left).after pace,far+pace.room,turned w h j,head left,b,settles w h.js body.binds b⟩)) none) none
+                ⟨(head left).after pace,far+pace.room,turnedIn ids h j,head left,b,settles w h.js body.binds b⟩)) none) none
   | _,_ => none
+
+def Grow.roundState (g : Nodes) (w : Witness) (up : Stand) (j a b : CState) (p : Grow) (x : Stage) :=
+  p.roundStateIn (bare g) (index w.ids) g w up j a b x
 
 def Grow.roundAt (g : Nodes) (w : Witness) (up : Stand) (t j a b : CState) (p : Grow) (x : Stage) :=
   cond (p.roundHead g w t j) (p.roundState g w up j a b x) none
@@ -1029,9 +1053,8 @@ theorem Grow.roundFrom {g w l code base up t j u a b p x r}
 
 /-- One step, checked with what lies beside it, as in `strides`. A region on
     top and what is taken of an open one are no steps. -/
-def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) (yes : Bool) (p : Grow) (x : Stage) :
+def Grow.strideWith (o : Way) (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) (yes : Bool) (p : Grow) (x : Stage) :
     Option Stage :=
-  let o := l.way w code base
   match p with
   | .read q j _ => cond (up.calm g [j]) (((o.go x.s).bind fun t => loadB g w x.stop code base x.fs t q j).map
       ({x with fs := readFacts g q j x.fs, s := ·})) none
@@ -1073,6 +1096,10 @@ def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Sta
       | none => (p.round g w l code base up x).bind fun r =>
         cond (grows g w l code base nowhere r.2.1 (some r.2.2) p.inside r.1.1) (some r.1.2) none
   | _ => none
+
+def Grow.strides (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) (yes : Bool) (p : Grow) (x : Stage) :
+    Option Stage :=
+  p.strideWith g w l code base (l.way w code base) fin up turn yes x
 
 def Grow.walks (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn) : List Bool → Grow → Stage → Option Stage
   | [],_,x => some x
@@ -1179,7 +1206,7 @@ theorem Grow.strides_ok {yes} {y : Stage} (h : p.strides g w l code base fin up 
     · exact ways_ok hu other next
     · exact ways_ok hu next other
   | loop hd at_ pace a b =>
-    simp only [Grow.strides] at h
+    simp only [Grow.strides,Grow.strideWith] at h
     split at h
     · rename_i step
       cases h
@@ -1241,7 +1268,7 @@ theorem Grow.cell_ok {t y}
   apply Grow.strides_ok _ next
   cases p <;> try cases guarded
   all_goals
-    simp only [Grow.strides,Layout.way,path,Option.bind_some]
+    simp only [Grow.strides,Grow.strideWith,Layout.way,path,Option.bind_some]
     simp only [Grow.cellGuard] at guarded
     rw [guarded]
     exact step
@@ -1289,6 +1316,61 @@ structure Indexed (g : Nodes) (w : Witness) (src low : Graph) (ids : Trie Nat) :
   lower : w.graph = low
   mapping : index w.ids = ids
 
+
+/-- Exact suffixes, including all later pages, so a PUSH may cross a page.
+    The count is only a performance hint. Beyond it use the ordinary walk. -/
+def pageTails : Nat → List Nat → List (List Nat)
+  | 0,_ => []
+  | n+1,code => code :: pageTails n (suffixAt code 256)
+
+def pageAt (code : List Nat) (n : Nat) (pages : Trie (List Nat)) (pc : Nat) : List Nat :=
+  if pc / 256 < n then suffixAt ((pages.get (pc/256)).getD []) (pc%256)
+  else suffixAt code pc
+
+private theorem page_get {n k : Nat} (h : k < n) (code : List Nat) :
+    (pageTails n code)[k]? = some (drop (256*k) code) := by
+  induction n generalizing k code with
+  | zero => omega
+  | succ n ih =>
+    cases k with
+    | zero => simp [pageTails, drop]
+    | succ k =>
+      rw [pageTails, List.getElem?_cons_succ, ih (by omega), suffix_eq, drop_drop]
+      congr 2
+      omega
+
+theorem pageAt_eq {code n pages} (h : index (pageTails n code) = pages) :
+    pageAt code n pages = suffixAt code := by
+  subst pages
+  funext pc
+  unfold pageAt
+  split
+  · rename_i lt
+    have len : ∀ m bs, (pageTails m bs).length = m := by
+      intro m
+      induction m with
+      | zero => intro bs; rfl
+      | succ m ih => intro bs; simp [pageTails,ih]
+    rw [index_get _ _ (by rwa [len]), page_get lt]
+    simp only [Option.getD_some, suffix_eq, drop_drop, Nat.div_add_mod]
+  · rfl
+
+/-- Byte access is supplied separately from the account used to
+    validate a jump destination. Never decode a page in isolation. -/
+abbrev Suffix := Nat → List Nat
+
+def opcodeIn (read : Suffix) (pc : Nat) : Option (EVM.Instr × Nat) :=
+  (EVM.decode (read pc)).map fun (i,len) => (i,pc+len)
+
+def boundedPcIn (read : Suffix) (code : List Nat) (pc slot needed : Nat) : Nat :=
+  match opcodeIn read pc with
+  | some (.dup _,p) =>
+    match opcodeIn read p with
+    | some (.push bound,_) =>
+      if needed ≤ bound then (PackedCall.path code pc (PackedCall.Test.ceiling.ops slot bound)).getD pc else pc
+    | _ => pc
+  | _ => pc
+
 def Stand.startsIn (up : Stand) (c : Ctx) (base i : Nat) : Bool :=
   match up.over with
   | none => isNum c i base
@@ -1310,82 +1392,105 @@ def operandsIn (n : Nat) (c : Ctx) (ids : Trie Nat) (ts : List Tag) (xs : List N
   allBelowB n xs && exactAll P c ts (xs.map (mw ids))
 
 def peekAtIn (n : Nat) (c : Ctx) (ids : Trie Nat) (g : Nodes) (w : Witness) (stop : Stop)
-    (code : List Nat) (a j : Nat) (s : CState) : Option CState :=
+    (read : Suffix) (a j : Nat) (s : CState) : Option CState :=
   let r := mw ids j
   let ts := drop 1 s.tags
-  if stop.calm g [j] = true ∧ opcode code s.pc = some (ofStock .mload,s.pc+1) ∧
+  if stop.calm g [j] = true ∧ opcodeIn read s.pc = some (ofStock .mload,s.pc+1) ∧
       operandsIn n c ids s.tags [a] = true ∧ c.node r = some (.wvar j) ∧ fresh w.low j r ts = true then
     some ⟨s.pc+1,.is r :: ts,stamp (remember (live r) s.mem) (fixedTable s.mem)⟩ else none
 
-def pokeAtIn (n : Nat) (c : Ctx) (ids : Trie Nat) (code : List Nat) (base a x cap : Nat)
+def pokeAtIn (n : Nat) (c : Ctx) (ids : Trie Nat) (read : Suffix) (code : List Nat) (base a x cap : Nat)
     (s : CState) : Option CState :=
-  let pc := PackedCall.boundedPc code s.pc 1 cap
+  let pc := boundedPcIn read code s.pc 1 cap
   let ts := drop 2 s.tags
-  if opcode code pc = some (ofStock .mstore,pc+1) ∧ operandsIn n c ids s.tags [a,x] = true ∧
+  if opcodeIn read pc = some (ofStock .mstore,pc+1) ∧ operandsIn n c ids s.tags [a,x] = true ∧
       tidy base ts s.mem = true then
     some ⟨pc+1,ts,stamp (remember flat s.mem) (fixedTable s.mem)⟩ else none
 
 def Grow.cellStepIn (n : Nat) (c : Ctx) (ids : Trie Nat) (g : Nodes) (w : Witness)
-    (code : List Nat) (base : Nat) (x : Stage) (t : CState) : Grow → Option Stage
-  | .peek _ _ _ a j _ => (peekAtIn n c ids g w x.stop code a j t).map ({x with fs := kept g [j] x.fs, s := ·})
-  | .poke _ _ _ a y _ => (pokeAtIn n c ids code base a y x.most t).map ({x with s := ·})
+    (read : Suffix) (code : List Nat) (base : Nat) (x : Stage) (t : CState) : Grow → Option Stage
+  | .peek _ _ _ a j _ => (peekAtIn n c ids g w x.stop read a j t).map ({x with fs := kept g [j] x.fs, s := ·})
+  | .poke _ _ _ a y _ => (pokeAtIn n c ids read code base a y x.most t).map ({x with s := ·})
   | _ => none
 
-def holdIn (x : Graph) (code : List Nat) (base : Nat) (s : CState) (b : Span) : Option CState :=
-  (advance x code {s with mem := tableScratch s.mem} b).bind fun t =>
+def advanceIn (x : Graph) (read : Suffix) (s : CState) (b : Span) : Option CState :=
+  let bs := read s.pc
+  let len := width b.steps bs
+  if piece x bs len then
+    match crun P (context x bs len) b.steps {s with pc := 0} b.witness with
+    | .at t => some {t with pc := s.pc + t.pc}
+    | _ => none
+  else none
+
+def portionIn (x : Graph) (read : Suffix) (n : Nat) (u : Cursor) : Option Cursor :=
+  let bs := read u.1.pc
+  let len := width n bs
+  if piece x bs len then
+    (runTo (context x bs len) n ({u.1 with pc := 0},u.2)).map fun (t,ids) =>
+      ({t with pc := u.1.pc+t.pc},ids)
+  else none
+
+def hopIn (read : Suffix) (code : List Nat) (s : CState) : Option CState :=
+  match s.tags with
+  | .lit d :: ts => cond (decide (opcodeIn read s.pc = some (ofStock .jump,s.pc+1)) && isDest code d) (some ⟨d,ts,s.mem⟩) none
+  | _ => none
+
+def holdIn (x : Graph) (read : Suffix) (base : Nat) (s : CState) (b : Span) : Option CState :=
+  (advanceIn x read {s with mem := tableScratch s.mem} b).bind fun t =>
     cond (beneath base t.mem) (some (withTable t (fixedTable s.mem))) none
 
-def heldPortionIn (x : Graph) (code : List Nat) (base : Nat) (u : Cursor) : Option Cursor := do
+def heldPortionIn (x : Graph) (read : Suffix) (base : Nat) (u : Cursor) : Option Cursor := do
   let (s,ids) := u
-  let (t,rest) ← portionAt x code strideSize ({s with mem := tableScratch s.mem},ids)
+  let (t,rest) ← portionIn x read strideSize ({s with mem := tableScratch s.mem},ids)
   if beneath base t.mem then some (withTable t (fixedTable s.mem),rest) else none
 
-def heldSeriesIn (x : Graph) (code : List Nat) (base last : Nat) : Nat → Cursor → Option CState
-  | 0,(s,ids) => holdIn x code base s ⟨last,ids⟩
-  | n+1,(s,ids) => (portionAt x code strideSize ({s with mem := tableScratch s.mem},ids)).bind fun (t,rest) =>
+def heldSeriesIn (x : Graph) (read : Suffix) (base last : Nat) : Nat → Cursor → Option CState
+  | 0,(s,ids) => holdIn x read base s ⟨last,ids⟩
+  | n+1,(s,ids) => (portionIn x read strideSize ({s with mem := tableScratch s.mem},ids)).bind fun (t,rest) =>
       if beneath base t.mem then
-        heldSeriesIn x code base last n (withTable t (fixedTable s.mem),rest)
+        heldSeriesIn x read base last n (withTable t (fixedTable s.mem),rest)
       else none
 
-def heldReplayIn (x : Graph) (code : List Nat) (base : Nat) (s : CState) (b : Span) :=
-  heldSeriesIn x code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
+def heldReplayIn (x : Graph) (read : Suffix) (base : Nat) (s : CState) (b : Span) :=
+  heldSeriesIn x read base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
 
-def Layout.belowIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) : Nat → CState → Option CState
+def Layout.belowIn (l : Layout) (x : Graph) (read : Suffix) (code : List Nat) (base : Nat) : Nat → CState → Option CState
   | 0,_ => none
-  | n+1,s => ((l.spans.get (l.key s)).bind (heldReplayIn x code base s)).bind fun t =>
+  | n+1,s => ((l.spans.get (l.key s)).bind (heldReplayIn x read base s)).bind fun t =>
     match l.sites.get t.pc with
-    | some 0 => match hop code t with
+    | some 0 => match hopIn read code t with
       | none => some t
-      | some u => l.belowIn x code base n u
+      | some u => l.belowIn x read code base n u
     | _ => some t
 
-def Layout.headAtIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) (s : CState) :
+def Layout.headAtIn (l : Layout) (x : Graph) (read : Suffix) (code : List Nat) (base : Nat) (s : CState) :
     Option (CState × CState) := do
-  let t ← l.belowIn x code base hops s
+  let t ← l.belowIn x read code base hops s
   return (t,← l.join t)
 
-def heldHopIn (l : Layout) (x : Graph) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
-  ((l.spans.get (l.key s)).bind (heldReplayIn x code base s)).bind fun t =>
-    if l.sites.get t.pc = some 0 then hop code t else none
+def heldHopIn (l : Layout) (x : Graph) (read : Suffix) (code : List Nat) (base : Nat) (s : CState) : Option CState :=
+  ((l.spans.get (l.key s)).bind (heldReplayIn x read base s)).bind fun t =>
+    if l.sites.get t.pc = some 0 then hopIn read code t else none
 
 variable {g : Nodes} {w : Witness} {src low : Graph} {ids : Trie Nat} {l : Layout}
-  {code : List Nat} {base last : Nat}
+  {code : List Nat} {read : Suffix} {base last : Nat}
 
 theorem heldSeriesIn_graph (n : Nat) (u : Cursor) :
-    heldSeriesIn w.graph code base last n u = heldSeries w code base last n u := by
+    heldSeriesIn w.graph (suffixAt code) base last n u = heldSeries w code base last n u := by
   induction n generalizing u with
   | zero => cases u; rfl
   | succ n ih =>
     cases u
     simp only [heldSeriesIn, heldSeries, ih]
+    rfl
 
 theorem heldReplayIn_graph (s : CState) :
-    heldReplayIn w.graph code base s = heldReplay w code base s := by
+    heldReplayIn w.graph (suffixAt code) base s = heldReplay w code base s := by
   funext b
   exact heldSeriesIn_graph _ _
 
 theorem Layout.belowIn_graph (n : Nat) (s : CState) :
-    l.belowIn w.graph code base n s = l.below w code base n s := by
+    l.belowIn w.graph (suffixAt code) code base n s = l.below w code base n s := by
   induction n generalizing s with
   | zero => rfl
   | succ n ih =>
@@ -1399,32 +1504,32 @@ theorem Indexed.guard {up x p} (v : Indexed g w src low ids)
   rw [← v.source] at h
   cases p <;> exact h
 
-theorem Indexed.step {x t p y} (v : Indexed g w src low ids)
-    (h : Grow.cellStepIn src.size low.bare ids g w code base x t p = some y) :
+theorem Indexed.step {x t p y} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : Grow.cellStepIn src.size low.bare ids g w read code base x t p = some y) :
     Grow.cellStep g w code base x t p = some y := by
-  rw [← v.size, ← v.lower, ← v.mapping] at h
+  rw [bytes, ← v.size, ← v.lower, ← v.mapping] at h
   cases p <;> exact h
 
-theorem Indexed.below {n s t} (v : Indexed g w src low ids)
-    (h : l.belowIn low code base n s = some t) : l.below w code base n s = some t := by
-  rwa [← v.lower, Layout.belowIn_graph] at h
+theorem Indexed.below {n s t} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : l.belowIn low read code base n s = some t) : l.below w code base n s = some t := by
+  rwa [bytes, ← v.lower, Layout.belowIn_graph] at h
 
-theorem Indexed.headAt {s t} (v : Indexed g w src low ids)
-    (h : l.headAtIn low code base s = some t) : l.headAt w code base s = some t := by
-  rwa [← v.lower, Layout.headAtIn, Layout.belowIn_graph] at h
+theorem Indexed.headAt {s t} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : l.headAtIn low read code base s = some t) : l.headAt w code base s = some t := by
+  rwa [bytes, ← v.lower, Layout.headAtIn, Layout.belowIn_graph] at h
 
-theorem Indexed.hop {s t} (v : Indexed g w src low ids)
-    (h : heldHopIn l low code base s = some t) : heldHop l w code base s = some t := by
-  rwa [← v.lower, heldHopIn, heldReplayIn_graph] at h
+theorem Indexed.hop {s t} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : heldHopIn l low read code base s = some t) : heldHop l w code base s = some t := by
+  rwa [bytes, ← v.lower, heldHopIn, heldReplayIn_graph] at h
 
-theorem Indexed.portion {u t} (v : Indexed g w src low ids)
-    (h : heldPortionIn low code base u = some t) : heldPortion w code base u = some t := by
-  rw [← v.lower] at h
+theorem Indexed.portion {u t} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : heldPortionIn low read base u = some t) : heldPortion w code base u = some t := by
+  rw [bytes, ← v.lower] at h
   exact h
 
-theorem Indexed.series {u t n} (v : Indexed g w src low ids)
-    (h : heldSeriesIn low code base last n u = some t) : heldSeries w code base last n u = some t := by
-  rwa [← v.lower, heldSeriesIn_graph] at h
+theorem Indexed.series {u t n} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : heldSeriesIn low read base last n u = some t) : heldSeries w code base last n u = some t := by
+  rwa [bytes, ← v.lower, heldSeriesIn_graph] at h
 
 end
 
@@ -1432,15 +1537,17 @@ section
 variable (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base : Nat)
 
 /-- A fixed child region gets its own byte budget and stack frame. -/
-def Grow.enter (up : Stand) (x : Stage) : Grow → Option (Stage × Stand)
+def Grow.enterIn (c : Ctx) (up : Stand) (x : Stage) : Grow → Option (Stage × Stand)
   | .built start n none b f out p =>
     let ids := b.binds ++ out.binds
     let far := x.most + 32*n
     cond (!f.across && Nat.ble x.most (2^241) && Nat.ble n (2^32) &&
         (b.still || !out.still || p.deaf) && up.calm g ids && x.stop.calm g ids &&
-        beyond (bare g) start x.stop.top (32*n) && x.s.tags.all flat)
+        beyond c start x.stop.top (32*n) && x.s.tags.all flat)
       (some (⟨x.fs,start,far,{x.s with mem := remember flat x.s.mem}⟩,up.above x.stop.top n far)) none
   | _ => none
+
+def Grow.enter (up : Stand) (x : Stage) (p : Grow) := p.enterIn g (bare g) up x
 
 def Grow.child : Grow → Grow
   | .built _ _ _ b _ _ _ => b
@@ -1467,7 +1574,7 @@ theorem Grow.enter_ok (h : p.enter g up x = some (y,inner))
   cases p <;> try cases h
   case built start n wide b f out p =>
     cases wide <;> try cases h
-    simp only [Grow.enter] at h
+    simp only [Grow.enter,Grow.enterIn] at h
     obtain ⟨pre,h⟩ := of_cond h
     cases h
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at pre

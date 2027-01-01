@@ -110,6 +110,59 @@ example : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,
 kernel_all wrongCut : [wrongStage :
   clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some stage]
 
+-- The two declarations of a wide walk consume the same indexed state.
+kernel_rfl firstIn : clearTwice.stridesIn source words (layout []) words.graph (suffixAt []) []
+  64 nowhere up none true stage = some cleared
+kernel_rfl restIn : (clearTwice.onto true).walksIn source words (layout []) words.graph (suffixAt []) []
+  64 nowhere up none [true] cleared = some cleared
+
+theorem restored : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,true] stage = some cleared :=
+  Grow.walks_cons (Indexed.strides checked rfl firstIn) (Indexed.walks checked rfl restIn)
+
+/-- info: 'Test.Tx.Parts.Literals.restored' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms restored
+
+-- A back edge must land on the exact loop head, on a JUMPDEST.
+private def turn : Turn := ⟨stage.stop,128,cut 0 [],stage.stop,cut 0 [],false⟩
+private def back : Grow := .next [] []
+private def edge := cut 1 [.lit 0]
+private def jump := [0x5b,0x56]
+kernel_rfl backIn : Grow.endsAtIn source words (table 96).bare 4 words.graph (index words.ids)
+  (suffixAt jump) jump (some turn) back stage edge = true
+example : Grow.endsAt source words jump (some turn) back stage edge = true :=
+  Indexed.endsAt checked rfl backIn
+kernel_rfl notDest : Grow.endsAtIn source words (table 96).bare 4 words.graph (index words.ids)
+  (suffixAt jump) [0,0x56] (some turn) back stage edge = false
+
+-- The last of two writes to a span wins. The other two tries and
+-- the image and data limits are covered by the same equation.
+private def cuts : Layout :=
+  ⟨.node (some ⟨3,[1]⟩) .nil .nil, .node (some (cut 1 [])) .nil .nil,
+    12, .node (some 2) .nil .nil, some 7⟩
+kernel_rfl cutsEq : layout [(0,⟨0,[]⟩),(0,⟨3,[1]⟩)] [(0,cut 1 [])] 12 [(0,2)] (some 7) = cuts
+kernel_rfl found : cuts.spans.get 0 = some ⟨3,[1]⟩
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badSite -/
+#guard_msgs in
+kernel_all wrongSite : [badSite : layout [(0,⟨3,[1]⟩)] [(0,cut 1 [])] 12 [(0,1)] (some 7) = cuts]
+
+-- A PUSH2 at byte 255 needs two bytes of the next page.
+private def tailBytes := [0x12,0x34]
+private def image := List.replicate 255 0 ++ [0x61] ++ tailBytes
+private def pages := index [image,tailBytes]
+kernel_rfl pageCheck : index (pageTails 2 image) = pages
+theorem readEq : pageAt image 2 pages = suffixAt image := pageAt_eq pageCheck
+
+kernel_rfl push : opcodeIn (pageAt image 2 pages) 255 = some (.push 0x1234,258)
+kernel_rfl boundary : pageAt image 2 pages 256 = tailBytes
+kernel_rfl last : pageAt image 2 pages 257 = [0x34]
+kernel_rfl past : pageAt image 2 pages 258 = []
+kernel_rfl fallback : pageAt image 1 (index [image]) 256 = tailBytes
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badPage -/
+#guard_msgs in
+kernel_all wrongPage : [badPage : index (pageTails 2 image) = index [image,[0x12,0x35]]]
+
 end Literals
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
