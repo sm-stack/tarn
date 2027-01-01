@@ -7,7 +7,7 @@ use super::{
 use ruint::aliases::U256;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Linked list of emitted chunks, shared between search states.
@@ -211,7 +211,12 @@ pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32], idle: bool) -> u32
         let reads = need[slot as usize];
         let dead = if stack.len() <= 32 {
             let above = &stack[stack.len() - depth..];
-            above.iter().filter(|&&s| s == slot).count() >= reads as usize
+            match reads {
+                0 => true,
+                1 => above.contains(&slot),
+                n if n as usize > depth => false,
+                n => above.iter().filter(|&&s| s == slot).nth(n as usize - 1).is_some(),
+            }
         } else {
             let remaining = left.entry(slot).or_insert(reads);
             let dead = *remaining == 0;
@@ -276,11 +281,12 @@ thread_local! {
     static FOUND: RefCell<(FxHashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
-type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
+pub(super) type Found = (Result<Vec<State>, LayoutError>, u64, Uses);
 
-/// How many operations, each of every state it ended in, `FOUND` holds before
-/// it is emptied.
-const FOUND_LIMIT: usize = 4_000_000;
+/// Per thread. Morpho Blue retained 229 MiB when a sibling held the
+/// other slot and the simplified variant reused the caller's table.
+/// Charge shared prefixes once per entry and never admit a partial result.
+const FOUND_LIMIT: usize = 256 << 20;
 
 /// All that the search of `ops` from `beam` depends on, as two hashes. Which
 /// form another arm has is no part of it, nor what the layout does later.
@@ -321,22 +327,42 @@ pub(super) fn run_with(
         if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
         return found;
     }
+    let disk = (key.is_some() && ops.len() >= 4 && !crate::effort::limited() && crate::store::store().is_some())
+        .then(|| AHEAD.with_borrow(|ahead| super::canon::Canon::new(ops, &beam, need, p, opt, tidy, ahead)));
+    let hit = disk.as_ref().and_then(|d| d.lookup());
+    let verify = hit.is_some() && std::env::var("TARN_CACHE_VERIFY").as_deref() == Ok("1");
     let before = work_done();
+    let replay = if verify { None } else { hit.as_ref() };
+    if let Some((found, spent, used)) = replay {
+        used.merge();
+        WORK.with(|work| work.set(work.get() + spent));
+        if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
+    }
     let search = || if opt.sweep && !opt.pressure {
         run_swept(ops, beam, need, p, opt, tidy)
     } else {
         run_anew(ops, beam, need, p, opt, tidy)
     };
     if let Some(key) = key {
-        let (found, used) = Uses::record(search);
+        let (found, used) = match replay {
+            Some((found, _, used)) => (found.clone(), *used),
+            None => Uses::record(search),
+        };
+        let entry = (found.clone(), work_done() - before, used);
+        if let Some(disk) = disk {
+            if verify { disk.check(hit.as_ref().unwrap(), &entry); }
+            if hit.is_none() { disk.save(&entry); }
+        }
         FOUND.with(|runs| {
             let (runs, size) = &mut *runs.borrow_mut();
-            if *size > FOUND_LIMIT {
+            let charge = bytes(&entry);
+            if charge > FOUND_LIMIT { return; }
+            if *size + charge > FOUND_LIMIT {
                 runs.clear();
                 *size = 0;
             }
-            *size += ops.len() * found.as_ref().map_or(1, Vec::len);
-            runs.insert(key, (found.clone(), work_done() - before, used));
+            if let Some(old) = runs.insert(key, entry) { *size -= bytes(&old); }
+            *size += charge;
         });
         found
     } else {
@@ -432,6 +458,11 @@ fn run_past(
             _ if op.forgets() || !across && op.calls_out() => Some((i, 0)),
             places => Some((i, places?)),
         }).collect();
+    let mut best: hashbrown::HashTable<State> = hashbrown::HashTable::new();
+    let mut ranked = Vec::new();
+    let mut soon = Vec::new();
+    let mut dup_ok = vec![false; need.len()];
+    let mut strict_ok = vec![false; need.len()];
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {
             return Err(LayoutError::BudgetExceeded(
@@ -439,7 +470,14 @@ fn run_past(
             ));
         }
         // Operands of this operation may be copied; p may also be placed ahead of time.
-        let mut dup_ok = vec![false; need.len()];
+        if i>0 {
+            for v in ops[i-1].values() {
+                dup_ok[v as usize]=false;
+                strict_ok[v as usize]=false;
+            }
+            if let Some(slot)=dup_ok.get_mut(p as usize) { *slot=false; }
+            if let Some(slot)=strict_ok.get_mut(p as usize) { *slot=false; }
+        }
         for v in op.values() {
             let used = op.req.iter().filter(|&&r| r == v).count() as u32;
             // An operation that takes a value twice needs its copy.
@@ -468,10 +506,8 @@ fn run_past(
             }
             kept
         };
-        let soon: Vec<u32> = ops
-            .get(i + 1)
-            .map(|o| o.values().collect())
-            .unwrap_or_default();
+        soon.clear();
+        if let Some(op) = ops.get(i+1) { soon.extend(op.values()); }
 
         // With `strict`, the arrangements that copy no value read for the
         // last time come first, then those of the search as given. Not for
@@ -479,15 +515,16 @@ fn run_past(
         // deep as a call's may.
         let may_copy = !tidy && !(op.is_call() && op.req.len() > 4);
         if may_copy { Uses::strict(); }
-        let strict = (opt.strict && may_copy).then(|| {
-            let mut strict = dup_ok.clone();
+        let mut different = false;
+        if opt.strict && may_copy {
+            if let Some(slot)=strict_ok.get_mut(p as usize) { *slot=dup_ok[p as usize]; }
             for v in op.values().filter(|&v| v != p) {
                 let used = op.req.iter().filter(|&&r| r == v).count() as u32;
-                strict[v as usize] = need[v as usize] > used || used > 1;
+                strict_ok[v as usize] = need[v as usize] > used || used > 1;
+                different |= strict_ok[v as usize] != dup_ok[v as usize];
             }
-            strict
-        });
-        let strict = strict.filter(|strict| *strict != dup_ok);
+        }
+        let strict = different.then_some(strict_ok.as_slice());
 
         let next = |v: u32| {
             reads.get(&v)
@@ -501,8 +538,7 @@ fn run_past(
                 .collect::<Result<_, _>>()?;
         }
         // Ranking breaks every tie by the complete key (stack, memory).
-        let mut best: FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State> = FxHashMap::default();
-        let offer = |best: &mut FxHashMap<(Vec<u32>, Vec<(u32, u16)>), State>,
+        let offer = |best: &mut hashbrown::HashTable<State>,
                      from: &State,
                      stack: Vec<u32>,
                      cost: u32,
@@ -517,10 +553,11 @@ fn run_past(
             } else {
                 cost - Op::orient(&mut bytes, op.commutes)
             };
-            let key = (stack, from.mem.clone());
-            if best.get(&key).is_some_and(|s| s.cost <= cost) {
-                return;
-            }
+            // The state itself owns the key. Check equality on every
+            // hash collision, and clone memory only for a new key.
+            let hash = rustc_hash::FxBuildHasher.hash_one((&stack,&from.mem));
+            let old = best.find_mut(hash, |s| s.stack == stack && s.mem == from.mem);
+            if old.as_ref().is_some_and(|s|s.cost<=cost) { return; }
             let moves = if op.scratch_access() {
                 bytes.len()
             } else {
@@ -533,17 +570,16 @@ fn run_past(
                 wit: op.wit,
                 call: op.call,
             }));
-            best.insert(
-                key.clone(),
-                State {
-                    stack: key.0,
-                    cost,
-                    code,
-                    mem: key.1,
-                    top: from.top,
-                    below: from.below,
-                },
-            );
+            if let Some(state) = old {
+                debug_assert_eq!((&state.stack,&state.mem),(&stack,&from.mem));
+                state.cost = cost;
+                state.code = code;
+                state.top = from.top;
+                state.below = from.below;
+            } else {
+                let state = State { stack, cost, code, mem:from.mem.clone(), top:from.top, below:from.below };
+                best.insert_unique(hash,state,|s|rustc_hash::FxBuildHasher.hash_one((&s.stack,&s.mem)));
+            }
         };
         // An operation that is no instruction, a new name for its one
         // operand (the end of a branch's side): where the operand is read
@@ -568,7 +604,7 @@ fn run_past(
                     .collect();
                 offer(&mut best, state, stack, state.cost, Vec::new());
             }
-            let moved = strict.as_ref().map_or(Vec::new(), |strict| {
+            let moved = strict.map_or(Vec::new(), |strict| {
                 arrangements(&state.stack, op, need, strict, opt, false, &state.mem)
             });
             let given = arrangements(&state.stack, op, need, &dup_ok, opt, false, &state.mem);
@@ -762,24 +798,19 @@ fn run_past(
         let next = ops.get(i + 1).filter(|_| opt.deep_hot && opt.hot);
         // Debt can affect only the order, never a lone candidate.
         if best.len() > 1 { Uses::idle(); }
-        let mut ranked: Vec<(u32, State)> = best
-            .into_values()
+        ranked.extend(best.drain()
             .map(|s| {
                 let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
                 (s.cost + debt(&s.stack, need, &soon, opt.idle) + moves, s)
-            })
-            .collect();
-        ranked.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| a.1.stack.cmp(&b.1.stack))
-                .then_with(|| a.1.mem.cmp(&b.1.mem))
-        });
+            }));
+        keep_best(&mut ranked, opt.beam);
         // A place is free once its value was read for the last time.
         ranked
             .iter_mut()
             .for_each(|(_, s)| s.mem.retain(|&(v, _)| need[v as usize] > 0));
-        ranked.truncate(opt.beam);
-        beam = ranked.into_iter().map(|(_, s)| s).collect();
+
+        beam.clear();
+        beam.extend(ranked.drain(..).map(|(_,s)| s));
     }
     Ok(beam)
 }
@@ -792,4 +823,84 @@ pub(super) fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
         }
     }
     need
+}
+
+/// Stack prefixes shared by several final states are charged once.
+fn bytes(found:&Found) -> usize {
+    let mut n=size_of::<((u64,u64),Found)>();
+    let states=match &found.0 {
+        Err(e)=>return n+e.to_string().len(),
+        Ok(states)=>states,
+    };
+    n+=states.capacity()*size_of::<State>();
+    let mut seen=rustc_hash::FxHashSet::default();
+    for s in states {
+        n+=s.stack.capacity()*4+s.mem.capacity()*size_of::<(u32,u16)>();
+        let mut rest=s.code.as_deref();
+        while let Some(c)=rest {
+            if !seen.insert(std::ptr::from_ref(c)) {break;}
+            n+=size_of::<Chunk>()+2*size_of::<usize>()+c.bytes.capacity();
+            rest=c.prev.as_deref();
+        }
+    }
+    n
+}
+
+pub fn found_bytes() -> usize {
+    FOUND.with_borrow(|(_, size)| *size)
+}
+
+// One state per (stack, memory), so the comparison is total. Memory
+// places are released only after selection because they break ties.
+fn keep_best(ranked:&mut Vec<(u32,State)>, width:usize) {
+    let order = |a:&(u32,State),b:&(u32,State)| {
+        a.0.cmp(&b.0).then_with(||a.1.stack.cmp(&b.1.stack)).then_with(||a.1.mem.cmp(&b.1.mem))
+    };
+    if width>0 && ranked.len()>width {ranked.select_nth_unstable_by(width-1,order);}
+    ranked.truncate(width);
+    ranked.sort_unstable_by(order);
+}
+
+#[cfg(test)]
+#[test]
+fn selection_keeps_the_sorted_prefix_including_memory_ties() {
+    let mut seed = 23u32;
+    let mut all = Vec::new();
+    for i in 0..300 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        all.push((seed%4,State{stack:vec![seed%7],cost:i,code:None,mem:vec![(i,0)],top:0,below:0}));
+    }
+    let mut reference = all.clone();
+    reference.sort_by_key(|(score,s)|(*score,s.stack.clone(),s.mem.clone()));
+    for width in [0,1,2,5,16,24,99,300,301] {
+        let mut trial=all.clone();
+        keep_best(&mut trial,width);
+        assert!(trial.iter().map(|x|x.1.cost).eq(reference.iter().take(width).map(|x|x.1.cost)));
+    }
+}
+
+#[test]
+fn debt_matches_the_remaining_reads_map() {
+    let mut r = 7u32;
+    let mut next = || {r=r.wrapping_mul(1664525).wrapping_add(1013904223);r>>8};
+    for len in 0..=64 {
+        for _ in 0..100 {
+            let stack:Vec<_>=(0..len).map(|_| next()%16).collect();
+            let need:Vec<_>=(0..16).map(|_|next()%5).collect();
+            let soon = [next()%16,next()%16];
+            for idle in [false,true] {
+                let mut left = FxHashMap::default();
+                let mut expected=0;
+                for (depth,&v) in stack.iter().rev().enumerate() {
+                    let reads=left.entry(v).or_insert(need[v as usize]);
+                    if *reads==0 && !idle {expected+=if depth==0 {2} else {5};}
+                    *reads=reads.saturating_sub(1);
+                }
+                for v in soon {
+                    if stack.iter().rev().position(|&x|x==v).is_some_and(|n|n>=16) {expected+=100_000;}
+                }
+                assert_eq!(debt(&stack,&need,&soon,idle),expected);
+            }
+        }
+    }
 }

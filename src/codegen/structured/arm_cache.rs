@@ -23,6 +23,16 @@ thread_local! {
 }
 
 impl Uses {
+    pub(in crate::codegen) fn parts(self) -> (u8, usize) {
+        let flags = [self.remat, self.trim, self.either, self.ahead, self.idle, self.strict];
+        (flags.into_iter().enumerate().fold(0, |n,(i,f)| n | ((f as u8) << i)), self.swap)
+    }
+
+    pub(in crate::codegen) fn from_parts(flags: u8, swap: usize) -> Option<Self> {
+        let [remat, trim, either, ahead, idle, strict] = [1,2,4,8,16,32].map(|bit| flags & bit != 0);
+        (flags < 64).then_some(Self { remat, trim, either, ahead, idle, strict, swap })
+    }
+
     pub(in crate::codegen) fn record<T>(f: impl FnOnce() -> T) -> (T, Self) {
         struct Restore(Option<Uses>);
         impl Drop for Restore {

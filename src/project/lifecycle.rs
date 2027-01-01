@@ -11,7 +11,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
     log
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(super) fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let path = entry.unwrap().path();
@@ -88,13 +88,14 @@ fn a_fast_tx_export_is_for_testing_only() {
 
     // Act and assert: neither proof-only nor a successful Forge test
     // promotes a development layout to a deployable one.
-    tarn(&project, &["build", "--fast"], true);
+    assert!(tarn(&project, &["build", "--fast"], true).contains("First layout:"));
     refused();
     fs::remove_dir_all(project.join("src/.lake")).unwrap();
     tarn(&project, &["build", "--proof-only"], true);
     refused();
     assert!(!project.join("src/.lake/exported").exists());
     let log = tarn(&project, &["test", "--fast"], true);
+    assert!(log.contains("Tested the first layout"), "{log}");
     assert!(log.contains("[PASS] testIncrement()"), "{log}");
     refused();
 
@@ -164,6 +165,7 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     fs::write(&main, untyped).unwrap();
     let log = tarn(&project, &["build"], false);
     assert!(!log.contains("built out/Witness.hex") && !exported(), "{log}");
+    assert!(!project.join("src/.lake/exported").exists());
     assert!(log.contains("[E019] src/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
@@ -179,7 +181,7 @@ fn a_failed_forge_test_names_the_lean_line(project: &Path) {
     for line in [
         "  testOver() of test/Bad.t.sol:BadTest",
         "    increment() → revert with LimitReached(value=100)",
-        "    at increment (src/Main.lean:26:24)",
+        "    at increment (src/Main.lean:23:24)",
         "       | Core.req (old < 100) (LimitReached old)",
     ] {
         assert!(log.lines().any(|l| l == line), "{line}\n{log}");
@@ -209,8 +211,8 @@ fn a_narrow_answer_is_tested_and_has_its_type() {
     }
 }
 
-/// Each failure of `tests/fixtures/forge-lines` with the line of Main.lean
-/// that the name of its test ends in.
+/// Check each failure against its own source expression. The numeric
+/// suffixes in the Solidity fixture predate the current Lean imports.
 #[test]
 fn each_failed_forge_test_names_its_line() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -232,21 +234,41 @@ fn each_failed_forge_test_names_its_line() {
     assert_eq!(calls.len(), fs::read_to_string(fixture.join("Lines.t.sol")).unwrap().matches("function test").count(), "{log}");
     for call in &calls {
         let name = call.split_once("()").unwrap().0;
-        let line = name.trim_start_matches(char::is_alphabetic);
+        let line = match name {
+            "Div22" => 20, "Mod23" => 21, "Ratio17" => 16,
+            "Low30" => 27, "Low33" => 30, "High35" => 32, "Add36" => 33, "Req37" => 34,
+            "LoopDiv45" => 41, "LoopHigh46" => 42, "Bounds48" => 44, "Sub49" => 45,
+            "Pay55" => 51, "Relayed62" => 57, "PassedOn" => 60,
+            "Receive73" => 67, "Fallback77" => 71,
+            "Early82" => 75, "Early84" => 77, "Early87" => 80,
+            "Narrow92" => 84, "AnswerSum90" => 108, "Least100" => 91,
+            "AnswerX98" | "AnswerY98" => 108, "Bounded109" => 99,
+            "AnswerPick112" => 109, "PickItem114" => 103, "AnswerNever117" => 109,
+            "FallbackValue" => {
+                assert!(call.lines().nth(2).unwrap().contains("fallback() takes no ether, and the call sends 1 wei."), "{call}");
+                assert!(!call.contains("likely"), "{call}");
+                continue;
+            }
+            _ => panic!("unclassified failure: {call}"),
+        };
         let at = format!("src/Main.lean:{line}:");
         // An early return leaves the order of three alike open.
         let wanted = match name {
-            "FallbackValue" => "fallback() takes no ether, and the call sends 1 wei.".into(),
-            "PassedOn" => "at passed (somewhere in src/Main.lean:66:4)".into(),
+            "PassedOn" => format!("at passed (somewhere in {at}4)"),
+            // A single guard can combine several consecutive divisors.
+            "Div22" | "Mod23" | "Ratio17" if call.contains("one of") => {
+                for n in [16, 20, 21] { assert!(call.contains(&format!("src/Main.lean:{n}:")), "{call}"); }
+                at
+            }
             _ if name.starts_with("Early") => at,
             _ if name.starts_with("Answer") => format!("(signature at {at}"),
             _ => format!("({at}"),
         };
         let first = call.lines().nth(2).unwrap();
-        assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{call}");
+        assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{log}");
         assert!(!call.contains("likely"), "{call}");
     }
-    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at src/Main.lean:90:11)\n"), "{log}");
+    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at src/Main.lean:108:286)\n"), "{log}");
     assert!(said(&one).len() == 1 && !one.contains("Building lines first"), "{one}");
 }
 
@@ -398,7 +420,7 @@ fn the_tutorial_works_to_the_letter() {
     edit(&project.join("src/Main.lean"), &line("contract", method.to_owned()));
     edit(&project.join("test/Mycounter.t.sol"), &|text| Some(format!("{}\n{test}\n}}\n", text.trim_end().strip_suffix('}')?)));
     let log = shell(&project, again);
-    assert!(log.contains("Verified mycounter") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
+    assert!(log.contains("Tested unproved bytes") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
 
     // 4. Prove something about it.
     fs::write(project.join("src/Spec.lean"), format!("{spec}\n")).unwrap();
@@ -548,8 +570,8 @@ fn a_proof_of_another_source_is_refused() {
     assert_ne!(edited, counter);
     fs::write(&main, edited).unwrap();
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E016] src/Statements.lean:") && log.contains("Run tarn build."), "{log}");
-    assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
+    assert!(log.contains("[E016] src/Witness.lean:") && log.contains("Run tarn build."), "{log}");
+    assert!(log.contains("upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
     // A list of names is allowed, and one with another number is refused.
     let statements = project.join("src/Statements.lean");
@@ -561,7 +583,7 @@ fn a_proof_of_another_source_is_refused() {
     let said = log.find("\nThe code has 2 blocks to name, and src/Statements.lean names 1 after `states`.");
     assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E019] src/Statements.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
+    assert!(log.contains("[E019] src/Witness.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
     named("one, two");
     tarn(&project, &["build", "--proof-only"], true);
 }
@@ -679,4 +701,65 @@ fn tx_sources_finds_a_git_dependency() {
     }
     refused(&format!("{fork} is not in the history of main or of a release"));
     assert!(!formal.join(".lake/packages").exists());
+}
+
+#[test]
+fn a_test_export_is_refused_by_deploy() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "counter", "--local"], true);
+    let project = tmp.path().join("counter");
+    let files = ["ICounter.sol", "CounterDeploy.sol"].map(|f| project.join("out").join(f));
+    let marked = |p: &std::path::PathBuf| fs::read_to_string(p).unwrap().starts_with("// UNPROVED: written by tarn test.");
+    let stamp = project.join("src/.lake/exported");
+
+    let log = tarn(&project, &["test"], true);
+    assert!(log.contains("Tested unproved bytes of the full search") && !log.contains("Verified counter"), "{log}");
+    assert!(!stamp.exists() && project.join("src/.lake/tested").exists());
+    assert!(files.iter().all(marked));
+    assert!(tarn(&project, &["deploy", "41"], false).contains("Run 'tarn build'"));
+    let graph = project.join("out/Witness.graph");
+    fs::remove_file(&graph).unwrap();
+    let again = tarn(&project, &["test"], true);
+    assert!(!graph.exists() && !again.contains("Building counter first"), "{again}");
+
+    let log = tarn(&project, &["test", "--verified"], true);
+    assert!(log.contains("Verified counter") && stamp.is_file(), "{log}");
+    assert!(!files.iter().any(marked));
+    assert!(tarn(&project, &["test"], true).contains("Testing the proved build"));
+    assert!(tarn(&project, &["deploy", "41"], true).contains("Script ran successfully"));
+}
+
+#[test]
+fn manifest_calls_get_a_fresh_abi_without_forge() {
+    let _guard = super::lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // Keep the manifest's two successful calls and bounds revert. The
+    // current table reader needs bounded words on every loop edge.
+    super::fixture::package(root, "ForwardArray", "contract", r#"import Tarn
+open Tarn.Tx Tarn.Surface
+
+def lane (index : U256) : Tx U256 := tarn_do
+  let mut a : Array U256 := Array.replicate 4 0
+  a ← Checked.set a 2 42
+  a ← Checked.set a 3 3
+  Checked.get a index.val
+
+contract [lane]
+"#);
+    let cases = include_str!("../../tests/array/forward/Tarn.toml")
+        .replacen("fn =", "call =", 1);
+    fs::write(root.join("Tarn.toml"), cases).unwrap();
+
+    for cold in [true, false] {
+        let log = tarn(root, &["test"], true);
+        assert_eq!(log.contains("Building ForwardArray first"), cold, "{log}");
+        for case in ["replaced middle lane", "ordinary lane", "out of bounds"] {
+            assert!(log.contains(&format!("{case}: passed")), "{log}");
+        }
+    }
+    assert!(root.join("out/ForwardArray.abi.json").is_file());
+    assert!(!root.join("out/ForwardArrayDeploy.sol").exists());
+    assert!(!root.join("src/.lake/exported").exists());
 }

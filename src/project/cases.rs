@@ -318,6 +318,20 @@ pub(super) fn resolve(cases: &mut [Case], abi: &[serde_json::Value]) -> Result<(
 }
 
 impl Project {
+    /// Bind both export stamps to the bytes the optimizer actually saw.
+    /// Proof-only and deployment checks may have no loaded cases. A missing
+    /// file there must stay distinct from an empty input without blocking
+    /// the replay of a proof that needs no optimizer inputs.
+    pub(super) fn case_inputs(&self, key: &mut cache::Key, root: &Path, limit: usize) {
+        key.add(limit.to_le_bytes());
+        for case in self.test.iter().chain(&self.profiled) {
+            let Some(path) = &case.calldata_file else { continue };
+            let data = case.calldata.clone().or_else(|| read_calldata(root, path).ok().map(Into::into));
+            key.add([data.is_some() as u8]);
+            if let Some(bytes) = data { key.add(bytes); }
+        }
+    }
+
     pub(super) fn validate_cases(&mut self) -> Result<()> {
         if self.test.iter().any(|c| c.weight.is_some()) {
             return Err("weight belongs on [[profile]]".into());
@@ -334,6 +348,18 @@ impl Project {
                 .ok_or("total [[profile]] weight overflow")?;
         }
         self.test.iter().chain(&self.profiled).try_for_each(Case::validate)
+    }
+
+    /// Named manifest calls need the table even without a Forge project.
+    /// Bind just the ABI to the test stamp, without a deployment library.
+    pub(super) fn write_case_abi(&self) -> Result<()> {
+        if self.test.iter().any(|c| c.function.is_some()) {
+            let report = inspect::interface(&self.entry, self.constructor.as_deref())?;
+            let (abi, _) = interface::abi(&report, self.constructor.is_some())?;
+            let file = Path::new("../out").join(&foundry::tx_files(&self.name)[0]);
+            write_new(file, serde_json::to_string_pretty(&abi)? + "\n")?;
+        }
+        Ok(())
     }
 
     pub(super) fn run_cases(&self, code: &[u8]) -> Result<()> {
@@ -372,6 +398,35 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_fingerprints_track_file_contents_and_the_effective_split_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let file = root.join("call.bin");
+        for table in ["test", "profile"] {
+            let mut p: Project = toml::from_str(&format!(
+                "name='p'\n[[{table}]]\nname='case'\ncalldata_file='call.bin'"
+            )).unwrap();
+            let fingerprint = |p: &Project, limit| {
+                let mut key = cache::Key::default();
+                p.case_inputs(&mut key, &root, limit);
+                key.digest()
+            };
+            fs::write(&file, [1, 2]).unwrap();
+            let before = fingerprint(&p, 520);
+            let load = |p: &mut Project| {
+                p.test.iter_mut().chain(&mut p.profiled).next().unwrap().load(&root).unwrap();
+            };
+            load(&mut p);
+            assert_eq!(fingerprint(&p, 520), before);
+            assert_ne!(fingerprint(&p, 521), before);
+            fs::write(&file, [1, 3]).unwrap();
+            assert_eq!(fingerprint(&p, 520), before, "use the loaded snapshot");
+            load(&mut p);
+            assert_ne!(fingerprint(&p, 520), before);
+        }
+    }
 
     #[test]
     fn a_mismatch_says_what_was_expected_and_what_came() {

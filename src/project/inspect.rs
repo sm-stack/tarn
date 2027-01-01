@@ -28,6 +28,11 @@ pub(super) fn tx(module: &str, entry: Option<&str>) -> Result<()> {
     tx_abi(module, &report).map(|_| ())
 }
 
+pub(super) fn interface(entry: &str, create: Option<&str>) -> Result<String> {
+    let arg = create.map_or("none".into(), |name| format!("(some \"{name}\".toName)"));
+    tx::probe(&["+Main"], &format!("TxProbe.«interface» \"{entry}\".toName {arg}"))
+}
+
 pub(super) fn tx_tables(module: &str, entry: Option<&str>) -> Result<String> {
     let target = entry.map(|name| format!(" \"{name}\".toName")).unwrap_or_default();
     tx::probe(&[&format!("+{module}")], &format!("TxProbe.inspect \"{module}\".toName{target}"))

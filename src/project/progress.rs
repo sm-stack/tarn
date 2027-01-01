@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     io::{BufRead, BufReader, IsTerminal, Read},
-    process::Stdio,
+    process::{Child, Stdio},
     time::{Duration, Instant},
 };
 
@@ -165,6 +165,22 @@ fn own_notes(errors: &str) -> String {
     errors.split_inclusive('\n').filter(|line| !note(line.trim_end())).collect()
 }
 
+/// Keep a single status line even when several sibling builds finish
+/// between two reads of the Lake log.
+pub(super) fn sibling(target: &str) -> Result<()> {
+    if !std::io::stderr().is_terminal() { return lake_build(&[target]).map(drop); }
+    static ACTIVE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let update = |start| {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if start { active.push(target.to_owned()); } else { active.retain(|s| s != target); }
+        eprint!("\r\x1b[2K{:.100}", active.join("  "));
+    };
+    update(true);
+    let result = build_in(Path::new("."), &[target], true).map(drop);
+    update(false);
+    result
+}
+
 /// `lake build`, with each module as it is done: in place on a terminal and a
 /// line now and then in a log. Returns the log. The error is that of
 /// `run_command`, with the lines of the log that `own_lines` keeps.
@@ -173,11 +189,33 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
 }
 
 pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
+    build_in(dir, targets, false)
+}
+
+fn build_in(dir: &Path, targets: &[&str], sibling: bool) -> Result<String> {
     let mut cmd = lake_command();
     cmd.current_dir(dir);
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
-    let mut stderr = child.stderr.take().ok_or("lake has no standard error")?;
+    read_build(&cmd, &mut child, sibling)
+}
+
+/// Dropping a Child alone leaves it running. Keep the lane occupied until
+/// Lake exits, even if a pipe fails or the stderr reader unwinds.
+struct Reap<'a>(&'a mut Child);
+
+impl Drop for Reap<'_> {
+    fn drop(&mut self) {
+        // A successful wait is cached by Child and makes kill a no-op.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn read_build(cmd: &Command, child: &mut Child, sibling: bool) -> Result<String> {
+    let child = Reap(child);
+    let mut stderr = child.0.stderr.take().ok_or("lake has no standard error")?;
+    let mut lines = BufReader::new(child.0.stdout.take().ok_or("lake has no standard output")?);
     // Read apart, or a full pipe would stop Lake.
     let errors = std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -188,13 +226,13 @@ pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
     let mut log = Vec::new();
     let mut shown = false;
     let mut last = Instant::now();
-    let mut lines = BufReader::new(child.stdout.take().ok_or("lake has no standard output")?);
     loop {
         let start = log.len();
         if lines.read_until(b'\n', &mut log)? == 0 {
             break;
         }
         let Some(step) = step(&String::from_utf8_lossy(&log[start..])) else { continue };
+        if sibling { continue; }
         if terminal {
             eprint!("\r\x1b[2K{step:.70}");
             shown = true;
@@ -208,7 +246,7 @@ pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
     }
     let errors = errors.join().map_err(|_| "cannot read the errors of lake")??;
     let log = String::from_utf8_lossy(&log);
-    let status = child.wait()?;
+    let status = child.0.wait()?;
     if status.success() {
         return Ok(log.into_owned());
     }
@@ -219,6 +257,19 @@ pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_failure_stops_and_reaps_the_lake_child() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30").stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+
+        let err = read_build(&cmd, &mut child, true).unwrap_err();
+        assert_eq!(err.to_string(), "lake has no standard output");
+        assert_eq!(child.try_wait().unwrap().unwrap().signal(), Some(9));
+    }
 
     #[test]
     fn progress_is_the_modules_that_were_built() {

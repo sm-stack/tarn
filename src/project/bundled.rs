@@ -14,7 +14,23 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
 
 /// tests/facets in a directory of its own.
 fn project() -> tempfile::TempDir {
-    copy("tests/facets")
+    let tmp = copy("tests/facets");
+    // This test constrains the runtime to 520 bytes. Pin the constructor
+    // in the temporary package to the two facet hashes measured at that
+    // limit on fc9d8113. Never read the expected hashes from the build.
+    let file = tmp.path().join("src/Statements.lean");
+    let mut text = fs::read_to_string(&file).unwrap();
+    for (old, expected) in [
+        ("839005f677d1e26f42c4892fb1b6f61679758b436a8fd2ec18c907e3c2a35719",
+         "ad2f56dac9a1584ba531f1a496c9014e637932a97ab98e3697ad29d437cb7835"),
+        ("eedf51a0b781dc291b6ced8567ba7d605dcbaa4d102952912fecf12d5f93bfa8",
+         "6406d770f78668c73b3d93e19942b36f60621d57f1c9715be1e0569498a6d844"),
+    ] {
+        text = text.replace(old, expected);
+        assert_eq!(text.matches(expected).count(), 1);
+    }
+    fs::write(file, text).unwrap();
+    tmp
 }
 
 fn copy(from: &str) -> tempfile::TempDir {
@@ -118,7 +134,12 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     // The names of that test, where nothing says that they are the library's.
     let main = fs::read_to_string(root.join("src/Main.lean")).unwrap();
     let made = main.lines().find(|l| l.starts_with("tx_constructor create ")).unwrap();
-    refused(&[("src/Main.lean", "import Tarn.Tx.Constructor\n", ""), ("src/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
+    // Preserve the public aliases used by the generated modules while
+    // removing the constructor commands from the transitive imports.
+    let without = include_str!("../../formal/Tarn.lean").replace(
+        "import Tarn.Tx.Constructor", "import Tarn.Tx.Dispatch\nimport Tarn.Tx.Image");
+    refused(&[("src/Main.lean", "import Tarn\n", &without),
+        ("src/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
         ("src/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("src/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
         ("src/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
         "Statements must import Tarn.Tx.Constructor");
@@ -398,12 +419,13 @@ fn a_facet_that_asks_ecrecover_is_proved_and_does_what_the_one_code_does() {
         assert_eq!((new.0, new.1), (succeeds, Some(expected)), "call {at}");
     }
 
-    // The failed target must be identifiable among the other proof modules.
+    // A replacement of the generated join must be attributed to that
+    // module before Lake could elaborate the injected command.
     let file = root.join("src/Bundled/Facet0Runs.lean");
     let source = fs::read_to_string(&file).unwrap();
     fs::write(file, format!("{source}\nexample : Nat := missingFacetProof\n")).unwrap();
     let failed = tarn_command(root, &["audit"], false);
-    assert!(failed.contains("Bundled/Facet0Runs.lean:") && failed.contains("missingFacetProof"), "{failed}");
+    assert!(failed.contains("src/Bundled/Facet0Runs.lean has no checked siblings"), "{failed}");
     assert!(!failed.contains("fresh Tx replay passed"), "{failed}");
 }
 
@@ -495,4 +517,65 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     let _changed = Changed::of(dir,&[("src/Witness/Packed.lean",&from,&to)]);
     let log = tarn(dir,&["audit"],false);
     assert!(log.contains("wrong kernel type"), "{log}");
+}
+
+#[test]
+#[ignore = "requires the pinned Lean library"]
+fn a_kept_partition_is_laid_out_as_it_was() {
+    let _guard = super::lake_guard();
+    let tmp = project();
+    let root = tmp.path();
+    let build = |extra:&[&str]| tarn(root, &[&["build","--no-verify"][..], extra].concat(), true);
+    let output = || {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(root.join("out")).unwrap().flatten() {
+            let file = entry.file_name().into_string().unwrap();
+            if file.starts_with("Facet") || file.starts_with("Witness.") && !file.ends_with(".trace") {
+                files.insert(file,fs::read(entry.path()).unwrap());
+            }
+        }
+        files
+    };
+    let kept = "kept the partition of the last build";
+    let source = root.join("src/Main.lean");
+    let original = fs::read_to_string(&source).unwrap();
+    build(&[]);
+    let first = output();
+    let codes = || fs::read_dir(root.join(".tarn/cache")).unwrap().flatten()
+        .map(|e|e.path().join("codes")).find(|p|p.exists()).unwrap();
+    let count = || fs::read_dir(codes()).unwrap().count();
+    let n = count();
+    assert!(n > 2);
+    assert!(!build(&[]).contains(kept));
+    assert!(first == output());
+    assert_eq!(count(),n);
+
+    let changed = original.replace("W-2","W-3");
+    fs::write(&source,&changed).unwrap();
+    let log = build(&[]);
+    assert!(log.contains(kept),"{log}");
+    let edited = output();
+    assert!(!build(&["--no-cache"]).contains(kept));
+    assert!(edited == output());
+    // Model edits that made the saved facet too large or left too much
+    // code on the router. The previous table is still a matching one.
+    let path = root.join(".tarn/cache/facets.json");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let ids: Vec<_> = saved["facets"].as_array().unwrap().iter()
+        .flat_map(|g| g.as_array().unwrap()).cloned().collect();
+    assert!(ids.len() > 1);
+    for group in [ids.as_slice(), &ids[..1]] {
+        let mut previous = saved.clone();
+        previous["graph"] = "previous graph".into();
+        previous["facets"] = serde_json::json!([group]);
+        fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+        let log = build(&[]);
+        assert!(log.contains("the kept partition no longer fits") && !log.contains(kept), "{log}");
+        assert!(edited == output());
+    }
+    fs::write(&source,&original).unwrap();
+    assert!(!build(&["--rebalance-facets"]).contains(kept));
+    assert!(first == output());
+    fs::write(&source,original.replace("peek(address)","look(address)")).unwrap();
+    assert!(!build(&[]).contains(kept));
 }

@@ -122,7 +122,10 @@ impl<'a> Trials<'a> {
 
     /// The next layout for `worker`, from the last to the first, and the slot
     /// to hold while it makes it. The first worker has that of the process.
-    pub(super) fn next(&self, worker: usize) -> Option<(usize, Option<File>)> {
+    pub(super) fn next(&self, worker: usize) -> Option<(usize, Option<Permit>)> {
+        let mut permit = if worker == 0 { None } else {
+            Some(Permit::take(super::Analysis::workers())?)
+        };
         let slot = match self.pool.filter(|_| worker > 0) {
             Some(pool) => loop {
                 if self.over() { return None; }
@@ -135,7 +138,8 @@ impl<'a> Trials<'a> {
             None => None,
         };
         if self.over() { return None; }
-        Some((self.all.checked_sub(1 + self.begun.fetch_add(1, SeqCst))?, slot))
+        if let Some(p) = &mut permit { p._file = slot; }
+        Some((self.all.checked_sub(1 + self.begun.fetch_add(1, SeqCst))?, permit))
     }
 }
 
@@ -190,13 +194,27 @@ mod tests {
             let log = File::options().append(true).open(log).unwrap();
             join().unwrap();
             let trials = Trials::new(12);
-            std::thread::scope(|scope| for worker in 0..super::super::Analysis::workers() {
-                let (trials, mut log) = (&trials, &log);
-                scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
-                    log.write_all(b"+").unwrap();
-                    std::thread::sleep(Duration::from_millis(15));
-                    log.write_all(b"-").unwrap();
-                });
+            let layout = |mut file: &File| {
+                file.write_all(b"+").unwrap();
+                std::thread::sleep(Duration::from_millis(15));
+                file.write_all(b"-").unwrap();
+            };
+            std::thread::scope(|scope| {
+                // The first process has room for a variant. Its permit and
+                // the nested uniform workers must count against the same cap.
+                if let Some(worker) = Variant::reserve() {
+                    assert!(trials.next(0).is_some());
+                    let log = &log;
+                    scope.spawn(move || worker.run(|| layout(log)));
+                } else {
+                    assert_ne!(log.metadata().unwrap().len(), 0);
+                }
+                for worker in 0..super::super::Analysis::workers() {
+                    let (trials, log) = (&trials, &log);
+                    scope.spawn(move || while let Some((_, _slot)) = trials.next(worker) {
+                        layout(log);
+                    });
+                }
             });
             return;
         }
@@ -273,4 +291,99 @@ mod tests {
         assert!(panicked);
         assert_eq!(begun, 1);
     }
+}
+
+// The caller owns the process slot. A variant lends its own slot to lane
+// zero of a nested uniform search while it joins that search. Extra lanes
+// never wait for a permit held by a joining caller.
+static EXTRA: AtomicUsize = AtomicUsize::new(0);
+pub struct Permit { _file: Option<File> }
+impl Drop for Permit {
+    fn drop(&mut self) { EXTRA.fetch_sub(1,SeqCst); }
+}
+impl Permit {
+    fn take(max:usize) -> Option<Self> {
+        EXTRA.try_update(SeqCst,SeqCst,|n|(n+1<max).then_some(n+1)).ok()?;
+        Some(Self{_file:None})
+    }
+}
+
+pub struct Variant {
+    permit: Permit,
+    parts: Vec<crate::graph::PartList>,
+    count: bool,
+}
+
+pub struct Changes {
+    parts: Vec<crate::graph::PartList>,
+    counts: Option<super::repeats::Counts>,
+    effort: crate::effort::Effort,
+}
+
+impl Changes {
+    pub fn merge(self) {
+        crate::graph::Parts::intern(&self.parts);
+        if let Some(c) = self.counts { c.merge(); }
+        crate::effort::layouts(self.effort.layouts);
+        crate::effort::sums(self.effort.sums);
+    }
+}
+
+impl Variant {
+    pub fn reserve() -> Option<Self> {
+        if crate::effort::limited() { return None; }
+        let mut permit = Permit::take(super::Analysis::workers())?;
+        if let Some(pool) = pool() { permit._file = Some(pool.more().ok()??); }
+        Some(Self{permit,parts:crate::graph::Parts::since(0), count:super::counting()})
+    }
+
+    /// Run on a fresh scoped thread. Only linked results, never thread-local
+    /// part indices, may leave the worker.
+    pub fn run<T>(self, f:impl FnOnce()->T) -> (T, Changes) {
+        let _permit = self.permit;
+        crate::graph::Parts::intern(&self.parts);
+        if self.count {super::start_counting();}
+        let value = f();
+        (value, Changes {parts:crate::graph::Parts::since(self.parts.len()),
+            counts:super::repeats::take_counts(),effort:crate::effort::done()})
+    }
+}
+
+
+pub fn host_ram_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()?;
+        if output.status.success() {
+            return std::str::from_utf8(&output.stdout)
+                .ok()?
+                .trim()
+                .parse()
+                .ok();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mem = fs::read_to_string("/proc/meminfo").ok()?;
+        let total = mem.lines().find_map(|s| s.strip_prefix("MemTotal:"))?;
+        return total
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1024);
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+pub(super) fn default_workers() -> usize {
+    static CAP: OnceLock<usize> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        let limit = if host_ram_bytes().is_some_and(|n| n >= 32 << 30) { 8 } else { 4 };
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(limit))
+    })
 }

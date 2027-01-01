@@ -37,6 +37,7 @@ fn locate() -> Result<PathBuf> {
 }
 
 pub(super) fn run() -> Result<()> {
+    cache::describe(Path::new(".tarn/cache"));
     let mut failed = false;
     let in_project = Path::new("Tarn.toml").exists();
     let release_pin = release().filter(|_| !in_project);

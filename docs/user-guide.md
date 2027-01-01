@@ -155,9 +155,15 @@ too, and adds the frames of every case with their gas.
 
 ### Test a stateful project
 
-With a contract with storage, `tarn test` runs `forge test`. It builds and proves the
-contract first if the source changed since the last build, so the tests are
-always of proved bytes. The source is `Tarn.toml` and what `Main.lean` and
+For a contract with storage, `tarn test` reuses a current proved build. After
+an edit it runs the full optimizer and tests the resulting bytes without a
+proof. Projects with manifest cases can run them directly in revm. For Forge
+tests the new Solidity export says UNPROVED. Run `tarn test --verified` to
+require a proof or `tarn build` to replace the export before deployment.
+`tarn test --fast` uses only the first layout, so gas and size may differ.
+See [incremental builds](design/incremental.md) for cache controls.
+
+The source is `Tarn.toml` and what `Main.lean` and
 `Statements.lean` import. An edit of a Spec that they do not import asks for no
 build, and `tarn test` does not check that Spec either. What follows `--` goes to Forge, `--trace` is its
 `-vvvv` and `--fuzz N` its `--fuzz-runs N`:
@@ -1225,9 +1231,11 @@ build, and it is no key of `Tarn.toml`: it belongs to the machine. It does not b
 the proof of the frames that the manifest asks for.
 
 If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
-the layout searches, which take the CPUs up to eight. A stateful project has no
-`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
-a stateful contract of 8 KB or more goes over several modules by itself, so that no
+the layout searches. Stateful projects use `TARN_JOBS` for the optimizer.
+They have no `-j` or `--trial-memory`. Set `LEAN_NUM_THREADS` to limit their
+parallel proof checks. See [worker limits](design/incremental.md#worker-limits).
+
+The proof of a stateful contract of 8 KB or more goes over several modules by itself, so that no
 Lean process keeps all of it: `tarn build` writes them as `src/Witness/`, and
 `src/Statements.lean` stays as it is. A contract that is split into a router and
 facets is divided by those instead and has no `Witness/Part1.lean`. Put no file of

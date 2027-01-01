@@ -756,3 +756,92 @@ fn tx_schedules_match_across_worker_counts() {
     assert!(trace.contains("first layout") && !trace.contains("each method"));
     assert!(!dir.join("1/Witness.lean").exists());
 }
+
+#[test]
+fn a_warm_whole_code_is_the_cold_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, "effect Param(0) -\nW 4\nU 0\neffect SStore 0 1 2\neffect Back 3\nO 4\n").unwrap();
+    let cache = root.join("cache");
+    let run = |name: &str, cached: bool, verify: bool, scout: &str| {
+        let out = root.join(name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("lean").arg(&graph).arg(&out).args(["Witness", "--scout", scout])
+            .env_remove("TARN_TIME").env_remove("TARN_CACHE");
+        if cached { command.env("TARN_CACHE", &cache); }
+        if verify { command.env("TARN_CACHE_VERIFY", "1"); }
+        let log = command.output().unwrap();
+        assert!(log.status.success(), "{log:?}");
+        let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+            let e = e.unwrap();
+            (e.file_name(), fs::read(e.path()).unwrap())
+        }).collect();
+        (files, log.stdout, log.stderr)
+    };
+    for (i, limit) in ["24576", "1"].into_iter().enumerate() {
+        let cold = run(&format!("cold{i}"), false, false, limit);
+        assert_eq!(cold, run(&format!("first{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("warm{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("verified{i}"), true, true, limit));
+    }
+    assert_eq!(fs::read_dir(cache.join("codes")).unwrap().count(), 2);
+}
+
+#[test]
+fn variants_side_by_side_give_the_serial_trace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("main.graph");
+    fs::write(&graph,"effect Param(0) -\nW 4\nW 36\nU 0\nwadd 1 3\neffect SStore 0 4 2\neffect Back 5\nO 6\n").unwrap();
+    let mut first = None;
+    for cached in [false,true] {
+        for jobs in ["1","2","4","8"] {
+            let out = root.join(format!("{cached}{jobs}"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            command.arg("lean").arg(&graph).arg(&out).args(["Witness","--runs","2000","--fit","24576"])
+                .env("TARN_TIME","1").env("TARN_JOBS",jobs).env_remove("TARN_CACHE");
+            if cached { command.env("TARN_CACHE",root.join("cache")).env("TARN_CACHE_VERIFY","1"); }
+            let log = command.output().unwrap();
+            assert!(log.status.success(), "{log:?}");
+            let trace=String::from_utf8(log.stdout).unwrap().lines().filter(|l|!l.contains("[time]") && !l.contains("[probe]")).collect::<Vec<_>>().join("\n");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            let output=(files,trace);
+            assert_eq!(first.get_or_insert_with(||output.clone()),&output);
+        }
+    }
+}
+
+#[test]
+fn a_stretch_from_disk_is_the_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, include_str!("../regression/wide.graph")).unwrap();
+    let mut first = None;
+    for jobs in ["1", "4"] {
+        for mode in ["off", "cold", "warm"] {
+            let out = root.join(format!("{jobs}-{mode}"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            cmd.arg("lean").arg(&graph).arg(&out)
+                .args(["Witness", "--verify-ir", "--beam", "2", "--moves", "3", "--again", "0"])
+                .env_remove("TARN_CACHE").env("TARN_TIME", "1").env("TARN_JOBS", jobs);
+            if mode != "off" { cmd.env("TARN_CACHE", root.join(jobs)); }
+            if mode == "warm" { cmd.env("TARN_CACHE_VERIFY", "1"); }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|entry| {
+                let e = entry.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            assert!(first.get_or_insert_with(|| files.clone()) == &files, "{jobs} {mode}");
+            if mode == "warm" {
+                let log = String::from_utf8(result.stdout).unwrap();
+                assert!(log.contains("stretch hits=") && !log.contains("stretch hits=0 "), "{log}");
+            }
+        }
+    }
+}
