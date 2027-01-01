@@ -163,7 +163,7 @@ fn selected(text: &str, limit: usize) -> Option<(Structured, Outlined)> {
         remote_frame: Some(0),
         ..Default::default()
     };
-    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, false)
+    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, &mut [])
         .map(|(b, o, _)| (b, o))
 }
 
@@ -302,7 +302,7 @@ fn a_remote_array_cut_leaves_the_two_local_sites_in_the_owner() {
         ..Default::default()
     };
     let Some((caller, outline, Some(plan))) =
-        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, false)
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [])
     else {
         panic!("expected a returning deployment below {limit} bytes");
     };
@@ -463,7 +463,7 @@ fn only_closed_raw_callers_can_share_a_local_frame() {
         ..Default::default()
     };
     let eligible = |g: &FGraph, opt: &Options| {
-        Structured::local_procedures(g, &p.outputs, &text, opt, None, false).is_some()
+        Structured::local_procedures(g, &p.outputs, &text, opt, None, &mut []).is_some()
     };
     assert!(!eligible(&p.graph, &opt));
     opt.remote_frame = Some(0);
@@ -524,4 +524,100 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
         attempts > 1
     });
     assert_eq!(attempts, 2);
+}
+
+fn pressure_window(local: bool, live: usize) -> String {
+    use std::fmt::Write;
+    let mut text = String::from(
+        "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n",
+    );
+    let mut prev = 3;
+    let mut hints = String::new();
+    for k in 0..3 {
+        let first = text.lines().count();
+        if k != 1 {
+            writeln!(hints, "PROC HELD 7 {k} 0 {first}").unwrap();
+            writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
+            prev = first + 1;
+        }
+        if (k != 1) == local {
+            // No read dies before the last one, so this frame needs
+            // memory below its array even with all reachable DUPs.
+            let start = text.lines().count();
+            for i in start..start + live {
+                writeln!(text, "effect Peek {prev} 1").unwrap();
+                prev = i;
+            }
+            let mut sum = prev;
+            for i in start..prev {
+                writeln!(text, "wadd {sum} {i}").unwrap();
+                sum += 1;
+            }
+            if k == 1 {
+                writeln!(hints, "PROC ARRAY 3 {} 1 {start}", live + 1).unwrap();
+            } else {
+                writeln!(text, "wadd {sum} {first}").unwrap();
+                sum += 1;
+            }
+            writeln!(text, "effect Put {prev} 1 {sum}").unwrap();
+            prev = sum + 1;
+        } else if k == 1 {
+            writeln!(hints, "PROC ARRAY 3 1 {} {}", live + 2, first + 1).unwrap();
+            writeln!(text, "U 7\neffect Put {prev} 1 {first}").unwrap();
+            prev = first + 1;
+        }
+    }
+    writeln!(text, "effect Return {prev}\nO {}", prev + 1).unwrap();
+    text + &hints
+}
+
+#[test]
+fn scratch_only_local_trial_does_not_preempt_another_deployment() {
+    // With sixteen live reads only the extra local link forces spills.
+    // Cutting the whole run into an array account still fits as drawn.
+    let text = pressure_window(true, 16) + "PROC ARRAY 3 37\n";
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let mut room = [0];
+    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    assert!(result.is_none());
+    assert!(room[0] > 0);
+    let (caller, remote) = Structured::array_procedure(&p.graph, &p.outputs, &text, &opt).unwrap();
+    assert!(caller.under.is_empty());
+    assert_eq!(remote.procedures.len(), 1);
+}
+
+#[test]
+fn mixed_placement_reports_a_remote_child_with_insufficient_scratch() {
+    mixed_retry(pressure_window(false, 24));
+}
+
+#[test]
+fn mixed_placement_preserves_a_local_child_request() {
+    mixed_retry(pressure_window(true, 16));
+}
+
+fn mixed_retry(text: String) {
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let g = &p.graph;
+    let root = p.outputs[0];
+    let group = discover::groups(g, root, &opt).remove(0);
+    let child = Child::compile(g, group, &opt).unwrap();
+    let mut room = [0];
+    let result = placement::split(g, root, &text, &[child], &opt, &mut room);
+    assert!(result.is_none());
+    assert!(room[0] > 0);
 }

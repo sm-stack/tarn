@@ -542,6 +542,10 @@ impl Kernel {
         let mut under = vec![0; self.source.graph.opens()];
         if opens != under.len() { return; }
         for raise in &built.under { under[raise.buffer] = raise.base; }
+        Self::request_room(&under, label);
+    }
+
+    fn request_room(under: &[usize], label: &str) {
         let under = under.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
         trace!("  [{label}] room for the words kept below the buffers: {under}");
         variants::room(under + "\n");
@@ -1117,17 +1121,13 @@ struct ProcedureLayout {
 // Local cuts and their sidecar always refer to the complete source
 // entry, even if a competing inline trial rewrote the scalar graph.
 fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Option<&codegen::Structured>,
-    redraw: bool) -> Option<ProcedureLayout> {
+    room: &mut [usize]) -> Option<ProcedureLayout> {
     let source = &kernel.source;
     let (built, outline, remote) = codegen::Structured::local_procedures(
-        &source.graph, &source.outputs, text, opt, inline, redraw)?;
+        &source.graph, &source.outputs, text, opt, inline, room)?;
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
     let mut words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
     if !built.foot_tests { words.omit_foot_tests(); }
-    if !built.under.is_empty() {
-        kernel.asks_room(&built, source.graph.opens(), "local");
-        refuse_layout("local", "the local frame needs more room below a buffer".into());
-    }
     let deployment = if let Some(plan) = remote {
         let (witness, _) = plan.witness(&built, "").ok()?;
         Some((plan.root, witness))
@@ -1139,7 +1139,7 @@ fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Opt
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
 fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
-    inline: Option<&codegen::Structured>, deployed: bool, rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
+    inline: Option<&codegen::Structured>, defer: bool, rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
     if opt.marked { return None; }
     let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
     let source = &kernel.source;
@@ -1149,7 +1149,7 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
     };
     // Redrawing the source discards any deployment already selected.
     if let Some((built, outline)) = codegen::Structured::effect_procedures(
-        &source.graph, &source.outputs, sites, opt, kernel.profile.as_ref(), !deployed,
+        &source.graph, &source.outputs, sites, opt, kernel.profile.as_ref(), !defer,
     ) {
         if let Some(old) = fits {
             if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
@@ -1169,7 +1169,7 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
     let (built, plan) = match split {
         Ok(fit) => fit,
         // Keep the original graph and any request for room available.
-        Err(_) if map.is_some() || inline.is_some() || deployed => return None,
+        Err(_) if map.is_some() || inline.is_some() || defer => return None,
         Err(why) => {
             if why.measured {
                 if let Some(path) = ROOM.get() { remove(path); }
@@ -1188,7 +1188,7 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
 /// A caller may have no inline schedule. Each copy has its own word
 /// numbering, so move the winning code, site map and certificate together.
 fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen::Options,
-    inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
+    inline: Option<&codegen::Structured>, defer: bool) -> Option<ProcedureLayout> {
     if sites.is_empty() { return None; }
     use codegen::ProcedureTrial::{All, Cold, Declared, Leaves, Substantial};
     let better = |new: &codegen::Structured, old: &codegen::Structured| {
@@ -1268,7 +1268,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
     }
     // A callee owns its scratch while the caller is suspended.
     // Request a fresh drawing only if that candidate still wins.
-    if winner.as_ref().is_some_and(|choice| choice.deployment.is_some()) { return winner; }
+    if defer || winner.as_ref().is_some_and(|choice| choice.deployment.is_some()) { return winner; }
     let incumbent = winner.as_ref().map(|choice| &choice.built).or(inline);
     if let Some(new) = redraw.filter(|new| incumbent.is_none_or(|old| better(new, old))) {
         kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
@@ -1472,13 +1472,21 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let inline = layout.as_ref().map(|(built, _)| built);
+        // Local sharing may need higher buffers. Finish the search for
+        // a deployable alternative before requesting a new drawing.
+        let mut room = if deployment.is_none() && !kernel.source.graph.held_args.is_empty() {
+            vec![0; kernel.source.graph.opens()]
+        } else { vec![] };
+        let local = local_layout(&kernel, &text, opt, inline, &mut room);
+        if local.is_some() { remove(&sidecar); }
+        let retry = room.iter().any(|&n| n > 0);
         let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>| {
-            let words = procedure_layout(entry, sites, opt, inline);
+            let words = procedure_layout(entry, sites, opt, inline, retry);
             // Compare whole schedules. A split keeps the source intervals
             // for its children even if its caller uses a modular rewrite.
             let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
             let deployed = words.as_ref().is_some_and(|p| p.deployment.is_some());
-            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed, map.map(|ids| (&kernel.source, ids)));
+            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed || retry, map.map(|ids| (&kernel.source, ids)));
             match (words, combined) {
                 (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
                     && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),
@@ -1496,16 +1504,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             if std::path::Path::new(&sidecar).exists() { return None; }
             choose(&kernel, &sites, None)
         };
-        let local = || {
-            let chosen = local_layout(&kernel, &text, opt, inline, deployment.is_none())?;
-            remove(&sidecar);
-            Some(chosen)
-        };
-        if let Some(chosen) = local().or_else(rewritten).or_else(original) {
+        if let Some(chosen) = local.or_else(rewritten).or_else(original) {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));
             layout = Some((chosen.built, chosen.words));
+        } else if retry {
+            Kernel::request_room(&room, "local");
+            refuse_layout("local", "the local frame needs more room below a buffer".into());
         }
     }
     let (mut built, lowered) = layout.unwrap_or_else(|| {
@@ -2386,10 +2392,10 @@ fn procedures_can_supply_the_first_feasible_layout() {
     let kernel = Kernel::of(tarn::graph::parse(&text), sharing(&[]));
     let sites = codegen::WordSite::read(&text);
     let opt = codegen::Options { witness_limit: pack::CODE_LIMIT, ..Default::default() };
-    let chosen = procedure_layout(&kernel, &sites, &opt, None).unwrap();
+    let chosen = procedure_layout(&kernel, &sites, &opt, None, false).unwrap();
     assert_eq!((chosen.outline.bodies, chosen.outline.calls), (1, 2));
     assert!(chosen.deployment.is_none());
-    assert!(procedure_layout(&kernel, &sites, &codegen::Options { witness_limit: 1, ..opt }, None).is_none());
+    assert!(procedure_layout(&kernel, &sites, &codegen::Options { witness_limit: 1, ..opt }, None, false).is_none());
 }
 
 #[test]

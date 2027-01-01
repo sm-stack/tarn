@@ -273,12 +273,7 @@ fn assemble<'a>(
     let mut code = schedule(&p, &plan.targets, &costs, &options)?;
     // Each child reopens the same buffer at local ordinal zero.
     // A redraw is requested only after measuring the complete caller.
-    let fill = children.first()?.group.window.fill as usize;
-    let buffer = g.nodes[..fill]
-        .iter()
-        .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))
-        .count()
-        .checked_sub(1)?;
+    let buffer = buffer_index(g, children.first()?.group.window.fill)?;
     for child in children {
         code.top = code.top.max(child.code.top);
         code.memory_end = code.memory_end.max(child.code.memory_end);
@@ -342,17 +337,38 @@ fn assemble<'a>(
     })
 }
 
+// A request is never a deployable layout. Retain the largest request
+// per original buffer until the driver has tried every deployment.
+fn remember(room: &mut [usize], raises: &[Raise]) {
+    for r in raises {
+        if let Some(base) = room.get_mut(r.buffer) {
+            *base = (*base).max(r.base);
+        }
+    }
+}
+
+fn buffer_index(g: &FGraph, fill: u32) -> Option<usize> {
+    g.nodes[..fill as usize]
+        .iter()
+        .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))
+        .count()
+        .checked_sub(1)
+}
+
 /// A body is scheduled just once. Compare complete callers, retaining
 /// only the best linked frame and never charging a hot site for the
 /// most expensive child in the account.
 impl Structured {
+    /// Return only ready layouts. If none fits, `room` holds the minimum
+    /// bases requested by trials, indexed by Open. Pass an empty slice
+    /// when an existing deployment rules out a redraw.
     pub fn local_procedures(
         g: &FGraph,
         outputs: &[u32],
         text: &str,
         opt: &Options,
         incumbent: Option<&Self>,
-        redraw: bool,
+        room: &mut [usize],
     ) -> Option<(Self, Outlined, Option<Placement>)> {
         let &[root] = outputs else { return None };
         // TxExport supplies frame bounds only for a closed raw caller.
@@ -383,11 +399,26 @@ impl Structured {
             let Some(child) = Child::compile(g, group, opt) else {
                 return false;
             };
-            if !child.code.under.is_empty() && (!redraw || old.is_some()) {
+            if !child.code.under.is_empty() && (room.is_empty() || old.is_some()) {
                 return false;
             }
             buffers.entry(fill).or_default().push(child);
             true
+        });
+        // Try the ready subset separately. An otherwise profitable
+        // sibling that needs a redraw must not displace it.
+        for children in buffers.values_mut() {
+            children.sort_by_key(|c| !c.code.under.is_empty());
+        }
+        let mut choices = buffers.values().flat_map(|children| {
+            let ready = children.partition_point(|c| c.code.under.is_empty());
+            [
+                Some(&children[..ready]),
+                (ready < children.len()).then_some(children.as_slice()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|cs| !cs.is_empty())
         });
         let mut best: Option<(Self, Outlined)> = None;
         let price = if opt.small {
@@ -399,7 +430,7 @@ impl Structured {
             let [(calls, gas), (_, repeated)] = b.weighted(price.weights);
             price.total(b.linked().len(), calls.max(1), gas.saturating_add(repeated))
         };
-        for children in buffers.values() {
+        for children in choices.clone() {
             // The coldest sites, sites which pay for their own calls,
             // and all sites. Equal choices reuse the measured caller.
             let cold = children
@@ -443,7 +474,7 @@ impl Structured {
                 if !new.inline_size(opt).is_some_and(|(_, fits)| fits) {
                     continue;
                 }
-                if !new.under.is_empty() && (!redraw || old.is_some()) {
+                if !new.under.is_empty() && (room.is_empty() || old.is_some()) {
                     continue;
                 }
                 if let Some(old) = old {
@@ -451,13 +482,17 @@ impl Structured {
                         continue;
                     }
                 }
-                let rank = |b: &Self| (!b.under.is_empty(), cost(b), b.linked().len());
+                let rank = |b: &Self| (cost(b), b.linked().len());
                 if best.as_ref().is_some_and(|(b, _)| rank(new) >= rank(b)) {
                     continue;
                 }
                 let Some(local) = linked.witness(&picked) else {
                     continue;
                 };
+                if !new.under.is_empty() {
+                    remember(room, &new.under);
+                    continue;
+                }
                 best = Some((
                     linked.code,
                     Outlined {
@@ -472,12 +507,11 @@ impl Structured {
         if let Some((built, outline)) = best {
             return Some((built, outline, None));
         }
-        if old.is_some() || opt.remote_frame.is_none() {
+        if old.is_some() {
             return None;
         }
-        buffers
-            .values()
-            .find_map(|children| placement::split(g, root, text, children, opt))
+        choices
+            .find_map(|children| placement::split(g, root, text, children, opt, room))
             .map(|(built, outline, plan)| (built, outline, Some(plan)))
     }
 }
