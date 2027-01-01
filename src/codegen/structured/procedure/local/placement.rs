@@ -4,6 +4,12 @@
 use super::*;
 use array::{ArrayBody, Compiled};
 
+// A tentative cut can survive several more cuts before the next full
+// assembly. Its reads must already be private, in every search mode.
+pub(super) fn closed_cut(g: &FGraph, root: u32, path: &[steps::Step], span: &array::Candidate) -> Option<ArrayBody> {
+    ArrayBody::extract(g, path, span).filter(|body| body.closed(g, root))
+}
+
 pub(super) fn split(
     cache: &CutCache<'_>,
     caller: Caller<'_>,
@@ -59,7 +65,7 @@ pub(super) fn split(
         if kept.iter().any(|r| r.body.before < b && a <= r.body.last) || tried.contains(&b) {
             continue;
         }
-        let Some(body) = ArrayBody::extract(g, &path, &s) else {
+        let Some(body) = closed_cut(g, root, &path, &s) else {
             continue;
         };
         let available =
@@ -79,10 +85,6 @@ pub(super) fn split(
             })
             .collect();
         if picked.is_empty() {
-            continue;
-        }
-        // As in try_fill, reject escaping words before scheduling.
-        if opt.fast && !body.closed(g, root) {
             continue;
         }
         let cut = match cache.compile(body, &words) {

@@ -896,3 +896,17 @@ fn mixed_cuts_accumulate_until_the_caller_can_link() {
     assert!(plan.root.len() <= opt.witness_limit);
     assert_eq!(outline.local.matches("local site ").count(), 2);
 }
+
+#[test]
+fn mixed_cut_rejects_a_read_used_by_the_continuation_before_reserving_it() {
+    for escape in [true, false] {
+        let result = if escape { 4 } else { 0 };
+        let p = parse(&format!("U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\n\
+            effect Peek 3 1\neffect Put 4 1 4\neffect Return 5 {result}\nO 6\n"));
+        let root = p.outputs[0];
+        let path = steps::spine(&p.graph, root).unwrap();
+        let span = array::Candidate { fill: 1, start: 2, end: 4, skip: 0, weight: 2 };
+        assert!(array::ArrayBody::extract(&p.graph, &path, &span).is_some());
+        assert_eq!(placement::closed_cut(&p.graph, root, &path, &span).is_some(), !escape);
+    }
+}
