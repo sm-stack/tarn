@@ -68,6 +68,30 @@ private partial def bounded? (v : Expr) : MetaM (Option Expr) := do
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
+/-- Decide a closed action before simp descends into either branch. Use
+    the original instance and its evidence, leaving open or costly tests
+    to the ordinary branch rules. Held arguments are still parameters. -/
+private def closedAction (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``_root_.ite 5 do return none
+  let #[ty,c,d,yes,no] := e.getAppArgs | return none
+  unless [``Tx,``View,``Surface.Pure,``Surface.StdDo.Action,``Link.Entry].any ty.isAppOf do return none
+  if c.hasFVar || c.hasMVar || c.hasLooseBVars || d.hasFVar || d.hasMVar || d.hasLooseBVars then
+    return none
+  let reduce : MetaM (Option Expr) := do
+    c.forEach fun t => do
+      Core.checkSystem "closed action"
+      if t.isConstOf ``Link.held then failure
+    return some (← withTransparency .all <| whnf (mkApp2 (mkConst ``Decidable.decide) c d))
+  let some v ← tryCatchRuntimeEx (withCurrHeartbeats <|
+    withTheReader Core.Context ({· with maxHeartbeats := 50000}) reduce) (fun _ => pure none)
+    | return none
+  let (rule,evidence,arm) ← if v.isConstOf ``true then pure (``if_pos,``of_decide_eq_true,yes)
+    else if v.isConstOf ``false then pure (``if_neg,``of_decide_eq_false,no)
+    else return none
+  let hc := mkApp3 (mkConst evidence) c d (← mkEqRefl v)
+  let h := mkApp6 (mkConst rule e.getAppFn.constLevels!) c d hc ty yes no
+  return some {expr := arm, proof? := some h}
+
 private def chosen (lifted : Bool) (e : Expr) : MetaM (Option Simp.Result) := do
   if e.isAppOfArity ``Min.min 4 && (e.getArg! 0).isConstOf ``Nat then
     let x := e.getArg! 2
@@ -1170,7 +1194,10 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
     let mut full := rules
     for n in delayed do full ← full.addDeclToUnfold n
     let scalarCtx ← Simp.mkContext config (simpTheorems := #[full])
-    let base := Simp.mkDefaultMethodsCore #[]
+    let defaultMethods := Simp.mkDefaultMethodsCore #[]
+    let base : Simp.Methods := {defaultMethods with pre := fun e => do
+      if let some r ← closedAction e then return .visit r
+      defaultMethods.pre e}
     let effort ← IO.mkRef ({} : Effort)
     let links ← IO.mkRef ({} : NameMap Name)
     let views ← IO.mkRef ({} : NameMap Name)
