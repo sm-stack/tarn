@@ -33,6 +33,48 @@ plain_kernel dispatch
 /-- info: 'dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
 
+-- A type abbreviation changes neither the array handoff nor the
+-- scalar ordinals. Hide both occurrences of the array type.
+abbrev Cells := Array Nat
+abbrev Count := Nat
+
+def scaleAliased (s : Cells) (k : Count) (n : Nat) : Pure Cells := tarn_do
+  unchecked do
+    let mut s := s
+    for i in [0:n] do
+      s[i] := s[i] * k + i
+    return s
+
+def typedCalls : Pure (List Nat) := tarn_do
+  unchecked do
+    let seed := Array.replicate 8 0
+    let s ← scaleAliased seed 3 4
+    let s ← stamp s 7
+    let s ← scaleAliased s 5 6
+    return [s[0]]
+
+def typedEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM typedCalls)
+plain_kernel typedEntry
+
+/-- info: 'typedEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms typedEntry.stdCore
+
+-- The second use crosses two bind continuations.
+def localCalls : Pure (List Nat) := tarn_do
+  unchecked do
+    let f := scaleCells
+    let seed := Array.replicate 8 0
+    let s ← f seed 3 4
+    let s ← stamp s 7
+    let s ← f s 5 6
+    return [s[0]]
+
+def localEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM localCalls)
+plain_kernel localEntry
+
+/-- info: 'localEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms localEntry.stdCore
+
 -- A repeated wrapper has just one syntactic call to the inner helper.
 -- The two occurrences of each actual must still have different rows.
 def passCells (s : Array Nat) (k n : Nat) : Pure (Array Nat) := tarn_do
@@ -65,7 +107,8 @@ def stores : Pure (List Nat) := tarn_do
     let s ← stamp s 7
     let s ← storeCells s 10
     let s ← stamp s 11
-    let s ← scaleCells s 2 4
+    let once := scaleCells
+    let s ← once s 2 4
     return [s[0]]
 
 def bounded : Tx (List Nat) := Tarn.Tx.View.toTx (liftM stores)
@@ -73,6 +116,59 @@ plain_kernel bounded
 
 /-- info: 'bounded.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bounded.stdCore
+
+-- The first two scalars select a branch and a literal table entry.
+-- They stay concrete even through a wrapper. Only the count is held.
+def selectCells (s : Array Nat) (flag index n : Nat) : Pure (Array Nat) := tarn_do
+  unchecked do
+    let mut s := s
+    let factors : Array Nat := #[3, 5]
+    let k := factors[index]
+    if flag == 0 then
+      s[0] := 1
+    for i in [0:n] do
+      s[i] := s[i] * k + i
+    return s
+
+def forwardCells (s : Array Nat) (flag index n : Nat) : Pure (Array Nat) := tarn_do
+  unchecked do
+    let s ← selectCells s flag index n
+    return s
+
+def selections : Pure (List Nat) := tarn_do
+  unchecked do
+    let s ← forwardCells (Array.replicate 8 0) 0 0 4
+    let s ← forwardCells s 1 1 6
+    return [s[0]]
+
+def selected : Tx (List Nat) := Tarn.Tx.View.toTx (liftM selections)
+plain_kernel selected
+
+/-- info: 'selected.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms selected.stdCore
+
+-- The bound on a held read becomes available only when lowering the
+-- caller's array. The child uses that word as its initial loop state.
+def accumulate (s : Array Nat) (seed : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut x := seed
+    for i in [0:2] do
+      x := x + s[i]
+    return x
+
+def seedReads : Pure (List Nat) := tarn_do
+  unchecked do
+    let mut s := Array.replicate 4 0
+    for i in [0:4] do s[i] := i + 1
+    let a ← accumulate s s[0]
+    let b ← accumulate s s[1]
+    return [a,b]
+
+def seeded : Tx (List Nat) := Tarn.Tx.View.toTx (liftM seedReads)
+plain_kernel seeded
+
+/-- info: 'seeded.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms seeded.stdCore
 
 open Lean in
 run_cmd do
@@ -127,6 +223,11 @@ def main : IO Unit := do
     throw (IO.userError "stamp was not specialized")
   for s in ss do IO.println s.line
   IO.println s!"Matched {first.size} rows per turn"
+  for (name,ap) in [("type aliases",typedEntry.ap),("local alias",localEntry.ap)] do
+    let (rows,sites) ← exportHeld ap
+    unless sites.map WordSite.line == ss.map WordSite.line && rows == g do
+      throw (IO.userError s!"{name} changed the held arguments or the graph")
+    IO.println s!"{name}: matched {sites.size} held arguments and {rows.size} graph rows"
   let (g,ss) ← exportHeld repeated.ap
   let args := ss.filterMap WordSite.parameter?
   unless args.size == 8 && args.toList.eraseDups.length == 4 &&
@@ -136,3 +237,13 @@ def main : IO Unit := do
   let (g,ss) ← exportHeld bounded.ap
   unless (ss.filterMap WordSite.parameter?).map (g[·]!) == #["U 9","U a"] do
     throw (IO.userError "only the stores should be held, not the tiny or single-use calls")
+  let (g,ss) ← exportHeld selected.ap
+  let indices := (g.filter (·.startsWith "effect Data(3,5) ")).filterMap fun line =>
+    (line.splitOn " ").getLast?.bind String.toNat?
+  unless ss.map WordSite.held == #[some (0,0),some (1,0),some (2,0),some (3,0)] &&
+      (ss.filterMap WordSite.parameter?).map (g[·]!) == #["U 4","U 4","U 6","U 6"] &&
+      indices.map (g[·]!) == #["U 0","U 1"] && (g.filter (·.startsWith "effect Put ")).size == 3 do
+    throw (IO.userError s!"expected only the counts at four distinct sites: {ss.map WordSite.line}")
+  let (_,ss) ← exportHeld seeded.ap
+  unless ss.map WordSite.held == #[some (0,0),some (1,0)] do
+    throw (IO.userError "lost the held reads used as loop seeds")

@@ -71,6 +71,26 @@ private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
 
 private def heldThreshold := 512
 
+-- Store the helper and the number of arguments still needed at each
+-- binder. De Bruijn indices count lambdas as well as lets. Resolving
+-- the head once avoids substituting a large RHS at every occurrence.
+private abbrev Aliases := PersistentArray (Option (Name × Nat))
+
+private def helperHead (env : Environment) (opened : NameSet) (aliases : Aliases) :
+    Expr → Option (Name × Nat)
+  | .const n _ => do
+    _root_.guard (opened.contains n)
+    return (n,(← env.find? n).type.getNumHeadForalls)
+  | .bvar i => if i < aliases.size then aliases.get! (aliases.size - 1 - i) else none
+  | _ => none
+
+private def helperAlias (env : Environment) (opened : NameSet) (aliases : Aliases)
+    (rhs : Expr) : Option (Name × Nat) := do
+  let (n,need) ← helperHead env opened aliases rhs.getAppFn'
+  let given := rhs.getAppNumArgs'
+  -- A saturated call belongs to the RHS itself, not to uses of its result.
+  if given < need then some (n,need-given) else none
+
 /-- Count static applications, including those reached through another
     opened definition. Two visits suffice, even for a diamond. A loop
     contributes its body once, independent of its trip count. -/
@@ -83,17 +103,20 @@ def repeatedHelpers (env : Environment) (root : Name) (opened : NameSet) : NameS
     if twice.contains name then continue
     if once.contains name then twice := twice.insert name else once := once.insert name
     let some (.defnInfo info) := env.find? name | continue
-    let mut terms := [(info.value,0)]
-    while let (e,arity) :: tail := terms do
+    let mut terms := [(info.value,0,(PersistentArray.empty : Aliases))]
+    while let (e,arity,aliases) :: tail := terms do
       terms := tail
       match e with
-      | .app f x => terms := (f,arity+1) :: (x,0) :: terms
-      | .letE _ _ x b _ => terms := (x,0) :: (b,arity) :: terms
-      | .lam _ _ b _ | .proj _ _ b => terms := (b,0) :: terms
-      | .mdata _ b => terms := (b,arity) :: terms
-      | .const n _ =>
-        if opened.contains n && (env.find? n).any (·.type.getNumHeadForalls ≤ arity) then
-          todo := n :: todo
+      | .app f x => terms := (f,arity+1,aliases) :: (x,0,aliases) :: terms
+      | .letE _ _ x b _ =>
+        let next := aliases.push (helperAlias env opened aliases x)
+        terms := (x,0,aliases) :: (b,arity,next) :: terms
+      | .lam _ _ b _ => terms := (b,0,aliases.push none) :: terms
+      | .proj _ _ b => terms := (b,0,aliases) :: terms
+      | .mdata _ b => terms := (b,arity,aliases) :: terms
+      | .const .. | .bvar .. =>
+        if let some (n,need) := helperHead env opened aliases e then
+          if need ≤ arity then todo := n :: todo
       | _ => pure ()
   return twice
 

@@ -1,3 +1,4 @@
+import Tarn.Tx.Reader.Rules
 import Tarn.Tx.Reader.Steps
 
 namespace Tarn.Read
@@ -974,13 +975,34 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
   unless body.isAppOfArity ``Surface.StdDo.run 2 || body.isAppOfArity ``Surface.Pure.withCall 2 do
     return false
   forallTelescope info.type fun xs _ => xs.allM fun x => do
-    let t ← whnf (← inferType x)
-    return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
+    let t ← FromPure.parameterType (← inferType x)
+    return t.isConstOf ``Nat || FromPure.isCells t
 
-/-- Keep arrays as values until the caller chooses their storage.
-    In particular an array argument is never a word holding a pointer. -/
-def arrayInterface (t : Expr) : Bool :=
+private def mentionsArray (t : Expr) : Bool :=
   (t.find? (·.isAppOfArity ``Array 1)).isSome
+
+/-- The pure scheduling pass cannot unfold aliases. Defer uncertain
+    Pure signatures to linkHelper, which checks the actual types. -/
+def arrayInterface (t : Expr) : Bool :=
+  let rec words : Expr → Bool
+    | .app (.app (.const ``Prod _) a) b => words a && words b
+    | .app (.const ``List _) a => words a
+    | x => x.isConstOf ``Nat || x.isConstOf ``Unit
+  let result := t.getForallBody
+  if !result.isAppOfArity ``Surface.Pure 1 then mentionsArray t else
+    !words result.appArg! || (t.find? fun x => x.isForall && !x.bindingDomain!.isConstOf ``Nat).isSome
+
+private partial def arrayResult (t : Expr) : MetaM Bool := do
+  let t ← whnfD t
+  if t.isAppOfArity ``Prod 2 then
+    return (← arrayResult (t.getArg! 0)) || (← arrayResult t.appArg!)
+  return mentionsArray t
+
+private def hasArrayInterface (xs : Array Expr) (type : Expr) : MetaM Bool := do
+  unless type.isAppOfArity ``Surface.Pure 1 do return false
+  for x in xs do
+    if FromPure.isCells (← FromPure.parameterType (← inferType x)) then return true
+  arrayResult type.appArg!
 
 /-- Only saturated applications with a checked source equation can be
     projected. Simp also visits constants and partially applied heads. -/
@@ -1014,11 +1036,12 @@ private def atContinuation (env : Environment) (methods : Simp.Methods) (e : Exp
 private def openCall (env : Environment) (methods : Simp.Methods) (e : Expr) : Simp.SimpM Simp.Step := do
   let some n := actionCall? env e | methods.post e
   let args := e.getAppArgs
-  let body ← FromPure.holdArguments n (← get).numSteps args (← getConstInfo (n ++ `body)).value!
-  if e.isAppOf (n ++ `body) then return .visit {expr := body}
+  let body ← FromPure.holdArguments n (← get).numSteps args (← getConstInfo (n ++ `body))
+  if e.isAppOf (n ++ `body) then return .visit body
   let site := mkAppN (mkConst (n ++ `call_eq)) args
   let inline := mkAppN (mkConst (n ++ `link0)) args
-  return .visit {expr := body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
+  let h ← mkEqTrans (← mkEqSymm site) inline
+  return .visit (← Simp.mkEqTransOptProofResult (some h) true body)
 
 /-- Check the conversion of each array procedure once at symbolic
     bounded inputs. A helper requiring extra facts from its particular
@@ -1027,7 +1050,7 @@ private def linkArrayWords (space : Name) (args : Array Expr) (body : Expr)
     (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
   let domains ← args.mapM fun x => do
     let t ← inferType x
-    let words := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+    let words := FromPure.isCells (← FromPure.parameterType t)
     return (words, if words then mkApp (mkConst ``Array [0]) (mkConst ``U256) else t)
   withLocalDeclsDND (domains.map fun (_,t) => (`arg,t)) fun params => do
     let decoded := params.zipWith (fun x (words,_) =>
@@ -1102,7 +1125,7 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
         if e.getAppNumArgs == h.type.getNumHeadForalls then
           if env.contains (n ++ `words_eq) then return .continue
           let f ← getConstInfo (n ++ `continuation)
-          return .visit {expr := ← FromPure.holdArguments n (← get).numSteps e.getAppArgs f.value!}
+          return .visit (← FromPure.holdArguments n (← get).numSteps e.getAppArgs f)
     atContinuation env methods e
   let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with pre, post := openCall env methods})
   return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
@@ -1139,6 +1162,43 @@ def linkView (name : Name) (ctx : Simp.Context) (methods : Simp.Methods) : MetaM
     let r ← projectRegion space xs lhs r ctx methods
     discard <| recordHelper space xs lhs r true
 
+/-- Keep scalar selectors concrete when opening a helper. Only a test
+    closed over scalar arguments can be decided at the call site. In
+    particular a loop bound alone does not make a word a selector. -/
+private def heldMask (xs : Array Expr) (body : Expr) : MetaM Nat := do
+  let env ← getEnv
+  let scalars ← xs.mapM fun x => do
+    return (← FromPure.parameterType (← inferType x)).isConstOf ``Nat
+  let selectors ← IO.mkRef ({} : FVarIdSet)
+  let mark (e : Expr) : MetaM Unit := do
+    if e.hasLooseBVars || !e.hasFVar then return
+    let vars := (collectFVars {} e).fvarIds
+    for x in xs, scalar in scalars do
+      if !scalar && vars.contains x.fvarId! then return
+    selectors.modify fun s => vars.foldl (fun acc v => acc.insert v) s
+  body.forEach fun e => do
+    if e.isAppOfArity ``_root_.ite 5 || e.isAppOfArity ``_root_.dite 5 then
+      mark (e.getArg! 1)
+    else if e.isAppOfArity ``Tarn.choose 3 || e.isAppOfArity ``decision 3 ||
+        e.isAppOfArity ``Decidable.decide 2 then
+      mark (e.getArg! 0)
+    else if e.isAppOfArity ``Surface.StdDo.uncheckedRead 4 || e.isAppOfArity ``getElem! 8 then
+      let table := e.appFn!.appArg!
+      unless table.hasFVar || table.hasLooseBVars do mark e.appArg!
+    else if let some n := actionCall? env e then
+      -- Helpers are linked leaves first. Preserve a selector passed
+      -- through a wrapper even when the wrapper has no test of its own.
+      let some child := env.find? (n ++ `heldMask) | return
+      let some bits := child.value!.rawNatLit? | return
+      let mut t := (← getConstInfo (n ++ `link0)).type
+      for x in e.getAppArgs, j in [:e.getAppNumArgs] do
+        if !bits.testBit j && (← FromPure.parameterType t.bindingDomain!).isConstOf ``Nat then mark x
+        t := t.bindingBody!
+  let mut bits := 0
+  for x in xs, scalar in scalars, j in [:xs.size] do
+    if scalar && !(← selectors.get).contains x.fvarId! then bits := bits ||| (1 <<< j)
+  return bits
+
 /-- Normalize the helper at symbolic arguments. The generated equation is
     used at each call under bind, including calls within a loop turn. -/
 def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods)
@@ -1159,8 +1219,9 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     -- A scalar result may still carry a local table through an
     -- unlowered range. It needs the caller continuation to specialize
     -- that range before the memory pass can bind its writes.
-    let handoff := lifted && action && (arrayInterface info.type ||
-      (arrayInterface r.expr && (r.expr.find? (·.isAppOf ``ForIn.forIn)).isSome))
+    let own ← if lifted then hasArrayInterface xs type else pure false
+    let handoff := own || (lifted && action && mentionsArray r.expr &&
+      (r.expr.find? (·.isAppOf ``ForIn.forIn)).isSome)
     let r ← if lifted && action && !handoff then
         projectRegion space xs lhs r ctx methods
       else pure r
@@ -1168,7 +1229,10 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     if handoff then
       linkArray space xs type.appArg! r.expr ctx methods
       if let some (id,large) := hold then
-        if ← large space then
+        if own && (← large space) then
+          let mask ← heldMask xs r.expr
+          addDecl (.defnDecl {name := space ++ `heldMask, type := mkConst ``Nat,
+                              value := mkRawNatLit mask, levelParams := [], hints := .regular 0, safety := .safe})
           addDecl (.defnDecl {name := space ++ `heldId, type := mkConst ``Nat,
                               value := mkRawNatLit id, levelParams := [], hints := .regular 0, safety := .safe})
     return h

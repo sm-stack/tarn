@@ -105,7 +105,14 @@ private def word (v : Expr) : MetaM Expr := do
   if v.isAppOfArity ``Word256.val 2 && v.appFn!.appArg!.isConstOf ``Domain.uint then return v.appArg!
   return mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) v (← wordBound v)
 
-private def isCells (t : Expr) := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+def isCells (t : Expr) := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+
+/-- Classify the source parameter before replacing arrays with bounded
+    words. Only types are reduced, never the held argument itself. -/
+def parameterType (t : Expr) : MetaM Expr := do
+  let t ← whnfD t
+  if t.isAppOfArity ``Array 1 then return mkApp t.appFn! (← whnfD t.appArg!)
+  return t
 
 /-- A flat record of natural-number lanes is carried as a product of
     bounded words. Parameterized or dependent records are left alone. -/
@@ -248,35 +255,52 @@ private def Pending.cut (pending : IO.Ref Pending) (body : Expr) : MetaM Bool :=
     The body sees a variable even in passes that use kernel reduction.
     Site numbers are local to this definition until the exporter opens
     nested definitions in the caller's numbering. -/
-def holdArguments (space : Name) (site : Nat) (args : Array Expr) (body : Expr) : MetaM Expr := do
-  let some id := (← getEnv).find? (space ++ `heldId) | return body.beta args
+def holdArguments (space : Name) (site : Nat) (args : Array Expr) (f : ConstantInfo) :
+    MetaM Simp.Result := do
+  let env ← getEnv
+  let some id := env.find? (space ++ `heldId) | return {expr := f.value!.beta args}
+  let mask := (← getConstInfo (space ++ `heldMask)).value!.rawNatLit?.getD 0
+  if mask == 0 then return {expr := f.value!.beta args}
+  -- Align the actuals while the head is still folded. In particular
+  -- the kernel need not compare two expanded chains of Tx actions.
+  let mut aligned ← mkEqRefl (mkConst f.name)
   let mut slots := #[]
-  let mut t := (← getConstInfo (space ++ `link0)).type
-  for j in [:args.size] do
-    unless t.isForall do break
-    if t.bindingDomain!.isConstOf ``Nat then slots := slots.push j
-    t := t.bindingBody!
-  -- A direct table write may need the word bound. Keep it on the
-  -- binder without exposing the literal to the continuation. During
-  -- symbolic linking a natural can still lack a bound.
   let mut inputs := #[]
+  let mut t := f.type
   let uint := mkConst ``Domain.uint
-  for j in slots do
-    let a := mkApp4 (mkConst ``Link.held) id.value! (mkRawNatLit site) (mkRawNatLit inputs.size) args[j]!
+  for x in args, j in [:args.size] do
+    t := t.bindingBody!
+    if !mask.testBit j || t.hasLooseBVar 0 then
+      aligned ← mkCongrFun aligned x
+      continue
+    slots := slots.push j
+    -- Ordinal zero starts a new site in the exporter, even when
+    -- the first source scalar was specialized as a selector.
+    let params := #[id.value!,mkRawNatLit site,mkRawNatLit inputs.size,x]
+    let a := mkAppN (mkConst ``Link.held) params
+    -- A direct write may need a bound that is unavailable during
+    -- symbolic linking. Preserve the original natural in that case.
     if let some bound ← observing? (wordBound a) then
       inputs := inputs.push (mkConst ``U256,mkApp3 (mkConst ``Word256.mk) uint a bound)
-    else inputs := inputs.push (mkConst ``Nat,a)
+      aligned ← mkCongr aligned (← mkEqSymm (mkAppN (mkConst ``Link.held_val) (params.push bound)))
+    else
+      inputs := inputs.push (mkConst ``Nat,a)
+      aligned ← mkCongr aligned (← mkEqSymm (mkAppN (mkConst ``Link.held_eq) params))
   withLocalDeclsDND (inputs.map fun (t,_) => (`parameter,t)) fun xs => do
     let mut actual := args
     for j in slots, x in xs, (t,_) in inputs do
       let y := if t.isConstOf ``Nat then x else mkApp2 (mkConst ``Word256.val) uint x
       actual := actual.set! j y
-    let mut result := body.beta actual
+    let mut result := f.value!.beta actual
+    let mut proof := aligned
+    let values := inputs.map Prod.snd
     for i in (List.range slots.size).reverse do
       let (t,a) := inputs[i]!
       let k ← mkLambdaFVars #[xs[i]!] result
+      let law ← mkAppM ``Link.parameter_bind #[a,k]
+      proof ← mkEqTrans proof (← mkEqSymm (law.replaceFVars xs values))
       result ← mkAppM ``Bind.bind #[mkApp2 (mkConst ``Link.parameter) t a,k]
-    return result
+    return {expr := result, proof? := some proof}
 
 /-- Preserve the caller's table as an array of bounded words. The
     typed equation applies before lowering the continuation, including
@@ -293,7 +317,7 @@ private def arrayCall (site : Nat) (e : Expr) : MetaM (Option Simp.Result) := do
   for x in e.getAppArgs do
     let domain := t.bindingDomain!
     if domain.isAppOfArity ``Array 1 && domain.appArg!.isConstOf ``U256 then
-      let some (b,h) ← observing? (encode (← inferType x) x) | return none
+      let some (b,h) ← observing? (encode (← parameterType (← inferType x)) x) | return none
       aligned ← mkCongr aligned (← mkEqSymm h)
       args := args.push b
     else
@@ -301,10 +325,14 @@ private def arrayCall (site : Nat) (e : Expr) : MetaM (Option Simp.Result) := do
       args := args.push x
     t := t.bindingBody!
   let h ← mkEqTrans aligned (mkAppN (mkConst linked.name) args)
-  return some {expr := ← holdArguments n site args f.value!, proof? := some h}
+  return some (← Simp.mkEqTransOptProofResult (some h) true (← holdArguments n site args f))
 
 private theorem sameWord (x y : Nat) (a : x < W) (b : y < W) (eq : x = y) :
     (⟨x,a⟩ : U256) = ⟨y,b⟩ := by subst y; rfl
+
+private theorem parameterWord {β : Type} (x y : Nat) (h : x = y) (b : y < W) (k : Nat → Tx β) :
+    (Link.parameter x >>= k) = (@Link.parameter U256 ⟨y,b⟩ >>= fun v => k v.val) := by
+  rw [Link.parameter_bind, Link.parameter_bind, h]
 
 private partial def lower (check : Expr → MetaM Expr) (pending : IO.Ref Pending) (ctx : Simp.Context) (edges : Array Edge) (source : Expr) : MetaM Simp.Result := do
   let base := Simp.mkDefaultMethodsCore #[]
@@ -314,8 +342,18 @@ private partial def lower (check : Expr → MetaM Expr) (pending : IO.Ref Pendin
       if (← getEnv).contains (n ++ `handoff) then
         let f ← getConstInfo (n ++ `continuation)
         if e.getAppNumArgs == f.type.getNumHeadForalls then
-          return .visit {expr := ← holdArguments n (← getThe Simp.State).numSteps e.getAppArgs f.value!}
+          return .visit (← holdArguments n (← getThe Simp.State).numSteps e.getAppArgs f)
         if let some body ← delta? e then return .visit {expr := body}
+    -- A held argument may read the caller's array before its elements
+    -- have been encoded. Once the read lowers to a word, expose its
+    -- bound to the continuation before visiting the child's loop.
+    if e.isAppOfArity ``Bind.bind 6 then
+      let p := e.getArg! 4
+      if p.isAppOfArity ``Link.parameter 2 && p.appArg!.isAppOfArity ``Link.held 4 then
+        let r ← lower check pending ctx #[] p.appArg!
+        if let some b ← (observing? (wordBound r.expr) : MetaM (Option Expr)) then
+          let h := mkApp6 (mkConst ``parameterWord) (e.getArg! 3) p.appArg! r.expr (← r.getProof) b e.appArg!
+          return .visit {expr := (← inferType h).appArg!,proof? := some h}
     -- Rebuild dependent bounds at the new value. Transporting the old
     -- proof along a table read would retain that read after the memory
     -- pass replaces its result by a fresh variable.

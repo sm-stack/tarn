@@ -365,6 +365,12 @@ theorem held_lt (h s i x : Nat) (hx : x < W) : held h s i x < W := by
     In either case the continuation gets precisely the argument. -/
 def parameter {α : Type} (x : α) : Tx α := pure x
 
+theorem parameter_bind {α β : Type} (x : α) (k : α → Tx β) :
+    (parameter x >>= k) = k x := Tx.pure_bind x k
+
+theorem held_val (h s i x : Nat) (b : held h s i x < W) :
+    Word256.val (⟨held h s i x, b⟩ : U256) = x := held_eq h s i x
+
 abbrev Entry := Tx (List Nat)
 
 def test (p : Prop) [Decidable p] := if p then 1 else 0
