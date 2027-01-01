@@ -42,3 +42,16 @@ $(PROBES):
 	if [ "$@" = results ]; then grep -E '^FN [0-9]+ [0-9]+ [0-9]+ 1$$' results/out/Witness.plan; fi
 	if [ "$@" = scratch ]; then grep -F '[unit] room for' scratch/out/Witness.trace; fi
 	cd $@ && TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) build --proof-only --strict-trials
+
+# L0. Two PUSH1 arguments, distinct return sites and a shared loop entry.
+.PHONY: l0 multiplier tripcount
+l0: multiplier tripcount
+multiplier: FIRST := 07
+multiplier: SECOND := 0b
+tripcount: FIRST := 1d
+tripcount: SECOND := 1f
+multiplier tripcount:
+	cd $@ && TARN_SPLIT_LIMIT=130 $(TARN) build --no-verify --fast --strict-trials
+	grep -F '[effects] 1 bodies, 2 calls' $@/out/Witness.trace
+	grep -q '60$(FIRST)61....61\(....\)565b60$(SECOND)61....61\156' $@/out/Witness.hex
+	cd $@ && TARN_SPLIT_LIMIT=130 $(TARN) build --proof-only --strict-trials
