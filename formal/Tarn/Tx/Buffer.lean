@@ -486,6 +486,13 @@ def Going (g : Nodes) (w : Witness) (gr : Regions) (stop : Stop) (code : List Na
   ∀ (e : Kernel.Env) own m, z e → Bounded e → At w.low cd e s m → Held g cd gr stop e m.mem →
     From cd (ex.full code) (frame m own ex.ret) (k e own)
 
+/-- A straight span below the buffer may also preserve a fact about
+    the memory above it, such as a saved calldata suffix. -/
+def GoingWith (I : (Nat → Nat) → Prop) (g : Nodes) (w : Witness) (gr : Regions) (stop : Stop) (code : List Nat) (cd : TxCall) (ex : Extra) (s : CState)
+    (z : Kernel.Env → Prop) (k : Tail) :=
+  ∀ (e : Kernel.Env) own m, z e → Bounded e → At w.low cd e s m → Held g cd gr stop e m.mem → I m.mem →
+    From cd (ex.full code) (frame m own ex.ret) (k e own)
+
 /-- The environments of `z` with other bytes in the buffer. -/
 def Grown (z : Kernel.Env → Prop) (f : Kernel.Env → List Nat) (e' : Kernel.Env) : Prop := ∃ e, z e ∧ e' = lay e (f e)
 
@@ -617,17 +624,21 @@ def hold (w : Witness) (code : List Nat) (base : Nat) (s : CState) (b : Span) : 
   (advance w.graph code {s with mem := tableScratch s.mem} b).bind fun t =>
     cond (beneath base t.mem) (some (withTable t (fixedTable s.mem))) none
 
-theorem hold_ok {g w gr stop code cd ex s b t z k} (v : Valid g w) (h : hold w code gr.lit s b = some t)
-    (next : Going g w gr stop code cd ex t z k) : Going g w gr stop code cd ex s z k := by
-  intro e own m hz he hm hh
+theorem hold_ok {I : (Nat → Nat) → Prop} {g w} {gr : Regions} {stop code cd ex s b t z k} (v : Valid g w) (h : hold w code gr.lit s b = some t)
+    (stable : ∀ (m m' : Nat → Nat), (∀ i, gr.lit ≤ i → m' i = m i) → I m → I m')
+    (next : GoingWith I g w gr stop code cd ex t z k) : GoingWith I g w gr stop code cd ex s z k := by
+  intro e own m hz he hm hh hi
   obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
   cases ok : beneath gr.lit u.mem <;> rw [ok] at h <;> cases h
   refine advance_kept (x := w.graph) (g := w.low) (R := [(0,gr.lit)]) v.low.graph hu _ ⟨hm.1,hm.2.1,tableScratch_ok hm.2.2⟩ ok fun m' hm' kept => ?_
-  refine next e own m' hz he (withTable_ok _ hm') (held_kept (fun k hk => kept k ?_) hh)
-  rintro ⟨p,hp,lo,hi⟩
-  cases List.mem_singleton.mp hp
-  simp only at hi
-  omega
+  have same : ∀ k, gr.lit ≤ k → m'.mem k = m.mem k := by
+    intro k hk
+    apply kept
+    rintro ⟨p,hp,lo,lt⟩
+    cases List.mem_singleton.mp hp
+    simp only at lt
+    omega
+  exact next e own m' hz he (withTable_ok _ hm') (held_kept same hh) (stable _ _ same hi)
 
 theorem jumps_open {g w gr stop code cd ex s ok a b k} {z : Kernel.Env → Prop} {n : Kernel.Env → Nat}
     (h : jumps code s ok = some (a,b))
@@ -2578,9 +2589,9 @@ theorem ends_open {g w gr code cd} {stop goal : Stop} {ex : Extra} {s t js ys z 
   exact slots_ok v he lt (taken _ _) same at_ ok hs
 
 /-- The jump of `hop`. -/
-theorem hop_open {g w gr stop code cd ex s t z k} (h : hop code s = some t)
-    (next : Going g w gr stop code cd ex t z k) : Going g w gr stop code cd ex s z k := by
-  intro e own m hz he hm hh
+theorem hop_open {I : (Nat → Nat) → Prop} {g w} {gr : Regions} {stop code cd ex s t z k} (h : hop code s = some t)
+    (next : GoingWith I g w gr stop code cd ex t z k) : GoingWith I g w gr stop code cd ex s z k := by
+  intro e own m hz he hm hh hi
   simp only [hop,opcode_eq] at h
   split at h <;> try contradiction
   rename_i d ts tags
@@ -2594,7 +2605,7 @@ theorem hop_open {g w gr stop code cd ex s t z k} (h : hop code s = some t)
   obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
   change x = d at hx
   subst x
-  refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩ hh)
+  refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩ hh hi)
   exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
 
 /-- Word `i` of the bytes `bs`. -/

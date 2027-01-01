@@ -318,13 +318,14 @@ def heldSeries (w : Witness) (code : List Nat) (base last : Nat) : Nat → Curso
 def heldReplay (w : Witness) (code : List Nat) (base : Nat) (s : CState) (b : Span) :=
   heldSeries w code base (b.steps % strideSize) (b.steps / strideSize) (s,b.witness)
 
-theorem heldSeries_ok {g w gr stop code cd ex last n u t z k} (v : Valid g w)
+theorem heldSeries_ok {I : (Nat → Nat) → Prop} {g w} {gr : Regions} {stop code cd ex last n u t z k} (v : Valid g w)
     (h : heldSeries w code gr.lit last n u = some t)
-    (next : Going g w gr stop code cd ex t z k) : Going g w gr stop code cd ex u.1 z k := by
+    (stable : ∀ (m m' : Nat → Nat), (∀ i, gr.lit ≤ i → m' i = m i) → I m → I m')
+    (next : GoingWith I g w gr stop code cd ex t z k) : GoingWith I g w gr stop code cd ex u.1 z k := by
   induction n generalizing u with
   | zero =>
     obtain ⟨s,ids⟩ := u
-    exact hold_ok v h next
+    exact hold_ok v h stable next
   | succ n ih =>
     obtain ⟨s,ids⟩ := u
     rw [heldSeries] at h
@@ -332,7 +333,7 @@ theorem heldSeries_ok {g w gr stop code cd ex last n u t z k} (v : Valid g w)
     dsimp only at h
     split at h <;> try contradiction
     rename_i ok
-    apply hold_ok (b := ⟨strideSize,ids⟩) v _ (ih h)
+    apply hold_ok (b := ⟨strideSize,ids⟩) v _ stable (ih h)
     simp only [hold,portionAt_ok step,Option.bind_some,ok,Bool.cond_true]
 
 /-- `along` while a buffer is open from `base` on, which no write here reaches. -/
@@ -651,22 +652,30 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
       · cases h; exact next
     exact series_ok (u := (s,b.witness)) (last := b.steps % strideSize) (n := b.steps / strideSize) v hb on
 
+theorem below_framed {I : (Nat → Nat) → Prop} {g w} {l : Layout} {code cd ex} {gr : Regions} {s t stop z k}
+    (v : Valid g w) (h : (l.way w code gr.lit).go s = some t)
+    (stable : ∀ (m m' : Nat → Nat), (∀ i, gr.lit ≤ i → m' i = m i) → I m → I m')
+    (next : GoingWith I g w gr stop code cd ex t z k) : GoingWith I g w gr stop code cd ex s z k := by
+  change Layout.below l w code gr.lit hops s = some t at h
+  generalize hops = n at h
+  induction n generalizing s with
+  | zero => cases h
+  | succ n ih =>
+    obtain ⟨r,h',h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
+    refine heldSeries_ok v hb stable ?_
+    split at h
+    · split at h
+      · cases h; exact next
+      · rename_i hu; exact hop_open hu (ih h)
+    · cases h; exact next
+
 theorem way_ok {g w} {l : Layout} {code base cd} (v : Valid g w) : Way.Ok (l.way w code base) g w base code cd where
   go {ex gr s t stop z k} hb h next := by
     subst hb
-    change Layout.below l w code gr.lit hops s = some t at h
-    generalize hops = n at h
-    induction n generalizing s with
-    | zero => cases h
-    | succ n ih =>
-      obtain ⟨r,h',h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
-      refine heldSeries_ok v hb ?_
-      split at h
-      · split at h
-        · cases h; exact next
-        · rename_i hu; exact hop_open hu (ih h)
-      · cases h; exact next
+    intro e own m hz he hm hh
+    exact below_framed (I := fun _ => True) (l := l) v h (fun _ _ _ => id)
+      (fun a o u ha be hu held _ => next a o u ha be hu held) e own m hz he hm hh trivial
   bad {ex s data z} h := by
     obtain ⟨r,hr,h⟩ := Option.any_eq_true _ _ |>.mp h
     exact next_ok v hr (reverts_ok v h cd ex z)

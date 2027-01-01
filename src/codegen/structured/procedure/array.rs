@@ -612,7 +612,12 @@ impl Structured {
             }
             // Bound the search per source run, so one unschedulable
             // loop cannot consume the budget of every other interval.
-            if tried.contains(&c.end)
+            // A failed combined child must not exclude its suffix once
+            // the preceding update has a body of its own. Only one such
+            // adjacent retry is possible for each endpoint.
+            let adjacent = kept.iter().any(|k| k.body.fill == steps[c.fill].id
+                && k.body.skip + k.body.steps == c.skip);
+            if tried.contains(&(c.end, adjacent))
                 || kept.iter().any(|k| {
                     k.body.fill == steps[c.fill].id
                         && k.body.before < steps[c.end - 1].id
@@ -627,7 +632,7 @@ impl Structured {
             if caller(graph, root, &[&body]).is_none() {
                 continue;
             }
-            tried.insert(c.end);
+            tried.insert((c.end, adjacent));
             let fill = body.fill;
             let skip = body.skip;
             let size = body.steps;

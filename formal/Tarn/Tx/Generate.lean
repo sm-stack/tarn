@@ -1697,7 +1697,7 @@ private def localGraph (g : Nodes) (roots : List Nat) (fill count header : Nat) 
 /-- The interval comes from the source. Only the local numbering
     and the witness for the deployed code come from the generator. -/
 def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
-    Except String (Nodes × Witness × Grow × List (Nat × Nat) × Discovery) := do
+    Except String (Nodes × Witness × Grow × List (Nat × Nat) × Discovery × Bool) := do
   let f := r.frame
   let some window := (a.body.arrayProcedures a.nodes).find? (·.fill == r.fill)
     | throw "missing fixed buffer"
@@ -1706,7 +1706,9 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
   let some (_,start) := window.rest.splitAt window.top r.skip | throw "invalid array start"
   let some (body,_) := start.splitAt window.top r.steps | throw "invalid array end"
   let code := OrderedText.fromHex f.hex
-  unless Procedure.ArrayCall.crossing caller code f.pc f.base r.count f.addr f.copy f.arity do
+  let stub := fun reuse => Procedure.ArrayCall.crossing caller code f.pc f.base r.count f.addr f.copy f.arity reuse
+  let reuse := f.copy && !stub false
+  unless stub reuse do
     throw "invalid array call"
   let header := 32 * (r.count + f.arity)
   let (localNodes,names) := localGraph a.nodes (window.top :: r.params ++ body.names) r.fill r.count header
@@ -1715,7 +1717,7 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
   unless certified localNodes w do throw "invalid array word certificate"
   let d ← discoverArray localNodes w code
     r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites
-  return (localNodes,w,body,names,d)
+  return (localNodes,w,body,names,d,reuse)
 
 /-- Resolve all local spans and joins before emitting a deployment.
     The caller supplies the child program and its local result indices. -/
@@ -1789,10 +1791,10 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
   for r in frames, back in rets do
     unless r.fill == first.fill && pos ≤ r.skip do throw "unordered array calls"
     let f := r.frame
-    let (nodes,words,body,names,child) ← arrayCertificate a r code
+    let (nodes,words,body,names,child,reuse) ← arrayCertificate a r code
     let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
     let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex f.hex,f.addr,f.pc,back,r.count,r.params,
-      f.copy,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),
+      f.copy,reuse,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),
       layout child.spans child.joins 0 r.sites (some 0),Procedure.ArrayCall.numbering names⟩
     rows := ArrayRows.mk child.spans child.joins names :: rows
     calls := Procedure.ArrayCall.Interval.mk site (r.skip-pos) r.steps :: calls
@@ -1827,7 +1829,7 @@ private def arrayText (plan : Procedure.ArrayCall.Plan) (frames : List ArrayFram
     let (mapDefs,names) := literalList s!"child{i}Names" "(Nat × Nat)" (row.names.map toString)
     let (usedDefs,used) := literalList s!"child{i}Used" "Nat" (r.used.map toString)
     let lists := nodeDefs ++ wordDefs ++ spanDefs ++ joinDefs ++ siteDefs ++ mapDefs ++ usedDefs
-    let fields := s!"{r.addr},{r.pc},{r.back},{r.count},{r.params},{r.copy},{r.home},{r.start},{r.done_}"
+    let fields := s!"{r.addr},{r.pc},{r.back},{r.count},{r.params},{r.copy},{r.reuse},{r.home},{r.start},{r.done_}"
     let interval (name code graph cert used spans joins sites names : String) :=
       s!"def {name}{i} : Tarn.Tx.Procedure.ArrayCall.Interval := ⟨⟨{code},{fields},{graph},{cert},{used}," ++
       s!"layout {spans} {joins} 0 {sites} (some 0),Tarn.Tx.Procedure.ArrayCall.numbering {names}⟩,{c.skip},{c.steps}⟩\n"

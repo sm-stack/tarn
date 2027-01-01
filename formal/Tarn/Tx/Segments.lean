@@ -631,7 +631,7 @@ private def arrayBoundary (owner : Name) (a b site g code : Term) (bytes : List 
   let safe ← checked (owner ++ `lengthSafe) (← `((Procedure.ArrayCall.Length.mk ($a).slot ($site).count).safe $b))
   let image ← independentCode owner bytes
   let stub ← checked (owner ++ `stub) (← `(Procedure.ArrayCall.crossing $code [0] ($site).pc
-    ($a).base ($site).count ($site).addr ($site).copy ($site).params.length))
+    ($a).base ($site).count ($site).addr ($site).copy ($site).params.length ($site).reuse))
   let call ← `(Procedure.ArrayCall.Site.crossing_ok (r := $site) $image (by decide +kernel) $stub)
   let dest ← checked (owner ++ `destination) (← `(EVM.isDest $code ($site).pc))
   let back ← checked (owner ++ `returnDest) (← `(EVM.isDest $code ($site).back))

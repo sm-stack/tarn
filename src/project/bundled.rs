@@ -488,6 +488,17 @@ fn two_array_updates_check_both_accounts() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn adjacent_updates_share_the_original_input() {
+    let code = returning_updates("225", 2, &format!("{}    xs[1] := a
+    let a := xs[loadWord 96 &&& 3]
+{}    xs[2] := a
+    let a := xs[loadWord 64 &&& 3]
+", mix(48), mix(46)));
+    assert_eq!(code.matches("365f608037").count(), 1);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn nested_hash_uses_the_returning_array_length() {
     returning_updates("351", 1, &format!("{}    xs[1] := a
     for i in [0:2] do
@@ -504,7 +515,7 @@ fn mix(n: usize) -> String {
     "    let a := a * b\n    let a := a + b\n".repeat(n)
 }
 
-fn returning_updates(limit: &str, count: usize, steps: &str) {
+fn returning_updates(limit: &str, count: usize, steps: &str) -> String {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = project();
     let dir = tmp.path();
@@ -545,6 +556,7 @@ plain_kernel dispatch
     let last = format!("out/sat_{}.hex", count - 1);
     let _changed = Changed::of(dir, &[(&last, "60805f5f37", "60605f5f37")]);
     run(&["audit"], false);
+    fs::read_to_string(dir.join("out/Witness.hex")).unwrap()
 }
 
 #[test]

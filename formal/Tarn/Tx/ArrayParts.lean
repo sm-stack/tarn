@@ -39,7 +39,7 @@ def Plan.start (plan : Plan) (e : DAG.Entry) (w : Witness) (l : Layout) (code : 
 
 def Plan.ready (plan : Plan) (e : DAG.Entry) (w : Witness) (l : Layout) :=
   decide (l.image = 0 ∧ l.data = some 0) && e.nodes.all wordy && w.low.all wordy &&
-  (e.body.take plan.prefixSteps).still
+  (e.body.take plan.prefixSteps).still && copies false 0 plan.calls
 
 theorem Plan.assemble {plan : Plan} {e w l code} {a : Window} {p x}
     (ready : plan.ready e w l = true)
@@ -170,14 +170,14 @@ theorem scan_ok {code skip n next} (h : scan code skip n = some next)
 theorem Site.crossing_ok {r : Site} {code base}
     (image : EVM.Satellite.independent r.target 0 = true)
     (nonempty : r.target ≠ [])
-    (stub : crossing code [0] r.pc base r.count r.addr r.copy r.params.length = true) :
-    crossing code r.target r.pc base r.count r.addr r.copy r.params.length = true := by
+    (stub : crossing code [0] r.pc base r.count r.addr r.copy r.params.length r.reuse = true) :
+    crossing code r.target r.pc base r.count r.addr r.copy r.params.length r.reuse = true := by
   simp only [crossing,Bool.and_eq_true,decide_eq_true_eq] at stub ⊢
   exact ⟨⟨⟨stub.1.1.1,stub.1.1.2.1,nonempty⟩,image⟩,stub.2⟩
 
 theorem Site.boundary_ok {r : Site} {g : Nodes} {code base top slot body}
     (safe : (Length.mk slot r.count).safe body = true)
-    (call : crossing code r.target r.pc base r.count r.addr r.copy r.params.length = true)
+    (call : crossing code r.target r.pc base r.count r.addr r.copy r.params.length r.reuse = true)
     (dest : EVM.isDest code r.pc = true) (back : EVM.isDest code r.back = true)
     (stable : (g.take (top+1)).all (avoids body.binds) = true) :
     r.boundary g code base top slot body = true := by

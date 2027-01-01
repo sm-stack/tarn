@@ -296,6 +296,10 @@ impl Procedure {
     /// scalar scratch window starts beyond all live memory. An array
     /// window starts at the argument and owns all space above it.
     pub fn stub(&self, pc: usize, scratch: usize) -> Result<Vec<u8>, String> {
+        self.send(pc, scratch, false)
+    }
+
+    fn send(&self, pc: usize, scratch: usize, reuse: bool) -> Result<Vec<u8>, String> {
         let input = self.input_bytes();
         let output = self.window.map_or(32 * self.results, |a| a.bytes);
         scratch
@@ -307,7 +311,7 @@ impl Procedure {
             push(&mut code, scratch + self.array_bytes() + 32 * j);
             code.push(0x52);
         }
-        if self.calldata {
+        if self.calldata && !reuse {
             code.extend([0x36, 0x5f]);
             push(&mut code, scratch + input);
             code.push(0x37);
@@ -337,6 +341,22 @@ impl Procedure {
 }
 
 type ArrayInterval = (u32, usize, usize, Vec<u32>);
+
+/// The next call can reuse the suffix only at the exact end of this
+/// source interval, on the same buffer and at the same byte offset.
+#[derive(Default)]
+pub(super) struct Suffix(Option<(u32, usize, usize)>);
+
+impl Suffix {
+    pub(super) fn advance(&mut self, p: &Procedure, fill: u32, skip: usize, steps: usize) -> bool {
+        let reuse = p.calldata && self.0 == Some((fill, skip, p.input_bytes()));
+        self.0 = if p.calldata {
+            skip.checked_add(steps).map(|end| (fill, end, p.input_bytes()))
+        } else { None };
+        reuse
+    }
+}
+
 
 /// Complete procedure placements keyed by the entry PC in the original
 /// checked layout. All remaining instructions retain their original order.
@@ -479,9 +499,12 @@ impl Placement {
     /// All cuts are on the outer spine. A successful call pays for
     /// each boundary once, including expansion in the child's fresh memory.
     fn crossing(&self, data: usize) -> u128 {
-        self.procedures.values().map(|p| {
+        let mut suffix = Suffix::default();
+        self.procedures.iter().map(|(start,p)| {
+            let reuse = self.intervals.get(start).is_some_and(|&(fill,skip,steps,_)|
+                suffix.advance(p, fill, skip, steps));
             let words = p.array_bytes() / 32;
-            let copy = if p.calldata { 3 + 3 * data.div_ceil(32) } else { 0 };
+            let copy = if p.calldata && !reuse { 3 + 3 * data.div_ceil(32) } else { 0 };
             let window = p.window.map_or(0, |w| (w.home + w.bytes).div_ceil(32));
             let expand = crate::codegen::ops::memory_gas(window as u64);
             (2600 + copy + 3 * words + 15 * p.args) as u128 + u128::from(expand)
@@ -530,11 +553,13 @@ impl Placement {
         let mut intervals = BTreeMap::new();
         let mut calls = caller.calls.clone();
         calls.sort_unstable();
+        let mut suffix = Suffix::default();
         for ((at,_),(child,interval)) in calls.into_iter().zip(children) {
             if child.code.len() > limit { return Err("array child exceeds limit".into()); }
             let start = caller.code.len();
             wide::patch(&mut caller.code, at, start)?;
-            caller.code.extend(child.stub(start, base)?);
+            let reuse = suffix.advance(&child, interval.0, interval.1, interval.2);
+            caller.code.extend(child.send(start, base, reuse)?);
             let (_,jump) = wide::target(&caller.code, at).ok_or("invalid array call")?;
             locations.insert(start,start);
             let ret = array_continuation(&caller.code, &caller.jumps, &caller.thin, at)
@@ -620,6 +645,7 @@ impl Placement {
         let mut start = None;
         let mut previous = None;
         let mut target = None;
+        let mut suffix = None;
         while pc < root.len() {
             let end = next(root, pc)?;
             match root[pc] {
@@ -635,7 +661,16 @@ impl Placement {
                     }
                     let addr = Address::from_slice(&root[at + 1..at + 21]);
                     let child = deployed.remove(&addr).ok_or("missing deployed procedure")?;
-                    let expected = child.stub(stub, literal(root, base)?)?;
+                    let scratch = literal(root, base)?;
+                    // The kernel additionally checks source adjacency and the
+                    // preservation of this suffix through the caller's setup.
+                    let key = child.window.filter(|_| child.calldata)
+                        .map(|w| (scratch, w.bytes, child.input_bytes()));
+                    let mut expected = child.stub(stub, scratch)?;
+                    if !root[stub..].starts_with(&expected) && key.is_some() && key == suffix {
+                        expected = child.send(stub, scratch, true)?;
+                    }
+                    suffix = key;
                     if !root[stub..].starts_with(&expected) {
                         return Err("returning call disagrees with deployed procedure".into());
                     }
@@ -883,6 +918,27 @@ mod tests {
         assert_eq!(outcome.output[31], 0x42);
         assert_eq!(outcome.output.last(), Some(&0x43));
         outcome.output[32..32 * (p.results + 1)].to_vec()
+    }
+
+    #[test]
+    fn successive_calls_require_the_same_saved_suffix() {
+        let a = Procedure::from_array(&[0x5b, 0x5f, 0x35, 0x5f, 0x52, 0x56], 0, 0, 2).unwrap();
+        let b = Procedure::from_array(&[0x5b, 0x5f, 0x35, 0x60, 32, 0x52, 0x56], 0, 0, 2).unwrap();
+        let mut suffix = Suffix::default();
+        assert!(!suffix.advance(&a, 7, 0, 2));
+        assert!(suffix.advance(&b, 7, 2, 1));
+        assert!(!suffix.advance(&a, 7, 4, 2));
+        assert!(!suffix.advance(&b, 9, 6, 1));
+        let mut code = a.stub(0, 64).unwrap();
+        let short = b.send(code.len(), 64, true).unwrap();
+        assert!(short.len() < b.stub(code.len(), 64).unwrap().len());
+        let children = [a.code.clone(), b.code.clone()];
+        let mut changed = code.clone();
+        changed.extend(b.send(code.len(), 96, true).unwrap());
+        assert!(Placement::largest_prefix(&changed, &children).is_err());
+        assert!(Placement::largest_prefix(&a.send(0, 64, true).unwrap(), &children[..1]).is_err());
+        code.extend(short);
+        assert_eq!(Placement::largest_prefix(&code, &children).unwrap(), 64);
     }
 
     #[test]

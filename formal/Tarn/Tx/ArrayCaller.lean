@@ -13,6 +13,7 @@ structure Site where
   count : Nat
   params : List Nat
   copy : Bool
+  reuse : Bool
   home : Nat
   start : Nat
   done_ : Nat
@@ -26,7 +27,7 @@ def Site.header (r : Site) := 32*r.count + 32*r.params.length
 
 def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
   (Length.mk slot r.count).safe body &&
-  crossing code r.target r.pc base r.count r.addr r.copy r.params.length &&
+  crossing code r.target r.pc base r.count r.addr r.copy r.params.length r.reuse &&
   EVM.isDest code r.pc && EVM.isDest code r.back &&
   (g.take (top+1)).all (avoids body.binds)
 
@@ -61,9 +62,10 @@ def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Gr
 /-- A complete returning update, from the original buffer and saved
     scalar words through the child's checked loop to the continuation. -/
 private theorem resumeUpdate {len : Length} {m : Numbering} {g f cd code target} {base addr pc stop back start done_ count home cursor : Nat}
-    {copy : Bool} {mem : Nat → Nat} {xs st ret params : List Nat} {own} {e : Env} {l body ids used}
+    {copy reuse : Bool} {mem : Nat → Nat} {xs st ret params : List Nat} {own} {e : Env} {l body ids used}
     {ex : Extra} {k : Tail}
-    (stub : crossing code target pc base count addr copy xs.length = true)
+    (stub : crossing code target pc base count addr copy xs.length reuse = true)
+    (saved : reuse = true → Cached cd (base+(32*count+32*xs.length)) mem)
     (pin : cd.chain.codeAt addr = target) (real : cd.Padded)
     (room : 32*count + 32*xs.length + (if copy then cd.size else 0) < W)
     (to_ : EVM.isDest code back = true)
@@ -80,6 +82,7 @@ private theorem resumeUpdate {len : Length} {m : Numbering} {g f cd code target}
     (stable : (g.take (stop+1)).all (avoids body.binds) = true)
     (next : ∀ u ys m, Updated body.binds e u → contents u = wordsBytes ys →
       Held g cd (.first base) (stop : Nat) u m → (∀ i, i < base → m i = mem i) →
+      (copy = true → Cached cd (base+(32*count+32*xs.length)) m) →
       EVM.From cd code (EVM.frame ⟨back,st,m⟩ own (wordsBytes ys)) (k u own)) :
     EVM.From cd code (EVM.frame ⟨pc,back::(xs ++ st),mem⟩ own ret)
       (body.eval (value g cd) cd ex k e own) := by
@@ -102,7 +105,7 @@ private theorem resumeUpdate {len : Length} {m : Numbering} {g f cd code target}
   rw [size] at data
   have runs := check_ok localOk ok (slots _ _ _ _ _ _ small) args (fun j => bounded (m.back j)) size data
   rw [← equiv,child (input copy cd mem base (32*ys.length) addr xs) rfl] at runs
-  exact crossing_ok (failure := none) stub pin room to_ runs top words (next u ys · hu words)
+  exact crossing_ok (failure := none) stub saved pin room to_ runs top words (next u ys · hu words)
 
 private theorem parameters {g f cd call e ids n m} (eq : Agrees n m g f cd call ids) (live : n.holds e)
     (gw : g.all wordy = true) (he : Bounded e) (params : List Nat)
@@ -127,10 +130,10 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
     (free : slot ∉ body.binds) (empty : ex.image = []) (args : ex.args = [])
     (fs : List Nat) (z : Env → Prop) (k : Tail)
     (fit : ∀ e, z e → Low g cd e fs ∧ (contents e).length = 32*r.count ∧ e.word slot = r.count)
-    (next : ∀ d, Going g w (.first base) top code cd {ex with ret := d} t
+    (next : ∀ d, GoingWith (fun mem => r.copy = true → Cached cd (base+r.header) mem) g w (.first base) top code cd {ex with ret := d} t
       (fun e => Low g cd e (kept g body.binds fs) ∧ (contents e).length = 32*r.count ∧ e.word slot = r.count) k) :
-    Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
-  intro e own m hz he hm hh
+    GoingWith (fun mem => r.reuse = true → Cached cd (base+r.header) mem) g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
+  intro e own m hz he hm hh cached
   simp only [Site.valid,Site.boundary,Site.projection,Site.carries,Bool.and_eq_true,Option.any_eq_true] at valid
   obtain ⟨⟨⟨⟨⟨⟨⟨safe,stub⟩,dest⟩,back⟩,stable⟩,ids,ops,proj⟩,same,bound⟩,checked⟩ := valid
   unfold Site.after at jump
@@ -163,7 +166,7 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
   obtain ⟨low,len,live⟩ := fit e hz
   refine resumeUpdate (m := names) (cursor := names.move top) (l := r.layout) (home := r.home)
     (start := r.start) (done_ := r.done_) (params := r.params.map names.move)
-    (by rw [List.length_map]; exact stub) pin real (by rw [List.length_map]; exact room) back gw ops safe live
+    (reuse := r.reuse) (by rw [List.length_map]; exact stub) (by rw [List.length_map]; exact cached) pin real (by rw [List.length_map]; exact room) back gw ops safe live
     (by rw [List.length_map]; exact projection) same localOk checked ?_ ?_ he hh len stable ?_
   · intro x hx
     obtain ⟨i,_,rfl⟩ := List.mem_map.mp hx
@@ -171,12 +174,13 @@ theorem Site.call {g w code base top slot body s t cd} {r : Site} {ex : Extra}
   · unfold input
     rw [List.length_map]
     exact parameters (projected_ok gw proj real room) live gw he _ member localOk bound
-  intro u ans mem update _ held _
+  intro u ans mem update _ held _ fresh
+  rw [List.length_map] at fresh
   have kept_ := kept_ok (low_fill gw low) update.same
   have st' := lasting_stack (taken _ _) update.same steady_ (flat_stack lw flat_ tail)
   have runs := next (wordsBytes ans) u own ⟨r.back,st,mem⟩ ⟨kept_,(update.len rfl).trans len,
     Length.keep (n := ⟨slot,r.count⟩) (e := refill e u.arr) live update.same free⟩
-    update.bounded ⟨rfl,st',memOk_nil' _⟩ held
+    update.bounded ⟨rfl,st',memOk_nil' _⟩ held fresh
   simpa only [Extra.full,empty,args,List.append_nil] using runs
 
 def finishFlow (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
@@ -224,6 +228,15 @@ def largest : List Interval → Nat
   | [] => 0
   | c::cs => max (if c.site.copy then c.site.header else 0) (largest cs)
 
+/-- A suffix can pass through argument setup below the buffer. Any
+    intervening Grow step invalidates it, as does a different header. -/
+def copies : Bool → Nat → List Interval → Bool
+  | _,_,[] => true
+  | saved,header,c::cs =>
+    decide (c.site.reuse = true → saved = true ∧ c.site.copy = true ∧
+      c.skip = 0 ∧ header = c.site.header) &&
+    copies c.site.copy c.site.header cs
+
 /-- Keep every crossing in the same open array. Only the current
     interval may change the live words of the caller. -/
 def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
@@ -245,22 +258,28 @@ def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
             windows g w l code base top slot count xs o p cs after (kept g body.binds facts) u)
           ⟨none,B,[]⟩ fs top B s none
 
+private theorem noCache {g w gr stop code cd ex s z k} {I : (Nat → Nat) → Prop} (init : ∀ mem, I mem)
+    (go : GoingWith I g w gr stop code cd ex s z k) : Going g w gr stop code cd ex s z k :=
+  fun e own m hz he hm hh => go e own m hz he hm hh (init _)
+
 theorem windows_ok {g w code base top slot count fs s cs} {rest : Grow} {xs : Lead} {o : DAG.Out}
     {p : Flow} {cd : TxCall} {l : Layout} (d : List Nat)
     (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
     (image : l.image = 0) (data : l.data = some 0)
     (pin : deployed cd cs) (real : cd.Padded) (room : cd.size + largest cs < W)
+    {saved : Bool} {header : Nat} (schedule : copies saved header cs = true)
     (ok : windows g w l code base top slot count xs o p cs rest fs s = true)
     (z : Env → Prop) (fit : ∀ a, z a → Low g cd a fs ∧ (contents a).length = 32*count ∧ a.word slot = count) (k e) :
-    Going g w (.first base) top code cd {ret := d} s z
+    GoingWith (fun mem => saved = true → Cached cd (base+header) mem) g w (.first base) top code cd {ret := d} s z
       (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
   have suffix : ∀ n, (l.way w code base).suffix = some n → 0 + 0 = n := by simp [Layout.way,image,data]
-  induction cs generalizing d rest fs s z with
+  induction cs generalizing d rest fs s z saved header with
   | nil =>
     obtain ⟨quiet,post⟩ := Bool.and_eq_true_iff.mp ok
-    refine Grow.check_ok (o := l.way w code base) (B := base+32*count+1) v gw lw (way_ok v)
-      rest _ top s _ _ post (fun b hb => ⟨(fit b hb).1,by rw [(fit b hb).2.1]; exact Nat.lt_succ_self _⟩)
-      (fun d _ f t n u z h seen => finishFlow_ok v gw lw image data quiet h z (fun b hb => (seen b hb).1.1) k e) suffix
+    intro a own m hz he hm held _
+    refine Grow.check_ok (ex := {ret := d}) (o := l.way w code base) (B := base+32*count+1) v gw lw (way_ok v)
+      rest _ top s z _ post (fun b hb => ⟨(fit b hb).1,by rw [(fit b hb).2.1]; exact Nat.lt_succ_self _⟩)
+      (fun d _ f t n u z h seen => finishFlow_ok v gw lw image data quiet h z (fun b hb => (seen b hb).1.1) k e) suffix a own m hz he hm held
   | cons c cs ih =>
     simp only [windows,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq] at ok
     obtain ⟨before,mid,first,body,after,second,⟨⟨⟨⟨⟨same,small,preFree,bodyFree⟩,still⟩,deaf⟩,stable⟩,valid⟩,stepsOk⟩ := ok
@@ -269,7 +288,44 @@ theorem windows_ok {g w code base top slot count fs s cs} {rest : Grow} {xs : Le
     have fits : c.site.header + (if c.site.copy then cd.size else 0) < W := by
       split <;> rename_i h <;> simp [h] at room ⊢ <;> omega
     rw [deployed] at pin
-    intro a own m hz he hm held
+    simp only [copies,Bool.and_eq_true,decide_eq_true_eq] at schedule
+    obtain ⟨available,tail⟩ := schedule
+    intro a own m hz he hm held fresh
+    have enter (facts : List Nat) (t u : CState)
+        (jump : c.site.after g w code body t = some u)
+        (post : windows g w l code base top slot count xs o p cs after (kept g body.binds facts) u = true)
+        (b : Env) (fit' : Low g cd b facts ∧ (contents b).length = 32*c.site.count ∧ b.word slot = c.site.count) :
+        GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
+          g w (.first base) top code cd {ret := d} t (b = ·)
+          (mid.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
+      rw [← Grow.splitAt_eval second _ _ _ _ (by simp [deaf])]
+      refine c.site.call v gw lw valid jump pin.1 pin.2.1 real fits bodyFree rfl rfl facts (b = ·) _ ?_ ?_
+      · rintro _ rfl; exact fit'
+      intro ret
+      rw [← Grow.deaf_eval _ _ {ret := d} ret _ _ deaf]
+      exact ih ret pin.2.2 tailRoom tail post _ (fun _ h => ⟨h.1,by rw [same]; exact h.2⟩)
+    by_cases reuse : c.site.reuse = true
+    · obtain ⟨yes,_,zero,eq⟩ := available reuse
+      rw [zero,Grow.splitAt] at first
+      cases first
+      have suffix_ := fresh yes
+      rw [eq] at suffix_
+      have start (t : CState)
+          (h : (c.site.after g w code body t).any (fun u =>
+            windows g w l code base top slot count xs o p cs after (kept g body.binds fs) u) = true) :
+          GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
+            g w (.first base) top code cd {ret := d} t (a = ·)
+            (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
+        obtain ⟨u,jump,post⟩ := (Option.any_eq_true _ _).mp h
+        exact enter fs t u jump post a (by rw [← same]; exact fit a hz)
+      simp only [Grow.check,Option.isNone_none,Bool.true_and,decide_true,Bool.or_eq_true] at stepsOk
+      rcases stepsOk with h | h
+      · obtain ⟨t,go,h⟩ := (Option.any_eq_true _ _).mp h
+        refine below_framed (l := l) v go ?_ (start t h) a own m rfl he hm held (fun _ => suffix_)
+        intro m₁ m₂ high old need i lo hi
+        rw [high i (show base ≤ i by omega)]
+        exact old need i lo hi
+      · exact start s h a own m rfl he hm held (fun _ => suffix_)
     have topEq : value g cd a top = base + 32*count := by rw [← (fit a hz).2.1]; exact held.1.1
     refine Grow.checkProcedure (ex := {ret := d}) (o := l.way w code base)
       (B := base+32*count+1) v gw lw (way_ok v) fs top _ (a = ·) _ first (by simp [still])
@@ -280,19 +336,14 @@ theorem windows_ok {g w code base top slot count fs s cs} {rest : Grow} {xs : Le
     rw [eq still]
     simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
     obtain ⟨rfl,u,jump,post⟩ := h
-    rw [← Grow.splitAt_eval second _ _ _ _ (by simp [deaf])]
     intro b own' m' hb he' hm' held'
-    refine c.site.call v gw lw valid jump pin.1 pin.2.1 real fits bodyFree rfl rfl facts (b = ·) _ ?_ ?_ b own' m' rfl he' hm' held'
-    · rintro _ rfl
-      obtain ⟨⟨low,_⟩,_,arr,rfl,changed⟩ := seen b hb
-      have live := Length.keep (n := ⟨slot,count⟩) (e := refill a arr) (fit a hz).2.2 changed preFree
-      refine ⟨low,?_,Eq.trans live same⟩
-      have t := steady (cd := cd) stable (Nat.lt_succ_self _) changed
-      rw [fill_value gw,topEq,same] at t
-      exact Nat.add_left_cancel ((show value g cd b top = base + (contents b).length from held'.1.1).symm.trans t)
-    intro ret
-    rw [← Grow.deaf_eval _ _ {ret := d} ret _ _ deaf]
-    exact ih ret pin.2.2 tailRoom post _ (fun _ h => ⟨h.1,by rw [same]; exact h.2⟩)
+    refine enter facts _ u jump post b ?_ b own' m' rfl he' hm' held' (fun h => False.elim (reuse h))
+    obtain ⟨⟨low,_⟩,_,arr,rfl,changed⟩ := seen b hb
+    have live := Length.keep (n := ⟨slot,count⟩) (e := refill a arr) (fit a hz).2.2 changed preFree
+    refine ⟨low,?_,Eq.trans live same⟩
+    have t := steady (cd := cd) stable (Nat.lt_succ_self _) changed
+    rw [fill_value gw,topEq,same] at t
+    exact Nat.add_left_cancel ((show value g cd b top = base + (contents b).length from held'.1.1).symm.trans t)
 
 structure Plan where
   count : Nat
@@ -313,6 +364,7 @@ theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flo
     (image : l.image = 0) (data : l.data = some 0)
     (pin : deployed cd plan.calls) (real : cd.Padded)
     (room : cd.size + largest plan.calls < W)
+    (schedule : copies false 0 plan.calls = true)
     (ok : plan.opening g w l code flow = true) (z : Env → Prop) (k : Tail) :
     Resume w.low code cd {} plan.entry z (flow.run g cd {} k) := by
   unfold Plan.opening at ok
@@ -335,7 +387,7 @@ theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flo
     (zeroCopy_ok (t0 := 0) (u0 := 0) v gw lw size zero small few_ calm free copy ?_ ?_)
   · rintro _ ⟨_,rfl,rfl⟩
     exact ⟨.nil,Nat.lt_succ_self _,Nat.lt_succ_self _,⟨rfl,by simp⟩,nofun⟩
-  refine windows_ok [] v gw lw image data pin real room window _ ?_ k e
+  refine noCache (by intro; nofun) (windows_ok [] v gw lw image data pin real room schedule window _ ?_ k e)
   rintro a ⟨⟨b,⟨_,rfl,rfl⟩,live,len⟩,_,inside⟩
   rw [show value g cd (fill e []) h.count = plan.count from den_num _ _ _ _ _ num] at len live
   exact ⟨inside.1,len.trans (Nat.zero_add _),live⟩
@@ -345,7 +397,7 @@ def Plan.largest (plan : Plan) := ArrayCall.largest plan.calls
 def Plan.check (plan : Plan) (a : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
   let front := a.body.take plan.prefixSteps
   decide (l.image = 0 ∧ l.data = some 0) &&
-  a.nodes.all wordy && w.low.all wordy && front.still &&
+  a.nodes.all wordy && w.low.all wordy && front.still && copies false 0 plan.calls &&
   checkWith none a.nodes w l code front (cut 0 []) (some plan.entry) &&
   plan.opening a.nodes w l code (a.body.drop plan.prefixSteps)
 
@@ -356,7 +408,7 @@ theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : 
     (real : cd.Padded) (room : cd.size + plan.largest < W) (pre : Own) :
     Runs cd pre code (source cd pre) := by
   simp only [Plan.check,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨image,data⟩,gw⟩,lw⟩,still⟩,front⟩,body⟩ := ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨image,data⟩,gw⟩,lw⟩,still⟩,schedule⟩,front⟩,body⟩ := ok
   have run : Runs cd pre code (b.run cd pre) := by
     unfold DAG.Entry.run DAG.Entry.runWith Flow.run
     rw [← take_eval _ _ _ plan.prefixSteps _ _ (by simp [still])]
@@ -366,7 +418,7 @@ theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : 
         intro d t h hd
         cases h
         rw [hd still]
-        exact opening_ok v gw lw image data pin real room body _ _)
+        exact opening_ok v gw lw image data pin real room schedule body _ _)
       noEnv pre ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
     rwa [Extra.full_ret] at ready
   rw [eq]
