@@ -255,8 +255,10 @@ fn link_words(built: &mut Structured) -> (usize, usize) {
 // Scratch is fixed for both halves of a split and for local calls.
 // Only the source entry can ask the exporter for a different drawing.
 #[derive(Clone, Copy)]
-enum Frame {
-    Root,
+enum Frame<'a> {
+    // Record whether a fixed frame would have rejected any trial, even
+    // when the selected unit did not need more scratch.
+    Root(&'a std::cell::Cell<bool>),
     Fixed,
     Local(usize),
 }
@@ -387,7 +389,7 @@ fn schedule(
     projection: &Projection,
     opt: &Options,
     calls: &Calls,
-    frame: Frame,
+    frame: Frame<'_>,
     words: &[WordSite],
     profile: Option<&HeatProfile>,
     scratch: &mut Option<LayoutError>,
@@ -434,7 +436,7 @@ fn schedule(
     let emit_trial = |analysis: &Analysis, places: &Places| {
         let built = analysis.emit_cached(places, &options, 0, None)?;
         if !built.under.is_empty() {
-            if !matches!(frame, Frame::Root)
+            if !matches!(frame, Frame::Root(_))
                 || order
                     .as_ref()
                     .is_some_and(|g| g.graph.opens() != graph.opens())
@@ -443,6 +445,7 @@ fn schedule(
                     g.graph.opens() == graph.opens());
                 return Err(LayoutError::scratch(&built.under, mapped));
             }
+            if let Frame::Root(changed) = frame { changed.set(true); }
         }
         Ok(built)
     };
@@ -643,7 +646,7 @@ impl Bodies<'_> {
         self,
         p: &Projection,
         opt: &Options,
-        frame: Frame,
+        frame: Frame<'_>,
         scratch: &mut Option<LayoutError>,
     ) -> Option<Unit> {
         let g = &p.graph;
@@ -802,7 +805,7 @@ fn emit(
     p: &Projection,
     opt: &Options,
     words: &[WordSite],
-    frame: Frame,
+    frame: Frame<'_>,
     profile: Option<&HeatProfile>,
     scratch: &mut Option<LayoutError>,
 ) -> Result<Unit, LayoutError> {
@@ -839,7 +842,7 @@ pub(super) fn root_unit(
     opt: &Options,
     words: &[WordSite],
     profile: Option<&HeatProfile>,
-    redraw: bool,
+    redraw: Option<&std::cell::Cell<bool>>,
 ) -> Option<Unit> {
     if !graph.loops.is_empty()
         || !graph
@@ -850,11 +853,7 @@ pub(super) fn root_unit(
         return None;
     }
     let p = Projection::root(graph, output);
-    let frame = if redraw && opt.region.is_none() {
-        Frame::Root
-    } else {
-        Frame::Fixed
-    };
+    let frame = redraw.filter(|_| opt.region.is_none()).map_or(Frame::Fixed, Frame::Root);
     let u = emit(&p, opt, words, frame, profile, &mut None).ok()?;
     if std::env::var_os("TARN_TIME").is_some() {
         println!(
@@ -940,9 +939,11 @@ mod tests {
             }
             text += &format!("effect Return 53 {sum}\nO {}\n", sum + 1);
             let p = crate::graph::parse(&text);
-            root_unit(&p.graph, p.outputs[0], &Options::default(), &[], None, true)
-                .unwrap()
-                .built
+            let changed = std::cell::Cell::new(false);
+            let built = root_unit(&p.graph, p.outputs[0], &Options::default(), &[], None, Some(&changed))
+                .unwrap().built;
+            assert_eq!(changed.get(), !built.under.is_empty());
+            built
         };
         let first = lay(64);
         let &[Raise {
@@ -995,7 +996,7 @@ mod tests {
             ..Default::default()
         };
         // The cheaper inline schedule only works after a redraw.
-        let entry = emit(&p, &opt, &[], Frame::Root, None, &mut None).unwrap();
+        let entry = emit(&p, &opt, &[], Frame::Root(&std::cell::Cell::new(false)), None, &mut None).unwrap();
         assert!(!entry.built.under.is_empty());
         let child = scheduled_unit(&p, &opt, &[], &mut None).unwrap();
         assert!(child.built.under.is_empty());

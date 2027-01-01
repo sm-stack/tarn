@@ -43,66 +43,133 @@ def refusal (strict : Bool) (what : String) (why : IO.Error) : IO String := do
     throw (.otherError 1 s!"the checker did not follow {what}, and a strict build takes no other code: {said}")
   return said
 
-/-- Where the optimizer says that the buffers have to start for a layout, in
-    the order of the graph. It says so in a file, and ends with no layout. -/
-def higher (name : String) (under : List Nat) : IO (Option (List Nat)) := do
-  let file := s!"../out/{name}.under"
+/-- Read a redraw request only beside the graph that made it. -/
+def higher (dir name : String) (under : List Nat) : IO (Option (List Nat)) := do
+  let file := s!"{dir}/{name}.under"
   unless ← System.FilePath.pathExists file do return none
   let some least := ((← IO.FS.readFile file).trimAscii.toString.splitOn " ").mapM (·.toNat?)
     | throw (.protocolError 1 s!"the room below the buffers is not read: {file}")
   let next := least.zipIdx.map fun (from_,i) => max from_ (under.getD i 0)
   return if next == under then none else some next
 
-/-- Have `run` lay out `name` with every buffer where the source has it, and
-    then with those higher that leave too little room for the words that are kept
-    in memory across them. What it gives says where. -/
-partial def roomy (name : String) (run : List Nat → Bool → IO Unit) (under : List Nat := []) (left := 4) : IO (List Nat) := do
-  try run under (left == 0); return under
+partial def roomy (dir name : String) (run : List Nat → Bool → IO α)
+    (under : List Nat := []) (left := 4) : IO (List Nat × Bool × α) := do
+  try return (under, left == 0, ← run under (left == 0))
   catch why =>
     let .userError said := why | throw why
     if said != noLayout || left == 0 then throw why
-    let some next ← higher name under | throw why
+    let some next ← higher dir name under | throw why
     IO.println s!"  [room] the buffers start at {next} or higher"
     (← IO.getStdout).flush
-    roomy name run next (left-1)
+    roomy dir name run next (left-1)
 
-/-- Try the requested bases first. Fast mode stops at a successful redraw.
-    Full search compares both prices and restores all files for the winner.
-    A crash or protocol error is never a layout refusal. -/
-def bestDrawing (fast : Bool) (run : List Nat → Bool → IO Unit) : IO (List Nat) := do
-  try run [] false; return []
+def drawingRank (dir : String) : IO Nat := do
+  let rows := (← IO.FS.readFile s!"{dir}/Witness.price").splitOn "\n"
+  let some row := rows.find? (·.startsWith "rank ") | throw (.protocolError 1 "missing drawing price")
+  let some n := (row.drop 5).toString.toNat? | throw (.protocolError 1 "invalid drawing price")
+  pure n
+
+/-- Install only the selected drawing. All renames stay on the output volume.
+    Restore the previous files if a rename fails, including optional sidecars
+    which the winning layout omitted. Withdraw Witness.hex first and publish
+    it last, so the runtime is the commit point for a complete drawing. -/
+def installDrawing (dir backup : String) : IO Unit := do
+  IO.FS.createDir backup
+  let files := (← System.FilePath.readDir dir).toList.map (·.fileName)
+  let runtime := "Witness.hex"
+  unless files.contains runtime do throw (.protocolError 1 "missing runtime for drawing")
+  let files := files.filter fun name => name != runtime && name != "Witness.stable"
+  let optional := ["packed","satellites","local","sites","unified","heads","rewrite","low",
+    "lean","under","rom.hex","reloc","cost","scout"].map ("Witness." ++ ·)
+  let saved ← IO.mkRef []
+  let installed ← IO.mkRef []
+  try
+    for name in runtime :: (files ++ optional).eraseDups do
+      if ← System.FilePath.pathExists s!"../out/{name}" then
+        IO.FS.rename s!"../out/{name}" s!"{backup}/{name}"
+        saved.modify (name :: ·)
+    for name in files ++ [runtime] do
+      IO.FS.rename s!"{dir}/{name}" s!"../out/{name}"
+      installed.modify (name :: ·)
+  catch err =>
+    for name in (← installed.get) do IO.FS.removeFile s!"../out/{name}"
+    for name in (← saved.get) do IO.FS.rename s!"{backup}/{name}" s!"../out/{name}"
+    throw err
+
+/-- A successful redraw can still be sensitive to the final placement rules.
+    Reuse it only when the optimizer confirmed the same search. Graph.print
+    ends immediately before the first procedure hint, or at EOF. -/
+def finalizeDrawing (dir : String) : IO Bool := do
+  unless ← System.FilePath.pathExists s!"{dir}/Witness.stable" do return false
+  let file := s!"{dir}/Witness.graph"
+  let text ← IO.FS.readFile file
+  let head := (text.splitOn "\nPROC ").headD ""
+  let tail := text.drop head.length
+  let graph := if tail.isEmpty then text ++ "PROC FINAL\n" else head ++ "\nPROC FINAL" ++ tail.toString
+  IO.FS.writeFile file graph
+  return true
+
+def compareDrawings (run : String → List Nat → Bool → IO α) (next : List Nat) : IO (List Nat × α) := do
+  let root := s!"../out/.draw-{← IO.monoNanosNow}"
+  let raised := root ++ "/raised"
+  let original := root ++ "/original"
+  IO.FS.createDir root
+  try
+    IO.FS.createDir raised
+    IO.FS.createDir original
+    -- The sibling has its own drawing and trace. Join even on a refusal or
+    -- crash, before inspecting files or removing either working directory.
+    let other ← BaseIO.asTask (IO.FS.withIsolatedStreams (run original [] true).toBaseIO) .dedicated
+    let result ← (roomy raised "Witness" (run raised) next 3).toBaseIO
+    let (trace,prior) ← IO.wait other
+    IO.print trace
+    let publish := fun dir under value => do
+      installDrawing dir (root ++ "/old")
+      pure (under,value)
+    let old ← match prior with
+      | .ok value => pure (some value)
+      | .error (.userError _) => pure none
+      | .error e => throw e
+    let (under,last,value) ← match result with
+      | .ok answer => pure answer
+      | .error err =>
+        let .userError msg := err | throw err
+        if let some value := old then return ← publish original [] value
+        let .error (.userError reason) := prior | throw err
+        if msg == noLayout && reason == noLayout then throw err
+        throw (.userError s!"{msg} (original drawing: {reason})")
+    let rank ← drawingRank raised
+    if let some value := old then
+      if (← drawingRank original) ≤ rank then
+        IO.println "  [room] keeping the cheaper original drawing"
+        return ← publish original [] value
+    if last then return ← publish raised under value
+    if ← finalizeDrawing raised then return ← publish raised under value
+    let final := root ++ "/final"
+    IO.FS.createDir final
+    publish final under (← run final under true)
+  finally IO.FS.removeDirAll root
+
+def bestDrawing (fast : Bool) (run : String → List Nat → Bool → IO α) : IO (List Nat × α) := do
+  let direct := run "../out"
+  try return ([], ← direct [] false)
   catch why =>
     let .userError said := why | throw why
     unless said == noLayout do throw why
-    let some next ← higher "Witness" [] | throw why
+    let some next ← higher "../out" "Witness" [] | throw why
     IO.println s!"  [room] the buffers start at {next} or higher"
-    let raised ← try roomy "Witness" run next 3
-      catch err =>
-        let .userError msg := err | throw err
-        IO.println s!"  [room] trying the original drawing after redraw refusal: {msg}"
-        try run [] true; return []
-        catch other =>
-          let .userError reason := other | throw other
-          if msg == noLayout && reason == noLayout then throw other
-          throw (.userError s!"{msg} (original drawing: {reason})")
-    if fast then return raised
-    let price := do
-      let rows := (← IO.FS.readFile "../out/Witness.price").splitOn "\n"
-      let some row := rows.find? (·.startsWith "rank ") | throw (IO.Error.protocolError 1 "missing drawing price")
-      let some n := (row.drop 5).toString.toNat? | throw (IO.Error.protocolError 1 "invalid drawing price")
-      pure n
-    let rank ← price
-    let original ← try
-        run [] true
-        pure (some (← price))
-      catch err =>
-        let .userError _ := err | throw err
-        pure none
-    if original.any (· ≤ rank) then
-      IO.println "  [room] keeping the cheaper original drawing"
-      return []
-    run raised true
-    return raised
+    unless fast do return ← compareDrawings run next
+    try
+      let (under,_,value) ← roomy "../out" "Witness" direct next 3
+      return (under,value)
+    catch err =>
+      let .userError msg := err | throw err
+      IO.println s!"  [room] trying the original drawing after redraw refusal: {msg}"
+      try return ([], ← direct [] true)
+      catch other =>
+        let .userError reason := other | throw other
+        if msg == noLayout && reason == noLayout then throw other
+        throw (.userError s!"{msg} (original drawing: {reason})")
 
 /-- What a build starts from: the entry, its graph and what the witness says
     of the order that it asks for the methods in. -/
@@ -207,7 +274,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
       | .error why => IO.println s!"  [region] none: {why}"; return none
     let made ← IO.mkRef first
-    discard <| roomy "Shared" fun under _ => do
+    discard <| roomy "../out" "Shared" fun under _ => do
       unless under.isEmpty do
         -- The region has no buffer: else its callers have fewer than the entry.
         unless under.length == first.tidied.entry.body.buffers do throw (.userError "a buffer in the region has no room below it")
@@ -281,13 +348,26 @@ def main (args : List String) : IO Unit := do
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
   let optimize (args : List String) := do
-    let stem := "../out/" ++ args[3]?.getD "Witness"
+    let dir := args[2]?.getD "../out"
+    let comparing := dir != "../out"
+    let stem := dir ++ "/" ++ args[3]?.getD "Witness"
     let run (off : Nat) := do
       -- A retry can choose an ordinary layout. Only the current candidate
       -- may select a special witness path, including on an offset redraw.
       drop [stem ++ ".packed",stem ++ ".satellites",stem ++ ".local"]
       let args := args ++ ["--zero-offset",toString off]
-      ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+      unless comparing do
+        return ← ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+      -- Both processes inherit TARN_JOBS and contend for the same permits.
+      -- A parent pool, when present, also bounds these two descendants.
+      let slots := (← IO.getEnv "TARN_SLOTS").getD ".lake/slots"
+      drop [stem ++ ".stable"]
+      let result ← IO.Process.output {
+        cmd, args := args.toArray
+        env := #[("TARN_SLOTS", some slots), ("TARN_COMPARE_DRAWINGS", some "1")] }
+      IO.print result.stdout
+      IO.eprint result.stderr
+      ended result.exitCode
     if args.contains "--frame-end" then return ← run 16777215
     run 65535
     -- Oversize measurements can exceed PUSH2 even after a region is shared.
@@ -295,7 +375,10 @@ def main (args : List String) : IO Unit := do
     -- A scout can stop after writing just the size estimate.
     unless ← System.FilePath.pathExists hex do return
     let bytes := (← IO.FS.readFile hex).trimAscii.toString.length / 2
-    if bytes + image.length + @IMMUTABLE_BYTES@ > 65535 then run 16777215
+    if bytes + image.length + @IMMUTABLE_BYTES@ > 65535 then
+      run 16777215
+      -- Both offset trials would have to be invariant.
+      if comparing then drop [stem ++ ".stable"]
   let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
   let (entry,graph,sites) ← timed "Lean export (lowerProgram)" fun _ =>
     IO.ofExcept (Tarn.Tx.DAG.lowerProgram _root_.@ENTRY@.ap)
@@ -307,27 +390,23 @@ def main (args : List String) : IO Unit := do
   let build (start : Start) : IO (Option Nat) := do
     drop beside
     let find ← finder start
-    let far ← IO.mkRef false
-    let drawn ← IO.mkRef none
-    let frame ← IO.mkRef []
     let packedFile := "../out/Witness.packed"
     let satelliteFile := "../out/Witness.satellites"
     let artifacts := ["hex","lean","satellites","local","sites","rewrite","heads","plan","graph","ir","facts"].map
       ("../out/Witness." ++ ·)
     drop (artifacts.map (· ++ ".rejected"))
-    let under ← bestDrawing fast fun under last => do
-      frame.set []
-      far.set false
-      timed "Lean export (Witness.graph)" fun _ => do
+    let (under,a,skipped,frame,far) ← bestDrawing fast fun dir under last => do
+      let file := dir ++ "/Witness.graph"
+      let (a,skipped,frame) ← timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
         if under.isEmpty then
           if let some reason := skipped then IO.println s!"  [draw] {reason}"
-        drawn.set (some (a,skipped))
+        let mut frame := []
         if @PACK@ && (packable% _root_.@ENTRY@) && image.isEmpty then
           if let some (base,copy) := a.remoteFrame then
-            frame.set ["--frame-end",toString base,"--frame-copy",toString copy]
+            frame := ["--frame-end",toString base,"--frame-copy",toString copy]
         let graph := Tarn.Tx.DAG.runtimeGraph a graph
-        IO.FS.withFile "../out/Witness.graph" .write fun h => do
+        IO.FS.withFile file .write fun h => do
           let out ← IO.setStdout (.ofHandle h)
           try
             graph.print
@@ -342,12 +421,14 @@ def main (args : List String) : IO Unit := do
                 IO.println s!"PROC BODY {i} {body}"
               for site in sites do IO.println site.line
           finally discard <| IO.setStdout out
+        return (a,skipped,frame)
       (← IO.getStdout).flush
-      if last || scout.isEmpty || !under.isEmpty then optimize (args ++ (← frame.get))
-      else far.set (← oversized args scout optimize start find image.isEmpty)
-    if ← far.get then return none
+      if last || scout.isEmpty || !under.isEmpty then
+        optimize (["lean",file,dir,"Witness"] ++ args.drop 4 ++ frame)
+        return (a,skipped,frame,false)
+      return (a,skipped,frame,← oversized args scout optimize start find image.isEmpty)
+    if far then return none
     drop ["../out/Witness.under"]
-    let some (a,skipped) ← drawn.get | throw (.otherError 1 "missing ordered graph")
     if ← System.FilePath.pathExists satelliteFile then
       try
         timed "Lean witness (returning procedures)" fun _ =>
@@ -360,7 +441,7 @@ def main (args : List String) : IO Unit := do
             IO.FS.writeFile (path ++ ".rejected") (← IO.FS.readFile path)
         let said ← refusal strict "the returning procedures" why
         IO.println s!"  [procedures] no deployment: {said}"
-        optimize (args ++ (← frame.get) ++ ["--unify","0"])
+        optimize (args ++ frame ++ ["--unify","0"])
     if ← System.FilePath.pathExists packedFile then
       timed "Lean witness (flat frame)" fun _ =>
         Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "Verified.Flat" start.asks under (some 0) (flat := true)

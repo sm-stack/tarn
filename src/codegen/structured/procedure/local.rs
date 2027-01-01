@@ -490,7 +490,7 @@ impl CutCache<'_> {
         let retry = !room.is_empty() && old.is_none();
         let mut sets = [BTreeMap::new(), BTreeMap::new()];
         let mut deferred = false;
-        discover::visit(g, root, text, opt, |group, mut free| {
+        let skipped = discover::visit(g, root, text, opt, |group, mut free| {
             free[1] &= retry;
             if !free.contains(&true) {
                 return free;
@@ -523,7 +523,9 @@ impl CutCache<'_> {
             }
             free
         });
-        for set in sets.iter().take(1 + usize::from(deferred)) {
+        if skipped { self.sensitive.set(true); }
+        for (i, set) in sets.iter().take(1 + usize::from(deferred)).enumerate() {
+            if i != 0 { self.sensitive.set(true); }
             if let Some(fit) = self.local_layout(caller, opt, old, room, set) {
                 return Some(fit);
             }

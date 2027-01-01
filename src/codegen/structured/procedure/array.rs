@@ -604,6 +604,13 @@ impl Structured {
         graph: &FGraph, outputs: &[u32], words: &[WordSite], opt: &Options,
         profile: Option<&HeatProfile>, redraw: bool,
     ) -> Option<(Self, Outlined)> {
+        Self::try_effects(graph, outputs, words, opt, profile, redraw.then_some(&Default::default()))
+    }
+
+    fn try_effects(
+        graph: &FGraph, outputs: &[u32], words: &[WordSite], opt: &Options,
+        profile: Option<&HeatProfile>, redraw: Option<&std::cell::Cell<bool>>,
+    ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
         let local = unit::root_unit(graph, root, opt, words, profile, redraw)?;
         if local.bodies == 0 { return None; }
@@ -654,11 +661,21 @@ pub struct CutCache<'a> {
     pub(super) opt: &'a Options,
     entries: std::cell::RefCell<BTreeMap<(u32, usize, usize), Result<Arc<Compiled>, LayoutError>>>,
     remaining: std::cell::Cell<usize>,
+    pub(super) sensitive: std::cell::Cell<bool>,
 }
 
 impl<'a> CutCache<'a> {
     pub fn new(graph: &'a FGraph, text: &'a str, opt: &'a Options) -> Self {
-        Self { graph, text, opt, entries: Default::default(), remaining: graph.nodes.len().into() }
+        Self { graph, text, opt, entries: Default::default(), remaining: graph.nodes.len().into(), sensitive: false.into() }
+    }
+
+    /// A final drawing has no further scratch retries. Only reuse a
+    /// successful search if fixing the drawing leaves every choice intact.
+    pub fn redraw_sensitive(&self) -> bool { self.sensitive.get() }
+
+    pub fn effects(&self, graph: &FGraph, outputs: &[u32], words: &[WordSite],
+        profile: Option<&HeatProfile>, redraw: bool) -> Option<(Structured, Outlined)> {
+        Structured::try_effects(graph, outputs, words, self.opt, profile, redraw.then_some(&self.sensitive))
     }
 
     pub(super) fn compile(&self, body: ArrayBody, rows: &[WordSite]) -> Result<Arc<Compiled>, LayoutError> {

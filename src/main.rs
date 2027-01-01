@@ -1264,8 +1264,8 @@ fn array_layout(kernel: &Kernel, cuts: &codegen::CutCache, sites: &[codegen::Wor
         kernel.words(shared, &kernel.lowered(shared, false)).ok()
     };
     // Redrawing the source discards any deployment already selected.
-    if let Some((built, outline)) = codegen::Structured::effect_procedures(
-        &source.graph, &source.outputs, sites, opt, kernel.profile.as_ref(), !defer,
+    if let Some((built, outline)) = cuts.effects(
+        &source.graph, &source.outputs, sites, kernel.profile.as_ref(), !defer,
     ) {
         if let Some(old) = fits {
             if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
@@ -1402,7 +1402,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
 }
 
 /// Lay out the exported graph and write the plan the ordered checker consumes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, gas: Option<&[codegen::Method]>) -> bool {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, gas: Option<&[codegen::Method]>, stable: &mut bool) -> bool {
     let text = read(path);
     let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
     let opt = &codegen::Options {
@@ -1497,6 +1497,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
     let redraw = !text.lines().any(|row| row == "PROC FINAL");
+    *stable &= redraw && !opt.fast && opt.scout == 0;
     let pack_first = ordered && opt.fast && opt.unify && opt.region.is_none()
         && opt.remote_frame.is_some() && independent_fills(&text);
     kernel.redraw_first = pack_first && mapped_caller && redraw;
@@ -1704,6 +1705,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             }
         }
+        // In full search PROC FINAL otherwise only suppresses refusals.
+        // Local discovery and effect schedules can change a successful
+        // choice. Accumulate their decisions across size retries too.
+        *stable &= !cuts.redraw_sensitive();
         if mapped {
             if let Some((_, _, proof)) = &modular { write(&sidecar, proof); }
         }
@@ -1722,7 +1727,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     });
     // Layouts are compared as they are: the copies that are left are of
     // the best one.
-    let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, gas);
+    let mut again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, gas, stable);
     let before = helpers.as_ref().map_or_else(|| built.linked().len(), |(bytes, _)| *bytes);
     let mut limit = fit_limit(opt);
     let over = opt.over || ordered && limit > 0 && before > limit;
@@ -2499,7 +2504,11 @@ fn main() {
                 let beside = flag(flags, "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
                 lean_region(&args[2], region, &args[3], &args[4], &options(flags), sharing(flags), beside);
             } else {
-                lean(&args[2], &args[3], &args[4], &options(flags), sharing(flags), None);
+                let mut stable = true;
+                lean(&args[2], &args[3], &args[4], &asked, sharing(flags), None, &mut stable);
+                if stable && std::env::var_os("TARN_COMPARE_DRAWINGS").is_some() {
+                    write(format!("{}/{}.stable", args[3], args[4]), "1");
+                }
             }
             schedules::finish(&schedule);
             codegen::slowest_arms(5).iter().for_each(|line| println!("  [probe] {line}"));

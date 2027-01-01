@@ -1570,36 +1570,83 @@ mod tests {
         let template = include_str!("TxExport.lean");
         let source = &template[template.find("/-- That the optimizer").unwrap()..template.find("/-- What a build starts").unwrap()];
         let run = r#"
+def check (ok : Bool) (msg : String) : IO Unit := unless ok do throw (.userError msg)
+
 def main : IO Unit := do
   let attempts ← IO.mkRef 0
   try
-    let _ ← bestDrawing true fun _ _ => do
+    let _ ← bestDrawing (α := Unit) true fun dir _ _ => do
       attempts.modify (·+1)
-      IO.FS.writeFile "../out/Witness.under" "64"
+      IO.FS.writeFile s!"{dir}/Witness.under" "64"
       throw (IO.userError noLayout)
     throw (IO.userError "accepted two refused drawings")
   catch err =>
     let .userError reason := err | throw err
     unless reason == noLayout && (← attempts.get) == 3 do throw err
-  for (fast,rank) in [(true,0),(true,5),(false,0),(false,20),(false,5)] do
-    let calls ← IO.mkRef []
-    let result ← bestDrawing fast fun under last => do
-      calls.modify (· ++ [(under,last)])
-      IO.FS.writeFile "../out/Witness.graph" s!"{under}"
+  for scenario in ["fast refusal","fast success","refusal","costlier","tie","cheaper",
+      "sensitive","original refusal","both refused","original crash","raised crash",
+      "original price","raised price","last retry"] do
+    let fast := scenario.startsWith "fast"
+    let retry := scenario == "last retry"
+    let refused := scenario == "refusal" || scenario == "fast refusal"
+    let raised ← IO.mkRef 0
+    let original ← IO.mkRef 0
+    let run := fun (dir : String) (under : List Nat) (last : Bool) => do
+      let path := fun ext => s!"{dir}/Witness.{ext}"
       if under.isEmpty && !last then
-        IO.FS.writeFile "../out/Witness.under" "64"
-        throw (IO.userError noLayout)
-      if !under.isEmpty && rank == 0 then throw (IO.userError "cannot draw")
-      let cost := if under.isEmpty then 10 else rank
-      IO.FS.writeFile "../out/Witness.price" s!"rank {cost}\n"
-    let trace ← calls.get
-    unless trace.take 2 == [([],false),([64],false)] do
-      throw (IO.userError "original fallback ran before redraw")
-    if fast && rank != 0 && trace.length != 2 then
-      throw (IO.userError "unneeded fallback after successful redraw")
-    let expected := if rank == 5 then [64] else []
-    unless result == expected && (← IO.FS.readFile "../out/Witness.graph") == s!"{expected}" do
-      throw (IO.userError "inconsistent drawing")
+        IO.FS.writeFile (path "under") "64"
+        IO.FS.writeFile (path "hex") "before"
+        IO.FS.writeFile (path "packed") "stale"
+        throw (.userError noLayout)
+      let old := under.isEmpty
+      (if old then original else raised).modify (·+1)
+      if !fast then
+        check (dir != "../out") "shared comparison outputs"
+        -- Both candidates must start before either finishes.
+        let mark := fun b => s!"started-{scenario}-{b}"
+        IO.FS.writeFile (mark old) dir
+        for _ in [:500] do
+          if ← System.FilePath.pathExists (mark (!old)) then break
+          IO.sleep 5
+        check ((← IO.FS.readFile (mark (!old))) != dir) "same directory"
+      let tag := if old then "old" else if last then "final" else "raised"
+      let final := if last then "PROC FINAL\n" else ""
+      IO.FS.writeFile (path "graph") (s!"{under}\n" ++ final ++ "PROC ARRAY 1 2\n")
+      IO.FS.writeFile (path "hex") tag
+      IO.FS.writeFile (path (if old then "sites" else "local")) tag
+      if !old && refused then throw (.userError "cannot draw")
+      if retry && !old && !last then
+        IO.FS.writeFile (path "under") (toString (under.headD 0 + 32))
+        throw (.userError noLayout)
+      if scenario == "both refused" || old && scenario == "original refusal" then throw (.userError noLayout)
+      let side := if old then "original" else "raised"
+      if scenario == side ++ " crash" then throw (.otherError 42 "crash")
+      let cost := if old || scenario == "tie" then 10 else if scenario == "costlier" then 20 else 5
+      IO.FS.writeFile (path "price") (if scenario == side ++ " price" then "bad" else s!"rank {cost}\n")
+      if !fast && !last && scenario != "sensitive" then IO.FS.writeFile (path "stable") "1"
+      return tag
+    let result ← (bestDrawing fast run).toBaseIO
+    check (!(← System.FilePath.readDir "../out").any (·.fileName.startsWith ".draw-")) "leaked drawing"
+    if scenario.endsWith "crash" || scenario.endsWith "price" || scenario == "both refused" then
+      match result with
+      | .error (.otherError 42 _) => check (scenario.endsWith "crash") "wrong crash"
+      | .error (.protocolError ..) => check (scenario.endsWith "price") "wrong protocol error"
+      | .error (.userError msg) => check (scenario == "both refused" && msg == noLayout) "wrong refusal"
+      | _ => throw (.userError "swallowed crash or bad price")
+      check ((← IO.FS.readFile "../out/Witness.hex") == "before") "published on failure"
+      continue
+    let .ok (under,tag) := result | throw (.userError s!"unexpected refusal {scenario}")
+    let old := refused || scenario == "tie" || scenario == "costlier"
+    let expected := if old then "old" else if retry || scenario == "sensitive" then "final" else "raised"
+    let count := if retry then 4 else if scenario == "sensitive" then 2 else 1
+    check ((← raised.get) == count) s!"redundant search {scenario}"
+    check ((← original.get) == (if fast && !refused then 0 else 1)) "wrong fallback count"
+    check (under == (if old then [] else if retry then [160] else [64]) && tag == expected) "wrong state"
+    check ((← IO.FS.readFile "../out/Witness.hex") == expected) "wrong bytecode"
+    if fast then continue
+    check ((← IO.FS.readFile "../out/Witness.graph") == s!"{under}\nPROC FINAL\nPROC ARRAY 1 2\n") "wrong graph"
+    for (ext,present) in [("local",!old),("sites",old),("packed",false),("stable",false)] do
+      check ((← System.FilePath.pathExists s!"../out/Witness.{ext}") == present) s!"wrong {ext}"
 "#;
         write_new(dir.join("Driver.lean"), &format!("import Lean\n{source}\n{run}"))?;
         run_command(std::process::Command::new("lean").current_dir(dir).args(["--run", "Driver.lean"]))?;

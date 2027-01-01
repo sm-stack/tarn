@@ -466,7 +466,8 @@ pub(super) fn visit(
     text: &str,
     opt: &Options,
     mut accept: impl FnMut(Group, [bool; 2]) -> [bool; 2],
-) {
+) -> bool {
+    let mut skipped = false;
     let (seqs, turns) = sequences(g, root, text, opt);
     let turns = Arc::new(turns);
     let uses = steps::last_uses(g);
@@ -567,6 +568,9 @@ pub(super) fn visit(
             })
         });
         if !free.contains(&true) {
+            // Without the second reservation this replay would have
+            // consumed work, possibly excluding a later group.
+            skipped = true;
             diagnostic(helper, sites.len(), "overlap");
             continue;
         }
@@ -596,6 +600,7 @@ pub(super) fn visit(
             }
         }
     }
+    skipped
 }
 
 #[cfg(test)]
