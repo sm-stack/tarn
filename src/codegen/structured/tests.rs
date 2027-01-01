@@ -434,7 +434,7 @@ fn a_buffer_redraw_can_reach_beyond_the_first_sixty_four_spills() {
         matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)).then_some(id)).collect();
     let start = builder.open[&ids[0]].start;
     builder.under.insert(start, [0, 2, 73].into_iter().collect());
-    let free = builder.asides();
+    let free = builder.asides(std::iter::empty());
     let window = &free[&ids[0]];
     assert!(std::rc::Rc::ptr_eq(window, &free[&ids[1]]));
     assert_eq!((window[0], window[1], window[71]), (32, 96, 74 * 32));
@@ -458,7 +458,7 @@ fn fixed_tables_reserve_their_words_until_a_scalar_return() {
     let (low, _) = lowered_with_stops("W 0\nU 20\neffect Open(32) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
     let mut builder = Builder::new(&low, &Options::default());
     builder.keep_from(32);
-    let free = builder.asides();
+    let free = builder.asides(std::iter::empty());
     let mut seen = 0;
     for (id, op) in low.ops.iter().enumerate() {
         if matches!(op, LOp::Effect(crate::graph::Effect::Put | crate::graph::Effect::Peek, ..)) {
@@ -4898,6 +4898,16 @@ fn wide_constants() -> (Lowered, crate::words::Words) {
 }
 
 #[test]
+fn constant_pool_keeps_the_largest_byte_savings() {
+    let first = U256::from_be_bytes([0xb3; 32]);
+    let uses = (0..=turns::MAX_PARKED).map(|i| (first + U256::from(i), i + 2)).collect();
+    let picked = layout::page_constants(uses);
+    assert_eq!(picked.len(), turns::MAX_PARKED);
+    assert!(!picked.contains(&first));
+    assert!(picked.contains(&(first + U256::from(turns::MAX_PARKED))));
+}
+
+#[test]
 fn packed_constant_slots_survive_branches_and_spills() {
     let (low, words) = wide_constants();
     let options = Options {
@@ -4916,6 +4926,35 @@ fn packed_constant_slots_survive_branches_and_spills() {
         assert_eq!(a.output, b.output);
         if k < 5 { assert!(ops["MLOAD"] > 0); }
     }
+
+    // Reverse the bottom pair under a live buffer. Reaching them requires
+    // writing past both permanent slots, then reloading the original words.
+    let (low, _) = lowered_with_stops("W 0\nU 400\neffect Open(1024) -\neffect Put 2 1 0\neffect Peek 3 1\neffect Return 4 4\nO 5\n", true);
+    let builder = Builder::new(&low, &options);
+    let constants = [(32usize, U256::from_be_bytes([0xb3; 32])), (96, U256::from_be_bytes([0xc4; 32]))];
+    let free = builder.asides(constants.iter().map(|&(addr, _)| addr));
+    let id = low.ops.iter().position(|op| matches!(op, LOp::Effect(crate::graph::Effect::Put, ..))).unwrap();
+    let stack: Vec<u32> = (0..40).collect();
+    let mut target = stack.clone();
+    target.swap(0, 1);
+    let (_, moves, used) = dug_out(&stack, &target, |i| free[&id].get(i).copied()).unwrap();
+    assert!(used > 4 && free[&id][used-1] < 1024);
+    let mut code = Vec::new();
+    for (addr, value) in constants {
+        code.extend(push_bytes(value));
+        code.extend(push_bytes(U256::from(addr)));
+        code.push(0x52);
+    }
+    for v in stack { code.extend(push_bytes(U256::from(v))); }
+    code.extend(moves);
+    for (addr, _) in constants {
+        code.extend(push_bytes(U256::from(addr)));
+        code.push(0x51);
+    }
+    code.extend([0x60, 32, 0x52, 0x5f, 0x52, 0x60, 64, 0x5f, 0xf3]);
+    let answer = evmrun::World::new(&code).call(&[]);
+    assert_eq!(answer.error, None);
+    assert_eq!(answer.output, constants.map(|(_, v)| v.to_be_bytes::<32>()).concat());
 }
 
 #[test]

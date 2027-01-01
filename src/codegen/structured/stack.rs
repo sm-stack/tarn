@@ -801,6 +801,9 @@ impl<'a> Emitter<'a> {
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }
             if let Some(free) = self.asides.get(&self.here) {
+                // Builder excludes permanent constants for every operation.
+                // Only path-dependent parking remains to be filtered here.
+                debug_assert!(self.pool.values().all(|p| free.iter().all(|a| p.abs_diff(*a) >= 32)));
                 // A failed local spill schedule may need the same permutation
                 // even when the caller has no crowded loop of its own.
                 let slots: Vec<_>;

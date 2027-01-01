@@ -823,7 +823,10 @@ impl<'a> Builder<'a> {
     /// Where a word can wait for a moment at each operation while a buffer is
     /// open: below it, in no word of memory that something reads later. A word
     /// above its start would go over its bytes, and the checker allows none there.
-    pub(super) fn asides(&self) -> HashMap<usize, std::rc::Rc<[usize]>> {
+    pub(super) fn asides(&self, pool: impl Iterator<Item = usize>) -> HashMap<usize, std::rc::Rc<[usize]>> {
+        // Constants are live across every open buffer, including inherited
+        // slots. Exclude them before taking the stack-sized scratch window.
+        let permanent: BTreeSet<_> = pool.flat_map(|addr| addr / 32..=(addr + 31) / 32).collect();
         // All operations in the buffer must respect the same held words.
         // A redraw may reserve up to one EVM stack, once per open buffer.
         let mut windows = HashMap::new();
@@ -831,7 +834,7 @@ impl<'a> Builder<'a> {
             let slots = windows.entry(buffer.start).or_insert_with(|| {
                 let held = self.under.get(&buffer.start);
                 let end = if self.free { usize::MAX } else { (buffer.base - buffer.lead) / 32 };
-                (0..end).filter(|word| held.is_none_or(|held| !held.contains(word)))
+                (0..end).filter(|word| !permanent.contains(word) && held.is_none_or(|held| !held.contains(word)))
                     .take(1024).map(|word| 32 * word).collect::<std::rc::Rc<[_]>>()
             });
             (id, slots.clone())

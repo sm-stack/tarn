@@ -11,6 +11,22 @@ pub(super) fn needs_turn_layout(body: &Lowered) -> bool {
         || !body.ran.is_empty()
 }
 
+// Bound permanent memory and the number of facts replayed at every
+// access by the same word budget used for loop parking. Rank by bytes
+// removed after paying for initialization and a PUSH2/MLOAD per use.
+pub(super) fn page_constants(uses: BTreeMap<U256, usize>) -> BTreeSet<U256> {
+    let mut best = BTreeSet::new();
+    for (v, count) in uses {
+        let width = super::remote::compact_width(v);
+        let saving = count.saturating_mul(width.saturating_sub(4)).saturating_sub(width + 4);
+        if saving > 0 {
+            best.insert((saving, count, v));
+            if best.len() > turns::MAX_PARKED { best.pop_first(); }
+        }
+    }
+    best.into_iter().map(|(_, _, v)| v).collect()
+}
+
 pub(super) struct Regions {
     all: Vec<bool>,
     groups: Vec<Vec<usize>>,
@@ -350,11 +366,8 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
                 }
             }
         }
-        for (v, count) in uses {
-            let width = super::remote::compact_width(v);
-            if count.saturating_mul(width.saturating_sub(4)) > width + 4 {
-                pool.insert(v, map.constant());
-            }
+        for v in page_constants(uses) {
+            pool.insert(v, map.constant());
         }
     }
     if reserve && opt.max_moves < 4 && opt.reduce && n > 150 && turn.is_none() && function.is_none() {
@@ -1028,7 +1041,7 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         direct_returns,
         return_slot: frame.as_ref().filter(|_| direct_returns && turn.is_none()).and_then(|(_, end)| end.last().copied()),
         here: usize::MAX,
-        asides: b.asides(),
+        asides: b.asides(pool.values().copied()),
         buffers: b.open.clone(),
         least: BTreeMap::new(),
         crossed: BTreeSet::new(),
