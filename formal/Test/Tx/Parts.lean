@@ -111,13 +111,22 @@ kernel_all wrongCut : [wrongStage :
   clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some stage]
 
 -- The two declarations of a wide walk consume the same indexed state.
-kernel_rfl firstIn : clearTwice.stridesIn source words (layout []) words.graph (suffixAt []) []
-  64 nowhere up none true stage = some cleared
-kernel_rfl restIn : (clearTwice.onto true).walksIn source words (layout []) words.graph (suffixAt []) []
-  64 nowhere up none [true] cleared = some cleared
+private noncomputable def cached :=
+  Replay.cached source words (layout []) [] (table 96).bare 4 words.graph (index words.ids) (suffixAt [])
+
+kernel_rfl firstIn : cached.step 64 nowhere up none true clearTwice stage = some cleared
+kernel_rfl restIn : cached.walk 64 nowhere up none [true] (clearTwice.onto true) cleared = some cleared
 
 theorem restored : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,true] stage = some cleared :=
-  Grow.walks_cons (Indexed.strides checked rfl firstIn) (Indexed.walks checked rfl restIn)
+  Grow.walks_cons (Indexed.strides (finish := fun _ => nowhere) checked rfl firstIn)
+    (Indexed.walks (finish := fun _ => nowhere) checked rfl restIn)
+
+-- The recursive check must reach the continuation with the second stop.
+private def endAt (n : Nat) (_ : List Nat) (s : Stop) (_ : Nat) (_ : CState) := s.top == n
+kernel_rfl reached : cached.whole 64 (endAt 0) up none clearTwice stage = true
+kernel_rfl refused : cached.whole 64 (endAt 3) up none clearTwice stage = false
+example : grows source words (layout []) [] 64 (endAt 0) up none clearTwice stage = true :=
+  Indexed.whole (finish := fun _ => endAt 0) checked rfl reached
 
 /-- info: 'Test.Tx.Parts.Literals.restored' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms restored
