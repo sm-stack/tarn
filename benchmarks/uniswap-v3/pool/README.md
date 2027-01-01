@@ -70,7 +70,7 @@ is the default build, for 200 runs and with a byte at Glamsterdam's price.
 
 | Call | Tarn | B1, 200 runs | B1, 2,000 runs | B1, 999,999 runs | B0 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation, router only | 4,653,434 | **4,260,492** | 4,673,383 | 5,775,514 | 4,469,571 |
+| creation, Tarn router only | 4,653,434 | **4,264,482** | 4,677,373 | 5,779,504 | 4,473,561 |
 | initialize | 53,108 | 52,095 | 51,975 | **51,876** | 51,968 |
 | mint, around the price | **292,744** | 298,128 | 297,575 | 296,814 | 299,505 |
 | mint, again | **103,369** | 109,709 | 109,140 | 108,295 | 111,254 |
@@ -111,7 +111,7 @@ is the default build, for 200 runs and with a byte at Glamsterdam's price.
 | swap, over 20 ticks, back up | **570,860** | 600,008 | 596,990 | 588,875 | 598,970 |
 | swap, over 30 ticks | **796,857** | 829,871 | 826,256 | 814,385 | 825,897 |
 | swap, over 30 ticks, back up | **798,100** | 838,933 | 834,625 | 822,872 | 837,226 |
-| swap, over 10 ticks, exact output | **193,647** | 205,052 | 204,004 | 201,369 | 204,553 |
+| swap, exact output of 30e15 | **193,647** | 205,052 | 204,004 | 201,369 | 204,553 |
 | observe, now | 14,193 | 12,577 | 12,461 | 12,371 | **11,813** |
 | observe, one time between two observations | 41,399 | 40,064 | 39,753 | 39,542 | **38,324** |
 | observe, five times | 76,357 | 75,122 | 73,966 | 73,105 | **68,260** |
@@ -130,7 +130,9 @@ is the default build, for 200 runs and with a byte at Glamsterdam's price.
 - All 13 calls that cost more than B1 at 200 runs went through a facet.
   These calls pay for a cold account access and copying arguments and results.
   The largest difference was 2,855 gas for `increaseObservationCardinalityNext`.
-- Creation gas covers the router alone. Deploying the two shared facets costs
+- Creation gas measures `CREATE` with constructor arguments appended only for
+  Tarn. B0 and B1 read the parameters from their deployer. The Tarn figure
+  covers the router alone. Deploying the two shared facets costs
   another 4,554,000 gas for code deposit at 200 gas per byte, before execution
   and transaction costs.
 

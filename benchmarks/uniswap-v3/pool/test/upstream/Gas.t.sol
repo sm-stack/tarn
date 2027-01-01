@@ -45,8 +45,11 @@ contract User {
         return (address(this), address(token0), address(token1), 3000, 60);
     }
 
-    function deploy(bytes memory code) external returns (address pool, uint256 spent) {
-        code = bytes.concat(code, abi.encode(address(this), token0, token1, uint24(3000), int24(60)));
+    function deploy(bytes memory code, bool tarn) external returns (address pool, uint256 spent) {
+        // B0 and B1 call parameters() on the deployer during construction.
+        if (tarn) {
+            code = bytes.concat(code, abi.encode(address(this), token0, token1, uint24(3000), int24(60)));
+        }
         spent = gasleft();
         assembly {
             pool := create(0, add(code, 32), mload(code))
@@ -109,11 +112,11 @@ contract GasTest {
             bytes memory text = bytes(vm.readFile(files[i]));
             string memory code = text[1] == "x" ? string(text) : string.concat("0x", string(text));
             users[i] = new User();
-            (pools[i], spent[i]) = users[i].deploy(vm.parseBytes(code));
+            (pools[i], spent[i]) = users[i].deploy(vm.parseBytes(code), i == 0);
         }
-        row("creation, the frame alone", spent);
+        row("creation, Tarn router only", spent);
         for (uint256 i = 0; i < 5; i++) spent[i] = pools[i].code.length;
-        row("bytes of the runtime", spent);
+        row("runtime bytes, Tarn router only", spent);
 
         vm.warp(1_700_000_000);
         same("initialize", abi.encodeCall(IPool.initialize, (ONE)));
@@ -174,7 +177,7 @@ contract GasTest {
             same(string.concat(over, ", back up"), trade(false, 1e24, ONE));
         }
         vm.warp(1_700_003_000);
-        same("swap, over 10 ticks, exact output", trade(true, -30e15, MIN + 1));
+        same("swap, exact output of 30e15", trade(true, -30e15, MIN + 1));
         same("observe, now", ago(1, 0));
         same("observe, one time between two observations", ago(1, 800));
         same("observe, five times", ago(5, 700));
