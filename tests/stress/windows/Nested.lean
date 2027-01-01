@@ -15,6 +15,17 @@ def entry : DAG.Entry := ⟨nodes,.built 0 1 (.loop zero 6 (.words 8) (.put 2 8 
 def result := do
   let file ← LocalText.parse (include_str "Nested.local")
   LocalText.discoverLocal entry (arrayWords nodes) code file
+
+-- Keep each owner's source order but split the root group in two.
+private def interleaved : String :=
+  let rows := (include_str "Nested.local").trimAscii.toString.splitOn "\n"
+  match rows.reverse with
+  | child :: parent :: rest => String.intercalate "\n" (parent :: child :: rest).reverse
+  | _ => ""
+
+#guard match LocalText.parse interleaved with
+  | .error "out of order local owner" => true
+  | _ => false
 end Nested
 
 open Nested
