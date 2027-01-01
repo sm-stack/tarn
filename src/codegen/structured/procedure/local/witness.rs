@@ -107,13 +107,11 @@ impl Group {
             }
             write!(renaming, "{i}:{j}").ok()?;
         }
-        let Interval {
-            turns, skip, steps, ..
-        } = call.interval;
+        let Interval { skip, steps, .. } = call.interval;
         writeln!(
             text,
             "local site {k} root {} {pc} {} {skip} {steps} {} {params} {results} {renaming} {used}",
-            list(turns.iter().copied()),
+            list(self.turns(call.interval)),
             pc + 1,
             site.first
         )
