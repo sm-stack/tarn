@@ -484,7 +484,13 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       else
         why := why <|> some (s!"span replay failed at PC {start.pc}" : Fault)
     -- Most instructions leave a witness where it is, whichever it is.
-    let idle := ended || cstep P c s [0] matches .next _ [_]
+    -- A SHL on two literals can either synthesize a constant or name a
+    -- source operation. A later use may require the operation's exact ID,
+    -- even across an effect boundary. Prefer cword when it matches.
+    let namedShift := match c.instr s.pc, s.tags with
+      | some (.shl,_), .lit _ :: .lit _ :: _ => true
+      | _,_ => false
+    let idle := ended || (!namedShift && (cstep P c s [0] matches .next _ [_]))
     let mut found := if idle then none else guess s (atStep s c)
     if found.isNone then
       if !ended then
@@ -716,19 +722,24 @@ private def headHints (path : String) (w : Witness) (original := false) : IO Hea
 
 /-- Distinguish equally initialized words without trying their permutations.
     Keep the ordinary search if any choice is missing or inconsistent. -/
-private def Heads.suggest (h : Heads) (w : Witness) (loop : Head) (hints : HeadHints) : Option Heads := do
-  let row ← hints.lookup loop.i
-  _root_.guard (row.length == h.slots.length)
+private def Heads.suggest (h : Heads) (w : Witness) (loop : Head) (row : List (Option Nat)) :
+    Except String Heads := do
+  unless row.length == h.slots.length do
+    throw s!"head {loop.i} expects {row.length} slots, found {h.slots.length}"
   let names := index w.ids
-  let slots ← (h.slots.zip row).mapM fun (can,name) => do
+  let mut slots := []
+  for can in h.slots, name in row, k in [:row.length] do
     let id := (name.filter loop.ids.contains).map (mw names)
     let fits := can.filter fun t => match id,t with
-      | some j,.is k | some j,.val k _ => j == k
+      | some j,.is r | some j,.val r _ => j == r
       | some _,_ => false
       | none,_ => !h.names.contains t
-    let [t] := fits | none
-    return [t]
-  {h with slots}.settle
+    let [t] := fits
+      | throw s!"head {loop.i}, slot {k}, hint {name}, choices {can.map OrderedText.tag}"
+    slots := [t] :: slots
+  let some ready := {h with slots := slots.reverse}.settle
+    | throw s!"head {loop.i} reuses a carried word"
+  return ready
 
 /-- A loop from `s` on, where `turn` goes through a turn from a head state and
     gives the state after the loop, and `rest` goes on from there. While a
@@ -741,6 +752,8 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
   let first := seek code dest code.length s.pc
   let later := if first == some s.pc then seek code dest code.length (s.pc+1) else none
   let mut failed : Fault := s!"no loop head after PC {s.pc}"
+  let mut initial : Option String := none
+  let mut mismatch : Option String := none
   -- The open slots of the loops around this one that some way here waits for.
   let mut waits := if first.isSome then some [] else none
   -- A guard's landing pad may be followed by a long stack setup. Try
@@ -770,7 +783,11 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
       | failed := s!"no head state at PC {t.pc}, {OrderedText.state t}"
         waits := none
         continue
-    let start := (start.suggest w h hints).getD start
+    let mut start := start
+    if let some row := hints.lookup h.i then
+      match start.suggest w h row with
+      | .ok preferred => start := preferred
+      | .error why => mismatch := mismatch <|> some why
     let mut left := [start]
     -- Names for a slot that no failure asked for. They wait until none is left
     -- of a slot that one did, since a wrong name there can be all that failed.
@@ -789,6 +806,7 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
         match turn (cache.map Prod.fst) j with
         | .error e =>
           if e.final then .error e
+          initial := initial <|> some e.said
           failed := e
           let own := (e.waits.getD []).filterMap slotOf
           if let some k := own.head? then left := now.pick k ++ left
@@ -817,7 +835,11 @@ partial def headed (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
     unless left.isEmpty && guesses.isEmpty do
       failed := {failed with said := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed.said}"}
       waits := none
-  failed := {said := failed.said, waits}
+  let said := initial.getD failed.said
+  let said := match mismatch with
+    | some m => s!"{said} (head hint rejected: {m})"
+    | none => said
+  failed := {said, waits}
   -- A guard that ends in shared code goes back from there first.
   let some (xs,u) := cross w code l s none | .error failed
   if u.pc == s.pc then .error failed
@@ -1718,8 +1740,9 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
   let move := (Procedure.ArrayCall.numbering names).move
   let w := arrayWords localNodes
   unless certified localNodes w do throw "invalid array word certificate"
-  let d ← discoverArray localNodes w code
-    r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites
+  let d ← (discoverArray localNodes w code
+    r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites).mapError
+      fun why => s!"array child {r.fill}, {r.skip}+{r.steps}: {why}"
   return (localNodes,w,body,names,d,reuse)
 
 /-- Resolve all local spans and joins before emitting a deployment.

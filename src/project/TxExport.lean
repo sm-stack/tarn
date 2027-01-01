@@ -256,6 +256,9 @@ def main (args : List String) : IO Unit := do
     let frame ← IO.mkRef []
     let packedFile := "../out/Witness.packed"
     let satelliteFile := "../out/Witness.satellites"
+    let artifacts := ["hex","lean","satellites","local","sites","rewrite","heads","plan","graph","ir","facts"].map
+      ("../out/Witness." ++ ·)
+    drop (artifacts.map (· ++ ".rejected"))
     let under ← roomy "Witness" fun under last => do
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
@@ -290,6 +293,10 @@ def main (args : List String) : IO Unit := do
           Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "@NAMESPACE@" start.asks under (some 0)
         return some a.body.methods.length
       catch why =>
+        -- Preserve the rejected frame and its numbering before fallback.
+        for path in artifacts do
+          if ← System.FilePath.pathExists path then
+            IO.FS.writeFile (path ++ ".rejected") (← IO.FS.readFile path)
         let said ← refusal strict "the returning procedures" why
         IO.println s!"  [procedures] no deployment: {said}"
         optimize (args ++ (← frame.get) ++ ["--unify","0"])
