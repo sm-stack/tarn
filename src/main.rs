@@ -1110,7 +1110,7 @@ struct ProcedureLayout {
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
 fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
-    inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
+    inline: Option<&codegen::Structured>, deployed: bool) -> Option<ProcedureLayout> {
     if opt.marked { return None; }
     let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
     let source = &kernel.source;
@@ -1118,7 +1118,10 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
         let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
         kernel.words(shared, &kernel.lowered(shared, false)).ok()
     };
-    if let Some((built, outline)) = codegen::Structured::effect_procedures(&source.graph, &source.outputs, sites, opt, kernel.profile.as_ref()) {
+    // Redrawing the source discards any deployment already selected.
+    if let Some((built, outline)) = codegen::Structured::effect_procedures(
+        &source.graph, &source.outputs, sites, opt, kernel.profile.as_ref(), !deployed,
+    ) {
         if let Some(old) = fits {
             if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
         }
@@ -1222,6 +1225,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
     }
     // A callee owns its scratch while the caller is suspended.
     // Request a fresh drawing only if that candidate still wins.
+    if winner.as_ref().is_some_and(|choice| choice.deployment.is_some()) { return winner; }
     let incumbent = winner.as_ref().map(|choice| &choice.built).or(inline);
     if let Some(new) = redraw.filter(|new| incumbent.is_none_or(|old| better(new, old))) {
         kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
@@ -1413,7 +1417,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         // Keep its own certificate and compare the combined frame before
         // falling back to account cuts.
         let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
-        let combined = array_layout(&kernel, &text, &sites, opt, incumbent);
+        let deployed = words.as_ref().is_some_and(|p| p.deployment.is_some());
+        let combined = array_layout(&kernel, &text, &sites, opt, incumbent, deployed);
         let chosen = match (words, combined) {
             (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
                 && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),

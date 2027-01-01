@@ -73,7 +73,10 @@ fn accounts() -> String {
 fn updates(kind: &str) -> String {
     let mut s = String::from(HEADER) + ENTRY;
     s += "    let b := loadWord 32\n    let i := loadWord 64 &&& 63\n";
-    let (pad, index) = if kind == "forks" {
+    let (pad, index) = if kind == "condition" {
+        s += "    for j in [0:16] do\n";
+        ("      ", "j")
+    } else if kind == "forks" {
         s += "    for j in [0:16] do\n      if j = b then break\n";
         ("      ", "j")
     } else {
@@ -84,7 +87,8 @@ fn updates(kind: &str) -> String {
             s += &format!("    let w{j} := xs[{j}]\n");
         }
     }
-    for n in 1..=4 {
+    let count = if kind == "condition" { 3 } else { 4 };
+    for n in 1..=count {
         s += &format!("{pad}let a{n} := xs[{index}]\n{pad}let a := a{n} + {n}\n");
         if kind == "hashes" {
             s += "    let a ← Pure.keccakPacked [(a,0,32),(b,0,32)]\n";
@@ -102,6 +106,14 @@ fn updates(kind: &str) -> String {
         }
     }
     match kind {
+        "condition" => {
+            // The last read anchors the fork after both shared updates.
+            // Only the two exit tests consume their returned words.
+            for n in [3, 1, 2] {
+                s += &format!("      if a{n} ≠ 0 then break\n");
+            }
+            s += "    return [xs[i]]\n";
+        }
         "results" => s += "    return [xs[i],a1,a2,a3,a4]\n",
         "scratch" => {
             s += "    let seed := xs[i]\n";
@@ -124,7 +136,14 @@ pub fn generate(generator: Generator) -> Result {
     ] {
         generator.emit(dir.join(name).join("src/Main.lean"), source)?;
     }
-    for name in ["scratch", "results", "hashes", "fills", "forks"] {
+    for name in [
+        "scratch",
+        "results",
+        "hashes",
+        "fills",
+        "forks",
+        "condition",
+    ] {
         generator.emit(dir.join(name).join("src/Main.lean"), updates(name))?;
     }
     Ok(())

@@ -230,15 +230,27 @@ fn link_words(built: &mut Structured) -> (usize, usize) {
     (bodies.len(), calls)
 }
 
+// Scratch is fixed for both halves of a split and for local calls.
+// Only the source entry can ask the exporter for a different drawing.
+#[derive(Clone, Copy)]
+enum Frame {
+    Root,
+    Fixed,
+    Local(usize),
+}
+
 fn schedule(
     projection: &Projection,
     opt: &Options,
     calls: &Calls,
-    redraw: bool,
+    frame: Frame,
     words: &[WordSite],
-    local: Option<usize>,
     profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
+    let local = match frame {
+        Frame::Local(args) => Some(args),
+        _ => None,
+    };
     let bodies = &calls.bodies;
     let Projection {
         graph,
@@ -316,10 +328,9 @@ fn schedule(
     if let (Some(profile), Some(copy)) = (profile, order.as_ref()) {
         analysis = analysis.with_profile(profile, &projection.graph, copy);
     }
-    // Only the entry can be drawn again. A local frame borrows the
-    // caller's scratch and may never move the caller's buffer.
     let room = |b: &Structured| {
-        b.under.is_empty() || (redraw && graph.opens() == projection.graph.opens())
+        b.under.is_empty()
+            || (matches!(frame, Frame::Root) && graph.opens() == projection.graph.opens())
     };
     let inline = analysis.emit(&places, &options, 0);
     let inline = inline.and_then(|mut built| {
@@ -490,7 +501,7 @@ impl StepBody {
             region: None,
             ..*opt
         };
-        let unit = emit(&frame, &options, words, Some(args), None).ok()?;
+        let unit = emit(&frame, &options, words, Frame::Local(args), None).ok()?;
         let b = &unit.built;
         if !b.calls.is_empty()
             || !b.relocs.is_empty()
@@ -507,7 +518,7 @@ impl StepBody {
 }
 
 impl Bodies<'_> {
-    fn extract(self, p: &Projection, opt: &Options, local: Option<usize>) -> Option<Unit> {
+    fn extract(self, p: &Projection, opt: &Options, frame: Frame) -> Option<Unit> {
         let g = &p.graph;
         let mut graph = g.clone();
         let mut calls = Calls::default();
@@ -611,16 +622,7 @@ impl Bodies<'_> {
             },
             ..*opt
         };
-        let mut u = schedule(
-            &caller,
-            &options,
-            &calls,
-            local.is_none() && opt.region.is_none(),
-            &words,
-            local,
-            None,
-        )
-        .ok()?;
+        let mut u = schedule(&caller, &options, &calls, frame, &words, None).ok()?;
         // Extraction can remove nested buffers. Translate each request
         // back through the projection instead of renumbering the entry.
         if !u.built.under.is_empty() {
@@ -664,18 +666,10 @@ fn emit(
     p: &Projection,
     opt: &Options,
     words: &[WordSite],
-    local: Option<usize>,
+    frame: Frame,
     profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
-    let inline = schedule(
-        p,
-        opt,
-        &Calls::default(),
-        local.is_none() && opt.region.is_none(),
-        words,
-        local,
-        profile,
-    );
+    let inline = schedule(p, opt, &Calls::default(), frame, words, profile);
     let bodies = Bodies {
         words,
         steps: steps::discover(&p.graph, p.output),
@@ -689,7 +683,7 @@ fn emit(
             small: opt.small || oversized,
             ..*opt
         };
-        if let Some(candidate) = bodies.extract(p, &selection, local) {
+        if let Some(candidate) = bodies.extract(p, &selection, frame) {
             if inline
                 .as_ref()
                 .ok()
@@ -708,6 +702,7 @@ pub(super) fn root_unit(
     opt: &Options,
     words: &[WordSite],
     profile: Option<&HeatProfile>,
+    redraw: bool,
 ) -> Option<Unit> {
     if !graph.loops.is_empty()
         || !graph
@@ -718,7 +713,12 @@ pub(super) fn root_unit(
         return None;
     }
     let p = Projection::root(graph, output);
-    let u = emit(&p, opt, words, None, profile).ok()?;
+    let frame = if redraw && opt.region.is_none() {
+        Frame::Root
+    } else {
+        Frame::Fixed
+    };
+    let u = emit(&p, opt, words, frame, profile).ok()?;
     if std::env::var_os("TARN_TIME").is_some() {
         println!(
             "  [unit] {} B, {} bodies, {} calls",
@@ -735,11 +735,7 @@ pub(super) fn scheduled_unit(
     opt: &Options,
     words: &[WordSite],
 ) -> Result<Unit, String> {
-    let u = emit(p, opt, words, None, None)?;
-    if !u.built.under.is_empty() {
-        return Err("array region needs more scratch".into());
-    }
-    Ok(u)
+    emit(p, opt, words, Frame::Fixed, None)
 }
 #[cfg(test)]
 mod tests {
@@ -780,6 +776,7 @@ mod tests {
                 ..Default::default()
             },
             None,
+            true,
         )
     }
 
@@ -805,7 +802,7 @@ mod tests {
             }
             text += &format!("effect Return 53 {sum}\nO {}\n", sum + 1);
             let p = crate::graph::parse(&text);
-            root_unit(&p.graph, p.outputs[0], &Options::default(), &[], None)
+            root_unit(&p.graph, p.outputs[0], &Options::default(), &[], None, true)
                 .unwrap()
                 .built
         };
@@ -818,6 +815,95 @@ mod tests {
         };
         assert!(base > 64);
         assert!(lay(base).under.is_empty());
+    }
+
+    // Keep storage reads live across three repeated writes. The call and
+    // the inline schedules park different numbers of words below Open.
+    fn under_pressure(live: usize) -> Projection {
+        let mut s = String::from("U 1\nU 0\nW 0\neffect SLoad - 2\n");
+        for i in 1..live {
+            s += &format!("effect SLoad {} 2\n", i + 2);
+        }
+        s += &format!(
+            "effect Open(0) {}\neffect ZeroWords {} 0 1\n",
+            live + 2,
+            live + 3
+        );
+        for k in 1..=3 {
+            let at = s.lines().count();
+            s += &format!("effect Peek {} 1\nU {k}\nwadd {at} {}\n", at - 1, at + 1);
+            for i in at + 2..at + 7 {
+                s += &format!("wadd {i} 2\n");
+            }
+            s += &format!("effect Put {at} 1 {}\n", at + 7);
+        }
+        let at = s.lines().count();
+        s += &format!("effect Peek {} 1\n", at - 1);
+        for i in 0..live {
+            s += &format!("wadd {} {}\n", at + i, 3 + i);
+        }
+        s += &format!("effect Return {at} {}\nO {}\n", at + live, at + live + 1);
+        let p = crate::graph::parse(&s);
+        Projection::root(&p.graph, p.outputs[0])
+    }
+
+    #[test]
+    fn child_keeps_feasible_schedule() {
+        let p = under_pressure(15);
+        let opt = Options {
+            runs: 100_000,
+            witness_limit: 24576,
+            zero_offset: Some(65535),
+            ..Default::default()
+        };
+        // The cheaper inline schedule only works after a redraw.
+        let entry = emit(&p, &opt, &[], Frame::Root, None).unwrap();
+        assert!(!entry.built.under.is_empty());
+        let child = scheduled_unit(&p, &opt, &[]).unwrap();
+        assert!(child.built.under.is_empty());
+        assert_eq!((child.bodies, child.calls), (1, 3));
+        assert!(!better(&child.built, &entry.built, &opt));
+    }
+
+    #[test]
+    fn only_a_fitting_root_without_a_deployment_can_request_scratch() {
+        let p = under_pressure(17);
+        let trial = |redraw, small, witness_limit| {
+            let opt = Options {
+                small,
+                witness_limit,
+                runs: 100_000,
+                zero_offset: Some(65535),
+                ..Default::default()
+            };
+            Structured::effect_procedures(&p.graph, &[p.output], &[], &opt, None, redraw)
+        };
+        let (built, outline) = trial(true, true, 24576).unwrap();
+        assert!(!built.under.is_empty() && outline.bodies == 1);
+        assert!(trial(false, true, 24576).is_none());
+        assert!(trial(true, true, built.linked().len() - 1).is_none());
+        // The inline winner has no shared body to justify a retry.
+        assert!(trial(true, false, 24576).is_none());
+    }
+
+    #[test]
+    fn returning_bodies_share_the_literal_pool() {
+        use std::sync::Arc;
+        let text = fixture().replace("effect Return 77 77", "effect Return 77 5 29 53");
+        let mut p = crate::graph::parse(&text);
+        Arc::make_mut(&mut p.graph.tables).push(vec![U256::MAX; 1024]);
+        let step = steps::discover(&p.graph, p.outputs[0])
+            .into_iter()
+            .find(|b| b.sites.len() == 3 && !b.results.is_empty())
+            .unwrap();
+        let bodies: Vec<_> = (0..8).map(|_| step.returning(&p.graph).unwrap()).collect();
+        for body in &bodies {
+            assert!(Arc::ptr_eq(&body.graph.tables, &p.graph.tables));
+        }
+        let low = crate::lower::lower_structured(&p.graph, &p.outputs, &[], &[]);
+        assert!(Arc::ptr_eq(&low.tables, &p.graph.tables));
+        Arc::make_mut(&mut p.graph.tables)[0][0] = U256::ZERO;
+        assert_eq!(bodies[0].graph.tables[0][0], U256::MAX);
     }
 
     #[test]

@@ -445,11 +445,10 @@ impl Structured {
 
     pub fn effect_procedures(
         graph: &FGraph, outputs: &[u32], words: &[WordSite], opt: &Options,
-        profile: Option<&HeatProfile>,
+        profile: Option<&HeatProfile>, redraw: bool,
     ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let local = unit::root_unit(graph,root,opt,words,profile)?;
-        if !local.built.under.is_empty() { return Some((local.built, Outlined::default())); }
+        let local = unit::root_unit(graph,root,opt,words,profile,redraw)?;
         if local.bodies == 0 { return None; }
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;

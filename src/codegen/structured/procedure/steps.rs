@@ -326,7 +326,16 @@ pub(super) fn discover(g: &FGraph, root: u32) -> Vec<StepBody> {
     let mut uses = vec![0; g.nodes.len()];
     for (i, n) in g.nodes.iter().enumerate() {
         let inputs = match n {
-            FNode::Effect(Select, ..) => continue,
+            // Only the test is a value. The other two operands are
+            // control edges. Charge the test at the fork, not at the
+            // later Select row that also closes a whole loop.
+            FNode::Effect(Select, xs, prev) => {
+                if let Some(&test) = xs.words().first() {
+                    let at = prev.map_or(i as u32, |p| p + 1);
+                    uses[test as usize] = uses[test as usize].max(at);
+                }
+                continue;
+            }
             FNode::Effect(_, xs, _) => xs.words(),
             _ => n.reads(),
         };
