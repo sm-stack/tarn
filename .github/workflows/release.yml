@@ -120,7 +120,7 @@ jobs:
       matrix:
         include:
           - name: unit, differential & regression tests
-            goals: lean test-units
+            goals: lean test-ci-units
           - name: project tests (part A)
             goals: lean test-project-a
           - name: project tests (part B)

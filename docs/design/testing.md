@@ -7,14 +7,19 @@ detected. A gas comparison measures the selected workload.
 
 ## Choose a gate
 
-Run these from the repository root with Lean v4.36.0.
+Run these from the repository root. The default Rust tests need neither
+Lean nor Forge. Install Lean v4.36.0 and Foundry for the full CLI suites.
 
 | Command | Coverage |
 | --- | --- |
+| `cargo test` | Fast Rust tests in the root crate |
+| `make test-units` | The same tests in release mode |
 | `cargo test --lib --quiet` | Library unit tests |
-| `cargo test --release --test project --no-run` | Compile project integration tests |
+| `cargo test --release --features project-tests --test project --no-run` | Compile project integration tests |
 | `make lean` | Build the formal library and imported proof tests |
-| `make test` | Release workspace tests under Cargo's ordinary selection |
+| `make test` | Release workspace tests including the CLI suites |
+| `make test-project` | Non-ignored tests in the project integration target |
+| `make test-ci-units` | Workspace tests outside the project target, plus the Smith slice |
 | `make rules` | Build, test, compare opcode tables and check rule suites |
 | `make check` | Rules, the example Makefiles, `benchmarks/erc20` and the tutorial |
 | `make check-morpho` | The build and the proofs of `benchmarks/morpho-blue`, outside `make check` |
@@ -25,14 +30,18 @@ Run these from the repository root with Lean v4.36.0.
 | `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
 | `make check-scout` | What the scout says of each stateful project that is built beside the full search. CI runs it on the small ones and the nightly on the large ones |
-| `make check-smith` | The generated methods of [the ledger](../../tests/smith/ledger.txt), at night. `make test-units` runs a slice of it |
-| `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |
+| `make check-smith` | The generated methods of [the ledger](../../tests/smith/ledger.txt), at night. `make test-ci-units` runs a slice of it |
+| `make check-smoke` | Ignored smoke tests excluding the tutorial and EthLib invariants |
 | `make rerun` | Re-run layouts against previously exported graphs |
 
 The root Makefile discovers example and test Makefiles.
 `tests/fixtures` has its own driver reached from the high-level example.
 Per-directory check logs go under `target/check`.
 A rerun needs the exported graphs left by regeneration.
+
+The `project-tests` feature enables three integration targets. `project`
+exercises the CLI, `regression` builds real projects with Lean and Forge,
+and `differential` runs a Rust CLI search with a default 60-second budget.
 
 ## Project smoke tests
 
@@ -41,8 +50,8 @@ A rerun needs the exported graphs left by regeneration.
 where needed Forge. Install the pinned toolchain before timing the suite.
 
 `make check-smoke` builds the shared library once through `lean`.
-Four Rust test workers run with `LEAN_NUM_THREADS=2`, `CHECK_JOBS=2`
-and `CARGO_BUILD_JOBS=2` for the Cargo invocation.
+The project tests use `CHECK_JOBS` workers (default 2). The Cargo invocation
+sets `CARGO_BUILD_JOBS=2` and `RAYON_NUM_THREADS=2`.
 Set those variables in the parent shell to apply them to the prerequisite
 as well. The thread setting applies per process.
 
@@ -59,7 +68,8 @@ Run an individual test after building the library.
 
 ```sh
 make lean
-cargo test --release --test project -- --ignored --exact projects::router
+cargo test --release --features project-tests --test project -- \
+  --exact low_level_commands_refuse_bad_arguments_without_a_panic
 ```
 
 Check the number of tests that ran. An exact filter that matches
@@ -192,7 +202,7 @@ under `uncalled`. Sizes, satellites and deployment are printed and not held to
 anything. Build both projects with their proofs, then
 
 ```sh
-TARN_BEFORE=<dir> TARN_AFTER=<dir> cargo test --release --test regression -- \
+TARN_BEFORE=<dir> TARN_AFTER=<dir> cargo test --release --features project-tests --test regression -- \
   --ignored --exact one_build_may_stand_for_another --nocapture
 ```
 

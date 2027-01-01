@@ -36,10 +36,13 @@ copy and `RefineArr`. The Yul fragment path has only a Rust check.
 tarn audit --summary                  # ABI routing table, head slots, entry, axioms and helpers
 tarn audit --claim Spec.TokenSpec.conservation  # What a theorem says and rests on, exit 1 on any other axiom
 make build                             # Optimizer, EVM runner, example crates
-make test                              # Rust unit tests
+cargo test                             # Fast Rust tests without Lean or Forge
+make test-units                        # Same tests in release mode
+make test                              # Workspace tests including the CLI suites
+make test-project                      # Project suite with --features project-tests
 make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
-make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
+make check-smoke                       # Prebuild Lean, run ignored smoke tests with CHECK_JOBS workers
 make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
 make check-tx                          # The stateful projects alone and their gas against docs/design/tx-gas.md, for a change to formal/Tarn/Tx
 make check-ethlib                      # tarn audit --ethlib on six small projects and what it refuses, serial, after check-bridge
@@ -610,12 +613,14 @@ is committed: it pins revm, and the gas figures depend on it.
 
 ## Testing
 
+- Use `--features project-tests` to select the `project`, `differential` or
+  `regression` integration targets directly. CI runs `make test-ci-units`
+  for workspace tests outside `project` and the Smith slice.
 - `make check-smoke` depends on `lean`. Keep generated files local to
-  each worker. The full `highlevel_frontend`, `osaka_clz`, `osaka_rom` and
-  `the_tutorial_works_to_the_letter` tests run by exact name under
-  `make check` and are skipped in smoke. So are the `ethlib_invariant` tests,
-  which need the EthLib sources: `make check-ethlib` runs them. Smoke audits reuse the prebuilt
-  library. Normal audits replay the import closure with `leanchecker --fresh`.
+  each worker. Smoke skips the tutorial and the `ethlib_invariant` tests.
+  Run them with `make check-tutorial` and `make check-ethlib` respectively.
+  Smoke audits reuse the prebuilt library. Normal audits replay the import
+  closure with `leanchecker --fresh`.
 - Project builds default to 200 optimizer runs. Weighted `[[profile]]` cases
   drive selection when present. The dedicated examples below have their
   own comparison settings.

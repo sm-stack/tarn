@@ -5,7 +5,7 @@
 //! gives. Every code must do what the interpreter says, so any two flag
 //! choices agree. Nothing here checks a Lean proof. A kernel the optimizer
 //! refuses compares nothing and is counted. Reproduce with
-//! TARN_FUZZ_START=<seed> TARN_FUZZ_SEEDS=1 cargo test --release --test differential
+//! TARN_FUZZ_START=<seed> TARN_FUZZ_SEEDS=1 cargo test --release --features project-tests --test differential
 //! and run longer with TARN_FUZZ_BUDGET=<seconds>, TARN_FUZZ_PAIRS=<flag
 //! pairs a seed> and TARN_FUZZ_LIMIT=<seconds a build>; TARN_FUZZ_KEEP=<dir>
 //! keeps the graph of each seed that fails, panics or is refused aloud.

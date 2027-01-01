@@ -201,7 +201,7 @@ jobs:
       - name: Run every Rust test but the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-units
+          /usr/bin/time -v make test-ci-units
 
   # The project suite in four jobs, all on the output `rust_b`.
   rust-b1:

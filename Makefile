@@ -1,5 +1,6 @@
 # build   the optimizer, the EVM runner and the example crates.
-# test    Rust unit tests.
+# test    Workspace tests including the CLI suites. Requires Lean and Forge.
+# test-units  Fast default Rust tests of the root crate, as in cargo test.
 # lean    the checker, its soundness proof and the Lean test suite.
 # rules   test, lean, then the check of every kernel under tests/: those
 #         written to take a rule of the checker or a path of the optimizer.
@@ -45,7 +46,7 @@
 #         code, some two hours and a half. No CI job runs it.
 # check-smith  every case of tests/smith/ledger.txt read and laid out again, and
 #         those that it gives a peak of memory proved and run: some four minutes.
-#         Not part of check: test-units has a slice of it and the nightly all.
+#         Not part of check: test-ci-units has a slice of it and the nightly all.
 # smith-ledger  the same, which writes the ledger. It refuses to where a case
 #         that proved no longer does. smith-show SMITH=table/for prints cases.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
@@ -55,11 +56,11 @@
 #         SCOUT_NODES=5000 takes the large ones in, for half an hour more.
 # check-queue  check without running the Rust tests: it only builds them.
 # check-shard-tx-a1, -tx-a2, -tx-b1, -tx-b2, -runtime, -fixtures  a part of
-#         that queue each, for the jobs of CI. With test-units and test-project
+#         that queue each, for the jobs of CI. With test-ci-units and test-project
 #         they are what check runs. -tx-a and -tx-b are two of them each, for the
 #         release.
-# test-units, test-project  test in two parts: the suite of whole projects,
-#         and all others.
+# test-ci-units  Workspace tests except project, plus the Smith slice.
+# test-project  The project integration suite, excluding ignored cases.
 # test-project-a1, -a2, -b1, -b2  test-project in four parts of about the same
 #         time, for the jobs of CI. The last skips what the others name, so that
 #         each test is in one of them. test-project-a and -b are two of them
@@ -139,7 +140,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
+.PHONY: test-units test-ci-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   $(PROJECT_PARTS) $(SHARD_GOALS) \
   check-shards list-shards check-tx-gas check-scout check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
   check-univ3-code check-univ3-proof check-solady check-desk
@@ -148,17 +149,22 @@ export LEAN_NUM_THREADS ?= 2
 build:
 	cargo build --release --workspace
 
-test:
-	cargo test --release --workspace
+CLI_TEST := cargo test --release --features project-tests
 
-# `test` in two parts. The first names every test target but `project`.
+test:
+	$(CLI_TEST) --workspace
+
 test-units:
-	cargo test --release --workspace --lib --bins --examples $(addprefix --test ,$(filter-out project,$(ROOT_TESTS)) $(MEMBER_TESTS))
-	cargo test --release --workspace --doc
-	cargo test --release --test smith -- --ignored --test-threads=1 slice
+	cargo test --release
+
+# Keep the full non-project CI shard, including regression and differential.
+test-ci-units:
+	$(CLI_TEST) --workspace --lib --bins --examples $(addprefix --test ,$(filter-out project,$(ROOT_TESTS)) $(MEMBER_TESTS))
+	$(CLI_TEST) --workspace --doc
+	$(CLI_TEST) --test smith -- --ignored --test-threads=1 slice
 
 test-project:
-	cargo test --release --workspace --test project
+	$(CLI_TEST) --workspace --test project
 
 # Most of these tests wait for one lock, so more runners cut the time and more
 # threads do not. A part takes each test whose name has one of its words in it.
@@ -168,29 +174,29 @@ PROJECT_A2 := bundled:: security::nothing_ security::strict_
 PROJECT_B1 := security::a_ security::an_audit security::an_embedded security::audit_ security::the_compilers
 
 test-project-a1 test-project-a2 test-project-b1: test-project-%:
-	cargo test --release --workspace --test project -- $(PROJECT_$(shell echo $* | tr a-z A-Z))
+	$(CLI_TEST) --workspace --test project -- $(PROJECT_$(shell echo $* | tr a-z A-Z))
 
 test-project-b2:
-	cargo test --release --workspace --test project -- $(addprefix --skip ,$(PROJECT_A1) $(PROJECT_A2) $(PROJECT_B1))
+	$(CLI_TEST) --workspace --test project -- $(addprefix --skip ,$(PROJECT_A1) $(PROJECT_A2) $(PROJECT_B1))
 
 test-project-a: test-project-a1 test-project-a2
 test-project-b: test-project-b1 test-project-b2
 
 test-programs:
-	cargo test --release --workspace --no-run
+	$(CLI_TEST) --workspace --no-run
 
 # Prebuild shared imports. check-tutorial and check-ethlib have separate targets.
 check-smoke: lean
 	cargo test --release --bin tarn -- --ignored --exact project::tx::tests::native_exporter_relinks_after_source_or_library_changes
 	cargo test --release --bin tarn -- --ignored --exact project::tx::tests::exporter_restores_the_original_graph_after_a_refused_or_costlier_redraw
-	TARN_STRICT_TRIALS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=$(CHECK_JOBS) --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
+	TARN_STRICT_TRIALS=1 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 $(CLI_TEST) --test project -- --ignored --test-threads=$(CHECK_JOBS) --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
 
 check-abi:
 	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
 
 # The tutorial of docs/user-guide.md, command by command.
 check-tutorial:
-	cargo test --release --workspace --test project -- --ignored --exact --nocapture lifecycle::the_tutorial_works_to_the_letter
+	$(CLI_TEST) --workspace --test project -- --ignored --exact --nocapture lifecycle::the_tutorial_works_to_the_letter
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
@@ -234,7 +240,7 @@ check-ethlib: build
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
 	$(call ethlib_audit,$(ETHLIB_AUDITS),,ethlib,audit)
 	$(if $(findstring open_upheld,$(ETHLIB_AUDITS)),$(call ethlib_no_invariant,ethlib))
-	cargo test --release --test project -- --ignored --test-threads=1 ethlib_invariant
+	$(CLI_TEST) --test project -- --ignored --test-threads=1 ethlib_invariant
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
@@ -312,7 +318,7 @@ check-shards:
 	  echo "in a shard and not in the queue: $$unknown"; exit 1; \
 	fi
 	@test $(words $(ROOT_TESTS)) = "$$(grep -c '^\[\[test\]\]' Cargo.toml)" \
-	  || { echo "test-units does not see every [[test]] of Cargo.toml"; exit 1; }
+	  || { echo "test-ci-units does not see every [[test]] of Cargo.toml"; exit 1; }
 	@echo "$(words $(SHARDED)) entries in six shards, $(words $(sort $(ALL) $(GOALS))) in the queue"
 
 list-shards:
