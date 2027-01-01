@@ -8,8 +8,9 @@
 //!
 //! That says as much as one replay does if every process finds the same
 //! objects that the others check. The probe rules out what a replay does not
-//! compare (`Apart.lean`), and `alone` what it could read in place of a module. Where
-//! one of these does not hold, one replay goes over all. Either way the objects
+//! compare (`Apart.lean`), and `alone` what it could read in place of a module.
+//! One replay over all is safe only without independent theorem copies:
+//! fresh replay merges them by name. Either way the objects
 //! have to be the same before the probe and after the last process (`Seal`).
 use super::*;
 use sha2::{Digest, Sha256};
@@ -25,16 +26,29 @@ fn alone(object: &Path) -> bool {
 
 /// The modules to replay after Main, or why there is one replay for all.
 fn rest(report: &str) -> Result<std::result::Result<Vec<String>, String>> {
+    let copies: Vec<String> = serde_json::from_str(report.lines().find_map(|line| line.strip_prefix("Tx copies "))
+        .ok_or("the probe did not list duplicate owners")?)?;
+    let fallback = |why: String| {
+        if copies.is_empty() { Ok(Err(why)) }
+        else { Err(format!("cannot replay independent theorem copies: {why}").into()) }
+    };
     let said = report.lines().find_map(|line| line.strip_prefix("Tx replay ")).ok_or("the probe did not say what to replay")?;
     if let Some(why) = said.strip_prefix("as one: ") {
-        return Ok(Err(why.into()));
+        return fallback(why.into());
     }
     let modules: Vec<(String, PathBuf)> = serde_json::from_str(said)?;
     if modules.last().is_none_or(|(name, _)| name != "Statements") {
         return Err("the probe did not name Statements last".into());
     }
+    // Main is the explicit fresh target. Each other copy needs its own
+    // named replay, even if Main imports the defining module.
+    for owner in &copies {
+        if owner != "Main" && !modules.iter().any(|(name, _)| name == owner) {
+            return Err(format!("missing replay of duplicate owner {owner}").into());
+        }
+    }
     if let Some((name, _)) = modules.iter().find(|(_, object)| !alone(object)) {
-        return Ok(Err(format!("{name} has more than one object")));
+        return fallback(format!("{name} has more than one object"));
     }
     Ok(Ok(modules.into_iter().map(|(name, _)| name).collect()))
 }
@@ -143,7 +157,7 @@ mod tests {
         let object = |name: &str| dir.join(format!("{name}.olean"));
         let said = |names: &[&str]| serde_json::to_string(&names.iter().map(|n| (n, object(n))).collect::<Vec<_>>()).unwrap();
         for name in MODULES { fs::write(object(name), name).unwrap(); }
-        format!("Tx imports Statements {}\nTx replay {}\n", said(&MODULES), said(&MODULES[1..]))
+        format!("Tx imports Statements {}\nTx copies []\nTx replay {}\n", said(&MODULES), said(&MODULES[1..]))
     }
 
     fn seal(dir: &Path, modules: &[&str]) -> Seal {
@@ -225,10 +239,30 @@ mod tests {
     }
 
     #[test]
+    fn independent_copies_require_each_owner_and_never_fall_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let report = project(tmp.path()).replace("Tx copies []", r#"Tx copies ["Witness","Statements"]"#);
+        let seal = seal(tmp.path(), &MODULES);
+        let (ran, result) = run(&report, &seal, 1, |_| ());
+        result.unwrap();
+        assert_eq!(ran, ["--fresh Main", "Witness", "Statements"]);
+
+        let missing = report.replace("Tx copies [", r#"Tx copies ["Left","#);
+        let merged = report.replace("Tx replay [", "Tx replay as one: another inductive [");
+        for bad in [&missing, &merged] {
+            let (ran, result) = run(bad, &seal, 1, |_| ());
+            assert!(result.is_err() && ran.is_empty(), "{bad}");
+        }
+        fs::create_dir(tmp.path().join("Witness")).unwrap();
+        let (ran, result) = run(&report, &seal, 1, |_| ());
+        assert!(result.is_err() && ran.is_empty());
+    }
+
+    #[test]
     fn a_report_without_the_modules_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         let whole = project(tmp.path());
-        let imports = whole.lines().next().unwrap();
+        let imports = whole.split_once("Tx replay ").unwrap().0;
         for replay in ["", "Tx replay []\n", "Tx replay [[\"Witness\",\"/w.olean\"]]\n"] {
             let report = &format!("{imports}\n{replay}");
             let (ran, result) = run(report, &seal(tmp.path(), &MODULES), 2, |_| ());

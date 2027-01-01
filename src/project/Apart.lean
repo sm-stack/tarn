@@ -46,12 +46,10 @@ def sameStatement : ConstantInfo → ConstantInfo → Bool
   | .thmInfo a, .thmInfo b => a.levelParams == b.levelParams && a.type == b.type
   | _, _ => false
 
-/-- A replay of Main visits only the last of two independent proofs of a
-    theorem. Replay the other defining module separately. After Main every
-    module already has a replay of its own. In either case a replay of a
-    module skips declarations it imports, so no duplicate may shadow one
-    in that module's own import closure. Check every copy's proof, not
-    just the value found by name in the combined environment. -/
+/-- Fresh replay merges constants by name. Return *every* independent
+    owner for individual replay, even if the proofs happen to coincide.
+    A module replay skips imported declarations, so an owner shadowing
+    one of its imports cannot be checked by either method. -/
 def twice (env : Environment) (main root : Name) : Except String (Array ModuleIdx) := do
   let name (i : ModuleIdx) := env.header.moduleNames[i.toNat]!
   let data (i : ModuleIdx) := env.header.moduleData[i.toNat]!
@@ -70,33 +68,32 @@ def twice (env : Environment) (main root : Name) : Except String (Array ModuleId
       if let some (prior, d) := seen[n]? then
         if prior == i || !sameStatement c d then
           errors := errors.push s!"{name i} has {n} again"
-        if after.contains n || d != c then other := other.insert n
+        other := other.insert n
       seen := seen.insert n (i,c)
   for i in all do
     unless toolchain env i do continue
     for n in (data i).constNames, c in (data i).constants do
-      if after.contains n then errors := errors.push s!"{name i} has {n} as well"
-      else if seen[n]?.any (·.2 != c) then other := other.insert n
-  let mut last : NameSet := {}
+      let some (_, d) := seen[n]? | continue
+      -- An import-all below Main can re-export a private toolchain
+      -- theorem verbatim. It supplies no independent proof to replay.
+      unless !after.contains n && isPrivateName n && sameStatement d c && d == c do
+        errors := errors.push s!"{name i} has {n} as well"
   let mut found : Array ModuleIdx := #[]
-  let later := all.filter fun i => !below[i.toNat]!
-  for i in first.reverse ++ later do
+  for i in all do
+    if toolchain env i then continue
     let mut own : NameSet := {}
     for n in (data i).constNames, c in (data i).constants do
       unless other.contains n do continue
       let .thmInfo t := c | do
         errors := errors.push s!"{name i} has another {n}, which is no theorem"
         continue
-      for m in t.value.getUsedConstants do
+      for m in t.type.getUsedConstants ++ t.value.getUsedConstants do
         for a in axiomsOf env m do
           unless a == `propext || a == `Quot.sound do
             errors := errors.push s!"a proof of {n} in {name i} rests on {a}"
-      let earlier := last.contains n
-      last := last.insert n
-      if toolchain env i then continue
-      if below[i.toNat]! && earlier && !found.contains i then found := found.push i
       own := own.insert n
     if !own.isEmpty then
+      found := found.push i
       for j in order env (name i) do
         if i == j then continue
         for n in (data j).constNames do

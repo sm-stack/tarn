@@ -656,6 +656,11 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
     compile("Turned", "import Right\nimport Both\ntheorem most : 1 < 2 := both\n");
     compile("Unproved", "import Honest\ntheorem both : 1 < 2 := sorry\n");
     compile("Hidden", "import Unproved\nimport Both\n");
+    // Only the type refers to Unproved.both. Both proof terms are True.intro.
+    for owner in ["TypeA", "TypeB"] {
+        compile(owner, "import Unproved\ntheorem typed : (let _p := both; True) := True.intro\n");
+    }
+    compile("Types", "import TypeA\nimport TypeB\n");
     // The name of a theorem that it imports, or that the toolchain has.
     for (from, name, theorem) in [("Later", "Again", "small"), ("Sum", "Core", "Nat.add_comm")] {
         write(from, name, &format!("constNames := #[`{theorem}], constants := data.constants.map fun c => match c with\n    \
@@ -684,15 +689,19 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
 
     // Assert
     for (first, module, expected) in [
-        ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left]"), ("Both", "Turned", "apart #[Left]"),
+        ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left, Right]"), ("Both", "Turned", "apart #[Right, Left]"),
         ("Init", "Flag", "the kernel makes another Loop than Flag has"), ("Init", "Quot", "Quot has a constant of Quot, Loop"),
         ("Init", "Maker", "Maker has no safe Pair.mk"), ("Honest", "Again", "Again has small again"),
-        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "apart #[]"),
-        ("Honest", "Both", "apart #[]"),
+        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "apart #[Left, Right]"),
+        ("Honest", "Both", "apart #[Left, Right]"),
         ("Left", "Hidden", "a proof of both in Unproved rests on sorryAx"),
         ("Hidden", "Hidden", "a proof of both in Unproved rests on sorryAx"), ("Init", "Names", "refused: Names has small under the name large"),
     ] {
         assert_eq!(ask(first, module), expected, "{module}");
+    }
+    let types = ask("Unproved", "Types");
+    for owner in ["TypeA", "TypeB"] {
+        assert!(types.contains(&format!("a proof of typed in {owner} rests on sorryAx")), "{types}");
     }
     let collisions = ask("Honest", "Twice");
     for n in ["small", "other"] {
@@ -1321,7 +1330,7 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
     for (module, fields, expected) in [
         ("Witness", &*unproved("Verified.small"), &["leanchecker found a problem in Witness"][..]),
         ("Statements", &unproved("Verified.bytecode"), &["leanchecker found a problem in Statements"]),
-        ("Statements", again, &["In one process, since Statements has Verified.small again", "while replaying declaration 'Verified.small'"]),
+        ("Statements", again, &["duplicate integrity failure: Statements has Verified.small again"]),
         ("Witness", misnamed, &["Witness has Verified.small under the name Verified.other"]),
     ] {
         let honest = fs::read(object(module)).unwrap();
@@ -1337,7 +1346,8 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
 
         // Assert
         assert!(expected.iter().all(|text| log.contains(text)) && !log.contains("fresh Tx replay passed"), "{log}");
-        assert_eq!(log.contains("Replaying every proof"), fields != misnamed, "{log}");
+        assert_eq!(log.contains("Replaying every proof"), fields != misnamed && fields != again, "{log}");
+        assert!(!log.contains("In one process"), "{log}");
         fs::write(object(module), honest).unwrap();
     }
 }
