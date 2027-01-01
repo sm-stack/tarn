@@ -777,6 +777,22 @@ fn mixed_retry(text: String) {
 }
 
 #[test]
+fn a_nested_build_in_a_turn_resumes_at_the_source_offset() {
+    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\nU 1\n\
+        U 3\nU 5\neffect Carry 3 1\nwadd 10 7\neffect Head 10 10\nS 10 0\n\
+        effect ZeroWords 12 7 6\neffect Put 14 6 7\neffect HashOver 15 6 7\n\
+        effect Peek 16 1\nwadd 17 8\neffect Put 17 1 18\neffect Peek 19 1\nwadd 20 9\neffect Put 20 1 21\n\
+        effect Carry 22 11\neffect Next 23 23\neffect Peek 12 1\neffect Return 25 25\neffect Select 12 13 24 26\nO 27\n\
+        PROC HELD 1 0 0 8\nPROC HELD 1 1 0 9\nPROC TURN 10 1 17\n";
+    let (_, outline) = selected(text, 24576).unwrap();
+    let offsets: Vec<_> = outline.local.lines()
+        .filter(|s| s.starts_with("local site "))
+        .map(|s| s.split_whitespace().nth(7).unwrap())
+        .collect();
+    assert_eq!(offsets, ["1", "3"]);
+}
+
+#[test]
 fn held_calls_after_nested_fill_hash_and_raw_copy_use_source_offsets() {
     let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
         U 1\nU 20\neffect ZeroWords 3 7 6\neffect Put 9 6 7\neffect HashOver 10 6 8\n\

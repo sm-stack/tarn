@@ -212,6 +212,24 @@ elab "packable% " entry:ident : term => do
   let some (.defnInfo d) := (← getEnv).find? name | return toExpr false
   return toExpr (d.value.consumeMData.isAppOf ``Tarn.Tx.View.toTx)
 
+/-- A nested build inside a turn counts once in the source, even if it
+    lowers to several loops. Give the planner the next named step. -/
+private partial def turnAnchors (top : Nat) (p : Tarn.Tx.DAG.Grow)
+    (parent : Option Nat := none) (skip := 0) (pending := false) : IO Unit := do
+  let some (step,rest) := p.splitAt top 1 | return
+  let mut resume := pending || (step matches .built .. | .take ..)
+  let anchor ← match step with
+    | .loop h cursor (.bytes 0) body _ => do
+      if cursor == top then turnAnchors top body (some h.i)
+      pure (some h.i)
+    | .peek 0 _ _ _ j _ | .read (.data ..) j _ => pure (some j)
+    | _ => pure none
+  if let some j := anchor then
+    if resume then
+      if let some i := parent then IO.println s!"PROC TURN {i} {skip} {j}"
+      resume := false
+  turnAnchors top rest parent (skip+1) resume
+
 def main (args : List String) : IO Unit := do
   let cmd :: args := args | throw (IO.userError "expected the optimizer command")
   -- Initcode that the entry's creations run follows the code.
@@ -275,6 +293,7 @@ def main (args : List String) : IO Unit := do
             for site in Tarn.Tx.DAG.effectSites graph do IO.println site.line
             for site in a.body.arrayProcedures a.nodes do
               for line in site.lines do IO.println line
+              unless sites.isEmpty do turnAnchors site.top site.rest
             unless sites.isEmpty do
               let bodies := procedure_bodies% _root_.@ENTRY@
               for body in bodies, i in [0:bodies.length] do

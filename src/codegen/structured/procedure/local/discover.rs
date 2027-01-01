@@ -102,14 +102,21 @@ fn sequences(g: &FGraph, root: u32, text: &str, opt: &Options) -> (Vec<Sequence>
     let offsets: BTreeMap<(u32, u32), usize> = text
         .lines()
         .filter_map(|line| {
-            let mut fields = line.strip_prefix("PROC ARRAY ")?.split_whitespace();
-            let fill = fields.next()?.parse().ok()?;
-            let _length = fields.next()?;
+            let mut fields = line.strip_prefix("PROC ")?.split_whitespace();
+            let kind = fields.next()?;
+            let owner = fields.next()?.parse().ok()?;
+            match kind {
+                "ARRAY" => {
+                    fields.next()?;
+                }
+                "TURN" => {}
+                _ => return None,
+            }
             let skip = fields.next()?.parse().ok()?;
             if skip > g.nodes.len() {
                 return None;
             }
-            Some(((fill, fields.next()?.parse().ok()?), skip))
+            Some(((owner, fields.next()?.parse().ok()?), skip))
         })
         .collect();
     let mut turns = Turns::default();
@@ -142,18 +149,17 @@ fn sequences(g: &FGraph, root: u32, text: &str, opt: &Options) -> (Vec<Sequence>
                     resume = None;
                 }
             }
-            if turn.is_none()
-                && matches!(
-                    op,
-                    ZeroWords
-                        | crate::graph::Effect::Over(_)
-                        | crate::graph::Effect::PutRaw
-                        | crate::graph::Effect::Built(..)
-                )
-            {
+            if matches!(
+                op,
+                ZeroWords
+                    | crate::graph::Effect::Over(_)
+                    | crate::graph::Effect::PutRaw
+                    | crate::graph::Effect::Built(..)
+            ) {
                 if let Some(Window { fill, .. }) = current {
+                    let owner = turn.map_or(fill, |i: usize| turns.0[i].1);
                     resume = offsets
-                        .range((fill, s.id)..=(fill, u32::MAX))
+                        .range((owner, s.id)..=(owner, u32::MAX))
                         .next()
                         .map(|(&(_, anchor), &offset)| (anchor, offset));
                     // Without another anchor, trailing pokes after a lowered
