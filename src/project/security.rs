@@ -672,7 +672,7 @@ fn attributes_commands_and_symbols_of_lean_are_sorted() {
     const ATTRIBUTES: &str = "$ Std.Internal.tree_tac always_inline backward_defeq bitvec_to_nat bool_to_prop bv_normalize \
         cases_eliminator cbv_eval cbv_opaque class coe coe_decl computed_field congr default_instance defeq deprecated \
         deprecated_arg elab_as_elim elab_without_expected_type export expose ext external gen_constructor_elims grind grind! \
-        grind!? grind? ident implicit_reducible incremental induction_eliminator inherit_doc inline inline_if_reduce instance \
+        grind!? grind? ident impl implicit_reducible incremental induction_eliminator inherit_doc inline inline_if_reduce instance \
         instance_reducible int_toBitVec int_toBitVec_meta int_toBitVec_sym internal irreducible lia lia! lia!? lia? \
         macro_inline match_pattern method_specs method_specs_simp mvcgen_simp never_extract no_expose no_fallback noinline \
         norm_cast nospecialize partial_fixpoint_monotone payable pp_nodot pp_using_anonymous_constructor pure push_cast \
@@ -683,18 +683,19 @@ fn attributes_commands_and_symbols_of_lean_are_sorted() {
     const COMMANDS: &str = "#check #check_assertions #check_failure #check_simp #check_tactic #check_tactic_failure \
         #discr_tree_key #discr_tree_simp_key #dump_async_env_state #exit #grind_lint #guard #guard_expr #guard_msgs \
         #guard_panic #import_path #info_trees #measure_tx #print #reduce #show_deprecated_modules #synth #time #version #where \
-        #with_exporting $ ? @[ abbrev abi_struct! assert_not_exists assert_not_imported attribute class coinductive \
+        #with_exporting $ ? @[ abbrev abi_struct! assert_not_exists assert_not_imported attribute buffer! class coinductive \
         declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_decidable_int_quantifiers \
         declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred \
         declare_int_theorems declare_uint_theorems def deprecated_module deprecated_syntax deriving end end_local_scope \
         ensure_eval_expr_instance ensure_eval_term_expr_instances ensure_eval_term_instance error! event! example export \
         frame_body gen_injective_theorems% grind_annotated grind_pattern immutables! import include inductive \
-        init_grind_norm init_quot instance interface! kernel_rfl local meta mutual namespace noncomputable nonrec \
-        norm_cast_add_elim omit open partial plain_kernel private protected public recall recall? recommended_spelling \
-        register_sym_dsimp register_sym_simp register_tactic_tag register_try?_tactic reprove reset_grind_attrs% scoped seal \
-        section set_option storage! store_traces_as struct! structure tactic_extension theorem contract tx_encoded_call \
-        tx_inline tx_segments tx_tidied unif_hint universe unlock_limits unseal variable wait_for_cancel_once_command \
-        with_weak_namespace";
+        init_grind_norm init_quot instance interface! kernel_all kernel_part kernel_rfl local meta mutual namespace \
+        noncomputable nonrec norm_cast_add_elim omit open packedLayout! partial plain_kernel private protected public \
+        recall recall? recommended_spelling register_sym_dsimp register_sym_simp register_tactic_tag register_try?_tactic \
+        reprove reset_grind_attrs% scoped seal section set_option storage! store_traces_as struct! structure table! \
+        tactic_extension theorem contract tx_account tx_actions tx_continue tx_encoded_call tx_frames tx_image tx_inline \
+        tx_link tx_segments tx_tidied tx_turns unif_hint universe unlock_limits unseal variable \
+        wait_for_cancel_once_command with_weak_namespace";
     // Tokens in some namespaces alone. The scan reads their characters.
     const LOCAL: &str = "+1] -[ /. <+ ~m →ₚ ⇓? ∧ₚ ⊢ₑ ⊢ₚ ⊢ₛ ⊣⊢ₛ";
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

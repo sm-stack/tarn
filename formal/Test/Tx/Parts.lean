@@ -6,9 +6,96 @@ import Tarn.Tx.Generate
 import Tarn.Tx.Following
 import Tarn.Tx.Parts
 import Tarn.Tx.Reader
+import Tarn.Tx.Segments
 
 namespace Test.Tx.Parts
 open Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
+
+namespace Equations
+open Lean
+
+-- The projections must expose the exact types of the original declarations,
+-- including the binder of a universally quantified equation.
+kernel_rfl single0 : 2 + 2 = (4 : Nat)
+kernel_rfl single1 : ∀ n : Nat, n + 0 = n
+kernel_rfl single2 : ([1, 2] : List Nat).length = 2
+kernel_rfl single3 : (none : Option Nat).isSome = false
+
+kernel_all together : [part0 : 2 + 2 = (4 : Nat), part1 : ∀ n : Nat, n + 0 = n,
+  part2 : ([1, 2] : List Nat).length = 2, part3 : (none : Option Nat).isSome = false]
+kernel_part part0 : together 0
+kernel_part part1 : together 1
+kernel_part part2 : together 2
+kernel_part part3 : together 3
+
+run_cmd do
+  let ns ← getCurrNamespace
+  for i in [:4] do
+    let one ← getConstInfo (ns ++ .mkSimple s!"single{i}")
+    let member ← getConstInfo (ns ++ .mkSimple s!"part{i}")
+    unless one.type == member.type do throwError "changed type of {member.name}"
+
+/-- error: kernel rejected equation Test.Tx.Parts.Equations.bad -/
+#guard_msgs in
+kernel_all rejected : [good : 1 = (1 : Nat), bad : 1 + 2 = (4 : Nat), last : 3 = (3 : Nat)]
+
+run_cmd do
+  let ns ← getCurrNamespace
+  for id in [`rejected, `good, `bad, `last] do
+    if (← getEnv).contains (ns ++ id) then throwError "unexpected declaration {id}"
+
+end Equations
+
+namespace Literals
+
+-- One cell at 64, index 0, length 1, end 96. Change just the end node.
+private def source : Nodes := [.num 64, .num 0, .num 1, .num 96]
+private def table (last : Nat) : Graph :=
+  ⟨.node (some (.num 64))
+    (.node (some (.num 0)) (.node (some (.num last)) .nil .nil) .nil)
+    (.node (some (.num 1)) .nil .nil), 4⟩
+private def up : Stand := {most := 128}
+private def stage : Stage := ⟨[], {top := 3}, 128, cut 0 []⟩
+private def put : Grow := .poke 0 1 2 0 0 (.done 0)
+
+kernel_all accepted : [rightIndex : index source = (table 96).nodes,
+  rightGuard : put.cellGuardIn (table 96).bare source 64 up stage = true]
+kernel_part rightIndex : accepted 0
+kernel_part rightGuard : accepted 1
+
+private def words : Witness := ⟨[],[],[],[],[],[]⟩
+private theorem checked : Indexed source words (table 96) words.graph (index words.ids) := by
+  have v : (table 96).Valid source := rfl
+  exact ⟨bare_of_index v rightIndex, Graph.size_of_valid v, rfl, rfl⟩
+
+example : put.cellGuard source 64 up stage = true := Indexed.guard checked rightGuard
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badIndex -/
+#guard_msgs in
+kernel_all changedNode : [badIndex : index source = (table 97).nodes,
+  sameGuard : put.cellGuardIn (table 96).bare source 64 up stage = true]
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.badGuard -/
+#guard_msgs in
+kernel_all wrongTable : [sameIndex : index source = (table 96).nodes,
+  badGuard : put.cellGuardIn (table 97).bare source 64 up stage = true]
+
+-- The first stride hands off exactly the state consumed by the suffix.
+private def clearTwice : Grow := .clear 0 (.clear 0 (.done 0))
+private def cleared : Stage := {stage with stop := {top := 0}}
+
+kernel_rfl firstStride : clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some cleared
+kernel_rfl suffixWalk : (clearTwice.onto true).walks source words (layout []) [] 64 nowhere up none [true] cleared = some cleared
+
+example : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,true] stage = some cleared :=
+  Grow.walks_cons firstStride suffixWalk
+
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.wrongStage -/
+#guard_msgs in
+kernel_all wrongCut : [wrongStage :
+  clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some stage]
+
+end Literals
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
 private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩

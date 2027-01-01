@@ -138,3 +138,42 @@ Report which replay mode produced a result.
 Regenerate from the selected artifacts after correcting the cause.
 Do not hand-edit generated proofs or relax the checker to accept an
 incorrect witness. See [testing](testing.md) for regression coverage.
+
+## Grouping independent equations
+
+[Resume](../../formal/Tarn/Tx/Resume.lean) checks up to four equations in
+one declaration with `kernel_all`. A right-nested conjunction of reflexivity
+proofs lets the kernel share reductions. Each member contributes its full
+heartbeat allowance and scheduling weight. If the conjunction fails, the
+generator retries members individually to name the failing equation.
+
+[Segments](../../formal/Tarn/Tx/Segments.lean) batches guards, steps, spans,
+hops and each flow predicate separately. Steps have a tighter cap of three
+to bound peak memory. The three checks of one loop head
+stay together. Long walks and continuation checks keep their own cache.
+A singleton uses `kernel_rfl`. At the join, `kernel_part` projects the
+original proposition directly from the group type. Saved paths replay these
+projections before their consumers. No member proof is an input to another
+check in the same group.
+
+## Literal indexes for open buffers
+
+For large buffered entries, the generator checks that indexing the source
+and lowered node lists produces exactly the proposed tries. These two graph
+jobs follow the path jobs. The existing graph validity proofs supply the
+lengths, and the operand map already has its own index equation. Each
+returning account uses its own tables.
+
+[Parts](../../formal/Tarn/Tx/Parts.lean) defines buffer checks over those
+literals and proves that they yield the original equations. A sibling can
+check a guard, step or span directly against the tables. At the join, the
+`Indexed` proofs restore each original `Part` declaration before the path
+uses it. A mismatched literal fails either the index equation or the check
+itself. List scans still use the original lists. Small entries without
+materialized tables use the original checks throughout.
+
+On wide graphs, a multi-step buffer walk can retain both indexes for the
+whole reduction. Discovery keeps the state after the first stride. Two
+equations check the stride and the remaining walk against that same state.
+`Grow.walks_cons` recovers the original walk theorem. The two checks share
+the original scheduling weight.
