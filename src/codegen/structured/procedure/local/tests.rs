@@ -87,7 +87,7 @@ fn run(text: &str) -> Vec<u8> {
     let mut groups = discover::groups(g, root, &opt);
     assert_eq!(groups.len(), 1, "discovery");
     let child = Child::compile(g, groups.remove(0), &opt).expect("child");
-    let linked = assemble(g, root, &[&child], &[], u64::MAX, &opt).expect("caller");
+    let linked = assemble(g, root, &[&child], &[], |_, _| true, &opt).expect("caller");
     assert_eq!(linked.calls.len(), 2);
     let witness = linked.witness(&[&child]).expect("local witness");
     assert_eq!(
@@ -326,4 +326,77 @@ fn a_remote_array_cut_leaves_the_two_local_sites_in_the_owner() {
     assert_eq!(result.error, None);
     assert!(!result.reverted);
     assert_eq!(result.output, U256::from(35).to_be_bytes::<32>());
+}
+
+#[test]
+fn logical_indices_survive_folded_offsets() {
+    let text="U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 1\nU 20\nU 3\neffect Put 3 8 9\nU 7\neffect Put 10 8 11\neffect Peek 12 8\neffect Return 13 13\nO 14\n\
+        PROC HELD 2 0 0 9\nPROC HELD 2 1 0 11\n";
+    let (_, outline) = selected(text, 24576).unwrap();
+    for row in outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "))
+    {
+        let used = row.split_whitespace().last().unwrap();
+        assert!(used.split(',').any(|v| v == "7"));
+    }
+}
+
+#[test]
+fn all_eight_array_words_match_the_probe() {
+    let input = updates(false);
+    let mut graph = input.split("effect Peek 29 1\n").next().unwrap().to_owned();
+    let mut prev = 29;
+    let mut results = String::new();
+    for index in 0..8 {
+        let row = graph.lines().count();
+        graph += &format!(
+            "U {index:x}\nU {:x}\neffect Peek {prev} {}\n",
+            32 * index,
+            row + 1
+        );
+        prev = row + 2;
+        results += &format!(" {prev}");
+    }
+    graph+=&format!("effect Return {prev}{results}\neffect Select 29 30 39 {}\neffect Select 12 13 22 {}\nO {}\n",prev+1,prev+2,prev+3);
+    graph += &input[input.find("PROC HELD").unwrap()..];
+    let (shared, _) = selected(&graph, 24576).unwrap();
+    let result = evmrun::World::new(&shared.linked()).call(&[]);
+    assert_eq!(result.error, None);
+    assert_eq!(
+        result.output,
+        [35, 6, 12, 18, 4, 5, 0, 0]
+            .map(|val| U256::from(val).to_be_bytes::<32>())
+            .concat()
+    );
+}
+
+#[test]
+fn depth_and_label_tampering_do_not_produce_a_witness() {
+    let p = parse(&updates(true));
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        ..Default::default()
+    };
+    let root = p.outputs[0];
+    let group = discover::groups(&p.graph, root, &opt).remove(0);
+    let child = Child::compile(&p.graph, group, &opt).unwrap();
+    assert_eq!(child.summary.results, 1);
+    let mut linked = assemble(&p.graph, root, &[&child], &[], |_, _| true, &opt).unwrap();
+    let witness = linked.witness(&[&child]).unwrap();
+    assert_eq!(
+        witness
+            .lines()
+            .filter(|s| s.starts_with("local child "))
+            .count(),
+        2
+    );
+    linked.code.code[linked.pcs[1] - 1] ^= 1;
+    assert!(linked.witness(&[&child]).is_none());
+    linked.code.code[linked.pcs[1] - 1] ^= 1;
+    linked.code.code[linked.pcs[0] - 4] ^= 1;
+    assert!(linked.witness(&[&child]).is_none());
 }

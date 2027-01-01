@@ -63,7 +63,9 @@ pub(super) fn project(
 pub(super) struct Calls {
     pub targets: HashMap<u32, usize>,
     bodies: Vec<Body>,
-    pub sites: HashMap<u32, (u32, Vec<u32>)>,
+    // Local frames have a relocation in targets. A word body instead
+    // names its function number and returns through WLoop.
+    pub sites: HashMap<u32, (Option<u32>, Vec<u32>)>,
     pub exported: HashSet<u32>,
 }
 
@@ -81,14 +83,14 @@ impl Calls {
         let FNode::Effect(Enter, xs, Some(prev)) = node else {
             return None;
         };
-        if self.targets.contains_key(&id) {
+        let Some(body) = body else {
             let mut tail = graph.node(node);
             for (k, &result) in results.iter().enumerate() {
                 tail = graph.node(effect(crate::graph::Effect::LocalResult(k as u8), Some(tail), &[]));
                 map.insert(result, tail);
             }
             return Some(tail);
-        }
+        };
         let mut init = xs.words();
         let mut tail = graph.node(effect(Carry, Some(prev), &[*init.first()?]));
         init[0] = tail;
@@ -689,7 +691,7 @@ impl Bodies<'_> {
                         .extend(results.iter().copied().filter(|&r| r != site.end));
                     calls
                         .sites
-                        .insert(site.end, ((calls.bodies.len() - 1) as u32, results));
+                        .insert(site.end, (Some((calls.bodies.len() - 1) as u32), results));
                 }
                 taken.extend(site.first..=site.end);
                 bypass.extend(site.bypass.iter().copied());

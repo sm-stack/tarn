@@ -109,7 +109,7 @@ struct Key {
 /// The scalar cone ends at prior effects and prior computations. Constants
 /// are compared across all the copies before becoming parameters. A select
 /// closing a loop is rebuilt around Back in the extracted graph.
-fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<&[u32]>) -> Option<(Key, Site)> {
+fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<(&[u32], &HashMap<u32, u32>)>) -> Option<(Key, Site)> {
     let first = run.first()?.id;
     let last = run.last()?.id;
     let end = run.last()?.end(g);
@@ -144,7 +144,7 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<&
     let mut ids = Vec::new();
     let mut results = Vec::new();
     let mut local = Vec::new();
-    if let Some(args) = held {
+    if let Some((args, _)) = held {
         for &id in args {
             if id >= first || map.insert(id, nodes.len() as u32).is_some() {
                 return None;
@@ -213,6 +213,11 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<&
             if matches!(n, FNode::Effect(_, _, Some(_))) {
                 args.rotate_right(1);
             }
+            if let Some((_, indices)) = held {
+                // A folded cell address can leave the source index
+                // outside the executable cone. The proof still uses it.
+                args.extend(indices.get(&id).copied());
+            }
             for arg in args.into_iter().rev() {
                 if arg >= id {
                     return None;
@@ -277,9 +282,10 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<&
 pub(super) fn held<'a>(
     g: &FGraph,
     uses: &[u32],
+    indices: &HashMap<u32, u32>,
     runs: impl Iterator<Item = (&'a [Step], &'a [u32])>,
 ) -> Option<StepBody> {
-    let mut runs = runs.map(|(run, args)| normalize(g, run, 0, uses, Some(args)));
+    let mut runs = runs.map(|(run, args)| normalize(g, run, 0, uses, Some((args, indices))));
     let (key, first) = runs.next()??;
     let mut sites = vec![first];
     for run in runs {

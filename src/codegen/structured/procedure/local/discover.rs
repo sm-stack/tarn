@@ -79,15 +79,33 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
         };
         let mut next = None;
         let mut skip = 0;
+        let mut nested = 0;
+        let mut separate = true;
         for (i, s) in path.iter().enumerate() {
             let FNode::Effect(op, xs, _) = g.nodes[s.id as usize] else {
                 break;
             };
+            if nested > 0 {
+                match op {
+                    Open(_) => nested += 1,
+                    crate::graph::Effect::Built(..) => nested -= 1,
+                    _ => {}
+                }
+                continue;
+            }
             match op {
+                Open(_) if current.is_some() => {
+                    // A nested build is one opaque Grow step.
+                    nested = 1;
+                    separate = true;
+                    skip += 1;
+                    continue;
+                }
                 ZeroWords => {
                     current = Window::read(g, s.id);
                     next = None;
                     skip = 0;
+                    separate = true;
                     continue;
                 }
                 Open(_) => {
@@ -131,14 +149,15 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
                     weight.saturating_mul(trips),
                 ));
             }
-            if skip == 0 {
+            if separate {
+                separate = false;
                 out.push(Sequence {
                     window,
                     turns: turns.clone(),
                     weight,
                     path: vec![],
                     cuts: vec![0],
-                    skip: 0,
+                    skip,
                 });
             }
             let seq = out.last_mut().unwrap();
@@ -232,9 +251,64 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
     groups.into_values().collect()
 }
 
+// Recover the logical index retained by Grow.peek/poke when cellAddress
+// folded i to a byte address or moved the literal in i + d past the
+// shift. Keep one reverse lookup per row, shared by all attempted cuts.
+fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
+    let mut literals = HashMap::new();
+    let mut adds = HashMap::new();
+    let mut indices = HashMap::new();
+    let mut operands = HashMap::new();
+    let mut base = None;
+    for (id, n) in g.nodes.iter().enumerate() {
+        let id = id as u32;
+        match *n {
+            FNode::Effect(Open(b), ..) => {
+                base = Some(U256::from(b));
+                literals.clear();
+                adds.clear();
+                indices.clear();
+            }
+            FNode::Num(n) => {
+                if let Some(byte) = base.and_then(|b| n.checked_sub(b)) {
+                    if byte % U256::from(32) == U256::ZERO {
+                        if let Some(&i) = literals.get(&(byte >> 5)) {
+                            indices.insert(id, i);
+                        }
+                    }
+                }
+                literals.insert(n, id);
+            }
+            FNode::WAdd(x, y) => {
+                if let FNode::ShlBy(k, i) = g.nodes[x as usize] {
+                    if g.nodes[k as usize] == FNode::Num(U256::from(5)) {
+                        indices.insert(id, i);
+                    }
+                }
+                if let FNode::Num(d) = g.nodes[y as usize] {
+                    if d % U256::from(32) == U256::ZERO {
+                        if let Some(&i) = indices.get(&x).and_then(|&j| adds.get(&(j, d >> 5))) {
+                            indices.insert(id, i);
+                        }
+                    }
+                    adds.insert((x, d), id);
+                }
+            }
+            FNode::Effect(Put | Peek, xs, _) => {
+                if let Some(&i) = xs.words().first().and_then(|x| indices.get(x)) {
+                    operands.insert(id, i);
+                }
+            }
+            _ => {}
+        }
+    }
+    operands
+}
+
 pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
     let seqs = sequences(g, root, opt);
     let uses = steps::last_uses(g);
+    let indices = folded_indices(g);
     let mut groups = Vec::new();
     for mut sites in anchors(g, &seqs) {
         // Prefer a whole loop. If two calls share the same enclosing
@@ -253,6 +327,7 @@ pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
             steps::held(
                 g,
                 &uses,
+                &indices,
                 sites
                     .iter()
                     .map(|a| (a.run(left, right), a.args.as_slice())),

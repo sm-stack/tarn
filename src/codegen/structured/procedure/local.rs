@@ -128,6 +128,13 @@ impl Child {
         u32::try_from(gas).ok()
     }
 
+    // A site buys the bytes it saves at its own execution frequency.
+    // The complete frame comparison below also charges the shared copy.
+    fn pays(&self, i: &Interval, price: &Objective) -> bool {
+        let bytes = self.code.code.len() as isize - (8 + self.group.body.params.len()) as isize;
+        price.gain(bytes, 1, i.weight, outline::THERE_AND_BACK) > 0
+    }
+
     fn compile(g: &FGraph, group: Group, opt: &Options) -> Option<Self> {
         let p = group.body.frame_at(g, Some(group.window.base));
         let code = schedule(
@@ -176,7 +183,7 @@ fn assemble<'a>(
     root: u32,
     children: &[&'a Child],
     remote: &[&array::Compiled],
-    max_weight: u64,
+    include: impl Fn(&Child, &Interval) -> bool,
     opt: &Options,
 ) -> Option<Linked<'a>> {
     let mut graph = g.clone();
@@ -204,7 +211,7 @@ fn assemble<'a>(
         callee.peak = callee.peak.max(c.summary.peak);
 
         for (site, interval) in body.sites.iter().zip(&c.group.intervals) {
-            if interval.weight > max_weight || remote.iter().any(|c| c.body.contains(site)) {
+            if !include(c, interval) || remote.iter().any(|c| c.body.contains(site)) {
                 continue;
             }
             if removed.range(site.first..=site.end).next().is_some() || calls.len() >= 1023 {
@@ -217,7 +224,7 @@ fn assemble<'a>(
             if !results.is_empty() {
                 plan.exported
                     .extend(results.iter().copied().filter(|&r| r != site.end));
-                plan.sites.insert(site.end, (0, results));
+                plan.sites.insert(site.end, (None, results));
             }
             removed.extend(site.first..site.end);
             bypass.extend(site.bypass.iter().copied());
@@ -374,52 +381,43 @@ impl Structured {
             price.total(b.linked().len(), calls.max(1), gas.saturating_add(repeated))
         };
         for children in buffers.values() {
-            // A cold prefix, the profitable prefix at the current byte
-            // price, and the maximal sharing trial bound the search.
-            let weights = children
+            // The coldest sites, sites which pay for their own calls,
+            // and all sites. Equal choices reuse the measured caller.
+            let cold = children
                 .iter()
-                .flat_map(|c| c.group.intervals.iter().map(|i| i.weight));
-            let Some(cold) = weights.clone().min() else {
-                continue;
-            };
-            let Some(hot) = weights.max() else { continue };
-            let profitable = children
-                .iter()
-                .filter_map(|c| {
-                    let bytes = c
-                        .code
-                        .linked()
-                        .len()
-                        .saturating_sub(8 + c.group.body.params.len());
-                    let threshold =
-                        price.byte_gas.saturating_mul(bytes as u128) / price.runs.max(1) / 24;
-                    c.group
-                        .intervals
-                        .iter()
-                        .filter(|i| u128::from(i.weight) <= threshold)
-                        .map(|i| i.weight)
-                        .max()
-                })
-                .max()
-                .unwrap_or(cold);
+                .flat_map(|c| &c.group.intervals)
+                .map(|i| i.weight)
+                .min()?;
             let mut tried = Vec::new();
-            for limit in [cold, profitable, hot] {
+            for include in [
+                &(|_: &Child, i: &Interval| i.weight == cold) as &dyn Fn(&Child, &Interval) -> bool,
+                &|c, i| c.pays(i, &price),
+                &|_, _| true,
+            ] {
                 let picked: Vec<_> = children
                     .iter()
                     .filter(|c| {
                         c.group
                             .intervals
                             .iter()
-                            .filter(|i| i.weight <= limit)
+                            .filter(|i| include(c, i))
                             .nth(1)
                             .is_some()
                     })
                     .collect();
-                if picked.is_empty() || tried.contains(&limit) {
+                let mut sites = Vec::new();
+                for c in &picked {
+                    for (site, i) in c.group.body.sites.iter().zip(&c.group.intervals) {
+                        if include(c, i) {
+                            sites.push(site.first);
+                        }
+                    }
+                }
+                if picked.is_empty() || tried.contains(&sites) {
                     continue;
                 }
-                tried.push(limit);
-                let Some(linked) = assemble(g, root, &picked, &[], limit, opt) else {
+                tried.push(sites);
+                let Some(linked) = assemble(g, root, &picked, &[], include, opt) else {
                     continue;
                 };
                 let new = &linked.code;
