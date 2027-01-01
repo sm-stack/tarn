@@ -222,16 +222,24 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         IN_ARM.set(arm);
         let Ok(Laid::Whole(mut trial)) = next else { break };
         let Laid::Whole(old) = &mut best else { break };
-        if prefer_parking(&mut trial, old, opt) {
+        if prefer_parking(&mut trial, old, opt, frame.low) {
             *old = trial;
         }
     }
     Ok(best)
 }
 
-pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options) -> bool {
+pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options, low: &Lowered) -> bool {
     let price = |b: &mut Structured| {
-        let (bytes, fits) = b.inline_size(opt)?;
+        // The linker pools surviving runs with literal tables after layout.
+        // Size that exact payload without consuming the winning relocations.
+        let (bytes, fits) = if b.relocs.iter().any(|r| matches!(r.kind, RelocKind::RomTable(_) | RelocKind::InputRun { .. })) {
+            let mut linked = b.clone();
+            linked.exact |= rom::append_data(&mut linked.data, &mut linked.relocs, low).ok()?;
+            linked.inline_size(opt)?
+        } else {
+            b.inline_size(opt)?
+        };
         b.price_turns();
         let objective = Objective::gas(opt);
         let gas = u128::from(b.typical(&objective));
