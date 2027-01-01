@@ -84,6 +84,7 @@ fn schedule(
     projection: &Projection,
     opt: &Options,
     targets: &HashMap<u32, usize>,
+    redraw: bool,
     words: &[WordSite],
     local: Option<usize>,
     profile: Option<&HeatProfile>,
@@ -155,14 +156,16 @@ fn schedule(
     if let (Some(profile), Some(copy)) = (profile, order.as_ref()) {
         analysis = analysis.with_profile(profile, &projection.graph, copy);
     }
-    let inline = analysis.emit(&places, &options, 0).and_then(|b| {
-        if b.under.is_empty() {
-            Ok(b)
-        } else {
-            Err("array region needs more scratch".into())
-        }
-    });
+    // Only the entry can be drawn again. A local frame borrows the
+    // caller's scratch and may never move the caller's buffer.
+    let room = |b: &Structured| {
+        b.under.is_empty() || (redraw && graph.opens() == projection.graph.opens())
+    };
+    let inline = analysis.emit(&places, &options, 0);
     let inline = inline.and_then(|built| {
+        if !room(&built) {
+            return Err("array region needs more scratch".into());
+        }
         let sites = if local.is_some() {
             built
                 .frame_sites(analysis.low(), &places, local)
@@ -194,7 +197,7 @@ fn schedule(
             let Ok(mut built) = trial.emit(&locations, &options, 0) else {
                 continue;
             };
-            if !built.under.is_empty() || built.objects || built.wide_offsets {
+            if !room(&built) || built.objects || built.wide_offsets {
                 continue;
             }
             if best
@@ -395,7 +398,38 @@ impl Bodies<'_> {
             region: Some(region),
             ..*opt
         };
-        let mut u = schedule(&caller, &options, &targets, &words, local, None).ok()?;
+        let mut u = schedule(
+            &caller,
+            &options,
+            &targets,
+            local.is_none() && opt.region.is_none(),
+            &words,
+            local,
+            None,
+        )
+        .ok()?;
+        // Extraction can remove nested buffers. Translate each request
+        // back through the projection instead of renumbering the entry.
+        if !u.built.under.is_empty() {
+            let opens = |g: &FGraph| {
+                g.nodes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(id, n)| {
+                        matches!(n, FNode::Effect(Open(_), ..)).then_some(id as u32)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let sources: HashMap<_, _> = opens(g)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(k, id)| Some((*caller.ids.get(&id)?, k)))
+                .collect();
+            let ids = opens(&caller.graph);
+            for raise in &mut u.built.under {
+                raise.buffer = *sources.get(ids.get(raise.buffer)?)?;
+            }
+        }
         u.sites = u
             .built
             .link_effects(&u.sites, &frames, targets.len())
@@ -417,7 +451,15 @@ fn emit(
     local: Option<usize>,
     profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
-    let inline = schedule(p, opt, &HashMap::new(), words, local, profile);
+    let inline = schedule(
+        p,
+        opt,
+        &HashMap::new(),
+        local.is_none() && opt.region.is_none(),
+        words,
+        local,
+        profile,
+    );
     let bodies = Bodies {
         words,
         steps: steps::discover(&p.graph, p.output),
@@ -477,7 +519,11 @@ pub(super) fn scheduled_unit(
     opt: &Options,
     words: &[WordSite],
 ) -> Result<Unit, String> {
-    emit(p, opt, words, None, None)
+    let u = emit(p, opt, words, None, None)?;
+    if !u.built.under.is_empty() {
+        return Err("array region needs more scratch".into());
+    }
+    Ok(u)
 }
 #[cfg(test)]
 mod tests {
@@ -519,6 +565,43 @@ mod tests {
             },
             None,
         )
+    }
+
+    #[test]
+    fn redraws_a_root_with_words_live_across_a_buffer() {
+        let lay = |base: usize| {
+            let mut text = (0..24)
+                .map(|i| format!("W {}\n", 32 * i))
+                .collect::<String>();
+            for i in 0..24 {
+                let prev = if i == 0 {
+                    "-".to_string()
+                } else {
+                    (23 + i).to_string()
+                };
+                text += &format!("effect SLoad {prev} {i}\n");
+            }
+            text += &format!("effect SStore 47 0 1\neffect Open({base}) 48\nU {base:x}\neffect Put 49 50 24\nU 20\neffect HashBytes({base},1,0) 51 52 25\n");
+            let mut sum = 53;
+            for i in 0..48 {
+                text += &format!("wadd {sum} {}\n", 24 + i % 24);
+                sum += 1;
+            }
+            text += &format!("effect Return 53 {sum}\nO {}\n", sum + 1);
+            let p = crate::graph::parse(&text);
+            root_unit(&p.graph, p.outputs[0], &Options::default(), &[], None)
+                .unwrap()
+                .built
+        };
+        let first = lay(64);
+        let &[Raise {
+            buffer: 0, base, ..
+        }] = first.under.as_slice()
+        else {
+            panic!("{:?}", first.under)
+        };
+        assert!(base > 64);
+        assert!(lay(base).under.is_empty());
     }
 
     #[test]

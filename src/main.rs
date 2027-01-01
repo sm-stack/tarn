@@ -1122,6 +1122,10 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
         if let Some(old) = fits {
             if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
         }
+        if !built.under.is_empty() {
+            kernel.asks_room(&built, source.graph.opens(), "unit");
+            refuse_layout("unit", "the unit needs more room below a buffer".into());
+        }
         println!("  [effects] {} bodies, {} calls", outline.bodies, outline.calls);
         return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
     }
