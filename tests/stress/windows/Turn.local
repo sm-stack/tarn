@@ -1,0 +1,17 @@
+local root 3
+local child 0 44 0 1 6 11 - 10 - 13
+U 1
+U 0
+U 0
+U 1
+U 5
+U 20
+U 20
+U 20
+U 40
+U 0
+WV 10
+WV 11
+U 7
+local site 0 root 14 29 30 0 1 0 - - - 2,12
+local site 0 root 14 35 36 1 1 0 - - - 2,12

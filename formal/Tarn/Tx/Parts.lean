@@ -1917,3 +1917,45 @@ theorem at_code {b c : List Nat} (h : b = c) {P : List Nat → Prop} (claim : P 
 #guard_msgs in #print axioms Grow.walks_ok
 
 end Tarn.Tx.DAG
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+/-- Expose the same head, fork and back edge as round_ok, without
+    requiring the turn itself to be one uninterrupted symbolic run. -/
+theorem Grow.fixedRound {g w l code base h top body rest bound fs s r}
+    (step : Grow.round g w l code base ⟨none,bound,[]⟩
+      (.loop h top (.bytes 0) body rest) ⟨fs,top,bound,s⟩ = some r) :
+    ∃ t j u, l.below w code base hops s = some t ∧
+      headOk g w h body.binds t j = true ∧
+      Stop.leads (top : Stop) top g h body.binds (.bytes 0) = true ∧
+      j.tags.all flat = true ∧ remember flat j.mem = j.mem ∧
+      l.below w code base hops j = some u ∧
+      loopFork g w code u h.test = some (r.1.1.s,r.1.2.s) ∧
+      r.2.2.head = turned w h j := by
+  unfold Grow.round Layout.headAt at step
+  obtain ⟨⟨t,j⟩,start,step⟩ := Option.bind_eq_some_iff.mp step
+  obtain ⟨t',ht,start⟩ := Option.bind_eq_some_iff.mp start
+  obtain ⟨j',_,eq⟩ := Option.bind_eq_some_iff.mp start
+  cases eq
+  obtain ⟨u,hu,step⟩ := Option.bind_eq_some_iff.mp step
+  obtain ⟨⟨a,b⟩,hv,step⟩ := Option.bind_eq_some_iff.mp step
+  obtain ⟨ok,step⟩ := of_cond step
+  obtain ⟨_,step⟩ := of_cond step
+  obtain ⟨⟨each,left⟩,split,step⟩ := Option.bind_eq_some_iff.mp step
+  cases split
+  obtain ⟨head,step⟩ := of_cond step
+  cases step
+  obtain ⟨test,mem⟩ := Bool.and_eq_true_iff.mp head
+  obtain ⟨pace,flat_⟩ := Bool.and_eq_true_iff.mp test
+  exact ⟨_,_,_,ht,ok,pace,flat_,of_decide_eq_true mem,hu,hv,rfl⟩
+
+theorem Grow.testBound {g w h ids s t cd e} (ok : headOk g w h ids s t = true) :
+    value g cd e h.test ≤ 1 := by
+  simp only [headOk,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_,_,_⟩,_⟩,_⟩,_⟩,_,_,_,ntest⟩,_⟩,btest⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
+  rw [show value g cd e h.test = _ from Kernel.den_op _ _ _ _ _ ntest (allBelowB_sound _ btest)]
+  show (if _ < _ then 1 else 0) ≤ 1
+  split <;> decide
+
+end Tarn.Tx.DAG

@@ -2025,26 +2025,48 @@ def parse (text : String) : Except String File := do
   if calls.isEmpty then throw "empty local plan"
   return ⟨fill,children,calls.reverse⟩
 
+-- Descend only through a fixed loop. In particular never look through
+-- a nested allocation for a loop belonging to another live buffer.
+private partial def findTurn (top i : Nat) (p : Grow) (n := 0) : Except String (Nat × Grow × Grow) := do
+  if let .loop h cursor (.bytes 0) body rest := p then
+    if h.i == i && cursor == top then return (n,body,rest)
+  let some (_,rest) := p.splitAt top 1 | throw s!"missing fixed turn {i}"
+  findTurn top i rest (n+1)
+
+private partial def turnLength (top : Nat) (p : Grow) (n := 0) : Except String Nat := do
+  if let .next .. := p then return n
+  let some (_,rest) := p.splitAt top 1 | throw "a local turn needs a straight back edge"
+  turnLength top rest (n+1)
+
 private def atSite (c : Call) (top : Nat) (p : Grow) : Except String Grow := do
-  unless c.turns.isEmpty do throw "expected a straight local window"
+  let mut p := p
+  for i in c.turns do
+    let (_,inside,_) ← findTurn top i p
+    p := inside
   let some (_,mid) := p.splitAt top c.skip | throw "missing local prefix"
   let some (body,_) := mid.splitAt top c.steps | throw "incomplete local interval"
   return body.map (Procedure.ArrayCall.numbering c.pairs).move
 
-private def route (kids : Array Child) (calls : List Call) : Except String (Route × String) := do
-  let mut pos := 0
-  let mut list := []
-  for c in calls do
-    let some child := kids[c.id]? | throw "missing local child"
-    unless pos ≤ c.skip && c.results.length == child.results.length do throw "overlapping or invalid local sites"
-    let r : Site := ⟨child,c.pc,c.back,c.params,Procedure.ArrayCall.numbering c.pairs,c.used,c.limit,c.results⟩
-    let text := s!"⟨localChild{c.id},{c.pc},{c.back},{c.params},Tarn.Tx.Procedure.ArrayCall.numbering {c.pairs},{c.used},{c.limit},{c.results}⟩"
-    list := (c.skip-pos,c.steps,r,text) :: list
-    pos := c.skip+c.steps
-  return list.foldl (fun (tail,str) (skip,n,r,txt) =>
-    (.call skip n r tail,s!".call {skip} {n} {txt} ({str})")) (.last,".last")
+private partial def route (kids : Array Child) (top : Nat) (p : Grow) (calls : List Call)
+    (pos := 0) : Except String (Route × String) := do
+  let c::cs := calls | return (.last,".last")
+  if let i::_ := c.turns then
+    let (skip,body,rest) ← findTurn top i p
+    let n ← turnLength top body
+    let group := calls.takeWhile (·.turns.head? == some i)
+    let (inside,inner) ← route kids top body (group.map fun x => {x with turns := x.turns.drop 1})
+    let (tail,more) ← route kids top rest (calls.drop group.length) (pos+skip+1)
+    return (.before skip (.round n inside tail),s!".before {skip} (.round {n} ({inner}) ({more}))")
+  let some child := kids[c.id]? | throw "missing local child"
+  unless pos ≤ c.skip && c.results.length == child.results.length do throw "overlapping or invalid local sites"
+  let skip := c.skip-pos
+  let some (_,rest) := p.splitAt top (skip+c.steps) | throw "local interval crosses a branch"
+  let (tail,str) ← route kids top rest cs (c.skip+c.steps)
+  let r : Site := ⟨child,c.pc,c.back,c.params,Procedure.ArrayCall.numbering c.pairs,c.used,c.limit,c.results⟩
+  let text := s!"⟨localChild{c.id},{c.pc},{c.back},{c.params},Tarn.Tx.Procedure.ArrayCall.numbering {c.pairs},{c.used},{c.limit},{c.results}⟩"
+  return (.call skip c.steps r tail,s!".call {skip} {c.steps} {text} ({str})")
 
-private def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base top : Nat)
+private partial def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base top : Nat)
     (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
     Route → Grow → (Grow → Grow) → List Nat → Nat → CState → Except Fault Discovery
   | .last,p,pre,fs,start,s => grown hints g w code l base fin none (pre p) fs start s none
@@ -2056,6 +2078,24 @@ private def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Na
       let some u := r.after g w code body v | throw s!"invalid local call at PC {r.pc}, got {OrderedText.state v}"
       let next ← follow hints g w code l base top fin more after id (kept g body.binds facts) top u
       return {next with spans := jump ++ next.spans}) none (pre before) fs start s none
+
+  | .before n more,p,pre,fs,start,s => do
+    let some (before,rest) := p.splitAt top n | throw "missing loop prefix"
+    grown hints g w code l base (fun facts _ _ t =>
+      follow hints g w code l base top fin more rest id facts top t) none (pre before) fs start s none
+  | .round n inside more,.loop h cursor (.bytes 0) body rest,_,fs,_,s => do
+    unless cursor == top do throw "loop changes the buffer cursor"
+    let some (part,end_@(.next ..)) := body.splitAt top n | throw "invalid local back edge"
+    let known := kept g h.ids fs
+    headed hints g w code l h body.binds true s (fun _ j => do
+      let (f,u) ← reach w code l j (some (w.atN h.test))
+      let some (x,y) := loopFork g w code u h.test | .error (stopped code u "local loop test")
+      let inner ← follow hints g w code l base top (fun facts stop _ t =>
+        grown hints g w code l base fin none end_ facts stop t
+          (some ⟨top,0,turned w h j,top,y,settles w h.js body.binds y⟩)) inside part id (h.test :: known) top x
+      return ({inner with spans := f ++ inner.spans},y)) fun y =>
+        follow hints g w code l base top fin more rest id known top y
+  | .round ..,_,_,_,_,_ => throw "invalid local loop"
 
 private def childText (i : Nat) (c : Child) (d : Discovery) (path : String) (sites : List (Nat × Nat)) : String :=
   let (nd,nodes) := literalList s!"localNodes{i}" "Tarn.Kernel.Node" (c.nodes.map OrderedText.node)
@@ -2097,7 +2137,7 @@ def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
   for i in (List.range kids.size).reverse do
     let some c := kids[i]? | throw "missing local body"
     let calls := file.calls.filter (·.owner == some i)
-    let (r,path) ← route kids calls
+    let (r,path) ← route kids c.cursor c.body calls
     let d ← (follow [] c.nodes c.words code l base c.cursor (fun fs last size s => do
       let (ranges,t) ← reach c.words code l s
       unless Procedure.ArrayCall.Local.finish c code fs last size t do throw s!"wrong return stack at PC {t.pc}"
@@ -2108,7 +2148,7 @@ def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
     defs := defs ++ childText i child d path sites
     refs := calls.map (·.id) :: refs
   let root := file.calls.filter (·.owner.isNone)
-  let (r,path) ← route kids root
+  let (r,path) ← route kids top rest root
   let front ← (discoverWith hints a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
   let some entry := front.exit | throw "unreachable local opening"
   let some init := begin a.nodes base start entry | throw "cannot open local buffer"

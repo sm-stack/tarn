@@ -433,9 +433,28 @@ inductive Route where
   | last
   | call (skip steps : Nat) (site : Site) (next : Route)
 
-def Evidence (code : List Nat) : Route → Prop
-  | .last => True
-  | .call _ _ r next => Proven r.child code ∧ Valid r.child.nodes r.child.words ∧ Evidence code next
+  | before (steps : Nat) (next : Route)
+  | round (steps : Nat) (inside next : Route)
+
+def Route.children : Route → List Child
+  | .last => []
+  | .call _ _ r next => r.child :: next.children
+  | .before _ next => next.children
+  | .round _ inner next => inner.children ++ next.children
+
+def AllChecked (code : List Nat) : List Child → Prop
+  | [] => True
+  | c::cs => Proven c code ∧ Valid c.nodes c.words ∧ AllChecked code cs
+
+def Evidence (code : List Nat) (r : Route) := AllChecked code r.children
+
+private theorem all_append {code xs ys} (h : AllChecked code (xs ++ ys)) :
+    AllChecked code xs ∧ AllChecked code ys := by
+  induction xs with
+  | nil => exact ⟨trivial,h⟩
+  | cons a xs ih =>
+    obtain ⟨ok,v,rest⟩ := h
+    exact ⟨⟨ok,v,(ih rest).1⟩,(ih rest).2⟩
 
 structure Window where
   base : Nat
@@ -463,6 +482,10 @@ def Cut.safe (b : Cut) (a : Window) (r : Site) (g : Nodes) (l : Layout) (rest : 
     r.child.layout.data.map (r.child.layout.image + ·) = l.data.map (l.image + ·)) &&
   b.before.still && b.body.still && (g.take (a.top+1)).all (avoids b.before.binds)
 
+def backEdge (g : Nodes) (w : Witness) (code : List Nat) (a : Window) (back : CState)
+    (js ys : List Nat) : Last := fun _ stop _ t =>
+  decide (stop = (a.top : Stop)) && endsB g w stop a.top code t back js ys
+
 def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Window) (fin : Last) :
     Route → Grow → List Nat → CState → Bool
   | .last,p,fs,s =>
@@ -477,6 +500,30 @@ def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Window
             windows g w l code a fin more after y.1 y.2)
           ⟨none,a.bound,[]⟩ fs a.top a.bound s none
 
+  | .before n more,p,fs,s =>
+    (p.splitAt a.top n).any fun (pre,rest) =>
+      pre.still && (g.take (a.top+1)).all (avoids pre.binds) &&
+      decide (a.slot ∉ pre.binds ∧ p.binds = pre.binds ++ rest.binds ∧
+        (p.still = true → rest.still = true)) &&
+      pre.check g w code a.base (l.way w code a.base) (fun facts stop _ t =>
+        decide (stop = (a.top : Stop)) && windows g w l code a fin more rest facts t)
+        ⟨none,a.bound,[]⟩ fs a.top a.bound s none
+  | .round n inner more,p,fs,s =>
+    match p with
+    | .loop h top (.bytes 0) body rest =>
+      (body.splitAt a.top n).any fun (part,end_) =>
+        match end_ with
+        | .next js ys =>
+          decide (top = a.top ∧ a.slot ∉ h.ids ∧ body.binds = part.binds ++ js) && part.still &&
+          (g.take (a.top+1)).all (avoids part.binds) &&
+          (p.round g w l code a.base ⟨none,a.bound,[]⟩ ⟨fs,a.top,a.bound,s⟩).any fun r =>
+            let known := kept g h.ids fs
+            windows g w l code a (backEdge g w code a r.2.2.head js ys)
+              inner part (h.test :: known) r.1.1.s &&
+            windows g w l code a fin more rest known r.1.2.s
+        | _ => false
+    | _ => false
+
 theorem reach_append {xs ys : List Nat} {z y : Env → Prop} {e}
     (h : ∀ b, y b → ReachB xs z b) (k : ReachB ys y e) : ReachB (xs ++ ys) z e := by
   obtain ⟨b,bs,hb,t⟩ := k
@@ -486,7 +533,7 @@ theorem reach_append {xs ys : List Nat} {z y : Env → Prop} {e}
 theorem windows_ok {g w l code a fin route p fs s}
     (proof : Evidence code route) (ok : windows g w l code a fin route p fs s = true) :
     Windows g w l code a.base a.top a.count (some a.slot) fin p fs s := by
-  induction route generalizing p fs s with
+  induction route generalizing fin p fs s with
   | last => exact Windows.last ok
   | call skip steps r more ih =>
     simp only [windows,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq,Cut.safe] at ok
@@ -534,6 +581,99 @@ theorem windows_ok {g w l code a fin route p fs s}
     rw [ids]
     exact reach_append (y := (b = ·)) (by rintro _ rfl; exact ⟨init,arr,hi,changed⟩)
       (reach_append (y := (u = ·)) (by rintro _ rfl; exact hu.2.2.2) ⟨u,bs,rfl,change⟩)
+
+  | before n more ih =>
+    simp only [windows,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq] at ok
+    obtain ⟨pre,rest,split,⟨⟨still,stable⟩,free,ids,quiet⟩,run⟩ := ok
+    intro cd ex v gw lw suffix z k fit last init own m hi bound at_ filled
+    rw [← Grow.splitAt_eval split _ _ _ _ (by simp [still])]
+    refine Windows.last (l := l) (count := a.count) (slot := some a.slot) (top := a.top)
+      run cd ex v gw lw suffix (init = ·) _ (by rintro _ rfl; exact fit init hi) ?_ init own m rfl bound at_ filled
+    intro d hd facts stop size t y exit seen
+    rw [hd still]
+    obtain ⟨eq,h⟩ := Bool.and_eq_true_iff.mp exit
+    cases of_decide_eq_true eq
+    intro b owner state hb he hm held
+    obtain ⟨low,orig,arr,rfl,changed⟩ := seen b hb
+    have len : (contents b).length = 32*a.count := by
+      have cur := steady (cd := cd) stable (Nat.lt_succ_self _) changed
+      rw [fill_value gw,show value g cd init a.top = a.base + 32*a.count by
+        rw [← (fit init hi).2.1]; exact filled.1.1] at cur
+      exact Nat.add_left_cancel ((show value g cd b a.top = a.base + (contents b).length from held.1.1).symm.trans cur)
+    refine ih proof h cd ex v gw lw suffix (b = ·) k ?_ ?_ b owner state rfl he hm held
+    · rintro _ rfl
+      refine ⟨low,len,?_⟩
+      rintro _ ⟨⟩
+      exact Length.keep (n := ⟨a.slot,a.count⟩) (e := refill init arr) ((fit init hi).2.2 _ rfl) changed free
+    intro d hd f stop n t y h got
+    refine last d (fun h => hd (quiet h)) f stop n t y h ?_
+    intro e hy
+    rw [ids]
+    exact ⟨(got e hy).1,reach_append (by rintro _ rfl; exact ⟨init,arr,hi,changed⟩) (got e hy).2⟩
+  | round n inner more turn tail =>
+    unfold windows at ok
+    split at ok <;> try contradiction
+    rename_i h top body rest
+    obtain ⟨⟨part,end_⟩,split,ok⟩ := (Option.any_eq_true _ _).mp ok
+    cases end_ <;> try contradiction
+    rename_i js ys
+    obtain ⟨pre,ok⟩ := Bool.and_eq_true_iff.mp ok
+    obtain ⟨pre,stable⟩ := Bool.and_eq_true_iff.mp pre
+    obtain ⟨safe,still⟩ := Bool.and_eq_true_iff.mp pre
+    obtain ⟨rfl,free,ids⟩ := of_decide_eq_true safe
+    obtain ⟨r,step,both⟩ := (Option.any_eq_true _ _).mp ok
+    obtain ⟨inside,after⟩ := Bool.and_eq_true_iff.mp both
+    obtain ⟨t,j,u,ht,head,pace,flat_,mem,hu,fork,back⟩ := Grow.fixedRound step
+    obtain ⟨kids,post⟩ := all_append (xs := inner.children) (ys := more.children) proof
+    intro cd ex v gw lw suffix z k fit last
+    let way := way_ok (l := l) (code := code) (base := a.base) (cd := cd) v
+    let fixed := fun (arr : Nat → List Nat) => (arr 0).length = 32*a.count
+    have facts {e} (hr : ReachB h.ids z e) :
+        Low g cd e (kept g h.ids fs) ∧ ∀ i, some a.slot = some i → e.word i = a.count := by
+      obtain ⟨a',bs,ha,same⟩ := hr
+      refine ⟨kept_ok (low_fill gw (fit a' ha).1) same,?_⟩
+      rintro _ ⟨⟩
+      exact same.word free |>.trans ((fit a' ha).2.2 _ rfl)
+    unfold Grow.eval
+    rw [Grow.run]
+    refine way.go rfl ht (loop_open (R := (ex.ret = ·)) (I := fun _ _ => fixed) (J := fixed)
+      v head pace ⟨flat_,mem,lw⟩ back (fun _ _ _ => .inl rfl)
+      (fun e he _ => (fit e he).2.1) (fun _ _ => id)
+      (fun d z k ha hb => way.go rfl hu (loopFork_open v fork ha hb)) ?_ ?_ rfl)
+    · rintro d rfl count m lt y out next known _ on
+      rw [← Grow.splitAt_run split _ _ _ out next (by simp [still]) (by intros; rfl)]
+      intro init own state hi bound here filled
+      refine turn kids inside cd ex v gw lw suffix (init = ·) _ ?_ ?_ init own state rfl bound here filled
+      · rintro e rfl
+        obtain ⟨hr,len,test,_⟩ := known init hi
+        exact ⟨(facts hr).1.test (Grow.testBound head) test,len,(facts hr).2⟩
+      intro d hd f stop size t z' edge seen
+      rw [hd still]
+      obtain ⟨eq,ends⟩ := Bool.and_eq_true_iff.mp edge
+      cases of_decide_eq_true eq
+      intro state' owner m' hz he hm held
+      refine ends_open v ends (Going.mono (z' := Reach js (state' = ·)) ?_ (on ex.ret rfl))
+        state' owner m' rfl he hm held
+      rintro b ⟨a',rfl,same⟩
+      obtain ⟨_,e,bs,rfl,change⟩ := seen state' hz
+      have reached : ReachB body.binds y b := by
+        rw [ids]
+        exact ⟨init,bs,hi,change.trans same (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _)⟩
+      refine ⟨reached,?_⟩
+      unfold fixed
+      rw [same_arr same]
+      have cur := steady (cd := cd) stable (Nat.lt_succ_self _) change
+      rw [fill_value gw,show value g cd init a.top = a.base + (contents init).length from filled.1.1] at cur
+      exact (Nat.add_left_cancel ((show value g cd state' a.top = a.base + (contents state').length from
+        held.1.1).symm.trans cur)).trans (known init hi).2.1
+    · rintro d rfl
+      refine tail post after cd ex v gw lw suffix _ k ?_ ?_
+      · intro e he
+        exact ⟨(facts he.1).1,he.2.1,(facts he.1).2⟩
+      intro d hd f stop size t y ok' seen
+      refine last d (fun ok => hd (Bool.and_eq_true_iff.mp ok).2) f stop size t y ok' ?_
+      intro e he
+      exact ⟨(seen e he).1,reach_append (fun _ h => h.1) (seen e he).2⟩
 
 structure Plan where
   count : Nat

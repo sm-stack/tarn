@@ -35,10 +35,11 @@ def Grow.splitAt (size : Nat) : Nat → Grow → Option (Grow × Grow)
     let (body,tail) ← rest.splitAt size n
     return (step body,tail)
 
-private theorem Grow.uncons_eval {p q : Grow} {f : Grow → Grow} (step : p.uncons = some (f,q))
-    (v cd ex k) {a b : Grow} (safe : (f a).still || b.deaf)
-    (ih : ∀ ex, (a.still || b.deaf) = true → a.eval v cd ex (b.eval v cd ex k) = q.eval v cd ex k) :
-    (f a).eval v cd ex (b.eval v cd ex k) = p.eval v cd ex k := by
+private theorem Grow.uncons_run {p q : Grow} {f : Grow → Grow} (step : p.uncons = some (f,q))
+    (v cd ex exit k) {a b : Grow} (safe : (f a).still || b.deaf)
+    (quiet : ∀ (e : Extra) d, b.deaf = true → b.run v cd {e with ret := d} exit k = b.run v cd e exit k)
+    (ih : ∀ ex, (a.still || b.deaf) = true → a.eval v cd ex (b.run v cd ex exit k) = q.run v cd ex exit k) :
+    (f a).eval v cd ex (b.run v cd ex exit k) = p.run v cd ex exit k := by
   cases p <;> simp only [Grow.uncons,Option.some.injEq,Prod.mk.injEq] at step <;> try contradiction
   all_goals obtain ⟨rfl,rfl⟩ := step
   all_goals
@@ -54,19 +55,20 @@ private theorem Grow.uncons_eval {p q : Grow} {f : Grow → Grow} (step : p.unco
     unfold Out.eval
     cases out <;> dsimp only <;> try rw [eq]
     have diff (d : List Nat) :
-        a.eval v cd {ex with ret := d} (b.eval v cd ex k) =
-          rest.eval v cd {ex with ret := d} k := by
+        a.eval v cd {ex with ret := d} (b.run v cd ex exit k) =
+          rest.run v cd {ex with ret := d} exit k := by
       have deaf : b.deaf = true := by
         simp only [Out.still, Bool.false_eq_true, and_false, false_and, false_or] at safe
         exact safe
-      rw [← Grow.deaf_eval v cd ex d b k deaf]
+      rw [← quiet ex d deaf]
       exact ih _ (by simp [deaf])
     unfold Grow.eval at diff
     simp only [diff]
 
-theorem Grow.splitAt_eval {p a b : Grow} {size n : Nat} (split : p.splitAt size n = some (a,b))
-    (v cd ex k) (safe : (a.still || b.deaf) = true) :
-    a.eval v cd ex (b.eval v cd ex k) = p.eval v cd ex k := by
+theorem Grow.splitAt_run {p a b : Grow} {size n : Nat} (split : p.splitAt size n = some (a,b))
+    (v cd ex exit k) (safe : (a.still || b.deaf) = true)
+    (quiet : ∀ (e : Extra) d, b.deaf = true → b.run v cd {e with ret := d} exit k = b.run v cd e exit k) :
+    a.eval v cd ex (b.run v cd ex exit k) = p.run v cd ex exit k := by
   induction n generalizing p a ex with
   | zero =>
     simp only [splitAt,Option.some.injEq,Prod.mk.injEq] at split
@@ -78,7 +80,12 @@ theorem Grow.splitAt_eval {p a b : Grow} {size n : Nat} (split : p.splitAt size 
     obtain ⟨⟨c,r⟩,sub,h⟩ := Option.bind_eq_some_iff.mp h
     change some (f c,r) = some (a,b) at h
     cases h
-    exact uncons_eval step v cd ex k safe (fun e => ih sub e)
+    exact uncons_run step v cd ex exit k safe quiet (fun e => ih sub e)
+
+theorem Grow.splitAt_eval {p a b : Grow} {size n : Nat} (split : p.splitAt size n = some (a,b))
+    (v cd ex k) (safe : (a.still || b.deaf) = true) :
+    a.eval v cd ex (b.eval v cd ex k) = p.eval v cd ex k := by
+  exact splitAt_run split v cd ex _ k safe (fun e d => Grow.deaf_eval v cd e d b k)
 
 /-- Check just the procedure, then resume the caller with the live
     buffer, its cursor, and the facts established by the procedure.
