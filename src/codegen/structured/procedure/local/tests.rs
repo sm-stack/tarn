@@ -97,6 +97,7 @@ fn run(text: &str) -> Vec<u8> {
         &[],
         |_, _| true,
         &opt,
+        &mut false,
     )
     .expect("caller");
     assert_eq!(linked.calls.len(), 2);
@@ -408,6 +409,7 @@ fn depth_and_label_tampering_do_not_produce_a_witness() {
         &[],
         |_, _| true,
         &opt,
+        &mut false,
     )
     .unwrap();
     let witness = linked.witness(&[&child]).unwrap();
@@ -799,4 +801,44 @@ fn a_rewritten_caller_keeps_source_intervals_and_literal_parameters() {
         evmrun::World::new(&code.linked()).call(&[]).output,
         run(&text)
     );
+}
+
+#[test]
+fn mixed_cuts_accumulate_until_the_caller_can_link() {
+    use std::fmt::Write;
+    let mut text = String::from(
+        "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\nW 0\n",
+    );
+    let mut hints = String::new();
+    let mut prev = 3;
+    for i in 0..4 {
+        let id = 8 + 2 * i;
+        let table = vec![(U256::MAX - U256::from(i)).to_string(); 700].join(",");
+        writeln!(
+            text,
+            "effect Data({table}) {prev} 7\neffect Put {id} 1 {id}"
+        )
+        .unwrap();
+        writeln!(hints, "PROC ARRAY 3 2 {} {id}", 2 * i).unwrap();
+        prev = id + 1;
+    }
+    text += "U 3\neffect Put 15 1 16\nU 7\neffect Put 17 1 18\neffect Return 19\nO 20\n\
+        PROC HELD 2 0 0 16\nPROC HELD 2 1 0 18\n";
+    text += &hints;
+    let p = parse(&text);
+    let opt = Options {
+        fast: true,
+        small: true,
+        zero_offset: Some(16777215),
+        witness_limit: 24576,
+        remote_frame: Some(0),
+        ..Default::default()
+    };
+    let (_, outline, remote) =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [], None)
+            .unwrap();
+    let plan = remote.unwrap();
+    assert_eq!(plan.procedures.len(), 3);
+    assert!(plan.root.len() <= opt.witness_limit);
+    assert_eq!(outline.local.matches("local site ").count(), 2);
 }

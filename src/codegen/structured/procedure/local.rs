@@ -23,7 +23,8 @@ fn schedule(
     targets: &HashMap<u32, usize>,
     costs: &[u32],
     opt: &Options,
-) -> Option<Structured> {
+) -> Result<Structured, LayoutError> {
+    let mut failure = LayoutError::Other("no local schedule".into());
     let mut best: Option<Structured> = None;
     for steady in [false, true] {
         let order = Shared::first_use(&p.graph, &[p.output], &[], false, steady);
@@ -45,8 +46,13 @@ fn schedule(
             {
                 continue;
             }
-            let Ok(b) = schedule.trial(opt, true, pin) else {
-                continue;
+            let b = match schedule.trial(opt, true, pin) {
+                Ok(b) => b,
+                Err(e @ LayoutError::Unlinked { .. }) => {
+                    failure = e;
+                    continue;
+                }
+                Err(_) => continue,
             };
             if b.objects
                 || b.refs.iter().any(|&(_, offset)| offset >= b.data.len())
@@ -74,7 +80,7 @@ fn schedule(
             }
         }
     }
-    best
+    best.ok_or(failure)
 }
 
 impl Child {
@@ -148,7 +154,8 @@ impl Child {
                 frame_order: 0,
                 ..*opt
             },
-        )?;
+        )
+        .ok()?;
         let body = &group.body;
         let summary = depth::frame(
             &code,
@@ -196,6 +203,7 @@ fn assemble<'a>(
     remote: &[&array::Compiled],
     include: impl Fn(&Child, &Interval) -> bool,
     opt: &Options,
+    unlinked: &mut bool,
 ) -> Option<Linked<'a>> {
     let Caller {
         source: g,
@@ -311,7 +319,11 @@ fn assemble<'a>(
         .iter()
         .map(|call| children[call.child].charge(g, call.site))
         .collect::<Option<Vec<_>>>()?;
-    let mut code = schedule(&p, &plan.targets, &costs, &options)?;
+    let mut code = schedule(&p, &plan.targets, &costs, &options)
+        .map_err(|e| {
+            *unlinked = matches!(e, LayoutError::Unlinked { .. });
+        })
+        .ok()?;
     // Each child reopens the same buffer at local ordinal zero.
     // A redraw is requested only after measuring the complete caller.
     let buffer = buffer_index(g, children.first()?.group.window.fill)?;
@@ -527,7 +539,7 @@ impl Structured {
                     continue;
                 }
                 tried.push(sites);
-                let Some(linked) = assemble(caller, &picked, &[], include, opt) else {
+                let Some(linked) = assemble(caller, &picked, &[], include, opt, &mut false) else {
                     continue;
                 };
                 let new = &linked.code;

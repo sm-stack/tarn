@@ -73,6 +73,10 @@ pub(super) fn split(
         if picked.is_empty() {
             continue;
         }
+        // As in try_fill, reject escaping words before scheduling.
+        if opt.fast && !body.closed(g, root) {
+            continue;
+        }
         let cut = match body.compile_with(opt, &words) {
             Ok(cut) => cut,
             Err(why) => {
@@ -87,9 +91,22 @@ pub(super) fn split(
         if kept.iter().any(|r| r.child.code == cut.child.code) {
             continue;
         }
+        // Price one ready child per endpoint in a fast trial. A scratch
+        // refusal above must leave shorter alternatives eligible.
+        if opt.fast {
+            tried.insert(b);
+        }
         let mut calls: Vec<_> = kept.iter().chain([&cut]).collect();
         calls.sort_unstable_by_key(|r| r.body.skip);
-        let Some(mut linked) = assemble(caller, &picked, &calls, |_, _| true, opt) else {
+        let mut unlinked = false;
+        let Some(mut linked) = assemble(caller, &picked, &calls, |_, _| true, opt, &mut unlinked)
+        else {
+            // One cut may leave the caller beyond PUSH2. Keep the child
+            // pending, but only a fully linked caller can be deployed.
+            if unlinked {
+                tried.insert(b);
+                kept.push(cut);
+            }
             continue;
         };
         if linked.code.calls.len() != calls.len() {

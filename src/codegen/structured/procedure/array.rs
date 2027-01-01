@@ -292,6 +292,10 @@ pub(super) struct Compiled {
 }
 
 impl ArrayBody {
+    pub(super) fn closed(&self, graph: &FGraph, root: u32) -> bool {
+        caller(Caller { graph, root, map: None }, &[self]).is_some()
+    }
+
     /// Upper bound on the caller data removed with this interval.
     /// Count a table at most once within the cut, even inside loops.
     fn table_bytes(&self) -> usize {
