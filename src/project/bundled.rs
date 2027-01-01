@@ -493,6 +493,7 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
     tarn(dir, &["build"], true);
     let log = tarn(dir, &["audit"], true);
+    assert!(log.contains("fresh Tx replay passed") && !log.contains("In one process"), "{log}");
     let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
     assert!(bound > 0);
     // The transfer rule does not consume next or stop. Even these fields

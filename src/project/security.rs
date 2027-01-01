@@ -661,6 +661,11 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
         write(from, name, &format!("constNames := #[`{theorem}], constants := data.constants.map fun c => match c with\n    \
             | .thmInfo t => .thmInfo {{ t with name := `{theorem}, all := [`{theorem}], value := mkConst ``True.intro }}\n    | c => c"));
     }
+    // Report both shadowed names in one diagnostic.
+    compile("More", "import Later\ntheorem lastOne : 1 < 2 := small\n");
+    write("More", "Twice", r#"constNames := #[`small, `other], constants := #[`small, `other].map fun n => match data.constants[0]! with
+          | .thmInfo t => .thmInfo {t with name := n, all := [n]}
+          | c => c"#);
     // Where Loop is not recursive the kernel takes it for a structure.
     for name in ["Honest", "Flag"] { compile(&format!("Over{name}"), &format!("import {name}\ntheorem fine : 1 + 1 = 2 := rfl\n")); }
 
@@ -682,12 +687,33 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
         ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left]"), ("Both", "Turned", "apart #[Left]"),
         ("Init", "Flag", "the kernel makes another Loop than Flag has"), ("Init", "Quot", "Quot has a constant of Quot, Loop"),
         ("Init", "Maker", "Maker has no safe Pair.mk"), ("Honest", "Again", "Again has small again"),
-        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "Right has both again"),
+        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "apart #[]"),
+        ("Honest", "Both", "apart #[]"),
+        ("Left", "Hidden", "a proof of both in Unproved rests on sorryAx"),
         ("Hidden", "Hidden", "a proof of both in Unproved rests on sorryAx"), ("Init", "Names", "refused: Names has small under the name large"),
     ] {
         assert_eq!(ask(first, module), expected, "{module}");
     }
+    let collisions = ask("Honest", "Twice");
+    for n in ["small", "other"] {
+        assert!(collisions.contains(&format!("Twice has {n} again")), "{collisions}");
+    }
     assert!(ask("Init", "Fewer").starts_with("refused: Fewer has "));
+    // Exercise the declaration checks before import merging can discard
+    // a conflicting copy. None of the altered declarations are installed.
+    compile("Compare", &format!(r#"import Lean
+import Left
+{}
+open Lean
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo t) := env.find? `both | throwError "missing theorem"
+  let some d := env.find? `Loop | throwError "missing inductive"
+  let c := ConstantInfo.thmInfo t
+  unless Apart.sameStatement c c do throwError "identical theorem rejected"
+  for bad in #[d, .thmInfo {{t with type := mkConst ``True}}, .thmInfo {{t with levelParams := [`u]}}] do
+    if Apart.sameStatement c bad || Apart.sameStatement bad c then throwError "mismatched declaration accepted"
+"#, include_str!("Apart.lean")));
     // leanchecker alone says nothing of them.
     for module in ["Flag", "Maker", "Again", "Core", "Names"] {
         let (taken, log) = run("leanchecker", &[module]);
