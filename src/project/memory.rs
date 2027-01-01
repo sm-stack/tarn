@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    sync::{atomic::{AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc},
+    sync::{atomic::{AtomicU32, AtomicU64, Ordering::Relaxed}, mpsc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -19,12 +19,27 @@ fn kb(text: &str, key: &str) -> Option<u64> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn linux(mem: &str, limit: Option<&str>, current: Option<&str>) -> Option<u64> {
-    let host = kb(mem, "MemAvailable:")?;
-    match limit.map(str::trim) {
-        None | Some("max") => Some(host),
-        Some(n) => Some(host.min(n.parse::<u64>().ok()?.saturating_sub(current?.trim().parse().ok()?))),
+fn linux(mem: &str, membership: &str, root: &Path) -> Option<u64> {
+    let mut free = kb(mem, "MemAvailable:")?;
+    // A v2 leaf may be unlimited while a parent shares its budget with
+    // other children. Subtract usage at the same level as each limit.
+    let relative = membership.lines().find_map(|s| s.strip_prefix("0::/"))
+        .map(Path::new)
+        .filter(|p| p.components().all(|c| matches!(c, std::path::Component::Normal(_))))
+        .unwrap_or(Path::new(""));
+    for group in relative.ancestors() {
+        let dir = root.join(group);
+        let limit = match fs::read_to_string(dir.join("memory.max")) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if limit.trim() == "max" { continue; }
+        let limit: u64 = limit.trim().parse().ok()?;
+        let used = fs::read_to_string(dir.join("memory.current")).ok()?;
+        free = free.min(limit.saturating_sub(used.trim().parse().ok()?));
     }
+    Some(free)
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -37,11 +52,14 @@ fn psi(text: &str) -> Option<bool> {
 #[cfg(any(target_os = "macos", test))]
 fn vm_stat(text: &str) -> Option<u64> {
     let size: u64 = text.lines().next()?.split_once("page size of ")?.1.split_once(" bytes")?.0.parse().ok()?;
-    let pages = ["Pages free:", "Pages inactive:", "Pages speculative:", "Pages purgeable:"]
-        .into_iter().try_fold(0u64, |n, key| {
-            let v = text.lines().find_map(|line| line.strip_prefix(key))?;
-            n.checked_add(v.trim().trim_end_matches('.').parse().ok()?)
-        })?;
+    let count = |key: &str| {
+        let v = text.lines().find_map(|line| line.strip_prefix(key))?;
+        v.trim().trim_end_matches('.').parse::<u64>().ok()
+    };
+    // Purgeable pages can already be inactive. Count only half the
+    // inactive queue since reclaiming dirty pages may require writeback.
+    let pages = count("Pages free:")?.checked_add(count("Pages speculative:")?)?
+        .checked_add(count("Pages inactive:")? / 2)?;
     pages.checked_mul(size).filter(|_| size > 0)
 }
 
@@ -62,20 +80,15 @@ fn read_probe() -> Option<Probe> {
 
 #[cfg(target_os = "linux")]
 fn read_probe() -> Option<Probe> {
-    fn optional(path: &str) -> Option<Option<String>> {
-        match fs::read_to_string(path) {
-            Ok(s) => Some(Some(s)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
-            Err(_) => None,
-        }
-    }
-    let pressure = match optional("/proc/pressure/memory")? {
-        Some(s) => psi(&s)?,
-        None => false,
+    let pressure = match fs::read_to_string("/proc/pressure/memory") {
+        Ok(s) => psi(&s)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return None,
     };
-    let free = (|| linux(&fs::read_to_string("/proc/meminfo").ok()?,
-        optional("/sys/fs/cgroup/memory.max")?.as_deref(),
-        fs::read_to_string("/sys/fs/cgroup/memory.current").ok().as_deref()))();
+    let free = fs::read_to_string("/proc/meminfo").ok().and_then(|mem| {
+        let membership = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        linux(&mem, &membership, Path::new("/sys/fs/cgroup"))
+    });
     Some((free, pressure))
 }
 
@@ -104,7 +117,7 @@ pub(super) fn admit(active: &[(Option<u64>, u64)], next: Option<u64>, cap: usize
 #[derive(Default)]
 pub(super) struct Lane {
     pub pid: AtomicU32,
-    pub rss: AtomicU64,
+    current: Mutex<Option<(Instant, u64)>>,
     pub peak: AtomicU64,
 }
 
@@ -155,6 +168,25 @@ fn usage(root: u32, all: &[Process]) -> (u64, u64) {
     (rss, high)
 }
 
+impl Lane {
+    fn sample(&self, at: Instant, table: Option<&[Process]>) {
+        let pid = self.pid.load(Relaxed);
+        let current = table.filter(|_| pid != 0).map(|all| {
+            let (rss, peak) = usage(pid, all);
+            self.peak.fetch_max(peak, Relaxed);
+            (at, rss)
+        });
+        *self.current.lock().unwrap() = current;
+    }
+
+    // A failed or stalled sampler cannot reduce the outstanding promise.
+    pub fn rss(&self) -> u64 {
+        if self.pid.load(Relaxed) == 0 { return 0; }
+        self.current.lock().unwrap().filter(|(at, _)| at.elapsed() < Duration::from_secs(2))
+            .map_or(0, |(_, rss)| rss)
+    }
+}
+
 /// A single sampler for all Lake process trees in this window. Closing
 /// the channel wakes it immediately, including during unwinding.
 pub(super) fn monitor<T>(lanes: &[Lane], run: impl FnOnce() -> T) -> T {
@@ -164,14 +196,9 @@ pub(super) fn monitor<T>(lanes: &[Lane], run: impl FnOnce() -> T) -> T {
             let mut delay = Duration::from_millis(300);
             while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(delay) {
                 delay = Duration::from_secs(1);
-                let Some(all) = processes() else { continue };
-                for lane in lanes {
-                    let pid = lane.pid.load(Relaxed);
-                    if pid == 0 { continue; }
-                    let (rss, peak) = usage(pid, &all);
-                    lane.rss.store(rss, Relaxed);
-                    lane.peak.fetch_max(peak, Relaxed);
-                }
+                let at = Instant::now();
+                let table = processes();
+                for lane in lanes { lane.sample(at, table.as_deref()); }
             }
         });
         let answer = run();
@@ -259,11 +286,11 @@ pub(super) fn previous(name: &str) -> Sample {
 }
 
 pub(super) fn record(name: &str, ms: u64, peak: u64, built: bool) {
-    if ms < 1000 && !built { return; }
+    if !built { return; }
     CHANGES.with_borrow_mut(|t| {
         let sample = t.modules.entry(name.to_owned()).or_default();
         sample.ms = ms;
-        sample.rss_kb = peak.div_ceil(1024);
+        if peak > 0 { sample.rss_kb = peak.div_ceil(1024); }
         sample.n += 1;
     });
 }
@@ -286,22 +313,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn probes_parse_pages_cgroups_and_pressure_without_the_host() {
+    fn linux_uses_the_tightest_remaining_budget_up_to_the_mount_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
         let mem = "MemTotal: 987654 kB\nMemAvailable:   512 kB\n";
-        assert_eq!(linux(mem, None, None), Some(512 << 10));
-        assert_eq!(linux(mem, Some("max\n"), None), Some(512 << 10));
-        assert_eq!(linux(mem, Some("800000"), Some("20")), Some(512 << 10));
-        assert_eq!(linux(mem, Some("800\n"), Some("300")), Some(500));
-        assert_eq!(linux(mem, Some("300"), Some("800")), Some(0));
-        assert_eq!(linux(mem, Some("300"), None), None);
-        assert_eq!(linux(mem, Some("oops"), Some("12")), None);
-        assert_eq!(linux("MemAvailable: 100 MB", None, None), None);
+        let membership = "7:cpu:/other\n0::/team/job/leaf\n";
+        let available = || linux(mem, membership, root);
+        let write = |file: &str, value: &str| fs::write(root.join(file), value).unwrap();
+        assert_eq!(available(), Some(512 << 10));
+        assert_eq!(linux("MemAvailable: 100 MB", "", root), None);
+        fs::create_dir_all(root.join("team/job/leaf")).unwrap();
+        write("team/job/leaf/memory.max", "max\n");
+        write("team/job/memory.max", "800000");
+        write("team/job/memory.current", "20");
+        assert_eq!(available(), Some(512 << 10));
+        write("team/memory.max", "800\n");
+        write("team/memory.current", "300");
+        assert_eq!(available(), Some(500));
+        write("team/job/memory.current", "799900");
+        assert_eq!(available(), Some(100));
+        write("memory.max", "300");
+        assert_eq!(available(), None);
+        write("memory.current", "800");
+        assert_eq!(available(), Some(0));
+        write("memory.current", "50");
+        for fallback in ["", "0::/", "0::/../outside", "0::/missing"] {
+            assert_eq!(linux(mem, fallback, root), Some(250));
+        }
+        write("team/job/memory.max", "oops");
+        assert_eq!(available(), None);
+    }
+
+    #[test]
+    fn mac_pages_and_pressure_do_not_double_count_purgeable_pages() {
         let mac = "Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free: 1.
 Pages inactive: 2.
 Pages speculative: 3.
 Pages purgeable: 4.";
-        assert_eq!(vm_stat(mac), Some(10 * 16384));
+        assert_eq!(vm_stat(mac), Some(5 * 16384));
+        assert_eq!(vm_stat(&mac.replace("Pages inactive: 2.", "Pages inactive: 3.")), Some(5 * 16384));
+        assert_eq!(vm_stat(mac.split("Pages purgeable:").next().unwrap()), Some(5 * 16384));
         assert_eq!(vm_stat(&mac.replace("16384", "many")), None);
         assert_eq!(vm_stat(&mac.replace("Pages free:", "Other:")), None);
         assert_eq!(psi("some avg10=10.00 avg60=25.00"), Some(false));
@@ -310,6 +362,24 @@ Pages purgeable: 4.";
         assert_eq!(level("1\n"), Some(false));
         assert_eq!(level("2"), Some(true));
         assert_eq!(level("bad"), None);
+    }
+
+    #[test]
+    fn failed_or_stale_samples_restore_the_full_promise_but_keep_the_peak() {
+        let lane = Lane::default();
+        lane.pid.store(2, Relaxed);
+        let table = [(2, 1, 5, 9)];
+        let allowed = || admit(&[(Some(10), lane.rss())], Some(5), 2, (Some(RESERVE + 10), false));
+        lane.sample(Instant::now(), Some(&table));
+        assert!(allowed());
+        lane.sample(Instant::now(), None);
+        assert!(!allowed());
+        lane.sample(Instant::now() - Duration::from_secs(3), Some(&table));
+        assert!(!allowed());
+        lane.sample(Instant::now(), Some(&table));
+        lane.pid.store(0, Relaxed);
+        assert!(!allowed());
+        assert_eq!(lane.peak.load(Relaxed), 9);
         assert_eq!(usage(2, &[(4, 3, 5, 9), (3, 2, 6, 6), (2, 1, 1, 3), (7, 1, 50, 50)]), (12, 18));
     }
 
@@ -350,7 +420,8 @@ Pages purgeable: 4.";
                     let _session = Session(Some(path.clone()));
                     record("Main", 1200, 2048, true);
                     record(&format!("Part{id}"), 2000 * id, 4096, true);
-                    record("cached", 999, 0, false);
+                    record("cached", 2000, 1024, false);
+                    record("Main", 3000, 1024, false);
                     search(Instant::now() - Duration::from_secs(1));
                 });
             }
@@ -358,6 +429,8 @@ Pages purgeable: 4.";
         let times = Times::read(&path);
         assert_eq!(times.modules.len(), 3);
         assert_eq!(times.modules["Main"].n, 2);
+        assert_eq!(times.modules["Main"].ms, 1200);
+        assert_eq!(times.modules["Main"].rss_kb, 2);
         assert_eq!(times.modules["Part1"].rss_kb, 4);
         assert!(times.search.ms >= 1000);
         assert!(Times::read(&tmp.path().join("other/times.json")).modules.is_empty());

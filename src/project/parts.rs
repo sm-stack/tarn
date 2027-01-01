@@ -406,10 +406,11 @@ fn batches(mut modules: &[String], jobs: usize, probe: impl Fn() -> (Option<u64>
             let (send, receive) = mpsc::channel();
             let mut active = Vec::<usize>::new();
             let mut next = 0;
-            while completed.len() < names.len() {
+            let mut failures = Vec::new();
+            while !active.is_empty() || (next < names.len() && failures.is_empty()) {
                 let state = probe();
                 let mut promised: Vec<_> = active.iter().map(|&i|
-                    (previous[i].need(pilot), lanes[i].rss.load(Relaxed))).collect();
+                    (previous[i].need(pilot), lanes[i].rss())).collect();
                 while next < names.len() && !stopped.load(SeqCst)
                     && memory::admit(&promised, previous[next].need(pilot), jobs, state) {
                     let i = next;
@@ -432,22 +433,30 @@ fn batches(mut modules: &[String], jobs: usize, probe: impl Fn() -> (Option<u64>
                 let estimates: Vec<_> = active.iter().map(|&i| previous[i])
                     .chain(previous[next..].iter().copied()).collect();
                 let eta = memory::remaining(&estimates, &completed, active.len());
-                let display: Vec<_> = active.iter().map(|&i| (names[i], lanes[i].rss.load(Relaxed))).collect();
+                let display: Vec<_> = active.iter().map(|&i| (names[i], lanes[i].rss())).collect();
                 status.show(completed.len(), &display, state.0, eta);
                 let Ok((i, ms, answer)) = receive.recv_timeout(Duration::from_secs(1)) else { continue };
-                let built = match answer.unwrap_or_else(|why| std::panic::resume_unwind(why)) {
-                    Err((true, why)) => return Err(Unfinished(why).into()),
-                    Err((false, why)) => return Err(why.into()),
-                    Ok(built) => built,
-                };
                 active.retain(|&j| j != i);
+                let built = match answer {
+                    Ok(Ok(built)) => built,
+                    Ok(Err(error)) => { failures.push((i, Ok(error))); continue; }
+                    Err(panic) => { failures.push((i, Err(panic))); continue; }
+                };
                 completed.push(ms);
                 let peak = lanes[i].peak.load(Relaxed);
-                pilot = pilot.max(peak);
+                // A cached Lake invocation measures startup, not proof memory.
+                if built { pilot = pilot.max(peak); }
                 memory::record(names[i], ms, peak, built);
                 status.finished(names[i], peak, completed.len());
             }
-            Ok(())
+            // Drain all admitted work before choosing a failure. Panics take
+            // precedence, then the earliest sibling in scheduling order.
+            match failures.into_iter().min_by_key(|(i, error)| (error.is_ok(), *i)) {
+                Some((_, Err(panic))) => std::panic::resume_unwind(panic),
+                Some((_, Ok((true, why)))) => Err(Unfinished(why).into()),
+                Some((_, Ok((false, why)))) => Err(why.into()),
+                None => Ok(()),
+            }
         }));
         status.end(completed.len());
         result?;
@@ -658,10 +667,14 @@ mod tests {
     #[test]
     fn a_cold_pilot_finishes_before_the_window_widens() {
         use std::sync::{Barrier, atomic::{AtomicBool, Ordering::SeqCst}};
-        let names = ["Witness.Part1", "Witness.Part2", "Witness.Part3"].map(String::from);
+        let names = ["Witness.Part1", "Witness.Part2", "Witness.Part3", "Witness.Part4"].map(String::from);
         let pilot = AtomicBool::new(false);
         let pair = Barrier::new(2);
         batches(&names, 2, || (Some(8 << 30), false), |target, lane| {
+            if target == "+Witness.Part4" {
+                lane.unwrap().peak.store(64 << 20, SeqCst);
+                return Ok(false);
+            }
             if target == "+Witness.Part3" {
                 lane.unwrap().peak.store(2 << 30, SeqCst);
                 pilot.store(true, SeqCst);
@@ -677,6 +690,52 @@ mod tests {
             while memory::admit(&active, None, cap, (None, false)) { active.push((None, 0)); }
             assert_eq!(active.len(), cap);
         }
+    }
+
+    #[test]
+    fn a_cached_sibling_cannot_supply_the_cold_pilot() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let names = ["Pilot.Part1", "Pilot.Part2", "Pilot.Part3"].map(String::from);
+        let probes = AtomicUsize::new(0);
+        batches(&names, 2, || {
+            probes.fetch_add(1, SeqCst);
+            (Some(8 << 30), false)
+        }, |target, lane| {
+            lane.unwrap().peak.store(64 << 20, SeqCst);
+            if target == "+Pilot.Part1" {
+                // One admission round per cache hit, even with ample room.
+                assert!(probes.load(SeqCst) >= 3);
+            }
+            Ok(false)
+        }).unwrap();
+    }
+
+    #[test]
+    fn concurrent_failures_drain_and_prefer_panics_then_scheduling_order() {
+        use std::sync::{mpsc, Barrier, Mutex};
+        let names = ["Fail.Part1", "Fail.Part2", "Fail.Part3"].map(String::from);
+        let run = |panic_late| {
+            let start = Barrier::new(2);
+            let (send, rounds) = mpsc::channel();
+            let rounds = Mutex::new(rounds);
+            let probe = || { send.send(()).unwrap(); (None, false) };
+            batches(&names, 2, probe, |target, _| {
+                assert_ne!(target, "+Fail.Part1", "admission after failure");
+                start.wait();
+                if target == "+Fail.Part2" { return Err("second".into()); }
+                // Wait for the coordinator to enter the drain round after Part2.
+                for _ in 0..2 {
+                    rounds.lock().unwrap().recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+                }
+                if panic_late { panic!("late panic"); }
+                Err(Unfinished("first".into()).into())
+            })
+        };
+        let error = run(false).unwrap_err();
+        assert!(error.is::<Unfinished>());
+        assert_eq!(error.to_string(), "first");
+        let panic = std::panic::catch_unwind(|| run(true)).unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"late panic"));
     }
 
     #[test]

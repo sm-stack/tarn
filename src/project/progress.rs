@@ -273,10 +273,7 @@ fn build_in(dir: &Path, targets: &[&str], sibling: Option<&memory::Lane>) -> Res
     // Attribute the invocation only to targets that actually rebuilt.
     let ms = start.elapsed().as_millis() as u64;
     for target in targets {
-        let built = rebuilt(&log, target);
-        if targets.len() == 1 || built {
-            memory::record(target.trim_start_matches('+'), ms, lane.peak.load(Relaxed), built);
-        }
+        memory::record(target.trim_start_matches('+'), ms, lane.peak.load(Relaxed), rebuilt(&log, target));
     }
     Ok(log)
 }
@@ -351,6 +348,8 @@ mod tests {
         assert_eq!(status(text, 80, false), text);
         assert!(rebuilt("✔ [2/3] Built Witness.Data (1s)", "+Witness.Data"));
         assert!(!rebuilt("✔ [2/3] Built Main (1s)", "+Witness.Data"));
+        let hit = "✔ [1/3] Built Witness.Part10 (2s)\nℹ [2/3] Replayed Witness.Part1 (2s)";
+        assert!(!rebuilt(hit, "+Witness.Part1"));
     }
 
     #[cfg(unix)]

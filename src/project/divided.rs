@@ -12,9 +12,9 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
     log
 }
 
-/// tests/batch in a directory of its own.
-fn project() -> tempfile::TempDir {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/batch");
+/// A clean contract directory without generated modules or Lake results.
+fn project(name: &str) -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name);
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("src")).unwrap();
     for file in ["Tarn.toml", "src/Main.lean", "src/Statements.lean", "src/lean-toolchain", "storage.lock.json"] {
@@ -29,7 +29,7 @@ fn project() -> tempfile::TempDir {
 }
 
 fn built() -> (tempfile::TempDir, Vec<String>) {
-    let tmp = project();
+    let tmp = project("batch");
     let src = tmp.path().join("src");
     assert!(!fs::read_to_string(src.join("Statements.lean")).unwrap().contains("Part"));
     tarn(tmp.path(), &["build"], true);
@@ -38,6 +38,54 @@ fn built() -> (tempfile::TempDir, Vec<String>) {
     let hub = fs::read_to_string(src.join("Witness.lean")).unwrap();
     assert!(last >= 2 && hub.contains(&format!("\nimport Witness.Part{last}\n")), "{parts:?}");
     (tmp, parts)
+}
+
+#[test]
+fn dx1_forced_erc20_shards_preserve_modules_and_output() {
+    use std::path::PathBuf;
+    fn files(root: &Path, dir: &Path, paths: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(root, &path, paths);
+            } else if path.starts_with(root.join("out"))
+                || path.extension().is_some_and(|ext| ext == "lean" || ext == "olean") {
+                paths.push(path.strip_prefix(root).unwrap().to_owned());
+            }
+        }
+    }
+
+    let _guard = super::lake_guard();
+    let [(serial, left), (parallel, right)] = [1, 2].map(|cap| {
+        let tmp = project("erc20");
+        let dir = tmp.path();
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).arg("build")
+            .env("TARN_PARTS", "0,3").env("LEAN_NUM_THREADS", cap.to_string()).output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && !log.contains('\x1b'), "{log}");
+        for claim in ["Verified", "Created"] {
+            assert!(log.contains(&format!("{claim}.bytecode Tx kernel type checked [propext, Quot.sound]")), "{log}");
+        }
+        // A host under pressure can still restrict the second build to one lane.
+        let summary = log.lines().find(|line| line.starts_with("proof: ") && line.contains("lanes 1 to ")).unwrap();
+        println!("cap {cap}: {summary}");
+        if cap == 1 { assert!(summary.ends_with("lanes 1 to 1")); }
+
+        let mut paths = vec![PathBuf::from("src/Witness.lean"), PathBuf::from("src/Creation.lean")];
+        for tree in ["out", "src/Witness", "src/.lake/build/lib/lean/Witness"] {
+            files(dir, &dir.join(tree), &mut paths);
+        }
+        paths.sort();
+        for file in ["out/Witness.hex", "src/Witness/Part2.lean", "src/.lake/build/lib/lean/Witness/Part2.olean"] {
+            assert!(paths.iter().any(|p| p == Path::new(file)), "missing {file}");
+        }
+        (tmp, paths)
+    });
+    assert_eq!(left, right);
+    for path in left {
+        assert!(fs::read(serial.path().join(&path)).unwrap() == fs::read(parallel.path().join(&path)).unwrap(),
+            "different bytes in {}", path.display());
+    }
 }
 
 const RAW: [&str; 4] = ["audit", "--entry", "dispatch", "../out/Witness.hex"];
