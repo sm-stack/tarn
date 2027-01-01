@@ -230,7 +230,6 @@ fn assemble<'a>(
     for cut in remote {
         let b = &cut.body;
         callee.args = callee.args.max(b.args.len());
-        callee.gas = callee.gas.max(cut.gas);
         callee.peak = callee.peak.max(b.args.len() + 10);
         let args: Vec<_> = b.args.iter().copied().map(moved).collect();
         graph.nodes[moved(b.last) as usize] = effect(Enter, Some(moved(b.before)), &args);
@@ -396,6 +395,7 @@ fn assemble<'a>(
             }
         })
         .ok()?;
+    array::charge_children(&mut code, remote);
     Some(Linked {
         code,
         calls,

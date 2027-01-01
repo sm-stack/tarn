@@ -283,12 +283,20 @@ pub(super) struct Compiled {
     cost: Cost,
     pub(super) body: ArrayBody,
     pub(super) child: RemoteProcedure,
-    pub(super) gas: u32,
+    pub(super) gas: u64,
     work: u128,
     pub(super) wide: usize,
     // An oversized child may fit with only a fraction of the calls
     // made by the minimum-size layout. Both have the same boundary.
     cheaper: Option<(RemoteProcedure, u128)>,
+}
+
+// Cuts belong to the top-level spine. Each runs once, including its
+// own weighted turns. Keep that work out of the shared u32 stub cost.
+pub(super) fn charge_children(caller: &mut Structured, calls: &[&Compiled]) {
+    for call in calls {
+        caller.gas = caller.gas.saturating_add(call.gas);
+    }
 }
 
 impl ArrayBody {
@@ -339,7 +347,7 @@ impl ArrayBody {
         let mut built = unit.built;
         let cost = built.hot_cost(opt);
         let wide = built.code.len();
-        let gas = built.deployment_gas().try_into().map_err(|_| "procedure gas overflow")?;
+        let gas = built.deployment_gas();
         if let Ok(child) = make(&built, &unit.sites) {
             return Ok(Compiled { cost, body: self, child, gas, work: 0, wide, cheaper: None });
         }
@@ -396,7 +404,6 @@ fn layout(
 ) -> Result<Vec<Layout>, LayoutError> {
     let first = &calls.first().ok_or("missing array procedure")?.body;
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
-    let mut gas = 0;
     let mut pos = 0;
     for call in calls {
         let c = &call.body;
@@ -404,10 +411,9 @@ fn layout(
             return Err("incompatible array entries".into());
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
-        gas = gas.max(call.gas);
     }
     let extra = stub_bytes(calls, first.base)?;
-    let region = Callee { args, peak: (args + 1).max(7), gas };
+    let region = Callee { args, peak: (args + 1).max(7), gas: 0 };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(view, &bodies).ok_or("array result escapes its interval")?;
     let options = Options {
@@ -454,6 +460,7 @@ fn layout(
             source.sites.clone()
         };
         let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
+        charge_children(&mut built, calls);
         Ok(Layout { original: source.clone(), caller: built, plan, wide, work })
     };
     let mut choices = vec![fit(thrift_only).map_err(|e| scratch.unwrap_or(e))?];
@@ -1358,6 +1365,15 @@ PROC ARRAY 3 2 2 7
             .map(|b| b.compile(&options()).unwrap())
             .collect();
         calls.sort_by_key(|c| c.body.skip);
+        let price = |cuts: &[Compiled]| {
+            deploy(g, root, &[&cuts[0], &cuts[1]], &options()).unwrap().0.deployment_gas()
+        };
+        let original = price(&calls);
+        calls[0].gas += 71;
+        calls[1].gas += 13;
+        assert_eq!(price(&calls), original + 84);
+        calls[0].gas = u64::MAX;
+        assert_eq!(price(&calls), u64::MAX);
         let [a, b] = &calls[..] else {
             panic!("expected two array intervals")
         };
@@ -1397,6 +1413,9 @@ PROC ARRAY 3 2 2 7
                 .compile_with(&options(), &[]).unwrap().gas
         };
         assert!(charge(graph) > charge(&graph.replace("U 4\n", "U 2\n")));
+        let maximum = graph.replace("U 4\n", "U ffffffff\n");
+        assert!(charge(&maximum) > u64::from(u32::MAX));
+        assert!(automatic(&maximum).is_some());
         let (caller, plan) = automatic(graph).unwrap();
         let [hint] = caller.head_stacks.as_slice() else { panic!("missing child loop") };
         assert_eq!(hint[0], 6);
