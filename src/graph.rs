@@ -84,6 +84,8 @@ pub enum Effect {
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
+    /// A word returned by Enter, top first. Only in a scheduled projection.
+    LocalResult(u8),
     Open(u16), Put, Peek, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
     ZeroWords,
 }

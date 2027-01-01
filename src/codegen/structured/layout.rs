@@ -533,7 +533,7 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
             }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
-            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len(), update)), results));
+            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len(), update, op.more.len())), results));
         }
     };
     for (id, seq) in ops.iter_mut().enumerate() {
@@ -603,8 +603,9 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         let is = |op: &LOp, j: u32| *op == LOp::Var(j) || matches!(op, LOp::Effect(crate::graph::Effect::Param(i), ..) if u32::from(*i) == j);
         let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| is(op, j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let back = fresh();
-        // A region leaves nothing.
-        let outputs: &[u32] = if direct_returns { &[] } else { &low.outputs };
+        // Back can leave freshly bound scalar results under the link.
+        let returned = direct_returns.then(|| region::returned(low));
+        let outputs = returned.as_deref().unwrap_or(&low.outputs);
         let plain = |o: u32| !matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_)) || b.pinned(o);
         let distinct = outputs.iter().all(|&o| plain(o) && outputs.iter().filter(|&&other| other == o).count() == 1);
         let results: Vec<u32> = if distinct { outputs.to_vec() } else { outputs.iter().map(|_| fresh()).collect() };
@@ -623,7 +624,7 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         results.reverse();
         permute(&mut given, opt.frame_order);
         permute(&mut results, opt.frame_order / 4);
-        if direct_returns && args <= 16 && !b.open.is_empty() {
+        if direct_returns && results.is_empty() && args <= 16 && !b.open.is_empty() {
             // A returning buffer may use the entire spill pool. Keep
             // its PC below the scheduled stack for the whole region.
             under_args = args;

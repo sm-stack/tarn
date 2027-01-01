@@ -60,11 +60,11 @@ pub(super) fn project(
 // A step exporting words uses the ordinary function ABI. The carries
 // sequence its arguments and results with the caller's ordered effects.
 #[derive(Default)]
-struct Calls {
-    targets: HashMap<u32, usize>,
+pub(super) struct Calls {
+    pub targets: HashMap<u32, usize>,
     bodies: Vec<Body>,
-    sites: HashMap<u32, (u32, Vec<u32>)>,
-    exported: HashSet<u32>,
+    pub sites: HashMap<u32, (u32, Vec<u32>)>,
+    pub exported: HashSet<u32>,
 }
 
 impl Calls {
@@ -81,6 +81,14 @@ impl Calls {
         let FNode::Effect(Enter, xs, Some(prev)) = node else {
             return None;
         };
+        if self.targets.contains_key(&id) {
+            let mut tail = graph.node(node);
+            for (k, &result) in results.iter().enumerate() {
+                tail = graph.node(effect(crate::graph::Effect::LocalResult(k as u8), Some(tail), &[]));
+                map.insert(result, tail);
+            }
+            return Some(tail);
+        }
         let mut init = xs.words();
         let mut tail = graph.node(effect(Carry, Some(prev), &[*init.first()?]));
         init[0] = tail;
@@ -104,7 +112,7 @@ impl Calls {
     }
 }
 
-fn project_calls(
+pub(super) fn project_calls(
     graph: &FGraph,
     root: u32,
     mut local: FGraph,
@@ -274,7 +282,12 @@ pub(super) fn prepare(
     let low = crate::lower::lower_structured(graph, &[root], bodies, &[]);
     let mut updates = HashMap::new();
     for (&source, &target) in targets {
-        let projected = *projection.ids.get(&source).ok_or("missing update")?;
+        let mut projected = *projection.ids.get(&source).ok_or("missing update")?;
+        while let FNode::Effect(crate::graph::Effect::LocalResult(_), _, Some(prev)) =
+            projection.graph.nodes[projected as usize]
+        {
+            projected = prev;
+        }
         let node = order.map_or(projected, |g| g.to[projected as usize]);
         let at = low.at(node).ok_or("missing lowered update")?;
         if updates.insert(at, target).is_some() {
@@ -332,19 +345,27 @@ fn bind(built: &mut Structured, binder: &[u32]) {
 }
 
 impl Schedule {
+    pub(super) fn trial(
+        &self,
+        opt: &Options,
+        remat: bool,
+        pin_wide: bool,
+    ) -> Result<Structured, LayoutError> {
+        let mut built = self.analysis.emit_cached(&self.places, &options(opt, remat, pin_wide), 0, None)?;
+        bind(&mut built, &self.binder);
+        Ok(built)
+    }
+
     pub(super) fn emit(
         &self,
         opt: &Options,
         remat: bool,
         pin_wide: bool,
     ) -> Result<Structured, LayoutError> {
-        let mut built =
-            self.analysis
-                .emit_cached(&self.places, &options(opt, remat, pin_wide), 0, None)?;
+        let built = self.trial(opt, remat, pin_wide)?;
         if let Some(needed) = built.under.iter().map(|r| r.base).max() {
             return Err(LayoutError::ScratchOverlap { needed });
         }
-        bind(&mut built, &self.binder);
         Ok(built)
     }
 }
@@ -506,12 +527,16 @@ struct Bodies<'a> {
 
 impl StepBody {
     fn frame(&self, original: &FGraph) -> Projection {
+        self.frame_at(original, None)
+    }
+
+    pub(super) fn frame_at(&self, original: &FGraph, base: Option<u16>) -> Projection {
         let mut graph = FGraph::over(original.modulus);
         graph.tables.clone_from(&original.tables);
         let mut prev = None;
         let mut moved = vec![0; self.shape.len()];
         for (i, &slot) in self.params.iter().enumerate() {
-            if self.results.is_empty() {
+            if base.is_some() || self.results.is_empty() {
                 let param = graph.node(effect(Param(i as u8), prev, &[]));
                 moved[slot] = param;
                 prev = Some(param);
@@ -520,7 +545,7 @@ impl StepBody {
             }
         }
         // The caller owns the scratch prefix, including parked words.
-        let open = graph.node(effect(Open(0), prev, &[]));
+        let open = graph.node(effect(Open(base.unwrap_or(0)), prev, &[]));
         for (i, node) in self.shape.iter().enumerate() {
             if self.params.contains(&i) {
                 continue;
@@ -531,7 +556,7 @@ impl StepBody {
             }
             // An ordered choice stays an arithmetic mask across the
             // function boundary. Both operands are already sequenced.
-            if !self.results.is_empty() {
+            if base.is_some() || !self.results.is_empty() {
                 if let FNode::Ite(c, x, y) = n {
                     let zero = graph.node(FNode::IsZero(c));
                     let diff = graph.node(FNode::WSub(y, x));

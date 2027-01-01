@@ -32,7 +32,7 @@ pub(super) fn spine(graph: &FGraph, root: u32) -> Option<Vec<Step>> {
     path(graph, root, None)
 }
 
-fn path(graph: &FGraph, root: u32, stop: Option<u32>) -> Option<Vec<Step>> {
+pub(super) fn path(graph: &FGraph, root: u32, stop: Option<u32>) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     let mut exits = HashMap::new();
     let mut cursor = Some(root);
@@ -109,7 +109,7 @@ struct Key {
 /// The scalar cone ends at prior effects and prior computations. Constants
 /// are compared across all the copies before becoming parameters. A select
 /// closing a loop is rebuilt around Back in the extracted graph.
-fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key, Site)> {
+fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32], held: Option<&[u32]>) -> Option<(Key, Site)> {
     let first = run.first()?.id;
     let last = run.last()?.id;
     let end = run.last()?.end(g);
@@ -144,6 +144,16 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
     let mut ids = Vec::new();
     let mut results = Vec::new();
     let mut local = Vec::new();
+    if let Some(args) = held {
+        for &id in args {
+            if id >= first || map.insert(id, nodes.len() as u32).is_some() {
+                return None;
+            }
+            nodes.push(FNode::WVar(nodes.len() as u32));
+            ids.push(id);
+            local.push(false);
+        }
+    }
     let mut depth = 0usize;
     while let Some((id, ready)) = todo.pop() {
         if map.contains_key(&id) {
@@ -153,9 +163,17 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
             return None;
         }
         let n = match g.nodes[id as usize] {
+            n @ FNode::Num(_) if held.is_some() => n,
             FNode::Num(_) => FNode::Num(U256::ZERO),
             FNode::Word(_) => FNode::WVar(nodes.len() as u32),
-            _ if id < first => FNode::WVar(nodes.len() as u32),
+            // A fixed buffer's fill index is its length in every call.
+            FNode::Effect(ZeroWords, xs, _) if held.is_some() && id < first => {
+                let FNode::Num(count) = g.nodes[*xs.words().first()? as usize] else { return None };
+                FNode::Num(count)
+            }
+            FNode::Read(_) | FNode::Size if held.is_some() => return None,
+            FNode::Effect(..) if id < first => FNode::WVar(nodes.len() as u32),
+            _ if id < first && held.is_none() => FNode::WVar(nodes.len() as u32),
             FNode::Effect(
                 op @ (Carry
                 | Head
@@ -216,6 +234,9 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
             matches!(node, FNode::Effect(..)) || node.reads().iter().any(|&v| local[v as usize]);
         local.push(inside);
         if inside && uses[id as usize] > end {
+            if held.is_some() && !matches!(n, FNode::Effect(Peek | Data(_) | Carry, ..)) {
+                return None;
+            }
             results.push(k);
         }
         nodes.push(node);
@@ -249,6 +270,29 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
             ids,
         },
     ))
+}
+
+/// Compare complete source intervals, pinning argument order before
+/// walking the scalar cones. Only a held literal can vary between sites.
+pub(super) fn held<'a>(
+    g: &FGraph,
+    uses: &[u32],
+    runs: impl Iterator<Item = (&'a [Step], &'a [u32])>,
+) -> Option<StepBody> {
+    let mut runs = runs.map(|(run, args)| normalize(g, run, 0, uses, Some(args)));
+    let (key, first) = runs.next()??;
+    let mut sites = vec![first];
+    for run in runs {
+        let (other, site) = run?;
+        if other != key || sites.last()?.end >= site.first { return None; }
+        sites.push(site);
+    }
+    let params: Vec<_> = key.nodes.iter().enumerate().filter_map(|(i,n)|
+        matches!(n, FNode::WVar(_)).then_some(i)).collect();
+    if params.len() > 15 || sites.iter().any(|s| params.iter().any(|&i| s.ids[i] >= s.first)) {
+        return None;
+    }
+    Some(StepBody { shape: key.nodes, params, sites, results: key.results })
 }
 
 /// Do not split a series of reads from its write or a loop from its
@@ -323,6 +367,10 @@ pub(super) fn discover(g: &FGraph, root: u32) -> Vec<StepBody> {
     if !g.loops.is_empty() {
         return vec![];
     }
+    find_windows(g, root, &last_uses(g))
+}
+
+pub(super) fn last_uses(g: &FGraph) -> Vec<u32> {
     let mut uses = vec![0; g.nodes.len()];
     for (i, n) in g.nodes.iter().enumerate() {
         let inputs = match n {
@@ -343,6 +391,10 @@ pub(super) fn discover(g: &FGraph, root: u32) -> Vec<StepBody> {
             uses[id as usize] = i as u32;
         }
     }
+    uses
+}
+
+fn find_windows(g: &FGraph, root: u32, uses: &[u32]) -> Vec<StepBody> {
     let mut paths = Vec::new();
     let mut pending = vec![(root, None, None)];
     let mut seen = HashSet::new();
@@ -410,7 +462,7 @@ pub(super) fn discover(g: &FGraph, root: u32) -> Vec<StepBody> {
         windows.sort_unstable();
         let mut groups = HashMap::<Key, Vec<Site>>::new();
         for (start, len) in windows {
-            let Some((key, site)) = normalize(g, &starts[&start][..len], buffer, &uses) else {
+            let Some((key, site)) = normalize(g, &starts[&start][..len], buffer, uses, None) else {
                 continue;
             };
             let copies = groups.entry(key).or_default();

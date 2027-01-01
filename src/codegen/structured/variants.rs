@@ -201,7 +201,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         for &(_, id) in &main.calls {
             if let Some(args) = region::arity(id) {
                 if args > r.args { return Err("too many arguments to region".into()); }
-                peaks.insert(id, depth::Summary { inputs: args + 1, results: 0, peak: r.peak });
+                peaks.insert(id, depth::Summary { inputs: args + 1, results: region::results(id), peak: r.peak });
             }
         }
     }
@@ -214,7 +214,7 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
         }
         peaks.insert(number, summary);
     }
-    depth::frame(&main, base, own.map_or(0, |args| args + 1), 0, &peaks).map_err(LayoutError::StackDepth)?;
+    depth::frame(&main, base, own.map_or(0, |args| args + 1), own.map_or(0, |_| region::returned(low).len()), &peaks).map_err(LayoutError::StackDepth)?;
     if base == 0 && !main.wide_offsets && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {
         narrow::apply(&mut main, &mut [], frame.analysis.map(|a| &a.jumps));
     }

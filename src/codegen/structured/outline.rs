@@ -221,6 +221,8 @@ struct Bytes {
 /// What the pass did, for the trace of a build.
 #[derive(Default, Debug)]
 pub struct Outlined {
+    /// Separate ordered child certificates, in original source numbering.
+    pub local: String,
     pub bodies: usize,
     /// Those of them for copies that were laid out in different ways.
     pub unified: usize,
@@ -387,6 +389,40 @@ impl Structured {
         // These are ordinary shared sites, without a separate region proof.
         for (_, depth) in &mut sites { *depth %= REGION; }
         Ok(sites)
+    }
+
+    /// The position of each local call is a property of final bytecode.
+    /// Carry its site ordinal on the entry PUSH through label relocation.
+    pub(super) fn link_local(&mut self, children: &[&Structured], targets: &[usize])
+        -> Result<Vec<usize>, Unshared> {
+        let mut program = Program::read(self)?;
+        self.calls.sort_unstable();
+        let mut sites = self.calls.iter();
+        for step in &mut program.steps {
+            if step.item != Item::Data(Site::Region) { continue; }
+            let &(_, number) = sites.next().ok_or("missing local call")?;
+            let id = region::update(number).ok_or("unresolved remote call")?;
+            step.item = Item::Data(Site::Local(*targets.get(id).ok_or("invalid local site")?));
+            step.above = Some(id);
+        }
+        for (i, child) in children.iter().enumerate() {
+            let mut body = Program::read(child)?;
+            for step in &mut body.steps {
+                if let Item::Data(Site::Ref(offset)) = &mut step.item {
+                    *offset += self.data.len();
+                }
+            }
+            self.data.extend_from_slice(&child.data);
+            self.exact |= child.exact;
+            program.append(Site::Local(i), body)?;
+        }
+        let mut pcs = vec![None; targets.len()];
+        for (push, id) in program.write(self)? {
+            if id == REGION { continue; }
+            let slot = pcs.get_mut(id).ok_or("unknown local call")?;
+            if slot.replace(push + 3).is_some() { return Err("duplicated local call".into()); }
+        }
+        pcs.into_iter().map(|pc| pc.ok_or("missing local call".into())).collect()
     }
 
     /// Outline only inside the current account. Keep remote calls in
