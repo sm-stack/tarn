@@ -477,6 +477,47 @@ fn claim_builds_reachable_siblings_without_deployment_artifacts() {
     }
 }
 
+// Record the probe's owner list and the commands Lake actually receives.
+#[cfg(unix)]
+fn packed_replay(dir: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let wrapper = tmp.path().join("lake");
+    fs::write(&wrapper, r#"#!/bin/sh
+export PATH="$ORIGINAL_PATH"
+args="$*"
+case "$args" in
+  *"env lean .lake/TxProbe.lean")
+    lake "$@" > "$PROBE"; result=$?
+    cat "$PROBE"; exit "$result" ;;
+  *"env leanchecker "*) echo "${args#*env leanchecker }" >> "$CHECKS" ;;
+esac
+exec lake "$@"
+"#).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::env::join_paths([tmp.path().to_path_buf()].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    let probe = tmp.path().join("probe");
+    let checks = tmp.path().join("checks");
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).arg("audit")
+        .env("TARN_SPLIT_LIMIT", "520").env("PATH", paths).env("ORIGINAL_PATH", path)
+        .env("PROBE", &probe).env("CHECKS", &checks).output().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{log}");
+    let probe = fs::read_to_string(probe).unwrap();
+    let owners: Vec<String> = serde_json::from_str(probe.lines().find_map(|l| l.strip_prefix("Tx copies ")).unwrap()).unwrap();
+    for expected in ["Tarn.Tx.Asking", "Tarn.Tx.PageCheck"] {
+        assert!(owners.iter().any(|owner| owner == expected), "{owners:?}");
+    }
+    let calls = fs::read_to_string(checks).unwrap();
+    assert_eq!(calls.lines().next(), Some("--fresh Main"));
+    for owner in owners {
+        let target = if owner == "Main" { "--fresh Main" } else { &owner };
+        assert_eq!(calls.lines().filter(|&l| l == target).count(), 1, "{owner}: {calls}");
+    }
+    log
+}
+
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
@@ -492,9 +533,36 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
     fs::write(dir.join("src/Main.lean"), main).unwrap();
     fs::write(dir.join("src/Statements.lean"), "import Main\nimport Witness\n#print axioms Verified.bytecode\n").unwrap();
     tarn(dir, &["build"], true);
+    #[cfg(unix)]
+    let log = packed_replay(dir);
+    #[cfg(not(unix))]
     let log = tarn(dir, &["audit"], true);
+    assert!(log.contains("fresh Tx replay passed") && !log.contains("In one process"), "{log}");
     let bound = log.split_once("Packed calls require cd.size + ").unwrap().1.split_whitespace().next().unwrap().parse::<usize>().unwrap();
     assert!(bound > 0);
+    // The transfer rule does not consume next or stop. Even these fields
+    // must agree with the independent decoding of the packed boundaries.
+    let file = "src/Witness/Page0Data.lean";
+    let data = fs::read_to_string(dir.join(file)).unwrap();
+    let before = data.split_once(" .send)").unwrap().0;
+    let (_, stop) = before.rsplit_once(' ').unwrap();
+    let start = before.rsplitn(3, ' ').nth(1).unwrap();
+    let from = format!(" {start} {stop} .send)");
+    for to in [format!(" {} {stop} .send)", start.parse::<usize>().unwrap()+1),
+               format!(" {start} {} .send)", stop.parse::<usize>().unwrap()+1)] {
+        let _changed = Changed::of(dir, &[(file, &from, &to)]);
+        let log = tarn(dir, &["audit"], false);
+        assert!(log.contains("Witness.Page0Data differs from the generated page check"), "{log}");
+    }
+    // A proof-neutral change still breaks canonical regeneration.
+    for module in ["FlatData", "FlatPart1", "Flat"] {
+        let file = format!("src/Witness/{module}.lean");
+        let text = fs::read_to_string(dir.join(&file)).unwrap();
+        assert!(!text.contains("PageSegments") && !text.contains("tx_segments"));
+        let _changed = Changed::of(dir, &[(&file, "8000000", "8000001")]);
+        let log = tarn(dir, &["audit"], false);
+        assert!(log.contains(&format!("Witness.{module} differs from the generated")), "{log}");
+    }
     // The standalone constructor and the deployment library must both
     // check the accounts that the packed theorem assumes.
     let read = |file: &str| evmrun::from_hex(&fs::read_to_string(dir.join("out").join(file)).unwrap());

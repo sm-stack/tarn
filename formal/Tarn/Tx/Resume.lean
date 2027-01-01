@@ -151,7 +151,7 @@ def upTo (x : CommandElabM Unit) : CommandElabM Unit := withScope id do
       let bins ← plan
       let head := bins.getD 0 #[]
       let fits := bins.size == 1 && head.foldl (fun n t => n + t.weight) 0 ≤ (← budget)
-      if fits then for task in head do task.job.run
+      if fits && !(← getOptions).get `tarn.plainFlat false then for task in head do task.job.run
       report "checks" .anonymous (if fits then 0 else bins.size)
     | e => throw e
 

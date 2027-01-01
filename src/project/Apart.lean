@@ -40,55 +40,65 @@ def axiomsOf (env : Environment) (n : Name) : Array Name :=
   let m : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
   Id.run (StateT.run' (@collectAxioms _ _ m n) env)
 
-/-- The modules below `main` with a proof that a replay of `main` does not look
-    at, or why there has to be one replay for all that `root` reaches. Lean
-    lets two modules prove one theorem, as they do for equations that it makes
-    on demand, and an import of both has the proof of the one that it loads
-    last. In another order that may be another one, so each such module is
-    replayed by itself too. That does not look at a theorem that an import has
-    already, which none of these may have, nor any module after `main`.
-    The axioms of a claim are those of the proofs that `root` loads. Another
-    proof may have others, and then one replay has to say which is taken. -/
+/-- Only proofs of the very same statement can be interchanged. Check
+    the declaration itself, including the order of universe parameters. -/
+def sameStatement : ConstantInfo → ConstantInfo → Bool
+  | .thmInfo a, .thmInfo b => a.levelParams == b.levelParams && a.type == b.type
+  | _, _ => false
+
+/-- Fresh replay merges constants by name. Return *every* independent
+    owner for individual replay, even if the proofs happen to coincide.
+    A module replay skips imported declarations, so an owner shadowing
+    one of its imports cannot be checked by either method. -/
 def twice (env : Environment) (main root : Name) : Except String (Array ModuleIdx) := do
   let name (i : ModuleIdx) := env.header.moduleNames[i.toNat]!
   let data (i : ModuleIdx) := env.header.moduleData[i.toNat]!
   let first := order env main
   let below := first.foldl (init := Array.replicate env.header.moduleNames.size false) fun s i => s.set! i.toNat true
   let all := order env root
-  let mut seen : Std.HashMap Name ConstantInfo := {}
+  let mut seen : Std.HashMap Name (ModuleIdx × ConstantInfo) := {}
   let mut other : NameSet := {}
-  for i in first do
+  let mut after : NameSet := {}
+  let mut errors := #[]
+  for i in all do
     if toolchain env i then continue
     for c in (data i).constants do
-      match seen[c.name]? with
-      | some d => unless d == c do other := other.insert c.name
-      | none => seen := seen.insert c.name c
-  let mut after : NameSet := {}
-  for i in all do
-    if below[i.toNat]! || toolchain env i then continue
-    for n in (data i).constNames do
-      if seen.contains n || after.contains n then throw s!"{name i} has {n} again"
-      after := after.insert n
+      let n := c.name
+      if !below[i.toNat]! then after := after.insert n
+      if let some (prior, d) := seen[n]? then
+        if prior == i || !sameStatement c d then
+          errors := errors.push s!"{name i} has {n} again"
+        other := other.insert n
+      seen := seen.insert n (i,c)
   for i in all do
     unless toolchain env i do continue
     for n in (data i).constNames, c in (data i).constants do
-      if after.contains n then throw s!"{name i} has {n} as well"
-      if seen[n]?.any (· != c) then other := other.insert n
-  let mut last : NameMap ModuleIdx := {}
+      let some (_, d) := seen[n]? | continue
+      -- An import-all below Main can re-export a private toolchain
+      -- theorem verbatim. It supplies no independent proof to replay.
+      unless !after.contains n && isPrivateName n && sameStatement d c && d == c do
+        errors := errors.push s!"{name i} has {n} as well"
   let mut found : Array ModuleIdx := #[]
-  for i in first.reverse do
+  for i in all do
+    if toolchain env i then continue
+    let mut own : NameSet := {}
     for n in (data i).constNames, c in (data i).constants do
       unless other.contains n do continue
-      let .thmInfo t := c | throw s!"{name i} has another {n}, which is no theorem"
-      for m in t.value.getUsedConstants do
+      let .thmInfo t := c | do
+        errors := errors.push s!"{name i} has another {n}, which is no theorem"
+        continue
+      for m in t.type.getUsedConstants ++ t.value.getUsedConstants do
         for a in axiomsOf env m do
-          unless a == `propext || a == `Quot.sound do throw s!"a proof of {n} in {name i} rests on {a}"
-      if (last.find? n).isNone then last := last.insert n i
-      else unless found.contains i || toolchain env i do found := found.push i
-  for i in found do
-    let own := (data i).constNames.foldl (init := ({} : NameSet)) fun s n => if other.contains n then s.insert n else s
-    for j in order env (name i) do
-      if i != j && (data j).constNames.any own.contains then throw s!"{name i} has a name of {name j} again"
+          unless a == `propext || a == `Quot.sound do
+            errors := errors.push s!"a proof of {n} in {name i} rests on {a}"
+      own := own.insert n
+    if !own.isEmpty then
+      found := found.push i
+      for j in order env (name i) do
+        if i == j then continue
+        for n in (data j).constNames do
+          if own.contains n then errors := errors.push s!"{name i} has {n} again"
+  unless errors.isEmpty do throw (String.intercalate ", " errors.toList.eraseDups)
   return found
 
 /-- Why a module that `root` reaches cannot be replayed by itself, if so. The kernel then takes the constants below one as the

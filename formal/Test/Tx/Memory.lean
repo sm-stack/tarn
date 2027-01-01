@@ -2,6 +2,7 @@
    bound, where a loop starts and ends and after a call, and what it may not
    know. A test here is of the checker's parts and of codes written by hand. -/
 import Tarn.Tx.Flow
+import Tarn.Tx.NodeText
 
 namespace Test.Tx.Memory
 open Tarn.Tx.DAG Tarn.Kernel

@@ -30,8 +30,13 @@ type Place = (PathBuf, bool);
 /// Check the project's package and what it requires. Call it before Lake or
 /// Lean runs and, since Lake may fetch the library, once more after.
 pub(super) fn check(root: &Path) -> Result<()> {
+    check_packages(root, false)
+}
+
+pub(super) fn check_packages(root: &Path, discovery: bool) -> Result<()> {
     toolchain(root)?;
     let mut walk = Walk::new(root)?;
+    walk.discovery = discovery;
     walk.package(root)?;
     let (places, clone) = locked(root)?;
     for place in places {
@@ -173,6 +178,7 @@ fn cloned(top: &Path, name: &str, url: &str, rev: &str) -> std::result::Result<(
 
 /// The packages that one requires, directly or not.
 struct Walk {
+    discovery: bool,
     /// Where Lake runs.
     top: PathBuf,
     seen: BTreeSet<PathBuf>,
@@ -182,13 +188,15 @@ struct Walk {
 
 impl Walk {
     fn new(root: &Path) -> Result<Self> {
-        Ok(Self { top: root.canonicalize()?, seen: BTreeSet::new(), gits: BTreeSet::new() })
+        Ok(Self { discovery: false, top: root.canonicalize()?, seen: BTreeSet::new(), gits: BTreeSet::new() })
     }
 
     fn required(&mut self, (dir, is_tarn): Place) -> Result<()> {
         if is_tarn {
             library(&dir)?;
-            return toolchain(&dir);
+            toolchain(&dir)?;
+            if self.discovery { audit::preflight_discovery(&dir.join("Tarn"))?; }
+            return Ok(());
         }
         if dir.join("lean-toolchain").symlink_metadata().is_ok() {
             toolchain(&dir)?;

@@ -19,7 +19,7 @@ def probeCode (p : Precompile) (len : Nat) : List (Nat × Instr × Nat) :=
    (7,.push 0,8),(8,.push 64,10),(10,.mstore,11),
    (11,.push 0,12),(12,.push 96,14),(14,.mstore,15),
    (15,.push 128,17),(17,.push 0,18),(18,.push len,21),(21,.push 128,23),
-   (23,.push p.addr,26),(26,.push 0,27),(27,.not,28),(28,.staticcall,29)]
+   (23,.push p.callAddress,26),(26,.push 0,27),(27,.not,28),(28,.staticcall,29)]
 
 private def clear (m : Nat → Nat) :=
   storeWord (storeWord (storeWord (storeWord m 0 0) 32 0) 64 0) 96 0
@@ -117,7 +117,7 @@ theorem probe_okAt {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Na
         k d (assign (bindWord e j a) js (pick (lane d) js.length 0)) own := by
   intro e own m hz he hm
   letI : Modulus P := ⟨by decide, by decide⟩
-  have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
+  have addr : Precompile.ofAddr p.callAddress = some p := by cases p <;> rfl
   have small := Nat.not_le_of_lt (PureCall.precompile_addr_lt addr)
   simp only [checkProbeAt,opcode_eq] at h
   split at h <;> try contradiction
@@ -185,9 +185,9 @@ theorem probe_okAt {z g w code cd p len} {ex : Extra} {s xs j js t} {k : List Na
     onward (m' := frame ⟨s.pc+18,0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d17) rfl) <|
     onward (m' := frame ⟨s.pc+21,len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d18) rfl) <|
     onward (m' := frame ⟨s.pc+23,128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d21) rfl) <|
-    onward (m' := frame ⟨s.pc+26,p.addr::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d23) rfl) <|
-    onward (m' := frame ⟨s.pc+27,0::p.addr::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d26) rfl) <|
-    onward (m' := frame ⟨s.pc+28,(W-1)::p.addr::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d27) rfl) ?_
+    onward (m' := frame ⟨s.pc+26,p.callAddress::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d23) rfl) <|
+    onward (m' := frame ⟨s.pc+27,0::p.callAddress::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d26) rfl) <|
+    onward (m' := frame ⟨s.pc+28,(W-1)::p.callAddress::128::len::0::128::st,clear μ⟩ own ex.ret) (step_next (ex.fetch d27) rfl) ?_
   simp only [closedRun]
   cases out : precompileBytes cd.toCall p input with
   | none =>

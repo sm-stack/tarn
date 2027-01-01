@@ -18,77 +18,99 @@ pub(super) fn built() -> bool {
     Path::new(LAYOUT).is_file()
 }
 
-/// A transfer to a page containing tables has one extra obligation:
-/// the code must never execute the data as instructions.
-pub(super) struct Relay {
-    page: usize,
-    limit: usize,
-}
+// A page's only input beyond the shared bytes is a constructor tree and
+// interval endpoints. Derive both from bytes and boundaries on every audit.
+#[derive(Deserialize)]
+struct Plan(Vec<usize>, String);
 
-impl Relay {
-    pub(super) fn shard(&self) -> String {
-        let Self { page: i, limit } = self;
-        format!("namespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}\
-            theorem page{i}PlanRelay : page{i}Plan.range (Relay.check page{i} {limit}) \
-            (page{i}Plan.count - 1) 1 = true := by decide +kernel\nend Verified\n")
+impl Plan {
+    fn check(&self) -> Result<()> {
+        let Self(cuts, term) = self;
+        if cuts.len() < 2 || cuts.len() > parts::MOST + 1 || cuts[0] != 0
+            || cuts.windows(2).any(|w| w[0] >= w[1]) || cuts[cuts.len()-1] > CODE_LIMIT
+        {
+            return Err("invalid page intervals".into());
+        }
+        // Only constructor names, natural numbers, spaces and parentheses
+        // can occur in the single-line literal. Never splice commands.
+        if !term.starts_with(&format!("(.mk {} ", cuts[cuts.len()-1])) || !term.split([' ', '(', ')']).all(|t|
+            t.bytes().all(|c| c.is_ascii_digit()) ||
+            t.strip_prefix('.').is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric())))
+        {
+            return Err("invalid page literal".into());
+        }
+        Ok(())
     }
 
-    // Query only the data module just built by tx_page. This build tool
-    // never enters a proof import or runs during a fresh audit.
-    pub(super) fn starts(&self) -> Result<Vec<usize>> {
-        let i = self.page;
-        let query = format!(r#"import Witness.Page{i}Data
-open Lean Tarn.Tx.PackedCall
-#eval show CoreM Unit from do
-  let some (_,cuts) := (intervals.getState (← getEnv)).find? (·.1 == `Verified.page{i}Plan)
-    | throwError "missing page intervals"
-  IO.println s!"Relay starts {{(toJson (cuts.map (·.1))).compress}}"
-"#);
-        let path = ".lake/PageIntervals.lean";
-        write_changed(path, &query)?;
-        let log = String::from_utf8(run_command(lake_command().args(["env", "lean", path]))?)?;
-        let values = log.lines().find_map(|s| s.strip_prefix("Relay starts "))
-            .ok_or("missing page intervals")?;
-        Ok(serde_json::from_str(values)?)
-    }
-
-    // Each subproof covers [cuts[lo], cuts[hi]). Keep the proof tree
-    // balanced even when one page has many independent range checks.
-    fn prefix(&self, cuts: &[usize], text: &mut String) {
+    fn prefix(page: usize, cuts: &[usize], text: &mut String) {
         if cuts.len() == 2 {
-            write!(text, "page{}PlanAt{}", self.page, cuts[0]).unwrap();
+            write!(text, "page{page}PlanAt{}", cuts[0]).unwrap();
             return;
         }
         let mid = cuts.len() / 2;
         let (i, m, n) = (cuts[0], cuts[mid] - cuts[0], cuts[cuts.len()-1] - cuts[mid]);
         write!(text, "(Plan.range_add (i := {i}) (m := {m}) (n := {n}) ").unwrap();
-        self.prefix(&cuts[..=mid], text);
+        Self::prefix(page, &cuts[..=mid], text);
         text.push(' ');
-        self.prefix(&cuts[mid..], text);
+        Self::prefix(page, &cuts[mid..], text);
         text.push(')');
     }
 
-    // Keep the numeric witness with the join. Audit regenerates every
-    // declaration from these numbers without loading any project objects.
-    // Lean checks the endpoints, every subinterval and the final send.
-    pub(super) fn join(&self, starts: &[usize]) -> Result<String> {
-        if starts.first() != Some(&0) || starts.len() > CODE_LIMIT
-            || starts.windows(2).any(|w| w[0] >= w[1])
-        {
-            return Err("invalid relay intervals".into());
+    fn files(&self, i: usize, header: usize, base: usize, relay: Option<usize>) -> Result<Vec<String>> {
+        self.check()?;
+        let Self(cuts, term) = self;
+        let open = format!("namespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}");
+        let mut files = vec![format!("{HEADER}import Witness.PageCode\n{open}\
+            -- Page cuts {}\nnoncomputable def page{i}Plan : Plan := {term}\n\
+            noncomputable def page{i} : Page := .mk Flat.code image{i} {header} {base} page{i}Plan tables next{i}\n\
+            end Verified\n", serde_json::to_string(cuts)?)];
+        let mut join = HEADER.to_owned();
+        let count = cuts.len()-1;
+        let mut prefix = cuts.as_slice();
+        for (k, pair) in cuts.windows(2).enumerate() {
+            let (start, n) = (pair[0], pair[1]-pair[0]);
+            let mut part = format!("{HEADER}import Witness.Page{i}Data\n");
+            if let Some(limit) = relay.filter(|_| k+1 == count) {
+                // The final transfer replaces exactly one ordinary check.
+                if n != 1 { return Err("expected a single final relay".into()); }
+                prefix = &cuts[..count];
+                writeln!(part, "import Tarn.Tx.PageRelay\n{open}theorem page{i}PlanRelay : \
+                    Plan.range page{i}Plan (Relay.check page{i} {limit}) {start} 1 = true := by decide +kernel")?;
+            } else {
+                writeln!(part, "{open}theorem page{i}PlanAt{start} : \
+                    Plan.range page{i}Plan (Page.check page{i}) {start} {n} = true := by decide +kernel")?;
+            }
+            files.push(part + "end Verified\n");
+            writeln!(join, "import Witness.Page{i}Part{}", k+1)?;
         }
-        let Self { page: i, limit } = self;
-        let last = starts[starts.len()-1];
-        let mut text = format!("-- Relay starts {}\nnamespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}\
-            theorem page{i}PlanChecked : Relay.Covered page{i} {limit} :=\n  \
-            ⟨{last}, by decide +kernel, ", serde_json::to_string(starts)?);
-        if starts.len() == 1 {
-            text.push_str("rfl");
+        write!(join, "{open}theorem page{i}PlanChecked : ")?;
+        if let Some(limit) = relay {
+            writeln!(join, "Relay.Covered page{i} {limit} :=\n  ⟨{}, by decide +kernel,", cuts[count-1])?;
         } else {
-            self.prefix(starts, &mut text);
+            writeln!(join, "Plan.range page{i}Plan (Page.check page{i}) 0 page{i}Plan.count = true :=")?;
         }
-        writeln!(text, ", page{i}PlanRelay⟩\nend Verified").unwrap();
-        Ok(text)
+        join.push_str("  ");
+        if prefix.len() == 1 { join.push_str("rfl"); }
+        else { Self::prefix(i, prefix, &mut join); }
+        if relay.is_some() { write!(join, ", page{i}PlanRelay⟩")?; }
+        files.push(join + "\nend Verified\n");
+        Ok(files)
+    }
+}
+
+// Emit bounded cons chains, preserving constant-time access to each tail.
+// Flat.code is executable for the existing ordered proof's byte reader.
+fn image(text: &mut String, name: &str, code: &[u8]) {
+    let count = code.len().div_ceil(256).max(1);
+    let mut tail = "[]".to_owned();
+    for i in (0..count).rev() {
+        let id = if i == 0 { name.to_owned() } else { format!("{name}Chunk{i}") };
+        write!(text, "def {id} : List Nat := ").unwrap();
+        for b in &code[256*i..code.len().min(256*(i+1))] {
+            write!(text, "{b} :: ").unwrap();
+        }
+        writeln!(text, "{tail}").unwrap();
+        tail = id;
     }
 }
 
@@ -144,44 +166,73 @@ impl Layout {
         tarn::codegen::Accounts::page_data_boundary(&successor)
     }
 
-    // Only Code imports the literal witness. Each page proof and the flat
-    // proof get their own fan-out, then Packed connects their conclusions.
-    pub(super) fn runs(&self, entry: &str) -> Vec<parts::RunProof> {
-        let mut runs = vec![parts::RunProof {
-            name: "Witness.Flat".into(),
-            relay: None,
-            imports: format!("{HEADER}import Witness.Source\nimport Witness.Code\n"),
-            body: format!("namespace Verified.Flat\ntx_segments {entry} code witness cuts states\nend Verified.Flat\n"),
-        }];
-        for (i, Page(_, _, header, _, bounds)) in self.1.iter().enumerate() {
-            let map = serde_json::to_string(bounds).unwrap();
-            runs.push(parts::RunProof {
-                name: format!("Witness.Page{i}"),
-                relay: self.relay_limit(i).map(|limit| Relay { page: i, limit }),
-                imports: format!("{HEADER}import Witness.Code\n"),
-                body: format!("open Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}tx_page page{i} Flat.code image{i} {header} {} {map} tables next{i}\nend Verified\n",self.0),
-            });
-        }
-        runs
+    pub(super) fn pages(&self) -> impl Iterator<Item = String> {
+        (0..self.1.len()).map(|i| format!("Witness.Page{i}"))
     }
 
-    fn code(&self, accounts: &[Vec<u8>], addrs: &[String]) -> Result<String> {
-        let mut text = format!(
-            "{}\nnamespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}",
-            fs::read_to_string("../out/Witness.lean")?
-        );
-        for (i, code) in accounts.iter().enumerate() {
-            let name = if i == 0 {
-                "code".into()
+    // The discovery tool imports only library modules. In particular the
+    // audited project's objects may be stale, absent or inconsistent.
+    fn for_pages(&self, flat: &str, visit: fn(&str, &[String]) -> Result<()>) -> Result<()> {
+        let hex = flat.lines().find_map(|s| s.strip_prefix("-- Flat bytes ")).ok_or("missing flat image")?;
+        let inputs: Vec<_> = self.1.iter().map(|p| (p.2, (&p.3, &p.4))).collect();
+        write_changed(".lake/pages.json", &serde_json::to_string(&(hex, inputs))?)?;
+        let path = ".lake/TxPages.lean";
+        write_changed(path, include_str!("TxPages.lean"))?;
+        let log = String::from_utf8(run_command(lake_command().args(["env", "lean", "--run", path]))?)?;
+        let mut plans = log.lines().filter_map(|s| s.strip_prefix("Page plan "));
+        for (i, name) in self.pages().enumerate() {
+            let plan: Plan = serde_json::from_str(plans.next().ok_or("missing page plan")?)?;
+            let files = plan.files(i, self.1[i].2, self.0, self.relay_limit(i))?;
+            visit(&name, &files)?;
+        }
+        if plans.next().is_some() { return Err("unexpected extra page plan".into()); }
+        Ok(())
+    }
+
+    pub(super) fn make_pages(&self) -> Result<()> {
+        self.for_pages(&fs::read_to_string("Witness/Code.lean")?, parts::page)
+    }
+
+    pub(super) fn checked_pages(&self) -> Result<()> {
+        let path = Path::new("Witness/PageCode.lean");
+        let code = fs::read_to_string(path)?;
+        source::unpinned(path, &code)?;
+        let accounts = self.accounts()?;
+        let addrs = accounts.iter().map(|code| audit::Bundle::address(code)).collect::<Result<Vec<_>>>()?;
+        let flat = fs::read_to_string("Witness/Code.lean")?;
+        if code != self.page_code(&flat, &accounts, &addrs)? {
+            return Err("Witness.PageCode differs from the generated page bytes".into());
+        }
+        progress::lake_build(&["+Tarn.Tx.PageSegments"])?;
+        self.for_pages(&flat, parts::check_page)
+    }
+
+    // Split the literal bytes from the ordered graph. All pages and the
+    // flat proof refer to the same definitions, including in the root.
+    fn split_code(code: &str) -> Result<String> {
+        let mut flat = String::new();
+        for line in code.lines() {
+            if let Some(rest) = line.strip_prefix("tx_image code \"") {
+                let hex = rest.strip_suffix('"').ok_or("unterminated flat image")?;
+                writeln!(flat, "-- Flat bytes {hex}")?;
+            } else if line.starts_with("tx_image image") || line.starts_with("noncomputable def tables :")
+                || line.starts_with("noncomputable def next") {
+                // Proof-only upgrade of the old shared code module.
+                continue;
             } else {
-                format!("runtime{i}")
-            };
-            let hex = evmrun::to_hex(code);
-            writeln!(text,"@[irreducible] def {name} : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{hex}",code.len())?;
-            writeln!(
-                text,
-                "tx_image image{i} \"{hex}\"\nkernel_rfl listed{i} : image{i} = {name}"
-            )?;
+                writeln!(flat, "{line}")?;
+                if line == "import Tarn.Tx.PageSegments" { writeln!(flat, "import Witness.PageCode")?; }
+            }
+        }
+        Ok(flat)
+    }
+
+    fn page_code(&self, flat: &str, accounts: &[Vec<u8>], addrs: &[String]) -> Result<String> {
+        let mut text = format!("{HEADER}import Tarn.Tx.PageCheck\nnamespace Verified\nopen Tarn.Tx.PackedCall\n{OPTIONS}");
+        let hex = flat.lines().find_map(|s| s.strip_prefix("-- Flat bytes ")).ok_or("missing flat image")?;
+        image(&mut text, "Flat.code", &bytes(hex)?);
+        for (i, code) in accounts.iter().enumerate() {
+            image(&mut text, &format!("image{i}"), code);
         }
         let tables = (self.1.len()..accounts.len())
             .map(|i| format!("({}, image{i})", addrs[i]))
@@ -210,12 +261,27 @@ impl Layout {
         Ok(text + "end Verified\n")
     }
 
+    fn code(accounts: &[Vec<u8>]) -> Result<String> {
+        let mut text = Self::split_code(&fs::read_to_string("../out/Witness.lean")?)?;
+        writeln!(text, "namespace Verified\n{OPTIONS}")?;
+        for (i, code) in accounts.iter().enumerate() {
+            let name = if i == 0 { "code".into() } else { format!("runtime{i}") };
+            let hex = evmrun::to_hex(code);
+            writeln!(text,"@[irreducible] def {name} : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{hex}",code.len())?;
+            writeln!(text, "kernel_rfl listed{i} : image{i} = {name}")?;
+        }
+        Ok(text + "end Verified\n")
+    }
+
     fn theorem(&self, entry: &str, addrs: &[String], largest: usize) -> Result<String> {
-        let mut text = format!("{HEADER}import Witness.Flat\n");
+        let mut text = format!("{HEADER}import Witness.Source\nimport Witness.Code\nimport Witness.Flat\n");
         for i in 0..self.1.len() {
             writeln!(text, "import Witness.Page{i}")?;
         }
-        writeln!(text,"open Tarn.Tx Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}theorem bytecode (cd : TxCall) (pre : Own) (real : cd.Padded)\n    (room : cd.size + {largest} < 2^256)")?;
+        writeln!(text,"open Tarn.Tx Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}\
+            theorem Flat.bytecode (cd : TxCall) (pre : Own) : Runs cd pre Flat.code ({entry} cd pre) :=\n  \
+              DAG.segmented _root_.{entry}.stdCore Certificate.verified rfl (by decide +kernel) cd pre\n\
+            theorem bytecode (cd : TxCall) (pre : Own) (real : cd.Padded)\n    (room : cd.size + {largest} < 2^256)")?;
         for (i, addr) in addrs.iter().enumerate().skip(1) {
             writeln!(text, "    (pin{i} : cd.chain.codeAt {addr} = runtime{i})")?;
         }
@@ -246,12 +312,19 @@ impl Layout {
     }
 
     // A proof-only build may be resuming a layout emitted before the
-    // direct relay rule. Reconstruct just the root proof from the saved
-    // accounts. A fresh audit never calls this writer.
+    // direct relay rule or plain page data. Retain the flat proposal
+    // and reconstruct the shared images. Audit never calls this writer.
     pub(super) fn restore_theorem(&self, entry: &str) -> Result<()> {
         let accounts = self.accounts()?;
         let largest = tarn::codegen::Accounts::largest_prefix(&accounts[0], &accounts[1..])?;
         let addrs = accounts.iter().map(|code| audit::Bundle::address(code)).collect::<Result<Vec<_>>>()?;
+        let source = fs::read_to_string("Witness/Code.lean")?;
+        let flat = if source.lines().any(|s| s.starts_with("tx_image code ")) {
+            let flat = Self::split_code(&source)?;
+            write_changed("Witness/Code.lean", &flat)?;
+            flat
+        } else { source };
+        write_changed("Witness/PageCode.lean", &self.page_code(&flat, &accounts, &addrs)?)?;
         write_changed("Witness/Packed.lean", &self.theorem(entry, &addrs, largest)?)?;
         Ok(())
     }
@@ -262,7 +335,9 @@ impl Layout {
         let dependencies = accounts[1..].iter().map(Vec::as_slice).collect::<Vec<_>>();
         let init = deploy::creation(&accounts[0], &dependencies)?;
         let addrs = write_accounts(name, &accounts[0], &init, &dependencies)?;
-        parts::write_code("Witness", "Verified.Flat", &self.code(&accounts, &addrs)?, staged)?;
+        let flat = Self::code(&accounts)?;
+        write_changed("Witness/PageCode.lean", &self.page_code(&flat, &accounts, &addrs)?)?;
+        parts::write_code("Witness", "Verified.Flat", &flat, staged)?;
         write_changed(
             "Witness/Packed.lean",
             &self.theorem(entry, &addrs, largest)?,
@@ -304,4 +379,59 @@ pub(super) fn write_accounts(
     let manifest = serde_json::json!({"main": info[0], "satellites": &info[1..]});
     write_changed("../out/bundle.json", &serde_json::to_string_pretty(&manifest)?)?;
     Ok(addrs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_bytes_and_intervals_are_plain_lean() {
+        let layout = Layout(32, vec![Page(0, 0, 0, "00".into(), String::new())], vec![]);
+        let flat = Layout::split_code(&format!(
+            "import Tarn.Tx.PageSegments\ntx_image code \"{}01\"\ntx_image image0 \"00\"\n", "00".repeat(256)
+        )).unwrap();
+        assert!(flat.contains("import Witness.PageCode\n"));
+        assert!(!flat.contains("tx_image"));
+        let code = layout.page_code(&flat, &[vec![0]], &[]).unwrap();
+        assert!(code.contains("def Flat.codeChunk1 : List Nat := 1 :: []"));
+        assert!(code.contains("0 :: Flat.codeChunk1\n"));
+        let plan = Plan(vec![0, 3, 4, 22], "(.mk 22 .nil .nil)".into());
+        let files = plan.files(0, 0, 32, None).unwrap();
+        assert_eq!(files.len(), 5);
+        assert!(files[0].contains("import Witness.PageCode\n"));
+        assert!(files[1].contains("import Witness.Page0Data\n"));
+        assert!(files[3].contains("Plan.range page0Plan (Page.check page0) 4 18 = true := by decide +kernel"));
+        assert!(files[4].contains("Plan.range_add (i := 0) (m := 4) (n := 18)"));
+        for text in files.iter().chain([&code]) {
+            source::unpinned(Path::new("Page.lean"), text).unwrap();
+            assert!(!text.contains("PageSegments") && !text.contains("import Witness.Code"));
+        }
+        for cuts in [vec![], vec![1,22], vec![0,4,3,22], vec![0,4,4,22]] {
+            assert!(Plan(cuts, plan.1.clone()).check().is_err());
+        }
+        assert!(Plan(plan.0, "(.mk 22 .nil .nil)\nend Verified".into()).check().is_err());
+    }
+
+    #[test]
+    fn only_the_last_sibling_and_join_use_the_direct_relay() {
+        let layout = serde_json::from_str::<Layout>(
+            r#"[32,[[0,0,0,"",""],[1,5,32,"60fe506000fe47545c",""]],[]]"#,
+        ).unwrap();
+        assert_eq!(layout.relay_limit(0), Some(5));
+        assert_eq!(layout.relay_limit(1), None);
+        let files = Plan(vec![0,4,7,8], "(.mk 8 .nil .nil)".into())
+            .files(0, 0, 32, layout.relay_limit(0)).unwrap();
+        assert!(files[..3].iter().all(|s| !s.contains("Relay")));
+        assert!(files[3].contains("import Witness.Page0Data\nimport Tarn.Tx.PageRelay\n"));
+        assert!(files[3].contains("Plan.range page0Plan (Relay.check page0 5) 7 1"));
+        assert!(files[4].contains("Plan.range_add (i := 0) (m := 4) (n := 3) page0PlanAt0 page0PlanAt4"));
+        assert!(files[4].contains("Relay.Covered page0 5"));
+        assert!(Plan(vec![0,4,8], "(.mk 8 .nil .nil)".into()).files(0, 0, 32, Some(5)).is_err());
+        for file in ["Direct", "PageRelay"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("formal/Tarn/Tx/{file}.lean"));
+            source::unpinned(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+        }
+        assert_eq!(tarn::codegen::Accounts::page_data_boundary(&[0x60, 0xfe, 0x50]), None);
+    }
 }

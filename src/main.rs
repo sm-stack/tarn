@@ -756,7 +756,14 @@ impl Kernel {
         for (under, fewest) in [(false, true), (true, false), (true, true)] {
             if !ordered || best.as_ref().is_some_and(|(built, _)| built.under.is_empty()) { break; }
             // The scout has no layout with words below the buffers either.
-            if under { enough(None); }
+            if under {
+                enough(None);
+                // The scout has finished. A failed heat probe also freezes
+                // the profile, so a redraw need not hold variant permits.
+                if self.profile.as_ref().is_some_and(codegen::HeatProfile::ready) {
+                    variants::ready();
+                }
+            }
             let raised = |built: &codegen::Structured| price(built) + built.under.iter().map(|raise| 3 * raise.words as u128 * opt.runs as u128).sum::<u128>();
             let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, pin_wide: !fewest && opt.pin_wide, shapes: opt.shapes && !fewest, ..*opt };
             let what = match (under, fewest) {

@@ -4,7 +4,7 @@
    checks are those of `Flow`, `Fuse` and `Tidy`: no rule is added and none
    is left out. A part names where it ends, and nothing trusts that. -/
 import Tarn.Tx.TidyProof
-import Tarn.Tx.Obligation
+import Tarn.Tx.Limits
 
 namespace Tarn.Tx.DAG
 open Kernel

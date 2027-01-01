@@ -121,11 +121,21 @@ def reach (root : Name) : IO Unit := do imports root (← order root)
 def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : IO Unit := do
   if let some why := Apart.misnamed env within then
     stop s!"{why}. The compiler writes no such file: remove the .lake/build that it is in and run this again"
-  let again ← match Apart.why env root, Apart.twice env `Main root with
-    | none, .ok again => pure again
-    | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
+  -- A merged replay cannot check a rejected copy. Check for these
+  -- first, even when a different condition would require one process.
+  let owners ← match Apart.twice env `Main root with
+    | .ok owners => pure owners
+    | .error why => stop s!"duplicate integrity failure: {why}"
+  let names := owners.map fun i => env.header.moduleNames[i.toNat]!.toString
+  IO.println s!"Tx copies {(toJson names).compress}"
+  if let some why := Apart.why env root then
+    unless owners.isEmpty do stop s!"cannot replay independent theorem copies: {why}"
+    IO.println s!"Tx replay as one: {why}"
+    return
   let mut rest : Array (String × String) := #[]
-  for i in again ++ within.filter (!main.contains ·) do
+  for i in within do
+    if main.contains i && !owners.contains i then continue
+    if env.header.moduleNames[i.toNat]! == `Main then continue
     let n := env.header.moduleNames[i.toNat]!
     -- The replay driver requires the root last, even when Statements
     -- only imports the final claim and checks its dependencies.

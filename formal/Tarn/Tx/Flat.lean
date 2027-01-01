@@ -2,6 +2,8 @@
    certified graphs and the page tails of the very same code. -/
 import Tarn.Tx.Parts
 import Tarn.Tx.Cfg
+import Tarn.Tx.BufferMatch
+import Tarn.Tx.Follows
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -10,6 +12,15 @@ open EVM (ofStock)
 variable {g : Nodes} {w : Witness} {src low : Graph} {ids : Trie Nat} {l : Layout}
   {code : List Nat} {read : Suffix} {base : Nat} {fin : List Nat → Stop → Nat → CState → Bool}
   {up : Stand} {turn : Option Turn} {p : Grow} {x : Stage}
+
+/-- State the span in the same form as the last checked jump. Reducing
+    the projection of a concrete layout here would replay the path. -/
+theorem Grow.endsBelow_ok {g w l code base fin up turn p x t}
+    (step : Layout.below l w code base hops (Stage.s x) = some t)
+    (end_ : Grow.endsAt g w code turn p x t = true) :
+    grows g w l code base fin up turn p x = true :=
+  Grow.endsAt_ok (l := l) (w := w) (code := code) (base := base) (turn := turn)
+    (x := x) (p := p) (t := t) step end_
 
 /-- A single equality covers the span, join and site tables, including
     duplicate keys and local overrides of the join table. -/
@@ -227,5 +238,17 @@ theorem Indexed.endsAt {t} (v : Indexed g w src low ids) (bytes : read = suffixA
     simp only [Grow.endsAtIn, endsIn, back_eq, slots_eq, Bool.and_assoc] at h
     simp only [Grow.endsAt, endsB, ends, Bool.and_assoc]
     exact h
+
+/-- A bounded batch of boolean claims shares one kernel reduction cache.
+    A projection never needs to reduce the preceding tests. -/
+def flatChecks : List Bool → Bool
+  | [] => true
+  | b :: bs => b && flatChecks bs
+
+theorem flatHead {b bs} (h : flatChecks (b :: bs) = true) : b = true :=
+  (Bool.and_eq_true_iff.mp h).1
+
+theorem flatTail {b bs} (h : flatChecks (b :: bs) = true) : flatChecks bs = true :=
+  (Bool.and_eq_true_iff.mp h).2
 
 end Tarn.Tx.DAG

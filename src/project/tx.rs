@@ -496,7 +496,10 @@ pub(super) fn kept(witness: &str, bundled: Vec<String>, roots: &[&str]) -> Resul
     if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
-    Ok(kept.into_iter().filter(|name| own.has(name)).collect())
+    // Auditing a packed certificate runs a build tool on these inputs.
+    // Even a matching Lake trace is insufficient to trust their objects.
+    let rebuild = if packed::built() { own.reached(&["Witness.Source", "Witness.Code"]) } else { Default::default() };
+    Ok(kept.into_iter().filter(|name| own.has(name) && !rebuild.contains_key(name.as_str())).collect())
 }
 
 /// Those of `modules` that import none of `kept`, as no module of the library
@@ -579,7 +582,7 @@ impl Project {
         if cmd == "audit" {
             let root = env::current_dir()?;
             env::set_current_dir(src)?;
-            let checked = audit::before_entry();
+            let checked = audit::before_entry(packed::built() || (look.is_none() && project.missing_artifacts(Path::new("../out"))));
             env::set_current_dir(root)?;
             checked?;
         }
@@ -937,7 +940,7 @@ impl Project {
             // An audit takes them as they are. Of objects that came with the
             // project none may be there when Lean compiles against them.
             objects::clear(Path::new("."), &[])?;
-            parts.make()?;
+            parts.make(true)?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
         self.sized(&bytes)?;

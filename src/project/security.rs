@@ -656,11 +656,21 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
     compile("Turned", "import Right\nimport Both\ntheorem most : 1 < 2 := both\n");
     compile("Unproved", "import Honest\ntheorem both : 1 < 2 := sorry\n");
     compile("Hidden", "import Unproved\nimport Both\n");
+    // Only the type refers to Unproved.both. Both proof terms are True.intro.
+    for owner in ["TypeA", "TypeB"] {
+        compile(owner, "import Unproved\ntheorem typed : (let _p := both; True) := True.intro\n");
+    }
+    compile("Types", "import TypeA\nimport TypeB\n");
     // The name of a theorem that it imports, or that the toolchain has.
     for (from, name, theorem) in [("Later", "Again", "small"), ("Sum", "Core", "Nat.add_comm")] {
         write(from, name, &format!("constNames := #[`{theorem}], constants := data.constants.map fun c => match c with\n    \
             | .thmInfo t => .thmInfo {{ t with name := `{theorem}, all := [`{theorem}], value := mkConst ``True.intro }}\n    | c => c"));
     }
+    // Report both shadowed names in one diagnostic.
+    compile("More", "import Later\ntheorem lastOne : 1 < 2 := small\n");
+    write("More", "Twice", r#"constNames := #[`small, `other], constants := #[`small, `other].map fun n => match data.constants[0]! with
+          | .thmInfo t => .thmInfo {t with name := n, all := [n]}
+          | c => c"#);
     // Where Loop is not recursive the kernel takes it for a structure.
     for name in ["Honest", "Flag"] { compile(&format!("Over{name}"), &format!("import {name}\ntheorem fine : 1 + 1 = 2 := rfl\n")); }
 
@@ -679,15 +689,40 @@ fn an_object_that_a_replay_by_modules_would_take_is_found() {
 
     // Assert
     for (first, module, expected) in [
-        ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left]"), ("Both", "Turned", "apart #[Left]"),
+        ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left, Right]"), ("Both", "Turned", "apart #[Right, Left]"),
         ("Init", "Flag", "the kernel makes another Loop than Flag has"), ("Init", "Quot", "Quot has a constant of Quot, Loop"),
         ("Init", "Maker", "Maker has no safe Pair.mk"), ("Honest", "Again", "Again has small again"),
-        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "Right has both again"),
+        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "apart #[Left, Right]"),
+        ("Honest", "Both", "apart #[Left, Right]"),
+        ("Left", "Hidden", "a proof of both in Unproved rests on sorryAx"),
         ("Hidden", "Hidden", "a proof of both in Unproved rests on sorryAx"), ("Init", "Names", "refused: Names has small under the name large"),
     ] {
         assert_eq!(ask(first, module), expected, "{module}");
     }
+    let types = ask("Unproved", "Types");
+    for owner in ["TypeA", "TypeB"] {
+        assert!(types.contains(&format!("a proof of typed in {owner} rests on sorryAx")), "{types}");
+    }
+    let collisions = ask("Honest", "Twice");
+    for n in ["small", "other"] {
+        assert!(collisions.contains(&format!("Twice has {n} again")), "{collisions}");
+    }
     assert!(ask("Init", "Fewer").starts_with("refused: Fewer has "));
+    // Exercise the declaration checks before import merging can discard
+    // a conflicting copy. None of the altered declarations are installed.
+    compile("Compare", &format!(r#"import Lean
+import Left
+{}
+open Lean
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo t) := env.find? `both | throwError "missing theorem"
+  let some d := env.find? `Loop | throwError "missing inductive"
+  let c := ConstantInfo.thmInfo t
+  unless Apart.sameStatement c c do throwError "identical theorem rejected"
+  for bad in #[d, .thmInfo {{t with type := mkConst ``True}}, .thmInfo {{t with levelParams := [`u]}}] do
+    if Apart.sameStatement c bad || Apart.sameStatement bad c then throwError "mismatched declaration accepted"
+"#, include_str!("Apart.lean")));
     // leanchecker alone says nothing of them.
     for module in ["Flag", "Maker", "Again", "Core", "Names"] {
         let (taken, log) = run("leanchecker", &[module]);
@@ -979,6 +1014,39 @@ fn stubbed(dir: &Path, args: &[&str]) -> (String, bool) {
     (String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned(), mark.exists())
 }
 
+#[cfg(unix)]
+#[test]
+fn packed_discovery_is_scanned_before_running_the_toolchain() {
+    let tmp = decoy_project();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir_all(lib.join("Tarn/Tx")).unwrap();
+    for name in ["lakefile.toml", "lean-toolchain"] {
+        fs::copy(Path::new("formal").join(name), lib.join(name)).unwrap();
+    }
+    fs::write(root.join("dependency/lakefile.toml"),
+        "name='fault'\n[[require]]\nname='tarn'\npath='../lib'\n").unwrap();
+    for (parent, child) in [("PageSegments", "PageDiscovery"), ("Flat", "Parts"), ("PageRelay", "Direct")] {
+        fs::write(lib.join(format!("Tarn/Tx/{parent}.lean")), format!("import Tarn.Tx.{child}\n")).unwrap();
+        fs::write(lib.join(format!("Tarn/Tx/{child}.lean")), "").unwrap();
+    }
+    for existing in [false, true] {
+        if existing {
+            fs::create_dir(root.join("out")).unwrap();
+            fs::write(root.join("out/Witness.packed"), "[]").unwrap();
+            fs::write(root.join("out/Witness.hex"), "00").unwrap();
+        }
+        assert_eq!(root.join("out/Witness.packed").exists(), existing);
+        for child in ["PageDiscovery", "Parts", "Direct"] {
+            let path = lib.join(format!("Tarn/Tx/{child}.lean"));
+            fs::write(&path, "run_cmd pure ()\n").unwrap();
+            let (log, called) = stubbed(root, &["audit"]);
+            assert!(!called && log.contains(&format!("unpinned import Tarn.Tx.{child}")), "{log}");
+            fs::write(path, "").unwrap();
+        }
+    }
+}
+
 /// elan fetches and runs what `lean-toolchain` names, so another name is
 /// refused before anything of Lean is called.
 #[cfg(unix)]
@@ -1262,7 +1330,7 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
     for (module, fields, expected) in [
         ("Witness", &*unproved("Verified.small"), &["leanchecker found a problem in Witness"][..]),
         ("Statements", &unproved("Verified.bytecode"), &["leanchecker found a problem in Statements"]),
-        ("Statements", again, &["In one process, since Statements has Verified.small again", "while replaying declaration 'Verified.small'"]),
+        ("Statements", again, &["duplicate integrity failure: Statements has Verified.small again"]),
         ("Witness", misnamed, &["Witness has Verified.small under the name Verified.other"]),
     ] {
         let honest = fs::read(object(module)).unwrap();
@@ -1278,7 +1346,8 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
 
         // Assert
         assert!(expected.iter().all(|text| log.contains(text)) && !log.contains("fresh Tx replay passed"), "{log}");
-        assert_eq!(log.contains("Replaying every proof"), fields != misnamed, "{log}");
+        assert_eq!(log.contains("Replaying every proof"), fields != misnamed && fields != again, "{log}");
+        assert!(!log.contains("In one process"), "{log}");
         fs::write(object(module), honest).unwrap();
     }
 }

@@ -5,6 +5,7 @@
    for which the check fails stays as `fuse` leaves it, and the trace of the
    build names the reason. -/
 import Tarn.Tx.Tidy
+import Std.Data.HashSet
 
 namespace Tarn.Tx.DAG
 open Kernel

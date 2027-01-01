@@ -233,20 +233,13 @@ pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
     imports::check(modules, library, &[], Path::new(".")).map(drop)
 }
 
-/// The entry probe imports Main. Check every project file it will load
-/// and discard project objects before running the first elaborator.
-pub(super) fn before_entry() -> Result<()> {
-    scan_tx()?;
-    objects::clear(Path::new("."), &tx::kept("Witness", vec![], &["Main"])?)?;
-    clone::renew(Path::new("."), false)?;
-    let core = tx_core()?;
-    library_hashes(&core, pins::TX)?;
-    library_origins(&core, pins::TX)?;
-    let library = core.parent().ok_or("missing Tarn package root")?;
-    if fs::read(library.join("Tarn.lean"))? != TARN_ROOT {
-        return Err("unexpected imports in Tarn.lean".into());
-    }
-    for module in imports::check(&["Main", "Tarn"], library, &[], Path::new("."))? {
+// Include the optional relay proof. A first audit may build it before
+// Statements can name the newly generated page siblings.
+const DISCOVERY: [&str; 3] = ["Tarn.Tx.PageSegments", "Tarn.Tx.Flat", "Tarn.Tx.PageRelay"];
+const INPUTS: [&str; 3] = ["Witness.Source", "Witness.Code", "Witness.PageCode"];
+
+fn scan_imports(core: &Path, modules: &[String]) -> Result<()> {
+    for module in modules {
         if module == "Tarn" { continue; }
         if let Some(rel) = module.strip_prefix("Tarn.") {
             let stem = rel.replace('.', "/");
@@ -263,6 +256,46 @@ pub(super) fn before_entry() -> Result<()> {
     Ok(())
 }
 
+// Reject edits to installed discovery dependencies even before calling
+// Lean to parse headers. This pass follows simple library imports only.
+// No success here authorizes execution: imports::check below uses Lean's
+// parser and verifies every resolved path, including indirect imports.
+pub(super) fn preflight_discovery(core: &Path) -> Result<()> {
+    let mut todo = DISCOVERY.map(str::to_owned).to_vec();
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(module) = todo.pop() {
+        if !visited.insert(module.clone()) { continue; }
+        let Some(rel) = module.strip_prefix("Tarn.") else { continue };
+        if !rel.split('.').all(valid_name) { continue; }
+        let path = core.join(rel.replace('.', "/")).with_extension("lean");
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        scan_imports(core, std::slice::from_ref(&module))?;
+        todo.extend(text.lines().filter_map(|s| s.trim().strip_prefix("import "))
+            .flat_map(str::split_whitespace).filter(|name| name.starts_with("Tarn.")).map(str::to_owned));
+    }
+    Ok(())
+}
+
+/// The entry probe imports Main. Check every project file it will load
+/// and discard project objects before running the first elaborator.
+pub(super) fn before_entry(may_pack: bool) -> Result<()> {
+    // A first audit can create Witness.packed after inspecting Main.
+    if may_pack { lakefile::check_packages(Path::new("."), true)?; }
+    scan_tx()?;
+    objects::clear(Path::new("."), &tx::kept("Witness", vec![], &["Main"])?)?;
+    clone::renew(Path::new("."), false)?;
+    let core = tx_core()?;
+    library_hashes(&core, pins::TX)?;
+    library_origins(&core, pins::TX)?;
+    let library = core.parent().ok_or("missing Tarn package root")?;
+    if fs::read(library.join("Tarn.lean"))? != TARN_ROOT {
+        return Err("unexpected imports in Tarn.lean".into());
+    }
+    let mut roots = vec!["Main", "Tarn"];
+    if may_pack { roots.extend(DISCOVERY); }
+    scan_imports(&core, &imports::check(&roots, library, &[], Path::new("."))?)
+}
+
 // Scan the project, check the pins and where Lake finds `roots` and the
 // pinned files before it builds anything. For an audit, `fresh`, also check
 // every module that the build would load, and return their names.
@@ -277,8 +310,21 @@ fn tx_sources(entry: &str, roots: &[&str], fresh: bool) -> Result<(PathBuf, Vec<
     library_origins(&core, pins::TX)?;
     origin::check_own(roots.iter().copied())?;
     let library = core.parent().ok_or("missing Tarn package root")?;
-    let loaded = if fresh { imports::check(roots, library, &[], Path::new("."))? } else { vec![] };
+    if !fresh { return Ok((core, vec![])); }
+    let mut all = roots.to_vec();
+    if packed::built() && roots.contains(&"Statements") { all.extend(INPUTS); }
+    let discovery = all.contains(&"Witness.Code");
+    if discovery { all.extend(DISCOVERY); }
+    let loaded = imports::check(&all, library, &[], Path::new("."))?;
+    if discovery { scan_imports(&core, &loaded)?; }
     Ok((core, loaded))
+}
+
+/// Before a first audit has any Flat or Page proofs, only their inputs
+/// exist. Check those roots directly, including split literal modules.
+pub(super) fn discovery_inputs(entry: &str) -> Result<()> {
+    tx_sources(entry, &INPUTS, true)?;
+    Ok(())
 }
 
 /// A constructor in Main and the code that runs it before the runtime.
@@ -471,7 +517,8 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     // Before anything else reads them: an audit takes the parts as they are,
     // and a build writes them again.
     let mut checks = match parts {
-        Some(parts) if fresh => parts.checked()?,
+        Some(_) if fresh && packed::built() => vec![],
+        Some(parts) if fresh => parts.checked(true)?,
         Some(parts) => { parts.restore()?; vec![] }
         None => vec![],
     };
@@ -486,8 +533,8 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     }
     bundle.map_or(Ok(()), Bundle::compared)?;
     if let Some(parts) = parts.filter(|_| !fresh) {
-        parts.make()?;
-        checks = parts.checked()?;
+        parts.make(false)?;
+        checks = parts.checked(false)?;
     }
     let files = tx::written(&files[0], bundle.map(Bundle::modules).unwrap_or_default());
     tx::nothing_else(&claimed.files[0], &files)?;
@@ -497,6 +544,11 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         locked = layout::stated(&fs::read_to_string("Statements.lean")?, Path::new(layout::LOCK))?;
         for file in files.iter().map(|name| module_path(name)).filter(|path| path.exists()) {
             layout::reads_nothing(&file, &fs::read_to_string(&file)?)?;
+        }
+        // Packed discovery imports Source and Code. Scan before regenerating
+        // its canonical proofs, and never run against retained input objects.
+        if packed::built() {
+            checks = parts.ok_or("missing packed checks")?.checked(true)?;
         }
         let kept = [&["Statements".to_owned()], &files[..]].concat();
         objects::settle(&kept, &tx::apart(loaded.clone(), &kept)?)?;
