@@ -677,7 +677,7 @@ theorem belowMod_ok {i n} (h : belowMod (bare g) fs i n = true) :
 
 /-- A reverse traversal of the first m elements. The loop guard proves
     that both subtractions are exact, even when the count can be zero. -/
-def belowReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+private def directReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
   match c.node i with
   | some (.op .sub [last,k]) =>
     match c.node last with
@@ -687,9 +687,9 @@ def belowReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
     | _ => false
   | _ => false
 
-theorem belowReverse_ok {i n} (h : belowReverse (bare g) fs i n = true) :
+private theorem directReverse_ok {i n} (h : directReverse (bare g) fs i n = true) :
     value g cd e i < value g cd e n := by
-  unfold belowReverse at h
+  unfold directReverse at h
   split at h <;> try contradiction
   rename_i last k nd
   split at h <;> try contradiction
@@ -709,6 +709,47 @@ theorem belowReverse_ok {i n} (h : belowReverse (bare g) fs i n = true) :
   rw [sub,show value g cd e last + W - value g cd e k = value g cd e last - value g cd e k + W by omega,
     Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
   omega
+
+/-- Retain the guard on a reversed index through a short address
+    calculation, such as an offset plus a stride times the index. -/
+private def reverseBounds (c : Ctx) (fs : List Nat) : Nat → Nat → Bounds
+  | 0,i => bounds c fs 0 i
+  | k+1,i =>
+    match c.node i with
+    | some (.op .sub [last,_]) =>
+      match c.node last with
+      | some (.op .sub [m,_]) =>
+        if directReverse c fs i m then ⟨0,(bounds c fs 10 m).hi - 1⟩
+        else bounds c fs 0 i
+      | _ => bounds c fs 0 i
+    | some (.op ..) => Bounds.own c fs (reverseBounds c fs k) i
+    | _ => bounds c fs 0 i
+
+private theorem reverseBounds_ok : ∀ k i,
+    (reverseBounds (bare g) fs k i).Has (value g cd e i)
+  | 0,i => bounds_ok l lt 0 i
+  | k+1,i => by
+    rw [reverseBounds]
+    split
+    · split
+      · split
+        · rename_i h
+          exact ⟨Nat.zero_le _, Nat.le_sub_one_of_lt
+            (Nat.lt_of_lt_of_le (directReverse_ok l lt h) (bounds_ok l lt 10 _).2)⟩
+        · exact bounds_ok l lt 0 i
+      · exact bounds_ok l lt 0 i
+    · exact own_ok l lt (reverseBounds_ok k) i
+    · exact bounds_ok l lt 0 i
+
+def belowReverse (c : Ctx) (fs : List Nat) (i n : Nat) : Bool :=
+  directReverse c fs i n || Nat.blt (reverseBounds c fs 4 i).hi (bounds c fs 0 n).lo
+
+theorem belowReverse_ok {i n} (h : belowReverse (bare g) fs i n = true) :
+    value g cd e i < value g cd e n := by
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact directReverse_ok l lt h
+  · exact Nat.lt_of_le_of_lt (reverseBounds_ok l lt 4 i).2
+      (Nat.lt_of_lt_of_le (Nat.blt_eq.mp h) (bounds_ok l lt 0 n).1)
 
 /-- Recompute an expression with one short loop index fixed. A shift and
     its inverse in the same address then use the same shift amount. -/

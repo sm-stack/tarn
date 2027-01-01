@@ -205,6 +205,21 @@ example : isBelow (bare holes) [6,8] 5 0 = true ∧ isBelow (bare holes) [6] 5 0
 example : isBelow (bare holes) [] 10 9 = true ∧ isBelow (bare holes) [6,11] 4 0 = true ∧
     isBelow (bare holes) [8,13,15] 5 0 = true ∧ isBelow (bare holes) [8,13] 5 0 = false := by decide +kernel
 
+-- The guard covers the reversed index even when the inner length varies.
+-- At the largest length the last record ends exactly at the buffer limit.
+private def records : Nodes :=
+  [.wvar 0,.num 8,.op .lt [0,1],.num 1,.op .add [0,3],.wvar 5,.op .lt [5,4],
+   .op .sub [4,3],.op .sub [7,5],.num 3,.op .mul [9,8],.num 5,.op .add [11,10],
+   .num 27,.num 26]
+
+example : isBelow (bare records) [2,6] 12 13 = true ∧
+    isBelow (bare records) [2,6] 12 14 = false ∧
+    isBelow (bare records) [2] 12 13 = false ∧
+    isBelow (bare records) [6] 12 13 = false := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.belowReverse_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms belowReverse_ok
+
 private def strideGraph : Nodes := [.num 64,.num 2,.num 3,.num (W-64),.word 4,.op .lt [4,2]]
 
 -- From 64 backwards, two words end at zero. Three would wrap.
