@@ -3,9 +3,12 @@
 //! the body of a loop can follow the entire continuation. Work on edges,
 //! and charge shared failure paths to each account that can reach them.
 mod procedure;
-pub use procedure::{Placement, Procedure};
+mod upgrades;
 use super::{depth, Structured};
+use super::{Heat, Options};
+pub use procedure::{Placement, Procedure};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use upgrades::{Totals, Upgrades};
 
 #[derive(Debug)]
 struct Block {
@@ -209,6 +212,8 @@ pub struct Accounts {
     pub witness: Vec<u8>,
     pub pages: Vec<Page>,
     pub tables: Vec<Vec<u8>>,
+    /// Additional execution cost relative to the flat frame, excluding cold accesses.
+    pub overhead: u64,
 }
 
 impl Page {
@@ -287,21 +292,65 @@ fn transfer(code: &mut Vec<u8>, prefix: usize, mem: usize, height: usize, to: Ad
 impl Accounts {
     pub fn largest_prefix(root: &[u8], accounts: &[Vec<u8>]) -> Result<usize, String> {
         let pages = accounts.partition_point(|code| code.first() != Some(&0));
-        if accounts[pages..].iter().any(|code| code.first() != Some(&0)) {
+        if accounts[pages..]
+            .iter()
+            .any(|code| code.first() != Some(&0))
+        {
             return Err("expected all ROM after the executable pages".into());
         }
         let mut largest = 0;
         let mut prefix = 0;
         for (index, code) in std::iter::once(root)
-            .chain(accounts[..pages].iter().map(Vec::as_slice)).enumerate()
+            .chain(accounts[..pages].iter().map(Vec::as_slice))
+            .enumerate()
         {
             let mut pc = 0;
             let mut call = None;
             let mut addend = None;
+            let mut data = code.len();
+            let mut prev = None;
+            let mut dests = BTreeSet::new();
+            let mut jumps = Vec::new();
             while pc < code.len() {
+                if code[pc] == 0xfe {
+                    // The first local CODECOPY must name the byte after
+                    // the separator. No fallthrough or jump may enter it.
+                    if pc + 1 != data
+                        || data == code.len()
+                        || !prev.is_some_and(|p: usize| matches!(code[p], 0x56 | 0xf3 | 0xfd))
+                    {
+                        return Err("invalid packed data boundary".into());
+                    }
+                    break;
+                }
                 let end = next(code, pc)?;
+                if code[pc] == 0x61 && code[end..].starts_with(&[0x01, 0x5f, 0x39]) {
+                    let off = usize::from(u16::from_be_bytes([code[pc + 1], code[pc + 2]]));
+                    if off.checked_add(32).is_none_or(|last| last > code.len()) {
+                        return Err("packed table outside page".into());
+                    }
+                    data = data.min(off);
+                }
+                if data != code.len() && end >= data {
+                    return Err("packed table overlaps code".into());
+                }
+                match code[pc] {
+                    0x5b => {
+                        dests.insert(pc);
+                    }
+                    0x56 | 0x57 => {
+                        let Some(p) = prev.filter(|&p| code[p] == 0x61) else {
+                            return Err("indirect packed jump".into());
+                        };
+                        jumps.push(usize::from(u16::from_be_bytes([code[p + 1], code[p + 2]])));
+                    }
+                    _ => {}
+                }
+                prev = Some(pc);
                 if matches!(code[pc], 0x60..=0x64) && code[end..].starts_with(&[0x01, 0x5f, 0x73]) {
-                    let n = code[pc+1..end].iter().fold(0usize, |a, b| a * 256 + usize::from(*b));
+                    let n = code[pc + 1..end]
+                        .iter()
+                        .fold(0usize, |a, b| a * 256 + usize::from(*b));
                     addend = Some((n, pc, end));
                 }
                 if code[pc] == 0xfa {
@@ -318,15 +367,22 @@ impl Accounts {
                     push(&mut expected, n);
                     expected.extend([0x37, 0x5f, 0x5f]);
                     size(&mut expected, prefix);
-                    if call.is_some() || n == 0 || n % 32 != 0 || !code[..start].ends_with(&expected)
-                        || pc != end + 25 || code[end+3..end+23] != address(child)?[..]
-                        || code[end+23..pc] != [0x5f, 0x19]
+                    if call.is_some()
+                        || n == 0
+                        || n % 32 != 0
+                        || !code[..start].ends_with(&expected)
+                        || pc != end + 25
+                        || code[end + 3..end + 23] != address(child)?[..]
+                        || code[end + 23..pc] != [0x5f, 0x19]
                     {
                         return Err("unexpected packed transfer".into());
                     }
                     call = Some(n);
                 }
                 pc = end;
+            }
+            if jumps.iter().any(|pc| !dests.contains(pc)) {
+                return Err("packed jump outside executable code".into());
             }
             if call.is_some() != (index < pages) {
                 return Err("wrong number of packed successors".into());
@@ -338,7 +394,14 @@ impl Accounts {
     }
 }
 
-type Tables = BTreeMap<usize, (Address, usize)>;
+#[derive(Clone, Copy)]
+struct Table {
+    addr: Address,
+    off: usize,
+    base: usize,
+}
+
+type Tables = BTreeMap<usize, Table>;
 
 fn tables(
     data: &[u8],
@@ -381,7 +444,14 @@ fn tables(
         image.extend(&data[first..(end + 31).min(data.len())]);
         let addr = address(&image)?;
         for &off in starts.range(first..end) {
-            at.insert(off, (addr, 1 + off - first));
+            at.insert(
+                off,
+                Table {
+                    addr,
+                    off: 1 + off - first,
+                    base: off,
+                },
+            );
         }
         images.push(image);
         first = end;
@@ -398,6 +468,9 @@ struct Packing<'a> {
     code: &'a [u8],
     mem: usize,
     tables: Tables,
+    data: &'a [u8],
+    extents: BTreeMap<usize, usize>,
+    short: BTreeMap<usize, Vec<u8>>,
 }
 
 // A high part shifted left, plus a narrow low part. The ordered checker
@@ -429,12 +502,68 @@ fn short_literal(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Packing<'_> {
+    // Only compact encodings determine the cuts. Address operands
+    // have fixed width, so the final backward pass can link them later.
+    fn partition(
+        &self,
+        mut starts: &[usize],
+        cap: usize,
+        count: usize,
+    ) -> Result<Option<Vec<Page>>, String> {
+        let mut pages = Vec::new();
+        let mut stop = None;
+        let compact = Upgrades::default();
+        while !starts.is_empty() {
+            if pages.len() == count {
+                return Ok(None);
+            }
+            let mut best = None;
+            for (i, &entry) in starts.iter().enumerate().rev() {
+                if let Some(page) = self.page(entry, stop, Address::ZERO, cap, &compact)? {
+                    best = Some((i, page));
+                } else if best.is_some() {
+                    break;
+                }
+            }
+            let Some((i, page)) = best else {
+                return Ok(None);
+            };
+            stop = Some(page.entry);
+            pages.push(page);
+            starts = &starts[..i];
+        }
+        pages.reverse();
+        Ok(Some(pages))
+    }
+
+    fn balanced(&self, starts: &[usize], limit: usize) -> Result<Vec<Page>, String> {
+        let mut best = self
+            .partition(starts, limit, usize::MAX)?
+            .ok_or("no complete ordered region fits")?;
+        if best.len() == 1 {
+            return Ok(best);
+        }
+        let (mut lo, mut hi) = (0, limit);
+        while lo + 1 < hi {
+            let cap = (hi + lo) / 2;
+            match self.partition(starts, cap, best.len())? {
+                Some(pages) if pages.len() == best.len() => {
+                    best = pages;
+                    hi = cap;
+                }
+                _ => lo = cap,
+            }
+        }
+        Ok(best)
+    }
+
     fn page(
         &self,
         entry: usize,
         stop: Option<usize>,
         to: Address,
         limit: usize,
+        picks: &Upgrades,
     ) -> Result<Option<Page>, String> {
         let g = &self.graph;
         let live = g.reach(entry, stop);
@@ -442,6 +571,7 @@ impl Packing<'_> {
         let mut locations = BTreeMap::new();
         let mut blocks = vec![];
         let mut jumps = vec![];
+        let mut patches = BTreeMap::<usize, Vec<usize>>::new();
         let height = g.heights[&entry];
         let input = if entry == 0 {
             0
@@ -459,13 +589,16 @@ impl Packing<'_> {
         if live.first() != Some(&entry) {
             // A fall-through entry has no destination in the flat
             // program. It must follow the prologue directly.
-            if self.code[entry] != 0x5b { return Ok(None); }
+            if self.code[entry] != 0x5b {
+                return Ok(None);
+            }
             jumps.push((code.len() + 1, entry));
             code.extend([0x61, 0, 0, 0x56]);
         }
         for start in live {
             let block = &g.blocks[&start];
-            let height = (block.returns || block.edges().next().is_some()).then(|| g.heights[&start]);
+            let height =
+                (block.returns || block.edges().next().is_some()).then(|| g.heights[&start]);
             blocks.push((start, block.end, code.len(), height));
             let mut pc = start;
             while pc < block.end {
@@ -475,14 +608,19 @@ impl Packing<'_> {
                 locations.insert(pc, code.len());
                 let op = self.code[pc];
                 let end = next(self.code, pc)?;
-                if let Some((addr, off)) = self.tables.get(&pc) {
+                if let Some(t) = self.tables.get(&pc) {
                     if self.code.get(end..end + 3) != Some(&[0x01, 0x5f, 0x39]) {
                         return Err("unexpected ordered table read".into());
                     }
-                    push(&mut code, *off);
-                    code.extend([0x01, 0x5f, 0x73]);
-                    code.extend(addr.as_slice());
-                    code.push(0x3c);
+                    if picks.local.contains(&t.base) {
+                        patches.entry(t.base).or_default().push(code.len() + 1);
+                        code.extend([0x61, 0, 0, 0x01, 0x5f, 0x39]);
+                    } else {
+                        push(&mut code, t.off);
+                        code.extend([0x01, 0x5f, 0x73]);
+                        code.extend(t.addr.as_slice());
+                        code.push(0x3c);
+                    }
                     pc = end + 3;
                     continue;
                 }
@@ -508,9 +646,10 @@ impl Packing<'_> {
                         {
                             return Err("unmapped ordered copy".into())
                         }
-                        0x68..=0x7f => code.extend(
-                            short_literal(&self.code[pc + 1..end])
-                                .unwrap_or_else(|| self.code[pc..end].to_vec()),
+                        0x68..=0x7f if !picks.plain.contains(&pc) => code.extend_from_slice(
+                            self.short
+                                .get(&pc)
+                                .map_or(&self.code[pc..end], Vec::as_slice),
                         ),
                         _ => code.extend(&self.code[pc..end]),
                     }
@@ -527,6 +666,18 @@ impl Packing<'_> {
             locations.insert(pc, code.len());
             code.push(0x5b);
             transfer(&mut code, input, self.mem, g.heights[&pc], to);
+        }
+        if !patches.is_empty() {
+            code.push(0xfe); // invalid opcode separates executable bytes from table data
+            for (base, sites) in patches {
+                let off = u16::try_from(code.len()).map_err(|_| "page table offset overflow")?;
+                for at in sites {
+                    code[at..at + 2].copy_from_slice(&off.to_be_bytes());
+                }
+                let end = base + self.extents[&base];
+                code.extend_from_slice(&self.data[base..end.min(self.data.len())]);
+                code.resize(code.len() + end.saturating_sub(self.data.len()), 0);
+            }
         }
         if code.len() > limit {
             return Ok(None);
@@ -608,7 +759,8 @@ fn witness(
                     ceiling(
                         &mut flat,
                         1,
-                        mem.checked_sub(if code[pc] == 0x37 { copy } else { 32 }).ok_or("short write prefix")?,
+                        mem.checked_sub(if code[pc] == 0x37 { copy } else { 32 })
+                            .ok_or("short write prefix")?,
                     );
                     if code[pc] == 0x37 {
                         ceiling(&mut flat, 3, copy);
@@ -666,6 +818,9 @@ fn witness(
 /// Propose a chain of closed calls, with each account pinned by its creator.
 /// The memory bound is an input to the certificate, never a user option.
 fn pack_frame(
+    heat: &Heat,
+    opt: &Options,
+    calldata: usize,
     code: &[u8],
     data: &[u8],
     refs: &[(usize, usize)],
@@ -696,45 +851,82 @@ fn pack_frame(
     let graph = Graph::read(code)?;
     let mut starts = vec![0];
     starts.extend(graph.candidates()?);
+    let mut end = data.len();
+    let mut extents = BTreeMap::new();
+    for base in refs
+        .iter()
+        .map(|r| r.1)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .rev()
+    {
+        extents.insert(base, end - base + 31);
+        end = base;
+    }
+    let mut short = BTreeMap::new();
+    let mut pc = 0;
+    while pc < code.len() {
+        let after = next(code, pc)?;
+        if let Some(form) = short_literal(&code[pc + 1..after]) {
+            short.insert(pc, form);
+        }
+        pc = after;
+    }
     let packing = Packing {
         graph,
         code,
         mem,
         tables,
+        data,
+        extents,
+        short,
     };
-    // Build from the end. The actual target address, including the code of
-    // its continuation, is known when the caller is assembled.
-    let mut pages = vec![];
-    let mut stop = None;
+    let freq = packing.graph.frequencies(heat);
+    let mut pages = packing.balanced(&starts, limit)?;
+    let mut totals = Totals::default();
     let mut to = Address::ZERO;
-    while !starts.is_empty() {
-        let mut best = None;
-        for (i, &entry) in starts.iter().enumerate().rev() {
-            if let Some(page) = packing.page(entry, stop, to, limit)? {
-                best = Some((i, page));
-            } else if best.is_some() {
-                break;
-            }
-        }
-        let (i, page) =
-            best.ok_or_else(|| format!("no complete ordered region fits before {stop:?}"))?;
+    let mut stop = None;
+    for page in pages.iter_mut().rev() {
+        let picks = packing.choose(page, limit, &freq, opt, &mut totals)?;
+        *page = packing
+            .page(page.entry, stop, to, limit, &picks)?
+            .ok_or("upgrades exceeded page budget")?;
         to = address(&page.code)?;
         stop = Some(page.entry);
-        pages.push(page);
-        starts.truncate(i);
     }
-    pages.reverse();
+    for (i, page) in pages.iter().skip(1).enumerate() {
+        totals.overhead =
+            totals
+                .overhead
+                .saturating_add(upgrades::forwarding(mem, page.input, calldata, i == 0));
+    }
+    let mut used = Vec::new();
+    for image in images {
+        if totals.external.contains(&address(&image)?) {
+            used.push(image);
+        }
+    }
+    if std::env::var_os("TARN_TIME").is_some() {
+        println!("  [packing] {} pages, {}/{} literals restored, {} local tables, {} external accounts, {} extra gas",
+            pages.len(),totals.plain,totals.shortened,totals.local,used.len(),totals.overhead);
+    }
     let witness = witness(&packing.graph, code, data, refs, &mut pages, mem, copy)?;
     Ok(Accounts {
         base: mem,
         witness,
         pages,
-        tables: images,
+        tables: used,
+        overhead: totals.overhead,
     })
 }
 
 impl Structured {
-    pub fn remote_regions(&self, end: usize, copy: usize, limit: usize) -> Result<Accounts, String> {
+    pub fn remote_regions(
+        &self,
+        end: usize,
+        opt: &Options,
+        profile: Option<&super::HeatProfile>,
+    ) -> Result<Accounts, String> {
         if self.objects
             || !self.calls.is_empty()
             || !self.rom.is_empty()
@@ -742,15 +934,32 @@ impl Structured {
         {
             return Err("expected a local ordered frame".into());
         }
-        let mem = end.max(self.memory_end).max(self.top).max(self.table_end)
-            .checked_add(31).ok_or("memory prefix overflow")? / 32 * 32;
+        let mem = end
+            .max(self.memory_end)
+            .max(self.top)
+            .max(self.table_end)
+            .checked_add(31)
+            .ok_or("memory prefix overflow")?
+            / 32
+            * 32;
+        let cases = profile.map(super::HeatProfile::cases).unwrap_or_default();
+        let total = cases.iter().map(|(w, _, _)| u128::from(*w)).sum::<u128>();
+        let calldata = cases
+            .iter()
+            .map(|(w, _, hex)| u128::from(*w) * (hex.len() / 2) as u128)
+            .sum::<u128>()
+            / total.max(1);
+        let calldata = usize::try_from(calldata).map_err(|_| "calldata length overflow")?;
         pack_frame(
+            &self.heat,
+            opt,
+            calldata,
             &self.linked()[..self.code.len()],
             &self.data,
             &self.refs,
             mem,
-            copy,
-            limit,
+            opt.remote_copy,
+            opt.witness_limit,
         )
     }
 }
@@ -759,14 +968,41 @@ impl Structured {
 mod tests {
     use super::*;
 
-    fn propose(code: &[u8], data: &[u8], refs: &[(usize, usize)], mem: usize, limit: usize) -> Result<Accounts, String> {
-        pack_frame(code, data, refs, mem, 32, limit)
+    fn propose(
+        code: &[u8],
+        data: &[u8],
+        refs: &[(usize, usize)],
+        mem: usize,
+        limit: usize,
+    ) -> Result<Accounts, String> {
+        pack_frame(
+            &Heat::default(),
+            &Options::default(),
+            0,
+            code,
+            data,
+            refs,
+            mem,
+            32,
+            limit,
+        )
     }
 
     #[test]
     fn wide_copy_keeps_its_own_checked_ceiling() {
         let code = [0x5f, 0x35, 0x5f, 0x60, 32, 0x37, 0x60, 64, 0x5f, 0xf3];
-        let pages = pack_frame(&code, &[], &[], 544, 511, 256).unwrap();
+        let pages = pack_frame(
+            &Heat::default(),
+            &Options::default(),
+            0,
+            &code,
+            &[],
+            &[],
+            544,
+            511,
+            256,
+        )
+        .unwrap();
         let flat = evmrun::World::new(&pages.witness);
         for len in [31, 32, 33, 511, 512] {
             let cd = U256::from(len).to_be_bytes::<32>();
@@ -813,6 +1049,32 @@ mod tests {
         let mut too_deep = vec![0x5f; 1025];
         too_deep.push(0xf3);
         assert!(propose(&too_deep, &[], &[], 0, 4096).is_err());
+    }
+
+    #[test]
+    fn balancing_spreads_slack_without_another_forward() {
+        let mut code = [0x5b, 0x5f, 0x50].repeat(100);
+        code.extend([0x5f, 0x5f, 0xf3]);
+        let graph = Graph::read(&code).unwrap();
+        let mut starts = vec![0];
+        starts.extend(graph.candidates().unwrap());
+        let packing = Packing {
+            graph,
+            code: &code,
+            mem: 32,
+            tables: Tables::new(),
+            data: &[],
+            extents: BTreeMap::new(),
+            short: BTreeMap::new(),
+        };
+        let greedy = packing
+            .partition(&starts, 220, usize::MAX)
+            .unwrap()
+            .unwrap();
+        let pages = packing.balanced(&starts, 220).unwrap();
+        assert_eq!(pages.len(), greedy.len());
+        let peak = |pages: &[Page]| pages.iter().map(|p| p.code.len()).max().unwrap();
+        assert!(peak(&pages) < peak(&greedy));
     }
 
     #[test]
@@ -900,7 +1162,10 @@ mod tests {
         let accounts = [middle, last, vec![0, 0xfa]];
         assert_eq!(Accounts::largest_prefix(&root, &accounts).unwrap(), 160);
         // Changing just the addend would report a different bound.
-        let add = root.windows(4).position(|w| w == [160, 0x01, 0x5f, 0x73]).unwrap();
+        let add = root
+            .windows(4)
+            .position(|w| w == [160, 0x01, 0x5f, 0x73])
+            .unwrap();
         root[add] = 128;
         assert!(Accounts::largest_prefix(&root, &accounts).is_err());
     }
@@ -916,12 +1181,19 @@ mod tests {
         ]);
         let accounts = propose(&code, &[], &[], 32, 160).unwrap();
         assert!(accounts.pages.len() >= 3);
-        let mut children: Vec<_> = accounts.pages.iter().skip(1).map(|p| p.code.clone()).collect();
+        let mut children: Vec<_> = accounts
+            .pages
+            .iter()
+            .skip(1)
+            .map(|p| p.code.clone())
+            .collect();
         children.push(vec![0, 0xfa]); // STATICCALL in ROM is data.
         let root = &accounts.pages[0].code;
         assert_eq!(Accounts::largest_prefix(root, &children).unwrap(), 64);
-        assert_eq!(Accounts::largest_prefix(root, &children).unwrap(),
-            accounts.pages.iter().map(|p| p.input).max().unwrap());
+        assert_eq!(
+            Accounts::largest_prefix(root, &children).unwrap(),
+            accounts.pages.iter().map(|p| p.input).max().unwrap()
+        );
         children[0][0] ^= 1;
         assert!(Accounts::largest_prefix(root, &children).is_err());
         assert!(Accounts::largest_prefix(root, &[]).is_err());
@@ -932,5 +1204,114 @@ mod tests {
             assert_eq!(out.error, None);
             assert_eq!(out.output, flat.call(&input).output);
         }
+    }
+    fn loop_heat(id: usize, header: usize, trips: u64) -> Heat {
+        let mut heat = Heat::default();
+        heat.heads.insert(
+            id,
+            crate::codegen::objective::LoopHeat {
+                trips: Some(trips),
+                parents: vec![],
+                fork: id,
+                header,
+                body: None,
+            },
+        );
+        heat
+    }
+
+    #[test]
+    fn nested_latches_use_relocated_headers_and_leave_the_exit_cold() {
+        let graph = Graph::read(&[
+            0x5f, 0x50, 0x5b, 0x36, 0x60, 15, 0x57, 0x5b, 0x36, 0x60, 7, 0x57, 0x60, 2, 0x56, 0x5b,
+            0x5f, 0x5f, 0xf3,
+        ])
+        .unwrap();
+        let mut heat = loop_heat(41, 2, 5);
+        heat.heads.extend(loop_heat(92, 7, 6).heads);
+        assert_eq!(
+            graph.frequencies(&heat),
+            BTreeMap::from([(2, 5), (7, 30), (12, 5)])
+        );
+    }
+
+    #[test]
+    fn direct_push_pays_only_at_a_hot_site_with_room() {
+        let mut code = vec![0x5b];
+        code.extend(push_bytes((U256::from(3) << 120) + U256::from(1)));
+        code.extend([0x50, 0x36, 0x61, 0, 0, 0x57, 0x5f, 0x5f, 0xf3]);
+        let opt = Options {
+            runs: 1,
+            byte_gas: 10,
+            ..Options::default()
+        };
+        let pack = |trips, limit| {
+            pack_frame(
+                &loop_heat(5, 0, trips),
+                &opt,
+                0,
+                &code,
+                &[],
+                &[],
+                32,
+                0,
+                limit,
+            )
+            .unwrap()
+        };
+        let cold = pack(1, code.len());
+        assert_eq!(cold.overhead, 12);
+        assert!(cold.pages[0].code.len() < code.len());
+        let hot = pack(20, code.len());
+        assert_eq!(hot.overhead, 0);
+        assert_eq!(hot.pages[0].code[1], 0x6f);
+        let tight = pack(20, code.len() - 1);
+        assert_eq!(tight.pages.len(), 1);
+        assert_eq!(tight.overhead, 240);
+        assert_eq!(tight.pages[0].code, cold.pages[0].code);
+    }
+
+    #[test]
+    fn audit_decodes_only_sealed_page_code() {
+        let code = [
+            0x60, 32, 0x5f, 0x35, 0x61, 0, 14, 0x01, 0x5f, 0x39, 0x60, 32, 0x5f, 0xf3,
+        ];
+        let data = [0x5b, 0xfa, 0x7f, 0xfe, 0xfa];
+        let opt = Options {
+            byte_gas: 1,
+            runs: 10,
+            ..Options::default()
+        };
+        let a = pack_frame(
+            &Heat::default(),
+            &opt,
+            0,
+            &code,
+            &data,
+            &[(5, 0)],
+            32,
+            0,
+            100,
+        )
+        .unwrap();
+        let page = &a.pages[0].code;
+        assert!(a.tables.is_empty());
+        assert_eq!(Accounts::largest_prefix(page, &[]).unwrap(), 0);
+        for n in 0..data.len() {
+            let cd = U256::from(n).to_be_bytes::<32>();
+            assert_eq!(
+                world(&a).call(&cd).output,
+                evmrun::World::new(&a.witness).call(&cd).output
+            );
+        }
+        for at in [6, 13, 14] {
+            let mut bad = page.clone();
+            bad[at] ^= 1;
+            assert!(Accounts::largest_prefix(&bad, &[]).is_err());
+        }
+        // A direct jump into the data would invalidate the separator.
+        let mut bad = page.clone();
+        bad[10..14].copy_from_slice(&[0x61, 0, 15, 0x56]);
+        assert!(Accounts::largest_prefix(&bad, &[]).is_err());
     }
 }

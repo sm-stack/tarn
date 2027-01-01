@@ -387,6 +387,8 @@ fn turn_note(turns: &[u32]) -> String {
 /// turn of a loop a walk through calldata is then offsets from one
 /// pointer, and before the loop the same costs a swap as often as not.
 struct Kernel {
+    /// Let the exporter redraw before trying other orders of this graph.
+    redraw_first: bool,
     profile: Option<codegen::HeatProfile>,
     source: Parsed,
     copies: Vec<Copy>,
@@ -519,7 +521,7 @@ impl Kernel {
             copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
-        Ok(Kernel { source, copies, split, scout: None, profile: None })
+        Ok(Kernel { redraw_first: false, source, copies, split, scout: None, profile: None })
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<tarn::words::Words, String> {
@@ -777,6 +779,9 @@ impl Kernel {
                         if opt.fast && !built.under.is_empty() && ROOM.get().is_some()
                             && self.copies[copy].shared.graph.opens() == self.source.graph.opens() {
                             self.asks_room(&built, self.source.graph.opens(), label);
+                            if self.redraw_first {
+                                refuse_layout("schedule", "redraw before trying other orders".into());
+                            }
                             return None;
                         }
                         if opt.fast && built.under.is_empty() {
@@ -1159,12 +1164,25 @@ fn deployed_gas(frame: u64, crossings: usize) -> u64 {
     frame.saturating_add(2600u64.saturating_mul(crossings as u64))
 }
 
+fn independent_fills(text: &str) -> bool {
+    let mut fills = text.lines().filter_map(|line| line.strip_prefix("PROC ARRAY ")?
+        .split_whitespace().next()?.parse::<u32>().ok());
+    fills.next().is_some_and(|first| fills.any(|fill| first != fill))
+}
+
+#[test]
+fn repeated_anchors_belong_to_the_same_fill() {
+    assert!(!independent_fills("PROC ARRAY 1 4\nPROC ARRAY 1 2 7 12\n"));
+    assert!(independent_fills("PROC ARRAY 1 4\nPROC ARRAY 2 1\n"));
+}
+
 fn packed_cost(frame: u64, accounts: &codegen::Accounts) -> (u64, usize) {
     let bytes = accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
         + accounts.tables.iter().map(Vec::len).sum::<usize>();
     // The first EXTCODECOPY from each table also warms a cold account.
-    let cold = accounts.pages.len().saturating_sub(1) + accounts.tables.len();
-    (deployed_gas(frame, cold), bytes)
+    let warm = frame.saturating_add(accounts.overhead);
+    let cold = (accounts.tables.len() as u64).saturating_mul(2500);
+    (deployed_gas(warm, accounts.pages.len().saturating_sub(1)).saturating_add(cold), bytes)
 }
 
 // Compare complete deployments. Only a successfully partitioned oversized
@@ -1178,9 +1196,9 @@ fn prefer_split(split: (u64, usize), flat: (u64, usize), opt: &codegen::Options)
 fn returning_calls_must_pay_for_their_entire_deployment() {
     let opt = codegen::Options { runs: 100, byte_gas: 200, ..Default::default() };
     let tables = codegen::Accounts {
-        base: 0, witness: vec![], pages: vec![], tables: vec![vec![0; 40], vec![0; 60]],
+        base: 0, witness: vec![], pages: vec![], overhead: 380, tables: vec![vec![0; 40], vec![0; 60]],
     };
-    assert_eq!(packed_cost(1000, &tables), (6200, 100));
+    assert_eq!(packed_cost(1000, &tables), (6380, 100));
     assert!(prefer_split((1200, 600), (deployed_gas(1000, 1), 900), &opt));
     assert!(!prefer_split((1200, 600), (1000, 900), &opt));
     assert!(!prefer_split((900, 1200), (1000, 900), &opt));
@@ -1459,6 +1477,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         kernel.profile = std::env::var_os("TARN_HEAT_PROFILE").map(|file| codegen::HeatProfile::new(file.into()));
     }
     kernel.scout = (opt.scout > 0).then(|| scout::Scout::new(path, outdir, name, share));
+    let redraw = !text.lines().any(|row| row == "PROC FINAL");
+    let pack_first = ordered && opt.fast && opt.unify && opt.region.is_none()
+        && opt.remote_frame.is_some() && independent_fills(&text);
+    kernel.redraw_first = pack_first && mapped_caller && redraw;
     // The fast loop probe is already a complete search for a fast
     // request, including a negative result. Preserve that result so
     // procedures can run even when the inline schedule is impossible.
@@ -1507,7 +1529,6 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             Some((pass, result?, proof))
         });
     let opt = &full;
-    let redraw = !text.lines().any(|row| row == "PROC FINAL");
     // A fast inline probe deliberately stops at its first scratch request.
     // Do not run every word projection on a drawing about to be replaced.
     if opt.fast && redraw && mapped_caller && primary.is_none() && opt.remote_frame.is_some() {
@@ -1552,10 +1573,23 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         layout = Some((built, lowered));
     }
+    // A single-buffer cut cannot combine savings from independent
+    // fills. In a fast build accept an already packable multi-fill
+    // frame before scheduling that entire caller for every cut set.
+    if pack_first {
+        if let (Some((built, _)), Some(base)) = (&layout, opt.remote_frame) {
+            if built.linked().len() > opt.witness_limit {
+                match built.remote_regions(base, opt, kernel.profile.as_ref()) {
+                    Ok(pages) => partition = Some(pages),
+                    Err(why) => trace!("  [packing] first layout unavailable: {why}"),
+                }
+            }
+        }
+    }
     // A modular trial is independent of general pre-sharing and can also
     // run for a fast build. Keep the original source intervals for children
     // and publish the caller's map only with its winning layout.
-    if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
+    if partition.is_none() && ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
         let modular = share.simplify.then(|| tarn::simplify::ordered_modular(&kernel.source)).flatten()
             .and_then(|(source, map, proof)| {
@@ -1616,7 +1650,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     Some((old.deployment_gas(), old.linked().len()))
                 } else {
                     partition = opt.remote_frame.and_then(|base|
-                        old.remote_regions(base, opt.remote_copy, opt.witness_limit).ok());
+                        old.remote_regions(base, opt, kernel.profile.as_ref()).ok());
                     partition.as_ref().map(|a| packed_cost(old.deployment_gas(), a))
                 };
                 if let Some(flat) = flat {
@@ -1725,7 +1759,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(satellites, witness);
         root
     } else if pack {
-        let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
+        let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt, kernel.profile.as_ref())
             .unwrap_or_else(|why| refuse_layout("pack", format!("cannot partition the ordered frame: {why}"))));
         deployed = packed_cost(built.deployment_gas(), &accounts);
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
