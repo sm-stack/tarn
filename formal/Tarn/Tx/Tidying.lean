@@ -395,16 +395,17 @@ private def cells : Grow → List (Nat × Nat × Nat)
 /-- Preserve both additions in each literal displacement made by
     cellAddress. In particular, eliminating an index's zero addend or
     replacing it by an equal variable would break the matching address. -/
-private def displaced (src : Array Kernel.Node) : Nat → Nat → Nat → List Nat
-  | 0,_,_ => []
-  | fuel+1,i,a =>
-    match src[i]?,src[a]? with
-    | some (.op .add [j,d]),some (.op .add [prev,step]) =>
-      match src[d]?,src[step]? with
-      | some (.num n),some (.num b) =>
-        if b == wshl 5 n then i :: a :: displaced src fuel j prev else []
-      | _,_ => []
+private def displaced (src : Array Kernel.Node) (fuel i a : Nat) : List Nat :=
+  match src[i]?,src[a]?,fuel with
+  -- cellAddress allocates this absolute address separately from
+  -- the index. It moves even at the end of a four-addition chain.
+  | some (.num _),some (.num _),_ => [a]
+  | some (.op .add [j,d]),some (.op .add [prev,step]),fuel+1 =>
+    match src[d]?,src[step]? with
+    | some (.num n),some (.num b) =>
+      if b == wshl 5 n then i :: a :: displaced src fuel j prev else []
     | _,_ => []
+  | _,_,_ => []
 
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
@@ -795,7 +796,8 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
             path ← pure_ k (offsets.contains k || structural n) path
             continue
           let at_ := (← get).m.at_
-          let moved := ends.contains k || offs.contains k
+          let moved := ends.contains k || offs.contains k ||
+            (more != 0 && offsets.contains k && (n matches .num _))
           let n' := match n with
             | .num v => .num (cond moved (v+more) v)
             | n => rename at_ n

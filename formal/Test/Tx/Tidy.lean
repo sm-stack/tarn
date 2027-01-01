@@ -510,6 +510,19 @@ private def displaced : DAG.Entry :=
   | _ => false
 
 
+-- The address for 1 + 1 ends in an absolute address for cell 1.
+-- Its equal-valued payload and the relative stride must stay fixed.
+private def absoluteCell : DAG.Entry :=
+  ⟨[.wvar 0,.num 64,.num 1,.op .add [2,2],.num 96,.num 32,.op .add [4,5],
+    .num 3,.num 96,.wvar 9,.wvar 10],
+   .built 64 1 (.poke 0 3 7 6 8 (.done 8)) {} .ret .pass⟩
+
+#guard [64,320].all fun base => (raised absoluteCell base).any fun (b,_) =>
+  match b.body with
+  | .built _ start (.poke _ i _ a x _) .. =>
+    spot (bare b.nodes) (· == start) (some base) a i && b.nodes[x]? == some (.num 96)
+  | _ => false
+
 -- A poke can be the first use of a long scalar chain. Each addition
 -- shares its operands, so walking paths instead of nodes is infeasible.
 private def deepPoke (base : Nat) (off := 4) : DAG.Entry :=
