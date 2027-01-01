@@ -530,13 +530,9 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
     }
     let p = parse(&text);
     let mut attempts = 0;
-    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_, _| {
+    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_| {
         attempts += 1;
-        if attempts > 1 {
-            Choice::Keep
-        } else {
-            Choice::Reject
-        }
+        attempts > 1
     });
     assert_eq!(attempts, 2);
 }
@@ -571,6 +567,31 @@ fn a_scratch_request_leaves_an_overlapping_ready_helper_eligible() {
         .lines()
         .filter(|s| s.starts_with("local site "))
         .all(|s| s.split_whitespace().nth(8) == Some("1")));
+}
+
+#[test]
+fn oversized_ready_caller_retries_the_overlapping_scratch_helper() {
+    let text = pressure_cases(true, 16, true);
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 180,
+        ..Default::default()
+    };
+    let (ready, _) = selected(&text, 24576).unwrap();
+    assert!(ready.linked().len() > opt.witness_limit);
+
+    let mut room = [0];
+    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    assert!(result.is_none());
+    assert_eq!(room, [64]);
+
+    let raised = text.replace("U 0\neffect Open(0)", "U 40\neffect Open(64)");
+    let (caller, _) = selected(&raised, opt.witness_limit).unwrap();
+    assert!(caller.under.is_empty());
+    assert!(caller.linked().len() <= opt.witness_limit);
 }
 
 fn pressure_window(local: bool, live: usize) -> String {

@@ -377,18 +377,7 @@ fn extend(limit: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
     good
 }
 
-pub(super) enum Choice {
-    Reject,
-    Keep,
-    Defer,
-}
-
-pub(super) fn visit(
-    g: &FGraph,
-    root: u32,
-    opt: &Options,
-    mut accept: impl FnMut(Group, bool) -> Choice,
-) {
+pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut(Group) -> bool) {
     let (seqs, turns) = sequences(g, root, opt);
     let turns = Arc::new(turns);
     let uses = steps::last_uses(g);
@@ -447,47 +436,41 @@ pub(super) fn visit(
     // A child that fails compilation leaves its alternatives eligible.
     ranked.sort_by_key(|r| r.0);
     let mut occupied = BTreeMap::new();
-    // Ready children have first claim. Replay only deferred descriptors
-    // that still fit, without keeping overlapping compiled bodies alive.
-    for retry in [false, true] {
-        let mut work = budget;
-        for (rank, sites, left, right) in std::mem::take(&mut ranked) {
-            let bounds = |a: &Anchor<'_>| {
-                let run = a.run(left, right);
-                (run[0].id, run.last().unwrap().end(g))
-            };
-            if sites.iter().any(|a| {
-                let (start, end) = bounds(a);
-                occupied
-                    .range(..=end)
-                    .next_back()
-                    .is_some_and(|(_, &last)| last >= start)
-            }) {
-                continue;
-            }
-            let Some(body) = make(&sites, left, right, &mut work) else {
-                continue;
-            };
-            let intervals = sites
-                .iter()
-                .map(|a| Interval {
-                    turn: a.seq.turn,
-                    skip: a.seq.skip + a.lo - left,
-                    steps: a.hi - a.lo + left + right,
-                    weight: a.seq.weight,
-                })
-                .collect();
-            let group = Group {
-                turns: Arc::clone(&turns),
-                window: sites[0].seq.window,
-                body,
-                intervals,
-            };
-            match accept(group, retry) {
-                Choice::Keep => occupied.extend(sites.iter().map(bounds)),
-                Choice::Defer if !retry => ranked.push((rank, sites, left, right)),
-                _ => {}
-            }
+    let mut work = budget;
+    for (_, sites, left, right) in ranked {
+        let bounds = |a: &Anchor<'_>| {
+            let run = a.run(left, right);
+            (run[0].id, run.last().unwrap().end(g))
+        };
+        if sites.iter().any(|a| {
+            let (start, end) = bounds(a);
+            occupied
+                .range(..=end)
+                .next_back()
+                .is_some_and(|(_, &last)| last >= start)
+        }) {
+            continue;
+        }
+        let Some(body) = make(&sites, left, right, &mut work) else {
+            continue;
+        };
+        let intervals = sites
+            .iter()
+            .map(|a| Interval {
+                turn: a.seq.turn,
+                skip: a.seq.skip + a.lo - left,
+                steps: a.hi - a.lo + left + right,
+                weight: a.seq.weight,
+            })
+            .collect();
+        let group = Group {
+            turns: Arc::clone(&turns),
+            window: sites[0].seq.window,
+            body,
+            intervals,
+        };
+        if accept(group) {
+            occupied.extend(sites.iter().map(bounds));
         }
     }
 }
@@ -495,9 +478,9 @@ pub(super) fn visit(
 #[cfg(test)]
 pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
     let mut out = Vec::new();
-    visit(g, root, opt, |group, _| {
+    visit(g, root, opt, |group| {
         out.push(group);
-        Choice::Keep
+        true
     });
     out
 }

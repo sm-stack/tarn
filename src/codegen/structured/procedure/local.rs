@@ -8,7 +8,7 @@ mod witness;
 
 use super::*;
 use crate::graph::Effect::{Carry, Enter, Open};
-use discover::{Choice, Group, Interval};
+use discover::{Group, Interval};
 use steps::{effect, Site};
 use unit::Projection;
 
@@ -355,7 +355,7 @@ fn buffer_index(g: &FGraph, fill: u32) -> Option<usize> {
         .checked_sub(1)
 }
 
-/// A body is scheduled just once. Compare complete callers, retaining
+/// Compare complete callers within each scratch trial, retaining
 /// only the best linked frame and never charging a hot site for the
 /// most expensive child in the account.
 impl Structured {
@@ -393,34 +393,42 @@ impl Structured {
             return None;
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
-        let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-        discover::visit(g, root, opt, |group, retry| {
-            let fill = group.window.fill;
-            let Some(child) = Child::compile(g, group, opt) else {
-                return Choice::Reject;
-            };
-            if !child.code.under.is_empty() {
-                if room.is_empty() || old.is_some() {
-                    return Choice::Reject;
+        // A ready child can still leave the caller oversized. If neither
+        // the caller nor a split fits, retry in savings order with fresh
+        // interval reservations so a larger overlapping child can ask for room.
+        for retry in [false, true] {
+            let mut deferred = false;
+            let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
+            discover::visit(g, root, opt, |group| {
+                let fill = group.window.fill;
+                let Some(child) = Child::compile(g, group, opt) else {
+                    return false;
+                };
+                if !retry && !child.code.under.is_empty() {
+                    deferred = true;
+                    return false;
                 }
-                if !retry {
-                    return Choice::Defer;
-                }
+                buffers.entry(fill).or_default().push(child);
+                true
+            });
+            let layout = Self::local_layout(g, root, text, opt, old, room, &buffers);
+            if layout.is_some() || !deferred || room.is_empty() || old.is_some() {
+                return layout;
             }
-            buffers.entry(fill).or_default().push(child);
-            Choice::Keep
-        });
-        // Discovery appends scratch-dependent children after all ready ones.
-        let mut choices = buffers.values().flat_map(|children| {
-            let ready = children.partition_point(|c| c.code.under.is_empty());
-            [
-                Some(&children[..ready]),
-                (ready < children.len()).then_some(children.as_slice()),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|cs| !cs.is_empty())
-        });
+        }
+        None
+    }
+
+    fn local_layout(
+        g: &FGraph,
+        root: u32,
+        text: &str,
+        opt: &Options,
+        old: Option<&Self>,
+        room: &mut [usize],
+        buffers: &BTreeMap<u32, Vec<Child>>,
+    ) -> Option<(Self, Outlined, Option<Placement>)> {
+        let mut choices = buffers.values().map(Vec::as_slice);
         let mut best: Option<(Self, Outlined)> = None;
         let price = if opt.small {
             Objective::size(opt)
