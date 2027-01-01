@@ -1523,6 +1523,9 @@ impl FirstUse<'_> {
             }
         }
         here.retain(|&id| hand.insert(reads.alike[id as usize]));
+        // Hoisting identical expressions from both arms can be the
+        // only change, even when no word is sunk past a fork.
+        self.moved |= here.iter().any(|&id| id >= carry);
         self.words(here);
     }
 

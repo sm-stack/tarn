@@ -349,7 +349,7 @@ type Cost = (bool, u128, usize);
 fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Structured> {
     let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
     // Intern each ordered tree before the workers snapshot their Parts.
-    let prepare = |order| {
+    let prepare = |order: Option<&Shared>| {
         let s = schedule(projection, &HashMap::new(), order).ok()?;
         s.analysis.tree.get_or_init(|| variants::ordered_tree(s.analysis.low())).as_ref().ok()?;
         Some(s)
@@ -358,15 +358,24 @@ fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Str
     let graph = order.as_ref().and_then(|_| prepare(None));
     let mut trials = vec![(&first, false, true)];
     if let Some(g) = &graph { trials.extend([(g, true, false), (g, false, true)]); }
-    // Keep the original ties. A pinned literal can survive even when
-    // other values are cheaper to recompute within a long stretch.
+    // Leave use counting to the emitter. A second Builder here would
+    // allocate graph-sized tables just to check eligibility.
+    let wide = |s: &Schedule| !opt.bare && s.analysis.low().ops.iter().any(|op|
+        matches!(op, LOp::Num(c) | LOp::Const(c) if c.byte_len() >= 8));
     for s in std::iter::once(&first).chain(graph.as_ref()) {
-        // Leave use counting to the emitter. A second Builder here would
-        // allocate graph-sized tables just to check eligibility.
-        if !opt.bare && s.analysis.low().ops.iter().any(|op|
-            matches!(op, LOp::Num(c) | LOp::Const(c) if c.byte_len() >= 8)) {
-            trials.push((s, true, true));
-        }
+        if wide(s) { trials.push((s, true, true)); }
+    }
+    // Hoisting can increase head pressure, so compare it after the
+    // existing orders and only on the winning cuts. Keep earlier ties.
+    let steady = projection.graph.nodes.iter().any(|n| matches!(n, FNode::Effect(Head, ..)))
+        .then(|| Shared::first_use(&projection.graph, &[projection.output], &[], false, true))
+        .flatten()
+        .filter(|s| s.graph.nodes != projection.graph.nodes &&
+            order.as_ref().is_none_or(|o| s.graph.nodes != o.graph.nodes))
+        .and_then(|s| prepare(Some(&s)));
+    if let Some(s) = &steady {
+        trials.extend([(s, true, false), (s, false, true)]);
+        if wide(s) { trials.push((s, true, true)); }
     }
     let results = first.analysis.ordered_trials(&trials, Analysis::workers(), |&(s, remat, pin)| {
         let frame = s.emit(opt, remat, pin).ok()?;
@@ -1260,6 +1269,29 @@ mod tests {
             assert_eq!((before.error, after.error), (None, None));
             assert_eq!(before.output, after.output);
         }
+    }
+
+    #[test]
+    fn array_schedules_hoist_a_product_used_in_the_turn_and_exit() {
+        let src = crate::graph::parse("W 0\nW 32\nU 0\nU c\neffect Open(96) -\n\
+            effect Carry 4 2\nU 1\nwadd 5 6\neffect Carry 5 2\neffect Head 8 5 8\nS 5 3\n\
+            wmul 0 1\nwadd 8 11\neffect Carry 9 7\neffect Carry 13 12\neffect Next 14 13 14\n\
+            wmul 0 1\nwadd 8 16\neffect Return 9 17\neffect Select 9 10 15 18\nO 19\n");
+        let g = &src.graph;
+        let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
+        let opt = Options { turns: 12, ..options() };
+        let first = unit(&p, &opt).unwrap();
+        let best = cheaper(&p, &opt, first.hot_cost(&opt)).unwrap();
+
+        let run = |frame: &Structured| {
+            let (out, trace) = evmrun::World::new(&frame.linked()).profile(&[1; 64]);
+            assert_eq!(out.error, None);
+            (out.output, trace.steps.iter().filter(|s| s.1 == 0x02).count())
+        };
+        let (before, repeated) = run(&first);
+        let (after, once) = run(&best);
+        assert_eq!(before, after);
+        assert_eq!((repeated, once), (13, 1));
     }
 
     #[test]
