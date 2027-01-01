@@ -466,6 +466,12 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       | .next t [] => some (js.toArray,t,rest)
       | _ => guessFor s op rest
   let guess (s : CState) (js : List Nat) := (c.instr s.pc).bind fun (op,_) => guessFor s op js
+  let literalOp (s : CState) := match c.instr s.pc, s.tags with
+    | some (.add,_), .lit _ :: .lit _ :: _
+    | some (.shl,_), .lit _ :: .lit _ :: _
+    | some (.lt,_), .lit _ :: .lit _ :: _
+    | some (.not,_), .lit _ :: _ => true
+    | _,_ => false
   -- The state before each choice and the nodes left to try, or a literal
   -- offset whose read node is looked up only if we come back to it.
   let mut choices : List (CState × Array Nat × Nat × (List Nat ⊕ Nat)) := []
@@ -484,13 +490,10 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       else
         why := why <|> some (s!"span replay failed at PC {start.pc}" : Fault)
     -- Most instructions leave a witness where it is, whichever it is.
-    -- A SHL on two literals can either synthesize a constant or name a
+    -- Literal arithmetic can either synthesize a constant or name a
     -- source operation. A later use may require the operation's exact ID,
     -- even across an effect boundary. Prefer cword when it matches.
-    let namedShift := match c.instr s.pc, s.tags with
-      | some (.shl,_), .lit _ :: .lit _ :: _ => true
-      | _,_ => false
-    let idle := ended || (!namedShift && (cstep P c s [0] matches .next _ [_]))
+    let idle := ended || (!literalOp s && (cstep P c s [0] matches .next _ [_]))
     let mut found := if idle then none else guess s (atStep s c)
     if found.isNone then
       if !ended then
@@ -517,8 +520,13 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
         if let some rest := remaining then
           (s,ids,count,left) := (s',ids',count',left-1)
           found := guess s rest
+          -- After trying all matching operations, retain the ordinary
+          -- literal interpretation as a final alternative.
+          if found.isNone && literalOp s then
+            if let .next t [] := cstep P c s [] then
+              found := some (#[],t,[])
     let some (js,t,rest) := found | break
-    choices := (s,ids,count,.inl rest)::choices
+    if !js.isEmpty then choices := (s,ids,count,.inl rest)::choices
     (s,ids,count) := (t,ids ++ js,count+1)
   if let some result := first then return result
   .error (why.getD "no witness")
