@@ -384,13 +384,27 @@ def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
 
 /-- The index and size of each table access. The address and its test
     must use these very nodes, even when a path equates two indices. -/
-private def cells : Grow → List (Nat × Nat)
-  | .peek _ i n _ _ p | .poke _ i n _ _ p => (i,n) :: cells p
+private def cells : Grow → List (Nat × Nat × Nat)
+  | .peek _ i n a _ p | .poke _ i n a _ p => (i,n,a) :: cells p
   | .fork _ a b | .loop _ _ _ a b | .built _ _ _ a _ _ b => cells a ++ cells b
   | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .write _ _ _ p
   | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => cells p
   | .done _ | .next .. | .leave .. | .relay _ => []
+
+/-- Preserve both additions in each literal displacement made by
+    cellAddress. In particular, eliminating an index's zero addend or
+    replacing it by an equal variable would break the matching address. -/
+private def displaced (src : Array Kernel.Node) : Nat → Nat → Nat → List Nat
+  | 0,_,_ => []
+  | fuel+1,i,a =>
+    match src[i]?,src[a]? with
+    | some (.op .add [j,d]),some (.op .add [prev,step]) =>
+      match src[d]?,src[step]? with
+      | some (.num n),some (.num b) =>
+        if b == wshl 5 n then i :: a :: displaced src fuel j prev else []
+      | _,_ => []
+    | _,_ => []
 
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
@@ -752,7 +766,9 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let more := ((← get).under.headD 0) - base
       modify fun w => {w with under := w.under.tail, raised := w.raised.push {line := j, base, to := base+more}}
       let src : Array Kernel.Node := (← get).src
-      let tables := cells s
+      let accesses := cells s
+      let tables := accesses.map fun (x,n,_) => (x,n)
+      let offsets := Std.HashSet.ofList (accesses.flatMap fun (x,_,a) => displaced src 4 x a)
       let structural : Kernel.Node → Bool
         | .op .shl [_,x] => tables.any fun (i,n) => x == i || x == n
         | .op .lt [x,y] => tables.contains (x,y)
@@ -776,7 +792,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
                 (w.src[limit]? matches some (.num _)) && w.src[read]? == some (.wvar read)
             | _ => false
           if !keepFact && !fixed.contains k && !w.lengths.contains k && !offs.contains k && n matches .op .. then
-            path ← pure_ k (structural n) path
+            path ← pure_ k (offsets.contains k || structural n) path
             continue
           let at_ := (← get).m.at_
           let moved := ends.contains k || offs.contains k

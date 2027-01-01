@@ -496,6 +496,20 @@ private def starts (b : DAG.Entry) (base : Nat) : Bool := match b.body with
 
 /-! ### Guards and identities while a buffer is open -/
 
+-- A cell at (x + 0) has address (base + (x << 5)) + 0. Even the
+-- zero displacement has to occur on both sides of the spot check.
+private def displaced : DAG.Entry :=
+  ⟨[.wvar 0,.num 64,.word 0,.num 1,.op .and [2,3],.num 0,.op .add [4,5],
+    .num 5,.op .shl [7,4],.op .add [8,1],.op .add [9,5],.num 2,.num 64,.wvar 13,.wvar 14],
+   .built 64 1 (.poke 0 6 11 10 3 (.done 12)) {} .ret .pass⟩
+
+#guard [64,320].all fun base => (raised displaced base).any fun (b,_) =>
+  match b.body with
+  | .built _ start (.poke _ i n a _ _) .. =>
+    spot (bare b.nodes) (· == start) (some base) a i && isBelow (bare b.nodes) [] i n
+  | _ => false
+
+
 -- A poke can be the first use of a long scalar chain. Each addition
 -- shares its operands, so walking paths instead of nodes is infeasible.
 private def deepPoke (base : Nat) (off := 4) : DAG.Entry :=
