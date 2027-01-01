@@ -909,7 +909,7 @@ impl Structured {
             }
             if let Ok(fits) = layout(view, &selected, opt, Some(old), false, &rows) {
                 for fit in fits {
-                    if less_gas(&fit.plan, &best.plan, &cases) { best = fit; }
+                    if less_gas(opt, &fit.plan, &best.plan, &cases) { best = fit; }
                 }
             }
         }
@@ -917,8 +917,9 @@ impl Structured {
     }
 }
 
-fn less_gas(new: &Placement, old: &Placement, cases: &[(u64, String, String)]) -> bool {
-    let mut saved = false;
+fn less_gas(opt: &Options, new: &Placement, old: &Placement, cases: &[(u64, String, String)]) -> bool {
+    let mut calls = 0u64;
+    let (mut before, mut after) = (0u128, 0u128);
     for (weight, value, data) in cases {
         if *weight == 0 { continue; }
         let Ok(value) = value.parse::<U256>() else { return false };
@@ -937,9 +938,16 @@ fn less_gas(new: &Placement, old: &Placement, cases: &[(u64, String, String)]) -
         if a.error.is_some() || b.error.is_some() || a.reverted != b.reverted || a.output != b.output || a.gas > b.gas {
             return false;
         }
-        saved |= a.gas < b.gas;
+        let Some(total) = calls.checked_add(*weight) else { return false };
+        calls = total;
+        before += u128::from(b.gas) * u128::from(*weight);
+        after += u128::from(a.gas) * u128::from(*weight);
     }
-    saved
+    // A smaller caller may have moved bytes into a larger satellite.
+    // Charge every deployed account once over the configured workload.
+    let bytes = |p: &Placement| p.root.len() + p.procedures.values().map(|c| c.code.len()).sum::<usize>();
+    let objective = Objective::gas(opt);
+    after < before && objective.total(bytes(new), calls, after) < objective.total(bytes(old), calls, before)
 }
 
 #[cfg(test)]
@@ -1029,23 +1037,37 @@ mod tests {
     }
 
     #[test]
+    fn array_schedule_prices_the_whole_deployment() {
+        let plan = || automatic(&format!("{GRAPH}PROC ARRAY 3 2\n")).unwrap().1;
+        let (mut old, mut new) = (plan(), plan());
+        old.root = vec![0x5f, 0x50, 0x00];
+        new.root = vec![0x00];
+        new.procedures.values_mut().next().unwrap().code.extend([0; 3]);
+        let cases = [(4, "0".into(), String::new())];
+        let mut opt = Options { byte_gas: 200, runs: 1, ..options() };
+        assert!(!less_gas(&opt, &new, &old, &cases));
+        opt.runs = 100;
+        assert!(less_gas(&opt, &new, &old, &cases));
+    }
+
+    #[test]
     fn array_schedule_must_save_real_gas_without_changing_any_result() {
         let plan = || automatic(&format!("{GRAPH}PROC ARRAY 3 2\n")).unwrap().1;
         let (mut old, mut new) = (plan(), plan());
         let cases = [(1, "0".into(), String::new())];
-        assert!(!less_gas(&new, &old, &cases));
+        assert!(!less_gas(&options(), &new, &old, &cases));
         old.root = vec![0x5f, 0x50, 0x5f, 0x50, 0x00];
         new.root = vec![0x00];
-        assert!(less_gas(&new, &old, &cases));
-        assert!(!less_gas(&old, &new, &cases));
-        assert!(!less_gas(&new, &old, &[]));
+        assert!(less_gas(&options(), &new, &old, &cases));
+        assert!(!less_gas(&options(), &old, &new, &cases));
+        assert!(!less_gas(&options(), &new, &old, &[]));
         new.root = vec![0x5f, 0x5f, 0xfd];
-        assert!(!less_gas(&new, &old, &cases));
+        assert!(!less_gas(&options(), &new, &old, &cases));
         new.root = vec![0xfe];
-        assert!(!less_gas(&new, &old, &cases));
+        assert!(!less_gas(&options(), &new, &old, &cases));
         old.root = vec![0x5f, 0x50, 0x60, 1, 0x5f, 0xf3];
         new.root = vec![0x00];
-        assert!(!less_gas(&new, &old, &cases));
+        assert!(!less_gas(&options(), &new, &old, &cases));
     }
 
     #[test]
