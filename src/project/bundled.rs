@@ -546,3 +546,64 @@ plain_kernel dispatch
     let _changed = Changed::of(dir, &[(&last, "60805f5f37", "60605f5f37")]);
     run(&["audit"], false);
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_deep_loop_parks_invariant_array_reads_once() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    let mut steps = String::new();
+    for i in 0..22 {
+        steps += &format!("    xs[{i}] := loadWord {}\n", 32 * (i + 1));
+    }
+    let mut sum = String::from("z");
+    for i in 0..22 {
+        steps += &format!("    let x{i} := xs[(loadWord {}) &&& 15]\n", 32 * (i + 1));
+        sum += &format!(" + x{i}");
+    }
+    fs::write(dir.join("Tarn.toml"), "name = 'deep'\nentry = 'dispatch'\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), format!("import Tarn
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+
+def act : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 24 (0 : Nat)
+{steps}    let mut acc := loadWord 0
+    for i in [0:32] do
+      acc := (acc * 3) + x0 + x1 + i
+      xs[i &&& 15] := acc
+    let z := xs[acc &&& 15]
+    return [{sum}]
+
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
+plain_kernel dispatch
+")).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main
+import Witness
+import Tarn.Tx.Segments
+open Tarn.Tx
+set_option Elab.async false
+set_option maxRecDepth 65536
+namespace Verified
+tx_segments dispatch code witness cuts states
+#print axioms Verified.bytecode
+end Verified
+").unwrap();
+    tarn_command(dir, &["build", "--fast"], true);
+    let code = evmrun::from_hex(fs::read_to_string(dir.join("out/Witness.hex")).unwrap().trim());
+    let (out, profile) = evmrun::World::new(&code).profile(&[0; 24 * 32]);
+    assert!(out.error.is_none());
+    // Reloading the deep stack on each turn took over 4800 accesses.
+    assert!(profile.fixed_memory.values().sum::<u64>() < 500);
+    let proof = tarn_command(dir, &["build", "--proof-only"], true);
+    assert!(proof.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{proof}");
+    let bytes = evmrun::to_hex(&code);
+    let mut corrupt = code;
+    corrupt[0] ^= 1;
+    let _changed = Changed::of(dir, &[("src/Witness.lean", &bytes, &evmrun::to_hex(&corrupt))]);
+    let replay = lake(&dir.join("src")).args(["build", "+Statements"]).output().unwrap();
+    assert!(!replay.status.success());
+    assert!(String::from_utf8_lossy(&replay.stdout).contains("blockOk"));
+}

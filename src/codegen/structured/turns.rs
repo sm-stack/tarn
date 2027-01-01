@@ -2,7 +2,7 @@
 //! is an arm of the fork after `Head` that ends in `Next`. The words live
 //! at the head keep their slots around a turn, and only the index and the
 //! carried words take new values. Memory keeps what no turn writes over
-//! (`Builder::enter_turns`), and no local word stays there across a turn.
+//! (`Builder::enter_turns`), including parked words that no turn binds.
 //!
 //! An arm that ends in `Quit` leaves the loop: it goes to where the code
 //! after the loop starts, with the stack that the fork leaves there.
@@ -16,6 +16,7 @@ use crate::codegen::builder::Turns;
 pub(super) struct Turn {
     pub(super) label: usize,
     stack: Vec<u32>,
+    parked: HashMap<u32, usize>,
     foot: Option<Foot>,
     /// What the way to it costs.
     cost: u32,
@@ -64,6 +65,7 @@ fn infrequent(ops: &[LOp], index: u32, path: &[(u32, bool)], trips: u64) -> bool
 pub(super) struct Exit {
     label: usize,
     stack: Vec<u32>,
+    parked: HashMap<u32, usize>,
     /// What the way to it costs, before its JUMPDEST.
     cost: u32,
 }
@@ -382,10 +384,10 @@ impl Emitter<'_> {
     /// What follows the loop of `head` starts at `label`, from the state `at`
     /// that the fork leaves.
     pub(super) fn exit(&mut self, head: usize, label: usize, at: &LiveState) -> Result<(), LayoutError> {
-        if !at.mem.is_empty() || !at.parked.is_empty() {
+        if !at.mem.is_empty() {
             return Err(LayoutError::StackDepth("a word is in memory where a turn leaves its loop".into()));
         }
-        self.exits.insert(head, Exit { label, stack: at.stack.clone(), cost: at.cost + 13 });
+        self.exits.insert(head, Exit { label, stack: at.stack.clone(), parked: at.parked.clone(), cost: at.cost + 13 });
         Ok(())
     }
 
@@ -401,7 +403,7 @@ impl Emitter<'_> {
             .collect::<Result<_, _>>()?;
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
-        let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
+        let at = self.edge(at, &exit.parked, need, &target)?;
         self.push_label(exit.label);
         self.code.push(0x56);
         self.steps += 1;
@@ -484,6 +486,69 @@ impl Emitter<'_> {
         self.settle(at.clone(), need, |stack| stack == target, Some(&target)).unwrap_or(at)
     }
 
+    /// An inner loop may have parked a word that an outer loop expects
+    /// back on its stack. Restore only those words, and check that all
+    /// inherited slots still denote the agreed values on this edge.
+    fn edge(&mut self, mut at: LiveState, parked: &HashMap<u32, usize>, need: &[u32], target: &[u32])
+        -> Result<LiveState, LayoutError> {
+        if parked.iter().any(|(v, addr)| at.parked.get(v) != Some(addr)) {
+            return Err("a turn overwrote an inherited word".into());
+        }
+        for v in target {
+            if at.stack.contains(v) { continue; }
+            if let Some(&addr) = at.parked.get(v) {
+                self.code.extend(push_bytes(U256::from(addr)));
+                self.code.push(0x51);
+                self.steps += 2;
+                at.cost += if addr == 0 { 5 } else { 6 };
+                at.stack.push(*v);
+            }
+        }
+        self.settle(at, need, |stack| stack == target, Some(target))
+    }
+
+    /// The lowered head includes synthetic reads so words needed only
+    /// after the loop stay live. Prefer those to words read every turn.
+    fn park_invariants(&mut self, head: usize, at: &mut LiveState) {
+        let LOp::Effect(Head, first, _) = self.low.ops[head] else { return };
+        let Some(&bound) = first.words().first() else { return };
+        if at.stack.len() <= 16 { return; }
+        let mut raised = None;
+        let read = self.reads_in.get(&head);
+        let (readers, heat) = (&self.read_at, &self.heat);
+        let frequency = |v: u32| readers.get(v as usize).into_iter().flatten()
+            .map(|&use_| heat.at(use_ as usize)).fold(0u64, u64::saturating_add);
+        // Leave room for the intermediate values above the invariants.
+        while at.stack.len() > 16 - ROOM {
+            let top = at.stack.len() - 1;
+            let Some((i, &v)) = at.stack.iter().enumerate().rev().take(17)
+                .filter(|&(_, &v)| v < bound && v != self.p && self.return_slot != Some(v)
+                    && !matches!(self.low.ops[v as usize], LOp::Effect(Carry, ..)))
+                .min_by_key(|&(i, &v)| (read.is_some_and(|r| r.contains(&v)), frequency(v), top - i)) else { break };
+            let Some(slot) = self.head_slots.clone().step_by(32)
+                .find(|addr| !at.parked.values().any(|other| other == addr)) else { break };
+            let end = MemoryMap::slot(slot, 1);
+            if let Some(buffer) = self.buffers.get(&head) {
+                if end + buffer.lead > buffer.base && !self.opt.under { break; }
+                raised = Some((buffer.start, end + buffer.lead));
+            }
+            if i != top {
+                self.code.push(0x8f + (top - i) as u8);
+                self.steps += 1;
+                at.cost += 3;
+            }
+            at.stack.swap_remove(i);
+            self.code.extend(push_bytes(U256::from(slot)));
+            self.code.push(0x52);
+            self.steps += 2;
+            at.cost += if slot == 0 { 5 } else { 6 };
+            at.parked.insert(v, slot);
+            self.park_slots = self.park_slots.max((end - self.head_slots.start) / 32);
+            self.inner_end = self.inner_end.max(end);
+        }
+        if let Some((start, base)) = raised { self.raise(start, base); }
+    }
+
     /// Where every turn starts: one copy of each word live there.
     pub(super) fn head(&mut self, id: usize, at: LiveState, need: &mut [u32]) -> Result<LiveState, LayoutError> {
         let kept = self.kept(id);
@@ -491,11 +556,15 @@ impl Emitter<'_> {
         let after = need.to_vec();
         let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
         let mut at = self.settle(at, &after, clean, None)?;
-        if kept.iter().any(|&v| after[v as usize] > 0 && !at.stack.contains(&v)) {
+        if kept.iter().any(|&v| after[v as usize] > 0 && !at.stack.contains(&v) && !at.parked.contains_key(&v)) {
             return Err(LayoutError::StackDepth("a word a loop keeps is not on the stack at its head".into()));
         }
         at.mem.clear();
-        at.parked.clear();
+        if self.head_slots.is_empty() {
+            at.parked.clear();
+        } else {
+            self.park_invariants(id, &mut at);
+        }
         if self.opt.mends && at.stack.len() > 16 {
             let target = match self.asides.get(&id) {
                 None => self.steady_below(id, &at.stack),
@@ -542,7 +611,7 @@ impl Emitter<'_> {
         self.cut("SEG");
         self.place(label);
         at.cost += 1;
-        self.heads.insert(id, Turn { label, foot: None, stack: at.stack.clone(), cost: at.cost });
+        self.heads.insert(id, Turn { label, foot: None, stack: at.stack.clone(), parked: at.parked.clone(), cost: at.cost });
         Ok(at)
     }
 
@@ -655,7 +724,7 @@ impl Emitter<'_> {
             .collect::<Result<_, _>>()?;
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
-        let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
+        let at = self.edge(at, &turn.parked, need, &target)?;
         self.heat.latches.push(head as usize);
         if let Some(foot) = turn.foot.filter(|f| !f.dynamic || !infrequent(&self.low.ops, f.index, &at.path, self.heat.trips(head as usize))) {
             self.code.extend(foot.test);

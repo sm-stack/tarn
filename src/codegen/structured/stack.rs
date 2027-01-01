@@ -684,7 +684,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The buffer that `start` opens has to start at `base` or higher.
-    fn raise(&mut self, start: usize, base: usize) {
+    pub(super) fn raise(&mut self, start: usize, base: usize) {
         let least = self.least.entry(start).or_insert(0);
         *least = base.max(*least);
     }
@@ -784,6 +784,11 @@ impl<'a> Emitter<'a> {
             if let Some(free) = self.asides.get(&self.here) {
                 // A failed local spill schedule may need the same permutation
                 // even when the caller has no crowded loop of its own.
+                let slots: Vec<_>;
+                let free = if at.parked.is_empty() { &free[..] } else {
+                    slots = free.iter().copied().filter(|addr| !at.parked.values().any(|v| v == addr)).collect();
+                    &slots[..]
+                };
                 let (cost, bytes, slots) = dug_out(&at.stack, &target, |i| free.get(i).copied())?;
                 let end = free[..slots].last().map_or(0, |last| last + 32);
                 self.inner_end = self.inner_end.max(end);

@@ -1220,8 +1220,8 @@ fn a_turn_that_reads_more_words_than_a_swap_reaches_goes_through_memory_there_al
     let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
     let lay = |places| emit_structured(&low, &words.places, &Options { places, ..Options::default() }, 0).unwrap();
 
-    // Act: as it is laid out, and with every word through memory.
-    let (built, everywhere) = (lay(0), lay(16));
+    // Compare local repair with a frame that can park loop invariants.
+    let (built, parked) = (lay(0), lay(16));
     let mut world = evmrun::World::new(&built.linked());
     let input = [3u64, 7, 11].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
     let (out, trace) = world.transact(Default::default(), U256::ZERO, &input);
@@ -1235,8 +1235,14 @@ fn a_turn_that_reads_more_words_than_a_swap_reaches_goes_through_memory_there_al
     assert!(built.notes.iter().any(|note| note.contains("through memory")), "{:?}", built.notes);
     // A word of the call is loaded again where a turn reads it.
     assert!(trace.ops["CALLDATALOAD"].1 > 3 * 6, "{:?}", trace.ops);
-    assert!(built.code.len() * 4 < everywhere.code.len() * 3 && built.gas < everywhere.gas,
-        "{} B and {} gas, {} B and {}", built.code.len(), built.gas, everywhere.code.len(), everywhere.gas);
+    // Both layouts now spill just a subset of the stack. Check the
+    // explicit memory layout on the same state, including the exit.
+    let mut other = evmrun::World::new(&parked.linked());
+    let (result, _) = other.transact(Default::default(), U256::ZERO, &input);
+    assert_eq!(result.output(), out.output());
+    assert_eq!(other.storage(evmrun::TARGET), world.storage(evmrun::TARGET));
+    assert!(built.code.len() < parked.code.len() && built.gas < parked.gas,
+        "{} B and {} gas, {} B and {}", built.code.len(), built.gas, parked.code.len(), parked.gas);
 }
 
 #[test]
@@ -2603,7 +2609,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         exit: Some(Exit { label: 0, layout: vec![4, 5, 6], names: vec![4, 5, 6], zero: None }),
         leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]),
         mem_top: 1,
-        park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
+        head_slots: 0..0, park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
     };
     // Both arms return the two inputs alongside the choice. The final
     // read of 2 on the exit frees its slot only on that path.

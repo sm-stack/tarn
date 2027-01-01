@@ -1320,6 +1320,8 @@ struct Emitter<'a> {
     /// Absolute addresses of constants shared across paths.
     pool: BTreeMap<U256, usize>,
     // Parking space outside this frame's transient spill window.
+    // Absolute slots of ordered loop invariants below transient spills.
+    head_slots: std::ops::Range<usize>,
     park_from: usize,
     park_slots: usize,
     park_under: usize,

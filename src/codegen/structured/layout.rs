@@ -303,8 +303,11 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     // GenArr.inParkingWindow recognizes at most 128 new words per frame.
     // This is a ceiling for measurement, never a fixed memory charge.
     const MAX_PARKED: usize = 128;
-    let capacity = if reserve { parking.unwrap_or(n.min(MAX_PARKED)) } else { 0 };
+    let deep = b.ordered && local && !reserve && turn.is_none() && turns::crowded(low);
+    let capacity = if reserve || deep { parking.unwrap_or(n.min(MAX_PARKED)) } else { 0 };
     let (park_from, kept_from) = map.reserve(capacity);
+    let head_slots = if deep && capacity > 0 { park_from..kept_from } else { 0..0 };
+    let park_from = if reserve { park_from } else { 0 };
     let opt = &Options { kept_from, ..*opt };
     b.keep_from(kept_from);
 
@@ -933,8 +936,8 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         quits,
         reloaded,
         sweeps: opt.sweep,
-        read_at: if opt.sweep || opt.sweep_arms != 0 { turns::readers(low) } else { Vec::new() },
-        reads_in: if opt.sweep || opt.sweep_arms != 0 { turns::reads(low, &b.turns) } else { HashMap::new() },
+        read_at: if deep || opt.sweep || opt.sweep_arms != 0 { turns::readers(low) } else { Vec::new() },
+        reads_in: if deep || opt.sweep || opt.sweep_arms != 0 { turns::reads(low, &b.turns) } else { HashMap::new() },
         exits: HashMap::new(),
         joins: b.joins.clone(),
         met: Vec::new(),
@@ -1002,6 +1005,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         mem_top: 0,
         inner_end: 0,
         pool,
+        head_slots,
         park_from,
         park_slots: 0,
         park_under: turn.map_or(0, |t| t.rest),
