@@ -97,22 +97,53 @@ theorem straight_ok {original cd : TxCall} {code page own ret out owner buffer r
           exact ⟨⟨rest,src⟩,stop,dst,go⟩
         · simpa only [List.length_cons,Nat.succ_sub_succ_eq_sub,List.foldl_cons,len] using k
 
+private def pageRead (page : List Nat) (p start : Nat) : Option Nat → Option Nat
+  | some addr => tableRead page p start addr
+  | none => path page p [.push start,.add,.push 0,.codecopy]
+
+/-- The page-local copy reads the same 32 bytes even when the last
+    window straddles the end of the source table. -/
+private theorem localRead_ok {cd : TxCall} {page code own ret out}
+    {base dest len offset pc stop st mem}
+    (h : path page pc [.push dest,.add,.push 0,.codecopy] = some stop)
+    (ok : tableAt code page base dest len = true) (inBounds : offset < len)
+    (fits : dest + len ≤ W)
+    (k : From cd page (frame ⟨stop,st,copyCode code (base+offset) 0 32 mem⟩ own ret) out) :
+    From cd page (frame ⟨pc,offset::32::st,mem⟩ own ret) out := by
+  obtain ⟨a,p,h⟩ := cons h
+  obtain ⟨b,q,h⟩ := cons h
+  obtain ⟨c,r,h⟩ := cons h
+  obtain ⟨_,s,h⟩ := cons h
+  cases h
+  let off := dest + offset
+  have sum : (dest + offset) % W = off := Nat.mod_eq_of_lt (by omega)
+  refine onward (m' := frame ⟨a,dest::offset::32::st,mem⟩ own ret) (step_next (i := .push dest) p rfl) ?_
+  refine onward (m' := frame ⟨b,off::32::st,mem⟩ own ret) (step_next (i := .add) q (by simp only [execI,sum])) ?_
+  refine onward (m' := frame ⟨c,0::off::32::st,mem⟩ own ret) (step_next (i := .push 0) r rfl) ?_
+  refine onward (m' := frame ⟨stop,st,copyCode page off 0 32 mem⟩ own ret) (step_next (i := .codecopy) s rfl) ?_
+  rw [← tableAt_ok ok inBounds] at k
+  exact k
+
+def tableSource (cd : TxCall) (page : List Nat) : Option Nat → List Nat
+  | some addr => cd.chain.codeAt addr
+  | none => page
+
 /-- Check the flat table guards, the entire copy on each side and the
-    bytes of the remote image, including the final scratch window. -/
-def packedRead (code page data : List Nat) (pc p next dest base start upper addr : Nat) : Bool :=
-  decide (base + upper < W ∧ start + upper < W ∧ addr < 2^160 ∧ data ≠ []) &&
+    bytes of the selected image, including the final scratch window. -/
+def packedRead (code page data : List Nat) (pc p next dest base start upper : Nat) (addr : Option Nat) : Bool :=
+  decide (base + upper < W ∧ start + upper < W ∧ addr.getD 0 < 2^160 ∧ data ≠ []) &&
     tableAt code data base start (upper+1) &&
     (path code pc (Test.ceiling.ops 1 upper)).any fun m =>
       (path code m (Test.equal.ops 2 32)).any fun n =>
         decide (path code n [.push base,.add,.push 0,.codecopy] = some next) &&
-          (tableRead page p start addr).any fun stop => edge page stop dest
+          (pageRead page p start addr).any fun stop => edge page stop dest
 
 /-- The packed program needs no assumption on the table index or the
     copy length. They follow from the terminating ordered execution. -/
 theorem packedRead_ok {original cd : TxCall} {code page data own ret out owner buffer result}
     {pc p next dest base start upper addr st mem fuel}
     (invalid : EVM.isDest code 0 = false)
-    (pin : cd.chain.codeAt addr = data)
+    (pin : tableSource cd page addr = data)
     (ok : packedRead code page data pc p next dest base start upper addr = true)
     (run : EVM.segment original code fuel (frame ⟨pc,st,mem⟩ owner buffer) = some (.done result))
     {limitBytes : Nat} (within : Within limitBytes mem) (fits : 32 ≤ limitBytes)
@@ -148,6 +179,12 @@ theorem packedRead_ok {original cd : TxCall} {code page data own ret out owner b
     have r := advance (m' := frame ⟨next,rest,copyCode code (base+offset) 0 32 mem⟩ owner buffer)
       (step_next (i := .codecopy) copy rfl) r
     rw [show fuel-5-5-1-1-1-1 = fuel-14 by omega] at r
-    exact tableRead_ok read bytes (by omega) (by omega) small pin known (edge_ok go (k _ _ rfl (within.table fits _ _) r))
+    have cont := edge_ok go (k _ _ rfl (within.table fits _ _) r)
+    cases addr with
+    | some addr => exact tableRead_ok read bytes (by omega) (by omega) small pin known cont
+    | none =>
+      change page = data at pin
+      subst data
+      exact localRead_ok read bytes (by omega) (by omega) cont
 
 end Tarn.Tx.PackedCall

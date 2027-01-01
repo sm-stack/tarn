@@ -5,17 +5,19 @@ import Tarn.Tx.PageRun
 namespace Tarn.Tx.PackedCall
 open EVM (From frame)
 
-theorem rom {a : Image} {points : Point → Prop} {x : Point}
-    {next dest base start upper addr : Nat} {data : List Nat}
+theorem readTable {a : Image} {points : Point → Prop} {x : Point}
+    {next dest base start upper : Nat} {addr : Option Nat} {data : List Nat}
     (invalid : EVM.isDest a.code 0 = false)
-    (pin : a.original.chain.codeAt addr = data) (fits : 32 ≤ a.base)
+    (pin : tableSource a.original a.page addr = data) (fits : 32 ≤ a.base)
     (ok : packedRead a.code a.page data x.pc x.pos next dest base start upper addr = true)
     (go : points (x.after next dest (· - 2))) : Valid a points x := by
   intro n ih cd owner own st mem out input same depth words within run
   cases n with
   | zero => contradiction
   | succ n =>
-    apply packedRead_ok invalid (by rwa [input.chain]) ok run within fits
+    have source : tableSource cd a.page addr = data := by
+      cases addr <;> simp only [tableSource,input.chain] at pin ⊢ <;> exact pin
+    apply packedRead_ok invalid source ok run within fits
     intro st' mem' eq bounded run
     subst st'
     refine ih _ go _ (by omega) input same ?_ (fun _ h => words _ (List.mem_of_mem_drop h)) bounded run

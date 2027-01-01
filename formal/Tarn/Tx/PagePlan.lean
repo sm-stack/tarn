@@ -16,6 +16,7 @@ inductive Rule where
   | write (upper : Nat)
   | copy (upper amount : Nat)
   | fill (off : Nat)
+  | table (base start upper : Nat)
   | rom (base start upper addr : Nat)
   | jump (target : Nat) (conditional : Bool)
   | finish (revert : Bool)

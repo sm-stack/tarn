@@ -146,7 +146,7 @@ impl Layout {
         )?;
         let mut pins = "Pins.nil cd".to_owned();
         for i in (self.1.len()..addrs.len()).rev() {
-            pins = format!("Pins.cons (pin{i}.trans listed{i}.symm) ({pins})");
+            pins = format!("pinTable (pin{i}.trans listed{i}.symm) ({pins})");
         }
         writeln!(text, "  have pinned : Pins cd tables := {pins}")?;
         for (i, Page(pc, pos, header, _, _)) in self.1.iter().enumerate().rev() {

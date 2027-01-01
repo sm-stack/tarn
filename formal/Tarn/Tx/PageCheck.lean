@@ -4,6 +4,19 @@ import Tarn.Tx.PagePlan
 
 namespace Tarn.Tx.PackedCall
 
+/-- Extend the page's table pins by splitting on the same Boolean as lookup. -/
+theorem pinTable {cd : TxCall} {tables : List (Nat × List Nat)} {a data}
+    (h : cd.chain.codeAt a = data)
+    (tail : ∀ b v, tables.lookup b = some v → cd.chain.codeAt b = v) :
+    ∀ b v, ((a,data)::tables).lookup b = some v → cd.chain.codeAt b = v := by
+  intro b v hv
+  cases eq : b == a with
+  | false => exact tail b v (by simpa only [List.lookup,eq] using hv)
+  | true =>
+    have e : b = a := eq_of_beq eq
+    have val : data = v := Option.some.inj (by simpa only [List.lookup,eq] using hv)
+    rw [e,h,val]
+
 structure Target where
   addr : Nat
   code : List Nat
@@ -56,8 +69,10 @@ def Page.check (s : Page) (l : Line) : Bool :=
   | .fill off => decide (s.code.length ≤ off) &&
       decide (path s.code x.pc [.push off,.swap 1,.codecopy] = some next) &&
       decide (zeroFill s.code s.page x.pos off = some stop) && go (·-2) (edge s.page stop)
+  | .table base start upper => decide (32 ≤ s.base) &&
+      go (·-2) fun pos => packedRead s.code s.page s.page x.pc x.pos next pos base start upper none
   | .rom base start upper addr => decide (32 ≤ s.base) && (s.tables.lookup addr).any fun data =>
-      go (·-2) fun pos => packedRead s.code s.page data x.pc x.pos next pos base start upper addr
+      go (·-2) fun pos => packedRead s.code s.page data x.pc x.pos next pos base start upper (some addr)
   | .jump target c =>
       let pop (n : Nat) := if c then n-1 else n
       decide (path s.code x.pc [.push target,if c then .jumpi else .jump] = some next) &&
@@ -102,9 +117,12 @@ theorem Page.sound {s : Page} {cd : TxCall} (ready : s.ready cd)
   case fill =>
     obtain ⟨⟨⟨past,h⟩,k⟩,_,_,edge',go⟩ := ok
     exact fillZero past h k edge' go
-  case rom =>
+  case table =>
+    obtain ⟨room,_,_,h,go⟩ := ok
+    exact readTable ready.1 rfl room h go
+  case rom _ _ _ addr =>
     obtain ⟨room,_,atAddr,_,_,h,go⟩ := ok
-    exact rom ready.1 (ready.2.1 _ _ atAddr) room h go
+    exact readTable (addr := some addr) ready.1 (ready.2.1 _ _ atAddr) room h go
   case jump target c =>
     obtain ⟨⟨⟨⟨src,dst⟩,start⟩,take⟩,miss⟩ := ok
     apply branch src dst start

@@ -38,8 +38,12 @@ private def special (header : Nat) (src dst : List Instr) : Option Step := do
     | .dup 3 :: .push n :: .lt :: .push 0 :: .jumpi :: .cdcopy :: _ =>
       return ⟨.copy upper n,src.take 11,inputCopy header,(·-3)⟩
     | .dup 2 :: .push 32 :: .xor :: .push 0 :: .jumpi :: .push base :: .add :: .push 0 :: .codecopy :: _ =>
-      let .push off :: .add :: .push 0 :: .push addr :: .extcodecopy :: _ := dst | none
-      return ⟨.rom base off upper addr,src.take 14,dst.take 5,(·-2)⟩
+      match dst with
+      | .push off :: .add :: .push 0 :: .codecopy :: _ =>
+        return ⟨.table base off upper,src.take 14,dst.take 4,(·-2)⟩
+      | .push off :: .add :: .push 0 :: .push addr :: .extcodecopy :: _ =>
+        return ⟨.rom base off upper addr,src.take 14,dst.take 5,(·-2)⟩
+      | _ => none
     | _ => none
   | .push x :: .mstore :: _ => return ⟨.store x,src.take 2,src.take 2,(·-1)⟩
   | .push x :: .swap 1 :: .codecopy :: _ => return ⟨.fill x,src.take 3,src.take 3,(·-2)⟩
