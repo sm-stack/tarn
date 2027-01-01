@@ -1647,6 +1647,23 @@ def main : IO Unit := do
     check ((← IO.FS.readFile "../out/Witness.graph") == s!"{under}\nPROC FINAL\nPROC ARRAY 1 2\n") "wrong graph"
     for (ext,present) in [("local",!old),("sites",old),("packed",false),("stable",false)] do
       check ((← System.FilePath.pathExists s!"../out/Witness.{ext}") == present) s!"wrong {ext}"
+
+  -- Optional outputs can be unrelated directories, even on a valid redraw.
+  let cost := "../out/Witness.cost"
+  IO.FS.createDir cost
+  IO.FS.writeFile (cost ++ "/keep") "unrelated"
+  let before ← IO.FS.readFile "../out/Witness.hex"
+  let collision ← (compareDrawings (fun dir _ _ => do
+    IO.FS.writeFile s!"{dir}/Witness.hex" "replacement"
+    IO.FS.writeFile s!"{dir}/Witness.price" "rank 1\n") [64]).toBaseIO
+  check (!collision.toBool) "accepted an output directory"
+  check ((← IO.FS.readFile (cost ++ "/keep")) == "unrelated") "lost directory contents"
+  check ((← IO.FS.readFile "../out/Witness.hex") == before) "changed runtime on collision"
+  IO.FS.createDir "backup"
+  IO.FS.writeFile "backup/Witness.cost" "saved"
+  let rollback ← (restoreDrawing "backup" [] ["Witness.cost"]).toBaseIO
+  check (!rollback.toBool) "replaced directory during rollback"
+  check ((← IO.FS.readFile "backup/Witness.cost") == "saved") "lost unrestored backup"
 "#;
         write_new(dir.join("Driver.lean"), &format!("import Lean\n{source}\n{run}"))?;
         run_command(std::process::Command::new("lean").current_dir(dir).args(["--run", "Driver.lean"]))?;

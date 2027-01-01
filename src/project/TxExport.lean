@@ -69,32 +69,48 @@ def drawingRank (dir : String) : IO Nat := do
   let some n := (row.drop 5).toString.toNat? | throw (.protocolError 1 "invalid drawing price")
   pure n
 
+-- Keep backups outside the disposable candidate tree. If rollback itself
+-- fails, the surviving files are available at the reported path.
+def restoreDrawing (backup : String) (installed saved : List String) : IO Unit := do
+  try
+    for name in installed do IO.FS.removeFile s!"../out/{name}"
+    for name in saved do IO.FS.rename s!"{backup}/{name}" s!"../out/{name}"
+    IO.FS.removeDir backup
+  catch err =>
+    throw (.otherError 1 s!"cannot restore drawing, backups retained at {backup}: {err}")
+
 /-- Install only the selected drawing. All renames stay on the output volume.
     Restore the previous files if a rename fails, including optional sidecars
     which the winning layout omitted. Withdraw Witness.hex first and publish
     it last, so the runtime is the commit point for a complete drawing. -/
 def installDrawing (dir backup : String) : IO Unit := do
-  IO.FS.createDir backup
   let files := (← System.FilePath.readDir dir).toList.map (·.fileName)
   let runtime := "Witness.hex"
   unless files.contains runtime do throw (.protocolError 1 "missing runtime for drawing")
   let files := files.filter fun name => name != runtime && name != "Witness.stable"
   let optional := ["packed","satellites","local","sites","unified","heads","rewrite","low",
     "lean","under","rom.hex","reloc","cost","scout"].map ("Witness." ++ ·)
+  let names := runtime :: (files ++ optional).eraseDups
+  let existing := (← System.FilePath.readDir "../out").toList.map (·.fileName)
+  let replace := names.filter existing.contains
+  for name in replace do
+    unless (← System.FilePath.symlinkMetadata s!"../out/{name}").type == .file do
+      throw (.otherError 1 s!"cannot replace non-file output ../out/{name}")
+  IO.FS.createDir backup
   let saved ← IO.mkRef []
   let installed ← IO.mkRef []
   try
-    for name in runtime :: (files ++ optional).eraseDups do
-      if ← System.FilePath.pathExists s!"../out/{name}" then
-        IO.FS.rename s!"../out/{name}" s!"{backup}/{name}"
-        saved.modify (name :: ·)
+    for name in replace do
+      IO.FS.rename s!"../out/{name}" s!"{backup}/{name}"
+      saved.modify (name :: ·)
     for name in files ++ [runtime] do
       IO.FS.rename s!"{dir}/{name}" s!"../out/{name}"
       installed.modify (name :: ·)
   catch err =>
-    for name in (← installed.get) do IO.FS.removeFile s!"../out/{name}"
-    for name in (← saved.get) do IO.FS.rename s!"{backup}/{name}" s!"../out/{name}"
+    restoreDrawing backup (← installed.get) (← saved.get)
     throw err
+  for name in replace do IO.FS.removeFile s!"{backup}/{name}"
+  IO.FS.removeDir backup
 
 /-- A successful redraw can still be sensitive to the final placement rules.
     Reuse it only when the optimizer confirmed the same search. Graph.print
@@ -124,7 +140,7 @@ def compareDrawings (run : String → List Nat → Bool → IO α) (next : List 
     let (trace,prior) ← IO.wait other
     IO.print trace
     let publish := fun dir under value => do
-      installDrawing dir (root ++ "/old")
+      installDrawing dir (root ++ ".backup")
       pure (under,value)
     let old ← match prior with
       | .ok value => pure (some value)
