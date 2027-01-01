@@ -339,7 +339,7 @@ impl ArrayBody {
         let mut built = unit.built;
         let cost = built.hot_cost(opt);
         let wide = built.code.len();
-        let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
+        let gas = built.deployment_gas().try_into().map_err(|_| "procedure gas overflow")?;
         if let Ok(child) = make(&built, &unit.sites) {
             return Ok(Compiled { cost, body: self, child, gas, work: 0, wide, cheaper: None });
         }
@@ -1388,6 +1388,15 @@ PROC ARRAY 3 2 2 7
         let order = spine(&source.graph, source.outputs[0]).unwrap();
         let head = order.iter().find(|s| s.close.is_some()).unwrap();
         assert_eq!(head.end(&source.graph), 13);
+        // Vary only the bound. The repeated child work must be charged
+        // even though the amount of code in a single turn is unchanged.
+        let charge = |text: &str| {
+            let src = crate::graph::parse(text);
+            let cut = candidates(&src.graph, &order, text).remove(0);
+            ArrayBody::extract(&src.graph, &order, &cut).unwrap()
+                .compile_with(&options(), &[]).unwrap().gas
+        };
+        assert!(charge(graph) > charge(&graph.replace("U 4\n", "U 2\n")));
         let (caller, plan) = automatic(graph).unwrap();
         let [hint] = caller.head_stacks.as_slice() else { panic!("missing child loop") };
         assert_eq!(hint[0], 6);
