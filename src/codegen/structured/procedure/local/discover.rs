@@ -293,6 +293,15 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<(u32, V
         xs.push(h.node);
         nodes.entry(h.node).or_default().push(key);
     }
+    // A word shared by calls of the same helper is still a parameter,
+    // but following it as an anchor would merge their source intervals.
+    for keys in nodes.values_mut().filter(|keys| keys.len() > 1) {
+        let mut counts = HashMap::new();
+        for &(helper, _) in keys.iter() {
+            *counts.entry(helper).or_insert(0usize) += 1;
+        }
+        keys.retain(|(helper, _)| counts[helper] == 1);
+    }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for seq in seqs {
         let mut hits = BTreeMap::new();
