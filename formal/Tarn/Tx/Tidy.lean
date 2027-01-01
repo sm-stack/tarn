@@ -647,10 +647,10 @@ def Match.pairing (m : Match) : Pairing Seen where
   b := m.b
   has st x := bit st.done x && bit st.seen x
   at_ _ x := m.at_ x
-  -- The map is known. Follow the source once, including deleted
-  -- operands, using the same total depth as the two walks combined.
+  -- The map is known. A dependency of x always has a smaller index
+  -- in a checked graph. Include x itself and visit shared nodes once.
   searchDepth := 1
-  learn st x _ := m.prepare 96 x st
+  learn st x _ := m.prepare (x+1) x st
   proved := m.proved
   arm st y i := m.know 16 y i st
   body := m.body

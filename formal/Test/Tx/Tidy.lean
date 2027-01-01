@@ -496,6 +496,27 @@ private def starts (b : DAG.Entry) (base : Nat) : Bool := match b.body with
 
 /-! ### Guards and identities while a buffer is open -/
 
+-- A poke can be the first use of a long scalar chain. Each addition
+-- shares its operands, so walking paths instead of nodes is infeasible.
+private def deepPoke (base : Nat) (off := 4) : DAG.Entry :=
+  let chain : Nodes := (List.range 97).map fun i => .op .add [4+i,4+i]
+  ⟨[.wvar 0,.num base,.num 0,.num 1,.word off] ++ chain ++ [.num 32,.wvar 103,.wvar 104],
+   .built base 1 (.poke 0 2 3 1 101 (.done 102)) {} .ret .pass⟩
+
+private def deepPlan : DAG.Tidy := ⟨id_ 105,[],.step 0 0 false .done .done⟩
+
+#guard (tidied (deepPoke 64)).isSome
+#guard (raised (deepPoke 64) 320).any (starts ·.1 320)
+#guard !tidyOk (deepPoke 64) (deepPoke 320 36) deepPlan
+
+set_option maxRecDepth 16384 in
+set_option maxHeartbeats 2000000 in
+theorem deepPoke_same : (deepPoke 320).Same (deepPoke 64) :=
+  tidy_eval (t := deepPlan) (by decide +kernel)
+
+/-- info: 'Test.Tx.Tidy.deepPoke_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms deepPoke_same
+
 /-- The mask and the sum are both absent from the proposed graph. -/
 private def pushed (mask add : Nat) : DAG.Entry :=
   ⟨[.word 4,.wvar 1,.num 64,.num mask,.op .and [0,3],.num add,.op .add [4,5],

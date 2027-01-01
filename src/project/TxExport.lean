@@ -315,6 +315,8 @@ def main (args : List String) : IO Unit := do
       far.set false
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
+        if under.isEmpty then
+          if let some reason := skipped then IO.println s!"  [draw] {reason}"
         drawn.set (some (a,skipped))
         if @PACK@ && (packable% _root_.@ENTRY@) && image.isEmpty then
           if let some (base,copy) := a.remoteFrame then

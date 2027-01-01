@@ -1274,7 +1274,13 @@ def find (a : Entry) (fixed : List Nat := []) (under : List Nat := []) : Except 
     if more.all form.contains && longer.all sized.contains then break
     (form,sized) := (more ++ form,longer ++ sized)
     r ← guess a form first.asked sized under
-  unless tidyOk a.fuse r.entry r.tidy do throw "the simpler entry does not pass"
+  let source := a.fuse
+  let m := r.tidy.paired source r.entry
+  unless source.plain do throw "tidyOk: a.plain failed on the fused source"
+  unless r.entry.plain do throw "tidyOk: b.plain failed on the simpler entry"
+  unless m.worded source.body do throw "tidyOk: worded failed for a buffered entry"
+  unless follow m (.turn [] []) source.body r.tidy.plan {} r.entry.body do
+    throw "tidyOk: follow failed"
   return r
 
 end Tidying

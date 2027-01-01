@@ -1579,7 +1579,7 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
   has h x := (h.done _ (Bool.and_eq_true_iff.mp x).1).2.2
   words lt := lt
   count h x le := Nat.lt_of_le_of_lt le (h.seen _ (Bool.and_eq_true_iff.mp x).2).2.1
-  learn x _ h := h.prepare (graphs ha hb cd _ _) 96 x
+  learn x _ h := h.prepare (graphs ha hb cd _ _) (x+1) x
   proved h ok := h.proved (graphs ha hb cd _ _) ok
   arm y h ok := h.know (graphs ha hb cd _ _) 16 y _ ok
   body {st e e' x ys a} h lt f := by
