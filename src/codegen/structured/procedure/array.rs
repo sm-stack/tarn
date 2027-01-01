@@ -480,6 +480,12 @@ fn deploy(
 }
 
 pub(super) fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
+    outside_sites(graph, steps, text, &[])
+}
+
+/// Reserved source intervals are sorted and disjoint. At each endpoint
+/// the last reservation that starts before it bounds every eligible cut.
+pub(super) fn outside_sites(graph: &FGraph, steps: &[Step], text: &str, reserved: &[(u32, u32)]) -> Vec<Candidate> {
     let mut ranges = Vec::new();
     for row in text.lines().filter_map(|s| s.strip_prefix("PROC ARRAY ")) {
         let Ok(fields) = row
@@ -525,7 +531,12 @@ pub(super) fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Cand
                 continue;
             }
             let stop = last.end(graph);
-            for (i, &start) in cuts.iter().take_while(|&&i| i < end).take(16).enumerate() {
+            let at = reserved.partition_point(|&(start, _)| start <= stop);
+            let skip_to = if at == 0 { 0 } else {
+                let floor = reserved[at - 1].1;
+                cuts.partition_point(|&k| k < end && steps[k].id <= floor)
+            };
+            for (i, &start) in cuts.iter().enumerate().skip(skip_to).take_while(|&(_, &k)| k < end).take(16) {
                 let Some(skip) = offset.checked_add(i) else {
                     continue;
                 };

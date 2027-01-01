@@ -757,6 +757,13 @@ impl Structured {
         self.whole.visits = visits;
     }
 
+    /// Price turns that remain in the caller on the same basis as the
+    /// turns charged at local calls. A call inside a turn is part of that
+    /// turn's cost, so it inherits the caller's frequency exactly once.
+    pub fn deployment_gas(&self) -> u64 {
+        self.gas.saturating_add(u64::try_from(self.whole.turn_cost()).unwrap_or(u64::MAX))
+    }
+
     /// The weighted mean returning way and the weighted mean repeated work.
     pub fn typical(&self, objective: &Objective) -> u64 {
         if self.whole.turns.is_empty() && objective.weights.is_empty() { return self.gas; }

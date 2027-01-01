@@ -27,23 +27,17 @@ pub(super) fn split(
     } = caller;
     let window = children.first()?.group.window;
     let path = steps::spine(g, root)?;
-    let mut spans = array::candidates(g, &path, text);
     // The local schedule owns its sites, including calls inside a turn.
     // The remaining contiguous runs are already ranked largest first.
     let picked: Vec<_> = children.iter().map(Arc::as_ref).collect();
     let extent = |span: &array::Candidate| (path[span.start].id, path[span.end - 1].end(g));
-    spans.retain(|s| {
-        let (a, b) = extent(s);
-        path[s.fill].id == window.fill
-            && picked.iter().all(|child| {
-                child
-                    .group
-                    .body
-                    .sites
-                    .iter()
-                    .all(|site| site.end < a || site.first > b)
-            })
-    });
+    let mut reserved: Vec<_> = picked
+        .iter()
+        .flat_map(|c| c.group.body.sites.iter().map(|s| (s.first, s.end)))
+        .collect();
+    reserved.sort_unstable();
+    let mut spans = array::outside_sites(g, &path, text, &reserved);
+    spans.retain(|s| path[s.fill].id == window.fill);
     let words = WordSite::read(text);
     let mut kept = Vec::<Arc<Compiled>>::new();
     let mut tried = BTreeSet::new();
@@ -55,11 +49,6 @@ pub(super) fn split(
     let mut left = 0usize;
     let mut prior_stubs = 0usize;
     for s in spans {
-        // Gas mode budgets one caller and at most two contiguous
-        // satellites. The size search can still exhaust all cuts.
-        if !opt.small && kept.len() >= 2 {
-            break;
-        }
         let (a, b) = extent(&s);
         if kept.iter().any(|r| r.body.before < b && a <= r.body.last) || tried.contains(&b) {
             continue;

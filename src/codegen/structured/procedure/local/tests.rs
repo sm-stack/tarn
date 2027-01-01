@@ -882,21 +882,23 @@ fn mixed_cuts_accumulate_until_the_caller_can_link() {
         PROC HELD 2 0 0 16\nPROC HELD 2 1 0 18\n";
     text += &hints;
     let p = parse(&text);
-    let opt = Options {
-        fast: true,
-        small: true,
-        zero_offset: Some(16777215),
-        witness_limit: 24576,
-        remote_frame: Some(0),
-        ..Default::default()
-    };
-    let (_, outline, remote) =
-        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [], None)
-            .unwrap();
-    let plan = remote.unwrap();
-    assert_eq!(plan.procedures.len(), 3);
-    assert!(plan.root.len() <= opt.witness_limit);
-    assert_eq!(outline.local.matches("local site ").count(), 2);
+    for small in [false, true] {
+        let opt = Options {
+            fast: true,
+            small,
+            zero_offset: Some(16777215),
+            witness_limit: 24576,
+            remote_frame: Some(0),
+            ..Default::default()
+        };
+        let (_, outline, remote) =
+            Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [], None)
+                .unwrap();
+        let plan = remote.unwrap();
+        assert_eq!(plan.procedures.len(), 3);
+        assert!(plan.root.len() <= opt.witness_limit);
+        assert_eq!(outline.local.matches("local site ").count(), 2);
+    }
 }
 
 #[test]
@@ -942,4 +944,30 @@ fn prior_calldata_reads_cross_the_local_boundary_as_words() {
             assert_eq!(out.output, U256::from(n + 7).to_be_bytes::<32>());
         }
     }
+}
+
+#[test]
+fn reserved_prefix_does_not_consume_the_cut_budget() {
+    let mut text = String::from("U 32\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\n");
+    for prev in 3..23 {
+        text += &format!("effect Put {prev} 1 0\n");
+    }
+    text += "effect Return 23\nO 24\nPROC ARRAY 3 20\n";
+    let p = parse(&text);
+    let path = steps::spine(&p.graph, p.outputs[0]).unwrap();
+    let cuts = array::outside_sites(&p.graph, &path, &text, &[(4, 19)]);
+    assert!(cuts
+        .iter()
+        .any(|c| c.skip == 16 && path[c.start].id == 20 && path[c.end - 1].id == 23));
+    assert!(cuts.iter().all(|c| path[c.start].id > 19));
+}
+
+#[test]
+fn deployment_prices_the_remaining_turns_at_their_own_frequencies() {
+    let mut frame = two_calls();
+    frame.whole.turns = vec![17, 11];
+    frame.whole.visits = vec![4, 24];
+    assert_eq!(frame.deployment_gas(), frame.gas + 4 * 17 + 24 * 11);
+    frame.whole.visits[1] = u64::MAX;
+    assert_eq!(frame.deployment_gas(), u64::MAX);
 }
