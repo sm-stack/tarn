@@ -46,6 +46,9 @@ fn path(graph: &FGraph, root: u32, stop: Option<u32>) -> Option<Vec<Step>> {
         }
         if op == Select {
             let head = prev?;
+            if Some(head) == stop {
+                return None;
+            }
             let [_, _, rest] = xs.words()[..] else {
                 return None;
             };
@@ -132,15 +135,26 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
             closes.push((head, test, turn));
         }
     }
-    let mut owned = BTreeSet::new();
-    while let Some(id) = roots.pop() {
-        if id < first || !owned.insert(id) {
+    // Postorder of the predecessor and operands gives both sites the
+    // same numbering even if independent computations traded places.
+    // Traverse iteratively, including long arithmetic chains.
+    let mut todo = roots.into_iter().map(|id| (id, false)).collect::<Vec<_>>();
+    let mut nodes = Vec::new();
+    let mut map = HashMap::new();
+    let mut ids = Vec::new();
+    let mut results = Vec::new();
+    let mut depth = 0usize;
+    while let Some((id, ready)) = todo.pop() {
+        if map.contains_key(&id) {
             continue;
         }
         if id > end {
             return None;
         }
-        let node = match g.nodes[id as usize] {
+        let n = match g.nodes[id as usize] {
+            FNode::Num(_) => FNode::Num(U256::ZERO),
+            FNode::Word(_) => FNode::WVar(nodes.len() as u32),
+            _ if id < first => FNode::WVar(nodes.len() as u32),
             FNode::Effect(
                 op @ (Carry
                 | Head
@@ -160,60 +174,44 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
                 xs,
                 prev,
             ) => FNode::Effect(op, xs, if id == first { None } else { prev }),
-            n if Shape::pure(&n) || matches!(n, FNode::Ite(..) | FNode::Size | FNode::Read(..)) => {
+            n if Shape::pure(&n)
+                || matches!(
+                    n,
+                    FNode::Ite(..)
+                        | FNode::Size
+                        | FNode::Read(..)
+                        | FNode::Hash(..)
+                        | FNode::HashOf(_)
+                ) =>
+            {
                 n
             }
             _ => return None,
         };
-        for arg in node.reads() {
-            if arg >= id {
-                return None;
+        if !ready {
+            todo.push((id, true));
+            let mut args = n.reads();
+            if matches!(n, FNode::Effect(_, _, Some(_))) {
+                args.rotate_right(1);
             }
-            roots.push(arg);
+            for arg in args.into_iter().rev() {
+                if arg >= id {
+                    return None;
+                }
+                todo.push((arg, false));
+            }
+            continue;
         }
-    }
-    let mut nodes = Vec::new();
-    let mut map = HashMap::new();
-    let mut ids = Vec::new();
-    let mut results = Vec::new();
-    let mut depth = 0usize;
-    for id in owned {
-        let mut n = g.nodes[id as usize];
         match n {
             FNode::Effect(Open(_), ..) => depth += 1,
             FNode::Effect(Effect::Built(Taker::Hash, _), ..) => depth = depth.checked_sub(1)?,
             _ => {}
         }
-        if id == first {
-            let FNode::Effect(_, _, pred) = &mut n else {
-                return None;
-            };
-            *pred = None;
-        }
-        for v in n.reads() {
-            if map.contains_key(&v) {
-                continue;
-            }
-            if v >= first {
-                return None;
-            }
-            let k = nodes.len() as u32;
-            nodes.push(match g.nodes[v as usize] {
-                FNode::Num(_) => FNode::Num(U256::ZERO),
-                _ => FNode::WVar(k),
-            });
-            ids.push(v);
-            map.insert(v, k);
-        }
         let k = nodes.len() as u32;
         if matches!(n, FNode::Effect(..)) && uses[id as usize] > end {
             results.push(k);
         }
-        nodes.push(match n {
-            FNode::Word(_) => FNode::WVar(k),
-            FNode::Num(_) => FNode::Num(U256::ZERO),
-            _ => n.reading(|x| map[&x]),
-        });
+        nodes.push(n.reading(|x| map[&x]));
         ids.push(id);
         map.insert(id, k);
     }
@@ -280,11 +278,9 @@ fn windows(
                 }
             }
             _ if opens.len() > 1 => continue,
-            ZeroWords => {
-                buffer = Some(step.id);
-                cuts = vec![i + 1];
-                continue;
-            }
+            // A fill writes the current allocation. A later fill at
+            // the same address does not give it a new identity.
+            ZeroWords | Effect::PutRaw | Effect::PutBytes => {}
             Carry | Peek | Data(_) => continue,
             Head | Put | Effect::Check | Effect::Panic(_) | Effect::Over(Taker::Hash) => {}
             _ => {
@@ -322,16 +318,33 @@ pub(super) fn discover(g: &FGraph, root: u32) -> Vec<StepBody> {
     }
     let mut paths = Vec::new();
     let mut pending = vec![(root, None, None)];
+    let mut seen = HashSet::new();
     while let Some((exit, stop, base)) = pending.pop() {
+        if !seen.insert((exit, stop)) {
+            continue;
+        }
         let Some(path) = path(g, exit, stop) else {
+            // A conditional in the turn can also have Head as its
+            // predecessor. Its arms are independent spines. Never take
+            // a window across their fork or include the fork in a body.
+            if let FNode::Effect(Select, xs, Some(pred)) = g.nodes[exit as usize] {
+                if let [_, yes, no] = xs.words()[..] {
+                    if pred < exit && yes < exit && no < exit {
+                        pending.push((yes, Some(pred), base));
+                        pending.push((no, Some(pred), base));
+                        if Some(pred) != stop
+                            && !matches!(g.nodes[pred as usize], FNode::Effect(Head, ..))
+                        {
+                            pending.push((pred, stop, base));
+                        }
+                    }
+                }
+            }
             continue;
         };
         let mut buffer = base;
         for s in &path {
-            if matches!(
-                g.nodes[s.id as usize],
-                FNode::Effect(Open(_) | ZeroWords, ..)
-            ) {
+            if matches!(g.nodes[s.id as usize], FNode::Effect(Open(_), ..)) {
                 buffer = Some(s.id);
             }
             if s.close.is_some() {
@@ -461,6 +474,53 @@ mod tests {
         assert!(find(&text.replace("effect Peek 16 1", "effect Peek 3 1")).is_empty());
         let broken = text.replace("effect Return 29 0", "effect Select 3 1 16 29");
         assert!(find(&broken).is_empty());
+    }
+
+    #[test]
+    fn independent_operands_and_literals_are_numbered_by_use() {
+        let text = "U 4\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\n\
+            effect Peek 3 1\nU 8\nwmul 4 5\nU 3\nwadd 4 7\nwmul 6 8\nwmul 9 4\nwmul 10 4\nwmul 11 4\neffect Put 4 1 12\n\
+            effect Peek 13 1\nU 3\nwadd 14 15\nU 9\nwmul 14 17\nwmul 18 16\nwmul 19 14\nwmul 20 14\nwmul 21 14\neffect Put 14 1 22\n\
+            effect Return 23 0\nO 24\n";
+        let found = find(text);
+        assert!(found
+            .iter()
+            .any(|b| b.params.len() == 1 && b.sites.len() == 2));
+    }
+
+    #[test]
+    fn repeated_fills_keep_the_open_buffer_and_hash_cuts() {
+        let source = runs(2).replace(
+            "effect Peek 16 1",
+            "effect ZeroWords 16 0 1\neffect Peek 17 1",
+        );
+        let mut text = source.lines().take(18).collect::<Vec<_>>().join("\n");
+        text += "\neffect Peek 17 1\nU c\n";
+        for i in 19..29 {
+            text += &format!("wadd {i} 18\n");
+        }
+        text += "effect Put 18 1 29\neffect Return 30 0\nO 31\n";
+        let text = text
+            .replace("wadd 5 4", "hash 5:0:32 4:0:32")
+            .replace("wadd 19 18", "hash 19:0:32 18:0:32");
+        assert!(find(&text)
+            .iter()
+            .any(|b| b.sites.len() == 2 && b.params.len() == 1));
+        assert!(find(&text.replace("19:0:32", "19:0:31")).is_empty());
+    }
+
+    #[test]
+    fn an_inner_choice_at_a_loop_head_keeps_its_two_arms_separate() {
+        let source = runs(2);
+        let mut text = source.lines().take(30).collect::<Vec<_>>().join("\n");
+        text = text
+            .replace("effect ZeroWords 2 0 1", "effect Head 2 0")
+            .replace("effect Peek 16 1", "effect Peek 3 1");
+        text += "\neffect Select 3 1 16 29\neffect Return 3 1\neffect Select 3 1 30 31\nO 32\n";
+        let bodies = find(&text);
+        assert!(bodies
+            .iter()
+            .any(|b| b.sites.iter().map(|s| s.before).eq([3, 3])));
     }
 
     #[test]
