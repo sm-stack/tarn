@@ -530,14 +530,54 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
     }
     let p = parse(&text);
     let mut attempts = 0;
-    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_| {
+    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_, _| {
         attempts += 1;
-        attempts > 1
+        if attempts > 1 {
+            Choice::Keep
+        } else {
+            Choice::Reject
+        }
     });
     assert_eq!(attempts, 2);
 }
 
+#[test]
+fn a_scratch_request_leaves_an_overlapping_ready_helper_eligible() {
+    // The larger helper spans both writes and the live reads.
+    // Its first write is also a complete, independently callable helper.
+    let text = pressure_cases(true, 16, true);
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let first = discover::groups(&p.graph, p.outputs[0], &opt).remove(0);
+    assert!(!Child::compile(&p.graph, first, &opt)
+        .unwrap()
+        .code
+        .under
+        .is_empty());
+    let mut room = [0];
+    let (caller, outline, _) =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room).unwrap();
+    assert!(caller.under.is_empty());
+    assert_eq!(room, [0]);
+    assert_eq!(outline.calls, 2);
+    assert!(outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "))
+        .all(|s| s.split_whitespace().nth(8) == Some("1")));
+}
+
 fn pressure_window(local: bool, live: usize) -> String {
+    pressure_cases(local, live, false)
+}
+
+fn pressure_cases(local: bool, live: usize, overlap: bool) -> String {
     use std::fmt::Write;
     let mut text = String::from(
         "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n",
@@ -548,8 +588,22 @@ fn pressure_window(local: bool, live: usize) -> String {
         let first = text.lines().count();
         if k != 1 {
             writeln!(hints, "PROC HELD 7 {k} 0 {first}").unwrap();
-            writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
-            prev = first + 1;
+            if overlap {
+                writeln!(hints, "PROC HELD 7 {k} 1 {}", first + 1).unwrap();
+                writeln!(hints, "PROC HELD 8 {k} 0 {first}").unwrap();
+                writeln!(
+                    text,
+                    "U {}\nU {}\neffect Put {prev} 1 {first}",
+                    3 + k,
+                    6 + k
+                )
+                .unwrap();
+                writeln!(text, "effect Put {} 1 {}", first + 2, first + 1).unwrap();
+                prev = first + 3;
+            } else {
+                writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
+                prev = first + 1;
+            }
         }
         if (k != 1) == local {
             // No read dies before the last one, so this frame needs
@@ -567,7 +621,7 @@ fn pressure_window(local: bool, live: usize) -> String {
             if k == 1 {
                 writeln!(hints, "PROC ARRAY 3 {} 1 {start}", live + 1).unwrap();
             } else {
-                writeln!(text, "wadd {sum} {first}").unwrap();
+                writeln!(text, "wadd {sum} {}", first + usize::from(overlap)).unwrap();
                 sum += 1;
             }
             writeln!(text, "effect Put {prev} 1 {sum}").unwrap();

@@ -8,7 +8,7 @@ mod witness;
 
 use super::*;
 use crate::graph::Effect::{Carry, Enter, Open};
-use discover::{Group, Interval};
+use discover::{Choice, Group, Interval};
 use steps::{effect, Site};
 use unit::Projection;
 
@@ -394,22 +394,23 @@ impl Structured {
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
         let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-        discover::visit(g, root, opt, |group| {
+        discover::visit(g, root, opt, |group, retry| {
             let fill = group.window.fill;
             let Some(child) = Child::compile(g, group, opt) else {
-                return false;
+                return Choice::Reject;
             };
-            if !child.code.under.is_empty() && (room.is_empty() || old.is_some()) {
-                return false;
+            if !child.code.under.is_empty() {
+                if room.is_empty() || old.is_some() {
+                    return Choice::Reject;
+                }
+                if !retry {
+                    return Choice::Defer;
+                }
             }
             buffers.entry(fill).or_default().push(child);
-            true
+            Choice::Keep
         });
-        // Try the ready subset separately. An otherwise profitable
-        // sibling that needs a redraw must not displace it.
-        for children in buffers.values_mut() {
-            children.sort_by_key(|c| !c.code.under.is_empty());
-        }
+        // Discovery appends scratch-dependent children after all ready ones.
         let mut choices = buffers.values().flat_map(|children| {
             let ready = children.partition_point(|c| c.code.under.is_empty());
             [
