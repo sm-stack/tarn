@@ -3,20 +3,36 @@
 use rustc_hash::FxBuildHasher;
 use std::hash::BuildHasher;
 
-struct Node {
-    start: u32,
-    len: u32,
-    parent: u32,
-    cost: u32,
-    step: u32,
-    hash: u32,
-    stale: bool,
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+#[derive(Default)]
+struct Census {
+    visits: u64,
+    duplicates: u64,
+    relaxations: u64,
+    lengths: u64,
+    inverse: u64,
 }
 
-impl Node {
-    fn stack<'a>(&self, words: &'a [u32]) -> &'a [u32] {
-        &words[self.start as usize..][..self.len as usize]
-    }
+static TOTAL: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+pub fn census() -> [u64; 7] {
+    TOTAL.each_ref().map(|n| n.load(Relaxed))
+}
+
+// The slot points directly at a header. Parent links and breadth-first
+// frontiers still use insertion indices, including superseded nodes.
+const PARENT: usize = 0;
+const COST: usize = 1;
+const STEP: usize = 2;
+const LEN: usize = 3;
+const HASH: usize = 4;
+const HEADER: usize = 5;
+const STALE: u32 = 1 << 31;
+
+fn stack_at(words: &[u32], offset: u32) -> &[u32] {
+    let node = &words[offset as usize..];
+    &node[HEADER..][..(node[LEN] & !STALE) as usize]
 }
 
 /// The parent of the stack a search starts from.
@@ -79,11 +95,15 @@ impl Seen {
     }
 
     /// Reinsert only the cheapest path to each stack.
-    fn grow(&mut self, nodes: &[Node]) {
+    fn grow(&mut self, starts: &[u32], words: &[u32]) {
         self.start(4 * (self.mask + 1));
-        for (k, node) in nodes.iter().enumerate().filter(|(_, node)| !node.stale) {
-            let (at, _) = self.find(node.hash, |_| false);
-            self.set(at, node.hash, k as u32);
+        for &start in starts {
+            let node = &words[start as usize..];
+            if node[LEN] & STALE != 0 {
+                continue;
+            }
+            let (at, _) = self.find(node[HASH], |_| false);
+            self.set(at, node[HASH], start);
         }
     }
 }
@@ -91,17 +111,25 @@ impl Seen {
 #[derive(Default)]
 pub(super) struct Search {
     words: Vec<u32>,
-    nodes: Vec<Node>,
+    starts: Vec<u32>,
     seen: Seen,
     /// Visits since the last batch, including duplicates.
     reached: u64,
+    stats: Option<Census>,
 }
 
 impl Search {
+    pub(super) fn release_large(&mut self) {
+        if self.words.capacity() > 256 * 1024 {
+            *self = Self::default();
+        }
+    }
+
     /// Keep all three buffers across searches to avoid allocator churn.
     pub(super) fn reset(&mut self, start: &[u32]) {
+        self.stats = super::counting().then(Census::default);
         self.words.clear();
-        self.nodes.clear();
+        self.starts.clear();
         self.seen.start(FEW);
         self.visit(start, NONE as usize, 0, 0, false);
         self.count();
@@ -112,13 +140,50 @@ impl Search {
         crate::effort::layouts(std::mem::take(&mut self.reached));
     }
 
+    pub(super) fn measured(&self) {
+        if let Some(c) = &self.stats {
+            for (n, v) in TOTAL.iter().zip([
+                1,
+                c.visits,
+                c.duplicates,
+                c.relaxations,
+                c.lengths,
+                c.inverse,
+                (self.seen.mask + 1) as u64,
+            ]) {
+                n.fetch_add(v, Relaxed);
+            }
+        }
+    }
+
     pub(super) fn len(&self) -> usize {
-        self.nodes.len()
+        self.starts.len()
     }
 
     pub(super) fn get(&self, at: usize) -> Option<(&[u32], u32)> {
-        let node = &self.nodes[at];
-        (!node.stale).then(|| (node.stack(&self.words), node.cost))
+        let offset = self.starts[at];
+        let node = &self.words[offset as usize..];
+        (node[LEN] & STALE == 0).then(|| (stack_at(&self.words, offset), node[COST]))
+    }
+
+    /// A second identical SWAP or undoing a push reaches the parent
+    /// at a strictly greater cost. Charge the visit without probing.
+    pub(super) fn inverse(&mut self, words: usize) {
+        self.reached += 1;
+        if let Some(c) = &mut self.stats {
+            c.visits += 1;
+            c.duplicates += 1;
+            c.lengths += words as u64;
+            c.inverse += 1;
+        }
+    }
+
+    pub(super) fn previous(&self, at: usize) -> (usize, bool) {
+        let node = &self.words[self.starts[at] as usize..];
+        let pushed = node[PARENT] != NONE
+            && self.words[self.starts[node[PARENT] as usize] as usize + LEN] & !STALE
+                < node[LEN] & !STALE;
+        (node[STEP] as usize, pushed)
     }
 
     // A cheaper path supersedes a pending node, but any already recorded
@@ -132,34 +197,40 @@ impl Search {
         relax: bool,
     ) {
         self.reached += 1;
+        if let Some(c) = &mut self.stats {
+            c.visits += 1;
+            c.lengths += stack.len() as u64;
+        }
         let Self {
-            words, nodes, seen, ..
+            words,
+            starts,
+            seen,
+            ..
         } = self;
         let whole = FxBuildHasher.hash_one(stack);
         let hash = (whole ^ whole >> 32) as u32;
-        let next = u32::try_from(nodes.len()).expect("search exceeds the node index range");
-        let (at, old) = seen.find(hash, |k| nodes[k as usize].stack(words) == stack);
+        let next = u32::try_from(words.len()).expect("search exceeds the word index range");
+        let (at, old) = seen.find(hash, |k| stack_at(words, k) == stack);
         if let Some(old) = old {
-            let old = &mut nodes[old as usize];
-            if !relax || old.cost <= cost {
+            if let Some(c) = &mut self.stats {
+                c.duplicates += 1;
+            }
+            let old = &mut words[old as usize..];
+            if !relax || old[COST] <= cost {
                 return;
             }
-            old.stale = true;
+            if let Some(c) = &mut self.stats {
+                c.relaxations += 1;
+            }
+            old[LEN] |= STALE;
         }
         seen.set(at, hash, next);
-        nodes.push(Node {
-            start: u32::try_from(words.len()).expect("a search of fewer than 2^32 words"),
-            len: stack.len() as u32,
-            parent: parent as u32,
-            cost,
-            step: step as u32,
-            hash,
-            stale: false,
-        });
+        starts.push(next);
+        words.extend_from_slice(&[parent as u32, cost, step as u32, stack.len() as u32, hash]);
         words.extend_from_slice(stack);
         // Stale nodes make this a conservative upper bound on occupancy.
-        if 2 * nodes.len() > seen.mask {
-            seen.grow(nodes);
+        if 2 * starts.len() > seen.mask {
+            seen.grow(starts, words);
         }
     }
 
@@ -170,19 +241,26 @@ impl Search {
         mut at: usize,
         loads: &[(u32, usize, u32, Vec<u8>)],
     ) -> (Vec<u32>, u32, Vec<u8>) {
-        let goal = &self.nodes[at];
+        let goal = self.starts[at];
         let mut bytes = Vec::new();
-        while self.nodes[at].parent != NONE {
-            let node = &self.nodes[at];
-            if node.step < 256 {
-                bytes.push(node.step as u8);
-            } else {
-                bytes.extend(loads[node.step as usize - 256].3.iter().rev());
+        loop {
+            let node = &self.words[self.starts[at] as usize..];
+            if node[PARENT] == NONE {
+                break;
             }
-            at = node.parent as usize;
+            if node[STEP] < 256 {
+                bytes.push(node[STEP] as u8);
+            } else {
+                bytes.extend(loads[node[STEP] as usize - 256].3.iter().rev());
+            }
+            at = node[PARENT] as usize;
         }
         bytes.reverse();
-        (goal.stack(&self.words).to_vec(), goal.cost, bytes)
+        (
+            stack_at(&self.words, goal).to_vec(),
+            self.words[goal as usize + COST],
+            bytes,
+        )
     }
 }
 
@@ -258,5 +336,53 @@ mod tests {
         search.visit(&[4, 7], 0, 3, 0x81, false);
         assert_eq!(search.len(), 2);
         assert_eq!(search.result(1, &loads).1, 6);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn arena_matches_reference_paths_including_relaxations_and_limits() {
+    // The reference stores complete stacks and paths. Equality and the
+    // cheapest cost alone decide whether a visit appends a node.
+    let mut random = 31u32;
+    let mut next = || {
+        random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+        random >> 8
+    };
+    let mut search = Search::default();
+    for limit in [10, 2048, 100_000] {
+        let mut seen = std::collections::HashMap::new();
+        let mut nodes = vec![(vec![1], 0u32, vec![])];
+        search.reset(&[1]);
+        seen.insert(vec![1], 0);
+        let mut visits = 0;
+        while nodes.len() < limit {
+            let parent = next() as usize % nodes.len();
+            let mut stack = (0..(next() % 11)).map(|_| next() % 11).collect::<Vec<_>>();
+            if next() % 3 == 0 {
+                stack = nodes[parent].0.clone();
+            }
+            let relax = next() % 2 == 0;
+            let cost = next() % 49;
+            let step = (0x80 + next() % 32) as u8;
+            visits += 1;
+            search.visit(&stack, parent, cost, step as usize, relax);
+            if seen
+                .get(&stack)
+                .is_some_and(|&at| !relax || nodes[at].1 <= cost)
+            {
+                continue;
+            }
+            seen.insert(stack.clone(), nodes.len());
+            let mut path = nodes[parent].2.clone();
+            path.push(step);
+            nodes.push((stack, cost, path));
+        }
+        assert_eq!(search.reached, visits);
+        assert_eq!(search.len(), nodes.len());
+        for (i, node) in nodes.iter().enumerate() {
+            assert_eq!(search.get(i).is_some(), seen[&node.0] == i);
+            assert_eq!(&search.result(i, &[]), node);
+        }
     }
 }

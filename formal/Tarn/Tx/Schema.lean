@@ -10,15 +10,6 @@ open Lean Elab Command Interface
 -- `Error(string)` of a written text, for `throw` and `Core.req`.
 export Surface (stringPayload)
 
-/-- For `who = owner` as a test. Words have this from `Types`. -/
-instance : DecidableEq Address := fun a b =>
-  decidable_of_iff (a.val = b.val) (by cases a; cases b; simp)
-
-/-- Where a struct of `struct!` starts in storage. `S` names the struct, so
-    that a handle of one is no handle of another, and no slot is one. -/
-structure At (S : Type) where
-  base : Nat
-
 def fieldValue (ty : String) (w : Term) : CommandElabM Term := do
   match ty with
   | "bool" => `(decide ($w = 1))

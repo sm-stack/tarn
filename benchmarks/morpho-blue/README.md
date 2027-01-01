@@ -585,8 +585,27 @@ that does.
   with those arguments.
 - `Created.bytecode`: the same of the constructor.
 
-[Spec.lean](src/Spec.lean) adds what the source means, with the same two
-axioms:
+[Spec.lean](src/Spec.lean) lists the public statements and checks their
+axioms together. [Model](src/Spec/Model.lean) defines the readers, calls and
+invariants. The proofs cover [storage steps](src/Spec/Steps.lean),
+[successful calls](src/Spec/Liveness.lean), [invariants](src/Spec/Invariants.lean)
+and [runtime behavior](src/Spec/Runtime.lean).
+
+The premises of `kept`, `solvent`, `nonce_rises`, `owner_stays` and
+`runtime_kept` now name a finite `Site`. The watched market must match the
+site and the current fee recipient must be listed. Each call, including a
+callback, must be `Clean`. This includes `Meets`, so a change of fee
+recipient keeps it on the list. The position checks cover listed accounts
+and the account named in the calldata. They no longer quantify over every
+possible address.
+
+`kept` and its bytecode lift `runtime_kept` preserve all three parts of
+`Sound`. The solvency proof uses the site's asset inequality. For
+`nonce_rises`, a signed update may hit the watched nonce if it increases
+it. Other writes must miss that nonce. For `owner_stays`, writes outside
+the owner slot preserve the owner and the current owner must be excluded
+as a caller. None of these conditional results proves that Keccak-256
+separates the slots.
 
 | Theorem | Says |
 | --- | --- |
@@ -600,7 +619,7 @@ axioms:
 | `authorizationStays` | Whom an account authorizes changes only by its own call or by its signature |
 | `books_fresh`, `books_created`, `lltv_created` | Both sums, the fee and the totals hold in storage that is empty but for the owner, and after the constructor, which enables no limit |
 | `sites_hold`, `lltv_premises` | With a toy hash and the accounts 0 and 1, the premises of these rules hold together, those of `lltvSmallerThanWad` for each `L >= WAD` |
-| `premises_hold` | There is a hash with which every call meets the premises on slots. It is a toy, with which all markets lie at one slot and all positions at another, so this shows that the premises do not contradict each other and nothing of Keccak-256 |
+| `premises_hold` | One concrete call, state, watch and site satisfy the joint premises under a toy hash, including the fee recipient condition |
 | `borrow_premises` | One state in which all premises of `borrow_goes` hold together, with the same toy hash: 100 tokens supplied, 50 borrowed, and a loan of one more goes through |
 | `owner_only` | `setOwner`, `setFeeRecipient`, `enableIrm`, `enableLltv` and `setFee` revert with "not owner" for everybody else |
 | `strangers` | `withdraw`, `borrow` and `withdrawCollateral` never return for a caller that the account has not authorized |
@@ -633,7 +652,7 @@ These differences hold for every row of the first table:
 - Ours hold through every call that a callee makes back, to any depth, under
   `Reentered`. Each of those calls has to be `Meets` too, and `Stranger` for the
   rules about an account.
-- That slots differ is a premise here (`Site.Apart`, `Meets`, for one market and
+- That slots differ is a premise here (`SlotsApart w.spans`, `Meets`, for one market and
   a finite list of accounts). Their specs have no such premise.
 - Theirs quantify over all markets and accounts at once. Ours take any one
   market, and accounts that are on the list.
@@ -648,7 +667,7 @@ These differences hold for every row of the first table:
 | ConsistentState `userCannotLoseSupplyShares`, `userCannotGainBorrowShares` | The same names | Nothing more |
 | ConsistentState `userCannotLoseCollateralExceptLiquidate` | `userCannotLoseCollateral` | Theirs leaves `liquidate` out. Ours has it where it names another account |
 | ConsistentState `userWithoutBorrowCannotLoseCollateral` | The same name | Ours adds that the account still owes nothing |
-| ConsistentState `nonceCannotDecrease` | `nonce_rises` | Ours is weaker: the nonce never falls. Theirs is that one call raises it by one at most. The premises are `Clean`, not `Meets` |
+| ConsistentState `nonceCannotDecrease` | `nonce_rises` | Ours is weaker: the nonce never falls. Theirs is that one call raises it by one at most. `Clean` includes `Meets` and the finite checks for the watched nonce |
 
 These are claims about one call of one method. They need no `Site`:
 
@@ -713,7 +732,7 @@ storage only by calling Morpho is proved.
 [These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
 state the theorem in full. Its premises:
 
-- `Apart`: the watched slots are distinct, and the owner is in none of them.
+- `SlotsApart w.spans` separates the owner slot from the other ranges and those ranges from one another.
   They are those of the market, of the accounts on a finite list, of the fee
   recipient and of the watched flags.
 - `Meets`, of every message to Morpho inside: its calldata names an account on
@@ -757,7 +776,7 @@ What it does not say:
   For the totals, the sums, the fee and the limits `solid_upheld` needs no such
   assumption in EthLib, under [the premises above](#in-ethereums-ethlib). The
   others have no such theorem yet.
-- That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean` or
+- That the slots at hand are distinct is a hypothesis, expressed by `SlotsApart w.spans`, `Watch.Apart` where applicable, and `Clean` or
   `Meets`, which is also asked of each call that comes back in. The hash is a
   parameter of the model and no theorem speaks of Keccak-256 itself.
 - The invariants are about the totals that Morpho writes down. That Morpho holds

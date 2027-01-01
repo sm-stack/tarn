@@ -4,7 +4,7 @@
    calldata with value too. encodedCall covers
    the handler's returned word list. String ABI encoding is proved separately
    by comparing those bytes with SolidityABI.encodeTuple. -/
-import Tarn.Tx.Actions
+import Tarn.Tx.Typed
 import Tarn.Surface.Dispatch
 
 namespace Tarn.Tx.External
@@ -59,7 +59,7 @@ def param : Scalar → ABI.AbiParam
   | .tuple ts => .tuple ts 1 true
   | .array t => .tail (some t) false
 
-def small (x : Fp 256) : U256 := ⟨x.val,Nat.lt_trans x.bound (by decide)⟩
+def small (x : Fp 256) : U256 := ⟨x.val,Kernel.byte_lt x.bound⟩
 
 /-- A decoded `uint` of `bits` bits. -/
 def narrow {bits : Nat} (fits : 2^bits ≤ 2^256) (x : Fp (2^bits)) : U256 := ⟨x.val,Nat.lt_of_lt_of_le x.bound fits⟩

@@ -5,21 +5,105 @@
 use super::{lake, lake_guard, tarn};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
+/// Stand in for Lake and select the native exporter with a large Main.
+fn fake_exporter(script: &str) -> (tempfile::TempDir, std::process::Command) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let src = root.join("src");
+    fs::create_dir_all(src.join(".lake/build/lib/lean")).unwrap();
+    fs::File::create(src.join(".lake/build/lib/lean/Main.olean")).unwrap().set_len(16 << 20).unwrap();
+    fs::write(root.join("Tarn.toml"), "name = 'sample'\nentry = 'dispatch'\n").unwrap();
+    fs::write(src.join("lakefile.toml"), "name = 'sample'\n").unwrap();
+    fs::write(src.join("lean-toolchain"), include_str!("../../formal/lean-toolchain")).unwrap();
+    let lake = root.join("lake");
+    fs::write(&lake, script).unwrap();
+    fs::set_permissions(lake, fs::Permissions::from_mode(0o755)).unwrap();
+    let paths = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tarn"));
+    command.current_dir(root).env("PATH", path);
+    (tmp, command)
+}
+
+#[test]
+fn refused_scout_split_retries_the_monolith_once() {
+    // Force an overestimate. A failed router leaves bytes that the
+    // unscouted export must replace before installing a witness.
+    let run = |mode: &str, failure: &str, success: bool| {
+        let (tmp, mut command) = fake_exporter(r#"#!/bin/sh
+case "$*" in
+  *Entry.lean) echo 'Tarn entry table' ;;
+  *'build +Main'*|*'build TxExport'|*'build +Tarn.Tx.Splitting'*) ;;
+  *'env .lake/build/bin/TxExport '*)
+    : > ../out/Embedded.hex
+    echo graph > ../out/Witness.graph
+    : > ../out/Witness.lean
+    case "$*" in
+      *'--small 1'*)
+        echo "size ${TARN_FULL_SEARCH:-0}" >> ../exports
+        echo 000000000000000000 > ../out/Witness.hex
+        echo 'size layout'
+        echo 'blocks 1' ;;
+      *'--scout '*)
+        echo scout >> ../exports
+        if test "$MODE" = region; then
+          echo 000000000000000000000000 > ../out/Witness.hex
+          echo '  [region] not kept: scout 12 B over 10 B'
+        else
+          echo '12 10 12' > ../out/Witness.scout
+          echo '  [split] scout 12 B over 10 B'
+        fi ;;
+      *)
+        test "$TARN_FULL_SEARCH" = 1 && test ! -e ../out/Witness.scout || exit 2
+        test "$MODE" = size || test ! -e ../out/Witness.hex || exit 2
+        echo full >> ../exports
+        if test "$MODE" = over; then echo 000000000000000000000000; else echo 00; fi > ../out/Witness.hex
+        echo recovered
+        echo 'blocks 1' ;;
+    esac ;;
+  *'--run .lake/TxSplit.lean '*)
+    echo "split ${TARN_FULL_SEARCH:-0}" >> ../exports
+    echo ff > ../out/Witness.hex
+    echo "uncaught exception: $FAILURE" >&2
+    exit 1 ;;
+  *) echo "unexpected Lake command $*" >&2; exit 2 ;;
+esac
+"#);
+        command.env_remove("TARN_FULL_SEARCH").env("TARN_SPLIT_LIMIT", "8").env("MODE", mode).env("FAILURE", failure)
+            .args(["build", "--no-verify"]);
+        if mode == "size" { command.args(["--opt", "size"]); }
+        let output = command.output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), success, "{mode}: {log}");
+        let bytes = tmp.path().join("out/Witness.hex");
+        if success {
+            assert_eq!(fs::read_to_string(bytes).unwrap().trim(), "00");
+            let trace = fs::read_to_string(tmp.path().join("out/Witness.trace")).unwrap();
+            assert!(trace.ends_with("recovered\nblocks 1\n") && !trace.contains("scout"), "{trace}");
+            assert!(!tmp.path().join("out/facets.json").exists());
+        } else {
+            assert!(!bytes.exists() && log.contains(failure), "{log}");
+        }
+        fs::read_to_string(tmp.path().join("exports")).unwrap()
+    };
+
+    // Both early exits get a second chance. A real failure gets none.
+    assert_eq!(run("witness", "tarn: the router has 12 B with no method left to move, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    assert_eq!(run("region", "a facet of one method has 15 B, and a code may have 8", true), "scout\nsplit 0\nfull\n");
+    // Size misses by one byte both times. Gas only fits after the refused split.
+    assert_eq!(run("size", "no router within the limit", true), "size 0\nscout\nsplit 0\nsize 1\nfull\n");
+    assert_eq!(run("over", "no router within the limit", false), "scout\nsplit 0\nfull\nsplit 1\n");
+    for why in ["the optimizer exited with 2, asked for Witness", "the optimizer exited with 101, asked for Facet0",
+            "the optimizer exited with 137, asked for Witness", "cannot open Witness.price"] {
+        assert_eq!(run("witness", why, false), "scout\nsplit 0\n");
+    }
+}
+
 #[test]
 fn bounded_turns_only_retry_a_layout_refusal() {
     // Stand in for Lake so the failure occurs only on the second export.
-    // A large Main selects the native driver even for this tiny fixture.
     let run = |failure: &str, strict: bool, success: bool| {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let src = root.join("src");
-        fs::create_dir_all(src.join(".lake/build/lib/lean")).unwrap();
-        fs::File::create(src.join(".lake/build/lib/lean/Main.olean")).unwrap().set_len(16 << 20).unwrap();
-        fs::write(root.join("Tarn.toml"), "name = 'sample'\nentry = 'dispatch'\n").unwrap();
-        fs::write(src.join("lakefile.toml"), "name = 'sample'\n").unwrap();
-        fs::write(src.join("lean-toolchain"), include_str!("../../formal/lean-toolchain")).unwrap();
-        let lake = root.join("lake");
-        fs::write(&lake, r#"#!/bin/sh
+        let (tmp, mut command) = fake_exporter(r#"#!/bin/sh
 case "$*" in
   *Entry.lean) echo 'Tarn entry table' ;;
   *'build +Main'*) echo '[turns] linked dispatch' ;;
@@ -48,12 +132,9 @@ case "$*" in
     echo 'blocks 1' ;;
   *) echo "unexpected Lake command $*" >&2; exit 2 ;;
 esac
-"#).unwrap();
-        fs::set_permissions(lake, fs::Permissions::from_mode(0o755)).unwrap();
-        let paths = std::env::var_os("PATH").unwrap();
-        let path = std::env::join_paths([root.to_owned()].into_iter().chain(std::env::split_paths(&paths))).unwrap();
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(root)
-            .env("PATH", path).env("FAILURE", failure).env("TARN_STRICT_TRIALS", if strict { "1" } else { "0" })
+"#);
+        let root = tmp.path();
+        let out = command.env("FAILURE", failure).env("TARN_STRICT_TRIALS", if strict { "1" } else { "0" })
             .args(["build", "--no-verify"]).output().unwrap();
         let log = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.success(), success, "{failure}: {log}");

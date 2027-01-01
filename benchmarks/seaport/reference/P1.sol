@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-// The code of Seaport 1.6 behind the methods of its basic-order path, and
-// nothing else of it. Each method has the body that `Consideration.sol` gives
+// The code of Seaport 1.6 behind the methods that Main.lean has, and nothing
+// else of it. Each method has the body that `Consideration.sol` gives
 // it, and the name is that of `Seaport.sol`. All that they call is the original,
 // unchanged. The full contract is compared as well.
 import {BasicOrderFulfiller} from "seaport-core/src/lib/BasicOrderFulfiller.sol";
-import {BasicOrderParameters} from "seaport-types/src/lib/ConsiderationStructs.sol";
+import {BasicOrderParameters, Order, OrderComponents} from "seaport-types/src/lib/ConsiderationStructs.sol";
+import {CalldataPointer, CalldataStart} from "seaport-types/src/helpers/PointerLibraries.sol";
+import {OrderParameters_counter_offset} from "seaport-types/src/lib/ConsiderationConstants.sol";
 
 contract SeaportP1 is BasicOrderFulfiller {
     constructor(address conduitController) BasicOrderFulfiller(conduitController) {}
@@ -25,6 +27,22 @@ contract SeaportP1 is BasicOrderFulfiller {
         returns (bool fulfilled)
     {
         fulfilled = _validateAndFulfillBasicOrder();
+    }
+
+    function cancel(OrderComponents[] calldata orders) external returns (bool cancelled) {
+        cancelled = _cancel(orders);
+    }
+
+    function validate(Order[] calldata) external returns (bool) {
+        return _validate(_toOrdersReturnType(_decodeOrders)(CalldataStart.pptr()));
+    }
+
+    function getOrderHash(OrderComponents calldata) external view returns (bytes32 orderHash) {
+        CalldataPointer orderPointer = CalldataStart.pptr();
+        orderHash = _deriveOrderHash(
+            _toOrderParametersReturnType(_decodeOrderComponentsAsOrderParameters)(orderPointer),
+            orderPointer.offset(OrderParameters_counter_offset).readUint256()
+        );
     }
 
     function incrementCounter() external returns (uint256 newCounter) {

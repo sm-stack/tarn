@@ -104,7 +104,7 @@ private def plan : CommandElabM (Array (Array Scheduled)) := do
   let env ← getEnv
   -- A shared interface may already have discharged its own obligations.
   return partition limit ((jobs.getState env).filter fun j =>
-    j.space == space && j.budget == limit && !env.contains (space ++ j.name))
+    j.weight != 0 && j.space == space && j.budget == limit && !env.contains (space ++ j.name))
 
 def savePath (name : Name) (c : Syntax) : CommandElabM Unit := do
   if ← fanout then
@@ -171,13 +171,19 @@ private def declares (c : Syntax) : Option Name :=
   if ["kernel_rfl", "kernel_all", "kernel_part"].any c[0].isToken then some c[1].getId
   else (c.find? (·.isOfKind ``Parser.Command.declId)).map (·[0].getId)
 
+/-- Only join commands have zero weight. Partition the checks independently.
+    Store syntax only, never an unchecked declaration. -/
+private def record (name : Name) (c : Syntax) : CommandElabM Unit := do
+  let t : Scheduled := ⟨← getCurrNamespace,name,.basic,0,← budget,.command c⟩
+  modifyEnv fun env => jobs.addEntry env t
+
 def obligation (kind : Kind) (size : Nat) (c : Syntax) : CommandElabM Unit := do
   match declares c with
   | some name =>
     if (c.find? (·.isToken "def")).isSome then
       if ← missing name then elabCommand c
     else schedule name (.command c) kind size
-  | none => unless ← fanout do elabCommand c
+  | none => if ← fanout then record .anonymous c else elabCommand c
 
 def weighted (weight : Nat) := obligation .page weight
 
@@ -185,6 +191,26 @@ def run (c : Syntax) : CommandElabM Unit := obligation .basic 1 c
 
 /-- Glue terms can mention sibling proofs, so only the join elaborates them. -/
 def glue (c : Syntax) : CommandElabM Unit := do
-  unless ← fanout do run c
+  if ← fanout then record .anonymous c else run c
+
+/-- End the data traversal with the arguments of this particular join.
+    The public claim is still constructed from the line in Statements. -/
+def finish (args : Array Name) (large : Bool) (proof : Term) : CommandElabM Unit := do
+  let ids := Syntax.node .none `tarn.args (args.map fun x => (mkIdent x).raw)
+  let flag := (mkIdent (if large then `large else `small)).raw
+  record `tarn.claim (.node .none `tarn.claim #[ids,flag,proof.raw])
+
+def joinProof (args : Array Name) : CommandElabM (Option (Bool × Term)) := do
+  if ← fanout then return none
+  let space ← getCurrNamespace
+  let steps := (jobs.getState (← getEnv)).filter fun t => t.space == space && t.weight == 0
+  let some last := steps.back? | return none
+  let stale := m!"the recorded checks for {space} do not match this entry and its names; run tarn build again"
+  let .command c := last.job | throwError stale
+  unless last.name == `tarn.claim && c.isOfKind `tarn.claim && c.getNumArgs == 3 &&
+      c[0].getArgs.map Syntax.getId == args && [`small,`large].contains c[1].getId &&
+      steps.pop.all (·.name.isAnonymous) do throwError stale
+  for t in steps.pop do t.job.run
+  return some (c[1].getId == `large,⟨c[2]⟩)
 
 end Tarn.Tx.DAG.Resume

@@ -49,6 +49,7 @@ pub(super) struct Kept {
 }
 
 thread_local! {
+    static SCRATCH: RefCell<(Vec<u8>, Vec<u32>)> = const { RefCell::new((Vec::new(),Vec::new())) };
     static KEPT: RefCell<Kept> = RefCell::default();
 }
 
@@ -200,7 +201,7 @@ pub(super) fn record(asked: Option<&Repeat>, start: &[u32], op: &Op, need: &[u32
     COUNTS.with_borrow_mut(|counts| {
         let Some(counts) = counts else { return };
         counts.calls += 1;
-        let compact = asked.map(|r| r.key.clone()).or_else(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem).map(|r| r.key));
+        let compact = asked.map(|r| r.key.clone()).or_else(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem).map(|mut r| std::mem::take(&mut r.key)));
         let mut key = match compact {
             Some(mut key) => { key.push(0); key }
             None => {
@@ -218,11 +219,20 @@ pub(super) fn record(asked: Option<&Repeat>, start: &[u32], op: &Op, need: &[u32
     });
 }
 
+impl Drop for Repeat<'_> {
+    fn drop(&mut self) {
+        self.key.clear();
+        self.names.clear();
+        SCRATCH.set((std::mem::take(&mut self.key),std::mem::take(&mut self.names)));
+    }
+}
+
 impl<'a> Repeat<'a> {
     /// None where there are too many values for a byte each.
     pub(super) fn new(start: &'a [u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Option<Self> {
-        let mut names: Vec<u32> = Vec::with_capacity(start.len());
-        let mut key = Vec::with_capacity(64 + 2 * (start.len() + op.req.len()) + 40 * op.imms.len());
+        let (mut key, mut names) = SCRATCH.take();
+        names.reserve(start.len());
+        key.reserve(64 + 2 * (start.len() + op.req.len()) + 40 * op.imms.len());
         let runs = if opt.objects { u64::MAX } else { opt.runs };
         for number in [opt.max_moves, opt.slack, opt.max_swap, opt.reach, opt.kept_from, start.len(), op.req.len(), op.imms.len()] {
             key.extend(u32::try_from(number).ok()?.to_le_bytes());
@@ -271,7 +281,10 @@ impl<'a> Repeat<'a> {
                     Some(k) => IMM | u32::from(k),
                     None => self.names[s as usize],
                 });
-                (self.start[..found.prefix].iter().copied().chain(stack).collect(), cost, next(len).to_vec())
+                let mut words = Vec::with_capacity(found.prefix + slots as usize);
+                words.extend_from_slice(&self.start[..found.prefix]);
+                words.extend(stack);
+                (words, cost, next(len).to_vec())
             });
             Some((Some(each.collect()), found.work))
         })
@@ -283,7 +296,7 @@ impl<'a> Repeat<'a> {
             KEPT.with_borrow_mut(|kept| {
                 if kept.miss_size + size <= ROOM {
                     kept.miss_size += size;
-                    kept.misses.insert(self.key.into(), (work, layouts));
+                    kept.misses.insert(self.key.as_slice().into(), (work, layouts));
                 }
             });
             return;
@@ -309,7 +322,7 @@ impl<'a> Repeat<'a> {
         KEPT.with_borrow_mut(|kept| {
             if kept.size + size <= ROOM {
                 kept.size += size;
-                kept.found.insert(self.key.into(), answer);
+                kept.found.insert(self.key.as_slice().into(), answer);
             }
         });
     }

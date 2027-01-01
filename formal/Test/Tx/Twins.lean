@@ -7,6 +7,10 @@ import Tarn.Tx.Generate
 namespace Test.Tx.Twins
 open Tarn Tarn.Tx.DAG Tarn.Kernel
 
+-- An ABI check can discard the value of an unrestricted field. Its
+-- source read still needs a fact, even when only the offset was lowered.
+#guard (propose [.num 4, .read 0] "U 4\nread 0" "U 4" "0 lit 4 |").isOk
+
 /-- The first word of the calldata, 100, and their sum both ways round. -/
 private def nodes : Witness := ⟨[.word 0,.num 100,.op .add [0,1],.op .add [1,0]],[],[],[],[],[]⟩
 

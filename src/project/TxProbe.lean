@@ -743,4 +743,10 @@ def inspect (root : Name) (target := Name.anonymous) : IO Unit := do
   let env ← load root
   abi env (← closure env root) target
 
+def «interface» (target : Name) (create : Option Name) : IO Unit := do
+  let env ← load `Main
+  let modules ← closure env `Main
+  abi env modules target
+  solidity env modules target create
+
 end TxProbe

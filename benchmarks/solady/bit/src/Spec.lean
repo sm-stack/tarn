@@ -4,6 +4,7 @@
    what BitProof.lean says of the source. Of `countZeroBytes`, `reverseBits`,
    `reverseBytes`, `commonNibblePrefix` and `commonBytePrefix` nothing is said
    but that the bytes are the source (`Verified.bytecode`). -/
+import Tarn.Tx.Spec.Axioms
 import Statements
 import BitProof
 import Encoded
@@ -103,22 +104,9 @@ theorem commonBitPrefix (x y : U256) (cd : TxCall) (s : Own) (free : cd.value = 
   rw [run, ← eq]
   rfl
 
-/-- info: 'Spec.fls' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.fls
-
-/-- info: 'Spec.clz' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.clz
-
-/-- info: 'Spec.ffs' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.ffs
-
-/-- info: 'Spec.popCount' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.popCount
-
-/-- info: 'Spec.isPo2' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.isPo2
-
-/-- info: 'Spec.commonBitPrefix' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.commonBitPrefix
-
 end Spec
+
+axioms_within [propext, Quot.sound] for
+  Spec.selectors Spec.fls Spec.clz
+  Spec.ffs Spec.popCount Spec.isPo2
+  Spec.commonBitPrefix

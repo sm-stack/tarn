@@ -7,7 +7,7 @@ import Tarn.Tx.Dispatch
 import Tarn.Proof.AbiWords
 
 namespace Encoded
-open Tarn hiding dispatch
+open Tarn
 open Tarn.Tx SolidityABI
 
 private theorem body (x : U256) : ABI.AbiParam.body .uint256 (.num x.val) = be 32 x.val :=

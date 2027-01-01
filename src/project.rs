@@ -85,6 +85,8 @@ struct Project {
     raw: bool,
     #[serde(skip)]
     fast: bool,
+    #[serde(skip)]
+    cache: Option<cache::Cache>,
     /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
     /// that one module can import the witnesses of several projects.
     namespace: Option<String>,
@@ -365,36 +367,7 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn host_ram_bytes() -> Option<u64> {
-    #[cfg(target_os = "macos")]
-    {
-        let output = Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .output()
-            .ok()?;
-        if output.status.success() {
-            return std::str::from_utf8(&output.stdout)
-                .ok()?
-                .trim()
-                .parse()
-                .ok();
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mem = fs::read_to_string("/proc/meminfo").ok()?;
-        let total = mem.lines().find_map(|s| s.strip_prefix("MemTotal:"))?;
-        return total
-            .trim()
-            .strip_suffix("kB")?
-            .trim()
-            .parse::<u64>()
-            .ok()?
-            .checked_mul(1024);
-    }
-    #[cfg(not(target_os = "linux"))]
-    None
-}
+use tarn::codegen::slots::host_ram_bytes;
 
 /// One Lean job for every 8 GiB, since a large proof takes up to about 4 and
 /// a build is not the only thing in memory. Two where the size is unknown.
@@ -572,6 +545,7 @@ fn execute(args: &[String]) -> Result<()> {
 
 pub fn run(args: &[String]) {
     // Before any thread or child of this process.
+    parts::jobs();
     if env::var_os("LEAN_NUM_THREADS").is_none() {
         env::set_var("LEAN_NUM_THREADS", lean_threads(cpus()).to_string());
     }

@@ -1,7 +1,7 @@
 import Tarn.Prelude
 import Tarn.Precompiles
 import Tarn.Tx.Constructor
-import Tarn.Tx.Std
+import Tarn.Tx.StdInline
 
 namespace Tarn.Surface
 export Tarn.Tx (View Tx)

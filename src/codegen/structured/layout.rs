@@ -321,6 +321,13 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         _ => { uncached = analyze()?; &uncached }
     };
 
+    // Only the ordered root has one immutable graph and placement throughout
+    // the search. Counted bodies, functions and spill replays have their own.
+    let arm_cache = frame.cache.filter(|_| direct_returns && low.loops.is_empty()
+        && spill.is_empty() && function.is_none() && turn.is_none() && scout.is_none()
+        && !variant.shared && opt.limit == u64::MAX && opt.array_base == 0
+        && frame.analysis.is_some_and(|a| a.tree.get().is_some_and(|t|
+            t.as_ref().is_ok_and(|tree| std::ptr::eq(tree, low)))));
     let heat = Heat::for_frame(frame, places, opt, turns, region, arms);
     // Everything every path needs first: p, the wide constants, those inputs.
     let mut prologue = b.pins(0..0);
@@ -901,6 +908,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let forms = crate::codegen::options::arm_options(opt);
     let mended: Vec<Options> = std::iter::once(opt).chain(forms.iter()).map(crate::codegen::options::by_memory).collect();
     let mut e = Emitter {
+        arm_cache: arm_cache.map(|cache| (cache, original.0)),
         caches,
         heat,
         forms: &forms,

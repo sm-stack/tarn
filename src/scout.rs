@@ -5,7 +5,7 @@
 //! Keep the full search if any probe is close to fitting or none succeeds.
 //! The only outputs of an early split are size estimates for the router.
 
-use super::{codegen, fit_limit, for_split, given_graph, Copies, Kernel, Phase};
+use super::{codegen, fit_limit, for_split, given_graph, loop_algebra, Copies, Kernel, Phase};
 use tarn::codegen::{Objective, Structured, Unshared};
 use tarn::graph::Parts;
 
@@ -72,7 +72,7 @@ impl Scout {
         if self.checked.set(()).is_err() || first.is_some_and(|bytes| bytes <= Cutoffs::of(opt).shared) { return; }
         let said = Parts::apart(|| run(kernel, &self.path, None, opt, self.share))
             .unwrap_or_else(|why| super::refuse(format!("cannot start a thread: {why}")));
-        if self.write(&said, opt) { std::process::exit(0); }
+        if self.write(&said, opt) { tarn::store::flush(); std::process::exit(0); }
     }
 
     /// `<name>.scout` of a code that is too large, for TxExport.lean and
@@ -102,16 +102,21 @@ fn entered(path: &str, region: &str, opt: &codegen::Options, share: Copies) -> S
     run(&kernel, path, Some(region), opt, share)
 }
 
+/// TxExport strips --scout before comparing regions. A recovery export
+/// must also bypass this independent probe in the child optimizer.
+pub const FULL_SEARCH: &str = "TARN_FULL_SEARCH";
+pub const SKIPPED_REGION: &str = "  [region] not kept: scout ";
+
 /// An oversized incumbent only warrants a probe. The region may bring it
 /// within reach. Keep the full search on an inconclusive probe and isolate
 /// its caches so even work-based scheduling decisions stay unchanged.
 pub fn far_region(path: &str, region: &str, bytes: usize, opt: &codegen::Options, share: Copies) -> bool {
     let opt = &codegen::Options { scout: opt.fit, ..*opt };
-    if opt.fit == 0 || bytes <= Cutoffs::of(opt).shared { return false; }
+    if opt.fit == 0 || bytes <= Cutoffs::of(opt).shared || std::env::var(FULL_SEARCH).as_deref() == Ok("1") { return false; }
     let said = Parts::apart(|| entered(path, region, opt, share))
         .unwrap_or_else(|why| super::refuse(format!("cannot start a thread: {why}")));
     let Said::Over { least, .. } = said else { return false };
-    println!("  [region] not kept: scout {least} B over {} B", Cutoffs::of(opt).shared);
+    println!("{SKIPPED_REGION}{least} B over {} B", Cutoffs::of(opt).shared);
     true
 }
 
@@ -149,7 +154,8 @@ fn layouts(kernel: &Kernel, words: &str, opt: &codegen::Options, take: &mut impl
 fn both(kernel: &Kernel, path: &str, opt: &codegen::Options, share: Copies, mut take: impl FnMut(&str, Structured) -> bool) {
     if !layouts(kernel, "", opt, &mut take) || !share.simplify || !tarn::simplify::eligible(&kernel.source) { return; }
     let mut other = given_graph(path);
-    if tarn::simplify::rewrite_inner(&mut other, false, false, share.algebra).is_empty() { return; }
+    let algebra = loop_algebra(&other, share.algebra);
+    if tarn::simplify::rewrite_inner(&mut other, false, false, algebra).is_empty() { return; }
     if let Ok(other) = Kernel::try_of(other, share) { layouts(&other, "simplified, ", opt, &mut take); }
 }
 

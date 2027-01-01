@@ -44,7 +44,7 @@ impl Key {
             return Ok(key.clone());
         }
         let mut key = Key::default();
-        key.add(fs::read(own_exe()?)?);
+        key.0.update(fs::read(own_exe()?)?);
         let _ = HASH.set(key.clone());
         Ok(key)
     }
@@ -102,4 +102,140 @@ mod tests {
         fs::remove_file(dir.join("other")).unwrap();
         assert!(!key(b"fast").matches(&stamp));
     }
+}
+
+/// One shared lease for the whole build, including all Lake subprocesses.
+pub(super) struct Cache {
+    pub epoch: PathBuf,
+    pub warm: bool,
+    lock: fs::File,
+}
+
+pub(super) fn configure(command: &mut Command, cache: Option<&Cache>) {
+    for key in ["TARN_CACHE", "TARN_CACHE_RECORD", "TARN_BOUNDS", "TARN_FACETS_WARM", "TARN_FACETS_RECORD"] {
+        command.env_remove(key);
+    }
+    if let Some(cache) = cache {
+        command.env("TARN_CACHE", &cache.epoch).env("TARN_BOUNDS", cache.epoch.join("bounds"));
+    }
+}
+
+fn entries(path: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(path).into_iter().flatten().flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink())).map(|e| e.path())
+}
+
+fn size(path: &Path) -> u64 {
+    if path.is_dir() { entries(path).map(|p| size(&p)).sum() }
+    else { path.metadata().map_or(0, |m| m.len()) }
+}
+
+fn epochs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = entries(root).filter(|p| p.is_dir() && p.file_name().and_then(|s| s.to_str())
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))).collect();
+    dirs.sort_by_cached_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
+    dirs
+}
+
+pub(super) fn describe(root: &Path) {
+    println!("  Cache {} ({} bytes)", root.display(), size(root));
+    for dir in epochs(root) { println!("    {}", dir.display()); }
+}
+
+impl Cache {
+    pub fn open(project: &Path) -> Result<Self> {
+        let root = project.join(".tarn/cache");
+        fs::create_dir_all(&root)?;
+        let lock = fs::File::options().create(true).append(true).open(root.join("lock"))?;
+        lock.lock_shared()?;
+        let epoch = root.join(&Key::compiler()?.digest()[..16]);
+        fs::create_dir_all(&epoch)?;
+        let _ = fs::File::open(&epoch).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        Ok(Self { epoch, lock, warm: false })
+    }
+
+    fn collect(&self, cap: u64) {
+        let Some(root) = self.epoch.parent() else { return };
+        for dir in epochs(root).into_iter().filter(|d| *d != self.epoch).skip(1) {
+            let _ = fs::remove_dir_all(dir);
+        }
+        let mut files = Vec::new();
+        for tier in ["stretch", "arms", "bounds", "codes"] {
+            let path = self.epoch.join(tier);
+            if path.is_symlink() { continue; }
+            for file in entries(&path) {
+                if file.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".")) {
+                    discard(&file);
+                } else {
+                    files.push(file);
+                }
+            }
+        }
+        let mut total = size(&self.epoch);
+        if total > cap {
+            files.sort_by_cached_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+            for path in files {
+                let n = size(&path);
+                if discard(&path) { total = total.saturating_sub(n); }
+                if total <= cap / 4 * 3 { break; }
+            }
+        }
+        // Bound the input to compaction even after a large fanout build.
+        let stretch = self.epoch.join("stretch");
+        if !stretch.is_symlink() { tarn::store::collect(&stretch); }
+    }
+}
+
+fn discard(path: &Path) -> bool {
+    if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }.is_ok()
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        if self.lock.unlock().is_ok() && self.lock.try_lock().is_ok() {
+            let mb = env::var("TARN_CACHE_MAX_MB").ok().and_then(|n| n.parse::<u64>().ok()).unwrap_or(512);
+            self.collect(mb.saturating_mul(1 << 20));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_cache_stays_under_its_cap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::open(tmp.path()).unwrap();
+    let root = cache.epoch.parent().unwrap();
+    for epoch in ["1234567890abcdef", "aaaaaaaaaaaaaaaa"] {
+        fs::create_dir(root.join(epoch)).unwrap();
+    }
+    let codes = cache.epoch.join("codes");
+    for i in 0..6 {
+        let dir = codes.join(i.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("data"), vec![0; 300000]).unwrap();
+    }
+    cache.collect(1 << 20);
+    assert!(size(&cache.epoch) <= 768 << 10);
+    assert_eq!(epochs(root).len(), 2);
+    assert!(cache.epoch.exists());
+}
+
+#[test]
+fn another_compiler_reads_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join(".tarn/cache");
+    let other = root.join("1234567890abcdef");
+    fs::create_dir_all(other.join("codes")).unwrap();
+    fs::write(other.join("codes/old"), "unrelated compiler").unwrap();
+    fs::File::open(&other).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    fs::create_dir(root.join("abcdef1234567890")).unwrap();
+    let cache = Cache::open(tmp.path()).unwrap();
+    assert_ne!(cache.epoch, other);
+    assert!(!cache.epoch.join("codes").exists());
+    let mut cmd = Command::new("tarn");
+    configure(&mut cmd, Some(&cache));
+    let (_, path) = cmd.get_envs().find(|(k, _)| *k == "TARN_CACHE").unwrap();
+    assert_eq!(path, Some(cache.epoch.as_os_str()));
+    drop(cache);
+    assert!(!other.exists());
 }

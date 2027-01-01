@@ -286,7 +286,18 @@ impl Parts {
     }
 
     pub(super) fn restore(&self) -> Result<()> {
-        if inline(&self.witness) { return Ok(()); }
+        if inline(&self.witness) {
+            // A proof-only build can follow a correction of the block names
+            // in Statements. Refresh only the exact generated command, just
+            // as for Data below. An audit checks the original file instead.
+            let file = audit::module_path(&self.witness);
+            let text = fs::read_to_string(&file)?;
+            if self.inline_body(&text).is_err() {
+                let updated = self.relabel(&text)?;
+                write_changed(&file.to_string_lossy(), &updated)?;
+            }
+            return Ok(());
+        }
         if !self.bundle.is_empty() {
             if packed::built() || returning_hub() { staged::write(&self.witness, &self.entry)?; }
             for proof in &self.bundle {
@@ -299,6 +310,21 @@ impl Parts {
             self.write(i)?;
         }
         Ok(())
+    }
+
+    fn relabel(&self, text: &str) -> Result<String> {
+        let invalid = || "unexpected proof data command. Run tarn build again";
+        let close = format!("\nend {}\n", self.space);
+        let marker = tail(&self.space, &self.entry, "");
+        let open = marker.strip_suffix(&close).unwrap();
+        let (body, suffix) = text.rsplit_once(open).ok_or_else(invalid)?;
+        let old = suffix.strip_suffix(&close).ok_or_else(invalid)?;
+        let list = old.strip_prefix(" [").and_then(|s| s.strip_suffix(']'));
+        if !body.starts_with(INLINE) || !old.is_empty() && !list.is_some_and(|s|
+            s.split(", ").all(|name| name.split('.').all(valid_name))) {
+            return Err(invalid().into());
+        }
+        Ok(format!("{body}{open}{}{close}", self.names))
     }
 
     fn inline_body<'a>(&self, text: &'a str) -> Result<&'a str> {
@@ -401,17 +427,60 @@ fn fanout(part: impl Fn(usize) -> String, write: impl Fn(usize) -> Result<()>) -
     Ok(count)
 }
 
-/// Lake may start several processes even with one Lean thread. Build the
-/// dependencies in order so that a later join never fans out on a cold cache.
-pub(super) fn build_modules(modules: &[String]) -> Result<()> {
-    let jobs = env::var("LEAN_NUM_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 4);
-    batches(modules, jobs, |targets| progress::lake_build(targets).map(drop))
+// A two-target Lake probe overlapped two builds with two threads. It
+// cannot guarantee cancellation of queued targets on the first failure.
+// Give each lane one target and keep the dependency barriers here.
+fn lanes(bytes: Option<u64>, cap: Option<usize>) -> usize {
+    let gib = bytes.unwrap_or_default() >> 30;
+    let n = match gib { 0..12 => 1, 12..24 => 2, _ => 4 };
+    n.min(cap.unwrap_or(n).max(1))
 }
 
-fn batches(modules: &[String], jobs: usize, mut build: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
-    for batch in modules.chunks(jobs) {
-        let targets: Vec<_> = batch.iter().map(|name| format!("+{name}")).collect();
-        build(&targets.iter().map(String::as_str).collect::<Vec<_>>())?;
+pub(super) fn jobs() -> usize {
+    // Save the caller's ceiling before the driver sets its own Lean default.
+    static JOBS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *JOBS.get_or_init(|| lanes(host_ram_bytes(), env::var("LEAN_NUM_THREADS").ok().and_then(|s| s.parse().ok())))
+}
+
+pub(super) fn build_modules(modules: &[String]) -> Result<()> {
+    batches(modules, jobs(), |targets| {
+        if sibling(&targets[0]).is_some() { progress::sibling(targets[0]) }
+        else { progress::lake_build(targets).map(drop) }
+    })
+}
+
+fn sibling(s: &str) -> Option<usize> {
+    s.rsplit_once("Part")?.1.parse().ok().filter(|&n| n > 0)
+}
+
+fn batches(mut modules: &[String], jobs: usize, build: impl Fn(&[&str]) -> Result<()> + Sync) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    while let Some(first) = modules.first() {
+        let count = modules.iter().take_while(|s| sibling(s).is_some()).count();
+        if count == 0 {
+            build(&[&format!("+{first}")])?;
+            modules = &modules[1..];
+            continue;
+        }
+        let mut siblings: Vec<_> = modules[..count].iter().collect();
+        siblings.sort_by_key(|s| (std::cmp::Reverse(sibling(s)), *s));
+        siblings.dedup();
+        let stopped = AtomicBool::new(false);
+        let results = parallel(jobs, siblings, |name| {
+            if stopped.load(SeqCst) { return Ok(()); }
+            build(&[&format!("+{name}")]).map_err(|e| {
+                stopped.store(true, SeqCst);
+                (e.is::<Unfinished>(), e.to_string())
+            })
+        });
+        for result in results {
+            match result {
+                Err((true, why)) => return Err(Unfinished(why).into()),
+                Err((false, why)) => return Err(why.into()),
+                Ok(()) => {}
+            }
+        }
+        modules = &modules[count..];
     }
     Ok(())
 }
@@ -643,16 +712,46 @@ mod tests {
     }
 
     #[test]
+    fn the_sibling_window_is_bounded_and_largest_first() {
+        use std::sync::{Mutex, Barrier, atomic::{AtomicUsize, Ordering::SeqCst}};
+        assert_eq!([11,12,23,24].map(|n| lanes(Some(n << 30),None)), [1,2,2,4]);
+        assert_eq!(lanes(Some(32 << 30),Some(1)),1);
+        let names = (1..=8).map(|n| format!("Witness.Part{n}")).collect::<Vec<_>>();
+        let seen = Mutex::new(Vec::new());
+        let start = Barrier::new(2);
+        let active = AtomicUsize::new(0);
+        batches(&names, 2, |args| {
+            assert!(active.fetch_add(1, SeqCst) < 2);
+            let id = args[0].rsplit_once("Part").unwrap().1.parse::<usize>().unwrap();
+            seen.lock().unwrap().push(id);
+            if id >= 7 { start.wait(); }
+            active.fetch_sub(1, SeqCst);
+            Ok(())
+        }).unwrap();
+        let mut got = seen.into_inner().unwrap();
+        assert_eq!(got[..2].iter().sum::<usize>(), 15);
+        got.sort();
+        assert_eq!(got, (1..=8).collect::<Vec<_>>());
+        let error = batches(&names, 1, |args| {
+            assert_eq!(args, ["+Witness.Part8"]);
+            Err(Unfinished("stopped".into()).into())
+        }).unwrap_err();
+        assert!(error.is::<Unfinished>());
+    }
+
+    #[test]
     fn a_clean_audit_bounds_siblings_and_stops_before_a_failed_join() {
         batches(&[], 1, |_| panic!("no default targets")).unwrap();
         let modules = ["Witness.Code", "Witness.Data", "Witness.Part1", "Witness.Part2",
             "Bundled.RouterRunsData", "Bundled.RouterRunsPart1", "Bundled.RouterRuns"].map(String::from);
-        let mut built = vec![];
+        let built = std::sync::Mutex::new(vec![]);
         batches(&modules, 2, |targets| {
-            assert!(targets.len() <= 2);
-            built.extend(targets.iter().map(|s| s.to_string()));
+            assert_eq!(targets.len(), 1);
+            built.lock().unwrap().push(targets[0].to_string());
             Ok(())
         }).unwrap();
+        let mut built = built.into_inner().unwrap();
+        built[2..4].sort();
         assert_eq!(built, modules.each_ref().map(|s| format!("+{s}")));
         let err = batches(&modules, 1, |targets| {
             assert_eq!(targets.len(), 1);
@@ -744,6 +843,18 @@ mod tests {
     }
 
     const LINE: &str = "\ntx_segments Safe.dispatch code witness cuts states";
+
+    #[test]
+    fn proof_only_can_replace_just_the_names_of_an_inline_command() {
+        let parts = Parts { witness: "Witness".into(), space: "Verified".into(), entry: "dispatch".into(),
+            names: " [one, two]".into(), bundle: vec![] };
+        let make = |names| format!("{INLINE}def code := [1]\n{}", tail("Verified", "dispatch", names));
+        for names in ["", " [one]", " [one, two]"] {
+            assert_eq!(parts.relabel(&make(names)).unwrap(), make(" [one, two]"));
+        }
+        assert!(parts.relabel(&make(" [one]\ndef extra := [1]")).is_err());
+        assert!(parts.relabel(&make("").replace("dispatch", "other")).is_err());
+    }
 
     #[test]
     fn a_part_repeats_the_line_of_statements_with_its_names() {

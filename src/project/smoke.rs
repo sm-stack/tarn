@@ -540,6 +540,31 @@ fn the_scout_calls_a_code_too_large_only_past_a_quarter_over_the_limit() {
 }
 
 #[test]
+fn scout_keeps_a_loop_that_fits_after_modular_simplification() {
+    // The sum at the exit is masked to seven bits. Without the loop's
+    // lazy_mod rewrite even the smallest probe includes a large modulus.
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("entry.graph"), "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\nU 7f\nD 3 16\nU d16ffe3d20d176b2a7d92533fe20d047\n\
+        wmod 17 18\neffect Return 4 19\neffect Select 4 6 15 20\nO 21\n").unwrap();
+    let build = |out: &str, flags: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(tmp.path())
+            .args(["lean", "entry.graph", out, "Witness", "--fit", "43"]).args(flags).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        let dir = tmp.path().join(out);
+        assert!(!dir.join("Witness.scout").exists(), "discarded a fitting loop");
+        fs::read_to_string(dir.join("Witness.hex")).unwrap()
+    };
+
+    let full = build("full", &[]);
+    let scouted = build("probed", &["--scout", "43"]);
+
+    assert!(full.trim().len() / 2 <= 43);
+    assert_eq!(scouted, full);
+}
+
+#[test]
 fn oversized_scout_skips_witness_and_both_region_searches() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -576,6 +601,16 @@ fn oversized_scout_skips_witness_and_both_region_searches() {
     let trace = compare(51_928, 8);
     assert!(trace.contains("not kept: scout") && !trace.contains("layouts for"), "{trace}");
     for ext in ["hex", "lean", "plan"] { assert!(!dir.join(format!("Shared.{ext}")).exists()); }
+
+    // Recovery after a failed split must reach both full searches even
+    // though the exporter's ordinary regional comparison has no --scout.
+    let recovered = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+        .env("TARN_FULL_SEARCH", "1").env("TARN_TIME", "1")
+        .args(["lean", "Shared.graph", ".", "Shared", "--fit", "8", "--region", "Shared.region.graph",
+            "--beside", "Witness.price"]).output().unwrap();
+    assert!(recovered.status.success(), "{}", String::from_utf8_lossy(&recovered.stderr));
+    let trace = String::from_utf8(recovered.stdout).unwrap();
+    assert!(!trace.contains("[scout]") && trace.contains("layouts for gas") && trace.contains(" B at the least,"), "{trace}");
 
     // At exactly 125% there is no probe. Above it a region that saves the
     // contract must get the identical full search and witness.
@@ -637,6 +672,16 @@ fn tx_schedules_match_across_worker_counts() {
         let files = ["hex", "plan", "gas", "price"].map(|ext| fs::read(dir.join(jobs).join(format!("Witness.{ext}"))).unwrap());
         (String::from_utf8(out.stdout).unwrap(), files)
     };
+    // Default gas flags from TxExport and the low-level --objects variant.
+    // Both take the CLI's project=false path through each_method.
+    for objects in [false, true] {
+        let mut flags = vec!["--verify-ir", "--witness-limit", "24576", "--runs", "200", "--byte-gas", "1530",
+            "--fit", "24576", "--scout", "24576", "--zero-offset", "65535"];
+        if objects { flags.extend(["--objects", "1"]); }
+        let one = run("1", &flags);
+        assert!(one.0.contains("each method"), "{}", one.0);
+        assert_eq!(one, run("2", &flags), "objects={objects}");
+    }
     let one = run("1", &["--small", "1"]);
     let four = run("4", &["--small", "1", "--record", "1"]);
 
@@ -710,4 +755,93 @@ fn tx_schedules_match_across_worker_counts() {
     let (trace, _) = run("1", &["--fast", "1", "--witness-limit", "1"]);
     assert!(trace.contains("first layout") && !trace.contains("each method"));
     assert!(!dir.join("1/Witness.lean").exists());
+}
+
+#[test]
+fn a_warm_whole_code_is_the_cold_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, "effect Param(0) -\nW 4\nU 0\neffect SStore 0 1 2\neffect Back 3\nO 4\n").unwrap();
+    let cache = root.join("cache");
+    let run = |name: &str, cached: bool, verify: bool, scout: &str| {
+        let out = root.join(name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("lean").arg(&graph).arg(&out).args(["Witness", "--scout", scout])
+            .env_remove("TARN_TIME").env_remove("TARN_CACHE");
+        if cached { command.env("TARN_CACHE", &cache); }
+        if verify { command.env("TARN_CACHE_VERIFY", "1"); }
+        let log = command.output().unwrap();
+        assert!(log.status.success(), "{log:?}");
+        let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+            let e = e.unwrap();
+            (e.file_name(), fs::read(e.path()).unwrap())
+        }).collect();
+        (files, log.stdout, log.stderr)
+    };
+    for (i, limit) in ["24576", "1"].into_iter().enumerate() {
+        let cold = run(&format!("cold{i}"), false, false, limit);
+        assert_eq!(cold, run(&format!("first{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("warm{i}"), true, false, limit));
+        assert_eq!(cold, run(&format!("verified{i}"), true, true, limit));
+    }
+    assert_eq!(fs::read_dir(cache.join("codes")).unwrap().count(), 2);
+}
+
+#[test]
+fn variants_side_by_side_give_the_serial_trace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("main.graph");
+    fs::write(&graph,"effect Param(0) -\nW 4\nW 36\nU 0\nwadd 1 3\neffect SStore 0 4 2\neffect Back 5\nO 6\n").unwrap();
+    let mut first = None;
+    for cached in [false,true] {
+        for jobs in ["1","2","4","8"] {
+            let out = root.join(format!("{cached}{jobs}"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            command.arg("lean").arg(&graph).arg(&out).args(["Witness","--runs","2000","--fit","24576"])
+                .env("TARN_TIME","1").env("TARN_JOBS",jobs).env_remove("TARN_CACHE");
+            if cached { command.env("TARN_CACHE",root.join("cache")).env("TARN_CACHE_VERIFY","1"); }
+            let log = command.output().unwrap();
+            assert!(log.status.success(), "{log:?}");
+            let trace=String::from_utf8(log.stdout).unwrap().lines().filter(|l|!l.contains("[time]") && !l.contains("[probe]")).collect::<Vec<_>>().join("\n");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|e| {
+                let e = e.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            let output=(files,trace);
+            assert_eq!(first.get_or_insert_with(||output.clone()),&output);
+        }
+    }
+}
+
+#[test]
+fn a_stretch_from_disk_is_the_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let graph = root.join("input.graph");
+    fs::write(&graph, include_str!("../regression/wide.graph")).unwrap();
+    let mut first = None;
+    for jobs in ["1", "4"] {
+        for mode in ["off", "cold", "warm"] {
+            let out = root.join(format!("{jobs}-{mode}"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            cmd.arg("lean").arg(&graph).arg(&out)
+                .args(["Witness", "--verify-ir", "--beam", "2", "--moves", "3", "--again", "0"])
+                .env_remove("TARN_CACHE").env("TARN_TIME", "1").env("TARN_JOBS", jobs);
+            if mode != "off" { cmd.env("TARN_CACHE", root.join(jobs)); }
+            if mode == "warm" { cmd.env("TARN_CACHE_VERIFY", "1"); }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let files: std::collections::BTreeMap<_,_> = fs::read_dir(out).unwrap().map(|entry| {
+                let e = entry.unwrap();
+                (e.file_name(), fs::read(e.path()).unwrap())
+            }).collect();
+            assert!(first.get_or_insert_with(|| files.clone()) == &files, "{jobs} {mode}");
+            if mode == "warm" {
+                let log = String::from_utf8(result.stdout).unwrap();
+                assert!(log.contains("stretch hits=") && !log.contains("stretch hits=0 "), "{log}");
+            }
+        }
+    }
 }

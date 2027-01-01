@@ -69,6 +69,18 @@ pub(super) enum Goal {
     Size,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    Fast,
+    Scout,
+    Full,
+}
+
+enum Cut {
+    Installed,
+    Refused(String),
+}
+
 /// What a build takes: the runs a byte is spread over and the goal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked {
@@ -189,7 +201,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     for (file, text) in own.iter().zip(texts).chain([(&test.as_str(), solidity.as_str())]) {
         write_new(dir.join(file), text)?;
     }
-    let ignored = include_str!("tx-init/gitignore");
+    let ignored = concat!(".tarn/\n", include_str!("tx-init/gitignore"));
     println!("Created {name} in {}", dir.display());
     // A repository often has one already, and its lines are not ours to change.
     if dir.join(".gitignore").exists() {
@@ -327,10 +339,19 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
         && e.to_string().trim_end().lines().last().and_then(|line| line.strip_prefix(EXITED)) == Some("1")
 }
 
-/// Whether there is no split of a code, which is what the script says itself.
-/// Any other end of it is a bug or an interruption.
-fn no_split(e: &(dyn std::error::Error + 'static)) -> bool {
-    !e.is::<Unfinished>() && !e.is::<diag::Failure>()
+/// Only a refused layout or a split that cannot fit is evidence for
+/// retrying the monolith. Never retry a crash, I/O or checker failure.
+fn split_refused(e: &(dyn std::error::Error + 'static)) -> bool {
+    if e.is::<Unfinished>() || e.is::<diag::Failure>() { return false; }
+    let said = e.to_string();
+    if let Some((_, why)) = said.rsplit_once("uncaught exception: ") {
+        return facets::refused(why.trim_end());
+    }
+    // TxSplit must re-open the constructor in a separate module. These
+    // restrictions are reported at elaboration, before its main runs.
+    said.lines().any(|line| line.contains("TxSplit.lean:") && line.contains("error: the constructor ")
+        && (line.ends_with(" of a contract with facets has to come from tx_constructor")
+            || line.contains("of a contract with facets is read in another module, where the private ")))
 }
 
 /// An elaborated entry includes the lifted program. On small entries the
@@ -407,6 +428,11 @@ fn scouted(trace: &str) -> bool {
     trace.lines().any(|line| line.starts_with(SCOUTED))
 }
 
+/// Either early exit can hide a fitting layout if the split is refused.
+fn skipped_search(trace: &str) -> bool {
+    scouted(trace) || trace.lines().any(|line| line.starts_with(crate::scout::SKIPPED_REGION))
+}
+
 /// Under `.lake`: the `join_after` that `contract` takes, which Main was last
 /// elaborated with, and that of the last build.
 const READ: &str = "join_after";
@@ -422,6 +448,7 @@ const TURN_WITNESS: u64 = 128 * 1024;
 /// There too: the lock that Statements was last compiled with.
 const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
+const TESTED: &str = ".lake/tested";
 const EXPORTED: &str = ".lake/exported";
 /// Keep the build mode with the bytes across a Lake clean. Only a full
 /// build records their digest here. A proof cannot recover the mode.
@@ -516,12 +543,18 @@ impl Project {
             "build" | "audit" | "test" if look.is_none() => cli::Options::parse(cmd, args)?,
             _ => Default::default(),
         };
-        let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
+        let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(&args.iter().filter(|a| *a != "--no-cache").cloned().collect::<Vec<_>>())?) } else { None };
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         let mut project = manifest()?.ok_or("missing Tarn.toml")?;
         project.allow_oversize = o.allow_oversize;
         project.strict_trials = o.strict_trials || env::var(STRICT).as_deref() == Ok("1");
         project.fast = o.fast;
+        if matches!(cmd, "test" | "build") && !o.no_cache {
+            project.cache = cache::Cache::open(&env::current_dir()?).ok();
+            if let Some(cache) = &mut project.cache {
+                cache.warm = !o.fast && !o.rebalance && (o.no_verify || cmd == "test" && !o.verified);
+            }
+        }
         // Proof-only builds and audits compile missing artifacts. Load their
         // profile inputs relative to the project before entering src/.
         let needs_cases = match cmd {
@@ -541,6 +574,10 @@ impl Project {
             env::set_current_dir(root)?;
             checked?;
         }
+        // The entry probe already compiles Main. A rejected build must not
+        // leave the previous deployment files or either export stamp behind.
+        if cmd == "build" { project.remove_export(src)?; }
+        progress::announce(src);
         project.renew(src)?;
         project.raw = raw_entry(src, &project.entry)?;
         project.check_objective()?;
@@ -555,7 +592,6 @@ impl Project {
                 renew(Path::new(".lake"), LOCKED, &lock, "Statements")?;
             }
         }
-        progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
             ("check", ..) => project.check(),
             ("build", ..) => project.make(&o),
@@ -674,18 +710,17 @@ impl Project {
     /// Compile, then check the proof of the bytes and export them. The first
     /// step alone is `unproved`, and `proof_only` the others.
     fn make(&self, o: &cli::Options) -> Result<()> {
-        // Of the bytes before. After a refusal there is none.
-        self.remove_export()?;
         // The source may be edited while Lean reads it.
         let source = self.source()?;
         if !o.proof_only {
             self.build(self.asked(o))?;
         }
         if o.unproved() {
+            if self.fast { println!("First layout: gas and size are not those of 'tarn build'"); }
             println!("{UNPROVED}");
             return Ok(());
         }
-        self.export()?;
+        self.export(true)?;
         if let Some(key) = self.exported(source)? {
             key.save(Path::new(EXPORTED))?;
         }
@@ -697,6 +732,7 @@ impl Project {
     fn source(&self) -> Result<cache::Key> {
         let mut key = cache::Key::compiler()?;
         key.file(cache::manifest())?;
+        self.case_inputs(&mut key, &Path::new("..").canonicalize()?, facets::limit());
         for file in ["lakefile.toml", "lean-toolchain"] {
             key.file(file)?;
         }
@@ -740,9 +776,16 @@ impl Project {
     }
 
     /// Only a confirmed full build can have a deployable export.
-    fn exported(&self, mut source: cache::Key) -> Result<Option<cache::Key>> {
+    fn exported(&self, source: cache::Key) -> Result<Option<cache::Key>> {
+        self.stamp(source, false)
+    }
+
+    fn stamp(&self, mut source: cache::Key, fast: bool) -> Result<Option<cache::Key>> {
         let artifacts = Self::artifacts()?;
-        if !artifacts.matches(MODE) { return Ok(None); }
+        if fast {
+            if fs::read_to_string(MODE).as_deref().ok() != Some(FAST) { return Ok(None); }
+            source.add(FAST);
+        } else if !artifacts.matches(MODE) { return Ok(None); }
         source.add(artifacts.digest());
         if let Some(library) = library(Path::new(".")) {
             for path in lean_sources(&library.join("Tarn"))? {
@@ -767,19 +810,37 @@ impl Project {
     fn test(&self, o: &cli::Options, own: &[String]) -> Result<()> {
         let forge = self.test.is_empty() || Path::new("../foundry.toml").exists() || !own.is_empty();
         if forge { forge::ready()?; }
-        if self.fast {
-            println!("Testing {} with --fast. Checking the proof before the Forge export.", self.name);
+        let proved = !self.fast && !o.rebalance && self.current()?;
+        if proved {
+            println!("Testing the proved build");
+        } else if o.verified {
             self.make(&Default::default())?;
-        } else if !self.current()? {
-            println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
-            self.make(&Default::default())?;
+        } else {
+            let mut source = self.source()?;
+            source.add([forge as u8, self.allow_oversize as u8, self.strict_trials as u8]);
+            if o.rebalance || o.no_cache || !self.stamp(source.clone(), self.fast)?.is_some_and(|k| k.matches(TESTED)) {
+                println!("Building {} first", self.name);
+                self.build(self.asked(o))?;
+                if forge { self.export(false)?; }
+                else { self.write_case_abi()?; }
+                if let Some(key) = self.stamp(source, self.fast)? { key.save(Path::new(TESTED))?; }
+            }
         }
         let code = audit::input("../out/Witness.hex")?;
         self.sized(&code)?;
         if !self.test.is_empty() {
             self.run_cases(&code)?;
         }
-        if !forge { return Ok(()); }
+        if forge { self.forge_tests(o, own)?; }
+        if self.fast {
+            println!("Tested the first layout: gas is not that of 'tarn build'");
+        } else if !proved && !o.verified {
+            println!("Tested unproved bytes of the full search. 'tarn build' proves and exports them");
+        }
+        Ok(())
+    }
+
+    fn forge_tests(&self, o: &cli::Options, own: &[String]) -> Result<()> {
         let mut args = vec![];
         if o.trace {
             args.push("-vvvv".into());
@@ -801,7 +862,7 @@ impl Project {
             return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
         }
         self.sized(&audit::input("../out/Witness.hex")?)?;
-        self.export()?;
+        self.export(true)?;
         forge::deploy(&foundry::contract_name(&self.name), deployment, own)
     }
 
@@ -921,7 +982,7 @@ impl Project {
     /// Check the proof, then write the ABI, the interface and the deployment
     /// library for the bytes that were just checked, never for what a file
     /// holds afterwards.
-    fn export(&self) -> Result<()> {
+    fn export(&self, proved: bool) -> Result<()> {
         let bundle = self.bundle()?;
         let facets: Vec<&[u8]> = bundle.iter().flat_map(|b| b.facets.iter().map(Vec::as_slice)).collect();
         // A direct runtime needs no method table for a zero-argument
@@ -934,8 +995,17 @@ impl Project {
         } else {
             None
         };
-        let (report, runtime, init) = self.prove(None, false, !direct && without.is_none())?;
-        println!("Verified {}", self.name);
+        let interface = !direct && without.is_none();
+        let (report, runtime, init) = if proved {
+            let result = self.prove(None, false, interface)?;
+            println!("Verified {}", self.name);
+            result
+        } else {
+            let bytes = audit::input("../out/Witness.hex")?;
+            let init = self.creation(&bytes)?.map(|c| [&c.prologue[..], &bytes].concat());
+            let report = if interface { inspect::interface(&self.entry, self.constructor.as_deref())? } else { String::new() };
+            (report, bytes, init)
+        };
         if let Some(why) = without {
             println!("No Solidity export: {why}");
             return Ok(());
@@ -960,7 +1030,7 @@ impl Project {
             let creation = init.as_deref().ok_or("packed root requires deployable initcode")?;
             packed::write_accounts(&self.name, &runtime, creation, &facets)?;
         }
-        let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &facets, &arguments)?;
+        let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &facets, &arguments, proved)?;
         println!("Exported out/{}", files.join(", out/"));
         if init.is_none() {
             println!("{}", foundry::OVERSIZE);
@@ -968,9 +1038,12 @@ impl Project {
         Ok(())
     }
 
-    fn remove_export(&self) -> Result<()> {
-        if Path::new(EXPORTED).try_exists()? { fs::remove_file(EXPORTED)?; }
-        foundry::tx_remove(&self.name, Path::new("../out"))
+    fn remove_export(&self, src: &Path) -> Result<()> {
+        for stamp in [TESTED, EXPORTED] {
+            let path = src.join(stamp);
+            if path.try_exists()? { fs::remove_file(path)?; }
+        }
+        foundry::tx_remove(&self.name, &src.join("../out"))
     }
 
     /// The generated module `name` as a Lean name.
@@ -991,13 +1064,15 @@ impl Project {
 
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
-    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], fast: bool, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)], search: Search, profile: Option<&Path>, native: bool) -> Result<(String, usize)> {
         let room = if self.allow_oversize { usize::MAX } else { facets::limit().saturating_sub(self.deposit(0)) };
         // Only a table of methods can be split.
-        let scout = if self.allow_oversize || self.raw || fast { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
-        if Path::new(SCOUT).exists() { fs::remove_file(SCOUT)?; }
+        let scout = if self.allow_oversize || self.raw || search != Search::Scout { Vec::new() } else { vec!["--scout".to_owned(), room.max(1).to_string()] };
+        if Path::new(SCOUT).try_exists()? { fs::remove_file(SCOUT)?; }
         let mut command = export_command(native)?;
+        cache::configure(&mut command, self.cache.as_ref());
         let _phase = crate::Phase::start("TxExport");
+        if search == Search::Full { command.env(crate::scout::FULL_SEARCH, "1"); }
         command.env_remove("TARN_HEAT_PROFILE");
         if let Some(path) = profile { command.env("TARN_HEAT_PROFILE", path); }
         let trace = optimized(
@@ -1005,7 +1080,7 @@ impl Project {
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(["--witness-limit", &room.to_string()])
-                .args(self.objective(asked, weights, fast))
+                .args(self.objective(asked, weights, search == Search::Fast))
                 .args(scout),
             self.strict_trials,
         )?;
@@ -1038,7 +1113,7 @@ impl Project {
         let first = lay(asked);
         let (before, why) = match &first {
             _ if asked.goal == Goal::Gas => return first,
-            // It looked at the layouts for size, and no goal has smaller ones.
+            // Try splitting first. A refused split reopens both searches.
             Ok((trace, _)) if scouted(trace) => return first,
             Ok((trace, size)) => match self.fits_monolith(*size) {
                 Ok(()) => return first,
@@ -1050,7 +1125,10 @@ impl Project {
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
         match lay(Asked { goal: Goal::Gas, ..asked }) {
             Ok((trace, size)) if self.fits_monolith(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
-            // Of two that do not fit the first says more: it was asked for.
+            // The gas attempt wrote the prices for splitting. Keep its estimate
+            // and its scout signal together so a refused split reopens it.
+            Ok((trace, size)) if skipped_search(&trace) => Ok((format!("{before}  [size] {why}: tried gas before splitting\n{trace}"), size)),
+            // Of two completed searches that do not fit the first says more.
             Ok(_) => first,
             Err(why) if no_layout(&*why) => first,
             // A search that ended otherwise says nothing of what there is.
@@ -1059,7 +1137,7 @@ impl Project {
     }
 
     fn build(&self, asked: Asked) -> Result<()> {
-        self.remove_export()?;
+        self.remove_export(Path::new("."))?;
         // Invalidate the old mode before replacing any bytes, including
         // when a proof or audit has to build missing artifacts.
         write_new(MODE, if self.fast { FAST } else { "" })?;
@@ -1235,23 +1313,31 @@ impl Project {
         };
         let profile = file.as_ref().map(|f| f.path());
         let native = large_entry(Path::new(".lake/build/lib/lean/Main.olean"), staged.is_some());
-        let full = || self.within(asked, |asked| self.lay_out(asked, &weights, false, profile, native));
-        let (trace, size) = if self.fast {
-            match self.lay_out(asked, &weights, true, profile, native) {
+        let lay = |search| self.within(asked, |asked| self.lay_out(asked, &weights, search, profile, native));
+        let mut layout = if self.fast {
+            match self.lay_out(asked, &weights, Search::Fast, profile, native) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
                 Err(why) if !no_layout(&*why) => return Err(why),
                 _ => {
                     println!("  [fast] no fitting first layout. Searching all layouts before splitting.");
-                    full()?
+                    lay(Search::Scout)?
                 }
             }
-        } else { full()? };
-        let (trace, size) = self.specialized(asked, &weights, &methods, (trace, size), full)?;
-        write_new("../out/Witness.trace", &trace)?;
-        if self.deposit(size) > facets::limit() && !self.allow_oversize {
+        } else { lay(Search::Scout)? };
+        let mut search = Search::Scout;
+        let (trace, size) = loop {
+            let (trace, size) = self.specialized(asked, &weights, &methods, layout, || lay(search))?;
+            write_new("../out/Witness.trace", &trace)?;
+            if self.allow_oversize || self.deposit(size) <= facets::limit() { break (trace, size); }
             if methods.is_empty() { methods = self.methods().unwrap_or_default(); }
-            return self.cut(asked, &weights, &methods, &trace, size);
-        }
+            let Cut::Refused(why) = self.cut(asked, &weights, &methods, &trace, size, search)? else { return Ok(()) };
+            if search == Search::Full || !skipped_search(&trace) { return Err(why.into()); }
+            // TxSplit overwrote Witness.graph and its prices. Regenerate both
+            // from Main before trying the monolith or planning another split.
+            eprintln!("  [split] {why}\n  [split] retrying the full search without scouting");
+            search = Search::Full;
+            layout = lay(search)?;
+        };
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && trace.contains("\n  [fit]   0x") {
             // The names are for the reader alone, and asking takes a second.
@@ -1297,7 +1383,8 @@ impl Project {
 
     /// The router and the facets of a code that is over the limit however much
     /// it shares. `trace` is of that code, which has `size` bytes.
-    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize) -> Result<()> {
+    /// Return the reason for a layout refusal before installing any modules.
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], methods: &[(String, u32)], trace: &str, size: usize, search: Search) -> Result<Cut> {
         println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let image = tail.trim().len() / 2;
@@ -1321,18 +1408,53 @@ impl Project {
             .replace("@FACET_ROOM@", &remote::room(limit, remote::Transfer::DelegateCall).to_string())
             .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
-        let said = optimized(
-            lake_command()
-                .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
-                .arg(own_exe()?)
-                .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
-                .args(self.objective(asked, weights, false)),
-            self.strict_trials,
-        ).map_err(|why| {
+        let mut command = lake_command();
+        if search == Search::Full { command.env(crate::scout::FULL_SEARCH, "1"); }
+        cache::configure(&mut command, self.cache.as_ref());
+        command.args(["env", "lean", "--run", ".lake/TxSplit.lean"])
+            .arg(own_exe()?)
+            .args([size - image, room, limit, tarn::codegen::Analysis::workers().min(4)].map(|n| n.to_string()))
+            .args(self.objective(asked, weights, false));
+        // TxSplit redraws the router from Main but reads the monolith's prices
+        // before overwriting them. A scouted monolith gets a fresh export instead.
+        let price = "../out/Witness.price";
+        let identity = format!("{:?}", (&self.entry, &self.namespace, self.objective(asked, weights, false),
+            self.max_regress, limit, self.immutables, self.constructor.is_some(), image != 0, methods));
+        let mut warm = self.cache.as_ref().and_then(|cache| facets::Warm::start(cache, &identity, &mut command));
+        let mut saved = warm.as_ref().is_some_and(facets::Warm::trying).then(|| fs::read(price)).transpose()?;
+        let mut original = (search == Search::Scout && !skipped_search(trace)).then(|| fs::read(price)).transpose()?;
+        let said = loop {
+            let result = optimized(&mut command, self.strict_trials);
+            if let Some(prices) = saved.take() {
+                let attempt = warm.as_mut().expect("prices saved for a kept partition");
+                let retry = match &result {
+                    Ok(said) => !attempt.matches(&facets::Facet::read(std::str::from_utf8(said)?)?.1),
+                    Err(why) => split_refused(&**why),
+                };
+                if retry {
+                    attempt.retry(&mut command);
+                    write_new(price, prices)?;
+                    if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
+                    facets::discard_attempt(Path::new("../out"))?;
+                    continue;
+                }
+            }
+            let why = match result {
+                Ok(said) => break said,
+                Err(why) => why,
+            };
             // What it tried last is no build either.
-            let _ = fs::remove_file("../out/Witness.hex");
-            if no_split(&*why) { facets::no_split(self.deposit(size), limit, &why.to_string()).into() } else { why }
-        })?;
+            if Path::new("../out/Witness.hex").try_exists()? { fs::remove_file("../out/Witness.hex")?; }
+            if !split_refused(&*why) { return Err(why); }
+            let why = why.to_string();
+            let router_scouted = why.lines().any(|line| line.starts_with("  [split] router scout "));
+            let Some(prices) = original.take().filter(|_| router_scouted) else {
+                return Ok(Cut::Refused(facets::no_split(self.deposit(size), limit, &why)));
+            };
+            eprintln!("  [split] retrying the split without router scouting");
+            write_new(price, prices)?;
+            command.env(crate::scout::FULL_SEARCH, "1");
+        };
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
         println!("{}", with_names(&trace, methods));
@@ -1365,7 +1487,8 @@ impl Project {
         if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
             println!("The code is a router and facets now. src/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of src/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
         }
-        Ok(())
+        if let Some(warm) = warm { warm.finish(&facets); }
+        Ok(Cut::Installed)
     }
 
     /// Lay out the prologue for the runtime just built. It runs once and no
@@ -1379,9 +1502,10 @@ impl Project {
             .replace("@MODULE@", module)
             .replace("@NAMESPACE@", &self.inside("Creation", "Created"));
         write_changed(".lake/TxCreate.lean", &script)?;
+        let mut command = lake_command();
+        cache::configure(&mut command, self.cache.as_ref());
         let trace = optimized(
-            lake_command()
-                .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
+            command.args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
                 .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()])
@@ -1629,7 +1753,21 @@ mod tests {
     }
 
     #[test]
-    fn a_code_that_the_scout_calls_too_large_is_not_searched_for_gas_again() {
+    fn a_gas_scout_after_an_oversize_build_for_size_keeps_its_estimate_and_signal() {
+        let p = project("opt = \"size\"");
+        for scout in ["  [split] scout 40000 B over 30720 B", "  [region] not kept: scout 40000 B over 30720 B"] {
+            let (trace, size) = p.within(p.asked(&Default::default()), |asked| match asked.goal {
+                Goal::Size => Ok(("size layout\nblocks 1".into(), 26000)),
+                Goal::Gas => Ok((scout.into(), 42000)),
+            }).unwrap();
+
+            assert_eq!(size, 42000);
+            assert!(trace.contains("size layout") && trace.contains(scout) && skipped_search(&trace), "{trace}");
+        }
+    }
+
+    #[test]
+    fn a_scouted_size_build_goes_to_the_split_before_another_search() {
         // Arrange
         let p = project("opt = \"size\"");
         let trace = "  [dispatch] by selector\n  [split] scout 40000 B over 30720 B\n";
@@ -1659,6 +1797,19 @@ mod tests {
         for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
             assert!(toml::from_str::<Project>(&format!("name = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
         }
+    }
+
+    #[test]
+    fn only_facet_layout_and_constructor_refusals_reopen_the_search() {
+        let refused = |message: &str| {
+            let error: Box<dyn std::error::Error> = message.to_owned().into();
+            split_refused(&*error)
+        };
+        assert!(refused("uncaught exception: the optimizer exited with 1, asked for Facet0: no layout"));
+        assert!(refused(".lake/TxSplit.lean:401:14: error: the constructor create of a contract with facets has to come from tx_constructor"));
+        assert!(!refused("uncaught exception: the optimizer exited with 1, asked for the order of the methods"));
+        assert!(!refused(".lake/TxSplit.lean:401:14: error: unknown identifier"));
+        assert!(!refused("uncaught exception: jump at PC 7"));
     }
 
     #[test]

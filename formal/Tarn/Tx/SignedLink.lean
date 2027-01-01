@@ -3,6 +3,9 @@
 import Tarn.Tx.Link
 import Tarn.Tx.Signed
 
+theorem Tarn.Tx.signExtend_lt (bits w : Nat) : Tarn.Tx.signExtend bits w < Tarn.W :=
+  Tarn.Kernel.sarW_wshl_lt ..
+
 namespace Tarn.Tx.Link
 open Surface
 

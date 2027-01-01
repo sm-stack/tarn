@@ -6,7 +6,7 @@
    Nothing here says what the token did. A balance after the call is the
    token's to tell. The error is OpenZeppelin's. To have it in its ABI a
    contract declares its own with `error!` and passes it. -/
-import Tarn.Tx.Schema
+import Tarn.Tx.Typed
 import Tarn.Tx.Answers
 
 namespace Tarn.Tx.Std.SafeERC20
@@ -52,10 +52,3 @@ def Counts (allowed : Allowed) (token : Address) (t : Own) (data : List Nat) : P
   (32 ≤ data.length % W ∧ replyAt data 0 = 1)
 
 end Tarn.Tx.Std.SafeERC20
-
-tx_inline Tarn.Tx.Std.SafeERC20.failed
-tx_inline Tarn.Tx.Std.SafeERC20.answered
-tx_inline Tarn.Tx.Std.SafeERC20.confirmed
-tx_inline Tarn.Tx.Std.SafeERC20.transfer
-tx_inline Tarn.Tx.Std.SafeERC20.transferFrom
-tx_inline Tarn.Tx.Std.SafeERC20.approve

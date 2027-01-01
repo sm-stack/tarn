@@ -202,6 +202,9 @@ def searched (cmd : String) (options : List String) (name : String) (limit jobs 
   let said ← IO.FS.readFile file
   IO.FS.removeFile file
   let some [_,_,alone] := (said.trimAscii.toString.splitOn " ").mapM (·.toNat?) | throw (.userError s!"what the scout says is not read: {said}")
+  -- A refused split needs another try only if a probe skipped a layout.
+  IO.println s!"  [split] router scout {alone} B before sharing"
+  (← IO.getStdout).flush
   return alone
 
 /-- For the output, where a table has any. -/
@@ -290,6 +293,9 @@ def run (args : List String) : IO Unit := do
     let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
     draw "Witness" cut
   let full : IO Nat := return (← lay cmd mine "Witness" room false jobs).length
+  -- On recovery a scout must not cause another method to leave the router.
+  let probe := if (← IO.getEnv "TARN_FULL_SEARCH") == some "1" then full
+    else searched cmd mine "Witness" (room+image.length) jobs
   -- One that cannot be laid out is as one that does not fit.
   let tried (size : IO Nat) : IO Nat := do
     try size catch why => if refused why then return room+1 else throw why
@@ -302,7 +308,7 @@ def run (args : List String) : IO Unit := do
       -- Where a few layouts say that it is far too large, more methods leave
       -- with no full search. Else that one, since each facet has this length in
       -- its code: that of a trial would have them all laid out once more.
-      size ← tried (searched cmd mine "Witness" (room+image.length) jobs)
+      size ← tried probe
       if size ≤ room then return ← Fits.now takes size
     throw (.userError "no router within the limit")
   let before ← leave

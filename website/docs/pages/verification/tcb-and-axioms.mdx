@@ -41,8 +41,8 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 
 **What you trust at Level 1:**
 - Lean's kernel (`[propext, Quot.sound]`).
-- The Tier 1 core definitions reached by the statement, from 13 files (1,863 lines).
-- Tier 2 spec and library definitions used by the contract, from 12 files (908 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
+- **Tier 1: core compiler semantics** covers 12 files (1,641 lines). Read the definitions reached by the statement.
+- **Tier 2: typed surface, ABI, spec and library definitions** covers 21 files (1,994 lines). See the [reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
 - `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
@@ -90,9 +90,9 @@ When reviewing a Tarn contract, keep three distinct concepts separate:
    theorem its meaning (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`,
    `Plain.lean`, `Core.lean`, `SolidityABI.lean`, plus `Main.lean` or `Spec.lean`,
    and the `Tx/` definition modules used by stateful contracts).
-2. **Integrity pins** cover all 105 files. Two proved files and 78 hash-only
+2. **Integrity pins** cover all 114 files. Four proved files and 77 hash-only
    files have supply-chain checks. Review any definitions they contribute to
-   the statement, including ABI and frontend helpers.
+   the statement. The claim report lists constants in hash-only modules.
 3. **Outside the TCB (skip safely):** the Rust optimizer (`src/`), the bytecode
    checker (`Check.lean`), proof generators (`Tx/Generate.lean`), and `solc` (never used).
 
@@ -103,7 +103,7 @@ Follow this 1-2-3 order when auditing a contract:
 2. Run `tarn audit --summary` and `tarn audit --claim Statements.Verified.bytecode`
    (or your `Spec` theorem) to confirm selectors, premises, and the exact
    definition closure.
-3. Read only the Semantic TCB files reached by `--claim`, in the order given by
+3. Read the definitions reached by `--claim`, in the order given by
    the [TCB reading guide](https://github.com/sm-stack/tarn/blob/main/docs/tcb-guide.md).
 
 ## Core files & integrity pins

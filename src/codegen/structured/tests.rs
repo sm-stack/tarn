@@ -700,15 +700,11 @@ fn a_method_has_a_schedule_of_its_own() {
     }
 }
 
-#[test]
-fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
-    // Arrange: 40 methods that each store and return a word of their own,
-    // asked for one after another, and a return after the last. None reads
-    // the number it was asked by, which a form with `DROPS` pops first.
+fn dispatch_with_dead_selector(methods: usize) -> (Lowered, crate::words::Words) {
     let mut text = vec!["W 0".to_string(), "W 32".into(), "wadd 0 0".into(), "effect Return - 1".into()];
     let mut line = |new: String| { text.push(new); text.len() - 1 };
     let mut rest = 3;
-    for k in (1..=40).rev() {
+    for k in (1..=methods).rev() {
         let number = line(format!("U {k}"));
         let value = line(format!("wadd 1 {number}"));
         let store = line(format!("effect SStore - {number} {value}"));
@@ -717,7 +713,15 @@ fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
         rest = line(format!("effect Select - {asked} {end} {rest}"));
     }
     line(format!("O {rest}"));
-    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    lowered_with_stops(&(text.join("\n") + "\n"), true)
+}
+
+#[test]
+fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
+    // Arrange: 40 methods that each store and return a word of their own,
+    // asked for one after another, and a return after the last. None reads
+    // the number it was asked by, which a form with `DROPS` pops first.
+    let (low, words) = dispatch_with_dead_selector(40);
     let lay = |arm_forms| {
         let options = Options { pressure: true, arm_forms, ..Options::default() };
         emit_structured(&low, &words.places, &options, 0).unwrap()
@@ -2581,18 +2585,13 @@ fn a_turn_reloads_parked_state_on_early_exit() {
     }
 }
 
-#[test]
-fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
-    // Seed the state at the split directly. Local scheduling normally
-    // drains transient spills before JUMPI, so keep them across segments.
-    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
-    low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
-    let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
-    let mut e = Emitter {
+fn at_split<T>(low: &Lowered, opt: Options, cache: Option<&arm_cache::Cache>, run: impl FnOnce(Emitter<'_>) -> T) -> T {
+    let e = Emitter {
+        arm_cache: cache.map(|c| (c, &opt)),
         caches: HashMap::new(),
         here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), buffers: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
-        low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
+        low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         heat: Heat::default(), orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false, return_slot: None,
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), feet: &HashMap::new(), inverse: &HashMap::new(),
@@ -2611,6 +2610,65 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         mem_top: 1,
         head_slots: 0..0, park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
     };
+    run(e)
+}
+
+#[test]
+fn each_method_rebases_labels_costs_and_reverting_ways_across_dispatches() {
+    // Arrange: the same guarded revert after two different prefixes.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    let empty = crate::graph::Parts::new(&[], &[]);
+    low.ops[1] = LOp::Effect(crate::graph::Effect::Check, empty, None);
+    low.ops[2] = LOp::Effect(crate::graph::Effect::Revert, empty, Some(1));
+    let cache = arm_cache::Cache::default();
+    let run = |prefix: usize, cached: bool, top| {
+        let opt = Options { pressure: prefix > 1, bare: prefix > 1, sink: prefix == 1, ..Options::default() };
+        at_split(&low, opt, cached.then_some(&cache), |mut e| {
+            e.opt = &e.forms[1];
+            e.ordered = true;
+            e.direct_returns = true;
+            e.laid = vec![vec![], vec![(0, 1), (1, 2)]];
+            e.within = vec![vec![], vec![1, 2]];
+            e.labels = vec![usize::MAX; prefix];
+            e.code = vec![0x5b; prefix];
+            e.inner_end = prefix * 32;
+            e.mem_top = top;
+            e.asked.insert(9, prefix);
+            e.least.insert(8, prefix);
+            let mut join = Join { label: 0, meet: None, after: vec![], costs: vec![7; prefix], into: None };
+            let start = LiveState { cost: prefix as u32, ..Default::default() };
+            e.method_side(Some(0), 1, start, &mut vec![0; 8], vec![], &mut join, false).unwrap();
+            assert_eq!(e.inner_end, prefix * 32);
+            assert_eq!(e.least[&8], prefix);
+            assert_eq!(e.asked[&9], prefix);
+            assert_eq!(e.fixups, [(prefix + 1, prefix)]);
+            assert_eq!(e.whole.reverts, [prefix]);
+            (e.labels, e.placed, e.paths, join.costs, e.plan, e.code)
+        })
+    };
+
+    // Act
+    run(1, true, 0);
+    let second = run(5, true, 0);
+
+    // Assert: a different incoming memory height still requires a layout.
+    assert_eq!(cache.counts(), (1, 1));
+    assert_eq!(second, run(5, false, 0));
+    run(5, true, 2);
+    assert_eq!(cache.counts(), (1, 2));
+}
+
+#[test]
+fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
+    // Seed the state at the split directly. Local scheduling normally
+    // drains transient spills before JUMPI, so keep them across segments.
+    let (mut low, _) = lowered_with_stops("W 0\nW 32\nW 64\nT 0 1 2\nO 3 1 2\n", false);
+    low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
+    let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
+    at_split(&low, opt, None, check_spill_maps);
+}
+
+fn check_spill_maps(mut e: Emitter<'_>) {
     // Both arms return the two inputs alongside the choice. The final
     // read of 2 on the exit frees its slot only on that path.
     let mut need = vec![1, 4, 3, 1, 0, 0, 0, 0];
@@ -4249,25 +4307,123 @@ fn uniform_schedules_preserve_order_failures_and_witnesses() {
 #[test]
 fn project_uniform_schedules_match_across_worker_counts() {
     let (low, words) = alike(5, 2);
-    let plain = Options { project: true, shapes: false, ..Options::default() };
-    let trials = [
-        plain,
-        Options { beam: 0, ..plain },
-        Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
-        Options { objects: true, bare: true, arm_forms: [2; ARMS], ..plain },
-    ];
-    let run = |workers| {
+    // TxExport passes --fit, --witness-limit and --zero-offset to lean.
+    // The CLI leaves project false, even with --objects. Also test library
+    // callers that enable project and thus can emit relocatable frames.
+    let run = |project, objects, workers| {
+        let plain = Options {
+            project, objects, runs: 200, byte_gas: crate::codegen::GLAMSTERDAM_BYTE,
+            fit: 24_576, witness_limit: 24_576, zero_offset: Some(65535), shapes: false,
+            ..Options::default()
+        };
+        let trials = [
+            plain,
+            Options { beam: 0, ..plain },
+            Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+            Options { bare: true, arm_forms: [2; ARMS], ..plain },
+        ];
         let analysis = Analysis::new(low.clone());
         analysis.emit(&words.places, &plain, 0).unwrap();
         assert_eq!(analysis.uniform_jobs(workers), workers);
-        let results = analysis.uniform_with(&words.places, &trials, 0, workers);
+        let results = analysis.uniform_with(&words.places, &trials, 0, workers, None);
         assert!(results[0].is_some() && results[1].is_none() && results[2].is_some());
-        assert!(results[3].as_ref().unwrap().objects);
+        assert_eq!(results[3].as_ref().unwrap().objects, project && objects);
         results.into_iter().map(|layout| layout.map(|built| (
             built.linked(), built.plan.join("\n"), built.model(), built.caller_end, built.notes,
         ))).collect::<Vec<_>>()
     };
-    assert_eq!(run(1), run(2));
+    for (project, objects) in [(false, false), (false, true), (true, false), (true, true)] {
+        assert_eq!(run(project, objects, 1), run(project, objects, 2), "project={project} objects={objects}");
+    }
+}
+
+#[test]
+fn each_method_reuses_only_the_unchanged_arms_and_charges_their_work() {
+    // Arrange: ordinary, partly mixed, and differently priced schedules.
+    let (low, words) = dispatch_with_dead_selector(3);
+    let analysis = Analysis::new(low);
+    let plain = Options { pressure: true, shapes: false, ..Options::default() };
+    analysis.emit(&words.places, &plain, 0).unwrap();
+    let search = analysis.methods(&words.places, 0);
+    let mut mixed = plain;
+    // Arm 1 precedes arm 0 in the byte stream. Dropping its dead selector
+    // moves the cached arm 0 without changing that arm's entry stack.
+    mixed.arm_forms[1] = DROPS;
+    let emit = |opt| crate::codegen::worked(|| search.emit(opt).unwrap());
+
+    // Act
+    let (first, work) = emit(&plain);
+    let n = first.methods.len();
+    assert_eq!(search.counts(), (0, n));
+    let (again, replayed) = emit(&plain);
+    assert_eq!(search.counts(), (n, n));
+    let (changed, _) = emit(&mixed);
+    assert_eq!(search.counts(), (2 * n - 1, n + 1));
+    let mut wide = mixed;
+    wide.arm_forms[1] += 3;
+    emit(&wide);
+    assert_eq!(search.counts(), (3 * n - 2, n + 2));
+    emit(&Options { weights: &[(1, 17)], ..wide });
+
+    // Assert
+    assert_eq!(search.counts(), (3 * n - 2, 2 * n + 2));
+    assert_eq!(first.linked(), again.linked());
+    assert_eq!(first.plan.join("\n"), again.plan.join("\n"));
+    assert_eq!(work, replayed);
+    assert_ne!(first.methods[0].entry, changed.methods[0].entry);
+    let fresh = analysis.emit(&words.places, &mixed, 0).unwrap();
+    assert_eq!(changed.linked(), fresh.linked());
+    assert_eq!(changed.plan.join("\n"), fresh.plan.join("\n"));
+    assert_eq!(changed.model(), fresh.model());
+    assert_eq!(analysis.methods(&words.places, 0).counts(), (0, 0));
+}
+
+#[test]
+fn each_method_cache_matches_uncached_witnesses_with_one_and_two_workers() {
+    // Arrange: a turn with an early exit, callers of a shared region, and
+    // a dispatch wide enough to cross PUSH1/PUSH2 boundaries.
+    let loop_arm = "W 0\nU 0\neffect Carry - 1\neffect Carry 2 1\neffect Head 3 2 3\n\
+        U 10\nS 2 5\nU 1\nwadd 2 7\nwadd 3 0\neffect Carry 4 8\neffect Carry 10 9\neffect Next 11 10 11\n\
+        effect Quit 4 3\nS 2 0\neffect Select 4 14 12 13\neffect Return 4 3\neffect Select 4 6 15 16\n\
+        W 32\nE 18 7\neffect Revert - 7\neffect Select - 19 17 20\nO 21\n";
+    let callee = laid(REGION).2.callee(2).unwrap();
+    for ((low, words), region) in [
+        (lowered_with_stops(loop_arm, true), None),
+        (lowered_with_stops(ENTERS, true), Some(callee)),
+        (alike(6, 5), None),
+    ] {
+        let analysis = Analysis::new(low);
+        let plain = Options { region, shapes: false, runs: 1000, weights: &[(1, 7)], ..Options::default() };
+        let first = analysis.emit(&words.places, &plain, 0).unwrap();
+        assert!(first.methods.len() >= 2);
+        let mut mixed = plain;
+        mixed.arm_forms[1] = EITHER + 2;
+        let trials = [
+            plain, plain, mixed, Options { pressure: true, arm_forms: [DROPS; ARMS], ..plain },
+            Options { trim: true, arm_forms: [EITHER; ARMS], ..plain }, mixed, plain,
+            Options { arm_forms: [EITHER + IDLE; ARMS], ..plain },
+            Options { arm_forms: [4; ARMS], ..plain },
+            Options { arm_forms: [5; ARMS], ..plain },
+            Options { arm_forms: [3; ARMS], ..plain },
+            Options { max_swap: 1, ..plain },
+            Options { beam: 0, ..plain },
+        ];
+        let run = |jobs, cache: Option<&arm_cache::Cache>| {
+            assert_eq!(analysis.uniform_jobs(jobs), jobs);
+            analysis.uniform_with(&words.places, &trials, 0, jobs, cache).into_iter().map(|built| {
+                built.map(|b| (b.linked(), b.plan.join("\n"), b.model(), b.calls, b.head_stacks,
+                    format!("{:?} {:?} {:?}", b.methods, b.whole, b.heat), b.notes))
+            }).collect::<Vec<_>>()
+        };
+
+        // Act and assert: identical trials can be claimed concurrently.
+        let expected = run(1, None);
+        for workers in [1, 2] {
+            let cache = arm_cache::Cache::default();
+            assert_eq!(run(workers, Some(&cache)), expected);
+            assert!(cache.counts().0 >= first.methods.len() * 2);
+        }
+    }
 }
 
 #[test]

@@ -3,11 +3,16 @@
    which bytes of it. What an access then means is said here, in ordinary
    definitions, and so are the operations a contract builds from accesses and
    where an element of a vector lies. `FieldProof` has what a write leaves. -/
-import Tarn.Tx.Query
+import Tarn.Tx.Typed
 import Tarn.Tx.Signed
 
 namespace Tarn.Tx
 open Surface
+
+/-- Where a struct of `struct!` starts in storage. `S` names the struct, so
+    that a handle of one is no handle of another, and no slot is one. -/
+structure At (S : Type) where
+  base : Nat
 
 /-- `size` bytes of the storage word `slot`, from byte `offset` on, counted
     from the low end. A field that is not `shared` has the slot for itself and
@@ -80,7 +85,7 @@ namespace Field
 variable {α : Type}
 
 /-- The value of the field in a state, for a Spec. -/
-def value (f : Field α) (s : Own) : α := f.codec.load f.cell ⟨s.slot f.cell.slot % W,Nat.mod_lt _ (by decide)⟩
+def value (f : Field α) (s : Own) : α := f.codec.load f.cell ⟨s.slot f.cell.slot % W,Kernel.mod_W_lt _⟩
 
 def get (f : Field α) : View α := View.readSlot f.cell.slot >>= fun w => pure (f.codec.load f.cell w)
 

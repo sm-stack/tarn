@@ -125,7 +125,8 @@ use variants::{emit_arrays, emit_whole};
 mod regions;
 use regions::{Switch, Ask, Asks, Asking, mask_of, find_switches, late_order, needed_order, parts_ahead, immediate_offsets, reduce_offsets, build_ops, before_exchange, stores_early, sides, shared_pairs, settled, grouped};
 mod analysis;
-pub use analysis::{Analysis, HeatProfile};
+pub(super) mod arm_cache;
+pub use analysis::{Analysis, HeatProfile, MethodSearch};
 use analysis::Frame;
 mod layout;
 use layout::{emit_with, emit_laid};
@@ -136,7 +137,7 @@ use super::objective::{Heat, LoopHeat, Objective, REVERT_ALLOWANCE, TURNS};
 use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) enum LayoutError {
     StackDepth(String),
     ScratchOverlap { needed: usize },
@@ -1092,7 +1093,7 @@ fn permutations(order: &mut Vec<usize>, from: usize, into: &mut Vec<Vec<usize>>)
 
 /// All path-local facts travel with the stack. A fork clones this once
 /// per extra arm. Emitted code and scratch high-water marks stay global.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct LiveState {
     stack: Vec<u32>,
     cost: u32,
@@ -1115,6 +1116,7 @@ impl LiveState {
 }
 
 struct Emitter<'a> {
+    arm_cache: Option<(&'a arm_cache::Cache, &'a Options)>,
     caches: HashMap<usize, rom::Cache>,
     heat: Heat,
     low: &'a Lowered,
@@ -1618,7 +1620,7 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
     let build_one = |low: &Lowered, opt: &Options| {
-        let emit = |options: &Options| if arrays { emit_arrays(Frame { low, analysis: None, ..frame }, places, options, base) }
+        let emit = |options: &Options| if arrays { emit_arrays(Frame { low, analysis: None, cache: None, ..frame }, places, options, base) }
             else { emit_whole(frame, places, options, base) };
         IN_ARM.set(None);
         emit(opt).or_else(|why| {

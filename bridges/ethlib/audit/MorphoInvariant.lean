@@ -20,7 +20,7 @@ def amounts (t : TransactionState) (b : Address) (slot : Nat) : Nat × Nat :=
   let word := (t.getStorage b (U256.toBeBytes (BitVec.ofNat 256 slot))).toNat
   (word % 2^128,word / 2^128)
 
-example (w : Site) (ap : w.Apart) (size : data.length = 32*1)
+example (w : Site) (ap : SlotsApart w.spans) (size : data.length = 32*1)
     {b : Address} {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
     (picked : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' →
@@ -30,7 +30,7 @@ example (w : Site) (ap : w.Apart) (size : data.length = 32*1)
   EthlibInvariant.invariant_message w ap size run aim spares
     (fun inner aim => have ⟨code,meets,native⟩ := picked inner aim; ⟨code,meets,fun _ => native⟩) before
 
-example (w : Site) (ap : w.Apart) (size : data.length = 32*1)
+example (w : Site) (ap : SlotsApart w.spans) (size : data.length = 32*1)
     {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
     (own : cd.chain.codeAt (cd.self % 2^160) = Verified.code ++ data)
     (h : Started cd s (Verified.code ++ data) msg t u g z)

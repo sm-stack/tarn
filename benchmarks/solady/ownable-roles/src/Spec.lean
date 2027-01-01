@@ -5,6 +5,7 @@
    contract calls nobody, so nothing is assumed of others.
 
    A role is one bit, so what an account has is said bit by bit. -/
+import Tarn.Tx.Spec.Patterns
 import Statements
 import OwnedSpec
 
@@ -182,8 +183,9 @@ theorem roles_answers (allowed : Allowed) (user : Address) (roles : U256) :
 
 /-- Whatever anyone but the owner sends to the runtime. -/
 theorem runtime_stranger (cd : TxCall) (s : Own) (other : cd.sender ≠ ownerOf s) :
-    ∃ r, Runs cd s Verified.code r ∧ r.wp (fun _ _ _ => True) (Leaves (Harmless cd s)) :=
-  ⟨_,Verified.bytecode cd s,stranger _ cd s other⟩
+    ∃ r, Runs cd s Verified.code r ∧ r.wp (fun _ _ _ => True) (Leaves (Harmless cd s)) := by
+  tx_runtime
+  exact stranger _ cd s other
 
 set_option maxRecDepth 2000 in
 /-- The runtime called with `grantRoles(address,uint256)` by the owner. Ether
@@ -239,39 +241,11 @@ theorem runtime_create (cd : TxCall) (s : Own) (first : Address) (rest : List Na
   · exact fun k ne => by simp only [ne, tx_frame]
   · simp only [tx_frame]
 
-/-! No other axiom in any of it. -/
-
-/-- info: 'RolesSpec.admin_only' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.admin_only
-
-/-- info: 'RolesSpec.grant_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.grant_result
-
-/-- info: 'RolesSpec.revoke_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.revoke_result
-
-/-- info: 'RolesSpec.renounce_result' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.renounce_result
-
-/-- info: 'RolesSpec.roles_check' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.roles_check
-
-/-- info: 'RolesSpec.owner_check' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.owner_check
-
-/-- info: 'RolesSpec.roles_answers' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.roles_answers
-
-/-- info: 'RolesSpec.stranger' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.stranger
-
-/-- info: 'RolesSpec.runtime_stranger' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.runtime_stranger
-
-/-- info: 'RolesSpec.runtime_grant' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.runtime_grant
-
-/-- info: 'RolesSpec.runtime_create' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms RolesSpec.runtime_create
-
 end RolesSpec
+
+axioms_within [propext, Quot.sound] for
+  RolesSpec.or_bit RolesSpec.cut_bit RolesSpec.or_lt
+  RolesSpec.cut_lt RolesSpec.admin_only RolesSpec.grant_result
+  RolesSpec.revoke_result RolesSpec.renounce_result RolesSpec.roles_check
+  RolesSpec.owner_check RolesSpec.stranger RolesSpec.roles_answers
+  RolesSpec.runtime_stranger RolesSpec.runtime_grant RolesSpec.runtime_create

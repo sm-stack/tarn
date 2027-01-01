@@ -155,9 +155,15 @@ too, and adds the frames of every case with their gas.
 
 ### Test a stateful project
 
-With a contract with storage, `tarn test` runs `forge test`. It builds and proves the
-contract first if the source changed since the last build, so the tests are
-always of proved bytes. The source is `Tarn.toml` and what `Main.lean` and
+For a contract with storage, `tarn test` reuses a current proved build. After
+an edit it runs the full optimizer and tests the resulting bytes without a
+proof. Projects with manifest cases can run them directly in revm. For Forge
+tests the new Solidity export says UNPROVED. Run `tarn test --verified` to
+require a proof or `tarn build` to replace the export before deployment.
+`tarn test --fast` uses only the first layout, so gas and size may differ.
+See [incremental builds](design/incremental.md) for cache controls.
+
+The source is `Tarn.toml` and what `Main.lean` and
 `Statements.lean` import. An edit of a Spec that they do not import asks for no
 build, and `tarn test` does not check that Spec either. What follows `--` goes to Forge, `--trace` is its
 `-vvvv` and `--fuzz N` its `--fuzz-runs N`:
@@ -1225,9 +1231,11 @@ build, and it is no key of `Tarn.toml`: it belongs to the machine. It does not b
 the proof of the frames that the manifest asks for.
 
 If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
-the layout searches, which take the CPUs up to eight. A stateful project has no
-`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
-a stateful contract of 8 KB or more goes over several modules by itself, so that no
+the layout searches. Stateful projects use `TARN_JOBS` for the optimizer.
+They have no `-j` or `--trial-memory`. Set `LEAN_NUM_THREADS` to limit their
+parallel proof checks. See [worker limits](design/incremental.md#worker-limits).
+
+The proof of a stateful contract of 8 KB or more goes over several modules by itself, so that no
 Lean process keeps all of it: `tarn build` writes them as `src/Witness/`, and
 `src/Statements.lean` stays as it is. A contract that is split into a router and
 facets is divided by those instead and has no `Witness/Part1.lean`. Put no file of
@@ -1480,6 +1488,30 @@ numbers. `tarn_spec?` prints the steps it took.
 `(cd src && lake build +Spec)`, when you change either file. If the proof
 breaks after you edit `increase`, first ask whether the theorem is still true,
 then read in the error what is left to prove.
+
+#### Publishing a larger Spec
+
+When a Spec grows past about 300 lines, keep its public statements in
+`src/Spec.lean` and put readers and predicates in `src/Spec/Model.lean`.
+Put method proofs and runtime helpers in sibling modules. For example,
+[Seaport](../benchmarks/seaport/src/Spec.lean) imports `Spec.Effects` and
+writes out the runtime claims in full. No new Lake root is needed.
+
+Import `Tarn.Tx.Spec.Patterns` to use the proof tools. Use `tx_methods` to
+split a dispatch proof into one case per method. Use `tx_methods raw` to
+keep each method's decoder witness. For a storage invariant, list the
+ranges of words it reads and assume `SlotsApart` for those finite ranges.
+`tx_apart` specializes that premise to individual words. `tarn_invariant?`
+reports which method cases need a proof. A method claim can be lifted to
+a runtime claim with `tx_runtime`. Use `tx_runtime_spec?` to print the
+statement, then review and paste it into the facade.
+
+End the file with one `axioms_within [propext, Quot.sound] for` block
+listing every public theorem. Check the entire facade independently with
+`tarn audit --claims Spec --strict-axioms`. The audit also reports premises
+that put a hash under an unbounded key binder. Under strict checking these
+are errors. List the keys the call can touch, or state a possible collision
+in the conclusion as in Seaport's `runtime_counter`.
 
 ### 5. Read a vault
 
@@ -2962,12 +2994,16 @@ constructor, and a proxy's runtime typically differs from its implementation.
 
 A full audit compares decoded bytes with `Verified.code`, checks
 `src/Statements.lean` and replays the proofs with Lean's `leanchecker`.
-Compare the 105 library hashes with your reviewed checkout and record the
-runtime hash. The report separates Tier 1 core semantics, Tier 2 optional
-spec and library definitions, and supply-chain integrity pins.
+Compare the 114 library hashes with your reviewed checkout and record the
+runtime hash. The report groups pins under `Tier 1: core compiler semantics`,
+`Tier 2: typed surface, ABI, spec and library definitions` and supply-chain
+integrity. Both tiers exclude theorem declarations, lemmas and tactic proofs.
+Tier 2 permits a binder default of the form `:= by decide)` checked at the
+call site. See the [TCB reading guide](tcb-guide.md) for the import rules
+and how to review constants in hash-only modules.
 
 The source scan checks project Lean files under `src/`, both tiers and the
-two proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`
+four proved files for prohibited tokens such as `sorry`, `axiom`, `#eval`
 and `term_elab`, including terms inside interpolated strings. It also
 refuses what would change how a source is read, a parser attribute, the option
 `doc.verso` or a header with `prelude` for example, and a string whose reading depends on the parser: bind
@@ -2976,7 +3012,7 @@ the library, so write `0#(w)` for a width `w`. A command or an attribute that ru
 code of the project while Lean compiles or imports it is refused as well:
 `simproc`, `register_option` and `@[init]` for example. `init` stays free as a
 name.
-The six plain library files for fields, calldata and standard modules
+The ten `Plain` files for words, ABI, fields, calldata and standard modules
 also have restrictions on syntax, instances and attributes. Elaborators
 such as `Tx/Immutable` and `Tx/Constructor` are covered by exact hashes.
 The separate axiom check requires `[propext, Quot.sound]` for

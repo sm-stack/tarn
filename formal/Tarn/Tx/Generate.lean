@@ -163,8 +163,8 @@ private def parse (src : Nodes) (gone : List Nat) (ir : String) : Except String 
       low := low.push n
   return low.toList
 
--- The fact and the lowered node of word `r`. A constant or an operation
--- that simplification removed can still have a source ID: append it.
+-- The fact and the lowered node of word `r`. A constant, operation or
+-- calldata read removed by simplification can still have a source ID.
 private def word (mid : Nodes) (c : Ctx) (low : Array Kernel.Node) (entries : Array Kernel.Entry) :
     Nat → Nat → Except String (Nat × Nat × Array Kernel.Node × Array Kernel.Entry)
   | 0, r => throw s!"missing word fact for node {r}"
@@ -177,6 +177,9 @@ private def word (mid : Nodes) (c : Ctx) (low : Array Kernel.Node) (entries : Ar
     match mid[r]? with
     | some (.num n) =>
       return (entries.size,low.size,low.push (.num n),entries.push (.node ⟨low.size,.lit n,[]⟩))
+    | some (.read a) =>
+      let (k,id,low,entries) ← word mid c low entries fuel a
+      return (entries.size,low.size,low.push (.read id),entries.push (.node ⟨low.size,.is r,[k]⟩))
     | some (.op o args) =>
       let mut low := low
       let mut entries := entries

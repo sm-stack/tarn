@@ -1,6 +1,7 @@
 //! Schedule straight runs of pure instructions and optional memory reads.
 //! Writes delimit pure runs. A separate pass can stage closed-call inputs.
 //! Value names belong to the stack search. Witnesses stay with their ops.
+use super::structured::arm_cache::Uses;
 use super::{objective::Residency, run_with, Op, Options, State, IMM};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -263,8 +264,20 @@ fn scheduled(
             continue;
         }
         let mut sorted: Vec<_> = order(run).into_iter().map(|i| run[i].clone()).collect();
-        if opt.remat && run.len() >= 14 {
-            split(&mut sorted, &mut names, first, &mut plan, opt);
+        if run.len() >= 14 && (opt.remat || Uses::needs_remat()) {
+            // A long run only depends on remat if split actually makes
+            // another copy. Probe on a scratch plan when it is disabled.
+            let before = names.len();
+            if opt.remat {
+                split(&mut sorted, &mut names, first, &mut plan, opt);
+            } else {
+                split(&mut sorted.clone(), &mut names, first, &mut Vec::new(), opt);
+                plan.append(&mut sorted);
+            }
+            if names.len() != before {
+                Uses::remat();
+                if !opt.remat { names.truncate(before); }
+            }
         } else {
             plan.append(&mut sorted);
         }

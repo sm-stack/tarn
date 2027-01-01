@@ -10,14 +10,15 @@ pub(super) fn matches(stack: &[u32], op: &Op) -> bool {
         return false;
     }
     let top = &stack[stack.len() - k..];
-    if top == &op.req[..] {
-        return true;
+    let mut n = k;
+    if op.commutes && k >= 2 && top[k-1] == op.req[k-2] && top[k-2] == op.req[k-1] {
+        n -= 2;
     }
-    op.commutes
-        && k >= 2
-        && top[..k - 2] == op.req[..k - 2]
-        && top[k - 2] == op.req[k - 1]
-        && top[k - 1] == op.req[k - 2]
+    while n > 0 {
+        n -= 1;
+        if top[n] != op.req[n] { return false; }
+    }
+    true
 }
 
 /// Consuming the operands must leave a copy of every value still needed
@@ -197,6 +198,10 @@ pub(super) fn arrangements_new(
     if op.req.len() > 16 {
         return vec![];
     }
+    // Before a SWAP the search has made at most deepest - 1 pushes.
+    // Record this upper bound even on a move-cache hit.
+    let depth = if op.is_call() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
+    super::structured::arm_cache::Uses::swap(start.len().saturating_add(depth).saturating_sub(2));
     let memo = !crate::effort::limited() || (!deep && opt.max_moves > 2);
     let asked = memo.then(|| Repeat::new(start, op, need, dup_ok, opt, deep, mem)).flatten();
     if let Some((found, work)) = asked.as_ref().and_then(Repeat::known) {
@@ -270,9 +275,7 @@ fn search_moves(
             let Some((current, cost)) = nodes.get(at) else {
                 continue;
             };
-            stack.clear();
-            stack.extend_from_slice(current);
-            if matches(&stack, op) && legal(&stack, op, need, mem) {
+            if matches(current, op) && legal(current, op, need, mem) {
                 goals.push(at);
                 last = last.min(depth + opt.slack);
                 continue;
@@ -283,6 +286,8 @@ fn search_moves(
             if depth >= last || nodes.len() >= MOVE_LAYOUTS {
                 continue;
             }
+            stack.clear();
+            stack.extend_from_slice(current);
             let len = stack.len();
             for (k, &(slot, takes, gas, _)) in loads.iter().enumerate() {
                 if stack.iter().filter(|&&s| s == slot).take(takes).count() < takes {
@@ -308,6 +313,7 @@ fn search_moves(
             } else {
                 opt.max_swap
             };
+            let (last_step, pushed) = nodes.previous(at);
             for j in 1..=max_swap.min(len.saturating_sub(1)) {
                 // Past the depth of the search as given, only to bring up
                 // what the operation reads.
@@ -316,12 +322,17 @@ fn search_moves(
                 }
                 if stack[len - 1] != stack[len - 1 - j] {
                     stack.swap(len - 1, len - 1 - j);
-                    nodes.visit(&stack, at, cost + 3, 0x8f + j, true);
+                    if last_step == 0x8f + j && !pushed {
+                        nodes.inverse(len);
+                    } else {
+                        nodes.visit(&stack, at, cost + 3, 0x8f + j, true);
+                    }
                     stack.swap(len - 1, len - 1 - j);
                 }
             }
             if droppable(&stack, need) {
-                nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true);
+                if pushed { nodes.inverse(len - 1); }
+                else { nodes.visit(&stack[..len - 1], at, cost + 2, 0x50, true); }
             }
             nodes.count();
         }
@@ -330,6 +341,7 @@ fn search_moves(
             break;
         }
     }
+    nodes.measured();
     // A search that went deep where the first found nothing is not counted:
     // what a build is given to try next stays what it was.
     if !deep {
@@ -623,4 +635,11 @@ fn settle_search_in(
         at += 1;
     }
     None
+}
+
+/// The deep memo affects visit limits inside a bounded trial. Never
+/// discard it while such a trial can still consult it.
+pub(super) fn finish_frame() {
+    SEARCH.with_borrow_mut(search::Search::release_large);
+    if !crate::effort::limited() { DEEP.take(); }
 }

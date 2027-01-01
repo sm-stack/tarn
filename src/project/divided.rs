@@ -180,3 +180,37 @@ fn an_audit_refuses_replaced_or_missing_siblings() {
         assert!(!olean("Witness.Sub.Extra").exists(), "{args:?} kept its object");
     }
 }
+
+#[test]
+fn a_record_is_bound_to_its_entry_and_its_proofs_are_checked_again() {
+    let _guard = super::lake_guard();
+    let (tmp, _) = built();
+    let src = tmp.path().join("src");
+    let check = |source: &str, why: &str| {
+        fs::write(src.join(".lake/Join.lean"), source).unwrap();
+        let output = lake(&src).args(["env", "lean", ".lake/Join.lean"]).output().unwrap();
+        let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(!output.status.success() && log.contains(why), "{log}");
+    };
+    let statements = fs::read_to_string(src.join("Statements.lean")).unwrap();
+    let line = statements.lines().find(|s| s.starts_with("tx_segments ")).unwrap();
+    let imports = "import Main\nimport Witness\nimport Tarn.Tx.Segments\nnamespace Verified\n";
+    for other in [line.replace("dispatch", "other"), line.replace("balanceOf", "otherName")] {
+        assert_ne!(line, other);
+        check(&format!("{imports}def other := dispatch\n{other}\n"), "run tarn build again");
+    }
+
+    // The command goes through the same record and join as a real block.
+    // The other check exists but proves a different proposition.
+    check(r#"import Tarn.Tx.Segments
+open Lean Elab Command Tarn.Tx.DAG
+namespace Broken
+theorem otherCheck : (2 : Nat) = 2 := rfl
+set_option tarn.shard 0 in
+run_cmd do
+  Resume.glue (← `(theorem localCheck : (1 : Nat) = 1 := otherCheck))
+  Resume.finish #[] false (← `(True.intro))
+run_cmd do
+  discard <| Resume.joinProof #[]
+"#, "Type mismatch");
+}

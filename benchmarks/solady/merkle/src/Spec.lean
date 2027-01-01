@@ -3,6 +3,7 @@
    over the proof, and that the runtime does for each call that is encoded as
    Solidity does it. The hash is a parameter of Tarn's model, so nothing is
    said here of KECCAK256: that no other leaf leads to the root rests on it. -/
+import Tarn.Tx.Spec.Axioms
 import Statements
 
 namespace Merkle
@@ -156,10 +157,8 @@ theorem runtime {vs : List SolidityABI.AbiValue} (i : Nat) (hi : i < dispatch.me
     rw [answer]
     simp only [decide_eq_true_eq]
 
-/-- info: 'Merkle.verify_exact' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms verify_exact
-
-/-- info: 'Merkle.runtime' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime
-
 end Merkle
+
+axioms_within [propext, Quot.sound] for
+  Merkle.climb_eq Merkle.verifyCalldata_exact Merkle.verify_exact
+  Merkle.selectors Merkle.runtime

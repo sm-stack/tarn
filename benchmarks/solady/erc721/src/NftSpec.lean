@@ -6,9 +6,9 @@
    The number is over any finite set of tokens and of accounts that has all whom
    the calls name. It is not over all 2^256 tokens: of so many some two share a
    slot, if a hash of 256 bits behaves as a random one. -/
+import Tarn.Tx.Spec.Patterns
 import Main
 import Nested
-import Tarn.Tx.Spec.Auto
 import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Methods
 
@@ -689,3 +689,16 @@ theorem mint_any {dst : Address} {id : U256} : Run.wp allowed ((mintTo dst id >>
 end
 end
 end NftSpec
+
+axioms_within [propext, Quot.sound] for
+  NftSpec.token_wp NftSpec.count_wp NftSpec.every_wp
+  NftSpec.slot_lt NftSpec.low_owner NftSpec.low_count
+  NftSpec.swap_owner NftSpec.set_owner NftSpec.besides_ne
+  NftSpec.may_wp NftSpec.clear_wp NftSpec.lose_wp
+  NftSpec.gain_wp NftSpec.move_wp NftSpec.mint_wp
+  NftSpec.burn_wp NftSpec.approve_wp NftSpec.every_set_wp
+  NftSpec.Apart.clear NftSpec.Books.no_more NftSpec.Books.elsewhere
+  NftSpec.Passed.elsewhere NftSpec.Passed.keeps NftSpec.Passed.guarded
+  NftSpec.Did.books NftSpec.Did.guarded NftSpec.gas_wp
+  NftSpec.word_wp NftSpec.received_wp NftSpec.refused_wp
+  NftSpec.move_any NftSpec.mint_any

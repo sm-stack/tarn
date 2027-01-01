@@ -5,7 +5,7 @@
 import Tarn.Tx.Actions
 
 namespace Tarn.Tx
-open Kernel Surface
+open Kernel
 
 /-- Word `i` of some bytes, zeros past their end. -/
 def wordAt (bs : List Nat) (i : Nat) : Nat := loadWord (fun k => bs.getD k 0) (32*i)
@@ -21,11 +21,6 @@ def returnedBytes : Run → Option (List Nat × Own)
   | .raw bs s => some (bs,s)
   | _ => none
 
-/-- Word `i` of a frame's own bytes past its code. Past their end it reads
-    zeros, as CODECOPY does. -/
-def codeArg (args : List Nat) (i : Nat) : Tx U256 := fun _ s =>
-  .pure ⟨wordAt args i,loadWord_lt _ _⟩ s
-
 /-- What a constructor returns: the image and then the immutable words. -/
 def deploy (image words : List Nat) : Tx (List Nat) := fun _ s =>
   output (image.map (· % 256) ++ wordsBytes words) s
@@ -39,30 +34,4 @@ def ownData (n : Nat) (cd : TxCall) : List Nat :=
   let code := cd.chain.codeAt (cd.self % 2^160)
   code.drop (code.length - 32*n)
 
-/-- Word `i` of the `n` immutable words. -/
-def View.immutable (n i : Nat) : View U256 := fun cd _ =>
-  .ok ⟨wordAt (ownData n cd) i,Kernel.loadWord_lt _ _⟩
-
-def immutable (n i : Nat) : Tx U256 := (View.immutable n i).toTx
-
-/-! What `tx_constructor` makes an entry of: it refuses value and reads the
-arguments in order, each with the test that its type asks for. -/
-namespace Constructor
-
-abbrev Entry := Tx (List Nat)
-
-def unpaid (k : Entry) : Entry :=
-  Core.callValue >>= fun v => Core.req (decide (v = 0)) [] >>= fun _ => k
-
-def word (args : List Nat) (i : Nat) (k : U256 → Entry) : Entry := codeArg args i >>= k
-
-def addr (args : List Nat) (i : Nat) (k : Address → Entry) : Entry :=
-  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 2^160-1)) [] >>= fun _ =>
-    k (Address.ofWord w.val)
-
-def flag (args : List Nat) (i : Nat) (k : Bool → Entry) : Entry :=
-  codeArg args i >>= fun w => Core.req (decide (w.val ≤ 1)) [] >>= fun _ =>
-    k (decide (w.val = 1))
-
-end Constructor
 end Tarn.Tx

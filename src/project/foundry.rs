@@ -302,11 +302,16 @@ pub(super) fn tx_remove(project: &str, dir: &Path) -> Result<()> {
 
 /// Write all the files or, after an error, none. Without creation code there
 /// is no library to deploy it.
-pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u8]>, facets: &[&[u8]], arguments: &Arguments) -> Result<Vec<String>> {
+pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u8]>, facets: &[&[u8]], arguments: &Arguments, proved: bool) -> Result<Vec<String>> {
     let name = contract_name(project);
     // Render all before the first is written.
     let mut texts = vec![serde_json::to_string_pretty(abi)? + "\n", Interface::default().render(&name, abi)?];
     texts.extend(init.map(|init| tx_library(&name, init, facets, arguments)).transpose()?);
+    if !proved {
+        for text in &mut texts[1..] {
+            text.insert_str(0, "// UNPROVED: written by tarn test. tarn build proves and replaces this file.\n");
+        }
+    }
     let files: Vec<_> = tx_files(project).into_iter().take(texts.len()).collect();
     for (file, text) in files.iter().zip(texts) {
         if let Err(e) = write_new(dir.join(file), text) {
@@ -432,13 +437,13 @@ mod tests {
             // Nothing can be written over a directory.
             fs::create_dir(dir.path().join(&blocked)).unwrap();
 
-            let error = tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw).unwrap_err().to_string();
+            let error = tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw, true).unwrap_err().to_string();
 
             assert!(error.contains(&blocked), "{error}");
             assert!(tx_files("example").iter().all(|f| !dir.path().join(f).is_file()), "{blocked}");
         }
         let dir = tempfile::tempdir().unwrap();
-        tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw).unwrap();
+        tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw, true).unwrap();
         assert!(tx_files("example").iter().all(|f| dir.path().join(f).is_file()));
     }
 
@@ -446,7 +451,7 @@ mod tests {
     fn a_stateful_export_without_creation_code_deploys_nothing() {
         let dir = tempfile::tempdir().unwrap();
 
-        let files = tx_emit("example", dir.path(), &[], None, &[], &Arguments::Raw).unwrap();
+        let files = tx_emit("example", dir.path(), &[], None, &[], &Arguments::Raw, true).unwrap();
 
         assert_eq!(files, ["Example.abi.json", "IExample.sol"]);
         assert!(!dir.path().join("ExampleDeploy.sol").exists());

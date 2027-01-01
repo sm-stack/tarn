@@ -88,7 +88,7 @@ open Roles
 
 contract dispatch [
   transferOwnership, renounceOwnership, requestOwnershipHandover, cancelOwnershipHandover,
-  completeOwnershipHandover, owner, ownershipHandoverExpiresAt,
+  completeOwnershipHandover, owner "owner()(address)", ownershipHandoverExpiresAt,
   grantRoles "grantRoles(address,uint256)()", revokeRoles "revokeRoles(address,uint256)()", renounceRoles "renounceRoles(uint256)()", rolesOf "rolesOf(address)(uint256)", hasAnyRole "hasAnyRole(address,uint256)(bool)", hasAllRoles "hasAllRoles(address,uint256)(bool)",
   checkRoles "checkRoles(uint256)()", checkOwnerOrRoles "checkOwnerOrRoles(uint256)()", checkRolesOrOwner "checkRolesOrOwner(uint256)()"]
 

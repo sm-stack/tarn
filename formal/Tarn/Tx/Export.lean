@@ -45,6 +45,9 @@ structure WordProcedure where
   outputs : List Nat
   sites : Array WordSite
 
+-- The exporter's private map needs neither injectivity nor size lemmas.
+set_option genInjectivity false in
+set_option genSizeOfSpec false in
 private structure Emission where
   procedures : Array WordProcedure := #[]
   sites : Array WordSite := #[]

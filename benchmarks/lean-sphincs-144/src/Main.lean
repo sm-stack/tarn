@@ -120,8 +120,12 @@ packedLayout! Signature from 4 + offset max < 0x10000000000000000 [
 def checkSignature (seed root m0 m1 pos : Nat) : Pure Nat :=
   fun cd => pure (accepts cd seed root m0 m1 pos)
 
-def verify (seed root m0 m1 offset : Nat) : Pure (List Nat) :=
+def verifyWords (seed root m0 m1 offset : Nat) : Pure (List Nat) :=
   VerifyHead.parse fun _ => Signature.parse offset fun sig => tarn_do
     let valid := sig.len == sigBytes && (Tarn.wshl 144 seed) == 0 && (Tarn.wshl 32 m1) == 0
     if valid then return [← checkSignature seed root m0 m1 sig.data]
     else return [0]
+
+def verify : Tx (List Nat) :=
+  Tarn.Tx.View.toTx (liftM (show Pure (List Nat) from fun cd =>
+    verifyWords (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) cd))

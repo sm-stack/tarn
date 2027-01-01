@@ -1,6 +1,6 @@
 //! `tarn test` and `tarn deploy` of a stateful project, which Foundry runs.
-//! Both work on an export whose proof passed. After a test that failed the
-//! trace of Forge says where the runtime reverted: the plan of the layout has
+//! Deployment requires proof. Tests may use an unproved export. The
+//! Forge trace locates a revert. The layout plan has
 //! the guard of each jump, and `backtrace.rs` finds its line. Nothing here is
 //! proved, and no proof depends on it.
 use super::backtrace::{self, Kind, Place, Text};
@@ -308,6 +308,7 @@ impl Source {
             match op {
                 Effect::Check => test(Kind::Empty, words[0]),
                 Effect::Panic(0x11) => test(backtrace::arithmetic(g, words[0]).map_or(Kind::Sub, |a| a.0), words[0]),
+                Effect::Panic(0x12) => test(Kind::Divisor, words[0]),
                 Effect::Panic(0x32) => test(Kind::Bounds, words[0]),
                 Effect::Panic(_) => test(Kind::Other, words[0]),
                 Effect::Revert => test(self.kind(&words), cond),
@@ -357,7 +358,7 @@ impl Source {
         if let Some((i, &(pc, _))) = last {
             let jumped = call.steps.get(i + 1).is_some_and(|next| next.0 != pc + 1);
             // One that held is not what failed.
-            let guard = self.guards.get(&pc).filter(|guard| guard.1 == jumped && (kind == Kind::Empty || kind.overflows())).map(|guard| &guard.0);
+            let guard = self.guards.get(&pc).filter(|guard| guard.1 == jumped && (matches!(kind, Kind::Empty | Kind::Divisor | Kind::Bounds) || kind.overflows())).map(|guard| &guard.0);
             let fork = self.forks.get(&pc);
             let here: Vec<_> = tests.iter().filter(|t| Some(&(t.check.0 as u32)) == guard || Some(&t.check.2) == fork && t.check.1 == kind).collect();
             if let [test] = here[..] {

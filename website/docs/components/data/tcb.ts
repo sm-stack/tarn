@@ -25,12 +25,12 @@ const sharedCore: PinnedFile[] = [
   },
   {
     file: 'Plain.lean',
-    role: 'Pure Lean primitives, wrapping arithmetic and Kernel.preAt (200 lines)',
+    role: 'Pure Lean primitives, wrapping arithmetic and Kernel.preAt (190 lines)',
     layer: 'core',
   },
   {
     file: 'Core.lean',
-    role: 'Imperative core combinators targeted by normalization (113 lines)',
+    role: 'Pure semantics, checked indexing and core combinators (170 lines)',
     layer: 'core',
   },
 ]
@@ -39,7 +39,6 @@ export const coreFiles: PinnedFile[] = [
   ...sharedCore,
   { file: 'Tx/Run.lean', role: 'Transaction execution', layer: 'core' },
   { file: 'Tx/Actions.lean', role: 'Storage, events and method grades', layer: 'core' },
-  { file: 'Tx/External.lean', role: 'Method dispatch', layer: 'core' },
   { file: 'Tx/Calls.lean', role: 'External calls and replies', layer: 'core' },
   { file: 'Tx/Query.lean', role: 'Read-only queries', layer: 'core' },
   { file: 'Tx/Precompiles.lean', role: 'Precompile calls including recovery', layer: 'core' },
@@ -47,9 +46,9 @@ export const coreFiles: PinnedFile[] = [
   { file: 'Tx/Bundle.lean', role: 'Execution across facets', layer: 'core' },
 ]
 
-export const pinCount = 105
+export const pinCount = 115
 export const tiers =
-  'Tier 1 covers 13 core compiler semantics files (1,863 lines). Tier 2 covers 12 optional specification and library files (908 lines).'
+  'Tier 1: core compiler semantics (12 files, 1,641 lines). Tier 2: typed surface, ABI, spec and library definitions (22 files, 2,065 lines).'
 
 /** Integrity pins shared by all projects. */
 export const pinnedFiles: PinnedFile[] = [
@@ -78,12 +77,17 @@ export const pinnedFiles: PinnedFile[] = [
   },
   { file: 'Prelude.lean', role: 'External wrappers and library macros', layer: 'surface' },
   { file: 'Precompiles.lean', role: 'Precompile calls and failure policy', layer: 'surface' },
-  { file: 'Surface/Pure.lean', role: 'Pure call semantics', layer: 'surface' },
-  { file: 'Surface/Types.lean', role: 'Word, address, intN, Fp and slice types', layer: 'surface' },
-  { file: 'Surface/Checked.lean', role: 'Checked arithmetic and panic payloads', layer: 'surface' },
+  { file: 'Surface/Pure.lean', role: 'Lemmas for Pure calls', layer: 'surface' },
+  { file: 'Surface/Word.lean', role: 'Word, address, IntN, Fp and slice types', layer: 'surface' },
+  { file: 'Proof/TypedBounds.lean', role: 'Bounds for typed operations', layer: 'checker' },
+  { file: 'Surface/Types.lean', role: 'Typed word operations and instances', layer: 'surface' },
+  { file: 'Surface/TypesProof.lean', role: 'Word comparisons and calldata fold proofs', layer: 'surface' },
+  { file: 'Surface/AbiRead.lean', role: 'Calldata reads and guards', layer: 'abi' },
+  { file: 'Surface/CheckedDef.lean', role: 'Checked arithmetic and panic payloads', layer: 'surface' },
+  { file: 'Surface/Checked.lean', role: 'Arithmetic and error macros', layer: 'surface' },
   { file: 'Surface/Do.lean', role: 'Low-level do notation', layer: 'surface' },
   { file: 'Surface/For.lean', role: 'Loop operations', layer: 'surface' },
-  { file: 'Surface/PreludeSpec.lean', role: 'Calldata decoding and guards', layer: 'surface' },
+  { file: 'Surface/PreludeSpec.lean', role: 'Pure helpers and word operations', layer: 'surface' },
   { file: 'Surface/PreludeABI.lean', role: 'Signatures, selectors and ABI layout', layer: 'surface' },
   { file: 'Surface/SurfaceAbi.lean', role: 'Surface ABI type inference', layer: 'surface' },
   { file: 'Surface/Cursor.lean', role: 'Calldata cursor', layer: 'surface' },

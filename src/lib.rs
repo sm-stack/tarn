@@ -15,6 +15,7 @@ pub mod lower;
 pub mod pack;
 pub mod period;
 pub mod simplify;
+pub mod store;
 pub mod site;
 pub mod words;
 pub mod yul;

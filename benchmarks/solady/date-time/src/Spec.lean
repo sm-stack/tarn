@@ -5,6 +5,7 @@
    to the end of the year 2^32 - 1, the range that Solady supports. Out of it
    nothing is said but that the bytes are the source (`Verified.bytecode`),
    and `next_day` of DateProof.lean speaks of the source alone. -/
+import Tarn.Tx.Spec.Axioms
 import Statements
 import DateProof
 import Encoded
@@ -115,22 +116,9 @@ theorem isSupportedDate (y m d : U256) (cd : TxCall) (s : Own) (free : cd.value 
   rw [run]
   rfl
 
-/-- info: 'Spec.date_round_trip' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.date_round_trip
-
-/-- info: 'Spec.time_round_trip' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.time_round_trip
-
-/-- info: 'Spec.isLeapYear' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.isLeapYear
-
-/-- info: 'Spec.daysInMonth' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.daysInMonth
-
-/-- info: 'Spec.weekday' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.weekday
-
-/-- info: 'Spec.isSupportedDate' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.isSupportedDate
-
 end Spec
+
+axioms_within [propext, Quot.sound] for
+  Spec.selectors Spec.date_round_trip Spec.time_round_trip
+  Spec.isLeapYear Spec.daysInMonth Spec.weekday
+  Spec.isSupportedDate

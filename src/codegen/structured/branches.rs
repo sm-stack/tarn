@@ -543,7 +543,7 @@ impl<'a> Emitter<'a> {
         }
         let clock = last.and_then(|_| repeats::clock());
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
-        self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        self.method_side(last, other, start, &mut need_other, ends(self, false), join, apart && falls)?;
         (self.opt, self.sweeps) = opt;
         self.heat.active = active;
         if last.is_some() { super::IN_ARM.set(None); }
@@ -652,7 +652,7 @@ impl<'a> Emitter<'a> {
             let clock = arm.and_then(|_| repeats::clock());
             if let Some(k) = arm { start = self.own_form(k, start, &need_taken)?; }
             let (start_at, turned) = (self.code.len(), self.whole.turns.len());
-            self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            self.method_side(arm, taken, start, &mut need_taken, ends(self, true), join, !apart && falls)?;
             (self.opt, self.sweeps) = opt;
             self.heat.active = active;
             if arm.is_some() { super::IN_ARM.set(None); }

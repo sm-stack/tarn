@@ -36,8 +36,8 @@ theorem rejectLeaves : refused mixedBlock mixedInfo leaves (leaves.set 7 0) = tr
 private def asks := [0x5b,0x5a,0x60,0x20,0x82,0x01,0x83,0x81,0x52]
 private def amount := [0x60,0x40,0x84,0x01,0x84,0x81,0x03]
 -- The offset past the length is computed before the call.
-private def behind := [0x60,0x20,0x82,0x01,0x86,0x61]
-private def copied := [0x5b,0x5f,0x81,0x96,0x3e]
+private def behind := [0x60,0x20,0x82,0x01,0x88,0x61]
+private def copied := [0x5b,0x50,0x5f,0x81,0x94,0x3e]
 
 theorem originalAbove :
     (stood askedBlock askedInfo asks && stood askedBlock askedInfo amount &&
@@ -49,7 +49,7 @@ theorem rejectAsks :
      refused askedBlock askedInfo amount (amount.set 1 0x20)) = true := by decide +kernel
 /-- The calldata, and the reply from the end of the list on. -/
 theorem rejectCopied :
-    (refused notedBlock notedInfo copied (copied.set 4 0x37) &&
+    (refused notedBlock notedInfo copied (copied.set 5 0x37) &&
      refused notedBlock notedInfo behind (behind.set 1 0)) = true := by decide +kernel
 
 /-! ### A list that is handed over again -/

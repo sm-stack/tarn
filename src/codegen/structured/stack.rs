@@ -184,7 +184,12 @@ impl<'a> Emitter<'a> {
                 size = wit.map(|id| (id, 1));
             }
             let Some(TailSite::Call(site)) = call else {
-                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes, self.opt.trim); }
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 {
+                    if matches!(bytes.as_slice(), [.., 0x90, 0x01 | 0x02 | 0x08 | 0x09 | 0x14 | 0x16..=0x18]) {
+                        arm_cache::Uses::trim();
+                    }
+                    saved += Op::orient(&mut bytes, self.opt.trim);
+                }
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
@@ -495,6 +500,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            if !tidy && start.mem.is_empty() && ops.iter().any(|op| matches!(op.tail[..], [0x55 | 0x5d])) {
+                arm_cache::Uses::ahead();
+            }
             if opt.ahead && !tidy && start.mem.is_empty() {
                 if let Some((trial, names)) = crate::codegen::stores::values_first(ops, need) {
                     let first = need.len();
@@ -574,6 +582,9 @@ impl<'a> Emitter<'a> {
             return Ok(at);
         }
         let as_written: Vec<Op>;
+        if self.ordered && ops.iter().any(|op| op.commutes && matches!(op.tail[..], [0x01 | 0x14])) {
+            arm_cache::Uses::either();
+        }
         let ops = if self.ordered && !self.opt.either {
             as_written = ops.iter().cloned().map(|op| if matches!(op.tail[..], [0x01 | 0x14]) { Op { commutes: false, ..op } } else { op }).collect();
             &as_written

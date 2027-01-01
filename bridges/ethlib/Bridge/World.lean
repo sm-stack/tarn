@@ -3,6 +3,7 @@
    Logs of other addresses, and their order among these, are not. -/
 import Bridge.Refinement
 import Tarn.Tx.Lift
+import Tarn.Surface.Types
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx

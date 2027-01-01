@@ -7,15 +7,27 @@ use ruint::aliases::U256;
 
 pub(super) fn errors(source: &str) -> Result<Vec<Signature>> {
     let mut errors = vec![];
+    let mut named = std::collections::HashSet::new();
     for row in source.lines() {
         let mut parts = row.splitn(4, ' ');
-        if parts.nth(1) != Some("abiError") {
+        let declaration = parts.next().unwrap_or_default();
+        if parts.next() != Some("abiError") {
             continue;
         }
         let id: u32 = parts.next().ok_or("missing error selector")?.parse()?;
-        let sig = Signature::parse(parts.next().ok_or("missing error declaration")?)?;
+        let spelling = parts.next().ok_or("missing error declaration")?;
+        let sig = Signature::parse(spelling)?;
         if deploy::selector(&sig) != id.to_be_bytes() {
             return Err(format!("wrong selector for {}", sig.name).into());
+        }
+        // TxSpans appends the plain Tx registry to the named ABI rows.
+        // Pair only a single plain spelling of the same Lean declaration.
+        // Independent declarations and selector collisions stay ambiguous.
+        let plain = backtrace::plain(&sig);
+        if spelling != plain {
+            named.insert((declaration, plain));
+        } else if named.remove(&(declaration, plain)) {
+            continue;
         }
         errors.push(sig);
     }
@@ -158,6 +170,10 @@ mod tests {
             decode(&data, &sigs).unwrap(),
             format!("InvalidNode(index=3, got=0x{})", "ab".repeat(32))
         );
+        let plain = "InvalidNode abiError 1841499924 InvalidNode(uint256,bytes32)";
+        let both = errors(&format!("{row}\n{plain}")).unwrap();
+        assert_eq!(decode(&data, &both), decode(&data, &sigs));
+        assert!(decode(&data, &errors(&format!("{row}\nOther.{plain}")).unwrap()).is_none());
         assert!(decode(&data, &errors(&format!("{row}\n{row}")).unwrap()).is_none());
         assert!(decode(&data[..67], &sigs).is_none());
         assert!(decode(&data[..2], &sigs).is_none());

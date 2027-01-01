@@ -37,6 +37,27 @@ pub fn no_split(size: usize, limit: usize, why: &str) -> String {
     format!("{over}{NO_SPLIT}{why}")
 }
 
+/// Expected refusals from the planner and TxSplit's router and facet
+/// size checks. The planner runs as a child and prints a CLI diagnostic.
+pub(super) fn refused(why: &str) -> bool {
+    let line = why.lines().next().unwrap_or_default();
+    let line = line.strip_prefix("tarn: ").unwrap_or(line);
+    if let Some(layout) = line.strip_prefix("the optimizer exited with 1, asked for ") {
+        let name = layout.split_once(':').map_or(layout, |(name, _)| name);
+        return name == "Witness" || name.strip_prefix("Facet").is_some_and(|n| n.parse::<usize>().is_ok());
+    }
+    matches!(line, CHANGED | "no router within the limit" | "the router shares code with the addresses of its facets"
+        | "the length of the router does not settle with the addresses of its facets"
+        | "a test of the table compares nothing" | "a test of the table compares otherwise"
+        | "a test of the table names no selector" | "the table has fewer methods"
+        | "no receive" | "receive is another choice")
+        || line.starts_with("the router has ") && (line.contains(" B with no method left to move,")
+            || line.contains(" B with the addresses of its facets,"))
+        || line.starts_with("a facet of one method has ")
+        || line.starts_with("no place for the marks of Facet")
+        || line.starts_with("marked Facet") && line.ends_with(" exceeds the runtime limit")
+}
+
 /// Whether the last build is a router and facets.
 pub fn built() -> bool {
     Path::new(BUILT).exists()
@@ -413,4 +434,178 @@ mod tests {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }
+}
+
+const CHANGED: &str = "the kept facets no longer fit";
+const RECORD: &str = "TARN_FACETS_RECORD";
+const WARM: &str = "TARN_FACETS_WARM";
+
+/// Capture the table at the planner boundary. Only TxSplit knows aliases
+/// and the fallback flag. Its first route is always the router.
+#[derive(Serialize, Deserialize)]
+struct Partition {
+    version: u8,
+    epoch: String,
+    key: String,
+    graph: String,
+    table: String,
+    fallback: bool,
+    facets: Vec<Vec<u32>>,
+}
+
+fn digest(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::Digest;
+    format!("{:x}",sha2::Sha256::digest(bytes))
+}
+
+fn table(methods: &[Method]) -> String {
+    let entries: Vec<_> = methods.iter().map(|m|(m.selector,m.like,&m.stays)).collect();
+    digest(format!("{entries:?}"))
+}
+
+impl Partition {
+    fn valid(&self, methods: &[Method]) -> bool {
+        let mut seen = std::collections::BTreeSet::new();
+        self.table == table(methods) && !self.facets.is_empty() && self.facets.iter().all(|group|
+            !group.is_empty() && group.iter().all(|&id| seen.insert(id) &&
+                methods.iter().any(|m| m.selector == id && m.stays.is_none())))
+    }
+}
+
+fn recording() -> Option<std::path::PathBuf> {
+    std::env::var_os(RECORD).map(Into::into)
+}
+
+fn kept() -> std::result::Result<Option<Partition>, &'static str> {
+    let Some(path) = std::env::var_os(WARM) else { return Ok(None) };
+    fs::read(path).ok().and_then(|b|serde_json::from_slice(&b).ok()).map(Some).ok_or(CHANGED)
+}
+
+pub fn route(fallback: bool) -> std::result::Result<(), &'static str> {
+    if let Some(dir) = recording() {
+        let path = dir.join("fallback");
+        if !path.exists() {
+            if kept()?.is_some_and(|p|p.fallback != fallback) { return Err(CHANGED); }
+            let _ = fs::write(path, fallback.to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn partition(methods:&[Method], gone:usize, refill:Option<&[Vec<u32>]>) -> std::result::Result<Option<Vec<Vec<u32>>>, &'static str> {
+    if gone == 0 && refill.is_none() {
+        if let Some(dir) = recording() { let _ = fs::write(dir.join("table"), table(methods)); }
+    }
+    let Some(old) = kept()? else {return Ok(None)};
+    if !old.valid(methods) || refill.is_none() && gone != 0 { return Err(CHANGED); }
+    if let (Some(cold),Some(dir)) = (refill, recording()) {
+        let returns = old.facets.iter().flatten().count().saturating_sub(cold.iter().flatten().count());
+        if returns > 0 { let _ = fs::write(dir.join("returns"), returns.to_string()); }
+    }
+    Ok(Some(old.facets))
+}
+
+fn selectors(facets: &[Facet]) -> Option<Vec<Vec<u32>>> {
+    facets.iter().map(|f|f.selectors.iter().map(|s|u32::from_str_radix(s.trim_start_matches("0x"),16).ok()).collect()).collect()
+}
+
+pub(super) struct Warm {
+    dir: tempfile::TempDir,
+    file: std::path::PathBuf,
+    next: Partition,
+    prior: Option<Partition>,
+}
+
+impl Warm {
+    pub fn start(cache:&super::cache::Cache, options:&str, command:&mut std::process::Command) -> Option<Self> {
+        let epoch = cache.epoch.file_name()?.to_str()?.to_owned();
+        let file = cache.epoch.parent()?.join("facets.json");
+        let graph = digest(fs::read("../out/Witness.graph").ok()?);
+        let key = digest(options);
+        let dir = tempfile::tempdir_in(".lake").ok()?;
+        let prior = cache.warm.then(||fs::read(&file).ok()).flatten()
+            .and_then(|b|serde_json::from_slice::<Partition>(&b).ok())
+            .filter(|p|p.version == 1 && p.epoch == epoch && p.graph != graph);
+        let prior = prior.filter(|p| {
+            if p.key == key { return true; }
+            println!("  [facets] the kept partition no longer fits: searching again");
+            false
+        });
+        if let Some(p) = &prior {
+            let snapshot = dir.path().join("kept");
+            fs::write(&snapshot,serde_json::to_vec(p).ok()?).ok()?;
+            command.env(WARM, snapshot);
+        }
+        command.env(RECORD,dir.path());
+        let next = Partition {version:1,epoch,key,graph,table:String::new(),fallback:false,facets:vec![]};
+        Some(Self {dir,file,next,prior})
+    }
+
+    pub fn trying(&self) -> bool {self.prior.is_some()}
+
+    pub fn matches(&self, facets:&[Facet]) -> bool {
+        self.prior.as_ref().is_none_or(|old| selectors(facets).as_ref() == Some(&old.facets))
+    }
+
+    pub fn retry(&mut self, command:&mut std::process::Command) {
+        println!("  [facets] the kept partition no longer fits: searching again");
+        self.prior = None;
+        command.env_remove(WARM);
+        for file in ["fallback","returns","table"] { let _ = fs::remove_file(self.dir.path().join(file)); }
+    }
+
+    pub fn finish(mut self, facets:&[Facet]) -> Option<()> {
+        if self.trying() {
+            println!("  [facets] kept the partition of the last build ({} facets)",facets.len());
+            if let Ok(n) = fs::read_to_string(self.dir.path().join("returns")) {
+                println!("  [facets] {n} methods would return to the router: 'tarn test --rebalance-facets' searches again");
+            }
+        }
+        self.next.facets = selectors(facets)?;
+        self.next.table = fs::read_to_string(self.dir.path().join("table")).ok()?;
+        self.next.fallback = fs::read_to_string(self.dir.path().join("fallback")).ok()?.parse().ok()?;
+        let tmp = tempfile::NamedTempFile::new_in(self.file.parent()?).ok()?;
+        serde_json::to_writer(tmp.as_file(), &self.next).ok()?;
+        tmp.persist(&self.file).ok()?;
+        Some(())
+    }
+}
+
+pub(super) fn discard_attempt(out: &Path) -> Result<()> {
+    for entry in fs::read_dir(out)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some((id,ext)) = name.to_str().and_then(|s|s.strip_prefix("Facet")).and_then(|s|s.split_once('.')) else {continue};
+        if id.parse::<usize>().is_ok_and(|i|i.to_string() == id) && matches!(ext,
+            "graph"|"runtime.hex"|"hex"|"low"|"ir"|"facts"|"gas"|"plan"|"price"|"rewrite"|"sites"|"unified"|"under"|"schedule"|"lean") {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_same_table_and_final_lists_accept_a_warm_split() {
+    let methods = vec![method("1:10:1:20:").unwrap(),method("2:10:2:30:").unwrap()];
+    let old = Partition{version:1,epoch:String::new(),graph:String::new(),key:String::new(),
+        table:table(&methods),fallback:false,facets:vec![vec![1,2]]};
+    let mut edited = methods.clone();
+    edited[0].steps *= 2;
+    assert!(old.valid(&edited));
+    edited[0].selector = 9;
+    assert!(!old.valid(&edited));
+    assert!(!old.valid(&methods[..1]));
+    edited.push(method("3:20:3:40:").unwrap());
+    assert!(!old.valid(&edited));
+    edited = methods.clone();
+    edited[0].stays = Some("local".into());
+    assert!(!old.valid(&edited));
+    let warm = Warm{dir:tempfile::tempdir().unwrap(),file:Default::default(),
+        next:serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap(),prior:Some(old)};
+    let read = |s| Facet::read(s).unwrap().1;
+    assert!(warm.matches(&read("facet a Facet0.hex 0x00000001 0x00000002")));
+    assert!(!warm.matches(&read("facet a Facet0.hex 0x00000001\nfacet b Facet1.hex 0x00000002")));
+    assert!(refused(CHANGED));
+    assert!(refused("the router has 600 B with the addresses of its facets, and may have 520"));
 }

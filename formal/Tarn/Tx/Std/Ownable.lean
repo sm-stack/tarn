@@ -3,7 +3,7 @@
    it wants in its `tx_dispatch`: nothing is exposed or stored from here. The
    errors are OpenZeppelin's. To have them in its ABI a contract declares its
    own with `error!` and passes them. -/
-import Tarn.Tx.Schema
+import Tarn.Tx.Field
 
 namespace Tarn.Tx.Std.Ownable
 open Surface
@@ -42,9 +42,3 @@ def renounce (owner : Field Address) (denied : Address → List Nat := unauthori
   pure old
 
 end Tarn.Tx.Std.Ownable
-
-tx_inline Tarn.Tx.Std.Ownable.unauthorized
-tx_inline Tarn.Tx.Std.Ownable.invalid
-tx_inline Tarn.Tx.Std.Ownable.only
-tx_inline Tarn.Tx.Std.Ownable.transfer
-tx_inline Tarn.Tx.Std.Ownable.renounce

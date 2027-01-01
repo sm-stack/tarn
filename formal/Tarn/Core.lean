@@ -1,6 +1,63 @@
-import Tarn.Surface.Checked
-import Tarn.Surface.Do
 import Tarn.Plain
+
+namespace Tarn.Surface
+
+/-- A read-only computation. Every step sees the same call and the first
+    failure stops execution with its original revert data. -/
+abbrev Pure (α : Type) := Call → May α
+
+namespace Pure
+
+instance : Monad Pure where
+  pure x _ := pure x
+  bind x k cd := x cd >>= fun a => k a cd
+
+instance : MonadExceptOf (List Nat) Pure where
+  throw e _ := throw e
+  tryCatch x k cd := tryCatch (x cd) fun e => k e cd
+
+end Pure
+end Tarn.Surface
+
+namespace Tarn
+
+/-- A `for`'s turns: `f` on the turns left and the state, until none is
+    left, the body breaks or it raises. -/
+def loopExc {ε : Type} {σ : Type u} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
+  | 0, s => .ok s
+  | r + 1, s =>
+    match f (r + 1) s with
+    | .error e => .error e
+    | .ok (.done s') => .ok s'
+    | .ok (.yield s') => loopExc f r s'
+
+end Tarn
+
+def Tarn.prefixBytes (xs : Array Nat) (byteLen : Nat) : List Nat :=
+  (xs.toList.flatMap Tarn.wordBytes).take byteLen
+
+def Tarn.errorPayload (code : Nat) (args : List Nat) :=
+  Tarn.selectorBytes code ++ args.flatMap Tarn.wordBytes
+
+namespace Tarn.Surface
+
+def panicPayload (code : Nat) : List Nat := errorPayload 0x4e487b71 [code]
+
+namespace Checked
+
+variable {m : Type → Type} [Monad m] [MonadExceptOf (List Nat) m]
+
+/-- Check the logical size, even when the backing allocation is larger. -/
+def get [Inhabited β] (xs : Array β) (i : Nat) : m β := do
+  if i < xs.size then return xs[i]!
+  else throw (panicPayload 0x32)
+
+def set (xs : Array β) (i : Nat) (x : β) : m (Array β) := do
+  if i < xs.size then return xs.set! i x
+  else throw (panicPayload 0x32)
+
+end Checked
+end Tarn.Surface
 
 namespace Tarn
 open Surface

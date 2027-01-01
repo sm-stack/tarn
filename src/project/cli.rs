@@ -37,7 +37,9 @@ Compiles the entry, checks the theorem about the bytes in Lean's kernel and writ
 ABI and the Solidity files. Takes the cheapest layout that has a proof, and leaves no
 output if none has.
 
-  --fast             Try the first layout and skip the proof
+  --fast             First layout only. Its gas and size differ from a full build
+  --no-cache         Skip the optimizer cache
+  --rebalance-facets Search the partition again with --no-verify
   --no-verify        Search all layouts and skip the proof
   --proof-only       Check and export the last build, compiling if needed
   --runs N           Expected calls over the contract's lifetime
@@ -45,15 +47,19 @@ output if none has.
   --strict-trials    Stop if the checker cannot follow a candidate
   --opt gas|size     Optimize for gas or runtime size";
 
-const TEST: &str = "Usage: tarn test [--fast] [--fuzz N] [--trace] [--allow-oversize] [-- FORGE_ARGS]
+const TEST: &str = "Usage: tarn test [--fast | --verified] [--no-cache] [--rebalance-facets] [--fuzz N] [--trace] [--allow-oversize] [-- FORGE_ARGS]
 
-Checks the proof and runs the manifest cases on the runtime in revm.
+Tests the full search without proving new bytes. --verified requires a proved build.
+--fast tests the first layout only. Its gas and size may differ from a full build.
+--no-cache skips the optimizer cache. --rebalance-facets searches the partition again.
+Runs the manifest cases on the runtime in revm.
 Projects with foundry.toml or without manifest cases run Forge tests.
 Use --trace for verbose Forge output and --fuzz N for the number of fuzz runs.";
 
 const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX]
        tarn audit --summary [module]
        tarn audit --expanded [name]
+       tarn audit --claims <Module> [--strict-axioms]
        tarn audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]
 
 Checks the library's pins, replays the proof afresh and compares the runtime, or the
@@ -70,6 +76,7 @@ These read, and replay no proof:
   --summary          The ABI routing table, the entry, its axioms and safety notes. For a module
                      with events, its selectors and event topics
   --expanded         The entry as the macros left it, or the definition named
+  --claims           Audit all public theorems declared in one module.
   --claim            Every definition that a theorem's statement reaches. Fails on any axiom
                      outside the allowed set. Repeated, it compiles once for all of them
 
@@ -198,6 +205,9 @@ impl Init {
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Options {
     pub(super) fast: bool,
+    pub(super) verified: bool,
+    pub(super) no_cache: bool,
+    pub(super) rebalance: bool,
     pub(super) no_verify: bool,
     pub(super) proof_only: bool,
     pub(super) allow_oversize: bool,
@@ -219,6 +229,9 @@ impl Options {
                     .ok_or_else(|| misuse(cmd, format!("{arg} expects a positive integer")))
             };
             let again = match (cmd, arg) {
+                ("build" | "test", "--no-cache") => std::mem::replace(&mut o.no_cache, true),
+                ("build" | "test", "--rebalance-facets") => std::mem::replace(&mut o.rebalance, true),
+                ("test", "--verified") => std::mem::replace(&mut o.verified, true),
                 ("build" | "test", "--fast") => std::mem::replace(&mut o.fast, true),
                 ("build", "--no-verify") => std::mem::replace(&mut o.no_verify, true),
                 ("build", "--proof-only") => std::mem::replace(&mut o.proof_only, true),
@@ -252,6 +265,9 @@ impl Options {
             return Err(misuse(cmd, format!("tarn {cmd} does not take {word:?}")));
         }
         let both = |a: bool, b: bool, names: &str| if a && b { Err(misuse(cmd, format!("{names} exclude each other"))) } else { Ok(()) };
+        both(o.verified, o.fast, "--verified and --fast")?;
+        both(o.rebalance, o.fast || o.verified, "--rebalance-facets and --fast or --verified")?;
+        if cmd == "build" && o.rebalance && !o.no_verify { return Err(misuse(cmd, "--rebalance-facets requires --no-verify")); }
         both(o.proof_only, o.fast, "--proof-only and --fast")?;
         both(o.proof_only, o.no_verify, "--proof-only and --no-verify")?;
         both(o.proof_only, o.runs.is_some(), "--proof-only and --runs")?;

@@ -8,7 +8,7 @@ import Words
 import Tarn.Tx.Dispatch
 
 namespace Solady
-open Tarn hiding dispatch
+open Tarn
 open Tarn.Tx
 
 /-! ### The product -/

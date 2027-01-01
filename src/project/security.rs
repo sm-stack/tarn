@@ -43,12 +43,28 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 /// What the scan of the files that a statement reads, and of the checker and the
 /// lemmas beside them, lets through: each as it is, and no command that runs code.
 #[test]
-fn semantic_and_proved_files_have_the_same_scan() {
+fn semantic_files_also_exclude_lemmas_and_tactics() {
     let hole = concat!("sor", "ry");
-    for &(stem, ..) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Optional | pins::Role::Proved)) {
+    for &(stem, _, role) in pins::all().chain(pins::TX).filter(|p| p.2 != pins::Role::HashOnly) {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
+        if role == pins::Role::Proved && stem != "Check" {
+            source::bounds(&name, &good).unwrap();
+        }
+        if role != pins::Role::Proved {
+            let scan = match role {
+                pins::Role::Semantic => source::semantic,
+                pins::Role::Optional => source::optional,
+                pins::Role::Plain => source::plain,
+                _ => unreachable!(),
+            };
+            scan(&name, &good).unwrap();
+            for token in ["theorem", "lemma", "by", "macro", "syntax", "elab", "initialize", "run_cmd"] {
+                let error = scan(&name, &format!("{good}\n{token} x\n")).unwrap_err();
+                assert!(error.ends_with(&format!("prohibited Lean token {token}")), "{error}");
+            }
+        }
         for (added, token) in [
             (format!("example : False := by {hole}"), hole),
             ("axiom free : False".into(), "axiom"),
@@ -62,6 +78,48 @@ fn semantic_and_proved_files_have_the_same_scan() {
     }
 }
 
+#[test]
+fn both_tiers_reject_termination_tactics() {
+    let recursive = "def f (n : Nat) : Nat := if n = 0 then 0 else f (n - 1)\ntermination_by n\ndecreasing_by omega";
+    for scan in [source::semantic, source::optional, source::plain] {
+        let error = scan("Test.lean", recursive).unwrap_err();
+        assert_eq!(error, "Test.lean:3: prohibited Lean token decreasing_by");
+    }
+    source::library("Test.lean", recursive).unwrap();
+}
+
+#[test]
+fn plain_rejects_derived_instances() {
+    let derived = "inductive Flag where | off | on\n  deriving DecidableEq";
+    let error = source::plain("Test.lean", derived).unwrap_err();
+    assert_eq!(error, "Test.lean:2: prohibited Lean token deriving");
+    source::semantic("Test.lean", derived).unwrap();
+    source::optional("Test.lean", derived).unwrap();
+    source::plain("Test.lean", "-- deriving DecidableEq\ndef label := \"decreasing_by\"").unwrap();
+}
+
+#[test]
+fn only_tier_two_binder_defaults_may_use_decide() {
+    let binder = "def f (n : Nat) (_h : n < (2^8) := by decide) := n";
+    assert!(source::semantic("test", binder).is_err());
+    for scan in [source::optional, source::plain] {
+        scan("test", binder).unwrap();
+        for proof in [
+            "def f : True := by decide",
+            "def f : True := (by decide)",
+            "def f := g (h := by decide)",
+            "def f := (let h : True := by decide; h)",
+            "def f (_h : True := by decide +kernel) := 0",
+            "def f (_h : True := by exact True.intro) := 0",
+            "def f (_h : True := by decide) : True := by decide",
+        ] {
+            assert!(scan("test", proof).unwrap_err().ends_with("token by"), "{proof}");
+        }
+    }
+    let instance = "@[default_instance 110] instance : Inhabited Nat := ⟨0⟩";
+    source::optional("test", instance).unwrap();
+    assert!(source::plain("test", instance).is_err());
+}
 
 #[test]
 fn audit_rejects_each_modified_pin_in_another_checkout() {
@@ -112,6 +170,63 @@ fn audit_rejects_reserved_roots() {
         reserved.contains("reserved root module name Tarn"),
         "{reserved}"
     );
+}
+
+/// The three leaves reach all of Tier 1. Parse the actual Lean headers,
+/// including non-Tarn imports, without loading any compiled module.
+#[test]
+fn tier_one_import_closure_is_exactly_semantic_and_init() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let output = Command::new("lean")
+        .current_dir("formal")
+        .args([
+            "--run", "../src/project/PreludeImports.lean", "--all",
+            "Tarn.Tx.Bundle", "Tarn.Tx.Query", "Tarn.Tx.Precompiles",
+        ])
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let mut expected = pins::all().chain(pins::TX)
+        .filter(|p| p.2 == pins::Role::Semantic)
+        .map(|p| format!("Tarn.{}", p.0.replace('/', ".")))
+        .collect::<Vec<_>>();
+    expected.push("Init".to_owned());
+    expected.sort();
+    let imports = String::from_utf8(output.stdout).unwrap();
+    let mut actual: Vec<_> = imports.lines().collect();
+    actual.sort();
+    assert_eq!(actual, expected);
+}
+
+/// Start from every Tier 2 file, including the shared surface modules.
+/// Check the transitive imports of the three bounds files as well.
+#[test]
+fn tier_two_import_closure_stays_within_the_tiers_bounds_and_init() {
+    use pins::Role;
+    let _guard = super::lake_guard();
+    let mut roots = vec![];
+    let mut allowed = std::collections::BTreeSet::from(["Init".to_owned()]);
+    for &(name, _, role) in pins::all().chain(pins::TX) {
+        let module = format!("Tarn.{}", name.replace('/', "."));
+        if matches!(role, Role::Optional | Role::Plain) {
+            roots.push(module.clone());
+        } else if role != Role::Semantic && !matches!(name, "Proof/WordBounds" | "Proof/TypedBounds" | "Proof/TxBounds") {
+            continue;
+        }
+        allowed.insert(module);
+    }
+    assert_eq!(roots.len(), 22);
+    let output = Command::new("lean").current_dir("formal")
+        .args(["--run", "../src/project/PreludeImports.lean", "--all"]).args(&roots)
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let imports = String::from_utf8(output.stdout).unwrap();
+    let reached = imports.lines().collect::<std::collections::BTreeSet<_>>();
+    for name in &reached {
+        assert!(allowed.contains(*name), "unexpected Tier 2 import {name}");
+    }
+    for name in roots.iter().map(String::as_str).chain(["Init", "Tarn.Proof.WordBounds", "Tarn.Proof.TypedBounds", "Tarn.Proof.TxBounds"]) {
+        assert!(reached.contains(name), "missing {name}");
+    }
 }
 
 #[test]
@@ -381,6 +496,7 @@ fn tx_audit_reads_every_method_of_a_long_table() {
 fn tx_audit_rejects_tampered_topic() {
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
 abbrev wrongTopic : Nat := 42
 run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
 "#,
@@ -393,6 +509,8 @@ fn tx_audit_rejects_tampered_error() {
     // The selector of another signature.
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
+open Tarn hiding dispatch
 error! Short (held : U256) (asked : U256)
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Short, ``Short.selector)
 "#,
@@ -401,6 +519,8 @@ run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Sh
     // Bytes that begin with another selector than the one that is reported.
     tx_registry_fault(
         r#"
+def dispatch : External.Entry := pure []
+open Tarn hiding dispatch
 error! Short (held : U256) (asked : U256)
 def Other (a b : Nat) : List Nat := callData 42 [a, b]
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Other, ``Short.selector)
@@ -805,7 +925,7 @@ fn tx_projects_may_set_only_the_listed_lake_keys() {
     refused(&lib("srcDir='../evil'"), "outside the sources of the package", &COMMANDS);
     refused(&lib("moreLeanArgs=['-Dweak.x=1']"), "key \"moreLeanArgs\" of [[lean_lib]] is not allowed", &COMMANDS);
     refused(&format!("leanOptions={{debug.x=true}}\n{good}"), "key \"leanOptions\" is not allowed", &COMMANDS);
-    for dir in ["link", "../formal/../evil", "/", "..", ".lake/../../evil"] {
+    for dir in ["link", "../src/../evil", "/", "..", ".lake/../../evil"] {
         fs::create_dir_all(formal.join(".lake")).unwrap();
         refused(&lib(&format!("srcDir='{dir}'")), "outside the sources of the package", &COMMANDS[..1]);
     }
@@ -1520,6 +1640,9 @@ fn only_the_script_of_this_tarn_fetches_ethlib() {
     let bridge = root.join("checkout/bridges/ethlib");
     fs::create_dir_all(&bridge).unwrap();
     fs::create_dir_all(root.join("checkout/formal")).unwrap();
+    for file in ["lakefile.toml", "lean-toolchain"] {
+        fs::copy(Path::new("formal").join(file), root.join("checkout/formal").join(file)).unwrap();
+    }
     fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../checkout/formal'\n").unwrap();
     let mark = root.join("ran");
     let good = ["fetch.sh", "ethlib.pin"].map(|file| (file, fs::read_to_string(Path::new("bridges/ethlib").join(file)).unwrap()));
@@ -1642,6 +1765,84 @@ theorem Verified.chosen (p : Prop) : p ∨ ¬p := Classical.em p
     )
     .unwrap();
     tmp
+}
+
+#[test]
+fn claims_include_public_theorems_with_generated_looking_names() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    fs::write(tmp.path().join("src/Spec.lean"), r#"import Main
+private theorem hidden : True := True.intro
+theorem visible : True := True.intro
+theorem visible._proof_1 : True := True.intro
+theorem proof_1 (p : Prop) : p ∨ ¬p := Classical.em p
+theorem f.eq_2 (p : Prop) : p ∨ ¬p := Classical.em p
+def f (n : Nat) := n
+"#).unwrap();
+    let log = tarn(tmp.path(), &["audit", "--claims", "Spec", "--strict-axioms"], false);
+    assert!(log.contains("Claim visible ") && log.contains("Claim visible._proof_1 "), "{log}");
+    assert!(!log.contains("Claim hidden "), "{log}");
+    for name in ["proof_1", "f.eq_2"] {
+        assert!(log.contains(&format!("Claim {name} ")), "{log}");
+        assert!(log.contains(&format!("{name} rests on axioms that are not allowed")), "{log}");
+    }
+}
+
+#[test]
+fn claims_inventory_and_hash_premises() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = claims_project();
+    fs::write(tmp.path().join("src/Spec.lean"), r#"import Main
+import Tarn.Tx.Claims
+open Tarn.Tx
+def key (cd : TxCall) (a : Nat) := hashPair cd a 3
+structure Global (cd : TxCall) : Prop where
+  disjoint : ∀ a, key cd a ≠ 0
+private theorem hidden : True := True.intro
+theorem broad (cd : TxCall) (_bad : Global cd) : True := True.intro
+theorem finite (cd : TxCall) (xs : List Nat) (_ok : ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem bounded (cd : TxCall) (n : Nat) (_h : ∀ a, a < n → key cd a ≠ 0) : True := True.intro
+theorem named (cd : TxCall) (xs : List Nat) (account : Option Tarn.Address)
+    (_h : ∀ a : Tarn.Address, a.val ∈ xs ∨ account = some a → key cd a.val ≠ 0) : True := True.intro
+theorem badBound (cd : TxCall) (_h : ∀ a, key cd a < 12 → key cd a ≠ 0) : True := True.intro
+theorem diagonal (cd : TxCall) (_h : ∀ a b, a = b → key cd a ≠ 0) : True := True.intro
+theorem nested (cd : TxCall) (_h : ∀ b, True ∧ ∀ a, a = b → key cd a ≠ 0) : True := True.intro
+theorem universalList (cd : TxCall) (_h : ∀ xs : List Nat, ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem listLength (cd : TxCall) (_h : ∀ xs : List Nat, hashPair cd xs.length 3 ≠ 0) : True := True.intro
+theorem orderedList (cd : TxCall) (_h : ∀ xs : List Nat, xs < [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem fixedList (cd : TxCall) (_h : ∀ xs : List Nat, xs = [1] → ∀ a ∈ xs, key cd a ≠ 0) : True := True.intro
+theorem linked (cd : TxCall) (xs : List Nat)
+    (_h : ∀ a b, a = b → b ∈ xs → key cd a ≠ 0) : True := True.intro
+def wide (cd : TxCall) (_ : Own) : Prop := ∀ a, key cd a ≠ 0
+theorem succeeds : Tx.Succeeds .any wide dispatch (fun _ _ out _ => out = [1]) := fun _ _ _ => rfl
+theorem onSuccess : Tx.OnSuccess .any wide dispatch (fun _ _ out _ => out = [1]) := fun _ _ _ => rfl
+theorem reverts : Tx.Reverts .any wide (fun _ _ => .reverts [] : Tx Unit) := fun _ _ _ => trivial
+theorem finiteCall (xs : List Nat) :
+    Tx.Succeeds .any (fun cd _ => ∀ a ∈ xs, key cd a ≠ 0) dispatch (fun _ _ out _ => out = [1]) :=
+  fun _ _ _ => rfl
+def senderHash : Tx Nat := fun cd s => .pure (hashPair cd cd.sender 3) s
+theorem hashedResult : Tx.Succeeds .any (fun _ _ => True) senderHash
+    (fun cd _ out _ => out = hashPair cd cd.sender 3) := fun _ _ _ => rfl
+theorem collision (cd : TxCall) : ∃ a, key cd a = key cd 0 := ⟨0,rfl⟩
+"#).unwrap();
+    let log = tarn(tmp.path(), &["audit", "--claims", "Spec"], true);
+    assert_eq!(log.lines().filter(|l| l.starts_with("Claim ")).count(), 18, "{log}");
+    assert_eq!(log.matches("hash under an unbounded binder").count(), 10, "{log}");
+    for name in ["diagonal", "nested", "universalList", "orderedList", "succeeds", "onSuccess", "reverts"] {
+        assert!(log.contains(&format!("WARNING {name} has a hash under an unbounded binder")), "{log}");
+    }
+    assert!(!log.contains("WARNING hashedResult"), "{log}");
+    assert!(log.contains("WARNING listLength has a hash under an unbounded binder in premise _h (binder xs)"), "{log}");
+    assert_eq!(log.matches("WARNING broad has a hash under an unbounded binder").count(), 1, "{log}");
+    assert!(!log.contains("Claim hidden") && !log.contains("Claim Global.disjoint "), "{log}");
+    let bad = tarn(tmp.path(), &["audit", "--claim", "Spec.broad", "--claim", "Spec.diagonal",
+        "--claim", "Spec.universalList", "--claim", "Spec.listLength", "--claim", "Spec.succeeds", "--strict-axioms"], false);
+    assert!(bad.contains("unbounded binder in premise _bad"), "{bad}");
+    assert!(bad.contains("REFUSED listLength"), "{bad}");
+    assert!(bad.contains("REFUSED universalList"), "{bad}");
+    assert!(bad.contains("REFUSED diagonal") && bad.contains("REFUSED succeeds"), "{bad}");
+    tarn(tmp.path(), &["audit", "--claim", "Spec.finite", "--claim", "Spec.linked",
+        "--claim", "Spec.fixedList", "--claim", "Spec.finiteCall", "--claim", "Spec.hashedResult", "--strict-axioms"], true);
 }
 
 #[test]
@@ -2006,14 +2207,55 @@ fn strict_claims_refuse_a_statement_over_an_unpinned_module() {
     assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
 }
 
-/// The compiler's claims about the projects whose witnesses are committed:
-/// arrays, ecrecover and constructors. All they say is under a pin.
+/// Build in isolation so the witness and its loop plan come from the same
+/// export. The plan in out/Witness.turns is absent from a clean checkout.
+fn built_token(name: &str) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let from = root.join("tests").join(name);
+    fs::create_dir(project.join("src")).unwrap();
+    for file in ["Tarn.toml", "storage.lock.json", "src/lean-toolchain", "src/Main.lean", "src/Statements.lean"] {
+        fs::copy(from.join(file), project.join(file)).unwrap();
+    }
+    let lake = fs::read_to_string(from.join("src/lakefile.toml")).unwrap();
+    let local = format!("path = {:?}", root.join("formal"));
+    fs::write(project.join("src/lakefile.toml"), lake.replace("path = \"../../../formal\"", &local)).unwrap();
+
+    tarn(project, &["build", "--no-verify"], true);
+    tmp
+}
+
+/// Keep the ERC-20 reading list closed without imposing that requirement
+/// on other claims.
+#[test]
+#[ignore = "requires make lean"]
+fn erc20_bytecode_reaches_no_hash_only_constants() {
+    let _guard = super::lake_guard();
+    let tmp = built_token("erc20");
+    let project = tmp.path();
+    let log = tarn(project, &["audit", "--claim", "Statements.Verified.bytecode"], true);
+
+    assert!(log.contains("No constant of the statement is in a hash-only module."), "{log}");
+    assert_eq!(granted(&log, "axioms"), ["[propext, Quot.sound]"]);
+    for module in ["Surface.Word", "Surface.Types", "Surface.CheckedDef", "Surface.AbiRead", "Surface.Dispatch", "SolidityABI"] {
+        assert!(closure_lines(&log, &format!("Tarn.{module}"), "pinned") > 0);
+    }
+}
+
+/// The compiler's claims about arrays, ecrecover and constructors.
+/// All they say is under a pin.
 #[test]
 fn the_compilers_claims_are_all_under_pins() {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
-    for project in ["batch", "erc721", "permit"] {
+    let _guard = super::lake_guard();
+    let batch = built_token("batch");
+    for (project, dir) in [
+        ("batch", batch.path()),
+        ("erc721", Path::new("tests/erc721")),
+        ("permit", Path::new("tests/permit")),
+    ] {
         for claim in ["Verified", "Created"] {
-            let log = tarn(&Path::new("tests").join(project), &["audit", "--claim", &format!("Statements.{claim}.bytecode")], true);
+            let log = tarn(dir, &["audit", "--claim", &format!("Statements.{claim}.bytecode")], true);
             assert!(log.starts_with(&format!("Claim {claim}.bytecode  src/Statements.lean:")), "{log}");
             assert!(closure_lines(&log, "Tarn.Machine", "pinned") > 0);
             assert!(closure_lines(&log, "Main", "project") > 0);
@@ -2023,7 +2265,7 @@ fn the_compilers_claims_are_all_under_pins() {
             assert!(granted(&log, "machine")[0].starts_with("reaches Tarn.EVM.Runs, "), "{log}");
             assert!(granted(&log, "price fork")[0].starts_with("Glamsterdam, 1530 gas"), "{log}");
             if (project, claim) == ("erc721", "Verified") {
-                let code = from_hex(fs::read_to_string("tests/erc721/src/Witness.hex").unwrap().trim());
+                let code = from_hex(fs::read_to_string(dir.join("src/Witness.hex")).unwrap().trim());
                 let installed = format!("Verified.code ({} bytes, SHA-256 {:x}) ++ ", code.len(), Sha256::digest(&code));
                 assert!(granted(&log, "code")[0].contains(&installed), "{log}");
             }
@@ -2540,6 +2782,8 @@ fn tx_code_over_the_size_limit_is_for_measuring_only() {
     // 32 B are too few for any router, which only its layouts say.
     words(767);
     let log = tarn(root, &build, false);
+    assert_eq!(log.matches("retrying the full search without scouting").count(), 1, "{log}");
+    assert!(!root.join("out/Witness.scout").exists());
     for said in ["exceeds EIP-170 (24576 B)", "--allow-oversize", "No split into facets", "no method left to move"] {
         assert!(log.contains(said), "{said}\n{log}");
     }
@@ -2555,6 +2799,16 @@ fn bridged_project() -> tempfile::TempDir {
     for dir in ["library/formal", "library/bridges/ethlib/Bridge", "library/bridges/abi/SolidityABI", "src"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
+    // The entry probe checks the library before the bridge. Give it a
+    // complete local package, keeping edits to bridge files isolated.
+    let library = root.join("library/formal");
+    fs::copy("formal/Tarn.lean", library.join("Tarn.lean")).unwrap();
+    super::lifecycle::copy_tree(Path::new("formal/Tarn"), &library.join("Tarn"));
+    for dir in [".lake/build/lib/lean", ".lake/build/ir"] {
+        let cache = Path::new("formal").join(dir);
+        if cache.is_dir() { super::lifecycle::copy_tree(&cache, &library.join(dir)); }
+    }
+    fs::copy("src/project/tx-init/Main.lean", root.join("src/Main.lean")).unwrap();
     fs::copy("formal/lean-toolchain", root.join("library/formal/lean-toolchain")).unwrap();
     fs::copy("formal/lakefile.toml", root.join("library/formal/lakefile.toml")).unwrap();
     fs::copy("formal/lean-toolchain", root.join("src/lean-toolchain")).unwrap();
@@ -2569,12 +2823,13 @@ fn bridged_project() -> tempfile::TempDir {
         fs::copy(format!("bridges/abi/{name}"), root.join("library/bridges/abi").join(name)).unwrap();
     }
     fs::write(root.join("Tarn.toml"), "name='client'\nentry='dispatch'\n").unwrap();
-    fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n").unwrap();
+    fs::write(root.join("src/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n[[lean_lib]]\nname='Main'\n").unwrap();
     tmp
 }
 
 #[test]
 fn ethlib_audit_refuses_other_sources() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = bridged_project();
     let root = tmp.path();
     let bridge = root.join("library/bridges/ethlib");
@@ -2608,6 +2863,7 @@ fn ethlib_audit_refuses_other_sources() {
 
 #[test]
 fn ethlib_audit_refuses_projects_it_does_not_cover() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = bridged_project();
     let root = tmp.path();
     let refused = |args: &[&str], expected: &str| {
@@ -2623,8 +2879,10 @@ fn ethlib_audit_refuses_projects_it_does_not_cover() {
     refused(&["audit", "--ethlib"], "a module of the bridge to EthLib is named Bridge too");
     fs::write(root.join("src/lean-toolchain"), "leanprover/lean4:v4.35.0\n").unwrap();
     refused(&["audit", "--ethlib"], "src/lean-toolchain is leanprover/lean4:v4.35.0");
+    // With no entry specified the default is `contract`, absent here.
+    fs::copy("formal/lean-toolchain", root.join("src/lean-toolchain")).unwrap();
     fs::write(root.join("Tarn.toml"), "name='client'\n").unwrap();
-    refused(&["audit", "--ethlib"], "audit --ethlib is for stateful projects");
+    refused(&["audit", "--ethlib"], "expected a contract or a raw Tx entry at contract");
 }
 
 /// `tarn audit --ethlib` writes the name of the embedded initcode into a

@@ -13,6 +13,7 @@ pub struct HeatProfile {
 }
 
 impl HeatProfile {
+    pub fn ready(&self) -> bool { self.samples.get().is_some() }
     pub fn new(file: std::path::PathBuf) -> Self { Self { file, ..Default::default() } }
 
     pub(super) fn cases(&self) -> Vec<(u64, String, String)> {
@@ -75,13 +76,40 @@ pub struct Analysis {
     pub(super) jumps: narrow::Placements,
 }
 
+/// All dispatches and mixes of one search use the same ordered projection,
+/// witness numbering and base. Nothing cached escapes this borrow.
+pub struct MethodSearch<'a> {
+    analysis: &'a Analysis,
+    places: &'a Places,
+    base: usize,
+    pub(super) cache: arm_cache::Cache,
+}
+
+impl MethodSearch<'_> {
+    pub fn low(&self) -> &Lowered { self.analysis.low() }
+
+    pub fn uniform(&self, trials: &[Options]) -> Vec<Option<Structured>> {
+        self.analysis.uniform_with(self.places, trials, self.base, Analysis::workers(), Some(&self.cache))
+    }
+
+    pub fn emit(&self, opt: &Options) -> Result<Structured, String> {
+        self.analysis.emit_cached(self.places, opt, self.base, Some(&self.cache))
+    }
+
+    pub fn counts(&self) -> (usize, usize) { self.cache.counts() }
+}
+
 impl Analysis {
+    pub fn methods<'a>(&'a self, places: &'a Places, base: usize) -> MethodSearch<'a> {
+        MethodSearch { analysis: self, places, base, cache: Default::default() }
+    }
+
     /// The most layouts at once, in all processes of a build together
     /// (`slots`).
     pub fn workers() -> usize {
         ["TARN_JOBS", "RAYON_NUM_THREADS"].into_iter()
             .find_map(|name| std::env::var(name).ok()?.parse::<usize>().ok().filter(|&n| n > 0))
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4))).min(8)
+            .unwrap_or_else(slots::default_workers).min(8)
     }
 
     pub fn new(low: Lowered) -> Self {
@@ -127,7 +155,12 @@ impl Analysis {
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        let mut built = emit_frame(Frame::from(self), places, opt, base)?;
+        self.emit_cached(places, opt, base, None)
+    }
+
+    fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, String> {
+        let cache = cache.filter(|_| self.ready() && opt.limit == u64::MAX);
+        let mut built = emit_frame(Frame { cache, ..Frame::from(self) }, places, opt, base)?;
         if let Some((profile, keys)) = &self.profile {
             if profile.samples.get().is_none() && base == 0 && built.under.is_empty() && !built.heat.heads.is_empty() {
                 // Reuse the first feasible layout, before sharing or searching
@@ -145,19 +178,23 @@ impl Analysis {
     /// Only uniform schedules are independent. The caller compares them,
     /// constructs mixes and reports decisions in the original form order.
     pub fn uniform(&self, places: &Places, trials: &[Options], base: usize) -> Vec<Option<Structured>> {
-        self.uniform_with(places, trials, base, Self::workers())
+        self.uniform_with(places, trials, base, Self::workers(), None)
     }
 
     // Project frames and relocations belong to each emission. The ordered
     // tree must have interned its parts before workers take their snapshots.
     // Keep budgets on the caller and sample loop heat in form order.
-    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+    fn ready(&self) -> bool {
         let sampling = self.profile.as_ref().is_some_and(|(profile, keys)| !keys.is_empty() && profile.samples.get().is_none());
-        if effort::limited() || self.tree.get().is_none() || sampling { 1 } else { workers }
+        !effort::limited() && self.tree.get().is_some() && !sampling
     }
 
-    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize) -> Vec<Option<Structured>> {
-        self.ordered_trials(trials, workers, |opt| worked(|| self.emit(places, opt, base)).0.ok())
+    pub(super) fn uniform_jobs(&self, workers: usize) -> usize {
+        if self.ready() { workers } else { 1 }
+    }
+
+    pub(super) fn uniform_with(&self, places: &Places, trials: &[Options], base: usize, workers: usize, cache: Option<&arm_cache::Cache>) -> Vec<Option<Structured>> {
+        self.ordered_trials(trials, workers, |opt| worked(|| self.emit_cached(places, opt, base, cache)).0.ok())
     }
 
     /// Only return finished layouts or diagnostics. Thread-local Parts
@@ -199,7 +236,7 @@ impl Analysis {
             }).collect();
             let mut all = Vec::with_capacity(trials.len());
             for handle in handles {
-                let (batch, done, retry, counts, added) = handle.join().unwrap();
+                let (batch, done, retry, counts, added) = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 additions.push(added);
                 effort::layouts(done.layouts);
                 effort::sums(done.sums);
@@ -223,15 +260,22 @@ impl Analysis {
 pub(super) struct Frame<'a> {
     pub low: &'a Lowered,
     pub analysis: Option<&'a Analysis>,
+    pub cache: Option<&'a arm_cache::Cache>,
     // Array projections can reuse loop samples, but have their own
     // scratch placement and cannot reuse the cached ordered tree.
     pub heat: Option<&'a Analysis>,
 }
 
 impl<'a> From<&'a Analysis> for Frame<'a> {
-    fn from(a: &'a Analysis) -> Self { Self { low: &a.low, analysis: Some(a), heat: Some(a) } }
+    fn from(a: &'a Analysis) -> Self { Self { low: &a.low, analysis: Some(a), heat: Some(a), cache: None } }
 }
 
 impl<'a> From<&'a Lowered> for Frame<'a> {
-    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, heat: None } }
+    fn from(low: &'a Lowered) -> Self { Self { low, analysis: None, heat: None, cache: None } }
+}
+
+impl Drop for Analysis {
+    fn drop(&mut self) {
+        crate::codegen::stack::finish_frame();
+    }
 }

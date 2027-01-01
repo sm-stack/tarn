@@ -19,26 +19,26 @@ private def refused := refuses tidied.nodes witness cuts code infos cutBlock cut
 private def stood := stands tidied.nodes witness cuts code infos cutBlock cutInfo
 
 -- The innermost loop is left with seven more in `last`.
-private def inner := [0x60,0x07,0x88,0x01,0x97,0x88,0x10,0x60,0xa5,0x57,0x60,0xf1,0x56]
+private def inner := [0x60,0x07,0x88,0x01,0x97,0x88,0x10,0x60,0xfc,0x57,0x60,0xa8,0x56]
 -- The loop around it is left.
-private def middle := [0x5b,0x60,0xd0,0x56]
+private def middle := [0x5b,0x60,0x87,0x56]
 -- The next turn of the innermost loop, after a write.
-private def again := [0x60,0x03,0x55,0x60,0xea,0x56]
+private def again := [0x60,0x03,0x55,0x8a,0x81,0x10,0x60,0xbc,0x57]
 
 theorem original : (stood inner && stood middle && stood again) = true := by decide +kernel
 
 /-- On to the next turn, out of the loop around it, and to the next turn there. -/
 theorem rejectInner :
-    (refused inner [0x60,0x07,0x88,0x01,0x97,0x88,0x10,0x60,0xa5,0x57,0x60,0xea,0x56] &&
-     refused inner [0x60,0x07,0x88,0x01,0x97,0x88,0x10,0x60,0xa5,0x57,0x60,0xd0,0x56] &&
-     refused inner [0x60,0x07,0x88,0x01,0x97,0x88,0x10,0x60,0xa5,0x57,0x60,0xc9,0x56]) = true := by decide +kernel
+    (refused inner (inner.set 11 0xbc) &&
+     refused inner (inner.set 11 0x87) &&
+     refused inner (inner.set 11 0x95)) = true := by decide +kernel
 /-- On to the next turn, to where the loop inside ends, and to the next turn of
     the outermost loop. -/
 theorem rejectMiddle :
-    (refused middle [0x5b,0x60,0xc9,0x56] && refused middle [0x5b,0x60,0xf1,0x56] &&
-     refused middle [0x5b,0x60,0x5e,0x56]) = true := by decide +kernel
+    (refused middle (middle.set 2 0x95) && refused middle (middle.set 2 0xa8) &&
+     refused middle (middle.set 2 0x5e)) = true := by decide +kernel
 /-- Out of the loop after one turn. -/
-theorem rejectAgain : refused again [0x60,0x03,0x55,0x60,0xf1,0x56] = true := by decide +kernel
+theorem rejectAgain : refused again (again.set 7 0xa8) = true := by decide +kernel
 
 /-! ### What the graph says of a turn -/
 
@@ -91,7 +91,7 @@ theorem rejectOther : either id (fun js ys => .next (js.map (· + 1)) ys) = fals
 /-- What lies on the stack after the search of `at_` is from before it, or the
     search carries it. The time that a turn read is neither. -/
 theorem rejectKept :
-    let after (j : Nat) := unbound witness [196,197,198] [216] ⟨0,[.is (witness.atN j)],[]⟩
-    (after 189 && after 197 && !after 216) = true := by decide +kernel
+    let after (j : Nat) := unbound witness [197,198,199] [217] ⟨0,[.is (witness.atN j)],[]⟩
+    (after 190 && after 198 && !after 217) = true := by decide +kernel
 
 end Verified

@@ -68,8 +68,10 @@ fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, Str
             .into());
         }
         match role {
-            Role::Semantic | Role::Optional | Role::Proved => source::library(&name, std::str::from_utf8(&source)?)?,
-            Role::Plain => source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?,
+            Role::Semantic => source::semantic(&name, std::str::from_utf8(&source)?)?,
+            Role::Optional => source::optional(&name, std::str::from_utf8(&source)?)?,
+            Role::Proved => source::library(&name, std::str::from_utf8(&source)?)?,
+            Role::Plain => source::plain(&name, std::str::from_utf8(&source)?)?,
             Role::HashOnly => {}
         }
         hashes.push((name, actual, role));
@@ -80,7 +82,7 @@ fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, Str
 /// What the report of an audit calls the pinned files, in the order to read them.
 pub(super) const GROUPS: [(&[Role], &str); 4] = [
     (&[Role::Semantic], "Tier 1: core compiler semantics"),
-    (&[Role::Optional, Role::Plain], "Tier 2: optional spec and library definitions"),
+    (&[Role::Optional, Role::Plain], "Tier 2: typed surface, ABI, spec and library definitions"),
     (&[Role::Proved], "Supply-chain integrity only (Proved): checker and lemmas"),
     (&[Role::HashOnly], "Supply-chain integrity only (HashOnly): frontend and proof production"),
 ];
@@ -250,7 +252,8 @@ pub(super) fn before_entry() -> Result<()> {
             let stem = rel.replace('.', "/");
             if !pins::all().chain(pins::TX).any(|&(name, ..)| name == stem) {
                 let path = core.join(format!("{stem}.lean"));
-                source::unpinned(&path, &fs::read_to_string(&path)?)?;
+                source::unpinned(&path, &fs::read_to_string(&path)?)
+                    .map_err(|e| format!("unpinned import {module}: {e}"))?;
             }
             continue;
         }
@@ -648,44 +651,111 @@ mod tests {
             names
         };
         let semantic = vec![
-            "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Run",
+            "Tx/Actions", "Tx/Calls", "Tx/Run",
             "Tx/ImageDef", "Tx/Precompiles", "Tx/Query", "Tx/Bundle",
         ];
-        let plain = vec!["Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
+        let plain = vec!["Tx/Encode", "Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
         assert_eq!(sorted(tx(Role::Semantic)), sorted(semantic));
-        assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/Ghost", "Tx/Signed"]);
-        assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(), ["Bn254", "Surface/Return"]);
+        assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/External", "Tx/Ghost", "Tx/Invariants", "Tx/Signed", "Tx/Typed"]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(),
+            ["Bn254", "Surface/Return", "Surface/Types", "Surface/CheckedDef", "Surface/Dispatch"]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Plain).map(|p| p.0).collect::<Vec<_>>(),
+            ["Surface/Word", "Surface/AbiRead", "SolidityABI"]);
         assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
         let core = |role: Role| pins::CORE.iter().filter(|p| p.2 == role).map(|p| p.0).collect::<Vec<_>>();
         assert_eq!(core(Role::Semantic), ["Lang", "Plain", "Tx/Tree", "Machine", "Core"]);
         assert_eq!(core(Role::Proved), ["Check", "Proof/WordBounds"]);
-        assert_eq!(tx(Role::Proved), [""; 0]);
+        assert_eq!(pins::all().filter(|p| p.2 == Role::Proved).map(|p| p.0).collect::<Vec<_>>(),
+            ["Check", "Proof/WordBounds", "Proof/TypedBounds"]);
+        assert_eq!(tx(Role::Proved), ["Proof/TxBounds"]);
         assert!(pins::SURFACE.iter().all(|p| p.2 == Role::HashOnly));
         let names = sorted(pins::all().chain(pins::TX).map(|p| p.0).collect());
         assert!(names.windows(2).all(|w| w[0] != w[1]), "a file has two pins");
     }
 
-    /// A stateful statement is read without a proof between its definitions. The
-    /// four that stay are bounds that a definition needs for the word it makes.
-    /// Of the files of `Tx` that have their hash alone, such a file imports none
-    /// but `Schema`, for a standard module.
+    /// Check every edge, including the shared pins. The Lean header parser
+    /// independently checks the transitive closure in security.rs.
     #[test]
-    fn the_definitions_of_a_stateful_statement_stand_without_their_proofs() {
-        let mut lemmas = vec![];
-        for stem in [tx(Role::Semantic), tx(Role::Optional), tx(Role::Plain)].concat() {
-            for line in fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap().lines() {
-                if let Some((_, rest)) = line.split_once("theorem ").filter(|(before, _)| ["", "private "].contains(before)) {
-                    lemmas.push(rest.split_whitespace().next().unwrap().to_owned());
-                }
-                if let Some(module) = line.strip_prefix("import Tarn.Tx.") {
-                    let read = format!("Tx/{}", module.replace('.', "/"));
-                    let alone = pins::TX.iter().all(|&(pin, _, role)| pin != read || role == Role::HashOnly) && read != "Tx/Tree";
-                    assert!(!alone || stem.starts_with("Tx/Std/") && read == "Tx/Schema", "{stem} imports {read}");
+    fn tier_one_imports_only_tier_one() {
+        let modules: std::collections::BTreeSet<_> = pins::all().chain(pins::TX)
+            .filter(|p| p.2 == Role::Semantic)
+            .map(|p| format!("Tarn.{}", p.0.replace('/', ".")))
+            .collect();
+        let mut pending = ["Tarn.Tx.Bundle", "Tarn.Tx.Query", "Tarn.Tx.Precompiles"].map(str::to_owned).to_vec();
+        let mut reached = std::collections::BTreeSet::new();
+        while let Some(module) = pending.pop() {
+            if !reached.insert(module.clone()) {
+                continue;
+            }
+            let path = format!("formal/{}.lean", module.replace('.', "/"));
+            let text = fs::read_to_string(&path).unwrap();
+            source::semantic(&path, &text).unwrap();
+            for line in text.lines() {
+                let mut words = line.split_whitespace();
+                if words.next() == Some("import") {
+                    let target = words.next().expect("missing import name");
+                    assert!(modules.contains(target), "{module} imports {target}");
+                    pending.push(target.to_owned());
                 }
             }
         }
-        lemmas.sort_unstable();
-        assert_eq!(lemmas, ["codeWord_lt", "replyAt_lt", "shl_lt", "signExtend_lt"]);
+        assert_eq!(reached, modules);
+    }
+
+    /// Every edge from Tier 2, including through the bounds lemmas, stays
+    /// within this set. The Lean header test also checks implicit imports.
+    #[test]
+    fn tier_two_imports_only_definitions_and_word_bounds() {
+        let allowed = pins::all().chain(pins::TX)
+            .filter(|&&(name, _, role)| matches!(role, Role::Semantic | Role::Optional | Role::Plain)
+                || matches!(name, "Proof/WordBounds" | "Proof/TypedBounds" | "Proof/TxBounds"))
+            .map(|&(name, _, role)| (format!("Tarn.{}", name.replace('/', ".")), role))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for (module, role) in &allowed {
+            let path = format!("formal/{}.lean", module.replace('.', "/"));
+            let text = fs::read_to_string(&path).unwrap();
+            match role {
+                Role::Optional => source::optional(&path, &text).unwrap(),
+                Role::Plain => source::plain(&path, &text).unwrap(),
+                _ => {}
+            }
+            for line in text.lines() {
+                let mut words = line.split_whitespace();
+                if words.next() == Some("import") {
+                    let target = words.next().expect("missing import name");
+                    assert!(target == "Init" || allowed.contains_key(target), "{module} imports {target}");
+                }
+            }
+        }
+    }
+
+    fn lemmas_only(text: &str) -> bool {
+        // Scan every declaration, even on lines that look like proof steps.
+        if source::bounds("bounds", text).is_err() {
+            return false;
+        }
+        let mut theorem = false;
+        for line in text.lines() {
+            match line.split_whitespace().next() {
+                Some("theorem") => theorem = true,
+                None | Some("import" | "namespace" | "end" | "/-" | "/--") => {}
+                _ if line.starts_with(char::is_whitespace) => {}
+                _ => return false,
+            }
+        }
+        theorem
+    }
+
+    #[test]
+    fn bounds_reject_indented_definitions() {
+        let proof = "namespace Bounds\n  theorem ok : True := by\n    exact True.intro";
+        assert!(lemmas_only(&format!("{proof}\nend Bounds")));
+        for indent in ["", "  ", "\t", "  \t"] {
+            for decl in ["def hidden := 1", "private def hidden := 1", "abbrev Hidden := Nat", "/- ok -/ def hidden := 1"] {
+                let text = format!("{proof}\n{indent}{decl}\nend Bounds");
+                assert!(!lemmas_only(&text), "{text}");
+            }
+        }
     }
 
     /// A file of lemmas has no definition, and the soundness of the checker is a
@@ -693,10 +763,9 @@ mod tests {
     #[test]
     fn what_is_called_proved_is_no_definition_or_has_a_soundness_proof() {
         let read = |stem: &str| fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
-        let commands = |stem: &str| read(stem).lines().filter_map(|l| l.split_whitespace().next().filter(|_| !l.starts_with(' ')).map(str::to_owned)).collect::<Vec<_>>();
-        let bounds = commands("Proof/WordBounds");
-        assert!(bounds.iter().any(|c| c == "theorem"));
-        assert!(["def", "abbrev", "structure", "inductive", "class", "instance", "opaque"].iter().all(|c| !bounds.contains(&c.to_string())));
+        for stem in ["Proof/WordBounds", "Proof/TypedBounds", "Proof/TxBounds"] {
+            assert!(lemmas_only(&read(stem)), "{stem}");
+        }
         assert!(read("Proof/Sound").contains("import Tarn.Check\n"));
         // No file of definitions reads the checker.
         for &(stem, _, role) in pins::all().chain(pins::TX) {
@@ -708,7 +777,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [5, 2, 2, 22]), (pins::TX, [13, 12, 2, 78])] {
+        for (extra, counts) in [(&[][..], [5, 8, 3, 20]), (pins::TX, [12, 22, 4, 77])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));
@@ -750,6 +819,19 @@ mod tests {
             let error = audited(stem, role, &hole).unwrap_err();
             assert!(error.contains(&format!("{stem}.lean:")) && error.contains("prohibited Lean token"), "{error}");
         }
+        for &(stem, _, role) in pins::TX.iter().filter(|p| matches!(p.2, Role::Semantic | Role::Optional | Role::Plain)) {
+            let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+            let ok = format!("{text}\n/- by /- lemma -/ theorem -/\ndef label := \"by\" -- lemma\n");
+            audited(stem, role, &ok).unwrap();
+            for (added, token) in [
+                ("theorem t : True := True.intro", "theorem"),
+                ("lemma t : True := True.intro", "lemma"),
+                ("def x : Nat := by exact 0", "by"),
+            ] {
+                let error = audited(stem, role, &format!("{text}\n{added}\n")).unwrap_err();
+                assert!(error.contains(&format!("prohibited Lean token {token}")), "{error}");
+            }
+        }
         for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             for token in ["instance", "attribute"] {
@@ -785,7 +867,7 @@ mod tests {
     #[test]
     fn the_standard_modules_are_ordinary_definitions() {
         let commands = [
-            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "tx_inline",
+            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure",
         ];
         for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
@@ -797,7 +879,8 @@ mod tests {
                 if inside || line.starts_with(' ') || word.is_empty() || word.starts_with("--") {
                     continue;
                 }
-                assert!(commands.contains(&word), "{stem}.lean:{}: {line}", at + 1);
+                let encoder = stem == "Tx/Encode" && matches!(word, "protected" | "inductive");
+                assert!(encoder || commands.contains(&word), "{stem}.lean:{}: {line}", at + 1);
                 assert!(!line.contains(" extends "), "{stem}.lean:{}: {line}", at + 1);
             }
         }
