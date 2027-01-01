@@ -3,6 +3,7 @@
 import Tarn.Tx.Export
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
+import Tarn.Tx.PathPlan
 import Tarn.Tx.ArrayParts
 import Tarn.Tx.Follows
 import Tarn.Tx.Sharing
@@ -2294,7 +2295,7 @@ end Returning
 -- methods has its blocks as well, and another is a block.
 -- `more` is what else the witness defines.
 def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (image := 0) (ns := "Verified") (more := "")
-    (under : List Nat := []) (data : Option Nat := none) : IO Unit := do
+    (under : List Nat := []) (data : Option Nat := none) (flat := false) : IO Unit := do
   let path := "../out/" ++ file
   if let some why := skipped then IO.println s!"  {why}"
   let code := OrderedText.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
@@ -2355,6 +2356,9 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
     else IO.ofExcept ((blocksOf a w code l).elim (.error invalid) .ok)
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
   let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Cfg\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
+  let more := if flat && a.nodes.length > Obligation.stretch then
+      more ++ PathPlan.render most a w l code blocks
+    else more
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (data := data) (image := image) (sites := sites) (blocks := blocks)
     (more := more ++ if under.isEmpty then "" else s!"def under : List Nat := {under}\n"))
 

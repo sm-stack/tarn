@@ -4,6 +4,7 @@
 import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Flat
+import Tarn.Tx.PathPlan
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
 import Tarn.Tx.ArrayParts
@@ -1236,6 +1237,19 @@ private def addDeployedClaim (accounts : List (Nat × Nat)) (largest : Nat) (src
       ($real : ($cd).Padded) ($room : ($cd).size + $(quote largest) < 2^256), $goal :=
     fun $cd $pre $real $room => $value))
 
+/-- Read data, never execute a witness-provided search. Missing hints
+    (older witnesses or a different part budget) retain ordinary discovery.
+    A proposed cut still goes through every check in addParts. -/
+private def savedPaths (w : Ident) (limit n : Nat) : CommandElabM (Option (Array (Option Found))) := do
+  let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
+  let name := beside ++ Name.mkSimple s!"flatPaths{limit}"
+  let some decl := (← getEnv).find? name | return none
+  let some (.lit (.strVal text)) := decl.value? | throwError "expected literal path plan {name}"
+  let some ps := PathPlan.decode text | throwError "invalid path plan {name}"
+  unless ps.size == n do throwError "path plan {name} has {ps.size} blocks, expected {n}"
+  trace[Tarn.segments] "using saved paths for {n} blocks"
+  return some ps
+
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
     proposes. Their bodies come from the entry, and `blocksFollow` is that they
     are all of it. A block that starts at an arm goes by its name, and one of
@@ -1311,9 +1325,11 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
       let lit ← constantOf `program.entry.cuts layout
       pure (lit, some (← equation `program.entry.cutsEq l lit))
     else pure (l,none)
-  -- Looked into in turn, so that a module that goes on has no work with those that are there.
-  let found := blocks.toArray.map fun (b,i) => Thunk.mk fun _ =>
-    if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry else none
+  let saved ← if large && deployed.isNone && split.isNone then savedPaths w most n else pure none
+  let found := blocks.toArray.mapIdx fun k (b,i) => Thunk.mk fun _ =>
+    if let some ps := saved then ps[k]?.join
+    else if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry
+    else none
   let cost (k : Nat) := if large then ((found[k]?).bind (·.get)).elim (most+1) (Found.alone · most) else ((blocks[k]?).map (·.1.body.steps)).getD 0
   let check (k : Nat) (table := cuts) : CommandElabM Term :=
     `(blockOk $g $w $table $code $infos $(quote (n-1-k)) $(named k "Block"))

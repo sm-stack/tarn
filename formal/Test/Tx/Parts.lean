@@ -172,6 +172,48 @@ kernel_rfl fallback : pageAt image 1 (index [image]) 256 = tailBytes
 #guard_msgs in
 kernel_all wrongPage : [badPage : index (pageTails 2 image) = index [image,[0x12,0x35]]]
 
+/-! ### Saved native paths -/
+
+-- Even a well-formed plan can propose a wrong endpoint. Check the
+-- decoded state itself against the original walk, just as addParts does.
+open Lean Elab Command in
+private def savedWalk (name : Name) (edit : Stage → Stage) : CommandElabM Unit := do
+  let x := edit cleared
+  let path := Part.opens stage (.walk [true] x x .whole) none
+  let text := PathPlan.encode [some ⟨1,2,path⟩]
+  let some #[some ⟨1,2,.opens _ (.walk [true] _ y .whole) none⟩] := PathPlan.decode text
+    | throwError "cannot read the saved walk"
+  let id := mkIdent name
+  let full := (← getCurrNamespace) ++ name
+  liftTermElabM <| addDecl (.defnDecl {
+    name := full, levelParams := [], type := mkConst ``Stage, value := toExpr y, hints := .regular 0, safety := .safe})
+  let check := mkIdent (name.appendAfter "Step")
+  elabCommand (← `(kernel_all $(mkIdent (name.appendAfter "Proof")) : [$check:ident :
+    cached.walk 64 nowhere up none [true] clearTwice stage = some $id]))
+
+run_cmd savedWalk `good id
+/-- error: kernel rejected equation Test.Tx.Parts.Literals.tamperedStep -/
+#guard_msgs in
+run_cmd savedWalk `tampered fun x => {x with s := {x.s with pc := x.s.pc+1}}
+
+-- Exercise the variable-width fields and the two different kinds of turns.
+private def richPlan : List (Option Found) :=
+  let s := {edge with
+    tags := [.lit (2^256-1),.way 1 [2,3],.guarded 4 5 6 (some 7),.masked 8 9 none 10],
+    mem := [⟨.past 11 12 13,14,.val 15 16,17⟩]}
+  let x := {stage with fs := [1,2], stop := ⟨3,some 4,.turns 5 6⟩, s}
+  let b : DAG.Span := ⟨7,[3,2]⟩
+  let cs := [(edge,[1,2]),(s,[])]
+  let f := Fill.turn s edge s stage x (up.above 7 8 9) turn
+    (.fork x stage (.via [s] edge) (.cell s x .whole)) (.nest x stage up (.ending b cs s) .whole)
+  let a : Spot := ([1],s)
+  let rest := Part.meet a a a (.fork a a .whole .whole) (.long false b cs edge a .whole) (.walk [true,false] a .whole)
+  [none,some ⟨1,9,.opens x f (some (a,.turn a a s .whole rest))⟩]
+
+#guard (PathPlan.decode (PathPlan.encode richPlan)).any fun ps => PathPlan.encode ps.toList == PathPlan.encode richPlan
+#guard (PathPlan.decode (PathPlan.encode richPlan ++ " 0")).isNone
+#guard (PathPlan.decode "1 1 1 2 7").isNone
+
 end Literals
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]

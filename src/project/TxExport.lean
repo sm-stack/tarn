@@ -363,7 +363,7 @@ def main (args : List String) : IO Unit := do
         optimize (args ++ (← frame.get) ++ ["--unify","0"])
     if ← System.FilePath.pathExists packedFile then
       timed "Lean witness (flat frame)" fun _ =>
-        Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "Verified.Flat" start.asks under (some 0)
+        Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped 0 "Verified.Flat" start.asks under (some 0) (flat := true)
       return some a.body.methods.length
     let emit := timed "Lean witness (emitEntry)" fun _ => Tarn.Tx.DAG.emitDrawn "Witness" "Witness" a skipped image.length "@NAMESPACE@" start.asks under (some @IMMUTABLE_BYTES@)
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
