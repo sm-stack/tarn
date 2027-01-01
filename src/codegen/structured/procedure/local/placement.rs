@@ -113,7 +113,7 @@ pub(super) fn split(
             .collect();
         let Ok(plan) = Placement::arrays(
             &mut linked.code,
-            vec![],
+            linked.sites,
             frames,
             window.base as usize,
             opt.witness_limit,

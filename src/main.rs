@@ -1937,7 +1937,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let old = Price::read(&read(beside)).unwrap_or_else(|| refuse(&format!("{beside} is no price of a build")));
     let below = format!("{name}.region");
     let file = |name: &str, ext: &str| format!("{outdir}/{name}.{ext}");
-    for (name, ext) in ["hex", "sites", "unified", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
+    for (name, ext) in ["hex", "sites", "local", "unified", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
         .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
         remove(&file(name, ext));
     }

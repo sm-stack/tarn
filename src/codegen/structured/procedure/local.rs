@@ -49,6 +49,8 @@ fn schedule(
                 continue;
             };
             if b.objects
+                || b.refs.iter().any(|&(_, offset)| offset >= b.data.len())
+                || b.methods.iter().any(|m| m.selector.is_some())
                 || b.wide_offsets
                 || !b.rom.is_empty()
                 || !b.external_rom.is_empty()
@@ -176,6 +178,7 @@ struct Linked<'a> {
     calls: Vec<Call<'a>>,
     pcs: Vec<usize>,
     quiet: Vec<usize>,
+    sites: Vec<(usize, usize)>,
 }
 
 fn assemble<'a>(
@@ -318,14 +321,24 @@ fn assemble<'a>(
             quiet[i] = *depths.get(&wide::operand(&code.code, at)?.end)?;
         }
     }
-    let frames: Vec<_> = children.iter().map(|c| &c.code).collect();
+    let frames: Vec<_> = children
+        .iter()
+        .map(|c| {
+            (
+                &c.code,
+                c.group.body.params.len(),
+                c.group.body.results.len(),
+            )
+        })
+        .collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
-    let pcs = code.link_local(&frames, &targets, &mut quiet).ok()?;
+    let (pcs, sites) = code.link_local(&frames, &targets, &mut quiet).ok()?;
     Some(Linked {
         code,
         calls,
         pcs,
         quiet,
+        sites,
     })
 }
 
@@ -342,7 +355,25 @@ impl Structured {
         redraw: bool,
     ) -> Option<(Self, Outlined, Option<Placement>)> {
         let &[root] = outputs else { return None };
-        if g.held_args.is_empty() || opt.marked || opt.region.is_some() || !g.loops.is_empty() {
+        // TxExport supplies frame bounds only for a closed raw caller.
+        // Immutable reads would also point past the frame's own data.
+        if g.held_args.is_empty()
+            || opt.remote_frame.is_none()
+            || opt.image != 0
+            || opt.router
+            || opt.marked
+            || opt.region.is_some()
+            || !g.loops.is_empty()
+            || g.nodes.iter().any(|n| {
+                matches!(
+                    n,
+                    FNode::Effect(
+                        crate::graph::Effect::CodeArg(_) | crate::graph::Effect::Deploy,
+                        ..
+                    )
+                )
+            })
+        {
             return None;
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
