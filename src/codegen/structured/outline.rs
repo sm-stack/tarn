@@ -343,12 +343,12 @@ impl Structured {
 
     /// Link independent local frames while retaining the outer account's
     /// unresolved calls and argument counts in their original order.
-    pub(super) fn link_effects(&mut self, frames: &[(Structured, Callee)], updates: usize)
+    pub(super) fn link_effects(&mut self, local: &[(usize, usize)], frames: &[(procedure::Unit, Callee)], updates: usize)
         -> Result<Vec<(usize, usize)>, Unshared> {
         if self.objects || self.wide_offsets || self.relocs.iter().any(|r| !matches!(r.kind, RelocKind::CodeEnd(_))) {
             return Err("expected a local procedure schedule".into());
         }
-        let mut program = Program::read(self)?;
+        let mut program = Program::scheduled(self, local)?;
         self.calls.sort_unstable();
         let mut remote = Vec::new();
         let mut at = 0;
@@ -369,8 +369,16 @@ impl Structured {
             at += 1;
         }
         if at != remote.len() + updates || at != self.calls.len() { return Err("missing call".into()); }
-        for (i, (body, callee)) in frames.iter().enumerate() {
-            program.enter_at(Site::Local(i), Program::read(body)?, callee.args)?;
+        for (i, (body, _)) in frames.iter().enumerate() {
+            let mut child = Program::scheduled(&body.built, &body.sites)?;
+            for step in &mut child.steps {
+                if let Item::Data(Site::Ref(offset)) = &mut step.item {
+                    *offset += self.data.len();
+                }
+            }
+            self.data.extend_from_slice(&body.built.data);
+            self.exact |= body.built.exact;
+            program.append(Site::Local(i), child)?;
         }
         let mut sites = program.write(self)?;
         if remote.len() != self.calls.len() { return Err("missing outer call".into()); }
@@ -593,6 +601,20 @@ impl Program {
         Program::parse(&built.code, &jumps, &whole, &data)
     }
 
+    // Attach return depths in the original byte numbering, before
+    // narrow pushes become symbolic labels of a different width.
+    fn scheduled(built: &Structured, sites: &[(usize, usize)]) -> Result<Self, String> {
+        let mut program = Self::read(built)?;
+        let mut depths: BTreeMap<_, _> = sites.iter().copied().collect();
+        let mut pc = 0;
+        for step in &mut program.steps {
+            step.above = depths.remove(&pc);
+            pc += if step.item.whole() { step.item.size() } else { 1 + push_len(built.code[pc]) };
+        }
+        if !depths.is_empty() { return Err("site inside an instruction".into()); }
+        Ok(program)
+    }
+
     /// The instructions of `code`: where it pushes a label, in how many bytes,
     /// where a sequence that stays whole starts and its length, and where the
     /// offset of data goes.
@@ -742,6 +764,13 @@ impl Program {
 
     fn enter_at(&mut self, target: Site, mut region: Program, args: usize) -> Result<(), Unshared> {
         let (above, _) = region.follow(args)?;
+        for (step, depth) in region.steps.iter_mut().zip(above) {
+            step.above = depth.map(|n| REGION + n);
+        }
+        self.append(target, region)
+    }
+
+    fn append(&mut self, target: Site, mut region: Program) -> Result<(), Unshared> {
         let labels = self.dest.len();
         if region.steps.first().map(|step| &step.item) == Some(&Item::Code(vec![0x5b])) {
             region.steps[0].item = Item::Dest(region.label());
@@ -753,14 +782,14 @@ impl Program {
                 self.steps[at + 1] = Step { item: Item::Hop, above: Some(REGION) };
             }
         }
-        for (step, above) in region.steps.into_iter().zip(above) {
-            let item = match step.item {
+        for Step {item, above} in region.steps {
+            let item = match item {
                 Item::Push(label) => Item::Push(labels + label),
                 Item::Dest(label) => Item::Dest(labels + label),
-                Item::Code(bytes) if bytes == [0x56] && above == Some(0) => Item::Hop,
+                Item::Code(bytes) if bytes == [0x56] && above == Some(REGION) => Item::Hop,
                 item => item,
             };
-            self.steps.push(Step { item, above: above.map(|n| REGION + n) });
+            self.steps.push(Step { item, above });
         }
         // `passed` finds what passes the steps of the region.
         self.by.resize(self.steps.len(), 0);

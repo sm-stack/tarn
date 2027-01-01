@@ -4,6 +4,7 @@
 mod array;
 mod steps;
 mod unit;
+pub(super) use unit::Unit;
 use super::*;
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use crate::words::Shared;
@@ -447,7 +448,7 @@ impl Structured {
     /// suspend it until their own continuation. A loop must reach its
     /// head with the same height and return slot on every visit.
     pub(super) fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
-        let sites = self.word_sites(low, places)?;
+        let sites = self.frame_sites(low, places, None)?;
         depth::shared(&self.code, &sites).ok()?;
         let bodies = self.calls.iter().map(|&(_, id)| id).collect::<HashSet<_>>().len();
         Some(Outlined {
@@ -459,14 +460,20 @@ impl Structured {
 
     // A projected frame may still have unresolved calls. Their entries and
     // the final stack check belong to the enclosing account linker.
-    fn word_sites(&self, low: &Lowered, places: &Places) -> Option<Vec<(usize,usize)>> {
+    fn frame_sites(&self, low: &Lowered, places: &Places, local: Option<usize>) -> Option<Vec<(usize,usize)>> {
         let mut frames = BTreeMap::new();
         gather(low, places, &mut frames);
         let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| {
             Some((wide::operand(&self.code, at)?.end, id))
         }).collect::<Option<_>>()?;
-        let mut entries = BTreeSet::new();
+        let signature = |id| {
+            if let Some(args) = region::arity(id) { return Some((args, 0)); }
+            let &(body, _, args, _) = frames.get(&id)?;
+            Some((args, body.outputs.len()))
+        };
+        let mut entries = BTreeMap::new();
         let mut sites = BTreeSet::new();
+        if let Some(args) = local { entries.insert(0, (args, 0)); }
         for &(at, id) in &self.calls {
             if region::arity(id).is_some() { continue; }
             let (pc, jump) = wide::target(&self.code, at)?;
@@ -474,8 +481,9 @@ impl Structured {
                 return None;
             }
             sites.insert((jump, 0));
-            if !entries.insert(pc) { continue; }
-            let &(body, _, args, _) = frames.get(&id)?;
+            entries.insert(pc, signature(id)?);
+        }
+        for (&pc, &(args, results)) in &entries {
             let mut todo = vec![(pc, depth::Frame { height: args + 1, above: 0 })];
             let mut visited = HashMap::new();
             let mut returns = false;
@@ -488,12 +496,14 @@ impl Structured {
                     }
                     let op = *self.code.get(cursor)?;
                     let next = cursor + 1 + outline::push_len(op);
-                    if op == 0x5b {
+                    // A buffer operation can end a checked span at any
+                    // instruction, even in the middle of a straight run.
+                    if !calls.contains_key(&cursor) && (local.is_some() || op == 0x5b) {
                         sites.insert((cursor, frame.above));
                     }
                     if let Some(callee) = calls.get(&cursor) {
-                        let &(child, _, args, _) = frames.get(callee)?;
-                        let resume = |n: usize| n.checked_sub(args + 2)?.checked_add(child.outputs.len());
+                        let (args, count) = signature(*callee)?;
+                        let resume = |n: usize| n.checked_sub(args + 2)?.checked_add(count);
                         frame.above = resume(frame.above)?;
                         frame.height = resume(frame.height)?;
                         if self.code.get(next) != Some(&0x5b) { return None; }
@@ -501,7 +511,7 @@ impl Structured {
                         break;
                     }
                     if op == 0x56 && frame.above == 0 {
-                        if frame.height != body.outputs.len() + 1 { return None; }
+                        if frame.height != results + 1 { return None; }
                         returns = true;
                         sites.insert((cursor, 0));
                         break;

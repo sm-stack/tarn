@@ -164,11 +164,19 @@ impl From<&str> for Unfit {
 /// from several heights, so a place in it is told apart by its return address,
 /// which `sites` finds on the stack. A jump goes to the literal on top.
 pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unfit> {
+    shared_from(code, sites, None)
+}
+
+/// A standalone local body starts with its arguments and a distinguished
+/// exit PC. All nested destinations still have to be real JUMPDESTs.
+pub(super) fn shared_from(code: &[u8], sites: &[(usize, usize)], args: Option<usize>) -> Result<usize, Unfit> {
     let sites: HashMap<usize, usize> = sites.iter().copied().collect();
     // An inner return PC identifies its site in the parent, which can
     // itself have several callers. Visit each chain of returns.
     let mut seen = HashMap::new();
-    let mut todo = vec![(0, Vec::<Option<usize>>::new())];
+    let mut initial = vec![None; args.unwrap_or(0)];
+    if args.is_some() { initial.push(Some(usize::MAX)); }
+    let mut todo = vec![(0, initial)];
     let mut peak = 0;
     while let Some((mut pc, mut stack)) = todo.pop() {
         while let Some(&op) = code.get(pc) {
@@ -200,6 +208,7 @@ pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unf
             peak = peak.max(stack.len());
             if peak > 1024 { return Err(Unfit::Overflow(format!("EVM stack depth {peak} exceeds 1024 at pc {pc}"))); }
             if matches!(op, 0x56 | 0x57) {
+                if op == 0x56 && top == Some(usize::MAX) && stack.is_empty() { break; }
                 let target = top.filter(|&to| code.get(to) == Some(&0x5b)).ok_or_else(|| format!("no JUMPDEST for the jump at pc {pc}"))?;
                 todo.push((target, stack.clone()));
             }

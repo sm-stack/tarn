@@ -1,7 +1,6 @@
 //! Cut a complete sequence of ordered updates out of a live fixed buffer.
 //! The predecessor edge says where the call belongs. Value edges determine
 //! which scalars cross it. A loop owns its turn, never its continuation.
-mod local;
 use super::*;
 use crate::graph::{Effect, Taker};
 use Effect::{Back, Carry, Data, Enter, Head, Next, Open, Param, Peek, Put, Select, ZeroWords};
@@ -25,10 +24,6 @@ pub(crate) struct ArrayBody {
 
 impl ArrayBody {
     fn extract(graph: &FGraph, steps: &[Step], c: &Candidate) -> Option<Self> {
-        Self::interval(graph, steps, c, false)
-    }
-
-    fn interval(graph: &FGraph, steps: &[Step], c: &Candidate, local_call: bool) -> Option<Self> {
         let Candidate {
             fill,
             start,
@@ -90,10 +85,6 @@ impl ArrayBody {
             }
             let node = body.nodes[i as usize];
             match node {
-                FNode::Word(_) if local_call => {
-                    args.insert(i);
-                    continue;
-                }
                 FNode::Effect(_, _, _) if i < first => {
                     args.insert(i);
                     continue;
@@ -167,10 +158,6 @@ impl ArrayBody {
     }
 }
 
-fn unit(p: &Projection, opt: &Options) -> Result<Structured, String> {
-    Ok(scheduled_unit(p, opt, &HashMap::new(), &[])?.built)
-}
-
 // Edit all predecessors in the original numbering before projecting.
 // A scalar input must still have a producer after every earlier cut.
 fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<Projection> {
@@ -225,10 +212,10 @@ struct Compiled {
 impl ArrayBody {
     #[cfg(test)]
     fn compile(self, opt: &Options) -> Result<Compiled, String> {
-        self.compile_with(opt, &[], &[])
+        self.compile_with(opt, &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[local::Site], words: &[WordSite]) -> Result<Compiled, String> {
+    fn compile_with(self, opt: &Options, words: &[WordSite]) -> Result<Compiled, String> {
         let make = |frame: &Structured, sites: &[_]| {
             let child =
                 RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
@@ -237,14 +224,10 @@ impl ArrayBody {
             }
             Ok(child)
         };
-        let inline = scheduled_unit(&self.child, opt, &HashMap::new(), words);
+        let inline = scheduled_unit(&self.child, opt, words);
         let wide = inline.as_ref().map_or(0, |b| b.built.code.len());
         let direct = inline.as_ref().ok().and_then(|b| Some((make(&b.built, &b.sites).ok()?, b.built.gas)));
-        if let Some((child, cost)) = direct.or_else(|| {
-            let p = &self.child;
-            let local = local::layout(&p.graph, p.output, rows, Some(p), opt)?;
-            Some((make(&local.built, &local.sites).ok()?, local.built.gas))
-        }) {
+        if let Some((child, cost)) = direct {
             let gas = cost.try_into().map_err(|_| "procedure gas overflow")?;
             return Ok(Compiled { body: self, child, gas, work: 0, wide, cheaper: None });
         }
@@ -291,7 +274,6 @@ fn layout(
     calls: &[&Compiled],
     opt: &Options,
     thrift: bool,
-    rows: &[local::Site],
     words: &[WordSite],
 ) -> Result<Layout, String> {
     let mut work = 0u128;
@@ -323,20 +305,14 @@ fn layout(
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
     let options = Options { region: Some(region), ..*opt };
-    let inline = scheduled_unit(&parent, &options, &HashMap::new(), words);
+    let inline = scheduled_unit(&parent, &options, words);
     let mut extra = 0;
     for (child, _) in &children {
         extra += child.stub(0, first.base)?.len();
     }
     let size = |b: &Structured| b.code.len() + b.data.len() + extra + if b.data.is_empty() { 0 } else { 4 };
     let wide = inline.as_ref().map_or(usize::MAX, |u| size(&u.built));
-    let local = (wide > opt.witness_limit).then(|| {
-        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options)
-    }).flatten().filter(|l| size(&l.built) <= opt.witness_limit);
-    let source = match &local {
-        Some(l) => &l.built,
-        None => &inline.as_ref().map_err(|e| format!("caller: {e}"))?.built,
-    };
+    let source = &inline.as_ref().map_err(|e| format!("caller: {e}"))?.built;
     let mut at = source.calls.clone();
     at.sort_unstable();
     if at
@@ -346,9 +322,7 @@ fn layout(
     {
         return Err("array argument mismatch".into());
     }
-    let (mut built, sites) = if let Some(local) = local {
-        (local.built, local.sites)
-    } else {
+    let (mut built, sites) = {
         let unit = inline.map_err(|e| format!("caller: {e}"))?;
         let mut built = unit.built;
         let sites = if !unit.sites.is_empty() { unit.sites } else if wide > opt.witness_limit {
@@ -377,55 +351,9 @@ fn deploy(
     calls: &[&Compiled],
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
-    layout(graph, root, calls, opt, false, &[], &[]).map(|l| (l.caller, l.plan))
+    layout(graph, root, calls, opt, false, &[]).map(|l| (l.caller, l.plan))
 }
 
-
-/// A complete turn and its head are one step. The false arm belongs
-/// to the caller, including the next use of the same body.
-fn repeated_turn(g: &FGraph, root: u32, opt: &Options) -> Option<local::Local> {
-    let steps = spine(g, root)?;
-    let mut groups = Vec::<Vec<ArrayBody>>::new();
-    let mut index = HashMap::new();
-    let mut fill = None;
-    for (i, step) in steps.iter().enumerate() {
-        if matches!(g.nodes[step.id as usize], FNode::Effect(ZeroWords, ..)) {
-            fill = Some(i);
-        }
-        if step.close.is_none() { continue; }
-        let Some(fill) = fill else { continue };
-        let mut start = i;
-        while start > 0 && matches!(g.nodes[steps[start - 1].id as usize], FNode::Effect(Carry, ..)) {
-            start -= 1;
-        }
-        if start <= fill { continue; }
-        let c = Candidate { fill, start, end: i + 1, skip: 0, weight: 0 };
-        let Some(mut body) = ArrayBody::interval(g, &steps, &c, true) else { continue };
-        // The arguments may be literals or calldata first used inside
-        // the turn. Put Enter after them, at the old back edge.
-        let end = step.end(g);
-        body.bypass.insert(body.last, end);
-        body.last = end;
-        body.removed.remove(&end);
-        let key = body.child.graph.nodes.clone();
-        let j = *index.entry(key).or_insert_with(|| {
-            groups.push(vec![]);
-            groups.len() - 1
-        });
-        groups[j].push(body);
-    }
-    let group = groups.iter().filter(|b| b.len() > 1).max_by_key(|b| b.len())?;
-    let first = &group[0];
-    let body = unit(&first.child, opt).ok()?;
-    if !body.relocs.is_empty() || !body.data.is_empty() { return None; }
-    let callee = body.callee(first.args.len()).ok()?;
-    let parent = caller(g, root, &group.iter().collect::<Vec<_>>())?;
-    let targets = group.iter().map(|c| (c.last, 0)).collect();
-    let options = Options { region: Some(callee), ..*opt };
-    let mut built = scheduled_unit(&parent, &options, &targets, &[]).ok()?.built;
-    let sites = built.link_effects(&[(body, callee)], group.len()).ok()?;
-    Some(local::Local {built, sites, bodies: 1, calls: group.len()})
-}
 
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
     let mut ranges = Vec::new();
@@ -516,8 +444,9 @@ impl Structured {
         graph: &FGraph, outputs: &[u32], text: &str, opt: &Options,
     ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let rows = local::Site::read(text);
-        let local = repeated_turn(graph, root, opt).or_else(|| local::layout(graph, root, &rows, None, opt))?;
+        let p = Projection::root(graph, root);
+        let local = scheduled_unit(&p, opt, &WordSite::read(text)).ok()?;
+        if local.bodies == 0 { return None; }
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
         }
@@ -541,7 +470,6 @@ impl Structured {
             return None;
         }
         let steps = spine(graph, root)?;
-        let rows = local::Site::read(text);
         let words = WordSite::read(text);
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
@@ -585,7 +513,7 @@ impl Structured {
                     println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
             };
-            let ready = match body.compile_with(opt, &rows, &words) {
+            let ready = match body.compile_with(opt, &words) {
                 Ok(r) => r,
                 Err(why) => {
                     log(&why);
@@ -604,7 +532,7 @@ impl Structured {
                 let stub = ready.child.stub(0, ready.body.base).ok()?.len();
                 left = left.saturating_sub(ready.wide.saturating_sub(stub));
             } else {
-                match layout(graph, root, &calls, opt, false, &rows, &words) {
+                match layout(graph, root, &calls, opt, false, &words) {
                     Ok(fit) => {
                         left = fit.wide.saturating_sub(opt.witness_limit);
                         first = Some((fill, kept.len() + 1, fit));
@@ -625,7 +553,7 @@ impl Structured {
         for end in [n, kept.len()] {
             let mut calls: Vec<_> = kept[..end].iter().filter(|k| k.body.fill == fill).collect();
             calls.sort_by_key(|k| k.body.skip);
-            if let Ok(other) = layout(graph, root, &calls, opt, true, &rows, &words) {
+            if let Ok(other) = layout(graph, root, &calls, opt, true, &words) {
                 choices.push(other);
             }
             if n == kept.len() {
@@ -689,10 +617,10 @@ mod tests {
         let opt = Options { small: true, ..options() };
         let words = WordSite::read(&rows);
         let body = ArrayBody::extract(g, &steps, &candidates(g, &steps, &rows)[0]).unwrap();
-        let child = scheduled_unit(&body.child, &opt, &HashMap::new(), &words).unwrap();
+        let child = scheduled_unit(&body.child, &opt, &words).unwrap();
         assert_eq!((child.bodies, child.calls), (1, 3));
-        let compiled = body.compile_with(&opt, &[], &words).unwrap();
-        let fit = layout(g, root, &[&compiled], &opt, false, &[], &words).unwrap();
+        let compiled = body.compile_with(&opt, &words).unwrap();
+        let fit = layout(g, root, &[&compiled], &opt, false, &words).unwrap();
         assert_eq!(fit.caller.calls.len(), 1);
         let (rows, local) = fit.plan.witness(&fit.caller, "").unwrap();
         assert!(rows.contains(':') && !local.is_empty());
