@@ -2,12 +2,14 @@
 //! For unsupported graphs the source planner retains the original
 //! frame-level expansion budget and reader proof.
 use tarn::graph::{FNode, Parsed};
+#[cfg(test)]
 use tarn::simplify::Site;
 use std::collections::BTreeMap;
 
 /// Repeated arithmetic in local, unannotated definitions can make the
 /// expanded form larger than the deployment budget. Source rows are only
 /// hints. The alternative export checks the type and proves the same entry.
+#[cfg(test)]
 pub fn outline(source: &str) -> String {
     let mut uses = BTreeMap::<_, usize>::new();
     let mut leaves = BTreeMap::<_, usize>::new();
@@ -116,6 +118,7 @@ fn overhead(results: usize, fanout: usize) -> u64 {
 }
 
 /// How often each body runs in one call, by `turns` turns of each loop.
+#[cfg(test)]
 fn static_calls(graph: &Parsed, turns: u64) -> Vec<u64> {
     let mut calls = vec![0u64; graph.bodies.len()];
     // A body calls only those before it.
@@ -131,6 +134,7 @@ fn static_calls(graph: &Parsed, turns: u64) -> Vec<u64> {
 }
 
 /// At how many places each body is called.
+#[cfg(test)]
 pub fn sites(graph: &Parsed) -> Vec<usize> {
     let mut sites = vec![0; graph.bodies.len()];
     for g in graph.bodies.iter().map(|b| &b.graph).chain([&graph.graph]) {
@@ -147,6 +151,7 @@ pub fn sites(graph: &Parsed) -> Vec<usize> {
 /// calls of each body in a workload of so much weight. Without it each loop
 /// takes `turns` turns. A frame with a loop or an array stays: it is there for
 /// the stack or the memory and not for its bytes.
+#[cfg(test)]
 pub fn priced<'a>(graph: &Parsed, names: &[&'a str], measured: Option<(&BTreeMap<usize, u64>, u64)>, turns: u64, byte: u64, runs: u64) -> Vec<&'a str> {
     let sites = sites(graph);
     let fixed = static_calls(graph, turns);
@@ -460,6 +465,7 @@ pub fn cascade(plan: &str, size: usize, limit: usize) -> Result<Vec<usize>, &'st
 /// their "is" facts back to an exported projection, then associate it
 /// with the JUMP just after the relocated two-byte entry address.
 /// Refuse ambiguous associations and use caller counts as a fallback.
+#[cfg(test)]
 pub fn site_jumps(
     graph: &Parsed,
     plan: &str,
@@ -554,6 +560,7 @@ pub fn site_jumps(
 /// Grow a suffix on top of the best measured plan for other leaves.
 /// Linked size is authoritative. A failed probe narrows the interval
 /// without discarding the smaller candidates or the original export.
+#[cfg(test)]
 pub struct Stream {
     sites: Vec<Site>,
     bytes: usize,
@@ -562,6 +569,7 @@ pub struct Stream {
     probe: usize,
 }
 
+#[cfg(test)]
 impl Stream {
     pub fn next(&mut self, seed: &[Site], room: usize, linked: bool) -> Option<Vec<Site>> {
         if self.probe != 0 {
@@ -579,6 +587,7 @@ impl Stream {
 
 /// Rank sites by weighted hits per linked FN byte, including literal
 /// pushes. B records translate emission order to source ids.
+#[cfg(test)]
 pub fn backend_plans(
     graph: &Parsed,
     plan: &str,
