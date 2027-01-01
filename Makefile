@@ -122,7 +122,7 @@ SHARD_TX_B2     := tests/stacked tests/pieces tests/hybrid tests/encode tests/fl
   tests/checked tests/counts tests/vector tests/permit tests/erc721 tests/packed
 SHARD_RUNTIME := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
-SHARD_FIXTURES  := tests/fixtures examples/highlevel check-tutorial
+SHARD_FIXTURES  := tests/fixtures tests/stress examples/highlevel check-tutorial
 SHARDED         := $(SHARD_TX_A1) $(SHARD_TX_A2) $(SHARD_TX_B1) $(SHARD_TX_B2) $(SHARD_RUNTIME) $(SHARD_FIXTURES)
 
 # Every integration test of the workspace: those that Cargo.toml names and

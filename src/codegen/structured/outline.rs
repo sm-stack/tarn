@@ -398,6 +398,12 @@ impl Structured {
         let mut program = Program::scheduled(self, local)?;
         let mut calls = 0;
         for step in &mut program.steps {
+            // Relocation adds the child's input prefix to each fixed
+            // calldata offset. Outlining the load apart from its literal
+            // would turn it into a dynamic read with a different proof.
+            if self.calls.is_empty() && step.item.op() == 0x35 && step.above.is_none() {
+                step.above = Some(REGION);
+            }
             if step.item == Item::Data(Site::Region) {
                 step.item = Item::Data(Site::Remote(calls));
                 step.above = Some(REGION);
