@@ -32,7 +32,8 @@ fn push(rows: &mut FGraph, node: FNode) -> u32 {
 impl Group {
     fn declare(&self, text: &mut String, k: usize, start: usize, depth: usize) -> Option<Names> {
         let body = &self.body;
-        let size = body.sites.first()?.ids.len();
+        let ids = &body.sites.first()?.ids;
+        let size = ids.len();
         let mut graph = FGraph::default();
         let mut slots = vec![0; size];
         let first = 1 + body.params.len() as u32;
@@ -47,7 +48,12 @@ impl Group {
             FNode::Num(U256::from(u64::from(base) + 32 * u64::from(count))),
         );
         let length = push(&mut graph, FNode::Num(U256::from(count)));
-        for (i, node) in body.shape[..size].iter().enumerate() {
+        // Matching visits Select after its arms. Restore source order so
+        // rebinding a read inside a loop keeps the earlier test's bound.
+        let mut order: Vec<_> = (0..size).collect();
+        order.sort_unstable_by_key(|&i| ids[i]);
+        for i in order {
+            let node = &body.shape[i];
             if slots[i] != 0 {
                 continue;
             }

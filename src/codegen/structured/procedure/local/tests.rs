@@ -117,6 +117,27 @@ fn run(text: &str) -> Vec<u8> {
 }
 
 #[test]
+fn local_loop_bound_precedes_the_first_rebound_read() {
+    let (_, outline) = selected(&updates(false), 24576).unwrap();
+    let mut sites = outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "));
+    let names = sites
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(12)
+        .unwrap()
+        .split(',')
+        .map(|p| p.split_once(':').unwrap())
+        .map(|(i, j)| (i, j.parse::<u32>().unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    // Binding the Peek at 17 discards facts at and after its local row.
+    assert!(names["13"] < names["17"]);
+}
+
+#[test]
 fn inherited_array_with_two_literal_trip_counts() {
     assert_eq!(run(&updates(false)), U256::from(35).to_be_bytes::<32>());
 }
