@@ -181,15 +181,29 @@ struct Linked<'a> {
     sites: Vec<(usize, usize)>,
 }
 
-fn assemble<'a>(
-    g: &FGraph,
+// Site intervals, loop hints and child graphs always use source IDs.
+// Only the caller, including unselected sites, uses the checked MAP.
+#[derive(Clone, Copy)]
+struct Caller<'a> {
+    source: &'a FGraph,
     root: u32,
+    rewrite: Option<(&'a FGraph, &'a [u32])>,
+}
+
+fn assemble<'a>(
+    caller: Caller<'_>,
     children: &[&'a Child],
     remote: &[&array::Compiled],
     include: impl Fn(&Child, &Interval) -> bool,
     opt: &Options,
 ) -> Option<Linked<'a>> {
-    let mut graph = g.clone();
+    let Caller {
+        source: g,
+        root,
+        rewrite,
+    } = caller;
+    let moved = |id: u32| rewrite.map_or(id, |(_, m)| m[id as usize]);
+    let mut graph = rewrite.map_or(g, |(mid, _)| mid).clone();
     let mut calls = Vec::new();
     let mut plan = unit::Calls::default();
     let mut bypass = HashMap::new();
@@ -204,7 +218,8 @@ fn assemble<'a>(
         callee.args = callee.args.max(b.args.len());
         callee.gas = callee.gas.max(cut.gas);
         callee.peak = callee.peak.max(b.args.len() + 10);
-        graph.nodes[b.last as usize] = effect(Enter, Some(b.before), &b.args);
+        let args: Vec<_> = b.args.iter().copied().map(moved).collect();
+        graph.nodes[moved(b.last) as usize] = effect(Enter, Some(moved(b.before)), &args);
         bypass.extend(b.bypass.iter().map(|(&a, &b)| (a, b)));
         removed.extend(b.removed.iter().copied());
     }
@@ -220,14 +235,19 @@ fn assemble<'a>(
             if removed.range(site.first..=site.end).next().is_some() || calls.len() >= 1023 {
                 return None;
             }
-            let args: Vec<_> = body.params.iter().map(|&i| site.ids[i]).collect();
-            let results: Vec<_> = body.results.iter().map(|&i| site.ids[i as usize]).collect();
-            graph.nodes[site.end as usize] = effect(Enter, Some(site.before), &args);
-            plan.targets.insert(site.end, calls.len());
+            let args: Vec<_> = body.params.iter().map(|&i| moved(site.ids[i])).collect();
+            let results: Vec<_> = body
+                .results
+                .iter()
+                .map(|&i| moved(site.ids[i as usize]))
+                .collect();
+            let end = moved(site.end);
+            graph.nodes[end as usize] = effect(Enter, Some(moved(site.before)), &args);
+            plan.targets.insert(end, calls.len());
             if !results.is_empty() {
                 plan.exported
-                    .extend(results.iter().copied().filter(|&r| r != site.end));
-                plan.sites.insert(site.end, (None, results));
+                    .extend(results.iter().copied().filter(|&r| r != end));
+                plan.sites.insert(end, (None, results));
             }
             removed.extend(site.first..site.end);
             bypass.extend(site.bypass.iter().copied());
@@ -241,6 +261,13 @@ fn assemble<'a>(
             });
         }
     }
+    if rewrite.is_some() {
+        removed = removed.into_iter().map(moved).collect();
+        bypass = bypass
+            .into_iter()
+            .map(|(a, b)| (moved(a), moved(b)))
+            .collect();
+    }
     let replace = |mut x| {
         while let Some(&v) = bypass.get(&x) {
             x = v;
@@ -250,14 +277,28 @@ fn assemble<'a>(
     for n in &mut graph.nodes {
         *n = n.reading(replace);
     }
-    let p = unit::project_calls(
+    let mut p = unit::project_calls(
         &graph,
-        replace(root),
+        replace(moved(root)),
         FGraph::over(g.modulus),
         HashMap::new(),
         |id| !removed.contains(&id),
         &plan,
     )?;
+    if rewrite.is_some() {
+        p.carries = g
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, node)| {
+                if !matches!(node, FNode::Effect(Carry, ..)) {
+                    return None;
+                }
+                let id = i as u32;
+                Some((id, *p.ids.get(&moved(id))?))
+            })
+            .collect();
+    }
     if p.graph.opens() != g.opens() {
         return None;
     }
@@ -369,8 +410,19 @@ impl Structured {
         opt: &Options,
         incumbent: Option<&Self>,
         room: &mut [usize],
+        rewrite: Option<(&FGraph, &[u32])>,
     ) -> Option<(Self, Outlined, Option<Placement>)> {
         let &[root] = outputs else { return None };
+        if let Some((mid, map)) = rewrite {
+            if map.len() != g.nodes.len() || map.iter().any(|&id| id as usize >= mid.nodes.len()) {
+                return None;
+            }
+        }
+        let caller = Caller {
+            source: g,
+            root,
+            rewrite,
+        };
         // TxExport supplies frame bounds only for a closed raw caller.
         // Immutable reads would also point past the frame's own data.
         if g.held_args.is_empty()
@@ -411,7 +463,7 @@ impl Structured {
                 buffers.entry(fill).or_default().push(child);
                 true
             });
-            let layout = Self::local_layout(g, root, text, opt, old, room, &buffers);
+            let layout = Self::local_layout(caller, text, opt, old, room, &buffers);
             if layout.is_some() || !deferred || room.is_empty() || old.is_some() {
                 return layout;
             }
@@ -420,8 +472,7 @@ impl Structured {
     }
 
     fn local_layout(
-        g: &FGraph,
-        root: u32,
+        caller: Caller<'_>,
         text: &str,
         opt: &Options,
         old: Option<&Self>,
@@ -476,7 +527,7 @@ impl Structured {
                     continue;
                 }
                 tried.push(sites);
-                let Some(linked) = assemble(g, root, &picked, &[], include, opt) else {
+                let Some(linked) = assemble(caller, &picked, &[], include, opt) else {
                     continue;
                 };
                 let new = &linked.code;
@@ -520,7 +571,7 @@ impl Structured {
             return None;
         }
         choices
-            .find_map(|children| placement::split(g, root, text, children, opt, room))
+            .find_map(|children| placement::split(caller, text, children, opt, room))
             .map(|(built, outline, plan)| (built, outline, Some(plan)))
     }
 }

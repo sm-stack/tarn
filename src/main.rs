@@ -1121,10 +1121,12 @@ struct ProcedureLayout {
 // Local cuts and their sidecar always refer to the complete source
 // entry, even if a competing inline trial rewrote the scalar graph.
 fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Option<&codegen::Structured>,
-    room: &mut [usize]) -> Option<ProcedureLayout> {
+    room: &mut [usize], rewritten: Option<(&Kernel, &[u32])>) -> Option<ProcedureLayout> {
     let source = &kernel.source;
     let (built, outline, remote) = codegen::Structured::local_procedures(
-        &source.graph, &source.outputs, text, opt, inline, room)?;
+        &source.graph, &source.outputs, text, opt, inline, room,
+        rewritten.map(|(k, map)| (&k.source.graph, map)))?;
+    let kernel = rewritten.map_or(kernel, |(k, _)| k);
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
     let mut words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
     if !built.foot_tests { words.omit_foot_tests(); }
@@ -1312,13 +1314,16 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
     }
     let mut alternative = None;
-    if share.products > 0 && share.simplify && tarn::simplify::eligible(&source) {
+    // The ordered caller pass below returns both the rewrite and its
+    // source map. Keep the matching graph intact until that trial.
+    let mapped_caller = ordered && opt.unify && opt.region.is_none() && !source.graph.held_args.is_empty();
+    if !mapped_caller && share.products > 0 && share.simplify && tarn::simplify::eligible(&source) {
         let proof = tarn::simplify::products(&mut source, share.products == 2);
         if !proof.is_empty() { write(&sidecar, proof); }
-    } else if share.simplify && share.factor {
+    } else if !mapped_caller && share.simplify && share.factor {
         let proof = tarn::simplify::factor(&mut source);
         if !proof.is_empty() { write(&sidecar, proof); }
-    } else if share.simplify && tarn::simplify::eligible(&source) {
+    } else if !mapped_caller && share.simplify && tarn::simplify::eligible(&source) {
         let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let mut candidate = given_graph(path);
         let expand = if opt.objects { tarn::simplify::expand_selected } else { tarn::simplify::expand };
@@ -1470,7 +1475,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 Some((other, map, proof))
             });
         if let (Some((old, _)), Some((other, _, proof))) = (&layout, &modular) {
-            if helpers.is_none() && old.linked().len() <= opt.witness_limit {
+            if helpers.is_none() && (mapped_caller || old.linked().len() <= opt.witness_limit) {
                 if let Some((new, words)) = other.try_structured(opt, 0, "modular") {
                     if better(&new, old, opt, true) {
                         layout = Some((new, words));
@@ -1485,8 +1490,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let mut room = if deployment.is_none() && opt.remote_frame.is_some() {
             vec![0; kernel.source.graph.opens()]
         } else { vec![] };
-        let local = local_layout(&kernel, &text, opt, inline, &mut room);
-        if local.is_some() { remove(&sidecar); }
+        let local = local_layout(&kernel, &text, opt, inline, &mut room,
+            modular.as_ref().map(|(k, map, _)| (k, map.as_slice())));
+        if local.is_some() {
+            if let Some((_, _, proof)) = &modular { write(&sidecar, proof); }
+            else { remove(&sidecar); }
+        }
         let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>, room: &mut [usize]| {
             let retry = room.iter().any(|&n| n > 0);
             let words = procedure_layout(entry, sites, opt, inline, retry);

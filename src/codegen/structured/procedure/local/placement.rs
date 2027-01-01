@@ -5,13 +5,15 @@ use super::*;
 use array::{ArrayBody, Compiled};
 
 pub(super) fn split(
-    g: &FGraph,
-    root: u32,
+    caller: Caller<'_>,
     text: &str,
     children: &[Child],
     opt: &Options,
     room: &mut [usize],
 ) -> Option<(Structured, Outlined, Placement)> {
+    let Caller {
+        source: g, root, ..
+    } = caller;
     let window = children.first()?.group.window;
     let path = steps::spine(g, root)?;
     let mut spans = array::candidates(g, &path, text);
@@ -87,7 +89,7 @@ pub(super) fn split(
         }
         let mut calls: Vec<_> = kept.iter().chain([&cut]).collect();
         calls.sort_unstable_by_key(|r| r.body.skip);
-        let Some(mut linked) = assemble(g, root, &picked, &calls, |_, _| true, opt) else {
+        let Some(mut linked) = assemble(caller, &picked, &calls, |_, _| true, opt) else {
             continue;
         };
         if linked.code.calls.len() != calls.len() {

@@ -87,7 +87,18 @@ fn run(text: &str) -> Vec<u8> {
     let mut groups = discover::groups(g, root, &opt);
     assert_eq!(groups.len(), 1, "discovery");
     let child = Child::compile(g, groups.remove(0), &opt).expect("child");
-    let linked = assemble(g, root, &[&child], &[], |_, _| true, &opt).expect("caller");
+    let linked = assemble(
+        Caller {
+            source: g,
+            root,
+            rewrite: None,
+        },
+        &[&child],
+        &[],
+        |_, _| true,
+        &opt,
+    )
+    .expect("caller");
     assert_eq!(linked.calls.len(), 2);
     let witness = linked.witness(&[&child]).expect("local witness");
     assert_eq!(
@@ -163,7 +174,7 @@ fn selected(text: &str, limit: usize) -> Option<(Structured, Outlined)> {
         remote_frame: Some(0),
         ..Default::default()
     };
-    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, &mut [])
+    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, &mut [], None)
         .map(|(b, o, _)| (b, o))
 }
 
@@ -302,7 +313,7 @@ fn a_remote_array_cut_leaves_the_two_local_sites_in_the_owner() {
         ..Default::default()
     };
     let Some((caller, outline, Some(plan))) =
-        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [])
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [], None)
     else {
         panic!("expected a returning deployment below {limit} bytes");
     };
@@ -387,7 +398,18 @@ fn depth_and_label_tampering_do_not_produce_a_witness() {
     let group = discover::groups(&p.graph, root, &opt).remove(0);
     let child = Child::compile(&p.graph, group, &opt).unwrap();
     assert_eq!(child.summary.results, 1);
-    let mut linked = assemble(&p.graph, root, &[&child], &[], |_, _| true, &opt).unwrap();
+    let mut linked = assemble(
+        Caller {
+            source: &p.graph,
+            root,
+            rewrite: None,
+        },
+        &[&child],
+        &[],
+        |_, _| true,
+        &opt,
+    )
+    .unwrap();
     let witness = linked.witness(&[&child]).unwrap();
     assert_eq!(
         witness
@@ -463,7 +485,7 @@ fn only_closed_raw_callers_can_share_a_local_frame() {
         ..Default::default()
     };
     let eligible = |g: &FGraph, opt: &Options| {
-        Structured::local_procedures(g, &p.outputs, &text, opt, None, &mut []).is_some()
+        Structured::local_procedures(g, &p.outputs, &text, opt, None, &mut [], None).is_some()
     };
     assert!(!eligible(&p.graph, &opt));
     opt.remote_frame = Some(0);
@@ -558,7 +580,8 @@ fn a_scratch_request_leaves_an_overlapping_ready_helper_eligible() {
         .is_empty());
     let mut room = [0];
     let (caller, outline, _) =
-        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room).unwrap();
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room, None)
+            .unwrap();
     assert!(caller.under.is_empty());
     assert_eq!(room, [0]);
     assert_eq!(outline.calls, 2);
@@ -584,7 +607,8 @@ fn oversized_ready_caller_retries_the_overlapping_scratch_helper() {
     assert!(ready.linked().len() > opt.witness_limit);
 
     let mut room = [0];
-    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    let result =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room, None);
     assert!(result.is_none());
     assert_eq!(room, [64]);
 
@@ -671,7 +695,8 @@ fn scratch_only_local_trial_does_not_preempt_another_deployment() {
         ..Default::default()
     };
     let mut room = [0];
-    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    let result =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room, None);
     assert!(result.is_none());
     assert!(room[0] > 0);
     let (caller, remote) = Structured::array_procedure(&p.graph, &p.outputs, &text, &opt).unwrap();
@@ -703,7 +728,17 @@ fn mixed_retry(text: String) {
     let group = discover::groups(g, root, &opt).remove(0);
     let child = Child::compile(g, group, &opt).unwrap();
     let mut room = [0];
-    let result = placement::split(g, root, &text, &[child], &opt, &mut room);
+    let result = placement::split(
+        Caller {
+            source: g,
+            root,
+            rewrite: None,
+        },
+        &text,
+        &[child],
+        &opt,
+        &mut room,
+    );
     assert!(result.is_none());
     assert!(room[0] > 0);
 }
@@ -723,4 +758,45 @@ fn held_calls_after_nested_fill_hash_and_raw_copy_use_source_offsets() {
         .map(|s| s.split_whitespace().nth(7).unwrap())
         .collect();
     assert_eq!(sites, ["3", "4"]);
+}
+
+#[test]
+fn a_rewritten_caller_keeps_source_intervals_and_literal_parameters() {
+    let text = updates(false).replacen("U 3\nU 4", "U 2\nU 4", 1);
+    let p = parse(&text);
+    let (mid, map, _) = crate::simplify::ordered_modular(&p).unwrap();
+    assert!(
+        mid.graph
+            .nodes
+            .iter()
+            .filter(|n| matches!(n, FNode::ShlBy(..)))
+            .count()
+            > p.graph
+                .nodes
+                .iter()
+                .filter(|n| matches!(n, FNode::ShlBy(..)))
+                .count()
+    );
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let (code, plan, _) = Structured::local_procedures(
+        &p.graph,
+        &p.outputs,
+        &text,
+        &opt,
+        None,
+        &mut [],
+        Some((&mid.graph, &map)),
+    )
+    .unwrap();
+    assert_eq!(plan.local, selected(&text, 24576).unwrap().1.local);
+    assert_eq!(
+        evmrun::World::new(&code.linked()).call(&[]).output,
+        run(&text)
+    );
 }

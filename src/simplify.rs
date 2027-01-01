@@ -993,9 +993,6 @@ pub fn unroll_fixed(p: &mut Parsed, cascade: bool) -> Option<(u32, String)> {
 /// Avoid pre-sharing across large trees of choices or across functions:
 /// the as-written alternative is important to their stack layout.
 pub fn eligible(p: &Parsed) -> bool {
-    // Held intervals are matched on source IDs. Only the ordered pass
-    // below keeps each such boundary and returns its numbering.
-    if !p.graph.held_args.is_empty() { return false; }
     let arrays = p.graph.needs_regions(&p.bodies);
     std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph)).all(|g| {
         // A bounded tree of guarded results can still benefit from
@@ -1014,32 +1011,26 @@ pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
     let g = &source.graph;
     if !word_unit(g) || !source.bodies.is_empty() || !g.loops.is_empty() || g.has_arrays()
         || !source.requires.is_empty() || !source.ran.is_empty()
-        || !g.nodes.iter().any(|n| matches!(n, Effect(crate::graph::Effect::Head, ..)))
-        || !g.nodes.iter().any(|n| matches!(n, WMod(..) | WAddMod(..) | WMulMod(..))) {
+        || (g.held_args.is_empty() && (!g.nodes.iter().any(|n| matches!(n, Effect(crate::graph::Effect::Head, ..)))
+            || !g.nodes.iter().any(|n| matches!(n, WMod(..) | WAddMod(..) | WMulMod(..))))) {
         return None;
     }
     let mut to = Vec::with_capacity(g.nodes.len());
     let mut out = g.empty();
     let algebra = Algebra { lazy_mod: true, ..Default::default() };
     let mut changed = false;
-    // Keep calls opaque to modular folding, including the bounds of
-    // expressions computed from a held literal. Other cones still simplify.
-    let mut opaque = vec![false; if g.held_args.is_empty() { 0 } else { g.nodes.len() }];
-    for arg in &g.held_args { opaque[arg.node as usize] = true; }
-    for (i, &node) in g.nodes.iter().enumerate() {
+    // Discovery and child certificates read the original graph. In
+    // this independent caller copy every remaining site is inline, so
+    // its literal arguments have the same rules as ordinary constants.
+    let caller = !g.held_args.is_empty();
+    let mut seen = Vec::new();
+    for &node in &g.nodes {
         let next = node.reading(|x| to[x as usize]);
-        if !opaque.is_empty() {
-            if !matches!(node, Effect(..)) && node.reads().iter().any(|&x| opaque[x as usize]) {
-                opaque[i] = true;
+        if caller || matches!(next, WMod(..) | WAddMod(..) | WMulMod(..)) {
+            while caller && seen.len() < out.nodes.len() {
+                seen.push(bits(&out, &seen, out.nodes[seen.len()]));
             }
-            if opaque[i] {
-                to.push(out.nodes.len() as u32);
-                out.nodes.push(next);
-                continue;
-            }
-        }
-        if matches!(next, WMod(..) | WAddMod(..) | WMulMod(..)) {
-            if let Some(id) = step(&mut out, None, &[], next, false, false, algebra) {
+            if let Some(id) = step(&mut out, None, &seen, next, false, caller, algebra) {
                 changed = true;
                 to.push(id);
                 continue;
@@ -1054,8 +1045,6 @@ pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
     let proof = format!("MAP 0 {ids}\n{}", out.to_text(&[]));
     let mut copy = source.clone();
     copy.position = (0..out.nodes.len() as u32).map(|i| (i, i)).collect();
-    out.held_args = g.held_args.clone();
-    for arg in &mut out.held_args { arg.node = to[arg.node as usize]; }
     copy.graph = out;
     for id in &mut copy.outputs { *id = to[*id as usize]; }
     Some((copy, to, proof))
@@ -1218,7 +1207,6 @@ fn coalesce(g: &mut FGraph, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize]
 }
 
 fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, mode: Rewrite) -> String {
-    if !source.graph.held_args.is_empty() { return String::new(); }
     let mut changed = false;
     let mut witness = String::new();
     let uses = if detach { crate::arrays::uses(&source.bodies) } else { Vec::new() };
@@ -1285,7 +1273,11 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
             *x = to[*x as usize];
         }
     }
-    if changed || algebra.reduce { witness } else { String::new() }
+    if changed || algebra.reduce {
+        // Hints refer to the original effect and literal rows only.
+        source.graph.held_args.clear();
+        witness
+    } else { String::new() }
 }
 
 #[cfg(test)]
@@ -1294,18 +1286,30 @@ mod tests {
     use crate::graph::parse;
 
     #[test]
-    fn held_arguments_survive_only_as_hints_and_keep_their_dependents_opaque() {
+    fn held_sites_match_on_source_but_inline_products_and_reductions_still_fold() {
         let text = "W 0\nU ff\nD 0 1\nU 101\nwmod 2 3\nU 2\nwmul 2 5\nwmod 6 3\n\
             effect Carry - 4\neffect Head 8 8\neffect Return 9 7\nO 10\n";
         let mut p = parse(&format!("{text}PROC HELD 3 4 0 5\nPROC HELD 3 4 0 5\n\
             PROC HELD 3 4 1 99\nPROC HELD 0 0 0 -1\nPROC HELD 1 2 3\n"));
         assert_eq!(p.graph.nodes, parse(text).graph.nodes);
         assert_eq!(p.graph.held_args.len(), 1);
-        assert!(rewrite(&mut p).is_empty());
+        assert!(eligible(&p));
         let (mid, to, _) = ordered_modular(&p).unwrap();
         assert_eq!(to[4], to[2]);
-        assert_eq!(mid.graph.held_args[0].node, to[5]);
-        assert_eq!(mid.graph.nodes[to[7] as usize], WMod(to[6], to[3]));
+        assert!(mid.graph.held_args.is_empty());
+        assert!(matches!(mid.graph.nodes[to[6] as usize], ShlBy(_, x) if x == to[2]));
+        assert_eq!(p.graph.nodes[6], WMul(2, 5));
+        assert!(!rewrite(&mut p).is_empty());
+        assert!(p.graph.held_args.is_empty());
+
+        let text = "W 0\nU ff\nD 0 1\nU 2\nwmul 2 3\nU 4\nwmul 2 5\nU 101\nwmod 2 7\n\
+            effect Return - 4 6 8\nO 9\nPROC HELD 7 0 0 3\nPROC HELD 8 1 0 7\n";
+        let p = parse(text);
+        let (mid, to, _) = ordered_modular(&p).unwrap();
+        for i in [4, 6] {
+            assert!(matches!(mid.graph.nodes[to[i] as usize], ShlBy(_, x) if x == to[2]));
+        }
+        assert_eq!(to[8], to[2]);
     }
 
     #[test]
