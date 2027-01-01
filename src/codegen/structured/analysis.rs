@@ -15,6 +15,11 @@ pub struct HeatProfile {
 impl HeatProfile {
     pub fn new(file: std::path::PathBuf) -> Self { Self { file, ..Default::default() } }
 
+    pub(super) fn cases(&self) -> Vec<(u64, String, String)> {
+        std::fs::File::open(&self.file).ok()
+            .and_then(|file| serde_json::from_reader(file).ok()).unwrap_or_default()
+    }
+
     fn measure(&self, built: &Structured, keys: &BTreeMap<usize, usize>) -> BTreeMap<usize, u64> {
         let mut sites = HashMap::new();
         for (&head, lp) in &built.heat.heads {
@@ -24,8 +29,7 @@ impl HeatProfile {
             sites.insert(body, (key, true));
         }
         if sites.is_empty() { return BTreeMap::new(); }
-        let Ok(file) = std::fs::File::open(&self.file) else { return BTreeMap::new() };
-        let Ok(cases) = serde_json::from_reader::<_, Vec<(u64, String, String)>>(file) else { return BTreeMap::new() };
+        let cases = self.cases();
         let code = built.linked();
         let mut counts = BTreeMap::<usize, [u128; 2]>::new();
         for (weight, value, data) in cases {

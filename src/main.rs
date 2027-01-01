@@ -1083,7 +1083,7 @@ fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
         return None;
     }
     let source = &kernel.source;
-    let (built, plan) = codegen::Structured::array_procedure(&source.graph, &source.outputs, text, opt)?;
+    let (built, plan) = codegen::Structured::priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
     let (frames, sites) = plan.witness(&built, "").ok()?;
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
     let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;

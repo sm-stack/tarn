@@ -476,6 +476,50 @@ fn array_continuation(code: &[u8], jumps: &[usize], thin: &[usize], entry: usize
 }
 
 impl Placement {
+    /// All cuts are on the outer spine. A successful call pays for
+    /// each boundary once, including expansion in the child's fresh memory.
+    fn crossing(&self, data: usize) -> u128 {
+        self.procedures.values().map(|p| {
+            let words = p.array_bytes() / 32;
+            let copy = if p.calldata { 3 + 3 * data.div_ceil(32) } else { 0 };
+            let window = p.window.map_or(0, |w| (w.home + w.bytes).div_ceil(32));
+            let expand = crate::codegen::ops::memory_gas(window as u64);
+            (2600 + copy + 3 * words + 15 * p.args) as u128 + u128::from(expand)
+        }).sum()
+    }
+
+    /// Measure heat on the fitted accounts, where indirect jumps count
+    /// calls to shared bodies. Without an explicit workload, use the
+    /// outliner's estimate including the moves each body requires.
+    pub(in crate::codegen::structured) fn price(&self, opt: &super::super::Options,
+        work: u128, cases: &[(u64, String, String)]) -> u128 {
+        use super::super::{Objective, outline::THERE_AND_BACK};
+        let bytes = self.root.len() + self.procedures.values().map(|p| p.code.len()).sum::<usize>();
+        let objective = Objective::gas(opt).at(opt.byte_gas.min(crate::codegen::OSAKA_BYTE).into());
+        let mut calls = 0u64;
+        let mut gas = 0u128;
+        for (weight, value, data) in cases {
+            if *weight == 0 || !data.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+            let Ok(value) = value.parse::<super::U256>() else { continue };
+            if value > super::U256::MAX >> 1 { continue; }
+            let data = evmrun::from_hex(data);
+            let mut world = evmrun::World::new(&self.root).sending(value);
+            if !world.affords(&data) { continue; }
+            for child in self.procedures.values() {
+                let Ok(address) = child.address() else { return u128::MAX };
+                world.deploy(address, &child.code);
+            }
+            let (out, trace) = world.profile(&data);
+            if trace.starved { return u128::MAX; }
+            if out.error.is_some() { continue; }
+            let cost = u128::from(trace.returns) * u128::from(THERE_AND_BACK) + self.crossing(data.len());
+            gas = gas.saturating_add(cost.saturating_mul((*weight).into()));
+            calls = calls.saturating_add(*weight);
+        }
+        if calls == 0 { objective.total(bytes, 1, work.saturating_add(self.crossing(0))) }
+        else { objective.total(bytes, calls, gas) / u128::from(calls) }
+    }
+
     pub(crate) fn arrays(caller: &mut super::Structured, local: Vec<(usize, usize)>, children: Vec<(Procedure, ArrayInterval)>,
         base: usize, limit: usize) -> Result<Self,String> {
         if children.is_empty() || caller.calls.len() != children.len() {

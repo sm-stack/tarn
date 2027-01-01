@@ -268,7 +268,11 @@ impl ArrayBody {
 }
 
 fn unit(projection: &Projection, opt: &Options) -> Result<Structured, String> {
-    let Projection { graph, output: root, carries } = projection;
+    let Projection {
+        graph,
+        output: root,
+        carries,
+    } = projection;
     // Compute each expression at its first use in this account.
     // A turn that leaves cannot lend a carried word to its continuation.
     let order = Shared::first_use(graph, &[*root], &[], false, false);
@@ -351,35 +355,77 @@ struct Compiled {
     body: ArrayBody,
     child: RemoteProcedure,
     gas: u32,
+    work: u128,
+    wide: usize,
+    // An oversized child may fit with only a fraction of the calls
+    // made by the minimum-size layout. Both have the same boundary.
+    cheaper: Option<(RemoteProcedure, u128)>,
 }
 
 impl ArrayBody {
     fn compile(self, opt: &Options) -> Result<Compiled, String> {
         let mut built = unit(&self.child, opt)?;
-        let sites = if built.code.len() + built.data.len() > opt.witness_limit {
-            built.share_returning(opt)?
-        } else {
-            Vec::new()
+        let wide = built.code.len();
+        let make = |frame: &Structured, sites: &[_]| {
+            let child =
+                RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
+            if child.code.len() > opt.witness_limit {
+                return Err("array child exceeds limit".to_string());
+            }
+            Ok(child)
         };
-        let child = RemoteProcedure::region(&built, &sites, self.base, self.count, self.args.len())?;
-        if child.code.len() > opt.witness_limit {
-            return Err("array child exceeds limit".into());
-        }
         let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
+        if let Ok(child) = make(&built, &[]) {
+            return Ok(Compiled {
+                body: self,
+                child,
+                gas,
+                work: 0,
+                wide,
+                cheaper: None,
+            });
+        }
+        let mut small = built.clone();
+        let (sites, work) = small.share_returning(opt, None)?;
+        let child = make(&small, &sites)?;
+        // Relocating calldata offsets can widen instructions. Reserve
+        // the measured expansion of the first fit and the table bytes.
+        let room = opt
+            .witness_limit
+            .saturating_sub(child.code.len().saturating_sub(small.code.len()));
+        let cheaper = built
+            .share_returning(opt, Some(room))
+            .ok()
+            .and_then(|(sites, paid)| {
+                let other = make(&built, &sites).ok()?;
+                (paid < work).then_some((other, paid))
+            });
         Ok(Compiled {
             body: self,
             child,
             gas,
+            work,
+            wide,
+            cheaper,
         })
     }
 }
 
-fn deploy(
+struct Layout {
+    caller: Structured,
+    plan: Placement,
+    wide: usize,
+    work: u128,
+}
+
+fn layout(
     graph: &FGraph,
     root: u32,
     calls: &[&Compiled],
     opt: &Options,
-) -> Result<(Structured, Placement), String> {
+    thrift: bool,
+) -> Result<Layout, String> {
+    let mut work = 0u128;
     let first = &calls.first().ok_or("missing array procedure")?.body;
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
     let mut children = Vec::new();
@@ -392,10 +438,13 @@ fn deploy(
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
         gas = gas.max(call.gas);
-        children.push((
-            call.child.clone(),
-            (c.fill, c.skip, c.steps, c.args.clone()),
-        ));
+        let (child, paid) = call
+            .cheaper
+            .as_ref()
+            .filter(|_| thrift)
+            .map_or((&call.child, call.work), |(child, work)| (child, *work));
+        work = work.saturating_add(paid);
+        children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
     }
     let region = Callee {
         args,
@@ -414,16 +463,43 @@ fn deploy(
     .map_err(|e| format!("caller: {e}"))?;
     let mut at = built.calls.clone();
     at.sort_unstable();
-    if at.iter().map(|&(_, i)| region::arity(i)).ne(calls.iter().map(|c| Some(c.body.args.len()))) {
+    if at
+        .iter()
+        .map(|&(_, i)| region::arity(i))
+        .ne(calls.iter().map(|c| Some(c.body.args.len())))
+    {
         return Err("array argument mismatch".into());
     }
-    let sites = if built.code.len() + built.data.len() > opt.witness_limit {
-        built.share_returning(opt)?
+    let mut extra = if built.data.is_empty() { 0 } else { 4 };
+    for (child, _) in &children {
+        extra += child.stub(0, first.base)?.len();
+    }
+    let wide = built.code.len() + built.data.len() + extra;
+    let sites = if wide > opt.witness_limit {
+        let target = thrift.then(|| opt.witness_limit.saturating_sub(extra + built.data.len()));
+        let (sites, paid) = built.share_returning(opt, target)?;
+        work = work.saturating_add(paid);
+        sites
     } else {
         Vec::new()
     };
     let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
-    Ok((built, plan))
+    Ok(Layout {
+        caller: built,
+        plan,
+        wide,
+        work,
+    })
+}
+
+#[cfg(test)]
+fn deploy(
+    graph: &FGraph,
+    root: u32,
+    calls: &[&Compiled],
+    opt: &Options,
+) -> Result<(Structured, Placement), String> {
+    layout(graph, root, calls, opt, false).map(|l| (l.caller, l.plan))
 }
 
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
@@ -508,6 +584,16 @@ impl Structured {
         text: &str,
         opt: &Options,
     ) -> Option<(Self, Placement)> {
+        Self::priced_arrays(graph, outputs, text, opt, None)
+    }
+
+    pub fn priced_arrays(
+        graph: &FGraph,
+        outputs: &[u32],
+        text: &str,
+        opt: &Options,
+        profile: Option<&HeatProfile>,
+    ) -> Option<(Self, Placement)> {
         let &[root] = outputs else { return None };
         if !graph.loops.is_empty() || !text.lines().any(|s| s.starts_with("PROC ARRAY ")) {
             return None;
@@ -515,7 +601,15 @@ impl Structured {
         let steps = spine(graph, root)?;
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
+        let mut first = None;
+        let mut left = 0usize;
         for c in candidates(graph, &steps, text) {
+            if first
+                .as_ref()
+                .is_some_and(|&(fill, _, _)| steps[c.fill].id != fill)
+            {
+                continue;
+            }
             // Bound the search per source run, so one unschedulable
             // loop cannot consume the budget of every other interval.
             if tried.contains(&c.end)
@@ -549,22 +643,59 @@ impl Structured {
                     continue;
                 }
             };
-            let mut calls: Vec<_> = kept
-                .iter()
-                .filter(|k| k.body.fill == fill)
-                .collect();
+            let mut calls: Vec<_> = kept.iter().filter(|k| k.body.fill == fill).collect();
             if calls.iter().any(|k| k.child.code == ready.child.code) {
                 continue;
             }
             calls.push(&ready);
             calls.sort_by_key(|c| c.body.skip);
-            match deploy(graph, root, &calls, opt) {
-                Ok(pair) => return Some(pair),
-                Err(why) => log(&why),
+            if first.is_some() {
+                // A child leaves a stub behind. Count only bytes of the
+                // wide body, as other accounts may still need its tables.
+                let stub = ready.child.stub(0, ready.body.base).ok()?.len();
+                left = left.saturating_sub(ready.wide.saturating_sub(stub));
+            } else {
+                match layout(graph, root, &calls, opt, false) {
+                    Ok(fit) => {
+                        left = fit.wide.saturating_sub(opt.witness_limit);
+                        first = Some((fill, kept.len() + 1, fit));
+                    }
+                    Err(why) => log(&why),
+                }
             }
             kept.push(ready);
+            if first.is_some() && left == 0 {
+                break;
+            }
         }
-        None
+        let (fill, n, fit) = first?;
+        // Three candidates: the first fit, the same cuts with less
+        // sharing, and enough extra cuts for a wide caller. No search
+        // over subsets of updates or over combinations of child layouts.
+        let mut choices = vec![fit];
+        for end in [n, kept.len()] {
+            let mut calls: Vec<_> = kept[..end].iter().filter(|k| k.body.fill == fill).collect();
+            calls.sort_by_key(|k| k.body.skip);
+            if let Ok(other) = layout(graph, root, &calls, opt, true) {
+                choices.push(other);
+            }
+            if n == kept.len() {
+                break;
+            }
+        }
+        let cases = profile.map(HeatProfile::cases).unwrap_or_default();
+        let best = choices.into_iter().min_by_key(|l| {
+            let price = l.plan.price(opt, l.work, &cases);
+            if std::env::var_os("TARN_TIME").is_some() {
+                println!(
+                    "  [array] {} accounts, {} B caller, price {price}",
+                    l.plan.procedures.len() + 1,
+                    l.plan.root.len()
+                );
+            }
+            price
+        })?;
+        Some((best.caller, best.plan))
     }
 }
 
@@ -676,7 +807,9 @@ PROC ARRAY 3 2 2 7
             .unwrap()
             .starts_with("array 3 0 1 96 1 frame "));
         let child = plan.procedures.values().next().unwrap();
-        assert!(child.code.ends_with(&[0x60, 5, 0x60, 6, 0x60, 7, 0x60, 8, 0]));
+        assert!(child
+            .code
+            .ends_with(&[0x60, 5, 0x60, 6, 0x60, 7, 0x60, 8, 0]));
         let mut world = evmrun::World::new(&plan.root);
         world.deploy(child.address().unwrap(), &child.code);
         let out = world.call(&[]);
@@ -760,13 +893,18 @@ PROC ARRAY 3 2 2 7
         };
         let body = ArrayBody::extract(g, &steps, &c).unwrap();
         assert_eq!(body.args, [9, 10]);
-        let init = ArrayBody::extract(g, &steps, &Candidate {
-            fill: 1,
-            start: 2,
-            end: 4,
-            skip: 0,
-            weight: 0,
-        }).unwrap();
+        let init = ArrayBody::extract(
+            g,
+            &steps,
+            &Candidate {
+                fill: 1,
+                start: 2,
+                end: 4,
+                skip: 0,
+                weight: 0,
+            },
+        )
+        .unwrap();
         assert!(init.args.is_empty());
         let init = init.compile(&options()).unwrap();
         let update = body.compile(&options()).unwrap();

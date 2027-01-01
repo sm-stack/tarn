@@ -342,7 +342,7 @@ impl Structured {
 
     /// Outline only inside the current account. Keep remote calls in
     /// order and leave the final stack walk to the complete wrapper.
-    pub(super) fn share_returning(&mut self, opt: &Options) -> Result<Vec<(usize, usize)>, String> {
+    pub(super) fn share_returning(&mut self, opt: &Options, budget: Option<usize>) -> Result<(Vec<(usize, usize)>, u128), String> {
         if self.objects || self.wide_offsets || self.relocs.iter().any(|r| !matches!(r.kind, RelocKind::CodeEnd(_))) {
             return Err("expected a local procedure schedule".into());
         }
@@ -357,11 +357,24 @@ impl Structured {
         }
         let objective = Objective::size(opt);
         program.passed(self, &weights(self, &objective));
-        program.share(&mut Sharing::all(&objective));
+        let mut sharing = Sharing::all(&objective);
+        if let Some(limit) = budget {
+            // Stop buying bytes as soon as the account can carry the
+            // relocated frame. Count PUSH2 labels at their final width.
+            loop {
+                let bytes: usize = program.steps.iter().map(|s| s.item.size()).sum();
+                if bytes <= limit { break; }
+                if !program.round(&mut sharing, &mut Outlined::default(), Some(bytes - limit)) {
+                    return Err("returning body exceeds its budget".into());
+                }
+            }
+        } else {
+            program.share(&mut sharing);
+        }
         let mut sites = program.write(self)?;
         if self.calls.len() != calls { return Err("missing returning call".into()); }
         sites.retain(|&(_, depth)| depth < REGION);
-        Ok(sites)
+        Ok((sites, sharing.work))
     }
 
     /// The two size probes from `fit`, without searching prices or building
@@ -895,7 +908,7 @@ impl Program {
     fn share(&mut self, sharing: &mut Sharing) -> Outlined {
         let mut done = Outlined::default();
         if let Some(shapes) = sharing.unify { self.unify(shapes, sharing, &mut done); }
-        while self.round(sharing, &mut done) {}
+        while self.round(sharing, &mut done, None) {}
         Outlined { paid: std::mem::take(&mut sharing.paid), ..done }
     }
 
@@ -935,7 +948,7 @@ impl Program {
 
     /// Take the stretches that save the most, none of which has a part of
     /// another. False where none is left.
-    fn round(&mut self, sharing: &mut Sharing, done: &mut Outlined) -> bool {
+    fn round(&mut self, sharing: &mut Sharing, done: &mut Outlined, mut need: Option<usize>) -> bool {
         let mut seeds: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
         for at in 0..self.steps.len().saturating_sub(SEED) {
             if (self.steps[at].above.is_some() && !self.leaf(at)) || !self.parts(at) { continue; }
@@ -969,7 +982,13 @@ impl Program {
                 }
             }
         }
-        found.sort_by_key(|(saved, len, copies)| (std::cmp::Reverse(*saved), *len, copies[0].from));
+        found.sort_by_cached_key(|(saved, len, copies)| {
+            let price = need.map_or(0, |target| {
+                let visits = copies.iter().map(|c| u128::from(self.kinds[self.by[c.from]].heat)).sum::<u128>();
+                visits * 1024 / target.min(*saved as usize) as u128
+            });
+            (price, std::cmp::Reverse(*saved), *len, copies[0].from)
+        });
         let mut used = vec![false; self.steps.len()];
         let mut edits: Vec<(Range, Vec<Step>, usize)> = Vec::new();
         let (mut bodies, mut bodies_by) = (Vec::new(), Vec::new());
@@ -982,7 +1001,7 @@ impl Program {
             let gas = 3 * body.swaps as u32 + if body.back { THERE_AND_BACK } else if body.named { THERE } else { THERE - 3 };
             let grown = (1 + usize::from(body.back) + body.bytes) as isize - self.bytes(&copies[0], len) as isize;
             if gas > CALL_GAS { continue; }
-            let Some((_, kept)) = self.alike_worth(&copies, len, (site, grown, gas), sharing) else { continue };
+            let Some((saving, kept)) = self.alike_worth(&copies, len, (site, grown, gas), sharing) else { continue };
             // The body is that of a copy that goes.
             let body = if kept[0].from == copies[0].from { body } else {
                 let Some(body) = self.body(&kept[0], len) else { continue };
@@ -1020,6 +1039,10 @@ impl Program {
             done.bodies += 1;
             done.calls += copies.len();
             done.gas = done.gas.max(gas);
+            if let Some(left) = &mut need {
+                *left = left.saturating_sub(saving as usize);
+                if *left == 0 { break; }
+            }
         }
         self.edit(edits, bodies, bodies_by)
     }
@@ -1635,6 +1658,25 @@ pub(super) mod tests {
         assert!(p.steps.windows(4).any(|w| w[2].item == Item::Hop
             && w[0].above.is_some() && w[3].above.is_some()
             && matches!(w[3].item, Item::Dest(_))));
+    }
+
+    #[test]
+    fn a_returning_account_shares_only_enough_cold_copies_to_fit() {
+        let run = |k| format!("7f{} 01 80 6001 02 01", format!("{k:02x}").repeat(32));
+        let mut p = program(&format!("5f {} 6002 02 {} 6003 02 {} 6004 02 {} 00",
+            run(1), run(1), run(2), run(2)));
+        let before = p.bytecode().unwrap().code;
+        p.kinds = [1, 100].map(|heat| Passes { heat, returns: true, ..Default::default() }).to_vec();
+        let middle = p.steps.len() / 2;
+        p.by[..middle].fill(1);
+        let mut sharing = Sharing::all(&Objective::size(&Options::default()));
+        let mut done = Outlined::default();
+        assert!(p.round(&mut sharing, &mut done, Some(12)));
+        let after = p.bytecode().unwrap().code;
+        assert!(after.len() + 12 <= before.len());
+        assert_eq!((done.bodies, done.calls), (1, 2));
+        assert_eq!(sharing.work, 2 * u128::from(done.gas));
+        assert_eq!(evmrun::World::new(&after).call(&[]).error, None);
     }
 
     #[test]

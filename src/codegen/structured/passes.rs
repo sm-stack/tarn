@@ -52,7 +52,13 @@ impl Program {
             let own = self.reached(&[start], &[]);
             (0..self.steps.len()).filter(|&at| own[at]).for_each(|at| arms[at].push(arm));
         }
-        let ends: Vec<usize> = (0..self.steps.len()).filter(|&at| matches!(self.steps[at].item.op(), 0x00 | 0xf3 | 0xff)).collect();
+        let mut ends: Vec<usize> = (0..self.steps.len()).filter(|&at| matches!(self.steps[at].item.op(), 0x00 | 0xf3 | 0xff)).collect();
+        // A detached procedure returns to its wrapper by an indirect
+        // jump. Its caller's RETURN has not been attached yet.
+        if ends.is_empty() {
+            ends.extend((1..self.steps.len()).filter(|&at| self.steps[at].item.op() == 0x56
+                && !matches!(self.steps[at - 1].item.op(), 0x5f..=0x7f)));
+        }
         let (returns, turns) = (self.leading(&ends), self.turning());
         let visits = self.nesting(&turns, counts);
         let mut kinds: Vec<Passes> = Vec::new();
