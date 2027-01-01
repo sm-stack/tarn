@@ -472,17 +472,21 @@ fn flat_schedule(dir: &Path, entry: &str, native: bool) -> Result<String> {
         set_option maxRecDepth 131072\nset_option maxHeartbeats 8000000\n\
         namespace Verified.Flat\nset_option tarn.plainFlat true in\n{}\
         tx_segments {entry} code witness cuts states\nend Verified.Flat\n", options(0));
-    let path = ".lake/TxFlat.lean";
+    // Give the driver a private module name and build tree. The executable
+    // loads the original package through lake env, including any user TxFlat.
+    let tmp = tempfile::Builder::new().prefix("Flat").tempdir_in(dir.join(".lake"))?;
+    let tool = tmp.path().file_name().unwrap().to_str().unwrap();
+    let path = format!(".lake/{tool}/{tool}.lean");
     let writer = include_str!("TxFlat.lean");
     let mut command = lake_command();
     command.current_dir(dir).arg("env").env("LEAN_ABORT_ON_PANIC", "1");
     if native {
-        write_new(dir.join(path), format!("{writer}\nunsafe def main := FlatWriter.run\n"))?;
-        tx::build_tool(dir, "TxFlat")?;
-        command.arg(format!(".lake/build/bin/TxFlat{}", env::consts::EXE_SUFFIX)).args([entry, &script]);
+        write_new(dir.join(&path), format!("{writer}\nunsafe def main := FlatWriter.run\n"))?;
+        tx::build_tool(dir, tool, true)?;
+        command.arg(format!(".lake/{tool}/build/bin/{tool}{}", env::consts::EXE_SUFFIX)).args([entry, &script]);
     } else {
-        write_new(dir.join(path), format!("import Witness.Source\nimport Witness.Code\n{writer}\n{script}run_cmd FlatWriter.emit `{entry}\n"))?;
-        command.args(["lean", path]);
+        write_new(dir.join(&path), format!("import Witness.Source\nimport Witness.Code\n{writer}\n{script}run_cmd FlatWriter.emit `{entry}\n"))?;
+        command.args(["lean", &path]);
     }
     Ok(String::from_utf8(run_command(&mut command)?)?)
 }
@@ -885,11 +889,19 @@ mod tests {
         let bin = env::current_exe()?.parent().unwrap().parent().unwrap().join(format!("tarn{}", env::consts::EXE_SUFFIX));
         run_command(Command::new(bin).current_dir(tmp.path()).env("TARN_SPLIT_LIMIT", "220").arg("build"))?;
 
+        // A project module may have the old driver name. Its compiled
+        // contents must survive both certificate producers unchanged.
+        write_new(dir.join("TxFlat.lean"), "def projectValue : Nat := 37\n")?;
+        run_command(lake_command().current_dir(&dir).args(["env", "lean", "-o",
+            ".lake/build/lib/lean/TxFlat.olean", "TxFlat.lean"]))?;
+        let object = dir.join(".lake/build/lib/lean/TxFlat.olean");
+        let before = fs::read(&object)?;
         let files = |native| -> Result<String> {
             let log = flat_schedule(&dir, "dispatch", native)?;
             Ok(log.lines().find(|l| l.starts_with("Flat files ")).ok_or("missing certificate")?.to_owned())
         };
         assert_eq!(files(false)?, files(true)?);
+        assert!(fs::read(object)? == before, "overwrote project TxFlat");
         Ok(())
     }
 
