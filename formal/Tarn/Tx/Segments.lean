@@ -569,7 +569,7 @@ private structure Member where
 /-- The check of `p` from `s` as a term, with a declaration `<name>Part<i>`
     for each of the parts found. -/
 private def addParts (name : Name) (a : Shared) (path : CheckPath)
-    (saved : Option Name := none) : CommandElabM Term := do
+    (saved : Option Name := none) (fromPlan := false) : CommandElabM Term := do
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
@@ -733,9 +733,17 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
       `(Grow.endsAt_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
         (x := $x) (p := $p) (t := $stop) $run $end_)
     | .walk ds via y rest => do
+      -- A saved walk names both its first and its last stage. For a
+      -- single stride these must be the very same state. Longer saved
+      -- walks need the split check even on a small graph.
+      if fromPlan then
+        match ds with
+        | [] => throwError "empty saved buffer walk"
+        | [_] => unless via = y do throwError "inconsistent saved single-stride stages"
+        | _ => unless a.tables.isSome do throwError "saved buffer walk without indexed tables"
       let (at_,way) := (← stage y,← steps ds)
       let type ← `(($p).walks $g $w $l $code $base ($fin $original) $up $turn $way $x = some $at_)
-      let first ← match ds, a.tables.filter (·.wide) with
+      let first ← match ds, a.tables.filter (fun q => q.wide || fromPlan) with
         | d :: tail@(_ :: _), some q => do
           -- A single stride can retain both graph indexes. Give the
           -- following strides a fresh cache without renumbering parts.
@@ -1362,6 +1370,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         if apart then elabCommand (← `(noncomputable def $own : Layout := ($info).layout $cuts))
         let body ← addParts (obligation k "path").getId ⟨g,w,cond apart own cuts,code,tables⟩
           (.flow (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x)
+          (fromPlan := saved.isSome)
         Resume.glue (← `(theorem $proof : $(← check k) = true :=
           block_of $at_ $body (by decide +kernel) (by decide +kernel)))
       finish k proof

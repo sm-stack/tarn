@@ -174,28 +174,6 @@ kernel_all wrongPage : [badPage : index (pageTails 2 image) = index [image,[0x12
 
 /-! ### Saved native paths -/
 
--- Even a well-formed plan can propose a wrong endpoint. Check the
--- decoded state itself against the original walk, just as addParts does.
-open Lean Elab Command in
-private def savedWalk (name : Name) (edit : Stage → Stage) : CommandElabM Unit := do
-  let x := edit cleared
-  let path := Part.opens stage (.walk [true] x x .whole) none
-  let text := PathPlan.encode [some ⟨1,2,path⟩]
-  let some #[some ⟨1,2,.opens _ (.walk [true] _ y .whole) none⟩] := PathPlan.decode text
-    | throwError "cannot read the saved walk"
-  let id := mkIdent name
-  let full := (← getCurrNamespace) ++ name
-  liftTermElabM <| addDecl (.defnDecl {
-    name := full, levelParams := [], type := mkConst ``Stage, value := toExpr y, hints := .regular 0, safety := .safe})
-  let check := mkIdent (name.appendAfter "Step")
-  elabCommand (← `(kernel_all $(mkIdent (name.appendAfter "Proof")) : [$check:ident :
-    cached.walk 64 nowhere up none [true] clearTwice stage = some $id]))
-
-run_cmd savedWalk `good id
-/-- error: kernel rejected equation Test.Tx.Parts.Literals.tamperedStep -/
-#guard_msgs in
-run_cmd savedWalk `tampered fun x => {x with s := {x.s with pc := x.s.pc+1}}
-
 -- Exercise the variable-width fields and the two different kinds of turns.
 private def richPlan : List (Option Found) :=
   let s := {edge with
@@ -215,6 +193,78 @@ private def richPlan : List (Option Found) :=
 #guard (PathPlan.decode "1 1 1 2 7").isNone
 
 end Literals
+
+namespace Saved
+
+-- Clearing the buffer twice leaves both the PC and the stack unchanged.
+def dispatch.read : DAG.Entry :=
+  ⟨[.num 0], .built 0 0 (.clear 0 (.clear 0 (.done 0))) {} .ret .pass⟩
+def dispatch := dispatch.read.run
+theorem dispatch.stdCore : dispatch = dispatch.read.run := rfl
+def code := [0x5f,0x5f,0xf3]
+def states : List CState := []
+def cuts := layout [(0,⟨2,[]⟩)]
+
+-- Install a literal beside the witness and run the real saved-path
+-- consumer. Either two single strides or one two-stride walk is valid.
+open Lean Elab Command in
+private def consume (split : Bool) (via last : Nat) : CommandElabM Unit := do
+  let stage (pc : Nat) : Stage := ⟨[],{top := 0},1,cut pc []⟩
+  let rest : Fill := if split then .walk [true] (stage 0) (stage 0) .whole else .whole
+  let dirs := if split then [true] else [true,true]
+  let path := Part.opens (stage 0) (.walk dirs (stage via) (stage last) rest) none
+  let text := PathPlan.encode [some ⟨4,16,path⟩]
+  let w := mkIdent `words
+  elabCommand (← `(def $w := Returning.arrayWords dispatch.read.nodes))
+  elabCommand (← `(def $(mkIdent `flatPaths1) : String := $(quote text)))
+  elabCommand (← `(set_option tarn.parts 1 in
+    tx_segments dispatch code $w cuts states))
+
+namespace Good
+run_cmd consume true 0 0
+/-- info: 'Test.Tx.Parts.Saved.Good.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms bytecode
+end Good
+
+namespace BadFirst
+/-- error: inconsistent saved single-stride stages -/
+#guard_msgs in
+run_cmd consume true 1 0
+end BadFirst
+
+namespace BadLast
+/-- error: inconsistent saved single-stride stages -/
+#guard_msgs in
+run_cmd consume true 0 1
+end BadLast
+
+namespace Longer
+run_cmd consume false 0 0
+/-- info: 'Test.Tx.Parts.Saved.Longer.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms bytecode
+end Longer
+
+-- Agreement alone is insufficient. The endpoint must match execution.
+namespace BadBoth
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume true 1 1
+end BadBoth
+
+-- This graph is narrow, so the first PC used to be skipped here too.
+namespace BadMid
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume false 1 0
+end BadMid
+
+namespace BadEnd
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume false 0 1
+end BadEnd
+
+end Saved
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
 private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
