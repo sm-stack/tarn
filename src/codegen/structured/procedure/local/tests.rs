@@ -487,15 +487,24 @@ fn only_closed_raw_callers_can_share_a_local_frame() {
 
 #[test]
 fn repeated_zero_addresses_keep_the_original_scalar_index() {
-    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
-        U 0\nU 3\nU 0\neffect Put 3 9 8\nU 7\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
-        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n";
-    let (_, outline) = selected(text, 24576).unwrap();
+    check_zero_index(3, 7);
+}
+
+#[test]
+fn held_zero_arguments_do_not_replace_the_logical_zero_index() {
+    check_zero_index(0, 0);
+}
+
+fn check_zero_index(first: u32, second: u32) {
+    let text = format!("U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 0\nU {first}\nU 0\neffect Put 3 9 8\nU {second}\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
+        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n");
+    let (_, outline) = selected(&text, 24576).unwrap();
     let mut rows = outline
         .local
         .lines()
         .filter(|s| s.starts_with("local site "));
-    for address in ["9", "12"] {
+    for (address, arg) in [("9", "8"), ("12", "11")] {
         let row = rows.next().unwrap().split_whitespace().collect::<Vec<_>>();
         let used = row[13].split(',').collect::<HashSet<_>>();
         assert!(used.contains("7") && used.contains(address));
@@ -503,6 +512,8 @@ fn repeated_zero_addresses_keep_the_original_scalar_index() {
             .split(',')
             .map(|p| p.split_once(':').unwrap())
             .collect::<BTreeMap<_, _>>();
+        assert_eq!(row[10], arg);
+        assert_ne!(names["7"], names[arg]);
         assert_ne!(names["7"], names[address]);
         if address == "12" {
             assert!(!used.contains("9"));
