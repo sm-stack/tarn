@@ -487,15 +487,24 @@ fn only_closed_raw_callers_can_share_a_local_frame() {
 
 #[test]
 fn repeated_zero_addresses_keep_the_original_scalar_index() {
-    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
-        U 0\nU 3\nU 0\neffect Put 3 9 8\nU 7\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
-        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n";
-    let (_, outline) = selected(text, 24576).unwrap();
+    check_zero_index(3, 7);
+}
+
+#[test]
+fn held_zero_arguments_do_not_replace_the_logical_zero_index() {
+    check_zero_index(0, 0);
+}
+
+fn check_zero_index(first: u32, second: u32) {
+    let text = format!("U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 0\nU {first}\nU 0\neffect Put 3 9 8\nU {second}\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
+        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n");
+    let (_, outline) = selected(&text, 24576).unwrap();
     let mut rows = outline
         .local
         .lines()
         .filter(|s| s.starts_with("local site "));
-    for address in ["9", "12"] {
+    for (address, arg) in [("9", "8"), ("12", "11")] {
         let row = rows.next().unwrap().split_whitespace().collect::<Vec<_>>();
         let used = row[13].split(',').collect::<HashSet<_>>();
         assert!(used.contains("7") && used.contains(address));
@@ -503,6 +512,8 @@ fn repeated_zero_addresses_keep_the_original_scalar_index() {
             .split(',')
             .map(|p| p.split_once(':').unwrap())
             .collect::<BTreeMap<_, _>>();
+        assert_eq!(row[10], arg);
+        assert_ne!(names["7"], names[arg]);
         assert_ne!(names["7"], names[address]);
         if address == "12" {
             assert!(!used.contains("9"));
@@ -526,7 +537,68 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
     assert_eq!(attempts, 2);
 }
 
+#[test]
+fn a_scratch_request_leaves_an_overlapping_ready_helper_eligible() {
+    // The larger helper spans both writes and the live reads.
+    // Its first write is also a complete, independently callable helper.
+    let text = pressure_cases(true, 16, true);
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let first = discover::groups(&p.graph, p.outputs[0], &opt).remove(0);
+    assert!(!Child::compile(&p.graph, first, &opt)
+        .unwrap()
+        .code
+        .under
+        .is_empty());
+    let mut room = [0];
+    let (caller, outline, _) =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room).unwrap();
+    assert!(caller.under.is_empty());
+    assert_eq!(room, [0]);
+    assert_eq!(outline.calls, 2);
+    assert!(outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "))
+        .all(|s| s.split_whitespace().nth(8) == Some("1")));
+}
+
+#[test]
+fn oversized_ready_caller_retries_the_overlapping_scratch_helper() {
+    let text = pressure_cases(true, 16, true);
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 180,
+        ..Default::default()
+    };
+    let (ready, _) = selected(&text, 24576).unwrap();
+    assert!(ready.linked().len() > opt.witness_limit);
+
+    let mut room = [0];
+    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    assert!(result.is_none());
+    assert_eq!(room, [64]);
+
+    let raised = text.replace("U 0\neffect Open(0)", "U 40\neffect Open(64)");
+    let (caller, _) = selected(&raised, opt.witness_limit).unwrap();
+    assert!(caller.under.is_empty());
+    assert!(caller.linked().len() <= opt.witness_limit);
+}
+
 fn pressure_window(local: bool, live: usize) -> String {
+    pressure_cases(local, live, false)
+}
+
+fn pressure_cases(local: bool, live: usize, overlap: bool) -> String {
     use std::fmt::Write;
     let mut text = String::from(
         "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n",
@@ -537,8 +609,22 @@ fn pressure_window(local: bool, live: usize) -> String {
         let first = text.lines().count();
         if k != 1 {
             writeln!(hints, "PROC HELD 7 {k} 0 {first}").unwrap();
-            writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
-            prev = first + 1;
+            if overlap {
+                writeln!(hints, "PROC HELD 7 {k} 1 {}", first + 1).unwrap();
+                writeln!(hints, "PROC HELD 8 {k} 0 {first}").unwrap();
+                writeln!(
+                    text,
+                    "U {}\nU {}\neffect Put {prev} 1 {first}",
+                    3 + k,
+                    6 + k
+                )
+                .unwrap();
+                writeln!(text, "effect Put {} 1 {}", first + 2, first + 1).unwrap();
+                prev = first + 3;
+            } else {
+                writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
+                prev = first + 1;
+            }
         }
         if (k != 1) == local {
             // No read dies before the last one, so this frame needs
@@ -556,7 +642,7 @@ fn pressure_window(local: bool, live: usize) -> String {
             if k == 1 {
                 writeln!(hints, "PROC ARRAY 3 {} 1 {start}", live + 1).unwrap();
             } else {
-                writeln!(text, "wadd {sum} {first}").unwrap();
+                writeln!(text, "wadd {sum} {}", first + usize::from(overlap)).unwrap();
                 sum += 1;
             }
             writeln!(text, "effect Put {prev} 1 {sum}").unwrap();

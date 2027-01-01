@@ -46,23 +46,47 @@ impl Window {
     }
 }
 
+// One parent link per loop. Expand a path only when writing a selected site.
+#[derive(Default)]
+struct Turns(Vec<(Option<usize>, u32)>);
+
+impl Turns {
+    fn path(&self, mut turn: Option<usize>) -> Vec<u32> {
+        let mut path = Vec::new();
+        while let Some(i) = turn {
+            let (parent, index) = self.0[i];
+            path.push(index);
+            turn = parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Interval {
-    pub turns: Vec<u32>,
+    turn: Option<usize>,
     pub skip: usize,
     pub steps: usize,
     pub weight: u64,
 }
 
 pub(super) struct Group {
+    turns: Arc<Turns>,
     pub window: Window,
     pub body: steps::StepBody,
     pub intervals: Vec<Interval>,
 }
 
+impl Group {
+    pub(super) fn turns(&self, interval: &Interval) -> Vec<u32> {
+        self.turns.path(interval.turn)
+    }
+}
+
 struct Sequence {
     window: Window,
-    turns: Vec<u32>,
+    turn: Option<usize>,
     weight: u64,
     path: Vec<Step>,
     // Positions in path immediately after complete Grow steps.
@@ -70,10 +94,11 @@ struct Sequence {
     skip: usize,
 }
 
-fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
+fn sequences(g: &FGraph, root: u32, opt: &Options) -> (Vec<Sequence>, Turns) {
     let mut out = Vec::new();
-    let mut pending = vec![(root, None, None, Vec::new(), 1u64)];
-    while let Some((end, stop, mut current, turns, weight)) = pending.pop() {
+    let mut turns = Turns::default();
+    let mut pending = vec![(root, None, None, None, 1u64)];
+    while let Some((end, stop, mut current, turn, weight)) = pending.pop() {
         let Some(path) = steps::path(g, end, stop) else {
             continue;
         };
@@ -132,8 +157,8 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
                 let Some(&index) = xs.words().first() else {
                     break;
                 };
-                let mut nested = turns.clone();
-                nested.push(index);
+                let child = turns.0.len();
+                turns.0.push((turn, index));
                 let trips = match g.nodes[args.words()[0] as usize] {
                     FNode::Lt(_, n) => match g.nodes[n as usize] {
                         FNode::Num(x) => u64::try_from(x).unwrap_or(opt.turns),
@@ -145,7 +170,7 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
                     s.end(g),
                     Some(s.id),
                     current,
-                    nested,
+                    Some(child),
                     weight.saturating_mul(trips),
                 ));
             }
@@ -153,7 +178,7 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
                 separate = false;
                 out.push(Sequence {
                     window,
-                    turns: turns.clone(),
+                    turn,
                     weight,
                     path: vec![],
                     cuts: vec![0],
@@ -166,7 +191,7 @@ fn sequences(g: &FGraph, root: u32, opt: &Options) -> Vec<Sequence> {
             skip += 1;
         }
     }
-    out
+    (out, turns)
 }
 
 struct Anchor<'a> {
@@ -269,15 +294,16 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<Vec<Anc
 // folded i to a byte address or moved the literal in i + d past the
 // shift. Keep one reverse lookup per row, shared by all attempted cuts.
 fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
-    // cellAddress emits a fresh absolute literal even when its value
-    // equals a scalar. Never feed that address back into scalar lookup.
-    let addresses: HashSet<_> = g
+    // Addresses and held parameters are fresh rows. Neither can replace
+    // the logical index, even when all three literals are zero.
+    let excluded: HashSet<_> = g
         .nodes
         .iter()
         .filter_map(|n| match n {
             FNode::Effect(Put | Peek, xs, _) => xs.words().first().copied(),
             _ => None,
         })
+        .chain(g.held_args.iter().map(|arg| arg.node))
         .collect();
     let mut literals = HashMap::new();
     let mut adds = HashMap::new();
@@ -301,7 +327,7 @@ fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
                         }
                     }
                 }
-                if !addresses.contains(&id) {
+                if !excluded.contains(&id) {
                     literals.insert(n, id);
                 }
             }
@@ -352,7 +378,8 @@ fn extend(limit: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
 }
 
 pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut(Group) -> bool) {
-    let seqs = sequences(g, root, opt);
+    let (seqs, turns) = sequences(g, root, opt);
+    let turns = Arc::new(turns);
     let uses = steps::last_uses(g);
     let indices = folded_indices(g);
     // Charge complete steps and scalar edges, including shared cones
@@ -430,17 +457,19 @@ pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut
         let intervals = sites
             .iter()
             .map(|a| Interval {
-                turns: a.seq.turns.clone(),
+                turn: a.seq.turn,
                 skip: a.seq.skip + a.lo - left,
                 steps: a.hi - a.lo + left + right,
                 weight: a.seq.weight,
             })
             .collect();
-        if accept(Group {
+        let group = Group {
+            turns: Arc::clone(&turns),
             window: sites[0].seq.window,
             body,
             intervals,
-        }) {
+        };
+        if accept(group) {
             occupied.extend(sites.iter().map(bounds));
         }
     }
@@ -465,4 +494,44 @@ fn long_matching_windows_take_logarithmic_probes() {
     });
     assert_eq!(n, 30000);
     assert!(probes <= 32);
+}
+
+#[test]
+fn deep_sequences_share_one_parent_link_per_loop() {
+    let mut g = FGraph::default();
+    g.nodes.extend([
+        FNode::Num(U256::from(8)),
+        FNode::Num(U256::ZERO),
+        effect(Open(0), None, &[]),
+        effect(ZeroWords, Some(2), &[0, 1]),
+    ]);
+    let mut push = |n| {
+        let id = g.nodes.len() as u32;
+        g.nodes.push(n);
+        id
+    };
+    let mut heads = Vec::new();
+    let mut indices = Vec::new();
+    let mut prev = 3;
+    for _ in 0..512 {
+        let index = push(effect(Carry, Some(prev), &[1]));
+        prev = push(effect(Head, Some(index), &[index]));
+        heads.push(prev);
+        indices.push(index);
+    }
+    let put = push(effect(Put, Some(prev), &[1, 1]));
+    let mut end = push(effect(Next(0), Some(put), &[put]));
+    for (i, head) in heads.into_iter().enumerate().rev() {
+        let rest = if i == 0 {
+            effect(crate::graph::Effect::Return, Some(head), &[])
+        } else {
+            effect(Next(0), Some(head), &[head])
+        };
+        let after = push(rest);
+        end = push(effect(Select, Some(head), &[1, end, after]));
+    }
+    let (seqs, turns) = sequences(&g, end, &Options::default());
+    assert_eq!(seqs.len(), indices.len() + 1);
+    assert_eq!(turns.0.len(), indices.len());
+    assert_eq!(turns.path(seqs.last().unwrap().turn), indices);
 }
