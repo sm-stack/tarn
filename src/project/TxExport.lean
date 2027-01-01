@@ -91,11 +91,15 @@ def installDrawing (dir backup : String) : IO Unit := do
   let optional := ["packed","satellites","local","sites","unified","heads","rewrite","low",
     "lean","under","rom.hex","reloc","cost","scout"].map ("Witness." ++ ·)
   let names := runtime :: (files ++ optional).eraseDups
-  let existing := (← System.FilePath.readDir "../out").toList.map (·.fileName)
-  let replace := names.filter existing.contains
-  for name in replace do
-    unless (← System.FilePath.symlinkMetadata s!"../out/{name}").type == .file do
-      throw (.otherError 1 s!"cannot replace non-file output ../out/{name}")
+  -- Let the destination filesystem resolve case aliases and dangling links.
+  let replace ← names.filterM fun name => do
+    match ← (System.FilePath.symlinkMetadata s!"../out/{name}").toBaseIO with
+    | .error (.noFileOrDirectory ..) => return false
+    | .error err => throw err
+    | .ok info =>
+      unless info.type == .file do
+        throw (.otherError 1 s!"cannot replace non-file output ../out/{name}")
+      return true
   IO.FS.createDir backup
   let saved ← IO.mkRef []
   let installed ← IO.mkRef []

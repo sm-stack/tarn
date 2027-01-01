@@ -1650,7 +1650,9 @@ def main : IO Unit := do
 
   -- Optional outputs can be unrelated directories, even on a valid redraw.
   let cost := "../out/Witness.cost"
-  IO.FS.createDir cost
+  -- Exercise a differently cased directory entry on case-insensitive volumes.
+  IO.FS.createDir "../out/witness.cost"
+  unless ← System.FilePath.pathExists cost do IO.FS.rename "../out/witness.cost" cost
   IO.FS.writeFile (cost ++ "/keep") "unrelated"
   let before ← IO.FS.readFile "../out/Witness.hex"
   let collision ← (compareDrawings (fun dir _ _ => do
