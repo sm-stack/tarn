@@ -509,11 +509,10 @@ impl<'a> Emitter<'a> {
         let choices = Choices::take(&mut schedule);
         let mut start = at.clone();
         start.cost = 0;
-        // Frame remat affects pinning. Other scheduling decisions are
+        // Frame pinning is independent of remat. Scheduling decisions are
         // already represented by the effective form and the live state.
         let mut frame = options(*original);
         Choices::take(&mut frame);
-        frame.remat = original.remat;
         frame.pressure = false;
         let key = Key {
             frame, schedule, sweeps: self.sweeps, selector: self.heat.active,
@@ -551,13 +550,15 @@ impl<'a> Emitter<'a> {
                 return self.side(region, at, need, vec![], vec![], join, falls);
             }
         }
+        let feedback = self.feedback.len();
         let start = Start::at(self, join, at.cost);
         let prior = Bounds::take(self);
         let spine = self.spine.clone();
         self.arm_cache = None;
         let (result, used) = Uses::record(|| self.side(region, at, need, vec![], vec![], join, falls));
         self.arm_cache = Some((cache, original));
-        if self.spine == spine {
+        // A cached block cannot replay requests to change its own entry.
+        if self.spine == spine && self.feedback.len() == feedback && feedback < turns::MAX_PARKED {
             let found = match &result {
                 Ok(()) if self.strays.is_empty() && self.adrift.is_empty() && join.meet.is_none() =>
                     start.finish(self, join).map(Ok),

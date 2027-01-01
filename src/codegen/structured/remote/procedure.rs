@@ -543,6 +543,21 @@ impl Placement {
         else { objective.total(bytes, calls, gas) / u128::from(calls) }
     }
 
+    /// Size the stubs in the same source order as placement, including
+    /// calldata suffix reuse. The success target is always a PUSH2.
+    pub(in crate::codegen::structured) fn array_stub_bytes<'a>(
+        calls: impl Iterator<Item = (&'a Procedure, u32, usize, usize)>,
+        base: usize,
+    ) -> Result<usize, String> {
+        let mut suffix = Suffix::default();
+        let mut bytes = 0;
+        for (child, fill, skip, steps) in calls {
+            let reuse = suffix.advance(child, fill, skip, steps);
+            bytes += child.send(0, base, reuse)?.len();
+        }
+        Ok(bytes)
+    }
+
     pub(crate) fn arrays(caller: &mut super::Structured, local: Vec<(usize, usize)>, children: Vec<(Procedure, ArrayInterval)>,
         base: usize, limit: usize) -> Result<Self,String> {
         if children.is_empty() || caller.calls.len() != children.len() {
@@ -932,6 +947,9 @@ mod tests {
         let mut code = a.stub(0, 64).unwrap();
         let short = b.send(code.len(), 64, true).unwrap();
         assert!(short.len() < b.stub(code.len(), 64).unwrap().len());
+        let size = |skip| Placement::array_stub_bytes([(&a, 7, 0, 2), (&b, 7, skip, 1)].into_iter(), 64).unwrap();
+        assert_eq!(size(2), code.len() + short.len());
+        assert_eq!(size(3), code.len() + b.stub(0, 64).unwrap().len());
         let children = [a.code.clone(), b.code.clone()];
         let mut changed = code.clone();
         changed.extend(b.send(code.len(), 96, true).unwrap());

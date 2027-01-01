@@ -416,8 +416,15 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     }
 }
 
+/// Compare the actual deployment before consulting the early schedules
+/// used for pricing. Appended image bytes share the runtime's limit.
+fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
+    new.inline_size(opt).is_some_and(|(_, fits)| fits || kept.inline_size(opt).is_some_and(|(_, fits)| !fits))
+}
+
 /// Whether the layout of a rewritten graph is taken in place of `kept`.
 fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
+    if ordered && !preserves_inline_fit(new, kept, opt) { return false; }
     let (new, kept) = (new.early(), kept.early());
     if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
         else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
@@ -738,7 +745,7 @@ impl Kernel {
             // The scout has no layout with words below the buffers either.
             if under { enough(None); }
             let raised = |built: &codegen::Structured| price(built) + built.under.iter().map(|raise| 3 * raise.words as u128 * opt.runs as u128).sum::<u128>();
-            let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, shapes: opt.shapes && !fewest, ..*opt };
+            let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, pin_wide: !fewest && opt.pin_wide, shapes: opt.shapes && !fewest, ..*opt };
             let what = match (under, fewest) {
                 (false, _) => "with the fewest words at a time",
                 (true, false) => "with words below the buffers",
@@ -1109,7 +1116,7 @@ struct ProcedureLayout {
 
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
-fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
+fn array_layout(kernel: &Kernel, original: &Parsed, map: Option<&[u32]>, text: &str, opt: &codegen::Options,
     inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
     if opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
         return None;
@@ -1119,12 +1126,25 @@ fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
         let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
         kernel.words(shared, &kernel.lowered(shared, false)).ok()
     };
-    if let Some((built, outline)) = codegen::Structured::effect_procedures(&source.graph, &source.outputs, text, opt) {
+    if let Some((built, outline)) = codegen::Structured::mapped_effects(&source.graph, &source.outputs, text, opt, map) {
         println!("  [effects] {} bodies, {} calls", outline.bodies, outline.calls);
         return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
     }
     opt.remote_frame?;
-    let (built, plan) = codegen::Structured::priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
+    let split = codegen::Structured::array_caller(&original.graph, &original.outputs, text, opt,
+        kernel.profile.as_ref(), map.map(|ids| (&source.graph, ids)))?;
+    let (built, plan) = match split {
+        Ok(fit) => fit,
+        // Keep the original graph and any request for room available.
+        Err(_) if map.is_some() || inline.is_some() => return None,
+        Err(why) => {
+            if why.measured {
+                if let Some(path) = ROOM.get() { remove(path); }
+                refuse_layout("array", format!("[array] {} [measured]", why.reason));
+            }
+            refuse_layout("array", format!("[array] {}", why.reason))
+        }
+    };
     let (frames, sites) = plan.witness(&built, "").ok()?;
     let words = certificate()?;
     let count = plan.procedures.len();
@@ -1152,7 +1172,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
         if let Some(profile) = &kernel.profile {
             analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
         }
-        let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
+        let search = codegen::Options { pressure: true, remat: true, pin_wide: false, shapes: false, under: true, hot: true, ..*opt };
         // A call consumes its operands together. Schedule their reads
         // as a group as well as trying the pressure-first layout.
         // Price both with the same heat, including the caller.
@@ -1175,7 +1195,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
                 .or_else(|| winner.as_ref().map(|choice| &choice.built));
             if let Some(old) = incumbent.or(inline) {
                 let oversized = old.linked().len() > opt.witness_limit;
-                if !oversized && bytes > opt.witness_limit { continue; }
+                if !oversized && (bytes > opt.witness_limit || !preserves_inline_fit(&new, old, opt)) { continue; }
                 // An unplaced inline candidate loses to every feasible layout.
                 if (!oversized || incumbent.is_some() && bytes > opt.witness_limit) && !better(&new, old) { continue; }
             }
@@ -1395,14 +1415,42 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         layout = Some((built, lowered));
     }
-    // Keep the inline word certificate. The checker follows both jumps
-    // and matches each operation in the caller's numbering. A rewritten
-    // graph would need its own map from the reader's procedure sites.
+    // A modular trial is independent of general pre-sharing and can also
+    // run for a fast build. Keep the original source intervals for children
+    // and publish the caller's map only with its winning layout.
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
+        let modular = share.simplify.then(|| tarn::simplify::ordered_modular(&kernel.source)).flatten()
+            .and_then(|(source, map, proof)| {
+                let mut other = Kernel::try_of(source, share).ok()?;
+                other.profile = kernel.profile.clone();
+                Some((other, map, proof))
+            });
+        if let (Some((old, _)), Some((other, _, proof))) = (&layout, &modular) {
+            if helpers.is_none() && old.linked().len() <= opt.witness_limit {
+                if let Some((new, words)) = other.try_structured(opt, 0, "modular") {
+                    if better(&new, old, opt, true) {
+                        layout = Some((new, words));
+                        write(&sidecar, proof);
+                    }
+                }
+            }
+        }
         let inline = layout.as_ref().map(|(built, _)| built);
-        if let Some(chosen) = procedure_layout(&kernel, &sites, opt, inline)
-            .or_else(|| array_layout(&kernel, &text, opt, inline)) {
+        let rewritten = || {
+            let (other, map, proof) = modular?;
+            let moved: Vec<_> = sites.iter().filter_map(|site| site.after(&map)).collect();
+            let candidate = procedure_layout(&other, &moved, opt, inline)
+                .or_else(|| array_layout(&other, &kernel.source, Some(&map), &text, opt, inline))?;
+            write(&sidecar, proof);
+            Some(candidate)
+        };
+        let original = || {
+            if std::path::Path::new(&sidecar).exists() { return None; }
+            procedure_layout(&kernel, &sites, opt, inline)
+                .or_else(|| array_layout(&kernel, &kernel.source, None, &text, opt, inline))
+        };
+        if let Some(chosen) = rewritten().or_else(original) {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));
@@ -2368,6 +2416,46 @@ fn dynamic_return_copies_only_live_bytes() {
             assert_eq!(out.output, expected, "head={h} bytes={n}");
         }
     }
+}
+
+#[test]
+fn a_cheaper_rewrite_must_still_fit_after_final_scheduling() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut kept, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    kept.early = None;
+    let mut new = kept.clone();
+    kept.gas += 100;
+    new.early = Some(Box::new(new.clone()));
+    new.code.push(0);
+    let bytes = kept.linked().len();
+    assert!(better(&new, &kept, &opt, true));
+    assert!(!better(&new, &kept, &codegen::Options { witness_limit: bytes, ..opt }, true));
+    assert!(!better(&new, &kept, &codegen::Options { image: pack::CODE_LIMIT - bytes, ..opt }, true));
+}
+
+#[test]
+fn a_marked_rewrite_must_fit_with_revert_padding_and_the_facet_suffix() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { marked: true, hot: true, byte_gas: 0, ..Default::default() };
+    let (mut old, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    old.early = None;
+    old.code = vec![0x5f, 0x5f, 0xf3];
+    let mut new = old.clone();
+    old.gas += 100;
+    new.code[2] = 0xfd;
+    assert_eq!(old.linked().len(), new.linked().len());
+    let mut padded = new.clone();
+    padded.leave_room("").unwrap();
+    let bytes = padded.linked().len() + project::facets::STUB;
+    assert_eq!(bytes, 18);
+    assert_eq!(new.marked_len().unwrap(), padded.linked().len());
+    let wins = |witness_limit| better(&new, &old, &codegen::Options { witness_limit, ..opt }, true);
+    assert!(wins(bytes));
+    assert!(!wins(bytes - 1));
+    let room = bytes - project::facets::STUB;
+    assert!(better(&new, &old, &codegen::Options { fit: room, ..opt }, true));
+    assert!(!better(&new, &old, &codegen::Options { fit: room - 1, ..opt }, true));
 }
 
 #[test]

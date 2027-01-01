@@ -10,6 +10,15 @@ use std::collections::BTreeSet;
 /// The most bytes a contract's code may have (EIP-170).
 pub const CODE_LIMIT: usize = 24_576;
 
+/// The bytes that EVM.mark appends to a facet.
+pub const FACET_STUB: usize = 12;
+
+/// Deployment ceiling, including the smaller one used by split tests.
+pub fn facet_limit() -> usize {
+    let given = std::env::var("TARN_SPLIT_LIMIT").ok().and_then(|n| n.parse().ok());
+    given.map_or(CODE_LIMIT, |n: usize| n.min(CODE_LIMIT))
+}
+
 /// The init code of `runtime`: ten bytes that return what follows them.
 /// PUSH2 length, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN.
 pub fn init_code(runtime: &[u8]) -> Result<Vec<u8>, String> {

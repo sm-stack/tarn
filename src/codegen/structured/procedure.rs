@@ -67,7 +67,7 @@ impl WordSite {
         sites
     }
 
-    fn after(&self, map: &[u32]) -> Option<Self> {
+    pub fn after(&self, map: &[u32]) -> Option<Self> {
         let ids = |xs: &[u32]| {
             xs.iter().map(|&x| map.get(x as usize).copied().filter(|&n| n != u32::MAX)).collect::<Option<Vec<_>>>()
         };

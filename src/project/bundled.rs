@@ -574,6 +574,28 @@ fn fixed_update_returns_to_the_original_array() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_modular_caller_keeps_source_ids_across_a_split() {
+    // Dropping the first remainder moves every later effect. The child
+    // keeps the source interval and the parent fuses the final addition.
+    let code = returning_updates("232", 1, &format!("    let a := Tarn.wmod (a &&& 255) 257
+{}    xs[1] := a
+    require! xs[loadWord 96 &&& 3] == 0
+    for i in [0:2] do
+      xs[i] := xs[i] + 2
+    let a := xs[loadWord 64 &&& 3]
+{}    let a := Tarn.wmod ((a &&& 255) + (b &&& 255)) 257
+", mix(29), mix(14)));
+    let bytes = evmrun::from_hex(code.trim());
+    let mut pc = 0;
+    while pc < bytes.len() && bytes[pc] != 0x08 {
+        let op = bytes[pc];
+        pc += 1 + if (0x60..=0x7f).contains(&op) { usize::from(op - 0x5f) } else { 0 };
+    }
+    assert!(pc < bytes.len(), "caller did not use ADDMOD");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn two_array_updates_check_both_accounts() {
     returning_updates("351", 2, &format!("{}    xs[1] := a
     require! xs[loadWord 96 &&& 3] == 0
@@ -656,6 +678,112 @@ plain_kernel dispatch
     let _changed = Changed::of(dir, &[(&last, "60805f5f37", "60605f5f37")]);
     run(&["audit"], false);
     fs::read_to_string(dir.join("out/Witness.hex")).unwrap()
+}
+
+fn prove_word_loop(body: &str) -> String {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'words'\nentry = 'dispatch'\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), format!("import Tarn
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+
+def act : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+{body}
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
+plain_kernel dispatch
+")).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main
+import Witness
+import Tarn.Tx.Segments
+open Tarn.Tx
+set_option Elab.async false
+set_option maxRecDepth 65536
+namespace Verified
+tx_segments dispatch code witness cuts states
+#print axioms Verified.bytecode
+end Verified
+").unwrap();
+    tarn_command(dir, &["build", "--fast"], true);
+    let proof = tarn_command(dir, &["build", "--proof-only"], true);
+    assert!(proof.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{proof}");
+    fs::read_to_string(dir.join("out/Witness.graph")).unwrap()
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_bounds_are_strict_for_both_loads_and_stores() {
+    let body = "    let mut xs := Array.replicate 8 (0 : Nat)
+    let table : Array Nat := #[1, 2, 3, 5, 8]
+    for i in [0:5] do
+      let r := table[i]
+      let j := 4 + (r >>> 254)
+      xs[j] := xs[j] + xs[r &&& 7] + r
+    return [xs[4]]
+";
+    let direct = prove_word_loop(body);
+    assert!(!direct.contains("wmod "), "{direct}");
+    assert_eq!(direct.matches("effect Peek ").count(), 3);
+    let guarded = prove_word_loop(&body.replace("replicate 8", "replicate 7"));
+    assert_eq!(guarded.matches("wmod ").count(), 2, "{guarded}");
+    // A guarded store also has to read the old value.
+    assert_eq!(guarded.matches("effect Peek ").count(), 4);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_table_indices_use_the_largest_entry_including_the_boundary() {
+    let body = "    let mut xs := Array.replicate 8 (0 : Nat)
+    let table : Array Nat := #[1, 2, 3, 5, 7]
+    for i in [0:5] do
+      let r := table[i]
+      xs[r] := xs[r] + r
+    return [xs[7]]
+";
+    let direct = prove_word_loop(body);
+    let guarded = prove_word_loop(&body.replace("5, 7]", "5, 8]"));
+    assert!(!direct.contains("wmod "), "{direct}");
+    assert_eq!(direct.matches("effect Peek ").count(), 2);
+    assert!(guarded.contains("wmod "), "{guarded}");
+    assert_eq!(guarded.matches("effect Peek ").count(), 3);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn unbuffered_nested_tables_keep_the_checked_index() {
+    let graph = prove_word_loop("    let offsets : Array Nat := #[1, 2, 3, 5, 7]
+    let table : Array Nat := #[7, 6, 5, 4, 3, 2, 1, 0]
+    let mut acc := loadWord 0
+    for i in [0:5] do
+      acc := acc + table[offsets[i]]
+    return [acc]
+");
+    assert!(!graph.contains("effect Open"), "{graph}");
+    assert!(graph.contains("effect Data(7,6,5,4,3,2,1,0,0)"), "{graph}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_binds_a_shared_table_read_before_the_inner_head() {
+    let graph = prove_word_loop("    let widths : Array Nat := #[1, 2, 4, 2, 8]
+    let counts : Array Nat := #[0, 3, 4, 5, 1]
+    let mut xs := Array.replicate 8 (0 : Nat)
+    let mut acc := loadWord 0
+    for i in [0:5] do
+      let stride := 2 + widths[i]
+      let bits := (1 <<< (8 * widths[i])) - 1
+      for _ in [0:(counts[i] &&& 7)] do
+        acc := (acc &&& bits) + stride
+        xs[i] := xs[i] + acc
+    return [acc + xs[3]]
+");
+    let heads: Vec<_> = graph.match_indices("effect Head ").map(|(i, _)| i).collect();
+    assert_eq!(heads.len(), 2);
+    let table = "effect Data(1,2,4,2,8)";
+    assert_eq!(graph.matches(table).count(), 1);
+    assert!(graph[heads[0]..heads[1]].contains(table), "{graph}");
 }
 
 #[test]

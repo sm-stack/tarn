@@ -27,7 +27,7 @@ private partial def unpair (x : Expr) (env? : Option Environment := none) : Expr
   return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) env? else x
 
 private def tableRead (v : Expr) : Bool :=
-  (v.isAppOfArity ``StdDo.uncheckedRead 4 ||
+  ((v.isAppOfArity ``StdDo.uncheckedRead 4 && (v.getArg! 0).isConstOf ``Nat) ||
     (v.isAppOfArity ``getElem! 8 && v.getArg! 0 == mkApp (mkConst ``Array [0]) (mkConst ``Nat))) &&
     !v.appFn!.appArg!.hasFVar
 
@@ -374,9 +374,95 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
 private def indirect (i : Expr) : Bool :=
   (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8).isSome
 
+/-- Exclusive bounds, keyed by the array for allocations and by the
+    bound word's value for literal reads. Only array sizes cross a carry. -/
+private abbrev Extents := List (Expr × Nat)
+
+/-- Include the default zero. Only closed tables with numeric entries
+    supply a bound, just as for the reader's table instruction. -/
+private partial def tableHigh (xs : Expr) (high : Nat := 0) : MetaM (Option Nat) := do
+  let xs ← withTransparency .all (whnf xs)
+  if xs.isAppOf ``List.nil then return some high
+  unless xs.isAppOfArity ``List.cons 3 do return none
+  let some n := (← withTransparency .all (whnf xs.appFn!.appArg!)).rawNatLit? | return none
+  tableHigh xs.appArg! (max high n)
+
+/-- A cheap proposal for the inclusive upper endpoint. The memory checker
+    still establishes every direct access independently. Stop at unknown
+    arithmetic rather than normalizing an entire word computation. -/
+private def indexHigh (env : Environment) (sizes : Extents) (fuel : Nat) (v : Expr) : Nat :=
+  match fuel with
+  | 0 => W-1
+  | fuel+1 => Id.run do
+    let v := v.consumeMData
+    if let some n := v.nat? then return n
+    if v.isAppOfArity ``Word256.val 2 then return (sizes.lookup v).getD W - 1
+    let high := indexHigh env sizes fuel
+    if let some name := v.getAppFn.constName? then
+      if (Read.wordBodies.getState env).contains name then
+        if let some f := env.find? name then return high (f.value!.beta v.getAppArgs)
+    unless v.getAppNumArgs == 2 do return W-1
+    let x := v.appFn!.appArg!
+    let y := v.appArg!
+    if v.isAppOf ``wand then return min (high x) (high y)
+    if v.isAppOf ``wshr then return (W-1) >>> min 256 (x.nat?.getD 0)
+    if v.isAppOf ``wmod then return y.nat?.getD W - 1
+    if v.isAppOf ``wadd then return min (W-1) (high x + high y)
+    if v.isAppOf ``wmul then return min (W-1) (high x * high y)
+    return W-1
+
+private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
+  if a.isAppOfArity ``Array.replicate 3 then
+    let n := a.getArg! 1
+    if !n.hasFVar && !n.hasLooseBVars then return ← getNatValue? (← whnfD n)
+  return sizes.lookup a
+
+private partial def carrySizes (sizes : Extents) (init next : Expr) : MetaM Extents := do
+  if init.isAppOfArity ``tableWord 2 then
+    -- Only an allocation can seed this list. Before it we are in
+    -- Flow.checkIn, which does not learn Buffer.readFacts on a read.
+    if sizes.isEmpty then return sizes
+    let xs := init.getArg! 0
+    if xs.hasFVar || xs.hasMVar || xs.hasLooseBVars then return sizes
+    let some n ← tableHigh xs | return sizes
+    let v := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) next
+    return (v,n+1) :: sizes
+  if init.isAppOfArity ``Prod.mk 4 then
+    let sizes ← carrySizes sizes (proj init 0) (proj next 0)
+    return ← carrySizes sizes (proj init 1) (proj next 1)
+  if let some n ← extent sizes init then return (next,n) :: sizes
+  return sizes
+
+/-- Scalar substitution has already erased the let that named the read.
+    Recover its outer scope for a straight-line turn indexed by an enclosing
+    range variable. Never pull a branch, a mutable buffer or a turn-local
+    index across the head. A zero-trip loop still pays for this read. -/
+private def outerRead (e : Expr) : Option Expr := do
+  _root_.guard (e.isAppOfArity ``Link.loop 5)
+  let mut turn := e.getArg! 3
+  for _ in [:3] do
+    _root_.guard turn.isLambda
+    turn := turn.bindingBody!
+  _root_.guard (turn.isAppOfArity ``Link.leave 3 && (turn.find? (·.isAppOf ``_root_.ite)).isNone)
+  turn.find? fun z => tableRead z && !z.hasLooseBVars && z.appArg!.isFVar
+
+/-- Ordinary Flow has neither the buffer's loop-index fact nor its
+    table-result facts. Bound the selected index explicitly. The two
+    occurrences of n can be distinct graph nodes, so Bounds.select
+    cannot always recognize the clamp as a minimum. -/
+private theorem flowLiteral (a : Array Nat) (i n : Nat) (len : a.toList.length = n)
+    (small : a.toList.all (Nat.blt · W) = true) (k : U256 → Link.Entry) :
+    k ⟨StdDo.uncheckedRead a i, table_lt a i small⟩ =
+      (tableWord (a.toList ++ [0]) (choose (wlt i n) (wmod i n) n) >>= k) := by
+  refine (guardedLiteral a i n len small k).trans ?_
+  by_cases h : i < n
+  · rw [wmod, ite_eq_right (Nat.ne_of_gt (Nat.zero_lt_of_lt h)), Nat.mod_eq_of_lt h]
+  · rw [wlt, ite_eq_right h]
+    rfl
+
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
-private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
+private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
   let loop := e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5
   let use ← if loop then pure e.appFn!.appFn! else if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
     else if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then pure (e.getArg! 1)
@@ -384,12 +470,19 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
     else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
     else return none
   unless ← isDefEq (← inferType e) (mkConst ``Link.Entry) do return none
-  let read (i : Expr) := if indirect i && !below.contains i then ``guardedLoad else ``load
+  let guardAccess (a i : Expr) : MetaM Bool := do
+    unless indirect i do return false
+    let some n ← extent sizes a | return true
+    return indexHigh (← getEnv) sizes 8 i ≥ n
+  let read (a i : Expr) : MetaM Name := do
+    return if !below.contains i && (← guardAccess a i) then ``guardedLoad else ``load
   let bind (x : Expr) (rule : Name) (args : Array Expr) : MetaM Simp.Result := do
     let k ← withLocalDeclD `cell (← inferType x) fun y => do
       mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
     resultOf (← mkAppM rule (args.push k))
-  if let some x := use.find? fun z => tableRead z && !z.hasLooseBVars then
+  -- Bind the index first so a nested literal read sees its bound.
+  let table := use.find? fun z => tableRead z && !z.hasLooseBVars && (z.appArg!.find? tableRead).isNone
+  if let some x := table <|> outerRead e then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     let a := x.appFn!.appArg!
     let i := x.appArg!
@@ -401,17 +494,19 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
         else if z.isAppOfArity ``table_lt 3 && z.getArg! 0 == a && z.getArg! 1 == i then some bound
         else none
       mkLambdaFVars #[y] body
-    if indirect i then
+    if indirect i || sizes.isEmpty then
       let size := mkApp2 (mkConst ``Array.size [0]) (mkConst ``Nat) a
       let some length ← getNatValue? (← withTransparency .all <| whnf size)
         | throwError "a table has no literal length"
-      let n := mkRawNatLit length
-      let len ← mkEqRefl n
-      return some (← resultOf (mkApp6 (mkConst ``guardedLiteral) a i n len small k))
+      if indexHigh (← getEnv) sizes 8 i ≥ length then
+        let n := mkRawNatLit length
+        let len ← mkEqRefl n
+        let rule := if sizes.isEmpty then ``flowLiteral else ``guardedLiteral
+        return some (← resultOf (mkApp6 (mkConst rule) a i n len small k))
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
       z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then
-    return some (← bind x (read x.appArg!) #[x.appFn!.appArg!,x.appArg!])
+    return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[x.appFn!.appArg!,x.appArg!])
   if use.isAppOfArity ``arrayDigest 2 && use.appFn!.appArg!.isAppOfArity ``values 1 then
     return some (← resultOf (mkApp3 (mkConst ``arrayLoop) use.appFn!.appArg!.appArg! use.appArg! e.appArg!))
   -- Writes in the continuation belong after the loop, even when the
@@ -423,16 +518,17 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
     unless a.hasFVar do return none
     let some x := e.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
       z.appFn!.appArg! == a) | return none
-    return some (← bind x (read x.appArg!) #[a,x.appArg!])
+    return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[a,x.appArg!])
   if loop then
     let init := e.getArg! 2
     if let some x := e.appArg!.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
         z.appFn!.appArg!.hasFVar && (init.find? (· == z.appFn!.appArg!)).isSome) then
-      return some (← bind x (read x.appArg!) #[x.appFn!.appArg!,x.appArg!])
+      return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[x.appFn!.appArg!,x.appArg!])
   if let some x := stores.find? fun z => z.isAppOfArity ``Array.set! 4 && !z.hasLooseBVars &&
       !(z.getArg! 1).isAppOf ``Array.set! then
     if let some r ← beforeWrite (x.getArg! 1) then return some r
-    return some (← bind x (if indirect (x.getArg! 2) then ``guardedStore else ``store) #[x.getArg! 1,x.getArg! 2,x.appArg!])
+    let rule := if ← guardAccess (x.getArg! 1) (x.getArg! 2) then ``guardedStore else ``store
+    return some (← bind x rule #[x.getArg! 1,x.getArg! 2,x.appArg!])
   return none
 
 /-- Recognize the successful side of an index check against the fixed
@@ -452,8 +548,17 @@ private def checkedIndex (size p : Expr) : Option (Bool × Expr) := do
 /-- Keep the transformed turn out of the congruence proof for its
     continuation. In particular the array stores of one turn must not
     keep the simplifier cache of every later turn live. -/
-private partial def memoryPart (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
+private partial def memoryPart (sizes : Extents) (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
     (ctx : Simp.Context) (e : Expr) : MetaM Simp.Result := do
+  let visitState (init : Expr) (slot : Nat) (vars : Nat) (keep : List Expr) (f : Expr) : MetaM Simp.Result := do
+    lambdaBoundedTelescope f vars fun xs inner => do
+      let some next := xs[slot]? | return ← memoryPart sizes size keep check pending ctx f
+      let more ← carrySizes sizes init next
+      let r ← memoryPart more size keep check pending ctx inner
+      if r.proof?.isNone then return {expr := ← mkLambdaFVars xs r.expr}
+      let mut h ← r.getProof
+      for x in xs.reverse do h ← mkFunExt (← mkLambdaFVars #[x] h)
+      return {expr := ← mkLambdaFVars xs r.expr, proof? := some h}
   let pre (t : Expr) : Simp.SimpM Simp.Step := do
     -- A closed decision may become visible only after the loop state
     -- is specialized. Discard the dead arm before assigning live tables.
@@ -465,22 +570,28 @@ private partial def memoryPart (size : Option Expr) (below : List Expr) (check :
         if verdict.isConstOf ``false then return .visit {expr := t.appArg!}
     if t.isAppOfArity ``getElem! 8 && t.appFn!.appArg!.isAppOfArity ``values 1 then
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
-    if let some r ← access below t then return .visit r
+    if let some r ← access sizes below t then return .visit r
+    if t.isAppOfArity ``Bind.bind 6 && ((t.getArg! 4).isAppOfArity ``Link.poke 3 ||
+        (t.getArg! 4).isAppOfArity ``tableWord 2) then
+      let action := t.getArg! 4
+      let a := if action.isAppOf ``Link.poke then action.getArg! 0 else action
+      let r ← visitState a 0 1 below t.appArg!
+      return .done {expr := mkApp t.appFn! r.expr,proof? := some (← mkCongrArg t.appFn! (← r.getProof))}
     if t.isAppOfArity ``_root_.ite 5 then
       if let some (yes,i) := size.bind (checkedIndex · (t.getArg! 1)) then
-        let arm (b : Bool) := memoryPart size (if b == yes then i :: below else below) check pending ctx
+        let arm (b : Bool) := memoryPart sizes size (if b == yes then i :: below else below) check pending ctx
         let l ← arm true (t.getArg! 3)
         let r ← arm false t.appArg!
         let f := t.appFn!.appFn!
         let proof ← mkCongr (← mkCongrArg f (← l.getProof)) (← r.getProof)
         return .done {expr := mkApp2 f l.expr r.expr,proof? := some proof}
     if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then
-      let visit := memoryPart size [] check pending ctx
-      let fn ← visit t.appFn!.appFn!
-      let body ← visit t.appFn!.appArg!
+      let fn ← memoryPart sizes size [] check pending ctx t.appFn!.appFn!
+      let visit := visitState (t.getArg! 2)
+      let body ← visit 1 (if t.isAppOf ``Link.loop then 3 else 4) [] t.appFn!.appArg!
       let step ← if body.proof?.isSome then check (← body.getProof) else body.getProof
       Meta.resetCache
-      let rest ← visit t.appArg!
+      let rest ← visit 0 1 [] t.appArg!
       let proof ← mkCongr (← mkCongr (← fn.getProof) step) (← rest.getProof)
       let proof ← if ← Pending.cut pending body.expr then check proof else pure proof
       return .done {expr := mkApp2 fn.expr body.expr rest.expr, proof? := some proof}
@@ -507,7 +618,7 @@ def memory (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result 
     _root_.guard (!n.hasLooseBVars && !n.hasFVar && (e.find? fun t =>
       t.isAppOfArity ``Array.replicate 3 && t.getArg! 1 != n).isNone)
     pure n
-  memoryPart size [] check (← IO.mkRef {}) ctx e
+  memoryPart [] size [] check (← IO.mkRef {}) ctx e
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/

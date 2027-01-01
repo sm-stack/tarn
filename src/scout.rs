@@ -124,7 +124,7 @@ pub fn far_region(path: &str, region: &str, bytes: usize, opt: &codegen::Options
 /// fits, the first of all is the only one that is made.
 fn ways(opt: &codegen::Options) -> [(&'static str, codegen::Options); 4] {
     [
-        ("the fewest words at a time", codegen::Options { pressure: true, remat: true, shapes: false, ..*opt }),
+        ("the fewest words at a time", codegen::Options { pressure: true, remat: true, pin_wide: false, shapes: false, ..*opt }),
         ("form 6 of each method", codegen::Options { pressure: true, bare: true, shapes: false, arm_forms: [6; codegen::ARMS], ..*opt }),
         ("as given", *opt),
         ("constants below the forks", codegen::Options { pressure: true, sink: true, trim: true, shapes: false, arm_forms: [codegen::EITHER + codegen::IDLE; codegen::ARMS], ..*opt }),

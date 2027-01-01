@@ -62,6 +62,7 @@ fn spine(graph: &FGraph, root: u32) -> Option<Vec<Step>> {
     exits.is_empty().then_some(steps)
 }
 
+#[derive(Clone)]
 pub(crate) struct ArrayBody {
     pub fill: u32,
     pub skip: usize,
@@ -76,6 +77,7 @@ pub(crate) struct ArrayBody {
     child: Projection,
 }
 
+#[derive(Clone)]
 struct Projection {
     graph: FGraph,
     output: u32,
@@ -247,7 +249,7 @@ impl ArrayBody {
             return None;
         };
         *pred = Some(open);
-        used.retain(|&id| id >= first && id != last);
+        used.retain(|&id| id >= first && id != last && (id as usize) < graph.nodes.len());
         let length = |slice: &[Step]| {
             slice
                 .iter()
@@ -270,28 +272,32 @@ impl ArrayBody {
     }
 }
 
-fn unit(projection: &Projection, opt: &Options) -> Result<Structured, String> {
+fn unit(projection: &Projection, opt: &Options) -> Result<Structured, LayoutError> {
     scheduled_unit(projection, opt, &HashMap::new())
 }
 
-fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, String> {
-    let Projection {
-        graph,
-        output: root,
-        carries,
-        ..
-    } = projection;
-    // Compute each expression at its first use in this account.
-    // A turn that leaves cannot lend a carried word to its continuation.
-    let order = Shared::first_use(graph, &[*root], &[], false, false);
+fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, LayoutError> {
+    let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
+    schedule(projection, targets, order.as_ref())?.emit(opt, true, false)
+}
+
+struct Schedule {
+    analysis: Analysis,
+    places: Places,
+    binder: Vec<u32>,
+}
+
+// Each order has its own lowered node numbers, including the indices in
+// the loop hints. Only source IDs may cross a schedule boundary.
+fn schedule(projection: &Projection, targets: &HashMap<u32, usize>, order: Option<&Shared>) -> Result<Schedule, LayoutError> {
+    let Projection { graph, output: root, carries, .. } = projection;
     let (graph, root) = order
-        .as_ref()
         .map_or((graph, *root), |g| (&g.graph, g.outputs[0]));
     let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
     let mut updates = HashMap::new();
     for (&source, &target) in targets {
         let projected = *projection.ids.get(&source).ok_or("missing update")?;
-        let node = order.as_ref().map_or(projected, |g| g.to[projected as usize]);
+        let node = order.map_or(projected, |g| g.to[projected as usize]);
         let at = low.at(node).ok_or("missing lowered update")?;
         if updates.insert(at, target).is_some() {
             return Err("merged ordered updates".into());
@@ -302,55 +308,130 @@ fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32,
         node: (0..low.ops.len() as u32).collect(),
         ..Default::default()
     };
-    let options = Options {
-        places: opt.places.max(16),
-        deep_operands: true,
-        bounded_joins: true,
-        pressure: true,
-        remat: true,
-        shapes: false,
-        under: true,
-        ..*opt
-    };
     let mut binder = vec![u32::MAX; low.ops.len()];
     for &(source, id) in carries {
-        let node = order.as_ref().map_or(id, |g| g.to[id as usize]);
+        let node = order.map_or(id, |g| g.to[id as usize]);
         if let Some(at) = low.at(node) {
             binder[at as usize] = source;
         }
     }
-    let mut built = Analysis::new(low).emit(&places, &options, 0)?;
-    for slot in built.head_stacks.iter_mut().flatten() {
-        *slot = binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
-    }
-    if !built.under.is_empty() {
-        return Err("array region needs more scratch".into());
-    }
-    Ok(built)
+    Ok(Schedule { analysis: Analysis::new(low), places, binder })
 }
 
-// Edit all predecessors in the original numbering before projecting.
-// A scalar input must still have a producer after every earlier cut.
-fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<Projection> {
+impl Schedule {
+    fn emit(&self, opt: &Options, remat: bool, pin_wide: bool) -> Result<Structured, LayoutError> {
+        let options = Options {
+            places: opt.places.max(16),
+            deep_operands: true,
+            bounded_joins: true,
+            pressure: true,
+            remat,
+            pin_wide,
+            shapes: false,
+            under: true,
+            ..*opt
+        };
+        let mut built = emit_frame((&self.analysis).into(), &self.places, &options, 0)?;
+        if let Some(needed) = built.under.iter().map(|r| r.base).max() {
+            return Err(LayoutError::ScratchOverlap { needed });
+        }
+        for slot in built.head_stacks.iter_mut().flatten() {
+            *slot = self.binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
+        }
+        Ok(built)
+    }
+}
+
+type Cost = (bool, u128, usize);
+
+// Only schedule the winning cuts. The first-use, rematerializing trial
+// was already emitted during the size search. Keep it on every tie.
+fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Structured> {
+    let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
+    // Intern each ordered tree before the workers snapshot their Parts.
+    let prepare = |order: Option<&Shared>| {
+        let s = schedule(projection, &HashMap::new(), order).ok()?;
+        s.analysis.tree.get_or_init(|| variants::ordered_tree(s.analysis.low())).as_ref().ok()?;
+        Some(s)
+    };
+    let first = prepare(order.as_ref())?;
+    let graph = order.as_ref().and_then(|_| prepare(None));
+    let mut trials = vec![(&first, false, true)];
+    if let Some(g) = &graph { trials.extend([(g, true, false), (g, false, true)]); }
+    // Leave use counting to the emitter. A second Builder here would
+    // allocate graph-sized tables just to check eligibility.
+    let wide = |s: &Schedule| !opt.bare && s.analysis.low().ops.iter().any(|op|
+        matches!(op, LOp::Num(c) | LOp::Const(c) if c.byte_len() >= 8));
+    for s in std::iter::once(&first).chain(graph.as_ref()) {
+        if wide(s) { trials.push((s, true, true)); }
+    }
+    // Hoisting can increase head pressure, so compare it after the
+    // existing orders and only on the winning cuts. Keep earlier ties.
+    let steady = projection.graph.nodes.iter().any(|n| matches!(n, FNode::Effect(Head, ..)))
+        .then(|| Shared::first_use(&projection.graph, &[projection.output], &[], false, true))
+        .flatten()
+        .filter(|s| s.graph.nodes != projection.graph.nodes &&
+            order.as_ref().is_none_or(|o| s.graph.nodes != o.graph.nodes))
+        .and_then(|s| prepare(Some(&s)));
+    if let Some(s) = &steady {
+        trials.extend([(s, true, false), (s, false, true)]);
+        if wide(s) { trials.push((s, true, true)); }
+    }
+    let results = first.analysis.ordered_trials(&trials, Analysis::workers(), |&(s, remat, pin)| {
+        let frame = s.emit(opt, remat, pin).ok()?;
+        Some((frame.hot_cost(opt), frame))
+    });
+    let winner = results.into_iter().flatten().min_by_key(|r| r.0).filter(|r| r.0 < previous);
+    if std::env::var_os("TARN_TIME").is_some() {
+        let kept = winner.as_ref().map_or(previous, |r| r.0);
+        println!("  [array] {} schedules, hot cost {} -> {}", trials.len() + 1, previous.1, kept.1);
+    }
+    winner.map(|r| r.1)
+}
+
+// Only the caller has a rewrite certificate. Child witnesses are made
+// from source intervals, so extract them before mapping their boundaries.
+// The loop hints and placement records also use original source IDs.
+#[derive(Clone, Copy)]
+struct Caller<'a> {
+    graph: &'a FGraph,
+    root: u32,
+    map: Option<&'a [u32]>,
+}
+
+fn caller(view: Caller<'_>, calls: &[&ArrayBody]) -> Option<Projection> {
+    let Caller { graph, root, map } = view;
+    let moved = |id: u32| map.map_or(id, |m| m[id as usize]);
     let mut parent = graph.clone();
     let mut bypass = HashMap::new();
+    let mut removed = BTreeSet::new();
     for c in calls.iter().rev() {
         for (&close, &rest) in &c.bypass {
-            bypass.insert(close, *bypass.get(&rest).unwrap_or(&rest));
+            let rest = moved(rest);
+            bypass.insert(moved(close), *bypass.get(&rest).unwrap_or(&rest));
         }
-        parent.nodes[c.last as usize] = effect(Enter, Some(c.before), &c.args);
+        removed.extend(c.removed.iter().copied().map(moved));
+        let args: Vec<_> = c.args.iter().copied().map(moved).collect();
+        parent.nodes[moved(c.last) as usize] = effect(Enter, Some(moved(c.before)), &args);
     }
     let replace = |x| *bypass.get(&x).unwrap_or(&x);
     for node in &mut parent.nodes {
         *node = node.reading(replace);
     }
-    let pair = project(
+    let mut pair = project(
         &parent,
         replace(root),
         FGraph::over(graph.modulus),
         HashMap::new(),
-        |i| calls.iter().all(|c| !c.removed.contains(&i)),
+        |i| !removed.contains(&i),
     )?;
+    if let Some(map) = map {
+        // Map PROC EFFECT endpoints and inputs through both projections.
+        pair.ids = map.iter().enumerate().filter_map(|(i,x)| Some((i as u32, *pair.ids.get(x)?))).collect();
+        pair.carries = pair.ids.iter().filter_map(|(&i,&x)| {
+            matches!(pair.graph.nodes[x as usize], FNode::Effect(Carry, ..)).then_some((i,x))
+        }).collect();
+    }
     for n in &pair.graph.nodes {
         let inputs = if let FNode::Effect(_, args, _) = n {
             args.words()
@@ -370,6 +451,7 @@ fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<Projection>
 // Compile a candidate once. A valid child can still be needed when
 // the remaining caller is too large even to encode its jump targets.
 struct Compiled {
+    cost: Option<Cost>,
     body: ArrayBody,
     child: RemoteProcedure,
     gas: u32,
@@ -381,12 +463,34 @@ struct Compiled {
 }
 
 impl ArrayBody {
+    /// Upper bound on the caller data removed with this interval.
+    /// Count a table at most once within the cut, even inside loops.
+    fn table_bytes(&self) -> usize {
+        let graph = &self.child.graph;
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0;
+        for node in &graph.nodes {
+            if let FNode::Effect(Data(id), ..) = node {
+                if seen.insert(*id) {
+                    let words = &graph.tables[*id as usize];
+                    bytes += words.len() * rom_width(words);
+                }
+            }
+        }
+        bytes
+    }
+
     #[cfg(test)]
-    fn compile(self, opt: &Options) -> Result<Compiled, String> {
+    fn compile(self, opt: &Options) -> Result<Compiled, LayoutError> {
         self.compile_with(opt, &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, String> {
+    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, LayoutError> {
+        let inline = unit(&self.child, opt);
+        self.wrap(opt, rows, inline)
+    }
+
+    fn wrap(self, opt: &Options, rows: &[local::Site], inline: Result<Structured, LayoutError>) -> Result<Compiled, LayoutError> {
         let make = |frame: &Structured, sites: &[_]| {
             let child =
                 RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
@@ -395,22 +499,26 @@ impl ArrayBody {
             }
             Ok(child)
         };
-        let inline = unit(&self.child, opt);
+        let cost = inline.as_ref().ok().map(|b| b.hot_cost(opt));
         let wide = inline.as_ref().map_or(0, |b| b.code.len());
         let direct = inline.as_ref().ok().and_then(|b| Some((make(b, &[]).ok()?, b.gas)));
-        if let Some((child, cost)) = direct.or_else(|| {
+        let mut scratch = None;
+        if let Some((child, frame_gas)) = direct.or_else(|| {
             let p = &self.child;
-            let local = local::layout(&p.graph, p.output, rows, Some(p), opt)?;
+            let local = local::layout(&p.graph, p.output, rows, Some(p), opt, &mut scratch)?;
             Some((make(&local.built, &local.sites).ok()?, local.built.gas))
         }) {
-            let gas = cost.try_into().map_err(|_| "procedure gas overflow")?;
-            return Ok(Compiled { body: self, child, gas, work: 0, wide, cheaper: None });
+            let gas = frame_gas.try_into().map_err(|_| "procedure gas overflow")?;
+            return Ok(Compiled { cost, body: self, child, gas, work: 0, wide, cheaper: None });
         }
-        let mut built = inline?;
+        // Sharing the inline frame can still succeed. On failure prefer
+        // the local schedule's redraw request over a size refusal.
+        let mut built = inline.map_err(|e| scratch.clone().unwrap_or(e))?;
+        let fallback = |e: String| scratch.clone().unwrap_or_else(|| e.into());
         let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
         let mut small = built.clone();
-        let (sites, work) = small.share_returning(opt, None)?;
-        let child = make(&small, &sites)?;
+        let (sites, work) = small.share_returning(opt, None).map_err(&fallback)?;
+        let child = make(&small, &sites).map_err(fallback)?;
         // Relocating calldata offsets can widen instructions. Reserve
         // the measured expansion of the first fit and the table bytes.
         let room = opt
@@ -424,6 +532,7 @@ impl ArrayBody {
                 (paid < work).then_some((other, paid))
             });
         Ok(Compiled {
+            cost,
             body: self,
             child,
             gas,
@@ -435,24 +544,31 @@ impl ArrayBody {
 }
 
 struct Layout {
+    original: Option<Arc<Structured>>,
     caller: Structured,
     plan: Placement,
     wide: usize,
     work: u128,
 }
 
+fn stub_bytes(calls: &[&Compiled], base: usize) -> Result<usize, String> {
+    Placement::array_stub_bytes(calls.iter().map(|c| {
+        (&c.child, c.body.fill, c.body.skip, c.body.steps)
+    }), base)
+}
+
+// Share the same emitted caller between maximum sharing and the cheaper
+// fit. Only the wrappers, not the arguments or the region, can differ.
 fn layout(
-    graph: &FGraph,
-    root: u32,
+    view: Caller<'_>,
     calls: &[&Compiled],
     opt: &Options,
-    thrift: bool,
+    original: Option<&Structured>,
+    thrift_only: bool,
     rows: &[local::Site],
-) -> Result<Layout, String> {
-    let mut work = 0u128;
+) -> Result<Vec<Layout>, LayoutError> {
     let first = &calls.first().ok_or("missing array procedure")?.body;
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
-    let mut children = Vec::new();
     let mut gas = 0;
     let mut pos = 0;
     for call in calls {
@@ -462,50 +578,59 @@ fn layout(
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
         gas = gas.max(call.gas);
-        let (child, paid) = call
-            .cheaper
-            .as_ref()
-            .filter(|_| thrift)
-            .map_or((&call.child, call.work), |(child, work)| (child, *work));
-        work = work.saturating_add(paid);
-        children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
     }
-    let region = Callee {
-        args,
-        peak: (args + 1).max(7),
-        gas,
-    };
+    let extra = stub_bytes(calls, first.base)?;
+    let region = Callee { args, peak: (args + 1).max(7), gas };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
-    let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
+    let parent = caller(view, &bodies).ok_or("array result escapes its interval")?;
     let options = Options { region: Some(region), ..*opt };
-    let inline = unit(&parent, &options);
-    let mut extra = 0;
-    for (child, _) in &children {
-        extra += child.stub(0, first.base)?.len();
-    }
-    let size = |b: &Structured| b.code.len() + b.data.len() + extra + if b.data.is_empty() { 0 } else { 4 };
-    let wide = inline.as_ref().map_or(usize::MAX, size);
-    let local = (wide > opt.witness_limit).then(|| {
-        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options)
-    }).flatten().filter(|l| size(&l.built) <= opt.witness_limit);
-    let source = match &local {
-        Some(l) => &l.built,
-        None => inline.as_ref().map_err(|e| format!("caller: {e}"))?,
+    #[cfg(test)]
+    if original.is_none() { EMISSIONS.set(EMISSIONS.get() + 1); }
+    let inline = match original {
+        None => unit(&parent, &options),
+        Some(old) => Ok(cheaper(&parent, &options, old.hot_cost(opt)).unwrap_or_else(|| old.clone())),
     };
+    let size = |code, data| code + data + extra + if data == 0 { 0 } else { 4 };
+    let wide = match &inline {
+        Ok(b) => size(b.code.len(), b.data.len()),
+        Err(LayoutError::Unlinked { code, data }) => size(*code, *data),
+        Err(_) => usize::MAX,
+    };
+    let mut scratch = None;
+    let local = (wide > opt.witness_limit).then(|| {
+        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options, &mut scratch)
+    }).flatten().filter(|l| size(l.built.code.len(), l.built.data.len()) <= opt.witness_limit);
+    let (source, local_sites) = match local {
+        Some(l) => (l.built, Some(l.sites)),
+        None => match inline {
+            Ok(b) => (b, None),
+            Err(LayoutError::Unlinked { code, data }) => {
+                return Err(scratch.unwrap_or(LayoutError::Unlinked { code: size(code, data) - data, data }));
+            }
+            Err(e @ (LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. })) => return Err(e),
+            Err(e) => return Err(scratch.unwrap_or_else(|| format!("caller: {e}").into())),
+        }
+    };
+    let source = Arc::new(source);
     let mut at = source.calls.clone();
     at.sort_unstable();
-    if at
-        .iter()
-        .map(|&(_, i)| region::arity(i))
-        .ne(calls.iter().map(|c| Some(c.body.args.len())))
-    {
+    if at.iter().map(|&(_, i)| region::arity(i)).ne(calls.iter().map(|c| Some(c.body.args.len()))) {
         return Err("array argument mismatch".into());
     }
-    let (mut built, sites) = if let Some(local) = local {
-        (local.built, local.sites)
-    } else {
-        let mut built = inline.map_err(|e| format!("caller: {e}"))?;
-        let sites = if wide > opt.witness_limit {
+    let fit = |thrift| -> Result<Layout, LayoutError> {
+        let mut work = 0u128;
+        let mut children = Vec::new();
+        for call in calls {
+            let c = &call.body;
+            let (child, paid) = call.cheaper.as_ref().filter(|_| thrift)
+                .map_or((&call.child, call.work), |(child, work)| (child, *work));
+            work = work.saturating_add(paid);
+            children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
+        }
+        let mut built = (*source).clone();
+        let sites = if let Some(sites) = &local_sites {
+            sites.clone()
+        } else if wide > opt.witness_limit {
             let target = thrift.then(|| opt.witness_limit.saturating_sub(wide - built.code.len()));
             let (sites, paid) = built.share_returning(opt, target)?;
             work = work.saturating_add(paid);
@@ -513,15 +638,19 @@ fn layout(
         } else {
             Vec::new()
         };
-        (built, sites)
+        let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
+        Ok(Layout { original: local_sites.is_none().then(|| source.clone()), caller: built, plan, wide, work })
     };
-    let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
-    Ok(Layout {
-        caller: built,
-        plan,
-        wide,
-        work,
-    })
+    let mut choices = vec![fit(thrift_only).map_err(|e| scratch.unwrap_or(e))?];
+    if !thrift_only {
+        if let Ok(other) = fit(true) { choices.push(other); }
+    }
+    Ok(choices)
+}
+
+#[cfg(test)]
+thread_local! {
+    static EMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -531,7 +660,8 @@ fn deploy(
     calls: &[&Compiled],
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
-    layout(graph, root, calls, opt, false, &[]).map(|l| (l.caller, l.plan))
+    let l = layout(Caller { graph, root, map: None }, calls, opt, None, false, &[])?.remove(0);
+    Ok((l.caller, l.plan))
 }
 
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
@@ -607,6 +737,13 @@ struct Candidate {
     skip: usize,
 }
 
+/// A size refusal is terminal only after measuring the complete caller.
+/// Other failures (including lack of scratch) can benefit from a redraw.
+pub struct ArrayFailure {
+    pub measured: bool,
+    pub reason: String,
+}
+
 impl Structured {
     /// Rank spans by graph size before trying layouts. Effects in a
     /// nested allocation do not count as separate source steps.
@@ -622,9 +759,19 @@ impl Structured {
     pub fn effect_procedures(
         graph: &FGraph, outputs: &[u32], text: &str, opt: &Options,
     ) -> Option<(Self, Outlined)> {
+        Self::mapped_effects(graph, outputs, text, opt, None)
+    }
+
+    pub fn mapped_effects(
+        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, map: Option<&[u32]>,
+    ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let rows = local::Site::read(text);
-        let local = local::layout(graph, root, &rows, None, opt)?;
+        let mut rows = local::Site::read(text);
+        if let Some(map) = map {
+            let ids = map.iter().enumerate().map(|(i,&id)| (i as u32,id)).collect();
+            rows = rows.iter().filter_map(|row| row.moved(&ids)).collect();
+        }
+        let local = local::layout(graph, root, &rows, None, opt, &mut None)?;
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
         }
@@ -643,43 +790,90 @@ impl Structured {
         opt: &Options,
         profile: Option<&HeatProfile>,
     ) -> Option<(Self, Placement)> {
+        Self::try_priced_arrays(graph, outputs, text, opt, profile).and_then(Result::ok)
+    }
+
+    pub fn try_priced_arrays(
+        graph: &FGraph,
+        outputs: &[u32],
+        text: &str,
+        opt: &Options,
+        profile: Option<&HeatProfile>,
+    ) -> Option<Result<(Self, Placement), String>> {
+        Self::array_caller(graph, outputs, text, opt, profile, None).map(|r| r.map_err(|e| e.reason))
+    }
+
+    pub fn array_caller(
+        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, profile: Option<&HeatProfile>,
+        rewritten: Option<(&FGraph, &[u32])>,
+    ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let &[root] = outputs else { return None };
+        let view = match rewritten {
+            Some((mid, map)) => {
+                if map.len() != graph.nodes.len() || map.iter().any(|&id| id as usize >= mid.nodes.len()) {
+                    return None;
+                }
+                Caller { graph: mid, root: *map.get(root as usize)?, map: Some(map) }
+            }
+            None => Caller { graph, root, map: None },
+        };
         if !graph.loops.is_empty() || !text.lines().any(|s| s.starts_with("PROC ARRAY ")) {
             return None;
         }
         let steps = spine(graph, root)?;
         let rows = local::Site::read(text);
+        // A placement uses one buffer. Try buffers in order of their
+        // highest-ranked span, with independent cuts and failure state.
+        let mut pending = candidates(graph, &steps, text);
+        let mut failure = None;
+        let mut exhausted = true;
+        while let Some(first) = pending.first() {
+            let fill = first.fill;
+            let group = pending.iter().filter(|c| c.fill == fill);
+            match Self::try_fill(graph, &steps, view, group, opt, profile, &rows) {
+                Some(Ok(fit)) => return Some(Ok(fit)),
+                Some(Err(why)) => {
+                    if failure.is_none() || !why.measured { failure = Some(why); }
+                }
+                None => exhausted = false,
+            }
+            pending.retain(|c| c.fill != fill);
+        }
+        let mut failure = failure?;
+        failure.measured &= exhausted;
+        Some(Err(failure))
+    }
+
+    fn try_fill<'a>(
+        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: impl Iterator<Item = &'a Candidate>,
+        opt: &Options, profile: Option<&HeatProfile>, rows: &[local::Site],
+    ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
-        let mut first = None;
+        let mut scratch = None;
+        let mut first: Option<(usize, Vec<Layout>)> = None;
         let mut left = 0usize;
-        for c in candidates(graph, &steps, text) {
-            if first
-                .as_ref()
-                .is_some_and(|&(fill, _, _)| steps[c.fill].id != fill)
-            {
-                continue;
-            }
+        let mut data_left = 0usize;
+        let mut stubs = 0usize;
+        for c in group {
             // Bound the search per source run, so one unschedulable
             // loop cannot consume the budget of every other interval.
             // A failed combined child must not exclude its suffix once
             // the preceding update has a body of its own. Only one such
             // adjacent retry is possible for each endpoint.
-            let adjacent = kept.iter().any(|k| k.body.fill == steps[c.fill].id
-                && k.body.skip + k.body.steps == c.skip);
+            let adjacent = kept.iter().any(|k| k.body.skip + k.body.steps == c.skip);
             if tried.contains(&(c.end, adjacent))
                 || kept.iter().any(|k| {
-                    k.body.fill == steps[c.fill].id
-                        && k.body.before < steps[c.end - 1].id
+                    k.body.before < steps[c.end - 1].id
                         && steps[c.start - 1].id < k.body.last
                 })
             {
                 continue;
             }
-            let Some(body) = ArrayBody::extract(graph, &steps, &c) else {
+            let Some(body) = ArrayBody::extract(graph, steps, c) else {
                 continue;
             };
-            if caller(graph, root, &[&body]).is_none() {
+            if caller(view, &[&body]).is_none() {
                 continue;
             }
             tried.insert((c.end, adjacent));
@@ -691,55 +885,100 @@ impl Structured {
                     println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
             };
-            let ready = match body.compile_with(opt, &rows) {
+            let ready = match body.compile_with(opt, rows) {
                 Ok(r) => r,
                 Err(why) => {
-                    log(&why);
+                    log(&why.to_string());
+                    // A redraw may make this child available even when
+                    // every caller we could measure was too large.
+                    if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
+                        scratch = Some(format!("child at fill {fill}, {skip}+{size}: {why}"));
+                    }
                     continue;
                 }
             };
-            let mut calls: Vec<_> = kept.iter().filter(|k| k.body.fill == fill).collect();
+            let mut calls: Vec<_> = kept.iter().collect();
             if calls.iter().any(|k| k.child.code == ready.child.code) {
                 continue;
             }
             calls.push(&ready);
             calls.sort_by_key(|c| c.body.skip);
-            if first.is_some() {
-                // A child leaves a stub behind. Count only bytes of the
-                // wide body, as other accounts may still need its tables.
-                let stub = ready.child.stub(0, ready.body.base).ok()?.len();
-                left = left.saturating_sub(ready.wide.saturating_sub(stub));
-            } else {
-                match layout(graph, root, &calls, opt, false, &rows) {
-                    Ok(fit) => {
-                        left = fit.wide.saturating_sub(opt.witness_limit);
-                        first = Some((fill, kept.len() + 1, fit));
+            let bytes = stub_bytes(&calls, ready.body.base).ok()?;
+            let mut probe = first.is_none();
+            if let Some((_, fits)) = &first {
+                // Inserting a call can change reuse at its successor too.
+                let stub = bytes.saturating_sub(stubs);
+                // Credit every table this cut could remove. A shared table
+                // can only trigger an extra probe, never a false refusal.
+                // As soon as the remaining data could fit, measure before
+                // another small update can add an unaffordable stub.
+                let tables = ready.body.table_bytes();
+                left = left.saturating_sub((ready.wide + tables).saturating_sub(stub));
+                data_left = data_left.saturating_sub(tables);
+                probe = fits.is_empty() && (left == 0 || (tables > 0 && data_left <= opt.witness_limit));
+            }
+            stubs = bytes;
+            if probe {
+                match layout(view, &calls, opt, None, false, rows) {
+                    Ok(fits) => {
+                        left = fits[0].wide.saturating_sub(opt.witness_limit);
+                        first = Some((kept.len() + 1, fits));
                     }
-                    Err(why) => log(&why),
+                    Err(e @ LayoutError::Unlinked { code, data }) => {
+                        log(&e.to_string());
+                        left = (code + data).saturating_sub(opt.witness_limit);
+                        data_left = data;
+                        first = Some((kept.len() + 1, Vec::new()));
+                    }
+                    Err(why) => {
+                        // A later size measurement only describes that cut.
+                        // A redraw may still make this earlier caller fit.
+                        if matches!(why, LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }) {
+                            scratch = Some(format!("caller at fill {fill}, {skip}+{size}: {why}"));
+                        }
+                        // Without a fresh size, try the next cut directly.
+                        log(&why.to_string());
+                        left = 0;
+                    }
                 }
             }
             kept.push(ready);
-            if first.is_some() && left == 0 {
+            if left == 0 && first.as_ref().is_some_and(|(_, fits)| !fits.is_empty()) {
                 break;
             }
         }
-        let (fill, n, fit) = first?;
-        // Three candidates: the first fit, the same cuts with less
-        // sharing, and enough extra cuts for a wide caller. No search
-        // over subsets of updates or over combinations of child layouts.
-        let mut choices = vec![fit];
-        for end in [n, kept.len()] {
-            let mut calls: Vec<_> = kept[..end].iter().filter(|k| k.body.fill == fill).collect();
-            calls.sort_by_key(|k| k.body.skip);
-            if let Ok(other) = layout(graph, root, &calls, opt, true, &rows) {
-                choices.push(other);
+        let Some((n, mut choices)) = first else {
+            return scratch.map(|reason| Err(ArrayFailure { measured: false, reason }));
+        };
+        let mut calls: Vec<_> = kept.iter().collect();
+        calls.sort_by_key(|k| k.body.skip);
+        let over = |bytes| match scratch {
+            Some(reason) => ArrayFailure { measured: false, reason },
+            None => ArrayFailure {
+                measured: true,
+                reason: format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len()),
+            },
+        };
+        // Only the last measured caller can confirm exhaustion. Stack
+        // traffic and table ownership may have changed after the last probe.
+        if kept.len() != n && (choices.is_empty() || left == 0) {
+            match layout(view, &calls, opt, None, !choices.is_empty(), rows) {
+                Ok(fits) => choices.extend(fits),
+                Err(LayoutError::Unlinked { code, data }) if choices.is_empty() => {
+                    return Some(Err(over((code + data).saturating_sub(opt.witness_limit))));
+                }
+                Err(why) if choices.is_empty() => {
+                    return Some(Err(ArrayFailure { measured: false, reason: why.to_string() }));
+                }
+                Err(_) => {}
             }
-            if n == kept.len() {
-                break;
-            }
+        }
+        if choices.is_empty() {
+            // No cut was added after the last measured unlinked frame.
+            return Some(Err(over(left)));
         }
         let cases = profile.map(HeatProfile::cases).unwrap_or_default();
-        let best = choices.into_iter().min_by_key(|l| {
+        let mut best = choices.into_iter().min_by_key(|l| {
             let price = l.plan.price(opt, l.work, &cases);
             if std::env::var_os("TARN_TIME").is_some() {
                 println!(
@@ -750,8 +989,61 @@ impl Structured {
             }
             price
         })?;
-        Some((best.caller, best.plan))
+        // Changing schedules can change sharing, wrapper costs and stack
+        // depth. Keep the entire original deployment until a replacement
+        // both fits and actually costs less on the declared workload.
+        if let Some(old) = best.original.as_deref().filter(|_| !cases.is_empty() && !opt.small) {
+            let selected = if best.plan.procedures.len() == calls.len() { kept.len() } else { n };
+            let mut selected: Vec<_> = kept[..selected].iter().collect();
+            selected.sort_by_key(|c| c.body.skip);
+            let others: Vec<_> = selected.iter().map(|c| {
+                let frame = cheaper(&c.body.child, opt, c.cost?)?;
+                c.body.clone().wrap(opt, rows, Ok(frame)).ok()
+            }).collect();
+            for (call, other) in selected.iter_mut().zip(&others) {
+                if let Some(new) = other { *call = new; }
+            }
+            if let Ok(fits) = layout(view, &selected, opt, Some(old), false, rows) {
+                for fit in fits {
+                    if less_gas(opt, &fit.plan, &best.plan, &cases) { best = fit; }
+                }
+            }
+        }
+        Some(Ok((best.caller, best.plan)))
     }
+}
+
+fn less_gas(opt: &Options, new: &Placement, old: &Placement, cases: &[(u64, String, String)]) -> bool {
+    let mut calls = 0u64;
+    let (mut before, mut after) = (0u128, 0u128);
+    for (weight, value, data) in cases {
+        if *weight == 0 { continue; }
+        let Ok(value) = value.parse::<U256>() else { return false };
+        if value > U256::MAX >> 1 || data.len() % 2 != 0 || !data.bytes().all(|b| b.is_ascii_hexdigit()) { return false; }
+        let data = evmrun::from_hex(data);
+        let run = |plan: &Placement| {
+            let mut world = evmrun::World::new(&plan.root).sending(value);
+            if !world.affords(&data) { return None; }
+            for child in plan.procedures.values() {
+                world.deploy(child.address().ok()?, &child.code);
+            }
+            let out = world.call(&data);
+            (!world.near_limit(&data, &out)).then_some(out)
+        };
+        let (Some(a), Some(b)) = (run(new), run(old)) else { return false };
+        if a.error.is_some() || b.error.is_some() || a.reverted != b.reverted || a.output != b.output || a.gas > b.gas {
+            return false;
+        }
+        let Some(total) = calls.checked_add(*weight) else { return false };
+        calls = total;
+        before += u128::from(b.gas) * u128::from(*weight);
+        after += u128::from(a.gas) * u128::from(*weight);
+    }
+    // A smaller caller may have moved bytes into a larger satellite.
+    // Charge every deployed account once over the configured workload.
+    let bytes = |p: &Placement| p.root.len() + p.procedures.values().map(|c| c.code.len()).sum::<usize>();
+    let objective = Objective::gas(opt);
+    after < before && objective.total(bytes(new), calls, after) < objective.total(bytes(old), calls, before)
 }
 
 #[cfg(test)]
@@ -771,6 +1063,337 @@ mod tests {
     fn automatic(graph: &str) -> Option<(Structured, Placement)> {
         let src = crate::graph::parse(graph);
         Structured::array_procedure(&src.graph, &src.outputs, graph, &options())
+    }
+
+    mod wide {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stress/wide/mod.rs"));
+    }
+
+    #[test]
+    fn an_unlinkable_caller_counts_all_cuts_without_repeated_emission() {
+        for (words, table, expected) in [(1900, 2, 44_323), (0, 65_536, 41_485)] {
+            let text = wide::graph(words, table);
+            let src = crate::graph::parse(&text);
+            EMISSIONS.set(0);
+            let answer = Structured::try_priced_arrays(&src.graph, &src.outputs, &text, &options(), None);
+            let why = answer.unwrap().err().expect("the tail cannot fit");
+            assert_eq!(EMISSIONS.get(), 2);
+            assert_eq!(why, format!("caller {expected} B over the limit after all cuts (9 candidates)"));
+        }
+    }
+
+    // Four independent tables. After the first cut their remaining
+    // 67,200 bytes alone exceed PUSH2. Each stub costs more than its Put.
+    fn private_tables(two_buffers: bool, updates: usize) -> String {
+        use std::fmt::Write;
+        let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
+        let mut sites = String::new();
+        let (fill, base) = if two_buffers {
+            // This interval has the highest weight and is tried first.
+            text += "effect Peek 3 1\nwadd 5 4\neffect Put 5 1 6\nU 80\neffect ZeroWords 7 0 8\n";
+            sites += "PROC ARRAY 3 2\n";
+            (9, 8)
+        } else {
+            (3, 1)
+        };
+        let mut prev = fill;
+        let mut next = fill.max(4) + 1;
+        for i in 0..4 {
+            let table = vec![(U256::MAX - U256::from(i)).to_string(); 700].join(",");
+            writeln!(text, "effect Data({table}) {prev} 4\neffect Put {next} {base} {next}").unwrap();
+            writeln!(sites, "PROC ARRAY {fill} 2 {} {next}", 2*i).unwrap();
+            prev = next + 1;
+            next += 2;
+        }
+        if updates > 0 {
+            for i in 0..updates {
+                writeln!(text, "U {:x}\neffect Put {prev} {base} {next}", i+2).unwrap();
+                writeln!(sites, "PROC ARRAY {fill} 1 {} {}", 8+i, next+1).unwrap();
+                prev = next + 1;
+                next += 2;
+            }
+            let tail = vec!["7"; 24_000].join(",");
+            writeln!(text, "effect Data({tail}) {prev} 4").unwrap();
+        } else {
+            writeln!(text, "effect Peek {prev} {base}").unwrap();
+        }
+        writeln!(text, "effect Return {next} {next}\nO {}", next+1).unwrap();
+        text + &sites
+    }
+
+    #[test]
+    fn private_tables_can_make_an_unlinkable_caller_fit() {
+        let text = private_tables(false, 0);
+        EMISSIONS.set(0);
+        let (_, plan) = automatic(&text).expect("private tables leave with the cuts");
+        assert_eq!(EMISSIONS.get(), 2);
+        assert_eq!(plan.procedures.len(), 3);
+        assert!(plan.root.len() <= options().witness_limit);
+    }
+
+    #[test]
+    fn an_unlinked_first_buffer_does_not_hide_a_fitting_second_buffer() {
+        let text = private_tables(true, 0);
+        let first = text.split("PROC ARRAY 9").next().unwrap();
+        let src = crate::graph::parse(first);
+        let err = Structured::array_caller(&src.graph, &src.outputs, first, &options(), None, None)
+            .unwrap().err().unwrap();
+        assert!(err.measured);
+        let (caller, plan) = automatic(&text).expect("try the other buffer");
+        let (rows, _) = plan.witness(&caller, "").unwrap();
+        assert!(rows.lines().nth(1).unwrap().starts_with("array 9 "));
+    }
+
+    #[test]
+    fn a_child_needing_scratch_keeps_an_unlinked_buffer_recoverable() {
+        use std::fmt::Write;
+        // Rank the straight-line update first. An uncut table keeps the
+        // caller beyond PUSH2 even after this child has been placed.
+        let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
+        for i in 4..68 {
+            writeln!(text, "wadd {i} 0").unwrap();
+        }
+        text += "effect Put 3 1 68\n";
+        // All 24 reads stay live until the last one, forcing spills
+        // below the buffer when the second update is compiled alone.
+        for i in 69..93 {
+            writeln!(text, "effect Peek {i} 1").unwrap();
+        }
+        for i in 0..23 {
+            writeln!(text, "wadd {} {}", 93+i, 70+i).unwrap();
+        }
+        let table = vec!["7"; 65_536].join(",");
+        writeln!(text, "effect Put 93 1 116\neffect Data({table}) 117 4\neffect Return 118 118\nO 119").unwrap();
+        text += "PROC ARRAY 3 1\n";
+        let failure = |text: &str| {
+            let src = crate::graph::parse(text);
+            Structured::array_caller(&src.graph, &src.outputs, text, &options(), None, None)
+                .unwrap().err().unwrap()
+        };
+        assert!(failure(&text).measured);
+        text += "PROC ARRAY 3 25 1 70\n";
+        let err = failure(&text);
+        assert!(!err.measured, "{}", err.reason);
+        assert!(err.reason.contains("scratch"), "{}", err.reason);
+    }
+
+    fn repeated_reads(text: &mut String, mut prev: usize) -> (usize, String) {
+        use std::fmt::Write;
+        let mut rows = String::new();
+        for _ in 0..2 {
+            let first = prev + 1;
+            for _ in 0..24 {
+                writeln!(text, "effect Peek {prev} 1").unwrap();
+                prev += 1;
+            }
+            for i in 0..23 {
+                writeln!(text, "wadd {} {}", prev + i, first + i).unwrap();
+            }
+            writeln!(text, "effect Put {prev} 1 {}", prev + 23).unwrap();
+            prev += 24;
+            writeln!(rows, "PROC EFFECT {first} {prev}{}", " 1".repeat(25)).unwrap();
+        }
+        (prev, rows)
+    }
+
+    #[test]
+    fn a_later_unlinked_caller_keeps_an_earlier_scratch_request() {
+        use std::fmt::Write;
+        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\nW 0\n");
+        // Rank a long, cheap update first. The two local groups left in
+        // the caller need scratch. Cutting both out leaves only the ROM.
+        for i in 4..112 {
+            writeln!(text, "wadd {i} 0").unwrap();
+        }
+        text += "effect Put 3 1 112\n";
+        let (prev, rows) = repeated_reads(&mut text, 113);
+        let table = vec!["7"; 65536].join(",");
+        writeln!(text, "effect Data({table}) {prev} 4\neffect Return {0} {0}\nO {1}", prev+1, prev+2).unwrap();
+        text += "PROC ARRAY 3 1\nPROC ARRAY 3 50 1 114\n";
+        let src = crate::graph::parse(&text);
+        let failure = |sites: &str| {
+            EMISSIONS.set(0);
+            let err = Structured::array_caller(&src.graph, &src.outputs, &format!("{text}{sites}"), &options(), None, None)
+                .unwrap().err().unwrap();
+            assert_eq!(EMISSIONS.get(), 2);
+            err
+        };
+        assert!(failure("").measured);
+        let err = failure(&rows);
+        assert!(!err.measured, "{}", err.reason);
+        assert!(err.reason.contains("caller") && err.reason.contains("scratch"), "{}", err.reason);
+    }
+
+    #[test]
+    fn an_oversized_child_keeps_the_local_effect_scratch_request() {
+        use std::fmt::Write;
+        // The inline child has room below its buffer. Each extracted
+        // update must instead fit its live reads below Open(0).
+        let mut text = String::from("U 1\nU 400\neffect Open(1024) -\neffect ZeroWords 2 0 1\n");
+        let (prev, rows) = repeated_reads(&mut text, 3);
+        writeln!(text, "effect Return {prev} 0\nO {}\nPROC ARRAY 3 50", prev + 1).unwrap();
+        let src = crate::graph::parse(&text);
+        let steps = spine(&src.graph, src.outputs[0]).unwrap();
+        let cut = &candidates(&src.graph, &steps, &text)[0];
+        let child = || ArrayBody::extract(&src.graph, &steps, cut).unwrap();
+        let opt = Options { witness_limit: 32, ..options() };
+        assert!(unit(&child().child, &opt).unwrap().code.len() > opt.witness_limit);
+        assert!(matches!(child().compile(&opt), Err(LayoutError::Other(_))));
+        let error = child().compile_with(&opt, &local::Site::read(&rows)).err().unwrap();
+        assert!(matches!(error, LayoutError::ScratchOverlap { .. }), "{error}");
+    }
+
+    #[test]
+    fn every_buffer_needs_a_measurement_to_stop_recovery() {
+        let text = private_tables(true, 0);
+        // A single cut from either buffer leaves too much data to link.
+        let text = text.split("PROC ARRAY 9 2 2 ").next().unwrap();
+        let src = crate::graph::parse(text);
+        let measured = |limit| {
+            let opt = Options { witness_limit: limit, ..options() };
+            Structured::array_caller(&src.graph, &src.outputs, text, &opt, None, None)
+                .unwrap().err().unwrap().measured
+        };
+        assert!(measured(24_576));
+        // The second child itself no longer fits. Only the first buffer
+        // has a measured caller, so a redraw must still be allowed.
+        assert!(!measured(1_024));
+    }
+
+    #[test]
+    fn keep_a_fitting_private_table_cut_before_later_stubs_overflow() {
+        let text = private_tables(false, 12);
+        let src = crate::graph::parse(&text);
+        let g = &src.graph;
+        let root = src.outputs[0];
+        let steps = spine(g, root).unwrap();
+        let calls: Vec<_> = candidates(g, &steps, &text).iter()
+            .filter(|c| c.end - c.start == 2 || c.skip >= 8)
+            .map(|c| ArrayBody::extract(g, &steps, c).unwrap().compile(&options()).unwrap())
+            .collect();
+        let refs: Vec<_> = calls.iter().collect();
+        assert_eq!(refs.len(), 16);
+        let (_, expected) = deploy(g, root, &refs[..4], &options()).unwrap();
+        let why = deploy(g, root, &refs, &options()).err().unwrap();
+        assert!(why.contains("exceeds limit"), "{why}");
+        let (_, plan) = automatic(&text).expect("stop when the last private table moves");
+        assert_eq!(plan.root, expected.root);
+    }
+
+    #[test]
+    fn a_rematerializing_array_schedule_can_pin_wide_literals() {
+        // A repeated literal is independent of the short ranges in the
+        // arithmetic following the buffer read.
+        let literal = "123456789abcdef0123456789abcdef1";
+        let mut text = format!("W 0\nU 1\nU 60\neffect Open(96) -\neffect ZeroWords 3 1 2\n\
+            effect Put 4 2 0\neffect Peek 5 2\nU {literal}\n");
+        let mut v = 6;
+        for i in 0..9 {
+            text += &format!("wmul {v} 7\nwadd {} 0\n", 8 + i * 2);
+            v = 9 + i * 2;
+        }
+        text += &format!("effect Return 6 {v}\nO {}\n", v + 1);
+        let src = crate::graph::parse(&text);
+        let g = &src.graph;
+        let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
+        let s = schedule(&p, &HashMap::new(), None).unwrap();
+
+        let inline = s.emit(&options(), true, false).unwrap().linked();
+        let pinned = s.emit(&options(), true, true).unwrap().linked();
+        let copies = |code: &[u8]| evmrun::to_hex(code).matches(literal).count();
+        assert_eq!((copies(&inline), copies(&pinned)), (9, 1));
+        assert!(pinned.len() < inline.len());
+        for n in [0u64, 7, u64::MAX] {
+            let data = U256::from(n).to_be_bytes::<32>();
+            let run = |code: &[u8]| evmrun::World::new(code).call(&data);
+            let (before, after) = (run(&inline), run(&pinned));
+            assert_eq!((before.error, after.error), (None, None));
+            assert_eq!(before.output, after.output);
+        }
+    }
+
+    #[test]
+    fn array_schedules_hoist_a_product_used_in_the_turn_and_exit() {
+        let src = crate::graph::parse("W 0\nW 32\nU 0\nU c\neffect Open(96) -\n\
+            effect Carry 4 2\nU 1\nwadd 5 6\neffect Carry 5 2\neffect Head 8 5 8\nS 5 3\n\
+            wmul 0 1\nwadd 8 11\neffect Carry 9 7\neffect Carry 13 12\neffect Next 14 13 14\n\
+            wmul 0 1\nwadd 8 16\neffect Return 9 17\neffect Select 9 10 15 18\nO 19\n");
+        let g = &src.graph;
+        let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
+        let opt = Options { turns: 12, ..options() };
+        let first = unit(&p, &opt).unwrap();
+        let best = cheaper(&p, &opt, first.hot_cost(&opt)).unwrap();
+
+        let run = |frame: &Structured| {
+            let (out, trace) = evmrun::World::new(&frame.linked()).profile(&[1; 64]);
+            assert_eq!(out.error, None);
+            (out.output, trace.steps.iter().filter(|s| s.1 == 0x02).count())
+        };
+        let (before, repeated) = run(&first);
+        let (after, once) = run(&best);
+        assert_eq!(before, after);
+        assert_eq!((repeated, once), (13, 1));
+    }
+
+    #[test]
+    fn array_schedules_keep_the_first_minimum_and_require_a_strict_win() {
+        // The add precedes the test but only one arm needs its value.
+        let src = crate::graph::parse("W 0\nU 1\nwadd 0 1\nU 60\neffect Open(96) -\n\
+            effect ZeroWords 4 1 3\nZ 0\neffect Return 5 2\neffect Return 5 1\neffect Select 5 6 7 8\nO 9\n");
+        let g = &src.graph;
+        let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
+        let opt = options();
+        let first = Shared::first_use(&p.graph, &[p.output], &[], false, false).unwrap();
+        let mut trials = Vec::new();
+        for order in [Some(&first), None] {
+            let schedule = schedule(&p, &HashMap::new(), order).unwrap();
+            for remat in [true, false] {
+                trials.push(schedule.emit(&opt, remat, !remat).unwrap());
+            }
+        }
+        let old = unit(&p, &opt).unwrap();
+        assert_eq!(old.linked(), trials[0].linked());
+        let best = trials.iter().min_by_key(|frame| frame.hot_cost(&opt)).unwrap();
+        let kept = cheaper(&p, &opt, old.hot_cost(&opt)).unwrap_or(old);
+        assert_eq!(kept.linked(), best.linked());
+        assert!(cheaper(&p, &opt, kept.hot_cost(&opt)).is_none());
+        let alternate = cheaper(&p, &opt, (true, u128::MAX, usize::MAX)).unwrap();
+        let expected = trials[1..].iter().min_by_key(|frame| frame.hot_cost(&opt)).unwrap();
+        assert_eq!(alternate.linked(), expected.linked());
+    }
+
+    #[test]
+    fn array_schedule_prices_the_whole_deployment() {
+        let plan = || automatic(&format!("{GRAPH}PROC ARRAY 3 2\n")).unwrap().1;
+        let (mut old, mut new) = (plan(), plan());
+        old.root = vec![0x5f, 0x50, 0x00];
+        new.root = vec![0x00];
+        new.procedures.values_mut().next().unwrap().code.extend([0; 3]);
+        let cases = [(4, "0".into(), String::new())];
+        let mut opt = Options { byte_gas: 200, runs: 1, ..options() };
+        assert!(!less_gas(&opt, &new, &old, &cases));
+        opt.runs = 100;
+        assert!(less_gas(&opt, &new, &old, &cases));
+    }
+
+    #[test]
+    fn array_schedule_must_save_real_gas_without_changing_any_result() {
+        let plan = || automatic(&format!("{GRAPH}PROC ARRAY 3 2\n")).unwrap().1;
+        let (mut old, mut new) = (plan(), plan());
+        let cases = [(1, "0".into(), String::new())];
+        assert!(!less_gas(&options(), &new, &old, &cases));
+        old.root = vec![0x5f, 0x50, 0x5f, 0x50, 0x00];
+        new.root = vec![0x00];
+        assert!(less_gas(&options(), &new, &old, &cases));
+        assert!(!less_gas(&options(), &old, &new, &cases));
+        assert!(!less_gas(&options(), &new, &old, &[]));
+        new.root = vec![0x5f, 0x5f, 0xfd];
+        assert!(!less_gas(&options(), &new, &old, &cases));
+        new.root = vec![0xfe];
+        assert!(!less_gas(&options(), &new, &old, &cases));
+        old.root = vec![0x5f, 0x50, 0x60, 1, 0x5f, 0xf3];
+        new.root = vec![0x00];
+        assert!(!less_gas(&options(), &new, &old, &cases));
     }
 
     #[test]

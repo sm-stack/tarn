@@ -14,18 +14,10 @@ use std::cmp::Reverse;
 use std::fs;
 use std::path::Path;
 
-/// The bytes that `EVM.mark` puts after the code of a facet.
-pub const STUB: usize = 12;
+pub use tarn::pack::{facet_limit as limit, FACET_STUB as STUB};
 
 /// The facets of the last build, if it had to make any.
 pub const BUILT: &str = "../out/facets.json";
-
-/// What a deployed code may have. A test gives less, so that a small contract
-/// is over it.
-pub fn limit() -> usize {
-    let given = std::env::var("TARN_SPLIT_LIMIT").ok().and_then(|n| n.parse().ok());
-    given.map_or(super::CODE_LIMIT, |n: usize| n.min(super::CODE_LIMIT))
-}
 
 /// What stands between the size of a code and why it is not split.
 pub const NO_SPLIT: &str = ". No split into facets: ";

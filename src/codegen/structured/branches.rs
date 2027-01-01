@@ -815,7 +815,7 @@ impl<'a> Emitter<'a> {
                         let mut bytes = Vec::new();
                         finish_spills(state, &mut stack, &mut bytes, 1, opt.kept_from, opt.kept_from, self.p)?;
                         state.stack = stack;
-                        state.code = Some(Rc::new(Chunk { moves: bytes.len(), bytes, wit: None, call: None, prev: state.code.take() }));
+                        state.code = Some(Rc::new(Chunk { restored: 0, moves: bytes.len(), bytes, wit: None, call: None, prev: state.code.take() }));
                     }
                     beam
                 }

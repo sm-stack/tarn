@@ -471,6 +471,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         stack,
         cost,
         code: Some(Rc::new(Chunk {
+            restored: 0,
             moves: 0,
             prev: None,
             bytes: code,

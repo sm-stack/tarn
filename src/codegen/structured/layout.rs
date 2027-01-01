@@ -70,7 +70,16 @@ pub(super) fn procedure_heat(analysis: &Analysis, places: &Places, opt: &Options
     } else {
         &analysis.low
     };
-    let r = regions_of(low, Variant::default()).ok()?;
+    // All procedure projections ask for the same original graph. Share
+    // only its region membership. The heat still uses the current profile.
+    let analyze = || regions_of(low, Variant::default());
+    let local;
+    let r = if std::ptr::eq(low, analysis.low()) {
+        local = analyze().ok()?;
+        &local
+    } else {
+        analysis.regions[0].get_or_init(analyze).as_ref().ok()?
+    };
     Some(Heat::for_frame(Frame { low, ..Frame::from(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
 }
 
@@ -197,6 +206,46 @@ pub(super) fn emit_laid(frame: Frame<'_>, places: &Places, opt: &Options, base: 
 /// says.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>, parking: Option<usize>) -> Result<Laid, LayoutError> {
+    let lay = |requested: &[(usize, u32)], feedback: &mut Vec<_>| {
+        attempt(frame, places, opt, base, spill, shapes, function, functions, memory, variant, turn, scout, parking, requested, feedback)
+    };
+    let mut feedback = Vec::new();
+    let mut best = lay(&[], &mut feedback)?;
+    // At most two refinements. A spill-free turn needs no second layout.
+    // Keep the previous witness on failure, scratch regression or a tie.
+    let mut requested = Vec::new();
+    for _ in 1..3 {
+        if feedback.is_empty() || parking.is_some() || turn.is_some() { break; }
+        requested.append(&mut feedback);
+        let arm = IN_ARM.get();
+        let next = lay(&requested, &mut feedback);
+        IN_ARM.set(arm);
+        let Ok(Laid::Whole(mut trial)) = next else { break };
+        let Laid::Whole(old) = &mut best else { break };
+        if prefer_parking(&mut trial, old, opt) {
+            *old = trial;
+        }
+    }
+    Ok(best)
+}
+
+pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options) -> bool {
+    let price = |b: &mut Structured| {
+        let (bytes, fits) = b.inline_size(opt)?;
+        b.price_turns();
+        let objective = Objective::gas(opt);
+        let gas = u128::from(b.typical(&objective));
+        let total = if opt.objects { gas } else { objective.total(bytes, 1, gas) };
+        // An optional smaller search target must not hide the hard limit.
+        let over = opt.fit > 0 && bytes.saturating_add(opt.image) > opt.fit;
+        Some((!fits, over, if opt.small { bytes } else { 0 }, total, bytes))
+    };
+    trial.under.iter().all(|r| old.under.iter().any(|o| r.buffer == o.buffer && r.base <= o.base))
+        && price(trial).zip(price(old)).is_some_and(|(new, kept)| new < kept)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>, parking: Option<usize>, requested: &[(usize, u32)], feedback: &mut Vec<(usize, u32)>) -> Result<Laid, LayoutError> {
     let low = frame.low;
     let original = (opt, memory);
     let n = low.ops.len();
@@ -302,9 +351,10 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     // with exactly that prefix so transient and nested slots follow it.
     // GenArr.inParkingWindow recognizes at most 128 new words per frame.
     // This is a ceiling for measurement, never a fixed memory charge.
-    const MAX_PARKED: usize = 128;
-    let deep = b.ordered && local && !reserve && turn.is_none() && turns::crowded(low);
-    let capacity = if reserve || deep { parking.unwrap_or(n.min(MAX_PARKED)) } else { 0 };
+    let deep = b.ordered && (local || opt.mends) && !reserve && turn.is_none();
+    let capacity = if reserve || deep && local && turns::crowded(low) {
+        parking.unwrap_or(n.min(turns::MAX_PARKED))
+    } else if deep { parking.unwrap_or(requested.len()) } else { 0 };
     let (park_from, kept_from) = map.reserve(capacity);
     let head_slots = if deep && capacity > 0 { park_from..kept_from } else { 0..0 };
     let park_from = if reserve { park_from } else { 0 };
@@ -323,7 +373,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
 
     // Only the ordered root has one immutable graph and placement throughout
     // the search. Counted bodies, functions and spill replays have their own.
-    let arm_cache = frame.cache.filter(|_| direct_returns && low.loops.is_empty()
+    let arm_cache = frame.cache.filter(|_| requested.is_empty() && direct_returns && low.loops.is_empty()
         && spill.is_empty() && function.is_none() && turn.is_none() && scout.is_none()
         && !variant.shared && opt.limit == u64::MAX && opt.array_base == 0
         && frame.analysis.is_some_and(|a| a.tree.get().is_some_and(|t|
@@ -1018,6 +1068,8 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         inner_end: 0,
         pool,
         head_slots,
+        requested,
+        feedback: Vec::new(),
         park_from,
         park_slots: 0,
         park_under: turn.map_or(0, |t| t.rest),
@@ -1028,8 +1080,8 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
         ..Default::default()
     };
-    let replay = |slots| emit_laid_as(low.into(), places, original.0, base, spill, shapes, function, functions,
-        original.1, variant, turn, scout, Some(slots));
+    let mut replay = |slots| attempt(low.into(), places, original.0, base, spill, shapes, function, functions,
+        original.1, variant, turn, scout, Some(slots), requested, feedback);
     let mut prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     e.sink(&mut prologue);
     let mut need = vec![0u32; values as usize];
@@ -1302,6 +1354,12 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         functions.values().map(|f| f.built.code.len() + f.built.data.len()).sum()
     } else { 0 };
     let wide = wide::widen(&mut e, following)?;
+    // A region call rules out PUSH3. Count the same data the linker
+    // would append, even when the first jump cannot be patched.
+    if !wide && opt.region.is_some() && e.fixups.iter().any(|&(_, label)| e.labels[label] > u16::MAX as usize) {
+        rom::append_data(&mut e.data, &mut e.relocs, low)?;
+        return Err(LayoutError::Unlinked { code: e.code.len(), data: e.data.len() });
+    }
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
@@ -1373,5 +1431,6 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     let foot_tests = e.heads.values().any(turns::Turn::tests_at_foot);
     let mut head_stacks: Vec<_> = e.heads.iter().filter_map(|(&id, turn)| turn.hint(&e.low.ops[id], &e.position)).collect();
     head_stacks.sort_unstable();
+    if deep { *feedback = e.feedback; }
     Ok(Laid::Whole(Structured { heat: e.heat, wide_offsets: wide, head_stacks, early: None, foot_tests, under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, exact: false, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
 }
