@@ -3,64 +3,10 @@
 //! which scalars cross it. A loop owns its turn, never its continuation.
 mod local;
 use super::*;
-use crate::graph::{Effect, Parts, Taker};
+use crate::graph::{Effect, Taker};
 use Effect::{Back, Carry, Data, Enter, Head, Next, Open, Param, Peek, Put, Select, ZeroWords};
 
-fn effect(op: Effect, prev: Option<u32>, args: &[u32]) -> FNode {
-    FNode::Effect(op, Parts::new(args, &vec![(0, 32); args.len()]), prev)
-}
-
-struct Step {
-    id: u32,
-    // Select is emitted after its continuation, possibly far from Head.
-    close: Option<u32>,
-}
-
-impl Step {
-    // A Select follows the continuation. The last operation of a loop
-    // itself is its turn, including any nested selections in that turn.
-    fn end(&self, graph: &FGraph) -> u32 {
-        self.close
-            .and_then(|id| match graph.nodes[id as usize] {
-                FNode::Effect(Select, xs, _) => xs.words().get(1).copied(),
-                _ => None,
-            })
-            .unwrap_or(self.id)
-    }
-}
-
-fn spine(graph: &FGraph, root: u32) -> Option<Vec<Step>> {
-    let mut steps = Vec::new();
-    let mut exits = HashMap::new();
-    let mut cursor = Some(root);
-    while let Some(id) = cursor {
-        let FNode::Effect(op, xs, prev) = graph.nodes[id as usize] else {
-            return None;
-        };
-        if op == Select {
-            let head = prev?;
-            let [_, _, rest] = xs.words()[..] else {
-                return None;
-            };
-            if !matches!(graph.nodes[head as usize], FNode::Effect(Head, ..))
-                || exits.insert(head, id).is_some()
-                || rest >= id
-            {
-                return None;
-            }
-            cursor = Some(rest);
-        } else {
-            let close = exits.remove(&id);
-            if close.is_some() != (op == Head) {
-                return None;
-            }
-            steps.push(Step { id, close });
-            cursor = prev;
-        }
-    }
-    steps.reverse();
-    exits.is_empty().then_some(steps)
-}
+use super::steps::{effect, spine, Step};
 
 pub(crate) struct ArrayBody {
     pub fill: u32,
