@@ -658,6 +658,58 @@ plain_kernel dispatch
     fs::read_to_string(dir.join("out/Witness.hex")).unwrap()
 }
 
+fn prove_word_loop(body: &str) -> String {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'words'\nentry = 'dispatch'\n").unwrap();
+    fs::write(dir.join("src/Main.lean"), format!("import Tarn
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+
+def act : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+{body}
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
+plain_kernel dispatch
+")).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main
+import Witness
+import Tarn.Tx.Segments
+open Tarn.Tx
+set_option Elab.async false
+set_option maxRecDepth 65536
+namespace Verified
+tx_segments dispatch code witness cuts states
+#print axioms Verified.bytecode
+end Verified
+").unwrap();
+    tarn_command(dir, &["build", "--fast"], true);
+    let proof = tarn_command(dir, &["build", "--proof-only"], true);
+    assert!(proof.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{proof}");
+    fs::read_to_string(dir.join("out/Witness.graph")).unwrap()
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_bounds_are_strict_for_both_loads_and_stores() {
+    let body = "    let mut xs := Array.replicate 8 (0 : Nat)
+    let table : Array Nat := #[1, 2, 3, 5, 8]
+    for i in [0:5] do
+      let r := table[i]
+      let j := 4 + (r >>> 254)
+      xs[j] := xs[j] + xs[r &&& 7] + r
+    return [xs[4]]
+";
+    let direct = prove_word_loop(body);
+    assert!(!direct.contains("wmod "), "{direct}");
+    assert_eq!(direct.matches("effect Peek ").count(), 3);
+    let guarded = prove_word_loop(&body.replace("replicate 8", "replicate 7"));
+    assert_eq!(guarded.matches("wmod ").count(), 2, "{guarded}");
+    // A guarded store also has to read the old value.
+    assert_eq!(guarded.matches("effect Peek ").count(), 4);
+}
+
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn a_deep_loop_parks_invariant_array_reads_once() {

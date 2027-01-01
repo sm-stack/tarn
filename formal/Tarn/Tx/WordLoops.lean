@@ -374,9 +374,49 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
 private def indirect (i : Expr) : Bool :=
   (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8).isSome
 
+/-- A cheap proposal for the inclusive upper endpoint. The memory checker
+    still establishes every direct access independently. Stop at unknown
+    arithmetic rather than normalizing an entire word computation. -/
+private def indexHigh (env : Environment) (fuel : Nat) (v : Expr) : Nat :=
+  match fuel with
+  | 0 => W-1
+  | fuel+1 => Id.run do
+    let v := v.consumeMData
+    if let some n := v.nat? then return n
+    let high := indexHigh env fuel
+    if let some name := v.getAppFn.constName? then
+      if (Read.wordBodies.getState env).contains name then
+        if let some f := env.find? name then return high (f.value!.beta v.getAppArgs)
+    unless v.getAppNumArgs == 2 do return W-1
+    let x := v.appFn!.appArg!
+    let y := v.appArg!
+    if v.isAppOf ``wand then return min (high x) (high y)
+    if v.isAppOf ``wshr then return (W-1) >>> min 256 (x.nat?.getD 0)
+    if v.isAppOf ``wmod then return y.nat?.getD W - 1
+    if v.isAppOf ``wadd then return min (W-1) (high x + high y)
+    if v.isAppOf ``wmul then return min (W-1) (high x * high y)
+    return W-1
+
+/-- Follow each allocation separately through updates and product lanes.
+    A nested scratch buffer need not have the enclosing buffer's extent. -/
+private abbrev Extents := List (Expr × Nat)
+
+private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
+  if a.isAppOfArity ``Array.replicate 3 then
+    let n := a.getArg! 1
+    if !n.hasFVar && !n.hasLooseBVars then return ← getNatValue? (← whnfD n)
+  return sizes.lookup a
+
+private partial def carrySizes (sizes : Extents) (init next : Expr) : MetaM Extents := do
+  if init.isAppOfArity ``Prod.mk 4 then
+    let sizes ← carrySizes sizes (proj init 0) (proj next 0)
+    return ← carrySizes sizes (proj init 1) (proj next 1)
+  if let some n ← extent sizes init then return (next,n) :: sizes
+  return sizes
+
 /-- Bind all the reads of the old version before the first destructive write.
     Equal reads in the same expression share their bound variable. -/
-private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
+private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) := do
   let loop := e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5
   let use ← if loop then pure e.appFn!.appFn! else if e.isAppOfArity ``Link.leave 3 then pure e.appArg!
     else if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then pure (e.getArg! 1)
@@ -384,7 +424,12 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
     else if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx then pure (e.getArg! 4)
     else return none
   unless ← isDefEq (← inferType e) (mkConst ``Link.Entry) do return none
-  let read (i : Expr) := if indirect i && !below.contains i then ``guardedLoad else ``load
+  let guardAccess (a i : Expr) : MetaM Bool := do
+    unless indirect i do return false
+    let some n ← extent sizes a | return true
+    return indexHigh (← getEnv) 8 i ≥ n
+  let read (a i : Expr) : MetaM Name := do
+    return if !below.contains i && (← guardAccess a i) then ``guardedLoad else ``load
   let bind (x : Expr) (rule : Name) (args : Array Expr) : MetaM Simp.Result := do
     let k ← withLocalDeclD `cell (← inferType x) fun y => do
       mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
@@ -411,7 +456,7 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
       z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then
-    return some (← bind x (read x.appArg!) #[x.appFn!.appArg!,x.appArg!])
+    return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[x.appFn!.appArg!,x.appArg!])
   if use.isAppOfArity ``arrayDigest 2 && use.appFn!.appArg!.isAppOfArity ``values 1 then
     return some (← resultOf (mkApp3 (mkConst ``arrayLoop) use.appFn!.appArg!.appArg! use.appArg! e.appArg!))
   -- Writes in the continuation belong after the loop, even when the
@@ -423,16 +468,17 @@ private def access (below : List Expr) (e : Expr) : MetaM (Option Simp.Result) :
     unless a.hasFVar do return none
     let some x := e.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
       z.appFn!.appArg! == a) | return none
-    return some (← bind x (read x.appArg!) #[a,x.appArg!])
+    return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[a,x.appArg!])
   if loop then
     let init := e.getArg! 2
     if let some x := e.appArg!.find? (fun z => z.isAppOfArity ``getElem! 8 && !z.hasLooseBVars &&
         z.appFn!.appArg!.hasFVar && (init.find? (· == z.appFn!.appArg!)).isSome) then
-      return some (← bind x (read x.appArg!) #[x.appFn!.appArg!,x.appArg!])
+      return some (← bind x (← read x.appFn!.appArg! x.appArg!) #[x.appFn!.appArg!,x.appArg!])
   if let some x := stores.find? fun z => z.isAppOfArity ``Array.set! 4 && !z.hasLooseBVars &&
       !(z.getArg! 1).isAppOf ``Array.set! then
     if let some r ← beforeWrite (x.getArg! 1) then return some r
-    return some (← bind x (if indirect (x.getArg! 2) then ``guardedStore else ``store) #[x.getArg! 1,x.getArg! 2,x.appArg!])
+    let rule := if ← guardAccess (x.getArg! 1) (x.getArg! 2) then ``guardedStore else ``store
+    return some (← bind x rule #[x.getArg! 1,x.getArg! 2,x.appArg!])
   return none
 
 /-- Recognize the successful side of an index check against the fixed
@@ -452,8 +498,17 @@ private def checkedIndex (size p : Expr) : Option (Bool × Expr) := do
 /-- Keep the transformed turn out of the congruence proof for its
     continuation. In particular the array stores of one turn must not
     keep the simplifier cache of every later turn live. -/
-private partial def memoryPart (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
+private partial def memoryPart (sizes : Extents) (size : Option Expr) (below : List Expr) (check : Expr → MetaM Expr) (pending : IO.Ref Pending)
     (ctx : Simp.Context) (e : Expr) : MetaM Simp.Result := do
+  let visitState (init : Expr) (slot : Nat) (vars : Nat) (keep : List Expr) (f : Expr) : MetaM Simp.Result := do
+    lambdaBoundedTelescope f vars fun xs inner => do
+      let some next := xs[slot]? | return ← memoryPart sizes size keep check pending ctx f
+      let more ← carrySizes sizes init next
+      let r ← memoryPart more size keep check pending ctx inner
+      if r.proof?.isNone then return {expr := ← mkLambdaFVars xs r.expr}
+      let mut h ← r.getProof
+      for x in xs.reverse do h ← mkFunExt (← mkLambdaFVars #[x] h)
+      return {expr := ← mkLambdaFVars xs r.expr, proof? := some h}
   let pre (t : Expr) : Simp.SimpM Simp.Step := do
     -- A closed decision may become visible only after the loop state
     -- is specialized. Discard the dead arm before assigning live tables.
@@ -465,22 +520,26 @@ private partial def memoryPart (size : Option Expr) (below : List Expr) (check :
         if verdict.isConstOf ``false then return .visit {expr := t.appArg!}
     if t.isAppOfArity ``getElem! 8 && t.appFn!.appArg!.isAppOfArity ``values 1 then
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
-    if let some r ← access below t then return .visit r
+    if let some r ← access sizes below t then return .visit r
+    if t.isAppOfArity ``Bind.bind 6 && (t.getArg! 4).isAppOfArity ``Link.poke 3 then
+      let a := (t.getArg! 4).getArg! 0
+      let r ← visitState a 0 1 below t.appArg!
+      return .done {expr := mkApp t.appFn! r.expr,proof? := some (← mkCongrArg t.appFn! (← r.getProof))}
     if t.isAppOfArity ``_root_.ite 5 then
       if let some (yes,i) := size.bind (checkedIndex · (t.getArg! 1)) then
-        let arm (b : Bool) := memoryPart size (if b == yes then i :: below else below) check pending ctx
+        let arm (b : Bool) := memoryPart sizes size (if b == yes then i :: below else below) check pending ctx
         let l ← arm true (t.getArg! 3)
         let r ← arm false t.appArg!
         let f := t.appFn!.appFn!
         let proof ← mkCongr (← mkCongrArg f (← l.getProof)) (← r.getProof)
         return .done {expr := mkApp2 f l.expr r.expr,proof? := some proof}
     if t.isAppOfArity ``Link.loop 5 || t.isAppOfArity ``Link.filled 5 then
-      let visit := memoryPart size [] check pending ctx
-      let fn ← visit t.appFn!.appFn!
-      let body ← visit t.appFn!.appArg!
+      let fn ← memoryPart sizes size [] check pending ctx t.appFn!.appFn!
+      let visit := visitState (t.getArg! 2)
+      let body ← visit 1 (if t.isAppOf ``Link.loop then 3 else 4) [] t.appFn!.appArg!
       let step ← if body.proof?.isSome then check (← body.getProof) else body.getProof
       Meta.resetCache
-      let rest ← visit t.appArg!
+      let rest ← visit 0 1 [] t.appArg!
       let proof ← mkCongr (← mkCongr (← fn.getProof) step) (← rest.getProof)
       let proof ← if ← Pending.cut pending body.expr then check proof else pure proof
       return .done {expr := mkApp2 fn.expr body.expr rest.expr, proof? := some proof}
@@ -507,7 +566,7 @@ def memory (e : Expr) (check : Expr → MetaM Expr := pure) : MetaM Simp.Result 
     _root_.guard (!n.hasLooseBVars && !n.hasFVar && (e.find? fun t =>
       t.isAppOfArity ``Array.replicate 3 && t.getArg! 1 != n).isNone)
     pure n
-  memoryPart size [] check (← IO.mkRef {}) ctx e
+  memoryPart [] size [] check (← IO.mkRef {}) ctx e
 
 /-- Only duplicate small turns when the pass number actually specializes
     the inner loop. Bound the total size of the duplicated expressions. -/
