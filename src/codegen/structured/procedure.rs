@@ -2,6 +2,7 @@
 //! A site proposes a boundary only. All operands must be accounted for,
 //! and the ordered witness still checks the arithmetic at every use.
 mod array;
+mod local;
 mod steps;
 mod unit;
 pub(super) use unit::Unit;
@@ -467,13 +468,13 @@ impl Structured {
             Some((wide::operand(&self.code, at)?.end, id))
         }).collect::<Option<_>>()?;
         let signature = |id| {
-            if let Some(args) = region::arity(id) { return Some((args, 0)); }
+            if let Some(args) = region::arity(id) { return Some((args, region::results(id))); }
             let &(body, _, args, _) = frames.get(&id)?;
             Some((args, body.outputs.len()))
         };
         let mut entries = BTreeMap::new();
         let mut sites = BTreeSet::new();
-        if let Some(args) = local { entries.insert(0, (args, 0)); }
+        if let Some(args) = local { entries.insert(0, (args, region::returned(low).len())); }
         for &(at, id) in &self.calls {
             if region::arity(id).is_some() { continue; }
             let (pc, jump) = wide::target(&self.code, at)?;

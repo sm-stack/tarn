@@ -64,6 +64,7 @@ impl Summary {
 
 #[derive(Default)]
 struct Edges<'a> {
+    quiet: Option<&'a mut HashMap<usize, usize>>,
     calls: HashMap<usize, Summary>,
     ways: HashMap<usize, &'a [(usize, u32)]>,
     jumps: HashMap<usize, usize>,
@@ -94,7 +95,19 @@ pub(super) fn frame(
     results: usize,
     done: &HashMap<usize, Summary>,
 ) -> Result<Summary, String> {
-    let mut edges = Edges::default();
+    measure(unit, base, inputs, results, done, None)
+}
+
+/// Record the live stack below each call before resolving its target.
+pub(super) fn measure(
+    unit: &Structured,
+    base: usize,
+    inputs: usize,
+    results: usize,
+    done: &HashMap<usize, Summary>,
+    quiet: Option<&mut HashMap<usize, usize>>,
+) -> Result<Summary, String> {
+    let mut edges = Edges { quiet, ..Edges::default() };
     for &(at, number) in &unit.calls {
         edges.calls.insert(
             wide::operand(&unit.code, at).ok_or("invalid procedure operand")?.end,
@@ -264,7 +277,7 @@ fn walk(
     inputs: usize,
     base: usize,
     returns: Option<usize>,
-    edges: Edges<'_>,
+    mut edges: Edges<'_>,
 ) -> Result<usize, String> {
     let mut seen = vec![None; code.len()];
     let mut todo = vec![(0, inputs)];
@@ -310,6 +323,7 @@ fn walk(
                 let prefix = height
                     .checked_sub(callee.inputs)
                     .ok_or("too few call arguments")?;
+                if let Some(quiet) = edges.quiet.as_mut() { quiet.insert(pc, prefix); }
                 peak = peak.max(prefix + callee.peak);
                 height = prefix + callee.results;
             } else if let Some(ways) = edges.ways.get(&pc) {
@@ -333,7 +347,7 @@ fn walk(
                     break;
                 }
             }
-            push_target = if matches!(op, 0x61 | 0x62) {
+            push_target = if matches!(op, 0x60..=0x62) {
                 let n = usize::from(op - 0x5f);
                 let bytes = code.get(pc + 1..pc + 1 + n).ok_or("truncated jump operand")?;
                 bytes.iter().fold(0usize, |v, &b| v * 256 + usize::from(b)).checked_sub(base)

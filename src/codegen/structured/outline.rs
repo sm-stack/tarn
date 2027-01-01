@@ -221,6 +221,8 @@ struct Bytes {
 /// What the pass did, for the trace of a build.
 #[derive(Default, Debug)]
 pub struct Outlined {
+    /// Separate ordered child certificates, in original source numbering.
+    pub local: String,
     pub bodies: usize,
     /// Those of them for copies that were laid out in different ways.
     pub unified: usize,
@@ -387,6 +389,59 @@ impl Structured {
         // These are ordinary shared sites, without a separate region proof.
         for (_, depth) in &mut sites { *depth %= REGION; }
         Ok(sites)
+    }
+
+    /// The position of each local call is a property of final bytecode.
+    /// Carry its site ordinal on the entry PUSH through label relocation.
+    pub(super) fn link_local(&mut self, children: &[&Structured], targets: &[usize], quiet: &mut [usize])
+        -> Result<Vec<usize>, Unshared> {
+        let mut program = Program::read(self)?;
+        self.calls.sort_unstable();
+        let mut remote = Vec::new();
+        let mut shallow = vec![usize::MAX; children.len()];
+        for (&target, &depth) in targets.iter().zip(quiet.iter()) {
+            shallow[target] = shallow[target].min(depth);
+        }
+        let mut sites = self.calls.iter();
+        for at in 0..program.steps.len() {
+            if program.steps[at].item != Item::Data(Site::Region) { continue; }
+            let &(_, number) = sites.next().ok_or("missing local call")?;
+            let Some(id) = region::update(number) else {
+                program.steps[at].item = Item::Data(Site::Remote(remote.len()));
+                remote.push(number);
+                continue;
+            };
+            let child = *targets.get(id).ok_or("invalid local site")?;
+            program.steps[at].item = Item::Data(Site::Local(child));
+            program.steps[at].above = Some(id);
+            // Postpone independent literals from the suspended tail
+            // until the resume point. This costs no bytes or spills.
+            let extra = quiet[id] - shallow[child];
+            if extra > 0 && region::results(number) == 0
+                && program.defer_tail(at, region::arity(number).ok_or("bad local arity")?, extra) {
+                quiet[id] -= extra;
+            }
+        }
+        for (i, child) in children.iter().enumerate() {
+            let mut body = Program::read(child)?;
+            for step in &mut body.steps {
+                if let Item::Data(Site::Ref(offset)) = &mut step.item {
+                    *offset += self.data.len();
+                }
+            }
+            self.data.extend_from_slice(&child.data);
+            self.exact |= child.exact;
+            program.append(Site::Local(i), body)?;
+        }
+        let mut pcs = vec![None; targets.len()];
+        for (push, id) in program.write(self)? {
+            if id == REGION { continue; }
+            let slot = pcs.get_mut(id).ok_or("unknown local call")?;
+            if slot.replace(push + 3).is_some() { return Err("duplicated local call".into()); }
+        }
+        if self.calls.len() != remote.len() { return Err("missing array stub".into()); }
+        for ((_, number), original) in self.calls.iter_mut().zip(remote) { *number = original; }
+        pcs.into_iter().map(|pc| pc.ok_or("missing local call".into())).collect()
     }
 
     /// Outline only inside the current account. Keep remote calls in
@@ -778,6 +833,20 @@ impl Program {
             step.above = depth.map(|n| REGION + n);
         }
         self.append(target, region)
+    }
+
+    // [quiet literals, literal arguments, back, entry, jump, resume].
+    // The unique incoming edge at resume must be this call's return.
+    fn defer_tail(&mut self, at: usize, args: usize, extra: usize) -> bool {
+        let Some(start) = at.checked_sub(1 + args + extra) else { return false };
+        let Some(Item::Push(back)) = self.item(at - 1) else { return false };
+        if self.item(at + 2) != Some(&Item::Dest(*back)) || self.pushes[*back].len() != 1
+            || !self.steps[start..at-1].iter().all(|s| matches!(&s.item, Item::Code(v)
+                if matches!(v.first(), Some(0x5f..=0x7f)) && v.len() == 1 + push_len(v[0]))) {
+            return false;
+        }
+        self.steps[start..at + 3].rotate_left(extra);
+        true
     }
 
     fn append(&mut self, target: Site, mut region: Program) -> Result<(), Unshared> {

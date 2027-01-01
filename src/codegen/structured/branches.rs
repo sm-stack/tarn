@@ -1089,12 +1089,14 @@ impl<'a> Emitter<'a> {
             if let LOp::Effect(crate::graph::Effect::Pass(to), ..) = self.low.ops[last] {
                 return self.pass(to, at, need, join, falls);
             }
-            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Back, ..)) {
+            if let LOp::Effect(crate::graph::Effect::Back, xs, _) = self.low.ops[last] {
                 // The exit of the last loop goes straight back to the caller.
                 // A jump to a common epilogue would be another exit of the block.
                 // A buffer region keeps the PC below the scheduled stack.
-                let slot = self.return_slot;
-                let end = slot.as_slice();
+                let mut results = xs.words();
+                results.reverse();
+                results.extend(self.return_slot);
+                let end = results.as_slice();
                 let at = self.settle(at, need, |stack| stack == end, Some(end))?;
                 self.cut("RET");
                 self.code.push(0x56);

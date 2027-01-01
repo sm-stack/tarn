@@ -1114,6 +1114,28 @@ struct ProcedureLayout {
     deployment: Option<(Vec<u8>, String)>,
 }
 
+// Local cuts and their sidecar always refer to the complete source
+// entry, even if a competing inline trial rewrote the scalar graph.
+fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Option<&codegen::Structured>,
+    redraw: bool) -> Option<ProcedureLayout> {
+    let source = &kernel.source;
+    let (built, outline, remote) = codegen::Structured::local_procedures(
+        &source.graph, &source.outputs, text, opt, inline, redraw)?;
+    let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
+    let mut words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
+    if !built.foot_tests { words.omit_foot_tests(); }
+    if !built.under.is_empty() {
+        kernel.asks_room(&built, source.graph.opens(), "local");
+        refuse_layout("local", "the local frame needs more room below a buffer".into());
+    }
+    let deployment = if let Some(plan) = remote {
+        let (witness, _) = plan.witness(&built, "").ok()?;
+        Some((plan.root, witness))
+    } else { None };
+    println!("  [local] {} bodies, {} calls", outline.bodies, outline.calls);
+    Some(ProcedureLayout { built, words, outline, deployment })
+}
+
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
 fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
@@ -1270,6 +1292,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
     remove(&sidecar);
+    remove(&format!("{outdir}/{name}.local"));
     let mut source = given_graph(path);
     let ordered = source.graph.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Effect(..)));
     let mut scalar = None;
@@ -1473,7 +1496,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             if std::path::Path::new(&sidecar).exists() { return None; }
             choose(&kernel, &sites, None)
         };
-        if let Some(chosen) = rewritten().or_else(original) {
+        let local = || {
+            let chosen = local_layout(&kernel, &text, opt, inline, deployment.is_none())?;
+            remove(&sidecar);
+            Some(chosen)
+        };
+        if let Some(chosen) = local().or_else(rewritten).or_else(original) {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));
@@ -1815,7 +1843,11 @@ fn outline_note(done: &codegen::Outlined) -> String {
 /// again without those if the checker does not follow the code.
 fn write_sites(outdir: &str, name: &str, done: Option<&codegen::Outlined>) {
     let file = |ext: &str| format!("{outdir}/{name}.{ext}");
-    match done {
+    match done.filter(|d| !d.local.is_empty()) {
+        Some(done) => write(file("local"), &done.local),
+        None => remove(&file("local")),
+    }
+    match done.filter(|d| d.local.is_empty() || !d.sites.is_empty()) {
         Some(done) => write(file("sites"), &done.sites),
         None => remove(&file("sites")),
     }

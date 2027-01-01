@@ -14,18 +14,29 @@ use crate::graph::Effect::{Back, Head, Param, Select};
 /// body even when a loop turn is emitted after its continuation.
 const RADIX: usize = 1024;
 
-pub(super) fn number(args: usize, update: Option<usize>) -> usize {
-    usize::MAX - (args + RADIX * update.map_or(0, |i| i + 1))
+pub(super) fn number(args: usize, update: Option<usize>, results: usize) -> usize {
+    usize::MAX - (args + RADIX * update.map_or(0, |i| i + 1) + RADIX * RADIX * results)
 }
 
 pub(super) fn arity(number: usize) -> Option<usize> {
     let id = usize::MAX - number;
-    (id < RADIX * RADIX).then_some(id % RADIX)
+    (id < 16 * RADIX * RADIX).then_some(id % RADIX)
 }
 
 pub(super) fn update(number: usize) -> Option<usize> {
     arity(number)?;
-    ((usize::MAX - number) / RADIX).checked_sub(1)
+    ((usize::MAX - number) / RADIX % RADIX).checked_sub(1)
+}
+
+pub(super) fn results(number: usize) -> usize {
+    (usize::MAX - number) / (RADIX * RADIX)
+}
+
+pub(super) fn returned(low: &Lowered) -> Vec<u32> {
+    low.ops.iter().find_map(|op| match op {
+        LOp::Effect(Back, xs, _) => Some(xs.words()),
+        _ => None,
+    }).unwrap_or_default()
 }
 
 /// What a caller has to know of its region.

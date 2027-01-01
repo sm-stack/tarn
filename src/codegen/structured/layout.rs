@@ -222,16 +222,24 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         IN_ARM.set(arm);
         let Ok(Laid::Whole(mut trial)) = next else { break };
         let Laid::Whole(old) = &mut best else { break };
-        if prefer_parking(&mut trial, old, opt) {
+        if prefer_parking(&mut trial, old, opt, frame.low) {
             *old = trial;
         }
     }
     Ok(best)
 }
 
-pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options) -> bool {
+pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options, low: &Lowered) -> bool {
     let price = |b: &mut Structured| {
-        let (bytes, fits) = b.inline_size(opt)?;
+        // The linker pools surviving runs with literal tables after layout.
+        // Size that exact payload without consuming the winning relocations.
+        let (bytes, fits) = if b.relocs.iter().any(|r| matches!(r.kind, RelocKind::RomTable(_) | RelocKind::InputRun { .. })) {
+            let mut linked = b.clone();
+            linked.exact |= rom::append_data(&mut linked.data, &mut linked.relocs, low).ok()?;
+            linked.inline_size(opt)?
+        } else {
+            b.inline_size(opt)?
+        };
         b.price_turns();
         let objective = Objective::gas(opt);
         let gas = u128::from(b.typical(&objective));
@@ -351,7 +359,10 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
     // with exactly that prefix so transient and nested slots follow it.
     // GenArr.inParkingWindow recognizes at most 128 new words per frame.
     // This is a ceiling for measurement, never a fixed memory charge.
-    let deep = b.ordered && (local || opt.mends) && !reserve && turn.is_none();
+    // A returning array child takes all scratch below its buffer. Do
+    // not rely on a parked invariant surviving a call inside a turn.
+    let local_costs = frame.analysis.map_or(&[][..], |a| a.local_costs.as_slice());
+    let deep = b.ordered && local_costs.is_empty() && (local || opt.mends) && !reserve && turn.is_none();
     let capacity = if reserve || deep && local && turns::crowded(low) {
         parking.unwrap_or(n.min(turns::MAX_PARKED))
     } else if deep { parking.unwrap_or(requested.len()) } else { 0 };
@@ -525,12 +536,18 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
             }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
-            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len(), update)), results));
+            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len(), update, op.more.len())), results));
         }
     };
     for (id, seq) in ops.iter_mut().enumerate() {
         for op in seq {
-            site(op, &places.number, Some(&landed), places.updates.get(&(id as u32)).copied());
+            let update = places.updates.get(&(id as u32)).copied();
+            if let Some(&gas) = update.and_then(|i| local_costs.get(i)) {
+                if matches!(op.call, Some(TailSite::Call(_))) {
+                    op.gas = gas.saturating_add(15);
+                }
+            }
+            site(op, &places.number, Some(&landed), update);
         }
     }
     let mut values = b.values() as u32;
@@ -595,8 +612,9 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         let is = |op: &LOp, j: u32| *op == LOp::Var(j) || matches!(op, LOp::Effect(crate::graph::Effect::Param(i), ..) if u32::from(*i) == j);
         let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| is(op, j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let back = fresh();
-        // A region leaves nothing.
-        let outputs: &[u32] = if direct_returns { &[] } else { &low.outputs };
+        // Back can leave freshly bound scalar results under the link.
+        let returned = direct_returns.then(|| region::returned(low));
+        let outputs = returned.as_deref().unwrap_or(&low.outputs);
         let plain = |o: u32| !matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_)) || b.pinned(o);
         let distinct = outputs.iter().all(|&o| plain(o) && outputs.iter().filter(|&&other| other == o).count() == 1);
         let results: Vec<u32> = if distinct { outputs.to_vec() } else { outputs.iter().map(|_| fresh()).collect() };
@@ -615,7 +633,7 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         results.reverse();
         permute(&mut given, opt.frame_order);
         permute(&mut results, opt.frame_order / 4);
-        if direct_returns && args <= 16 && !b.open.is_empty() {
+        if direct_returns && results.is_empty() && args <= 16 && !b.open.is_empty() {
             // A returning buffer may use the entire spill pool. Keep
             // its PC below the scheduled stack for the whole region.
             under_args = args;

@@ -1153,8 +1153,29 @@ fn a_crowded_loop_can_reload_calldata_without_a_spill_schedule() {
 }
 
 #[test]
+fn parking_counts_the_pending_literal_table_including_its_last_zero() {
+    let (low, _, mut old) = laid("W 0\neffect Data(65,66,67,0) - 0\neffect Return 1 1\nO 2\n");
+    let limit = old.linked().len();
+    assert_eq!(limit, old.code.len() + 4);
+    // Rewind to the point before append_data and link_rom.
+    old.data.clear();
+    old.refs.clear();
+    old.exact = false;
+    old.relocs[0].kind = RelocKind::RomTable(0);
+    let mut trial = old.clone();
+    trial.code.push(0);
+    old.gas += 100;
+    let mut opt = Options { witness_limit: limit, byte_gas: 0, ..Default::default() };
+    assert!(trial.inline_size(&opt).unwrap().1);
+    assert!(!layout::prefer_parking(&mut trial, &mut old, &opt, &low));
+    opt.witness_limit += 1;
+    assert!(layout::prefer_parking(&mut trial, &mut old, &opt, &low));
+    assert!(trial.data.is_empty() && old.data.is_empty());
+}
+
+#[test]
 fn cheaper_parking_must_fit_after_linking_and_marking() {
-    let (_, _, mut old) = laid("W 0\neffect Return - 0\nO 1\n");
+    let (low, _, mut old) = laid("W 0\neffect Return - 0\nO 1\n");
     old.whole.turns.clear();
     old.code = vec![0x5f, 0x5f, 0xf3];
     let mut trial = old.clone();
@@ -1162,7 +1183,7 @@ fn cheaper_parking_must_fit_after_linking_and_marking() {
     trial.code.push(0);
     let opt = Options { image: 2, byte_gas: 0, ..Options::default() };
     let wins = |trial: &mut Structured, limit, marked| {
-        layout::prefer_parking(trial, &mut old.clone(), &Options { witness_limit: limit, marked, ..opt })
+        layout::prefer_parking(trial, &mut old.clone(), &Options { witness_limit: limit, marked, ..opt }, &low)
     };
     assert!(wins(&mut trial, 6, false));
     assert!(!wins(&mut trial, 5, false));

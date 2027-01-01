@@ -523,7 +523,7 @@ impl<'a> Builder<'a> {
                     // The emitter settles the stack there (`structured/turns.rs`).
                     Next(_) | Quit(_) => {}
                     // An argument lies on the stack, and `Back` is the end of the frame.
-                    Param(_) | Back => {}
+                    Param(_) | Back | LocalResult(_) => {}
                     // As a call of a function: the first argument on top, then
                     // the return address.
                     Enter => {
@@ -531,6 +531,16 @@ impl<'a> Builder<'a> {
                         self.emit(ops, &args, false, false, None, 0, 15 + self.region.map_or(0, |r| r.gas), None);
                         let call = ops.last_mut().unwrap();
                         call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
+                        // The ordered result markers have no EVM instruction.
+                        // All of them become available at the return JUMPDEST.
+                        for (i, op) in self.low.ops[id + 1..].iter().enumerate() {
+                            let LOp::Effect(LocalResult(k), _, Some(pred)) = *op else { break };
+                            if usize::from(k) != i || pred as usize != id + i || i >= 15 {
+                                return Err("invalid local result order".into());
+                            }
+                            call.more.push((id + 1 + i) as u32);
+                        }
+                        call.more.reverse();
                         call.call = Some(TailSite::Call(u32::MAX));
                     }
                     Head => self.enter_turns(id, ops),
