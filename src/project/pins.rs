@@ -411,7 +411,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "e502a7b84fee27baf56644df6b85c4f6ccd600dd827a9425f7e506d864e4041e",
+        "870370a04137f60919a397d5c377e9c77a593d01c15a954ef208e3d64b27835b",
         HashOnly,
     ),
     (
@@ -486,7 +486,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Arms",
-        "70d1ed00e9684e04f3fa0ddda9fd13ce2db275be259fba9b920a1432da4fd7b4",
+        "373e38cf20e813f1bf7876525151ac34346dbefe6249f363c4187cf206bf1c24",
         HashOnly,
     ),
     (
@@ -501,12 +501,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Entry",
-        "891dd4e669422a80c8be2d05c21fca86fe527d36256037e876487ad93ac31603",
+        "f7c5603db09913343ef628f10eb2333b201e373a89801717bd5b80026f3f6745",
         HashOnly,
     ),
     (
         "Tx/Reader/Link",
-        "b8cd2499421744edc10fe0713e6b56c37ebc00cc01592c5ac7af787348067570",
+        "2ac031f3d9497ea6c6b86e9464e55c4b3b4e0c1790aa1d30eca34902caab52cb",
         HashOnly,
     ),
     (
@@ -516,12 +516,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader/Specialize",
-        "15b701b9862df0cf23a3aba8f2de2b35f3282e659b86afa72716efcb0c95014b",
+        "a971c8025f70f216b38443677ce4e50225462af66bfbf63ba245db7358685c23",
         HashOnly,
     ),
     (
         "Tx/Reader/Staged",
-        "7e5a260a6b1627c5dff4fed590da720d415746a6742ecac2b6c500bcd818e916",
+        "8852fe41b66b9560d0810ba6b2e6dc483c34ba837541579aea1a55e7181950f9",
         HashOnly,
     ),
     (

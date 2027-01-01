@@ -351,6 +351,20 @@ def DAG.codeWord (_ : Nat) : Tx Nat := pure 0
 
 namespace Link
 
+/-- The source value of a procedure argument. Keep it opaque to the
+    reader's closed tests, but transparent to the kernel. -/
+@[irreducible] def held (_h _s _i x : Nat) : Nat := x
+
+theorem held_eq (h s i x : Nat) : held h s i x = x := by unfold held; rfl
+
+theorem held_lt (h s i x : Nat) (hx : x < W) : held h s i x < W := by
+  rw [held_eq]
+  exact hx
+
+/-- Hold both symbolic naturals and words whose bound is already known.
+    In either case the continuation gets precisely the argument. -/
+def parameter {α : Type} (x : α) : Tx α := pure x
+
 abbrev Entry := Tx (List Nat)
 
 def test (p : Prop) [Decidable p] := if p then 1 else 0

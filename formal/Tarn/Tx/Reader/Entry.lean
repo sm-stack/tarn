@@ -472,8 +472,9 @@ private def localAction (name : Name) : MetaM Unit := do
       r.mkEqTrans (← memory.mkEqTrans (← passes.mkEqTrans cells))
     let fn ← mkLambdaFVars xs r.expr
     let arms ← reifyAction name fn xs.size
-    let (raw,_,_) ← IO.ofExcept (DAG.lowerProgram arms xs.size)
-    let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := xs.size))
+    let (raw,_,sites) ← IO.ofExcept (DAG.lowerProgram arms xs.size)
+    let result ← IO.ofExcept (DAG.Tidying.guess raw (arity := xs.size)
+      (parameters := sites.filterMap DAG.WordSite.parameter?))
     declareBody name xs.size raw result.entry result.tidy
     let inputs := natList xs.toList
     let first := name ++ `source

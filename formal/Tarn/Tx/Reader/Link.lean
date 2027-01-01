@@ -862,7 +862,8 @@ private def linkEffect (go : Recur) (cd hash eq : Expr) (lists : Lists) (s src e
   let read ← withTransparency .all <| whnf (mkApp2 a cd s)
   unless read.isAppOf ``RunWith.pure do throwError "expected a read, got {read}"
   let next := k.beta #[read.appFn!.appArg!]
-  let h ← descend go lists s (if a.isAppOfArity ``Link.named 1 then next.replace value? else next) run
+  let named := a.isAppOfArity ``Link.named 1 || a.isAppOfArity ``Link.parameter 2
+  let h ← descend go lists s (if named then next.replace value? else next) run
   return mkAppN (mkConst ``Link.passed) #[e.getArg! 2,cd,s,a,read.appFn!.appArg!,k,← mkEqRefl read,(← inferType h).appArg!,h]
 
 /-- Link one bind at a time. The rule's premise supplies the exact next
@@ -1013,12 +1014,11 @@ private def atContinuation (env : Environment) (methods : Simp.Methods) (e : Exp
 private def openCall (env : Environment) (methods : Simp.Methods) (e : Expr) : Simp.SimpM Simp.Step := do
   let some n := actionCall? env e | methods.post e
   let args := e.getAppArgs
-  if e.isAppOf (n ++ `body) then
-    return .visit {expr := (← delta? e).getD e}
+  let body ← FromPure.holdArguments n (← get).numSteps args (← getConstInfo (n ++ `body)).value!
+  if e.isAppOf (n ++ `body) then return .visit {expr := body}
   let site := mkAppN (mkConst (n ++ `call_eq)) args
   let inline := mkAppN (mkConst (n ++ `link0)) args
-  let body := mkAppN (mkConst (n ++ `body)) args
-  return .visit {expr := (← delta? body).getD body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
+  return .visit {expr := body, proof? := some (← mkEqTrans (← mkEqSymm site) inline)}
 
 /-- Check the conversion of each array procedure once at symbolic
     bounded inputs. A helper requiring extra facts from its particular
@@ -1101,7 +1101,8 @@ def projectRegion (space : Name) (xs : Array Expr) (lhs : Expr) (r : Simp.Result
       if let some h := env.find? (n ++ `handoff) then
         if e.getAppNumArgs == h.type.getNumHeadForalls then
           if env.contains (n ++ `words_eq) then return .continue
-          if let some body ← delta? e then return .visit {expr := body}
+          let f ← getConstInfo (n ++ `continuation)
+          return .visit {expr := ← FromPure.holdArguments n (← get).numSteps e.getAppArgs f.value!}
     atContinuation env methods e
   let (expanded,_) ← Simp.main r.expr ctx (methods := {methods with pre, post := openCall env methods})
   return {expr := expanded.expr,proof? := some (← mkEqTrans (mkAppN (mkConst checked) xs) (← expanded.getProof))}
@@ -1140,8 +1141,8 @@ def linkView (name : Name) (ctx : Simp.Context) (methods : Simp.Methods) : MetaM
 
 /-- Normalize the helper at symbolic arguments. The generated equation is
     used at each call under bind, including calls within a loop turn. -/
-def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods) :
-    MetaM Name := do
+def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (methods : Simp.Methods)
+    (hold : Option (Nat × (Name → MetaM Bool)) := none) : MetaM Name := do
   let info ← getConstInfo helper
   let space := entry ++ `procedures ++ helper
   let link := space ++ `link0
@@ -1166,6 +1167,10 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     let h ← recordHelper space xs lhs r action
     if handoff then
       linkArray space xs type.appArg! r.expr ctx methods
+      if let some (id,large) := hold then
+        if ← large space then
+          addDecl (.defnDecl {name := space ++ `heldId, type := mkConst ``Nat,
+                              value := mkRawNatLit id, levelParams := [], hints := .regular 0, safety := .safe})
     return h
 
 end Tarn.Read

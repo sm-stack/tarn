@@ -69,10 +69,49 @@ private def sourceStage (env : Environment) (name : Name) : Option Name :=
 
 private def checkpoint (name pass : Name) := name ++ `checkpoint ++ pass
 
+private def heldThreshold := 512
+
+/-- Count static applications, including those reached through another
+    opened definition. Two visits suffice, even for a diamond. A loop
+    contributes its body once, independent of its trip count. -/
+def repeatedHelpers (env : Environment) (root : Name) (opened : NameSet) : NameSet := Id.run do
+  let mut once : NameSet := {}
+  let mut twice : NameSet := {}
+  let mut todo := [root]
+  while let name :: rest := todo do
+    todo := rest
+    if twice.contains name then continue
+    if once.contains name then twice := twice.insert name else once := once.insert name
+    let some (.defnInfo info) := env.find? name | continue
+    let mut terms := [(info.value,0)]
+    while let (e,arity) :: tail := terms do
+      terms := tail
+      match e with
+      | .app f x => terms := (f,arity+1) :: (x,0) :: terms
+      | .letE _ _ x b _ => terms := (x,0) :: (b,arity) :: terms
+      | .lam _ _ b _ | .proj _ _ b => terms := (b,0) :: terms
+      | .mdata _ b => terms := (b,arity) :: terms
+      | .const n _ =>
+        if opened.contains n && (env.find? n).any (·.type.getNumHeadForalls ≤ arity) then
+          todo := n :: todo
+      | _ => pure ()
+  return twice
+
+private def isTurn (x : Expr) : Bool :=
+  x.isAppOfArity ``Link.loop 5 || x.isAppOfArity ``Link.filled 5
+
+/-- Use the same lowered body as the source-stage cost model. Some
+    handoffs require the caller's range facts and have no words equation. -/
+def substantial (space : Name) : MetaM Bool := do
+  let env ← getEnv
+  let some f := env.find? (space ++ `words) <|> env.find? (space ++ `continuation) | return false
+  let body := f.value!
+  return (body.find? isTurn).isSome || (← body.numObjs) ≥ heldThreshold
+
 private def largeSource (e : Expr) : MetaM Bool := do
   let env ← getEnv
   let size ← IO.mkRef (← (ShareCommon.shareCommon' e).numObjs)
-  let loops (x : Expr) := x.isAppOfArity ``Link.loop 5 || x.isAppOfArity ``Link.filled 5
+  let loops := isTurn
   let count ← IO.mkRef 0
   -- A named procedure has one word proof, but the enclosing buffer
   -- still visits the turns at each call until its layout is fixed.

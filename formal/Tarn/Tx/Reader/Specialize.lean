@@ -606,6 +606,9 @@ private partial def wordProjection (x : Expr) : MetaM (Option Expr) := do
   return some ((← getConstInfo name).value!.beta x.getAppArgs)
 
 private partial def carryBound (x : Expr) : MetaM (Option Expr) := do
+  if x.isAppOfArity ``Link.held 4 then
+    let some h ← carryBound x.appArg! | return none
+    return some (mkApp (mkAppN (mkConst ``Link.held_lt) x.getAppArgs) h)
   if let some y ← wordProjection x then return ← carryBound y
   if x.isAppOfArity ``_root_.ite 5 then
     let some a ← carryBound (x.getArg! 3) | return none
@@ -784,7 +787,7 @@ private def foldMask (e : Expr) : MetaM (Option Simp.Result) := do
   unless cond.isAppOfArity ``weq 2 do return none
   let f ← withLocalDeclD `b (mkConst ``Nat) fun b =>
     mkLambdaFVars #[b] (e.replace fun t => if t == cond then some b else none)
-  if f.hasFVar || f.hasMVar then return none
+  if f.hasFVar || f.hasMVar || (f.find? (·.isConstOf ``Link.held)).isSome then return none
   let a := f.beta #[mkNatLit 0]
   let b := f.beta #[mkNatLit 1]
   let some x := (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} a)).rawNatLit? | return none
@@ -808,7 +811,7 @@ private def choiceAction (e : Expr) : MetaM (Option Simp.Result) := do
   let some q := a.find? ready | return none
   unless ← Joining.isEntry (← inferType e) do return none
   let c := q.getArg! 0
-  if !c.hasFVar && !c.hasMVar then
+  if !c.hasFVar && !c.hasMVar && (c.find? (·.isConstOf ``Link.held)).isNone then
     let v ← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} c)
     if let some k := v.rawNatLit? then
       let chosen := q.getArg! (if k == 0 then 2 else 1)
@@ -1287,6 +1290,8 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
           if procedures.contains c then deps := deps.push c
           else if localDefs.contains c then todo := c :: todo
       return deps
+    let repeated := if lifted && !procedures.isEmpty then repeatedHelpers env name localDefs else {}
+    let mut heldId := 0
     let mut pending := procedures.toList.map fun n => (n, dependencies n)
     while !pending.isEmpty do
       let ready := (← links.get)
@@ -1303,7 +1308,10 @@ def specializeWith (name : Name) (decls rulesABI : Array Name) (methods : Array 
         -- Array handoffs stay named through the caller scalar pass.
         -- Expose ROM and other delayed reads in the owning procedure.
         let own := lifted && arrayInterface (← getConstInfo helper).type
+        let hold := own && repeated.contains helper
         let link ← linkHelper name helper lifted (if own then scalarCtx else closed) {base with post := bodyPost}
+          (if hold then some (heldId,substantial) else none)
+        if (← getEnv).contains (link.getPrefix ++ `heldId) then heldId := heldId + 1
         if !valueHelpers.contains helper then
           if lifted then action link.getPrefix
           else

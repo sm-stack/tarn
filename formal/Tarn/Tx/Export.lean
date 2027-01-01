@@ -29,12 +29,20 @@ structure WordSite where
   procedure : Nat
   args : List Nat
   results : List Nat
+  /-- For an array parameter, the site and scalar ordinal. The single
+      argument is its caller row, with no word procedure to instantiate. -/
+  held : Option (Nat × Nat) := none
+
+def WordSite.parameter? (site : WordSite) : Option Nat :=
+  site.held.bind fun _ => site.args.head?
 
 def WordSite.move (site : WordSite) (f : Nat → Option Nat) : Option WordSite := do
   return {site with args := ← site.args.mapM f, results := ← site.results.mapM f}
 
 def WordSite.line (site : WordSite) : String :=
-  "PROC " ++ " ".intercalate ((site.procedure :: site.args.length :: site.args ++ site.results).map toString)
+  if let some (s,i) := site.held then
+    s!"PROC HELD {site.procedure} {s} {i} {site.args.headD 0}"
+  else "PROC " ++ " ".intercalate ((site.procedure :: site.args.length :: site.args ++ site.results).map toString)
 
 /-- A scalar procedure has local numbering. Its initial slots are the
     parameters, and its outputs may refer directly to parameters. -/
@@ -51,6 +59,8 @@ set_option genSizeOfSpec false in
 private structure Emission where
   procedures : Array WordProcedure := #[]
   sites : Array WordSite := #[]
+  parameters : Std.HashSet Nat := {}
+  nextSite : Nat := 0
   nodes : Array Kernel.Node := #[]
   /-- Value numbering for the arithmetic inside an open table. Effect
       nodes have distinct identifiers, including every load and loop input. -/
@@ -210,6 +220,7 @@ def peekCount := 23
 def pokeCount := 24
 def sliceCount := 25
 def probeCount := 26
+def heldCount := 27
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -627,14 +638,15 @@ private partial def indexes (kind : Nat) : Ap → Bool
     checker follows at most four such additions back to the table base. -/
 private def cellAddress (ground fuel x : Nat) : Emit Nat := do
   let ns := (← get).nodes
-  if let some (.num a) := ns[x]? then
+  let parameters := (← get).parameters
+  if let some (.num a) := ns[x]?.filter (fun _ => !parameters.contains x) then
     -- The layout may raise this table after discovering spill slots.
     -- An absolute address must move independently of equal scalar literals.
     if let some (.num b) := ns[ground]? then return ← node (.num (wadd (wshl 5 a) b))
     return ← scalarNode (.op .add [← scalarNode (.num (wshl 5 a)),ground])
   if let fuel+1 := fuel then
     if let some (.op .add [j,d]) := ns[x]? then
-      if let some (.num n) := ns[d]? then
+      if let some (.num n) := ns[d]?.filter (fun _ => !parameters.contains d) then
         let prev ← cellAddress ground fuel j
         return ← scalarNode (.op .add [prev,← scalarNode (.num (wshl 5 n))])
   let far ← scalarNode (.op .shl [← scalarNode (.num 5),x])
@@ -682,7 +694,7 @@ private def callWords (ctx : Trie Nat) (f : Nat) (xs : List Val) (ks : List Bool
     let some id := ids[i]? | throw s!"missing result of {proc.name}"
     pure id
   let sites := proc.sites.filterMap fun site => site.move fun i => ids[i]?
-  modify fun g => {g with sites := (g.sites.push ⟨f,args,results⟩) ++ sites}
+  modify fun g => {g with sites := (g.sites.push {procedure := f,args,results}) ++ sites}
   let mut result := ctx
   for id in results, j in [slot:slot+ks.length] do
     result := result.put (j+1) j id
@@ -739,6 +751,18 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
       let ctx := (i::vars).zip ((ids.headD 0)::ids) |>.foldl (fun t (i,j) => t.put (i+1) i j) ctx
       let (r,p) ← graph stays done ctx rest
       return (r,.code a off ids p)
+    if let (.log,[.num marker,.num h,.num _,.num arg,x]) := (op,xs) then
+      if marker == heldCount then
+        -- A nested definition can be opened repeatedly. Number each
+        -- instance at its first argument in the final caller traversal.
+        let j ← match x with
+          | .num c => node (.num c)
+          | _ => scalar ctx x
+        let g ← get
+        let nextSite := g.nextSite + (arg == 0).toNat
+        let site : WordSite := {procedure := h, args := [j], results := [], held := some (nextSite-1,arg)}
+        set {g with nextSite, sites := g.sites.push site, parameters := g.parameters.insert j}
+        return ← graph stays done (ctx.put (i+1) i j) rest
     if let some x := pureRead op xs then
       let j ← scalar ctx x
       return ← graph stays done (ctx.put (i+1) i j) rest
@@ -1502,7 +1526,16 @@ def lowerBodies (procedures : Array WordProcedure) (body : Arms) (arity := 0) :
   -- Once more where a hash would write over a buffer.
   let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
     emit.run {state with least := first.2.bases}
-  return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩,g.sites)
+  -- Entry is also the input to a standalone proof replay. Keep the
+  -- parameter references there, past the terminal effect, in site order.
+  let mut nodes := g.nodes
+  let mut lines := g.lines
+  for site in g.sites do
+    if let some j := site.parameter? then
+      let mark := Tidying.parameterMark j
+      nodes := nodes.push mark
+      lines := lines.push (← exportKernelNode mark)
+  return (⟨nodes.toList,p⟩,⟨P, [], lines.toList, [out], []⟩,g.sites)
 
 def lowerProgram (body : Arms) (arity := 0) : Except String (Entry × Tarn.Graph × Array WordSite) := do
   match body with

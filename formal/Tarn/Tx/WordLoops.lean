@@ -38,6 +38,8 @@ private theorem chooseBound (c a b : Nat) (ha : a < W) (hb : b < W) :
 
 partial def wordBound (v : Expr) : MetaM Expr := do
   let v := unpair v (some (← getEnv))
+  if v.isAppOfArity ``Link.held 4 then
+    return mkApp (mkAppN (mkConst ``Link.held_lt) v.getAppArgs) (← wordBound v.appArg!)
   if let some n := v.getAppFn.constName? then
     -- Only unfold a named procedure to construct its range proof.
     -- Its application stays intact in the loop and in the source graph.
@@ -242,10 +244,44 @@ private def Pending.cut (pending : IO.Ref Pending) (body : Expr) : MetaM Bool :=
   pending.set (if full then {} else ⟨turns,nodes⟩)
   return full
 
+/-- Give each scalar an explicit pure binding before beta reduction.
+    The body sees a variable even in passes that use kernel reduction.
+    Site numbers are local to this definition until the exporter opens
+    nested definitions in the caller's numbering. -/
+def holdArguments (space : Name) (site : Nat) (args : Array Expr) (body : Expr) : MetaM Expr := do
+  let some id := (← getEnv).find? (space ++ `heldId) | return body.beta args
+  let mut slots := #[]
+  let mut t := (← getConstInfo (space ++ `link0)).type
+  for j in [:args.size] do
+    unless t.isForall do break
+    if t.bindingDomain!.isConstOf ``Nat then slots := slots.push j
+    t := t.bindingBody!
+  -- A direct table write may need the word bound. Keep it on the
+  -- binder without exposing the literal to the continuation. During
+  -- symbolic linking a natural can still lack a bound.
+  let mut inputs := #[]
+  let uint := mkConst ``Domain.uint
+  for j in slots do
+    let a := mkApp4 (mkConst ``Link.held) id.value! (mkRawNatLit site) (mkRawNatLit inputs.size) args[j]!
+    if let some bound ← observing? (wordBound a) then
+      inputs := inputs.push (mkConst ``U256,mkApp3 (mkConst ``Word256.mk) uint a bound)
+    else inputs := inputs.push (mkConst ``Nat,a)
+  withLocalDeclsDND (inputs.map fun (t,_) => (`parameter,t)) fun xs => do
+    let mut actual := args
+    for j in slots, x in xs, (t,_) in inputs do
+      let y := if t.isConstOf ``Nat then x else mkApp2 (mkConst ``Word256.val) uint x
+      actual := actual.set! j y
+    let mut result := body.beta actual
+    for i in (List.range slots.size).reverse do
+      let (t,a) := inputs[i]!
+      let k ← mkLambdaFVars #[xs[i]!] result
+      result ← mkAppM ``Bind.bind #[mkApp2 (mkConst ``Link.parameter) t a,k]
+    return result
+
 /-- Preserve the caller's table as an array of bounded words. The
     typed equation applies before lowering the continuation, including
     calls reached through the result of a preceding loop. -/
-private def arrayCall (e : Expr) : MetaM (Option Simp.Result) := do
+private def arrayCall (site : Nat) (e : Expr) : MetaM (Option Simp.Result) := do
   let some (.str n "continuation") := e.getAppFn.constName? | return none
   let env ← getEnv
   let some linked := env.find? (n ++ `words_eq) | return none
@@ -265,7 +301,7 @@ private def arrayCall (e : Expr) : MetaM (Option Simp.Result) := do
       args := args.push x
     t := t.bindingBody!
   let h ← mkEqTrans aligned (mkAppN (mkConst linked.name) args)
-  return some {expr := f.value!.beta args, proof? := some h}
+  return some {expr := ← holdArguments n site args f.value!, proof? := some h}
 
 private theorem sameWord (x y : Nat) (a : x < W) (b : y < W) (eq : x = y) :
     (⟨x,a⟩ : U256) = ⟨y,b⟩ := by subst y; rfl
@@ -274,8 +310,11 @@ private partial def lower (check : Expr → MetaM Expr) (pending : IO.Ref Pendin
   let base := Simp.mkDefaultMethodsCore #[]
   let pre (e : Expr) : Simp.SimpM Simp.Step := do
     if let some (.str n "continuation") := e.getAppFn.constName? then
-      if let some r ← arrayCall e then return .visit r
+      if let some r ← arrayCall (← getThe Simp.State).numSteps e then return .visit r
       if (← getEnv).contains (n ++ `handoff) then
+        let f ← getConstInfo (n ++ `continuation)
+        if e.getAppNumArgs == f.type.getNumHeadForalls then
+          return .visit {expr := ← holdArguments n (← getThe Simp.State).numSteps e.getAppArgs f.value!}
         if let some body ← delta? e then return .visit {expr := body}
     -- Rebuild dependent bounds at the new value. Transporting the old
     -- proof along a table read would retain that read after the memory
