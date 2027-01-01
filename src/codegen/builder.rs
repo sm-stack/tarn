@@ -207,7 +207,7 @@ impl<'a> Builder<'a> {
             ptr: n as u32 + 1,
             ptr_next: n as u32 + 2,
             loaded: vec![false; n],
-            pin: !opt.remat
+            pin: opt.pin_wide
                 && !(opt.bare && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))))
                 && !(opt.cascade && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)))),
             columns: HashMap::new(),

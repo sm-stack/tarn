@@ -37,6 +37,9 @@ pub struct Options {
     pub hot_frames: [Option<usize>; 16],
     /// Try keeping a repeated wide literal on the stack within a segment.
     pub pin: bool,
+    /// Keep repeated wide literals across the frame, independently of
+    /// splitting cheap live ranges within a pressure schedule.
+    pub pin_wide: bool,
     /// Reuse the next count as a descending index in straight turns.
     pub fuse_count: bool,
     /// Price alternative backedge orders locally on leaf loops.
@@ -244,6 +247,7 @@ impl Default for Options {
             deep_operands: false,
             bounded_joins: false,
             pin: false,
+            pin_wide: true,
             literal_turns: false,
             hot: false,
             counted_return: false,
@@ -444,14 +448,14 @@ pub(super) fn arm_options(opt: &Options) -> [Options; 4 * FORMS] {
 }
 
 fn forms(opt: &Options) -> [Options; FORMS] {
-    let plain = Options { pressure: false, remat: false, ..*opt };
+    let plain = Options { pressure: false, remat: false, pin_wide: true, ..*opt };
     [
         *opt,
         plain,
         Options { strict: true, ..plain },
         Options { max_swap: WIDE_SWAP, ..plain },
-        Options { pressure: true, remat: true, ..*opt },
-        Options { pressure: true, remat: false, ..*opt },
+        Options { pressure: true, remat: true, pin_wide: false, ..*opt },
+        Options { pressure: true, remat: false, pin_wide: true, ..*opt },
         Options { max_moves: 3, max_swap: WIDE_SWAP, ..*opt },
         Options { max_moves: 4, max_swap: WIDE_SWAP, slack: opt.slack + 1, beam: 2 * opt.beam, ..*opt },
     ]

@@ -755,7 +755,7 @@ impl Kernel {
             // The scout has no layout with words below the buffers either.
             if under { enough(None); }
             let raised = |built: &codegen::Structured| price(built) + built.under.iter().map(|raise| 3 * raise.words as u128 * opt.runs as u128).sum::<u128>();
-            let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, shapes: opt.shapes && !fewest, ..*opt };
+            let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, pin_wide: !fewest && opt.pin_wide, shapes: opt.shapes && !fewest, ..*opt };
             let what = match (under, fewest) {
                 (false, _) => "with the fewest words at a time",
                 (true, false) => "with words below the buffers",
@@ -1182,7 +1182,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
         if let Some(profile) = &kernel.profile {
             analysis = analysis.with_profile(profile, &kernel.source.graph, shared);
         }
-        let search = codegen::Options { pressure: true, remat: true, shapes: false, under: true, hot: true, ..*opt };
+        let search = codegen::Options { pressure: true, remat: true, pin_wide: false, shapes: false, under: true, hot: true, ..*opt };
         // A call consumes its operands together. Schedule their reads
         // as a group as well as trying the pressure-first layout.
         // Price both with the same heat, including the caller.

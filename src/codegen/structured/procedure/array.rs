@@ -278,7 +278,7 @@ fn unit(projection: &Projection, opt: &Options) -> Result<Structured, LayoutErro
 
 fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, LayoutError> {
     let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
-    schedule(projection, targets, order.as_ref())?.emit(opt, true)
+    schedule(projection, targets, order.as_ref())?.emit(opt, true, false)
 }
 
 struct Schedule {
@@ -319,13 +319,14 @@ fn schedule(projection: &Projection, targets: &HashMap<u32, usize>, order: Optio
 }
 
 impl Schedule {
-    fn emit(&self, opt: &Options, remat: bool) -> Result<Structured, LayoutError> {
+    fn emit(&self, opt: &Options, remat: bool, pin_wide: bool) -> Result<Structured, LayoutError> {
         let options = Options {
             places: opt.places.max(16),
             deep_operands: true,
             bounded_joins: true,
             pressure: true,
             remat,
+            pin_wide,
             shapes: false,
             under: true,
             ..*opt
@@ -355,10 +356,20 @@ fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Str
     };
     let first = prepare(order.as_ref())?;
     let graph = order.as_ref().and_then(|_| prepare(None));
-    let mut trials = vec![(&first, false)];
-    if let Some(g) = &graph { trials.extend([(g, true), (g, false)]); }
-    let results = first.analysis.ordered_trials(&trials, Analysis::workers(), |&(s, remat)| {
-        let frame = s.emit(opt, remat).ok()?;
+    let mut trials = vec![(&first, false, true)];
+    if let Some(g) = &graph { trials.extend([(g, true, false), (g, false, true)]); }
+    // Keep the original ties. A pinned literal can survive even when
+    // other values are cheaper to recompute within a long stretch.
+    for s in std::iter::once(&first).chain(graph.as_ref()) {
+        // Leave use counting to the emitter. A second Builder here would
+        // allocate graph-sized tables just to check eligibility.
+        if !opt.bare && s.analysis.low().ops.iter().any(|op|
+            matches!(op, LOp::Num(c) | LOp::Const(c) if c.byte_len() >= 8)) {
+            trials.push((s, true, true));
+        }
+    }
+    let results = first.analysis.ordered_trials(&trials, Analysis::workers(), |&(s, remat, pin)| {
+        let frame = s.emit(opt, remat, pin).ok()?;
         Some((frame.hot_cost(opt), frame))
     });
     let winner = results.into_iter().flatten().min_by_key(|r| r.0).filter(|r| r.0 < previous);
@@ -1182,6 +1193,38 @@ mod tests {
     }
 
     #[test]
+    fn a_rematerializing_array_schedule_can_pin_wide_literals() {
+        // A repeated literal is independent of the short ranges in the
+        // arithmetic following the buffer read.
+        let literal = "123456789abcdef0123456789abcdef1";
+        let mut text = format!("W 0\nU 1\nU 60\neffect Open(96) -\neffect ZeroWords 3 1 2\n\
+            effect Put 4 2 0\neffect Peek 5 2\nU {literal}\n");
+        let mut v = 6;
+        for i in 0..9 {
+            text += &format!("wmul {v} 7\nwadd {} 0\n", 8 + i * 2);
+            v = 9 + i * 2;
+        }
+        text += &format!("effect Return 6 {v}\nO {}\n", v + 1);
+        let src = crate::graph::parse(&text);
+        let g = &src.graph;
+        let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
+        let s = schedule(&p, &HashMap::new(), None).unwrap();
+
+        let inline = s.emit(&options(), true, false).unwrap().linked();
+        let pinned = s.emit(&options(), true, true).unwrap().linked();
+        let copies = |code: &[u8]| evmrun::to_hex(code).matches(literal).count();
+        assert_eq!((copies(&inline), copies(&pinned)), (9, 1));
+        assert!(pinned.len() < inline.len());
+        for n in [0u64, 7, u64::MAX] {
+            let data = U256::from(n).to_be_bytes::<32>();
+            let run = |code: &[u8]| evmrun::World::new(code).call(&data);
+            let (before, after) = (run(&inline), run(&pinned));
+            assert_eq!((before.error, after.error), (None, None));
+            assert_eq!(before.output, after.output);
+        }
+    }
+
+    #[test]
     fn array_schedules_keep_the_first_minimum_and_require_a_strict_win() {
         // The add precedes the test but only one arm needs its value.
         let src = crate::graph::parse("W 0\nU 1\nwadd 0 1\nU 60\neffect Open(96) -\n\
@@ -1194,7 +1237,7 @@ mod tests {
         for order in [Some(&first), None] {
             let schedule = schedule(&p, &HashMap::new(), order).unwrap();
             for remat in [true, false] {
-                trials.push(schedule.emit(&opt, remat).unwrap());
+                trials.push(schedule.emit(&opt, remat, !remat).unwrap());
             }
         }
         let old = unit(&p, &opt).unwrap();

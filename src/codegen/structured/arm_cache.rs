@@ -509,11 +509,10 @@ impl<'a> Emitter<'a> {
         let choices = Choices::take(&mut schedule);
         let mut start = at.clone();
         start.cost = 0;
-        // Frame remat affects pinning. Other scheduling decisions are
+        // Frame pinning is independent of remat. Scheduling decisions are
         // already represented by the effective form and the live state.
         let mut frame = options(*original);
         Choices::take(&mut frame);
-        frame.remat = original.remat;
         frame.pressure = false;
         let key = Key {
             frame, schedule, sweeps: self.sweeps, selector: self.heat.active,
