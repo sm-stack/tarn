@@ -295,3 +295,22 @@ run_cmd
     if (← Lean.getEnv).contains (`Test.Tx.Parts ++ name) then throwError "{name} is not needed"
 
 end Test.Tx.Parts
+
+namespace Test.Tx.Parts.FollowCut
+open Tarn.Tx.DAG Lean
+
+-- Force a cut between two log steps. The kernel checks the saved Seen
+-- literal both at its declaration and when checking the next step.
+run_cmd do
+  let a : Entry := ⟨[.num 0, .word 0, .wvar 2, .wvar 3, .wvar 4], .log [1] [] (.log [1] [] (.finish [1]))⟩
+  let r ← IO.ofExcept (Tidying.find a)
+  let m := r.tidy.paired a r.entry
+  Sharing.literal `original (mkConst ``Entry) (toExpr a)
+  Sharing.literal `result (mkConst ``Entry) (toExpr r.entry)
+  Sharing.literal `tidy (mkConst ``Tidy) (toExpr r.tidy)
+  Sharing.literal `both (mkConst ``Match) (toExpr m)
+  discard <| followed (mkIdent `both) (mkIdent `tidy) (mkIdent `original) (mkIdent `result)
+    m r.tidy a r.entry 1
+
+example : (tidyAt0 : Seen).walked = 0 := rfl
+end Test.Tx.Parts.FollowCut

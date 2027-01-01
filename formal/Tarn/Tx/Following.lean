@@ -25,10 +25,6 @@ def Plan.singlePass : Flow → Plan → Plan
   | .alias _ _ p, .step a b s n o => .step a b s (singlePass p n) o
   | _, pl => pl
 
-private def seenExpr (st : Seen) : Expr :=
-  mkAppN (mkConst ``Seen.mk) #[toExpr st.seen,toExpr st.done,toExpr st.top,toExpr st.tip,toExpr st.yes,toExpr st.no,
-    toExpr st.caps,toExpr st.same]
-
 open Obligation
 
 /-- How many steps a part has of an entry with so many steps and nodes: `limit`,
@@ -48,7 +44,7 @@ partial def followed (match_ tidy first second : Ident) (m : Match) (t : Tidy) (
   let known (st : Seen) : CommandElabM Term := do
     let j ← count.modifyGet fun (i,j) => (j,(i,j+1))
     let name := Name.mkSimple s!"tidyAt{j}"
-    Sharing.literal name (mkConst ``Seen) (seenExpr st)
+    Sharing.literal name (mkConst ``Seen) (toExpr st)
     return mkIdent name
   -- Each turn and the continuation after it use the very same checked
   -- header. A nested close returns to the saved pair of parent tails.
