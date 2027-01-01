@@ -219,7 +219,7 @@ impl Parts {
     /// build divided it. Called in `src/`, as all of this is.
     pub(super) fn of(witness: &str, space: &str, entry: &str) -> Result<Option<Self>> {
         if packed::built() {
-            let bundle = vec![packed::Layout::flat(entry)];
+            let bundle = vec![];
             return Ok(Some(Self { witness: witness.into(), space: space.into(), entry: entry.into(), names: String::new(), bundle }));
         }
         if returning_hub() {
@@ -297,9 +297,12 @@ impl Parts {
             }
             return Ok(());
         }
+        if packed::built() {
+            packed::Layout::read()?.restore_theorem(&self.entry)?;
+            return staged::write(&self.witness, &self.entry);
+        }
         if !self.bundle.is_empty() {
-            if packed::built() { packed::Layout::read()?.restore_theorem(&self.entry)?; }
-            if packed::built() || returning_hub() { staged::write(&self.witness, &self.entry)?; }
+            if returning_hub() { staged::write(&self.witness, &self.entry)?; }
             for proof in &self.bundle {
                 let n = run_count(&proof.name);
                 let count = if fs::read_to_string(audit::module_path(&proof.name)).is_ok_and(|s| s == proof.join(n)) { n } else { 0 };
@@ -346,18 +349,16 @@ impl Parts {
             write_changed(&file.to_string_lossy(), &hub(&self.witness, 0))?;
         }
         staged::make(&self.witness, &self.entry)?;
+        if packed::built() {
+            let layout = packed::Layout::read()?;
+            page("Witness.Flat", &self.flat_files()?)?;
+            return layout.make_pages();
+        }
         if !self.bundle.is_empty() {
-            if packed::built() {
-                staged::write(&self.witness, &self.entry)?;
-                // Keep Lake from compiling the literal witness alongside
-                // the source chain even with one worker requested.
-                progress::lake_build(&[&format!("+{}",code(&self.witness))])?;
-            }
             for proof in &self.bundle {
                 proof.make()?;
                 if returning_hub() { progress::lake_build(&[&format!("+{}",proof.name)])?; }
             }
-            if packed::built() { packed::Layout::read()?.make_pages()?; }
             return Ok(());
         }
         let count = fanout(|i| self.part(i), |i| self.write(i))?;
@@ -366,9 +367,31 @@ impl Parts {
         Ok(())
     }
 
+    // Run the scheduler once in an ephemeral tool. Only the resulting
+    // constructor data and closed proofs enter the project import graph.
+    fn flat_files(&self) -> Result<Vec<String>> {
+        progress::lake_build(&["+Witness.Source"])?;
+        progress::lake_build(&["+Witness.Code"])?;
+        let entry = &self.entry;
+        let tool = format!("{}\nset_option maxRecDepth 131072\nset_option maxHeartbeats 8000000\n\
+            namespace Verified.Flat\nset_option tarn.plainFlat true in\n{}\
+            tx_segments {entry} code witness cuts states\nend Verified.Flat\n\
+            run_cmd FlatWriter.emit `{entry}\n", include_str!("TxFlat.lean"), options(0));
+        let path = ".lake/TxFlat.lean";
+        write_changed(path, &tool)?;
+        let log = String::from_utf8(run_command(lake_command().args(["env", "lean", path]))?)?;
+        let mut output = log.lines().filter_map(|s| s.strip_prefix("Flat files "));
+        let files: Vec<String> = serde_json::from_str(output.next().ok_or("missing flat checks")?)?;
+        if output.next().is_some() || !(3..=MOST+2).contains(&files.len()) {
+            return Err("unexpected flat checks".into());
+        }
+        for text in &files { source::unpinned(Path::new("Flat.lean"), text)?; }
+        Ok(files)
+    }
+
     /// The modules, each after what it imports, if every one of them is what a
     /// build writes. `tx::nothing_else` refuses any other.
-    pub(super) fn checked(&self) -> Result<Vec<String>> {
+    pub(super) fn checked(&self, fresh: bool) -> Result<Vec<String>> {
         if inline(&self.witness) {
             self.inline_body(&fs::read_to_string(audit::module_path(&self.witness))?)?;
             return Ok(vec![]);
@@ -381,6 +404,11 @@ impl Parts {
                     return again(file, "differs from the generated source equation");
                 }
             }
+        }
+        if packed::built() {
+            packed::Layout::read()?.checked_pages()?;
+            if fresh { check_page("Witness.Flat", &self.flat_files()?)?; }
+            return Ok(modules(&self.witness, std::iter::empty()));
         }
         if !self.bundle.is_empty() {
             for proof in &self.bundle {
@@ -395,7 +423,6 @@ impl Parts {
                     }
                 }
             }
-            if packed::built() { packed::Layout::read()?.checked_pages()?; }
             return Ok(modules(&self.witness, self.bundle.iter().map(|proof| proof.name.as_str())));
         }
         let last = last(&self.witness);
@@ -682,9 +709,6 @@ impl RunProof {
     fn make(&self) -> Result<()> {
         let count = fanout(|i| self.part(i), |i| self.write(i))?;
         write_changed(&audit::module_path(&self.name).to_string_lossy(), &self.join(count))?;
-        // Join before starting the next account. Otherwise Lake may
-        // schedule all page joins at once when it imports the root.
-        if packed::built() { progress::lake_build(&[&format!("+{}",self.name)])?; }
         println!("The proof of {} has {count} sibling checks", self.name);
         Ok(())
     }
@@ -699,7 +723,7 @@ pub(super) fn modules<'a>(witness: &str, proofs: impl Iterator<Item = &'a str>) 
         modules.push(code(witness));
         modules.extend(staged::source(witness, "").into_iter().map(|(name, _)| name));
         if let Ok(layout) = packed::Layout::read() {
-            for name in std::iter::once(packed::Layout::flat("").name).chain(layout.pages()) {
+            for name in std::iter::once("Witness.Flat".to_owned()).chain(layout.pages()) {
                 modules.extend((0..=run_count(&name)).map(|i| run_part(&name, i)));
                 modules.push(name);
             }

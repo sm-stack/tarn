@@ -166,14 +166,6 @@ impl Layout {
         tarn::codegen::Accounts::page_data_boundary(&successor)
     }
 
-    pub(super) fn flat(entry: &str) -> parts::RunProof {
-        parts::RunProof {
-            name: "Witness.Flat".into(),
-            imports: format!("{HEADER}import Witness.Source\nimport Witness.Code\n"),
-            body: format!("namespace Verified.Flat\ntx_segments {entry} code witness cuts states\nend Verified.Flat\n"),
-        }
-    }
-
     pub(super) fn pages(&self) -> impl Iterator<Item = String> {
         (0..self.1.len()).map(|i| format!("Witness.Page{i}"))
     }
@@ -282,11 +274,14 @@ impl Layout {
     }
 
     fn theorem(&self, entry: &str, addrs: &[String], largest: usize) -> Result<String> {
-        let mut text = format!("{HEADER}import Witness.Flat\n");
+        let mut text = format!("{HEADER}import Witness.Source\nimport Witness.Code\nimport Witness.Flat\n");
         for i in 0..self.1.len() {
             writeln!(text, "import Witness.Page{i}")?;
         }
-        writeln!(text,"open Tarn.Tx Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}theorem bytecode (cd : TxCall) (pre : Own) (real : cd.Padded)\n    (room : cd.size + {largest} < 2^256)")?;
+        writeln!(text,"open Tarn.Tx Tarn.Tx.PackedCall\nnamespace Verified\n{OPTIONS}\
+            theorem Flat.bytecode (cd : TxCall) (pre : Own) : Runs cd pre Flat.code ({entry} cd pre) :=\n  \
+              DAG.segmented _root_.{entry}.stdCore Certificate.verified rfl (by decide +kernel) cd pre\n\
+            theorem bytecode (cd : TxCall) (pre : Own) (real : cd.Padded)\n    (room : cd.size + {largest} < 2^256)")?;
         for (i, addr) in addrs.iter().enumerate().skip(1) {
             writeln!(text, "    (pin{i} : cd.chain.codeAt {addr} = runtime{i})")?;
         }

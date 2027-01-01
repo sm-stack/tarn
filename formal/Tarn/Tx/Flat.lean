@@ -2,6 +2,8 @@
    certified graphs and the page tails of the very same code. -/
 import Tarn.Tx.Parts
 import Tarn.Tx.Cfg
+import Tarn.Tx.BufferMatch
+import Tarn.Tx.Follows
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -10,6 +12,15 @@ open EVM (ofStock)
 variable {g : Nodes} {w : Witness} {src low : Graph} {ids : Trie Nat} {l : Layout}
   {code : List Nat} {read : Suffix} {base : Nat} {fin : List Nat → Stop → Nat → CState → Bool}
   {up : Stand} {turn : Option Turn} {p : Grow} {x : Stage}
+
+/-- State the span in the same form as the last checked jump. Reducing
+    the projection of a concrete layout here would replay the path. -/
+theorem Grow.endsBelow_ok {g w l code base fin up turn p x t}
+    (step : Layout.below l w code base hops (Stage.s x) = some t)
+    (end_ : Grow.endsAt g w code turn p x t = true) :
+    grows g w l code base fin up turn p x = true :=
+  Grow.endsAt_ok (l := l) (w := w) (code := code) (base := base) (turn := turn)
+    (x := x) (p := p) (t := t) step end_
 
 /-- A single equality covers the span, join and site tables, including
     duplicate keys and local overrides of the join table. -/

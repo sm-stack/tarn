@@ -979,6 +979,33 @@ fn stubbed(dir: &Path, args: &[&str]) -> (String, bool) {
     (String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned(), mark.exists())
 }
 
+#[cfg(unix)]
+#[test]
+fn packed_discovery_is_scanned_before_running_the_toolchain() {
+    let tmp = decoy_project();
+    let root = tmp.path();
+    let lib = root.join("lib");
+    fs::create_dir_all(lib.join("Tarn/Tx")).unwrap();
+    for name in ["lakefile.toml", "lean-toolchain"] {
+        fs::copy(Path::new("formal").join(name), lib.join(name)).unwrap();
+    }
+    fs::write(root.join("dependency/lakefile.toml"),
+        "name='fault'\n[[require]]\nname='tarn'\npath='../lib'\n").unwrap();
+    fs::create_dir(root.join("out")).unwrap();
+    fs::write(root.join("out/Witness.packed"), "[]").unwrap();
+    for (parent, child) in [("PageSegments", "PageDiscovery"), ("Flat", "Parts")] {
+        fs::write(lib.join(format!("Tarn/Tx/{parent}.lean")), format!("import Tarn.Tx.{child}\n")).unwrap();
+        fs::write(lib.join(format!("Tarn/Tx/{child}.lean")), "").unwrap();
+    }
+    for child in ["PageDiscovery", "Parts"] {
+        let path = lib.join(format!("Tarn/Tx/{child}.lean"));
+        fs::write(&path, "run_cmd pure ()\n").unwrap();
+        let (log, called) = stubbed(root, &["audit"]);
+        assert!(!called && log.contains(&format!("unpinned import Tarn.Tx.{child}")), "{log}");
+        fs::write(path, "").unwrap();
+    }
+}
+
 /// elan fetches and runs what `lean-toolchain` names, so another name is
 /// refused before anything of Lean is called.
 #[cfg(unix)]

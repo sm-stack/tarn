@@ -3,7 +3,28 @@
 import Tarn.Tx.Boundary
 import Tarn.Tx.Precompiles
 import Tarn.Proof.Precompile
-import Tarn.Tx.NodeText
+
+-- The proof layer needs only the inverse of Precompile.ofAddr. Keep
+-- the graph text exporter and its surface elaborators out of this closure.
+def Tarn.Precompile.callAddress : Precompile → Nat
+  | .ecRecover => 1
+  | .sha256 => 2
+  | .ripemd160 => 3
+  | .identity => 4
+  | .modexp => 5
+  | .bn254Add => 6
+  | .bn254Mul => 7
+  | .bn254Pairing => 8
+  | .blake2f => 9
+  | .kzgPointEval => 10
+  | .bls12G1Add => 11
+  | .bls12G1Msm => 12
+  | .bls12G2Add => 13
+  | .bls12G2Msm => 14
+  | .bls12Pairing => 15
+  | .bls12MapFpToG1 => 16
+  | .bls12MapFp2ToG2 => 17
+  | .p256Verify => 0x100
 
 namespace Tarn.Tx
 
@@ -34,14 +55,14 @@ theorem _root_.Tarn.Tx.Link.precompiled (cd : TxCall) (s : Own) (p : Precompile)
   | some bs => exact hk bs _
 
 /-- Width increment for the input length, output offset and address pushes. -/
-def wideCall (p : Precompile) (n : Nat) : Nat := cond (Nat.blt (max p.addr n) 256) 0 1
+def wideCall (p : Precompile) (n : Nat) : Nat := cond (Nat.blt (max p.callAddress n) 256) 0 1
 
 /-- Input at zero, cleared output just past it. A facet reserves three bytes
     after REVERT. All offsets are relative to the first PUSH0. -/
 def closedCode (p : Precompile) (n b d z : Nat) : List (Nat × Instr × Nat) :=
   [(0,.push 0,1),(1,.push n,3+b),(3+b,.mstore,4+b),(4+b,.push 32,6+b),
    (6+b,.push n,8+2*b),(8+2*b,.push n,10+3*b),(10+3*b,.push 0,11+3*b),
-   (11+3*b,.push p.addr,13+4*b),(13+4*b,.push 0,14+4*b),(14+4*b,.not,15+4*b),
+   (11+3*b,.push p.callAddress,13+4*b),(13+4*b,.push 0,14+4*b),(14+4*b,.not,15+4*b),
    (15+4*b,.staticcall,16+4*b),(16+4*b,.push d,19+4*b),(19+4*b,.jumpi,20+4*b),
    (20+4*b,.push 0,21+4*b),(21+4*b,.push 0,22+4*b),(22+4*b,.revert,23+4*b),
    (23+4*b+z,.jumpdest,24+4*b+z),(24+4*b+z,.push n,26+5*b+z),(26+5*b+z,.mload,27+5*b+z)]
@@ -138,7 +159,7 @@ theorem closed_okAt {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → 
   letI : Modulus P := ⟨by decide, by decide⟩
   let n := 32 * xs.length
   let b := wideCall p n
-  have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
+  have addr : Precompile.ofAddr p.callAddress = some p := by cases p <;> rfl
   have small := Nat.not_le_of_lt (PureCall.precompile_addr_lt addr)
   simp only [checkClosedAt,opcode_eq] at h
   generalize hn : 32 * xs.length = len at h
@@ -201,9 +222,9 @@ theorem closed_okAt {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → 
     onward (m' := frame ⟨s.pc+(8+2*b),n::32::st,μ'⟩ own ex.ret) ?_ <|
     onward (m' := frame ⟨s.pc+(10+3*b),n::n::32::st,μ'⟩ own ex.ret) ?_ <|
     onward (m' := frame ⟨s.pc+(11+3*b),0::n::n::32::st,μ'⟩ own ex.ret) ?_ <|
-    onward (m' := frame ⟨s.pc+(13+4*b),p.addr::0::n::n::32::st,μ'⟩ own ex.ret) ?_ <|
-    onward (m' := frame ⟨s.pc+(14+4*b),0::p.addr::0::n::n::32::st,μ'⟩ own ex.ret) ?_ <|
-    onward (m' := frame ⟨s.pc+(15+4*b),(W-1)::p.addr::0::n::n::32::st,μ'⟩ own ex.ret) ?_ ?_
+    onward (m' := frame ⟨s.pc+(13+4*b),p.callAddress::0::n::n::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+(14+4*b),0::p.callAddress::0::n::n::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+(15+4*b),(W-1)::p.callAddress::0::n::n::32::st,μ'⟩ own ex.ret) ?_ ?_
   case refine_11 =>
     dsimp only
     cases out : precompileBytes cd.toCall p (wordsBytes (xs.map (value g cd e))) with

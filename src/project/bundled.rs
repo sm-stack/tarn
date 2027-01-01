@@ -509,6 +509,15 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
         let log = tarn(dir, &["audit"], false);
         assert!(log.contains("Witness.Page0Data differs from the generated page check"), "{log}");
     }
+    // A proof-neutral change still breaks canonical regeneration.
+    for module in ["FlatData", "FlatPart1", "Flat"] {
+        let file = format!("src/Witness/{module}.lean");
+        let text = fs::read_to_string(dir.join(&file)).unwrap();
+        assert!(!text.contains("PageSegments") && !text.contains("tx_segments"));
+        let _changed = Changed::of(dir, &[(&file, "8000000", "8000001")]);
+        let log = tarn(dir, &["audit"], false);
+        assert!(log.contains(&format!("Witness.{module} differs from the generated")), "{log}");
+    }
     // The standalone constructor and the deployment library must both
     // check the accounts that the packed theorem assumes.
     let read = |file: &str| evmrun::from_hex(&fs::read_to_string(dir.join("out").join(file)).unwrap());

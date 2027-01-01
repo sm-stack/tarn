@@ -15,7 +15,7 @@ inductive Closed where
   deriving Repr, DecidableEq
 
 def Closed.addr : Closed → Nat
-  | .words p | .slice p | .probe p _ => p.addr
+  | .words p | .slice p | .probe p _ => p.callAddress
 
 def closedRun (cd : TxCall) (pc : Closed) (xs : List Nat) (k : List Nat → Nat → Run) : Run :=
   match pc with
@@ -62,7 +62,7 @@ theorem _root_.Tarn.Tx.Link.fullSlice (cd : TxCall) (s : Own) (p : Precompile) (
 def sliceCode (p : Precompile) (d z : Nat) : List (Nat × Instr × Nat) :=
   [(0,.dup 2,1),(1,.swap 1,2),(2,.push 32,4),(4,.cdcopy,5),(5,.push 0,6),
    (6,.push 0,7),(7,.mstore,8),(8,.push 0,9),(9,.push 32,11),(11,.swap 2,12),
-   (12,.push 32,14),(14,.push p.addr,17),(17,.push 0,18),(18,.not,19),
+   (12,.push 32,14),(14,.push p.callAddress,17),(17,.push 0,18),(18,.not,19),
    (19,.staticcall,20),(20,.push d,23),(23,.jumpi,24),(24,.push 0,25),
    (25,.push 0,26),(26,.revert,27),(27+z,.jumpdest,28+z),(28+z,.push 0,29+z),(29+z,.mload,30+z)]
 
@@ -83,7 +83,7 @@ theorem slice_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Tai
       closedRun cd (.slice p) (xs.map (value g cd e)) fun d a => k d (bindWord e j a) own := by
   intro e own m hz he hm
   letI : Modulus P := ⟨by decide, by decide⟩
-  have addr : Precompile.ofAddr p.addr = some p := by cases p <;> rfl
+  have addr : Precompile.ofAddr p.callAddress = some p := by cases p <;> rfl
   have small := Nat.not_le_of_lt (PureCall.precompile_addr_lt addr)
   simp only [checkSlice,opcode_eq] at h
   generalize cond (isDest code (s.pc+27)) 0 3 = room at h
@@ -134,9 +134,9 @@ theorem slice_ok {z g w code cd p} {ex : Extra} {s xs j t} {k : List Nat → Tai
     onward (m' := frame ⟨s.pc+11,32::0::n::st,μ'⟩ own ex.ret) (step_next (ex.fetch d9) rfl) <|
     onward (m' := frame ⟨s.pc+12,n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d11) rfl) <|
     onward (m' := frame ⟨s.pc+14,32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d12) rfl) <|
-    onward (m' := frame ⟨s.pc+17,p.addr::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d14) rfl) <|
-    onward (m' := frame ⟨s.pc+18,0::p.addr::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d17) rfl) <|
-    onward (m' := frame ⟨s.pc+19,(W-1)::p.addr::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d18) rfl) ?_
+    onward (m' := frame ⟨s.pc+17,p.callAddress::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d14) rfl) <|
+    onward (m' := frame ⟨s.pc+18,0::p.callAddress::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d17) rfl) <|
+    onward (m' := frame ⟨s.pc+19,(W-1)::p.callAddress::32::n::0::32::st,μ'⟩ own ex.ret) (step_next (ex.fetch d18) rfl) ?_
   cases out : precompileBytes cd.toCall p (bytesAt cd.data (value g cd e a) (value g cd e b)) with
   | none =>
     rw [out] at call

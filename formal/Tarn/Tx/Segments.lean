@@ -113,14 +113,8 @@ end
 
 end
 
-/-- State the span in the same form as the last checked jump. Reducing
-    the projection of a concrete layout here would replay the path. -/
-theorem Grow.endsBelow_ok {g w l code base fin up turn p x t}
-    (step : Layout.below l w code base hops (Stage.s x) = some t)
-    (end_ : Grow.endsAt g w code turn p x t = true) :
-    grows g w l code base fin up turn p x = true :=
-  Grow.endsAt_ok (l := l) (w := w) (code := code) (base := base) (turn := turn)
-    (x := x) (p := p) (t := t) step end_
+-- The proof closure does not import the text encoder.
+example (p : Precompile) : p.callAddress = p.addr := by cases p <;> rfl
 
 theorem segmented {a : Entry} {bound} {src code m} (eq : src = a.run) (does : Does code m bound a) (size : m = 0)
     (suffix : FitsData bound 0) (cd pre) : Runs cd pre code (src cd pre) := by
@@ -559,6 +553,11 @@ elab_rules : command
 elab "kernel_part " id:ident " : " group:ident k:num : command =>
   Resume.kernelPart id group k.getNat
 
+register_option tarn.plainFlat : Bool := {
+  defValue := false
+  descr := "record checks for a standalone flat certificate"
+}
+
 private def groupCap := 4
 
 private structure Member where
@@ -624,8 +623,12 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
     else pure (← `(suffixAt $code), ← `(rfl))
   -- The sibling checks the literal equation. Restore the public Part
   -- type only after projecting every group used in this path.
+  let plain := tarn.plainFlat.get (← getOptions)
   let indexed (paged : Bool) (original : Term) (twin : Tables → CommandElabM Term) (lemma : Name)
       (cls : Option Name) (kind := Obligation.Kind.basic) (finish : Option Term := none) : CommandElabM Term := do
+    -- The specialized Replay is built by the elaborator in this module.
+    -- A standalone file can check its specification directly.
+    if plain && (finish.isSome || lemma == ``Indexed.opens) then return ← claim original kind cls
     let some t := a.tables | return ← claim original kind cls
     let back ← match finish with
       | some f => `($(mkCIdent lemma) (finish := $f) $(t.valid) $bytes)
@@ -753,12 +756,19 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
           let one := mkIdent (id.getId.appendAfter "First")
           let more := mkIdent (id.getId.appendAfter "Rest")
           let weight := Obligation.Kind.path.weight 1
-          Resume.weighted (weight / 2) (← `(kernel_rfl $one :
-            ($(← replay q)).step $base ($fin $(← replay q)) $up $turn $(quote d) $p $x = some $mid))
-          Resume.weighted (weight - weight / 2) (← `(kernel_rfl $more :
-            ($(← replay q)).walk $base ($fin $(← replay q)) $up $turn $(← steps tail) (($p).onto $(quote d)) $mid = some $at_))
-          glue (← `(theorem $id : $type := Grow.walks_cons
-            (Indexed.strides (finish := $fin) $(q.valid) $bytes $one) (Indexed.walks (finish := $fin) $(q.valid) $bytes $more)))
+          if plain then
+            Resume.weighted (weight / 2) (← `(kernel_rfl $one :
+              ($p).strides $g $w $l $code $base ($fin $original) $up $turn $(quote d) $x = some $mid))
+            Resume.weighted (weight - weight / 2) (← `(kernel_rfl $more :
+              (($p).onto $(quote d)).walks $g $w $l $code $base ($fin $original) $up $turn $(← steps tail) $mid = some $at_))
+            glue (← `(theorem $id : $type := Grow.walks_cons $one $more))
+          else
+            Resume.weighted (weight / 2) (← `(kernel_rfl $one :
+              ($(← replay q)).step $base ($fin $(← replay q)) $up $turn $(quote d) $p $x = some $mid))
+            Resume.weighted (weight - weight / 2) (← `(kernel_rfl $more :
+              ($(← replay q)).walk $base ($fin $(← replay q)) $up $turn $(← steps tail) (($p).onto $(quote d)) $mid = some $at_))
+            glue (← `(theorem $id : $type := Grow.walks_cons
+              (Indexed.strides (finish := $fin) $(q.valid) $bytes $one) (Indexed.walks (finish := $fin) $(q.valid) $bytes $more)))
           pure (id : Term)
         | _, _ =>
           indexed true type (fun q => do

@@ -496,7 +496,10 @@ pub(super) fn kept(witness: &str, bundled: Vec<String>, roots: &[&str]) -> Resul
     if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
-    Ok(kept.into_iter().filter(|name| own.has(name)).collect())
+    // Auditing a packed certificate runs a build tool on these inputs.
+    // Even a matching Lake trace is insufficient to trust their objects.
+    let rebuild = if packed::built() { own.reached(&["Witness.Source", "Witness.Code"]) } else { Default::default() };
+    Ok(kept.into_iter().filter(|name| own.has(name) && !rebuild.contains_key(name.as_str())).collect())
 }
 
 /// Those of `modules` that import none of `kept`, as no module of the library

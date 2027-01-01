@@ -1,6 +1,24 @@
 import Tarn.Tx.Parts
 
 namespace Tarn.Tx.DAG
+/-- A buffer already follows the nodes used by its contents. Try leaving
+    out the second pass over those nodes at exit. Keep the original plan
+    when later steps need facts that only the second pass establishes. -/
+def Plan.singlePass : Flow → Plan → Plan
+  | .built _ _ _ _ _ p, .step a b s n _ => .step a b s (singlePass p n) .done
+  | .choose _ p q, .step a b s n o | .loop _ p q, .step a b s n o =>
+      .step a b s (singlePass p n) (singlePass q o)
+  | .branch _ p q r, .step a b s n (.step c d u o t) =>
+      .step a b s (singlePass p n) (.step c d u (singlePass q o) (singlePass r t))
+  | .read _ _ p, .step a b s n o | .write _ _ _ p, .step a b s n o
+  | .log _ _ p, .step a b s n o | .require _ _ p, .step a b s n o
+  | .method p, .step a b s n o | .arg _ _ p, .step a b s n o
+  | .closed _ _ _ p, .step a b s n o | .ask _ _ _ p, .step a b s n o
+  | .look _ _ p, .step a b s n o | .code _ _ _ p, .step a b s n o
+  | .create _ _ _ _ p, .step a b s n o | .reply _ _ p, .step a b s n o
+  | .alias _ _ p, .step a b s n o => .step a b s (singlePass p n) o
+  | _, pl => pl
+
 namespace BufferMatch
 
 /-- Check a slice of a graph without reducing any preceding lookups. -/
