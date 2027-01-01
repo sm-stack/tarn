@@ -4,8 +4,8 @@ TARN := ../../../target/release/tarn
 PROBES := scratch fills hashes forks results condition
 
 .NOTPARALLEL:
-.PHONY: check steps nested accounts reads tables $(PROBES)
-check: steps nested accounts reads tables $(PROBES)
+.PHONY: check steps nested accounts reads tables countdown $(PROBES)
+check: steps nested accounts reads tables countdown $(PROBES)
 	cd ../.. && cargo run --offline --release -p bench -- stress --check
 	cd ../.. && cargo test --offline --release -p evmrun --test steps -- --ignored
 
@@ -39,6 +39,12 @@ reads:
 	# Only the second dynamic load sees the last byte. Both calls add the length.
 	../../target/release/evmrun call reads/out/Witness.hex "$$(printf '%074x' 1)" | grep -F "ret=$$(printf '%064x' 75) "
 	cd reads && TARN_SPLIT_LIMIT=130 $(TARN) build --proof-only
+
+countdown:
+	cd countdown && $(TARN) build --no-verify --fast
+	../../target/release/evmrun call countdown/out/Witness.hex '' | grep -F "ret=$$(printf '%064x%064x' 1 4) "
+	../../target/release/evmrun call countdown/out/Witness.hex "$$(printf '%064x' 3)" | grep -F "ret=$$(printf '%064x%064x' 1 0) "
+	cd countdown && $(TARN) build --proof-only
 
 tables:
 	cd tables && TARN_SPLIT_LIMIT=220 $(TARN) build --no-verify --fast
