@@ -68,6 +68,13 @@ private partial def bounded? (v : Expr) : MetaM (Option Expr) := do
   if 2^256 ≤ n then return none
   return some (← mkDecideProof (← mkLt v below))
 
+/-- Only the positive arm can use the equality to specialize its calls. -/
+private theorem atLiteral {α : Type} (x n : Nat) (d : Decidable (x = n)) (f : Nat → α) (b : α) :
+    @_root_.ite α (x = n) d (f x) b = @_root_.ite α (x = n) d (f n) b := by
+  by_cases h : x = n
+  · rw [ite_eq_left h, ite_eq_left h, h]
+  · rw [ite_eq_right h, ite_eq_right h]
+
 /-- Decide a closed action before simp descends into either branch. Use
     the original instance and its evidence, leaving open or costly tests
     to the ordinary branch rules. Held arguments are still parameters. -/
@@ -75,6 +82,27 @@ private def closedAction (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``_root_.ite 5 do return none
   let #[ty,c,d,yes,no] := e.getAppArgs | return none
   unless [``Tx,``View,``Surface.Pure,``Surface.StdDo.Action,``Link.Entry].any ty.isAppOf do return none
+  -- Close arithmetic with a literal operand before opening a helper.
+  -- Leave bare arguments and loop tests symbolic so the continuation
+  -- retains the same carried words as the other arm.
+  if c.isAppOfArity ``Eq 3 && (c.getArg! 0).isConstOf ``Nat then
+    let x := (c.getArg! 1).consumeMData
+    let n := c.appArg!.consumeMData
+    let literal (t : Expr) := (t.nat? <|> t.rawNatLit?).isSome
+    if x.isFVar && literal n && !n.hasFVar && !n.hasMVar && !n.hasLooseBVars && yes.containsFVar x.fvarId! then
+      return ← withLocalDeclD `operand (mkConst ``Nat) fun v => do
+        let body := yes.replace fun t => do
+          if !t.hasFVar then return t
+          unless [``wadd,``wsub,``wmul].any (t.isAppOfArity · 2) ||
+              [``HAdd.hAdd,``HSub.hSub,``HMul.hMul].any (t.isAppOfArity · 6) do failure
+          let .app (.app op a) b := t | none
+          if a.consumeMData == x && literal b.consumeMData then return mkApp2 op v b
+          if b.consumeMData == x && literal a.consumeMData then return mkApp2 op a v
+          none
+        if body == yes then return none
+        let f ← mkLambdaFVars #[v] body
+        let h := mkApp6 (mkConst ``atLiteral) ty x n d f no
+        return some {expr := mkApp2 e.appFn!.appFn! (f.beta #[n]) no, proof? := some h}
   if c.hasFVar || c.hasMVar || c.hasLooseBVars || d.hasFVar || d.hasMVar || d.hasLooseBVars then
     return none
   let reduce : MetaM (Option Expr) := do

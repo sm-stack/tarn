@@ -42,11 +42,13 @@ reads:
 
 branches:
 	cd branches && $(TARN) build --no-verify --fast
-	test "$$(grep -c '^effect Select ' branches/out/Witness.graph)" = 1
-	! grep -Ei '^U (dead|beef)$$' branches/out/Witness.graph
-	! grep -Ei '61(dead|beef)' branches/out/Witness.hex
+	test "$$(grep -c '^effect Select ' branches/out/Witness.graph)" = 3
+	! grep -Ei '^U (dead|beef|1111|2222|3333)$$' branches/out/Witness.graph
+	! grep -Ei '61(dead|beef|1111|2222|3333)' branches/out/Witness.hex
 	../../target/release/evmrun call branches/out/Witness.hex '' | grep -F "ret=$$(printf '%064x' 17) "
 	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 1)" | grep -F "ret=$$(printf '%064x' 23) "
+	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 3)" | grep -F "ret=$$(printf '%064x' 26) "
+	../../target/release/evmrun call branches/out/Witness.hex "$$(printf '%064x' 4)" | grep -F "ret=$$(printf '%064x' 33) "
 	cd branches && $(TARN) build --proof-only
 
 flowtable:
