@@ -275,6 +275,7 @@ impl Canon {
                     return None;
                 }
                 code = Some(Rc::new(Chunk {
+                    restored: 0,
                     moves,
                     wit,
                     call,

@@ -217,6 +217,8 @@ pub struct Options {
     pub remat: bool,
     /// Charge repeated reloads when choosing the release-first trial's victim.
     pub price_spills: bool,
+    /// The stretch restores its surviving stack at an ordered loop latch.
+    pub back_edge: bool,
 }
 
 impl Default for Options {
@@ -305,6 +307,7 @@ impl Default for Options {
             sink: false,
             remat: false,
             price_spills: false,
+            back_edge: false,
         }
     }
 }

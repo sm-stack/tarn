@@ -383,6 +383,9 @@ pub(super) fn reload(low: &Lowered, ops: &mut [Vec<Op>], prologue: &mut Vec<Op>,
 /// How many words a turn may well have above those of its head.
 const ROOM: usize = 8;
 
+/// GenArr.inParkingWindow recognizes at most this many words per frame.
+pub(super) const MAX_PARKED: usize = 128;
+
 impl Emitter<'_> {
     /// What `Head`, `Next` and `Quit` keep, for the count of the reads ahead.
     pub(super) fn kept(&self, id: usize) -> Vec<u32> {
@@ -540,19 +543,21 @@ impl Emitter<'_> {
     fn park_invariants(&mut self, head: usize, at: &mut LiveState) {
         let LOp::Effect(Head, first, _) = self.low.ops[head] else { return };
         let Some(&bound) = first.words().first() else { return };
-        if at.stack.len() <= 16 { return; }
+        let deep = at.stack.len() > 16;
+        let requested = |v| self.requested.contains(&(head, v));
         let mut raised = None;
         let read = self.reads_in.get(&head);
         let (readers, heat) = (&self.read_at, &self.heat);
         let frequency = |v: u32| readers.get(v as usize).into_iter().flatten()
             .map(|&use_| heat.at(use_ as usize)).fold(0u64, u64::saturating_add);
         // Leave room for the intermediate values above the invariants.
-        while at.stack.len() > 16 - ROOM {
+        while !at.stack.is_empty() {
+            let thin = deep && at.stack.len() > 16 - ROOM;
             let top = at.stack.len() - 1;
             let Some((i, &v)) = at.stack.iter().enumerate().rev().take(17)
-                .filter(|&(_, &v)| v < bound && v != self.p && self.return_slot != Some(v)
+                .filter(|&(_, &v)| requested(v) || thin && v < bound && v != self.p && self.return_slot != Some(v)
                     && !matches!(self.low.ops[v as usize], LOp::Effect(Carry, ..)))
-                .min_by_key(|&(i, &v)| (read.is_some_and(|r| r.contains(&v)), frequency(v), top - i)) else { break };
+                .min_by_key(|&(i, &v)| (!requested(v), read.is_some_and(|r| r.contains(&v)), frequency(v), top - i)) else { break };
             let Some(slot) = self.head_slots.clone().step_by(32)
                 .find(|addr| !at.parked.values().any(|other| other == addr)) else { break };
             let end = MemoryMap::slot(slot, 1);
@@ -752,6 +757,23 @@ impl Emitter<'_> {
             .collect::<Result<_, _>>()?;
         need.fill(0);
         target.iter().for_each(|&v| need[v as usize] = 1);
+        // finish_spills appended transient reloads in stack order. edge
+        // will also restore words an inner loop moved off the stack.
+        // Exclude this loop's own carries even on a pass-through arm.
+        if at.restored != 0 || !at.parked.is_empty() {
+            let loaded = &at.stack[at.stack.len() - usize::from(at.restored)..];
+            for (&v, &to) in turn.stack.iter().zip(&target) {
+                if self.requested.len() + self.feedback.len() >= MAX_PARKED { break; }
+                if v != to || v == self.p || self.return_slot == Some(v) { continue; }
+                let Some(op) = self.low.ops.get(v as usize) else { continue };
+                if matches!(op, LOp::Effect(Carry, ..)) && first.first().is_none_or(|&bound| v >= bound) { continue; }
+                let restored = loaded.contains(&v) || at.parked.contains_key(&v) && !at.stack.contains(&v);
+                let pair = (head as usize, v);
+                if restored && !self.requested.contains(&pair) && !self.feedback.contains(&pair) {
+                    self.feedback.push(pair);
+                }
+            }
+        }
         let at = self.edge(at, &turn.parked, need, &target)?;
         self.heat.latches.push(head as usize);
         if let Some(foot) = turn.foot.filter(|f| !f.dynamic || !infrequent(&self.low.ops, f.index, &at.path, self.heat.trips(head as usize))) {

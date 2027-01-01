@@ -551,13 +551,15 @@ impl<'a> Emitter<'a> {
                 return self.side(region, at, need, vec![], vec![], join, falls);
             }
         }
+        let feedback = self.feedback.len();
         let start = Start::at(self, join, at.cost);
         let prior = Bounds::take(self);
         let spine = self.spine.clone();
         self.arm_cache = None;
         let (result, used) = Uses::record(|| self.side(region, at, need, vec![], vec![], join, falls));
         self.arm_cache = Some((cache, original));
-        if self.spine == spine {
+        // A cached block cannot replay requests to change its own entry.
+        if self.spine == spine && self.feedback.len() == feedback && feedback < turns::MAX_PARKED {
             let found = match &result {
                 Ok(()) if self.strays.is_empty() && self.adrift.is_empty() && join.meet.is_none() =>
                     start.finish(self, join).map(Ok),

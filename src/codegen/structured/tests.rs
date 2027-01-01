@@ -1153,6 +1153,48 @@ fn a_crowded_loop_can_reload_calldata_without_a_spill_schedule() {
 }
 
 #[test]
+fn back_edge_feedback_parks_invariants_of_a_shallow_head() {
+    // Twelve slots fit at the head. The ordered reads within the turn
+    // still force outer calldata words out of DUP's reach.
+    let mut lines = vec!["W 0".to_owned(), "U 0".into(), "U 1".into()];
+    let mut line = |op: String| { lines.push(op); lines.len() - 1 };
+    let index = line("effect Carry - 1".into());
+    let sum = line(format!("effect Carry {index} 1"));
+    let head = line(format!("effect Head {sum} {index} {sum}"));
+    let test = line(format!("S {index} 0"));
+    let mut last = head;
+    let reads: Vec<_> = (0..12).map(|i| {
+        let slot = line(format!("U {:x}", i + 10));
+        last = line(format!("effect SLoad {last} {slot}"));
+        last
+    }).collect();
+    let inc = line(format!("wadd {index} 2"));
+    let add = line(format!("wadd {sum} 2"));
+    let total = reads.iter().rev().fold(add, |s, v| line(format!("wadd {s} {v}")));
+    let i = line(format!("effect Carry {last} {inc}"));
+    let x = line(format!("effect Carry {i} {total}"));
+    let turn = line(format!("effect Next {x} {i} {x}"));
+    let result = (1..=9).fold(sum, |s, k| {
+        let v = line(format!("W {}", 32 * k));
+        line(format!("wadd {s} {v}"))
+    });
+    let end = line(format!("effect Return {head} {result}"));
+    let fork = line(format!("effect Select {head} {test} {turn} {end}"));
+    line(format!("O {fork}"));
+    let (low, words) = lowered_with_stops(&(lines.join("\n") + "\n"), true);
+    let opt = Options { places: 16, shapes: false, ..Options::default() };
+    let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+    let mut counts = Vec::new();
+    for n in [0, 1, 7] {
+        let (out, ops) = traced(&built, &[n, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(out.output, U256::from(45 + n).to_be_bytes::<32>());
+        counts.push((ops["MSTORE"], ops["MLOAD"]));
+    }
+    assert!(counts[0].0 > 1 && counts[0].1 > 0, "{counts:?}");
+    assert_eq!(counts, vec![counts[0]; 3]);
+}
+
+#[test]
 fn a_turn_reads_words_that_lay_under_those_of_what_follows() {
     // Arrange: 14 products before a loop. A turn adds the first two, which lie
     // deepest, to a sum, and what follows the loop stores all of them.
@@ -1441,6 +1483,7 @@ fn traced(built: &Structured, words: &[u64]) -> (evmrun::Outcome, HashMap<&'stat
     for step in &trace.steps {
         for (name, op) in [
             ("MSTORE", 0x52),
+            ("MLOAD", 0x51),
             ("XOR", 0x18),
             ("EQ", 0x14),
             ("PUSH32", 0x7f),
@@ -2608,7 +2651,7 @@ fn at_split<T>(low: &Lowered, opt: Options, cache: Option<&arm_cache::Cache>, ru
         exit: Some(Exit { label: 0, layout: vec![4, 5, 6], names: vec![4, 5, 6], zero: None }),
         leaves: HashMap::from([(3, (true, vec![1, 1, 2]))]),
         mem_top: 1,
-        head_slots: 0..0, park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
+        head_slots: 0..0, requested: &[], feedback: vec![], park_from: 64, park_under: 0, park_slots: 1, inner_end: 96,
     };
     run(e)
 }

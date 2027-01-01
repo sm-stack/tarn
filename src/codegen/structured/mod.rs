@@ -1099,6 +1099,8 @@ fn permutations(order: &mut Vec<usize>, from: usize, into: &mut Vec<Vec<usize>>)
 #[derive(Clone, Default, PartialEq, Eq)]
 struct LiveState {
     stack: Vec<u32>,
+    /// Suffix restored by the final stretch ending in Next.
+    restored: u16,
     cost: u32,
     mem: Vec<(u32, u16)>, // transient slots relative to kept_from
     parked: HashMap<u32, usize>, // absolute addresses, possibly aliased by loop outputs
@@ -1327,6 +1329,8 @@ struct Emitter<'a> {
     // Parking space outside this frame's transient spill window.
     // Absolute slots of ordered loop invariants below transient spills.
     head_slots: std::ops::Range<usize>,
+    requested: &'a [(usize, u32)],
+    feedback: Vec<(usize, u32)>,
     park_from: usize,
     park_slots: usize,
     park_under: usize,

@@ -15,6 +15,8 @@ pub(super) struct Chunk {
     /// Leading scheduler moves. Never rewrite a witnessed memory
     /// operation, a compound tail or a relocation as scratch access.
     pub(super) moves: usize,
+    /// Only the final, post-scheduling chunk restores a stack suffix.
+    pub(super) restored: u16,
     pub(super) prev: Option<Rc<Chunk>>,
     pub(super) bytes: Vec<u8>,
     pub(super) wit: Option<u32>,
@@ -86,7 +88,7 @@ impl State {
         let (stack, cost, bytes) = cleared(&self.stack, need);
         if !bytes.is_empty() {
             self.cost += cost;
-            self.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: self.code.take(), bytes, wit: None, call: None }));
+            self.code = Some(Rc::new(Chunk { restored: 0, moves: bytes.len(), prev: self.code.take(), bytes, wit: None, call: None }));
         }
         self.stack = stack;
         self
@@ -111,7 +113,7 @@ impl State {
         let deep = |i: usize| (i < top).then(|| 0x8f + (top - i) as u8);
         let bytes: Vec<u8> = deep(to).into_iter().chain(deep(at)).chain(deep(to)).collect();
         state.cost += 3 * bytes.len() as u32;
-        state.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
+        state.code = Some(Rc::new(Chunk { restored: 0, moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
         Some(state)
     }
 
@@ -161,7 +163,7 @@ fn evict(
     mut state: State,
     op: &Op,
     need: &[u32],
-    next: &dyn Fn(u32) -> usize,
+    next: &dyn Fn(u32) -> (usize, bool),
     kept: &dyn Fn(u32) -> Kept,
     opt: &Options,
 ) -> Result<State, LayoutError> {
@@ -184,10 +186,17 @@ fn evict(
             let slot = free_slot.filter(|&slot| kept(v).allows(slot))?;
             // A distant read gives the slot on the stack to more intervening
             // instructions. Charge repeated reloads against that benefit.
-            let distance = next(v);
+            let (distance, restore) = next(v);
+            let price = super::objective::Residency(opt);
+            let addr = MemoryMap::slot(opt.kept_from, slot.into());
             let penalty = if opt.price_spills {
-                super::objective::Residency(opt).spill(MemoryMap::slot(opt.kept_from, slot.into()), need[v as usize])
+                price.spill(addr, need[v as usize])
             } else { 1 };
+            // A word live across Next must also regain its stack slot.
+            // Charge a load even if no later instruction reads it here.
+            let penalty = if restore {
+                penalty.saturating_add(if opt.price_spills { price.memory(addr) } else { 1 })
+            } else { penalty };
             Some(((distance as u128 * u128::from(u64::MAX)) / penalty.max(1), std::cmp::Reverse(penalty), distance, at))
         };
         let Some(at) = gone.or_else(|| reach.filter_map(victim).max().map(|key| key.3)) else { break };
@@ -216,6 +225,7 @@ fn evict(
     if !bytes.is_empty() {
         state.cost += cost;
         state.code = Some(Rc::new(Chunk {
+            restored: 0,
             moves: bytes.len(),
             prev: state.code.take(),
             bytes,
@@ -551,9 +561,10 @@ fn run_past(
         let strict = different.then_some(strict_ok.as_slice());
 
         let next = |v: u32| {
-            reads.get(&v)
-                .and_then(|at| at.get(at.partition_point(|&x| x <= i)).copied())
-                .map_or(usize::MAX, |at| at - i)
+            let at = reads.get(&v).map_or(&[][..], Vec::as_slice);
+            let later = &at[at.partition_point(|&x| x <= i)..];
+            let restore = opt.back_edge && need[v as usize] as usize > later.len();
+            (later.first().map_or(usize::MAX, |at| at - i), restore)
         };
         if opt.places > 0 {
             beam = beam
@@ -588,6 +599,7 @@ fn run_past(
                 bytes.len() - op.tail.len()
             };
             let code = Some(Rc::new(Chunk {
+                restored: 0,
                 moves,
                 prev: from.code.clone(),
                 bytes,

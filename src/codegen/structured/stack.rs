@@ -348,6 +348,7 @@ impl<'a> Emitter<'a> {
         }
         let opt = &Options { sweep: self.sweeps, ..if self.in_body { self.body_opt } else { *self.opt } };
         let mut local = *opt;
+        local.back_edge = matches!(self.low.ops.get(self.here), Some(LOp::Effect(crate::graph::Effect::Next(_), ..)));
         if opt.pressure && !opt.objects {
             local.runs = self.heat.runs(opt.runs, self.here);
         }
@@ -424,7 +425,7 @@ impl<'a> Emitter<'a> {
                             (need[v as usize] > 0 && !full[..i].contains(&v)).then_some(v)).collect();
                         let (cost, bytes) = self.restack(&full, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
                         loads.extend(bytes);
-                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { moves: loads.len(), prev: state.code, bytes: loads, wit: None, call: None })),
+                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { restored: 0, moves: loads.len(), prev: state.code, bytes: loads, wit: None, call: None })),
                             mem: Vec::new(), top: state.top.max(u16::try_from(full.len()).ok()?), below: state.below })
                     }).collect();
                     if candidates.is_empty() { return Err(e); }
@@ -560,9 +561,11 @@ impl<'a> Emitter<'a> {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
                 state.cost += cost;
+                let before = stack.len();
                 finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p)?;
+                let restored = (stack.len() - before) as u16;
                 state.stack = stack;
-                state.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
+                state.code = Some(Rc::new(Chunk { restored, moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
             }
         }
         if !under.is_empty() {
@@ -578,6 +581,7 @@ impl<'a> Emitter<'a> {
 
     /// The same; with `tidy` no dead copy of an operand is left behind.
     pub(super) fn run_with(&mut self, ops: &[Op], mut at: LiveState, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<LiveState, LayoutError> {
+        at.restored = 0;
         if ops.is_empty() {
             return Ok(at);
         }
@@ -629,6 +633,10 @@ impl<'a> Emitter<'a> {
             }
         } else {
             (at.mem, self.mem_top) = (best.mem.clone(), best.top);
+        }
+        // Only record the winning state's reloads, after any sweep.
+        if matches!(self.low.ops.get(self.here), Some(LOp::Effect(crate::graph::Effect::Next(_), ..))) {
+            at.restored = best.code.as_ref().map_or(0, |c| c.restored);
         }
         self.keep_below(ops, best.below);
         let saved = self.append(best);
