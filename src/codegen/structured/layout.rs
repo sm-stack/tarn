@@ -459,7 +459,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
     };
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
-    let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>| {
+    let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>, update| {
         if let Some(TailSite::Call(l)) = op.call {
             op.call = Some(TailSite::Call(sites.len() as u32));
             if !op.more.is_empty() {
@@ -468,10 +468,14 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
             }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
-            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len())), results));
+            sites.push((numbers.get(l as usize).copied().unwrap_or_else(|| region::number(op.req.len(), update)), results));
         }
     };
-    ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
+    for (id, seq) in ops.iter_mut().enumerate() {
+        for op in seq {
+            site(op, &places.number, Some(&landed), places.updates.get(&(id as u32)).copied());
+        }
+    }
     let mut values = b.values() as u32;
     let minus = (variant.hoist && turn.is_none()).then(|| {
         let id = values;
@@ -810,7 +814,7 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
             op.result = op.result.map(global);
             op.wit = op.wit.map(global);
             op.more = op.more.iter().map(|&v| global(v)).collect();
-            site(op, &places.inner[l].number, None);
+            site(op, &places.inner[l].number, None, None);
         }
         // A straight turn can share its descending index with the next
         // countdown. The ADD produces a .pred tag. Lean checks every use

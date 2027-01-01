@@ -1643,6 +1643,35 @@ def Flow.arrayProcedures (g : Nodes) : Flow → List ArrayRegion
     p.arrayProcedures g
   | _ => []
 
+/-- A single-entry expansion in the ordered graph. A store leaves its
+    result in the open buffer. The Rust planner checks all external uses
+    and groups equal bodies after renumbering their scalar inputs. -/
+structure EffectSite where
+  first : Nat
+  last : Nat
+  reads : List Nat
+
+def EffectSite.line (s : EffectSite) : String :=
+  "PROC EFFECT " ++ " ".intercalate ((s.first :: s.last :: s.reads).map toString)
+
+/-- Follow predecessor edges, never a textual range across two arms.
+    Control joins and nested allocations start a new candidate. The
+    numbering here is that of the graph after tidying and zero fills. -/
+def effectSites (graph : Tarn.Graph) : Array EffectSite := Id.run do
+  let mut active : Std.HashMap Nat (Nat × List Nat) := {}
+  let mut sites := #[]
+  for line in graph.nodes, i in [:graph.nodes.length] do
+    unless line.startsWith "effect " do continue
+    let "effect" :: op :: prev :: args := line.splitOn " " | continue
+    let some p := prev.toNat? | continue
+    let some xs := args.mapM String.toNat? | continue
+    let (first,words) := active.getD p (i,[])
+    if op == "Peek" || op.startsWith "Data(" then
+      active := active.insert i (first, xs ++ words)
+    else if op == "Put" && first < i then
+      sites := sites.push {first, last := i, reads := (words.reverse ++ xs).filter (· < first)}
+  return sites
+
 scoped instance : Exports Arms where
   graph body := do
     let (a,g) ← lowerMany body

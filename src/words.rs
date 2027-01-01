@@ -371,6 +371,8 @@ pub struct Places {
     /// The lowered LT that can replace the count at this loop's head.
     pub guard: Option<u32>,
     pub node: Vec<u32>,
+    /// Lowered Enter operations whose destinations are local update frames.
+    pub updates: HashMap<u32, usize>,
     pub number: Vec<usize>,
     pub inner: Vec<Places>,
 }
@@ -1100,7 +1102,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
     let inverse = inverse_tests(shared, 0, low, &node, &mut facts);
-    Ok(Words { graph, foot_nodes, facts, node: node.clone(), places: Places { feet, shifts, regions: !kept.is_empty(), scalar_state: false, inverse, entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, foot_nodes, facts, node: node.clone(), places: Places { updates: HashMap::new(), feet, shifts, regions: !kept.is_empty(), scalar_state: false, inverse, entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -1198,7 +1200,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             b.anext.is_empty() && b.next.len() == lp.init.len()
         });
         let inverse = inverse_tests(shared, number+1, &lp.body, &node, facts);
-        out.push(Places { feet: HashMap::new(), shifts, regions: shared.low.is_some(), scalar_state, inverse, entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { updates: HashMap::new(), feet: HashMap::new(), shifts, regions: shared.low.is_some(), scalar_state, inverse, entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

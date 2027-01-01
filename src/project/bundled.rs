@@ -619,3 +619,58 @@ end Verified
     assert!(!replay.status.success());
     assert!(String::from_utf8_lossy(&replay.stdout).contains("blockOk"));
 }
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn repeated_updates_in_an_open_buffer_share_a_checked_body() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let dir = tmp.path();
+    fs::write(dir.join("Tarn.toml"), "name = 'updates'\nentry = 'dispatch'\n").unwrap();
+    let mut steps = String::new();
+    for k in 0..3 {
+        steps += &format!("    let i := (loadWord {}) &&& 3\n    let a := xs[i]\n", 64 + 32*k);
+        steps += &"    let a := a * b + b\n".repeat(14);
+        steps += &format!("    xs[i] := a + {}\n", 7+k);
+    }
+    fs::write(dir.join("src/Main.lean"), format!("import Tarn
+open Tarn.Surface
+open scoped Tarn.Surface.WordOps
+
+def act : Pure (List Nat) := Pure.withCall <| tarn_do
+  unchecked do
+    let mut xs := Array.replicate 4 (0 : Nat)
+    xs[0] := loadWord 0
+    let b := loadWord 32
+{steps}    let z := xs[(loadWord 160) &&& 3]
+    return [z]
+
+def dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)
+plain_kernel dispatch
+")).unwrap();
+    fs::write(dir.join("src/Statements.lean"), "import Main
+import Witness
+import Tarn.Tx.Segments
+open Tarn.Tx
+set_option Elab.async false
+namespace Verified
+tx_segments dispatch code witness cuts states
+#print axioms Verified.bytecode
+end Verified
+").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir)
+        .args(["build", "--fast"]).env("TARN_SPLIT_LIMIT", "355").output().unwrap();
+    let log = String::from_utf8_lossy(&built.stdout);
+    assert!(built.status.success() && log.contains("[effects] 1 bodies, 3 calls"), "{log}");
+    let proof = tarn_command(dir, &["build", "--proof-only"], true);
+    assert!(proof.contains("Verified.bytecode Tx kernel type checked [propext, Quot.sound]"), "{proof}");
+    let code = fs::read_to_string(dir.join("out/Witness.hex")).unwrap();
+    let mut bad = evmrun::from_hex(code.trim());
+    // Corrupt the shared store, leaving every relocation intact.
+    let store = bad.iter().rposition(|&op| op == 0x52).unwrap();
+    bad[store] = 0x53;
+    let _changed = Changed::of(dir, &[("src/Witness.lean", code.trim(), &evmrun::to_hex(&bad))]);
+    let replay = lake(&dir.join("src")).args(["build", "+Statements"]).output().unwrap();
+    assert!(!replay.status.success());
+    assert!(String::from_utf8_lossy(&replay.stdout).contains("blockOk"));
+}

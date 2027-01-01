@@ -68,6 +68,7 @@ pub(super) enum Site {
     Rom(usize),
     /// Where the region starts, which is a label once it is there.
     Region,
+    Local(usize),
     /// An unresolved returning call, unique even for identical stubs.
     Remote(usize),
 }
@@ -338,6 +339,46 @@ impl Structured {
         });
         if done.bodies == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
         self.take(&program, done, None).ok().flatten()
+    }
+
+    /// Link independent local frames while retaining the outer account's
+    /// unresolved calls and argument counts in their original order.
+    pub(super) fn link_effects(&mut self, frames: &[(Structured, Callee)], updates: usize)
+        -> Result<Vec<(usize, usize)>, Unshared> {
+        if self.objects || self.wide_offsets || self.relocs.iter().any(|r| !matches!(r.kind, RelocKind::CodeEnd(_))) {
+            return Err("expected a local procedure schedule".into());
+        }
+        let mut program = Program::read(self)?;
+        self.calls.sort_unstable();
+        let mut remote = Vec::new();
+        let mut at = 0;
+        for step in &mut program.steps {
+            if step.item != Item::Data(Site::Region) { continue; }
+            let &(_, number) = self.calls.get(at).ok_or("unexpected call")?;
+            step.item = Item::Data(match region::update(number) {
+                Some(i) => {
+                    let (_, callee) = frames.get(i).ok_or("unknown frame")?;
+                    if region::arity(number) != Some(callee.args) { return Err("wrong frame arity".into()); }
+                    Site::Local(i)
+                }
+                None => {
+                    remote.push(number);
+                    Site::Remote(remote.len() - 1)
+                }
+            });
+            at += 1;
+        }
+        if at != remote.len() + updates || at != self.calls.len() { return Err("missing call".into()); }
+        for (i, (body, callee)) in frames.iter().enumerate() {
+            program.enter_at(Site::Local(i), Program::read(body)?, callee.args)?;
+        }
+        let mut sites = program.write(self)?;
+        if remote.len() != self.calls.len() { return Err("missing outer call".into()); }
+        for ((_, number), old) in self.calls.iter_mut().zip(remote) { *number = old; }
+        // The inline certificate follows each use with its own return PC.
+        // These are ordinary shared sites, without a separate region proof.
+        for (_, depth) in &mut sites { *depth %= REGION; }
+        Ok(sites)
     }
 
     /// Outline only inside the current account. Keep remote calls in
@@ -623,7 +664,7 @@ impl Program {
             match site {
                 Site::Ref(offset) => built.refs.push((at, offset)),
                 Site::Rom(k) => built.rom[k].1.push(at),
-                Site::Region => return Err("a jump into no region".into()),
+                Site::Region | Site::Local(_) => return Err("a jump into no region".into()),
                 Site::Remote(i) if i == built.calls.len() => built.calls.push((at, i)),
                 Site::Remote(_) => return Err("returning call moved out of order".into()),
             }
@@ -695,7 +736,11 @@ impl Program {
     }
 
     /// Append the frame of a region and have each `Enter` jump there.
-    fn enter(&mut self, mut region: Program, args: usize) -> Result<(), Unshared> {
+    fn enter(&mut self, region: Program, args: usize) -> Result<(), Unshared> {
+        self.enter_at(Site::Region, region, args)
+    }
+
+    fn enter_at(&mut self, target: Site, mut region: Program, args: usize) -> Result<(), Unshared> {
         let (above, _) = region.follow(args)?;
         let labels = self.dest.len();
         if region.steps.first().map(|step| &step.item) == Some(&Item::Code(vec![0x5b])) {
@@ -703,7 +748,7 @@ impl Program {
         }
         let Some(&Item::Dest(entry)) = region.steps.first().map(|step| &step.item) else { return Err("a region starts with no JUMPDEST".into()) };
         for at in 0..self.steps.len() {
-            if self.steps[at].item == Item::Data(Site::Region) {
+            if self.steps[at].item == Item::Data(target) {
                 self.steps[at].item = Item::Push(labels + entry);
                 self.steps[at + 1] = Step { item: Item::Hop, above: Some(REGION) };
             }

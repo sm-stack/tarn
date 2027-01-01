@@ -1079,14 +1079,22 @@ struct ProcedureLayout {
 /// child has its own stack, local spans and table offsets.
 fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
     inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
-    if opt.remote_frame.is_none() || opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
+    if opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
         return None;
     }
     let source = &kernel.source;
+    let certificate = || {
+        let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
+        kernel.words(shared, &kernel.lowered(shared, false)).ok()
+    };
+    if let Some((built, outline)) = codegen::Structured::effect_procedures(&source.graph, &source.outputs, text, opt) {
+        println!("  [effects] {} bodies, {} calls", outline.bodies, outline.calls);
+        return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
+    }
+    opt.remote_frame?;
     let (built, plan) = codegen::Structured::priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
     let (frames, sites) = plan.witness(&built, "").ok()?;
-    let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
-    let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
+    let words = certificate()?;
     let count = plan.procedures.len();
     let outline = codegen::Outlined { bodies: count, calls: count, unified: count, sites, ..Default::default() };
     Some(ProcedureLayout { built, words, outline, deployment: Some((plan.root, frames)) })

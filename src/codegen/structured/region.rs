@@ -9,15 +9,23 @@
 use super::*;
 use crate::graph::Effect::{Back, Head, Param, Select};
 
-/// Function numbers start at zero. Reserve the top of the range for
-/// returning calls, whose stack effect depends on the arguments at that site.
-pub(super) fn number(args: usize) -> usize {
-    usize::MAX - args
+/// Returning calls occupy the top of the function number range. The
+/// low ten bits count arguments. A nonzero tag identifies the local
+/// body even when a loop turn is emitted after its continuation.
+const RADIX: usize = 1024;
+
+pub(super) fn number(args: usize, update: Option<usize>) -> usize {
+    usize::MAX - (args + RADIX * update.map_or(0, |i| i + 1))
 }
 
 pub(super) fn arity(number: usize) -> Option<usize> {
-    let args = usize::MAX - number;
-    (args < 1024).then_some(args)
+    let id = usize::MAX - number;
+    (id < RADIX * RADIX).then_some(id % RADIX)
+}
+
+pub(super) fn update(number: usize) -> Option<usize> {
+    arity(number)?;
+    ((usize::MAX - number) / RADIX).checked_sub(1)
 }
 
 /// What a caller has to know of its region.

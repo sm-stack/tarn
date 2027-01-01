@@ -265,6 +265,7 @@ def main (args : List String) : IO Unit := do
           let out ← IO.setStdout (.ofHandle h)
           try
             graph.print
+            for site in Tarn.Tx.DAG.effectSites graph do IO.println site.line
             for site in a.body.arrayProcedures a.nodes do
               for line in site.lines do IO.println line
             unless sites.isEmpty do
