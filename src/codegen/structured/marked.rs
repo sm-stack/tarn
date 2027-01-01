@@ -12,6 +12,19 @@ use super::*;
 const ROOM: usize = 3;
 
 impl Structured {
+    /// Linked runtime size and whether it fits before outlining. TxSplit
+    /// already reserves the mark suffix in --fit, but not in --witness-limit.
+    pub fn inline_size(&self, opt: &Options) -> Option<(usize, bool)> {
+        use crate::pack::{facet_limit, CODE_LIMIT, FACET_STUB};
+        let (bytes, mut room) = if opt.marked {
+            (self.marked_len().ok()?, opt.witness_limit.min(facet_limit()).saturating_sub(FACET_STUB))
+        } else {
+            (self.linked().len(), opt.witness_limit.min(CODE_LIMIT))
+        };
+        if opt.marked && opt.fit > 0 { room = room.min(opt.fit); }
+        Some((bytes, bytes.checked_add(opt.image).is_some_and(|n| n <= room)))
+    }
+
     /// Size the widened program with the same jump narrowing as leave_room.
     /// Return-depth annotations move with the code without changing its size.
     pub fn marked_len(&self) -> Result<usize, String> {

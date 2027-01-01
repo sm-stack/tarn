@@ -1153,6 +1153,26 @@ fn a_crowded_loop_can_reload_calldata_without_a_spill_schedule() {
 }
 
 #[test]
+fn cheaper_parking_must_fit_after_linking_and_marking() {
+    let (_, _, mut old) = laid("W 0\neffect Return - 0\nO 1\n");
+    old.whole.turns.clear();
+    old.code = vec![0x5f, 0x5f, 0xf3];
+    let mut trial = old.clone();
+    old.gas += 100;
+    trial.code.push(0);
+    let opt = Options { image: 2, byte_gas: 0, ..Options::default() };
+    let wins = |trial: &mut Structured, limit, marked| {
+        layout::prefer_parking(trial, &mut old.clone(), &Options { witness_limit: limit, marked, ..opt })
+    };
+    assert!(wins(&mut trial, 6, false));
+    assert!(!wins(&mut trial, 5, false));
+    trial.code = vec![0x5f, 0x5f, 0xfd];
+    let bytes = 6 + crate::pack::FACET_STUB + opt.image;
+    assert!(wins(&mut trial, bytes, true));
+    assert!(!wins(&mut trial, bytes - 1, true));
+}
+
+#[test]
 fn back_edge_feedback_parks_invariants_of_a_shallow_head() {
     // Twelve slots fit at the head. The ordered reads within the turn
     // still force outer calldata words out of DUP's reach.

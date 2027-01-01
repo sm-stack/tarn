@@ -419,17 +419,7 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
 /// Compare the actual deployment before consulting the early schedules
 /// used for pricing. Appended image bytes share the runtime's limit.
 fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
-    if opt.marked {
-        // TxSplit already reserves the mark suffix in --fit, but the
-        // witness and deployment limits refer to the complete runtime.
-        let mut room = opt.witness_limit.min(project::facets::limit())
-            .saturating_sub(project::facets::STUB);
-        if opt.fit > 0 { room = room.min(opt.fit); }
-        let room = room.saturating_sub(opt.image);
-        return new.marked_len().is_ok_and(|n| n <= room || kept.marked_len().is_ok_and(|k| k > room));
-    }
-    let limit = opt.witness_limit.min(pack::CODE_LIMIT).saturating_sub(opt.image);
-    new.linked().len() <= limit || kept.linked().len() > limit
+    new.inline_size(opt).is_some_and(|(_, fits)| fits || kept.inline_size(opt).is_some_and(|(_, fits)| !fits))
 }
 
 /// Whether the layout of a rewritten graph is taken in place of `kept`.

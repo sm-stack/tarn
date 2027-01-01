@@ -222,20 +222,26 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         IN_ARM.set(arm);
         let Ok(Laid::Whole(mut trial)) = next else { break };
         let Laid::Whole(old) = &mut best else { break };
-        let price = |b: &mut Structured| {
-            b.price_turns();
-            let objective = Objective::gas(opt);
-            let gas = u128::from(b.typical(&objective));
-            let bytes = b.code.len() + b.data.len();
-            let total = if opt.objects { gas } else { objective.total(bytes, 1, gas) };
-            (bytes > crate::pack::CODE_LIMIT, if opt.small { bytes } else { 0 }, total, bytes)
-        };
-        if trial.under.iter().all(|r| old.under.iter().any(|o| r.buffer == o.buffer && r.base <= o.base))
-            && price(&mut trial) < price(old) {
+        if prefer_parking(&mut trial, old, opt) {
             *old = trial;
         }
     }
     Ok(best)
+}
+
+pub(super) fn prefer_parking(trial: &mut Structured, old: &mut Structured, opt: &Options) -> bool {
+    let price = |b: &mut Structured| {
+        let (bytes, fits) = b.inline_size(opt)?;
+        b.price_turns();
+        let objective = Objective::gas(opt);
+        let gas = u128::from(b.typical(&objective));
+        let total = if opt.objects { gas } else { objective.total(bytes, 1, gas) };
+        // An optional smaller search target must not hide the hard limit.
+        let over = opt.fit > 0 && bytes.saturating_add(opt.image) > opt.fit;
+        Some((!fits, over, if opt.small { bytes } else { 0 }, total, bytes))
+    };
+    trial.under.iter().all(|r| old.under.iter().any(|o| r.buffer == o.buffer && r.base <= o.base))
+        && price(trial).zip(price(old)).is_some_and(|(new, kept)| new < kept)
 }
 
 #[allow(clippy::too_many_arguments)]
