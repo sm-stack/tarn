@@ -6,6 +6,7 @@ use super::*;
 use crate::graph::{Effect, Taker};
 use Effect::{Back, Carry, Data, Enter, Head, Next, Open, Param, Peek, Put, Select, ZeroWords};
 
+use super::unit::{project, scheduled_unit, Projection};
 use super::steps::{effect, spine, Step};
 
 pub(crate) struct ArrayBody {
@@ -20,64 +21,6 @@ pub(crate) struct ArrayBody {
     bypass: HashMap<u32, u32>,
     removed: BTreeSet<u32>,
     child: Projection,
-}
-
-struct Projection {
-    graph: FGraph,
-    output: u32,
-    // Original and projected loop binders. The local lowering and the
-    // full word certificate number their graphs independently.
-    carries: Vec<(u32, u32)>,
-    ids: HashMap<u32, u32>,
-}
-
-// Copy just the reachable nodes, checking every effect retained by this
-// account. A removed load or loop result used by the caller invalidates
-// the cut even when buried in a rematerialized expression.
-fn project(
-    graph: &FGraph,
-    root: u32,
-    mut local: FGraph,
-    mut map: HashMap<u32, u32>,
-    allowed: impl Fn(u32) -> bool,
-) -> Option<Projection> {
-    let mut needed = vec![false; graph.nodes.len()];
-    needed[root as usize] = true;
-    for (i, node) in graph.nodes.iter().enumerate().rev() {
-        if !needed[i] || map.contains_key(&(i as u32)) {
-            continue;
-        }
-        if matches!(node, FNode::Effect(..)) && !allowed(i as u32) {
-            return None;
-        }
-        for arg in node.reads() {
-            if arg as usize >= i {
-                return None;
-            }
-            needed[arg as usize] = true;
-        }
-    }
-    local.tables.clone_from(&graph.tables);
-    for (i, n) in graph.nodes.iter().enumerate() {
-        let id = i as u32;
-        if !needed[i] || map.contains_key(&id) {
-            continue;
-        }
-        let new = n.reading(|v| map[&v]);
-        map.insert(id, local.node(new));
-    }
-    let carries = map
-        .iter()
-        .filter_map(|(&source, &id)| {
-            matches!(local.nodes[id as usize], FNode::Effect(Carry, ..)).then_some((source, id))
-        })
-        .collect();
-    Some(Projection {
-        graph: local,
-        output: map[&root],
-        carries,
-        ids: map,
-    })
 }
 
 impl ArrayBody {
@@ -224,63 +167,8 @@ impl ArrayBody {
     }
 }
 
-fn unit(projection: &Projection, opt: &Options) -> Result<Structured, String> {
-    scheduled_unit(projection, opt, &HashMap::new())
-}
-
-fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, String> {
-    let Projection {
-        graph,
-        output: root,
-        carries,
-        ..
-    } = projection;
-    // Compute each expression at its first use in this account.
-    // A turn that leaves cannot lend a carried word to its continuation.
-    let order = Shared::first_use(graph, &[*root], &[], false, false);
-    let (graph, root) = order
-        .as_ref()
-        .map_or((graph, *root), |g| (&g.graph, g.outputs[0]));
-    let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
-    let mut updates = HashMap::new();
-    for (&source, &target) in targets {
-        let projected = *projection.ids.get(&source).ok_or("missing update")?;
-        let node = order.as_ref().map_or(projected, |g| g.to[projected as usize]);
-        let at = low.at(node).ok_or("missing lowered update")?;
-        if updates.insert(at, target).is_some() {
-            return Err("merged ordered updates".into());
-        }
-    }
-    let places = Places {
-        updates,
-        node: (0..low.ops.len() as u32).collect(),
-        ..Default::default()
-    };
-    let options = Options {
-        places: opt.places.max(16),
-        deep_operands: true,
-        bounded_joins: true,
-        pressure: true,
-        remat: true,
-        shapes: false,
-        under: true,
-        ..*opt
-    };
-    let mut binder = vec![u32::MAX; low.ops.len()];
-    for &(source, id) in carries {
-        let node = order.as_ref().map_or(id, |g| g.to[id as usize]);
-        if let Some(at) = low.at(node) {
-            binder[at as usize] = source;
-        }
-    }
-    let mut built = Analysis::new(low).emit(&places, &options, 0)?;
-    for slot in built.head_stacks.iter_mut().flatten() {
-        *slot = binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
-    }
-    if !built.under.is_empty() {
-        return Err("array region needs more scratch".into());
-    }
-    Ok(built)
+fn unit(p: &Projection, opt: &Options) -> Result<Structured, String> {
+    Ok(scheduled_unit(p, opt, &HashMap::new(), &[])?.built)
 }
 
 // Edit all predecessors in the original numbering before projecting.
@@ -337,10 +225,10 @@ struct Compiled {
 impl ArrayBody {
     #[cfg(test)]
     fn compile(self, opt: &Options) -> Result<Compiled, String> {
-        self.compile_with(opt, &[])
+        self.compile_with(opt, &[], &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, String> {
+    fn compile_with(self, opt: &Options, rows: &[local::Site], words: &[WordSite]) -> Result<Compiled, String> {
         let make = |frame: &Structured, sites: &[_]| {
             let child =
                 RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
@@ -349,9 +237,9 @@ impl ArrayBody {
             }
             Ok(child)
         };
-        let inline = unit(&self.child, opt);
-        let wide = inline.as_ref().map_or(0, |b| b.code.len());
-        let direct = inline.as_ref().ok().and_then(|b| Some((make(b, &[]).ok()?, b.gas)));
+        let inline = scheduled_unit(&self.child, opt, &HashMap::new(), words);
+        let wide = inline.as_ref().map_or(0, |b| b.built.code.len());
+        let direct = inline.as_ref().ok().and_then(|b| Some((make(&b.built, &b.sites).ok()?, b.built.gas)));
         if let Some((child, cost)) = direct.or_else(|| {
             let p = &self.child;
             let local = local::layout(&p.graph, p.output, rows, Some(p), opt)?;
@@ -360,7 +248,9 @@ impl ArrayBody {
             let gas = cost.try_into().map_err(|_| "procedure gas overflow")?;
             return Ok(Compiled { body: self, child, gas, work: 0, wide, cheaper: None });
         }
-        let mut built = inline?;
+        let unit = inline?;
+        if !unit.sites.is_empty() { return Err("shared array child exceeds limit".into()); }
+        let mut built = unit.built;
         let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
         let mut small = built.clone();
         let (sites, work) = small.share_returning(opt, None)?;
@@ -402,6 +292,7 @@ fn layout(
     opt: &Options,
     thrift: bool,
     rows: &[local::Site],
+    words: &[WordSite],
 ) -> Result<Layout, String> {
     let mut work = 0u128;
     let first = &calls.first().ok_or("missing array procedure")?.body;
@@ -432,19 +323,19 @@ fn layout(
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
     let options = Options { region: Some(region), ..*opt };
-    let inline = unit(&parent, &options);
+    let inline = scheduled_unit(&parent, &options, &HashMap::new(), words);
     let mut extra = 0;
     for (child, _) in &children {
         extra += child.stub(0, first.base)?.len();
     }
     let size = |b: &Structured| b.code.len() + b.data.len() + extra + if b.data.is_empty() { 0 } else { 4 };
-    let wide = inline.as_ref().map_or(usize::MAX, size);
+    let wide = inline.as_ref().map_or(usize::MAX, |u| size(&u.built));
     let local = (wide > opt.witness_limit).then(|| {
         local::layout(&parent.graph, parent.output, rows, Some(&parent), &options)
     }).flatten().filter(|l| size(&l.built) <= opt.witness_limit);
     let source = match &local {
         Some(l) => &l.built,
-        None => inline.as_ref().map_err(|e| format!("caller: {e}"))?,
+        None => &inline.as_ref().map_err(|e| format!("caller: {e}"))?.built,
     };
     let mut at = source.calls.clone();
     at.sort_unstable();
@@ -458,8 +349,9 @@ fn layout(
     let (mut built, sites) = if let Some(local) = local {
         (local.built, local.sites)
     } else {
-        let mut built = inline.map_err(|e| format!("caller: {e}"))?;
-        let sites = if wide > opt.witness_limit {
+        let unit = inline.map_err(|e| format!("caller: {e}"))?;
+        let mut built = unit.built;
+        let sites = if !unit.sites.is_empty() { unit.sites } else if wide > opt.witness_limit {
             let target = thrift.then(|| opt.witness_limit.saturating_sub(wide - built.code.len()));
             let (sites, paid) = built.share_returning(opt, target)?;
             work = work.saturating_add(paid);
@@ -485,7 +377,7 @@ fn deploy(
     calls: &[&Compiled],
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
-    layout(graph, root, calls, opt, false, &[]).map(|l| (l.caller, l.plan))
+    layout(graph, root, calls, opt, false, &[], &[]).map(|l| (l.caller, l.plan))
 }
 
 
@@ -530,7 +422,7 @@ fn repeated_turn(g: &FGraph, root: u32, opt: &Options) -> Option<local::Local> {
     let parent = caller(g, root, &group.iter().collect::<Vec<_>>())?;
     let targets = group.iter().map(|c| (c.last, 0)).collect();
     let options = Options { region: Some(callee), ..*opt };
-    let mut built = scheduled_unit(&parent, &options, &targets).ok()?;
+    let mut built = scheduled_unit(&parent, &options, &targets, &[]).ok()?.built;
     let sites = built.link_effects(&[(body, callee)], group.len()).ok()?;
     Some(local::Local {built, sites, bodies: 1, calls: group.len()})
 }
@@ -650,6 +542,7 @@ impl Structured {
         }
         let steps = spine(graph, root)?;
         let rows = local::Site::read(text);
+        let words = WordSite::read(text);
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
         let mut first = None;
@@ -692,7 +585,7 @@ impl Structured {
                     println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
             };
-            let ready = match body.compile_with(opt, &rows) {
+            let ready = match body.compile_with(opt, &rows, &words) {
                 Ok(r) => r,
                 Err(why) => {
                     log(&why);
@@ -711,7 +604,7 @@ impl Structured {
                 let stub = ready.child.stub(0, ready.body.base).ok()?.len();
                 left = left.saturating_sub(ready.wide.saturating_sub(stub));
             } else {
-                match layout(graph, root, &calls, opt, false, &rows) {
+                match layout(graph, root, &calls, opt, false, &rows, &words) {
                     Ok(fit) => {
                         left = fit.wide.saturating_sub(opt.witness_limit);
                         first = Some((fill, kept.len() + 1, fit));
@@ -732,7 +625,7 @@ impl Structured {
         for end in [n, kept.len()] {
             let mut calls: Vec<_> = kept[..end].iter().filter(|k| k.body.fill == fill).collect();
             calls.sort_by_key(|k| k.body.skip);
-            if let Ok(other) = layout(graph, root, &calls, opt, true, &rows) {
+            if let Ok(other) = layout(graph, root, &calls, opt, true, &rows, &words) {
                 choices.push(other);
             }
             if n == kept.len() {
@@ -772,6 +665,42 @@ mod tests {
     fn automatic(graph: &str) -> Option<(Structured, Placement)> {
         let src = crate::graph::parse(graph);
         Structured::array_procedure(&src.graph, &src.outputs, graph, &options())
+    }
+
+    #[test]
+    fn word_sites_follow_both_sides_of_an_array_cut() {
+        let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
+        let mut rows = String::from("PROC ARRAY 3 6\n");
+        let mut prev = 3;
+        for _ in 0..6 {
+            let peek = text.lines().count();
+            text += &format!("effect Peek {prev} 1\n");
+            for i in peek..peek + 24 {
+                text += &format!("wadd {i} 4\n");
+            }
+            prev = peek + 25;
+            text += &format!("effect Put {peek} 1 {}\n", prev - 1);
+            rows += &format!("PROC 7 2 {peek} 4 {}\n", prev - 1);
+        }
+        text += &format!("effect Peek {prev} 1\neffect Return {} {}\nO {}\n", prev+1, prev+1, prev+2);
+        let src = crate::graph::parse(&text);
+        let (g, root) = (&src.graph, src.outputs[0]);
+        let steps = spine(g, root).unwrap();
+        let opt = Options { small: true, ..options() };
+        let words = WordSite::read(&rows);
+        let body = ArrayBody::extract(g, &steps, &candidates(g, &steps, &rows)[0]).unwrap();
+        let child = scheduled_unit(&body.child, &opt, &HashMap::new(), &words).unwrap();
+        assert_eq!((child.bodies, child.calls), (1, 3));
+        let compiled = body.compile_with(&opt, &[], &words).unwrap();
+        let fit = layout(g, root, &[&compiled], &opt, false, &[], &words).unwrap();
+        assert_eq!(fit.caller.calls.len(), 1);
+        let (rows, local) = fit.plan.witness(&fit.caller, "").unwrap();
+        assert!(rows.contains(':') && !local.is_empty());
+        let mut world = evmrun::World::new(&fit.plan.root);
+        world.deploy(compiled.child.address().unwrap(), &compiled.child.code);
+        let out = world.call(&U256::from(7).to_be_bytes::<32>());
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, U256::from(6 * 24 * 7).to_be_bytes::<32>());
     }
 
     #[test]

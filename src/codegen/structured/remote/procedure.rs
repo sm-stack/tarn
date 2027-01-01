@@ -77,7 +77,10 @@ impl Procedure {
         let bytes = count.checked_mul(32).ok_or("invalid array size")?;
         // The local buffer checker verifies both table reads and zero
         // fills past the end of the deployed runtime. Only tables relocate.
-        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), Some((&unit.jumps, sites)))?;
+        let mut labels = unit.jumps.clone();
+        labels.extend_from_slice(&unit.thin);
+        labels.sort_unstable();
+        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), Some((&labels, sites)))?;
         let end = child.code.len();
         if end + unit.data.len() > CODE_LIMIT { return Err("array procedure exceeds account limit".into()); }
         for &(at, offset) in &unit.refs {
@@ -139,7 +142,7 @@ impl Procedure {
             match op {
                 // The outliner records return labels as well as branch
                 // targets. Both move when a calldata operand expands.
-                0x61 if shared.is_some_and(|(xs, _)| xs.binary_search(&(pc + 1)).is_ok()) => {
+                0x60 | 0x61 if shared.is_some_and(|(xs, _)| xs.binary_search(&(pc + 1)).is_ok()) => {
                     let target = literal(body, pc)?;
                     jumps.push((at + 1, target));
                     code.extend([0x61, 0, 0]);

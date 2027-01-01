@@ -306,7 +306,8 @@ pub(super) fn layout(
             ..*opt
         },
         &targets,
-    ))?;
+        &[],
+    ))?.built;
     let sites = scheduled(built.link_effects(&frames, targets.len()))?;
     Some(Local {
         built,

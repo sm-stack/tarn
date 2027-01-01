@@ -3,6 +3,7 @@
 //! and the ordered witness still checks the arithmetic at every use.
 mod array;
 mod steps;
+mod unit;
 use super::*;
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use crate::words::Shared;
@@ -66,6 +67,11 @@ impl WordSite {
             site.declared = bodies.get(&site.procedure).cloned();
         }
         sites
+    }
+
+    fn moved(&self, map: &HashMap<u32,u32>) -> Option<Self> {
+        let ids = |xs: &[u32]| xs.iter().map(|v| map.get(v).copied()).collect::<Option<_>>();
+        Some(Self { procedure: self.procedure, args: ids(&self.args)?, results: ids(&self.results)?, declared: self.declared.clone() })
     }
 
     fn after(&self, map: &[u32]) -> Option<Self> {
@@ -382,6 +388,9 @@ fn positions(old: &Lowered, low: &Lowered, original: &Places) -> Option<Places> 
         to.insert(id, out.node.len() as u32);
         out.node.push(*original.node.get(id as usize)?);
     }
+    for (id, target) in &original.updates {
+        out.updates.insert(*to.get(id)?, *target);
+    }
     for (&test, &(head, up, word)) in &original.feet {
         if let (Some(&test), Some(&head), Some(&up)) = (to.get(&test), to.get(&(head as u32)), to.get(&up)) {
             out.feet.insert(test, (head as usize, up, word));
@@ -438,6 +447,19 @@ impl Structured {
     /// suspend it until their own continuation. A loop must reach its
     /// head with the same height and return slot on every visit.
     pub(super) fn procedure_sites(&self, low: &Lowered, places: &Places) -> Option<Outlined> {
+        let sites = self.word_sites(low, places)?;
+        depth::shared(&self.code, &sites).ok()?;
+        let bodies = self.calls.iter().map(|&(_, id)| id).collect::<HashSet<_>>().len();
+        Some(Outlined {
+            bodies, calls: self.calls.len(),
+            sites: sites.iter().map(|(pc, n)| format!("{pc} {n}\n")).collect(),
+            ..Default::default()
+        })
+    }
+
+    // A projected frame may still have unresolved calls. Their entries and
+    // the final stack check belong to the enclosing account linker.
+    fn word_sites(&self, low: &Lowered, places: &Places) -> Option<Vec<(usize,usize)>> {
         let mut frames = BTreeMap::new();
         gather(low, places, &mut frames);
         let calls: HashMap<_, _> = self.calls.iter().map(|&(at, id)| {
@@ -446,6 +468,7 @@ impl Structured {
         let mut entries = BTreeSet::new();
         let mut sites = BTreeSet::new();
         for &(at, id) in &self.calls {
+            if region::arity(id).is_some() { continue; }
             let (pc, jump) = wide::target(&self.code, at)?;
             if self.code.get(jump) != Some(&0x56) || self.code.get(pc) != Some(&0x5b) {
                 return None;
@@ -509,14 +532,7 @@ impl Structured {
         if entries.is_empty() {
             return None;
         }
-        let sites: Vec<_> = sites.into_iter().collect();
-        depth::shared(&self.code, &sites).ok()?;
-        Some(Outlined {
-            bodies: entries.len(),
-            calls: self.calls.len(),
-            sites: sites.iter().map(|(pc, n)| format!("{pc} {n}\n")).collect(),
-            ..Default::default()
-        })
+        Some(sites.into_iter().collect())
     }
 }
 
