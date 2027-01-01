@@ -416,8 +416,16 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     }
 }
 
+/// Compare the actual deployment before consulting the early schedules
+/// used for pricing. Appended image bytes share the runtime's limit.
+fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
+    let limit = opt.witness_limit.min(pack::CODE_LIMIT).saturating_sub(opt.image);
+    new.linked().len() <= limit || kept.linked().len() > limit
+}
+
 /// Whether the layout of a rewritten graph is taken in place of `kept`.
 fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
+    if ordered && !preserves_inline_fit(new, kept, opt) { return false; }
     let (new, kept) = (new.early(), kept.early());
     if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
         else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
@@ -1188,7 +1196,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
                 .or_else(|| winner.as_ref().map(|choice| &choice.built));
             if let Some(old) = incumbent.or(inline) {
                 let oversized = old.linked().len() > opt.witness_limit;
-                if !oversized && bytes > opt.witness_limit { continue; }
+                if !oversized && (bytes > opt.witness_limit || !preserves_inline_fit(&new, old, opt)) { continue; }
                 // An unplaced inline candidate loses to every feasible layout.
                 if (!oversized || incumbent.is_some() && bytes > opt.witness_limit) && !better(&new, old) { continue; }
             }
@@ -2409,6 +2417,22 @@ fn dynamic_return_copies_only_live_bytes() {
             assert_eq!(out.output, expected, "head={h} bytes={n}");
         }
     }
+}
+
+#[test]
+fn a_cheaper_rewrite_must_still_fit_after_final_scheduling() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut kept, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    kept.early = None;
+    let mut new = kept.clone();
+    kept.gas += 100;
+    new.early = Some(Box::new(new.clone()));
+    new.code.push(0);
+    let bytes = kept.linked().len();
+    assert!(better(&new, &kept, &opt, true));
+    assert!(!better(&new, &kept, &codegen::Options { witness_limit: bytes, ..opt }, true));
+    assert!(!better(&new, &kept, &codegen::Options { image: pack::CODE_LIMIT - bytes, ..opt }, true));
 }
 
 #[test]
