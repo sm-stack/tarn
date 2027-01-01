@@ -484,3 +484,28 @@ fn only_closed_raw_callers_can_share_a_local_frame() {
         .link_local(&[(&child, 0, 0)], &[0, 0], &mut [0, 0])
         .is_err());
 }
+
+#[test]
+fn repeated_zero_addresses_keep_the_original_scalar_index() {
+    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 0\nU 3\nU 0\neffect Put 3 9 8\nU 7\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
+        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n";
+    let (_, outline) = selected(text, 24576).unwrap();
+    let mut rows = outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "));
+    for address in ["9", "12"] {
+        let row = rows.next().unwrap().split_whitespace().collect::<Vec<_>>();
+        let used = row[13].split(',').collect::<HashSet<_>>();
+        assert!(used.contains("7") && used.contains(address));
+        let names = row[12]
+            .split(',')
+            .map(|p| p.split_once(':').unwrap())
+            .collect::<BTreeMap<_, _>>();
+        assert_ne!(names["7"], names[address]);
+        if address == "12" {
+            assert!(!used.contains("9"));
+        }
+    }
+}

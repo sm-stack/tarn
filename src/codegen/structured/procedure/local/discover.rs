@@ -255,6 +255,16 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
 // folded i to a byte address or moved the literal in i + d past the
 // shift. Keep one reverse lookup per row, shared by all attempted cuts.
 fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
+    // cellAddress emits a fresh absolute literal even when its value
+    // equals a scalar. Never feed that address back into scalar lookup.
+    let addresses: HashSet<_> = g
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            FNode::Effect(Put | Peek, xs, _) => xs.words().first().copied(),
+            _ => None,
+        })
+        .collect();
     let mut literals = HashMap::new();
     let mut adds = HashMap::new();
     let mut indices = HashMap::new();
@@ -277,7 +287,9 @@ fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
                         }
                     }
                 }
-                literals.insert(n, id);
+                if !addresses.contains(&id) {
+                    literals.insert(n, id);
+                }
             }
             FNode::WAdd(x, y) => {
                 if let FNode::ShlBy(k, i) = g.nodes[x as usize] {
