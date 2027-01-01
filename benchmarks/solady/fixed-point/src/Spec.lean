@@ -7,6 +7,7 @@
    Of `expWad`, `lnWad` and `rpow` nothing is said here but that the bytes are
    the source (`Verified.bytecode`) and, for the first two, where they revert:
    how near they come to the real functions is not proved. -/
+import Tarn.Tx.Spec.Axioms
 import Statements
 import QuotientProof
 import RootsProof
@@ -130,40 +131,11 @@ theorem lnWad_reverts (x : I256) (low : ¬ 0 < x) : lnWad x = throw LnWadUndefin
 
 theorem lnWad_returns (x : I256) (pos : 0 < x) : ∃ r, lnWad x = pure r := ⟨_,ite_eq_right (not_not_intro pos)⟩
 
-/-- info: 'Spec.mulWad' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.mulWad
-
-/-- info: 'Spec.mulWadUp' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.mulWadUp
-
-/-- info: 'Spec.divWad' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.divWad
-
-/-- info: 'Spec.divWadUp' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.divWadUp
-
-/-- info: 'Spec.fullMulDiv' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.fullMulDiv
-
-/-- info: 'Spec.fullMulDivUp' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.fullMulDivUp
-
-/-- info: 'Spec.sqrt' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.sqrt
-
-/-- info: 'Spec.expWad_small' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.expWad_small
-
-/-- info: 'Spec.expWad_large' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.expWad_large
-
-/-- info: 'Spec.expWad_returns' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.expWad_returns
-
-/-- info: 'Spec.lnWad_reverts' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.lnWad_reverts
-
-/-- info: 'Spec.lnWad_returns' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.lnWad_returns
-
 end Spec
+
+axioms_within [propext, Quot.sound] for
+  Spec.method.congr_simp Spec.selectors Spec.mulWad Spec.mulWadUp
+  Spec.divWad Spec.divWadUp Spec.fullMulDiv
+  Spec.fullMulDivUp Spec.sqrt Spec.expWad_small
+  Spec.expWad_large Spec.expWad_returns Spec.lnWad_reverts
+  Spec.lnWad_returns

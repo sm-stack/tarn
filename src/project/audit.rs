@@ -615,7 +615,7 @@ mod tests {
         ];
         let plain = vec!["Tx/Encode", "Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
         assert_eq!(sorted(tx(Role::Semantic)), sorted(semantic));
-        assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/External", "Tx/Ghost", "Tx/Signed", "Tx/Typed"]);
+        assert_eq!(sorted(tx(Role::Optional)), ["Tx/Answers", "Tx/Claims", "Tx/External", "Tx/Ghost", "Tx/Invariants", "Tx/Signed", "Tx/Typed"]);
         assert_eq!(pins::all().filter(|p| p.2 == Role::Optional).map(|p| p.0).collect::<Vec<_>>(),
             ["Bn254", "Surface/Return", "Surface/Types", "Surface/CheckedDef", "Surface/Dispatch"]);
         assert_eq!(pins::all().filter(|p| p.2 == Role::Plain).map(|p| p.0).collect::<Vec<_>>(),
@@ -736,7 +736,7 @@ mod tests {
 
     #[test]
     fn the_report_has_each_pin_once_below_what_it_is() {
-        for (extra, counts) in [(&[][..], [5, 8, 3, 20]), (pins::TX, [12, 21, 4, 77])] {
+        for (extra, counts) in [(&[][..], [5, 8, 3, 20]), (pins::TX, [12, 22, 4, 77])] {
             let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
             let report = library_report(&hashes);
             let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));

@@ -140,7 +140,7 @@ the sender, calldata, block and state, subject to the assumptions below.
 | `runtime_effects` | A committed call leaves storage unchanged, adds the high half of the last block hash to the sender's counter, fills one open order, cancels orders or validates orders. Transient storage stays unchanged | `Reentered` |
 | `runtime_guarded` | During a fill, a committed callback leaves both storage and transient storage unchanged | nothing |
 | `runtime_spent` | An order that is cancelled or filled in any part keeps its filled fraction. Cancellation persists | `Reentered`, and that the slot is not that of the sender's counter |
-| `runtime_counter` | A call preserves the counter of every other account | `Reentered`, and the counter slot differs from every status slot and the sender's counter slot |
+| `runtime_counter` | A counter stays unchanged or its slot equals that of an order whose status changed | `Reentered`, and the counter slot differs from the sender's counter slot |
 | `runtime_increment` | `incrementCounter` returns the new counter, stores it, logs it and does nothing else | the guard is open, no value, no static call |
 | `runtime_increment_guarded` | It reverts with `NoReentrantCalls` while an order is being filled | no value |
 
@@ -151,8 +151,12 @@ of an uncancelled status. The loop invariants also cover repeated slots.
 
 `Reentered` assumes that a callee changes Seaport storage only by calling
 Seaport, at any depth. This contract uses neither DELEGATECALL nor CALLCODE.
-Where a proof needs two hash-derived slots to differ, it assumes that
-explicitly.
+The counter theorem covers fills, cancellations and validations. Quantifying
+over all order hashes would require the watched counter to avoid every
+possible status slot. Instead a changed counter gives a specific order and
+a proof that its status word changed. For the definitions see
+[Model](src/Spec/Model.lean) and for the dispatch proof see
+[Effects](src/Spec/Effects.lean).
 
 The proofs do not establish Solidity equivalence, correct authorization
 of every fill or validation, delivery of payments, or whether a valid order

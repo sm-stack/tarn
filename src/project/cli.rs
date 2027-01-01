@@ -54,6 +54,7 @@ Use --trace for verbose Forge output and --fuzz N for the number of fuzz runs.";
 const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX]
        tarn audit --summary [module]
        tarn audit --expanded [name]
+       tarn audit --claims <Module> [--strict-axioms]
        tarn audit --claim <Module.theorem> [--claim <Module.theorem> ...] [--strict-axioms]
 
 Checks the library's pins, replays the proof afresh and compares the runtime, or the
@@ -70,6 +71,7 @@ These read, and replay no proof:
   --summary          The ABI routing table, the entry, its axioms and safety notes. For a module
                      with events, its selectors and event topics
   --expanded         The entry as the macros left it, or the definition named
+  --claims           Audit all public theorems declared in one module.
   --claim            Every definition that a theorem's statement reaches. Fails on any axiom
                      outside the allowed set. Repeated, it compiles once for all of them
 

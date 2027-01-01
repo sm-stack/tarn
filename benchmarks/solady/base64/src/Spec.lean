@@ -2,6 +2,7 @@
 /- The exact ABI answers of all four methods. The decoder accepts both
    alphabets, also mixed, and the comma of RFC 3501. The original makes
    no promise about malformed text. -/
+import Tarn.Tx.Spec.Axioms
 import Statements
 import Given
 import Decoding
@@ -130,13 +131,8 @@ theorem runtime_round_trip (m : External.Method) (vs : List AbiValue) (safe bare
   rw [input, round_trip _ safe bare bytes] at run
   exact run
 
-/-- info: 'Base64.runtime_round_trip' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_round_trip
-
-/-- info: 'Base64.runtime_encode' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_encode
-
-/-- info: 'Base64.runtime_decode' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_decode
-
 end Base64
+
+axioms_within [propext, Quot.sound] for
+  Base64.selectors Base64.runtime_encode Base64.runtime_decode
+  Base64.runtime_round_trip

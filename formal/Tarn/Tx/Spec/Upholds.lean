@@ -8,21 +8,12 @@
    `tx_plain` proves the second fact, that a method runs no foreign code as the
    account. No statement of a contract reads this file and compilation does not
    use it. -/
+import Tarn.Tx.Invariants
 import Tarn.Tx.Reenter
 import Tarn.Tx.Rules
 import Tarn.Tx.Spec.May
 
 namespace Tarn.Tx
-
-/-- `I` is an invariant of the calls that `ok` picks. -/
-structure Upholds (ok : TxCall → Prop) (I : Own → Prop) (entry : TxCall → Own → Run) : Prop where
-  /-- It reads the storage alone, and as words. -/
-  same : ∀ {s t}, Own.Same s t → I s → I t
-  /-- No DELEGATECALL and no CALLCODE. -/
-  plain : ∀ cd s, ok cd → (entry cd s).allAsks fun q _ => q.sharesStorage = false
-  /-- A call that starts with it ends with it, if each call that it makes with
-      it comes back with it. -/
-  ends : ∀ cd s, ok cd → I s → (entry cd s).wp (Preserves I) (Leaves I)
 
 /-- An action that makes no DELEGATECALL and no CALLCODE. -/
 abbrev Tx.Plain {α : Type} (x : Tx α) : Prop := x.Asks fun q => q.sharesStorage = false

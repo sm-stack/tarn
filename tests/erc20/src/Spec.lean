@@ -1,7 +1,7 @@
 /- Functional claims about the source of Verified.bytecode. No global
    assumption on Keccak, the initial balances or the rest of storage. -/
 import Statements
-import Tarn.Tx.Spec.Auto
+import Tarn.Tx.Spec.Sweep
 
 namespace TokenSpec
 open Tarn hiding dispatch
@@ -23,6 +23,8 @@ theorem views (cd : TxCall) (pre : Own) (a b : Address) :
    View.preserves _ _ _, View.preserves _ _ _, View.preserves _ _ _⟩
 
 def key (cd : TxCall) (owner : Nat) := hashPair cd owner 2
+spec_storage Ledger.balances using key
+
 def balance (cd : TxCall) (s : Own) (owner : Nat) := s.slot (key cd owner) % W
 
 -- Both transfer selectors execute the same debit, reload, credit and event.
@@ -87,10 +89,23 @@ theorem succeeds_iff (cd : TxCall) (s : Own) :
 
 -- The supply cell must also be disjoint from these two locations. Pairwise
 -- separation of the two hashes alone says nothing about the literal slot 0.
-structure Separation (cd : TxCall) : Prop where
-  pair : key cd cd.sender = key cd (cd.toCall 4) → cd.sender = cd.toCall 4
-  source : Ledger.totalSupply ≠ key cd cd.sender
-  target : Ledger.totalSupply ≠ key cd (cd.toCall 4)
+def site (cd : TxCall) (a b : Nat) : List Span :=
+  [⟨Ledger.totalSupply,1⟩, ⟨key cd a,1⟩, ⟨key cd b,1⟩]
+
+private theorem site_iff (cd : TxCall) (a b : Nat) :
+    SlotsApart (site cd a b) ↔ [Ledger.totalSupply,key cd a,key cd b].Pairwise (· ≠ ·) := by
+  constructor
+  · exact fun h => SlotsApart.pairwise h
+  · intro h
+    exact SlotsApart.of_pairwise h (by
+      intro q m
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at m
+      rcases m with rfl | rfl | rfl
+      · decide
+      · exact hashPair_lt
+      · exact hashPair_lt)
+
+def Separation (cd : TxCall) : Prop := SlotsApart (site cd cd.sender (cd.toCall 4))
 
 def Conserved (cd : TxCall) (s t : Own) : Prop :=
     balance cd t cd.sender + balance cd t (cd.toCall 4) =
@@ -112,15 +127,12 @@ private theorem move_conservation (cd : TxCall) (s : Own) (a b n : Nat)
 /-- What a transfer changes, when the slots that it touches differ. The hash is
     a parameter of the model, so that they do is a condition. -/
 theorem move_apart (a b : Address) (n : U256) :
-    Tx.OnSuccess .any (fun cd _ => [Ledger.totalSupply, key cd a.val, key cd b.val].Pairwise (· ≠ ·)) (moveTokens a b n)
+    Tx.OnSuccess .any (fun cd _ => SlotsApart (site cd a.val b.val)) (moveTokens a b n)
       fun cd s out t => out = [1] ∧
         balance cd t a.val = balance cd s a.val - n.val ∧ balance cd t b.val = balance cd s b.val + n.val ∧
         t.slot Ledger.totalSupply = s.slot Ledger.totalSupply ∧
         ∀ q, q ∉ [key cd a.val, key cd b.val] → t.slot q = s.slot q := by
-  tarn_spec [key, TokenSpec.balance]
-
-/-- info: 'TokenSpec.move_apart' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms move_apart
+  tarn_spec [site_iff, key, TokenSpec.balance]
 
 /-! ### Transfers by the caller
 
@@ -128,14 +140,14 @@ The slots of the supply and of the two accounts are apart in each of these but
 `transfer_short`, which needs nothing of the hash. -/
 
 def Apart (dst : Address) (cd : TxCall) : Prop :=
-  [Ledger.totalSupply, key cd cd.sender, key cd dst.val].Pairwise (· ≠ ·)
+  SlotsApart (site cd cd.sender dst.val)
 
 /-- A transfer that returns moved exactly `amount`. -/
 theorem transfer_moves (dst : Address) (amount : U256) :
     Tx.OnSuccess .any (fun cd _ => Apart dst cd) (transfer dst amount) fun cd s out t => out = [1] ∧
       balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
       balance cd t dst.val = balance cd s dst.val + amount.val := by
-  tarn_spec [Apart, key, TokenSpec.balance]
+  tarn_spec [Apart, site_iff, key, TokenSpec.balance]
 
 /-- One that the balances allow returns. -/
 theorem transfer_succeeds (dst : Address) (amount : U256) :
@@ -144,7 +156,7 @@ theorem transfer_succeeds (dst : Address) (amount : U256) :
       (transfer dst amount) fun cd s out t => out = [1] ∧
         balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
         balance cd t dst.val = balance cd s dst.val + amount.val := by
-  tarn_spec [Apart, key, TokenSpec.balance]
+  tarn_spec [Apart, site_iff, key, TokenSpec.balance]
 
 /-- Nobody sends more than they hold. -/
 theorem transfer_short (dst : Address) (amount : U256) :
@@ -157,12 +169,12 @@ theorem transfer_overflow (dst : Address) (amount : U256) :
     Tx.RevertsWith .any (fun cd s => Apart dst cd ∧ cd.static = false ∧ amount.val ≤ balance cd s cd.sender ∧
         W ≤ balance cd s dst.val + amount.val)
       (transfer dst amount) fun _ _ => Surface.panicPayload 0x11 := by
-  tarn_spec [Apart, key, TokenSpec.balance]
+  tarn_spec [Apart, site_iff, key, TokenSpec.balance]
 
 /-- The supply stays what it is. -/
 theorem transfer_keeps (dst : Address) (amount : U256) (n : Nat) :
     Tx.Keeps (·.slot Ledger.totalSupply = n) (fun cd _ => Apart dst cd) (transfer dst amount) := by
-  tarn_spec [Apart, key]
+  tarn_spec [Apart, site_iff, key]
 
 /-- The same of the runtime, called with `transfer(dst,amount)` in Solidity's
     encoding. -/
@@ -173,17 +185,15 @@ theorem runtime_transfer_encoded (dst : Address) (amount : U256) (cd : TxCall) (
     ∃ r, Runs input s Verified.code r ∧ r.wp .any fun
       | .returns out t => out = [1] ∧ balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
           balance cd t dst.val = balance cd s dst.val + amount.val
-      | _ => False :=
-  (transfer_succeeds dst amount).runsWords (Verified.bytecode _ s)
-    (External.encoded_hit dispatch.distinct (List.getElem_mem _) [.address dst,.word amount] (.inr free) rfl
-      (ABI.Arg.decode [.address dst,.word amount]) rfl) ⟨apart,live,funds,fits⟩
+      | _ => False := by
+  tx_runtime transfer_succeeds
 
 theorem conservation (cd : TxCall) (s t : Own) (out : List Nat)
     (_different : cd.sender ≠ cd.toCall 4) (safe : Separation cd)
     (ok : transferAction cd s = .pure out t) : Conserved cd s t := by
   obtain ⟨⟨_, _, h⟩, _, rfl⟩ := (transfer_result cd s t out).mp ok
   obtain ⟨sum,other⟩ := move_conservation cd s _ _ _ h
-  exact ⟨sum, other _ safe.source safe.target, other⟩
+  exact ⟨sum, other _ (by unfold Separation site at safe; tx_apart) (by unfold Separation site at safe; tx_apart), other⟩
 
 /-- A call of `totalSupply()` in Solidity's encoding returns the stored word
     and leaves the frame alone. -/
@@ -423,12 +433,11 @@ theorem spend_result (cd : TxCall) (s t : Own) (out : List Nat) (h : SpendCall c
       address_val h.owner, address_val h.recipient, address_val (sender_lt cd), h.live, inf, top,
       show U256.max.val = W - 1 from rfl, tx_wp, and_assoc]
 
-structure SpendSeparation (cd : TxCall) : Prop where
-  source : spendKey cd ≠ key cd (cd.toCall 4)
-  target : spendKey cd ≠ key cd (cd.toCall 36)
-  supply : Ledger.totalSupply ≠ spendKey cd
-  supplySrc : Ledger.totalSupply ≠ key cd (cd.toCall 4)
-  supplyDst : Ledger.totalSupply ≠ key cd (cd.toCall 36)
+/-- The two balance slots may coincide. Only the supply and allowance
+    must be separate from each other and from each balance. -/
+def SpendSeparation (cd : TxCall) : Prop :=
+  SlotsApart [⟨Ledger.totalSupply,1⟩, ⟨spendKey cd,1⟩, ⟨key cd (cd.toCall 4),1⟩] ∧
+  SlotsApart [⟨Ledger.totalSupply,1⟩, ⟨spendKey cd,1⟩, ⟨key cd (cd.toCall 36),1⟩]
 
 structure SpendEffects (cd : TxCall) (s t : Own) : Prop where
   conserved : balance cd t (cd.toCall 4) + balance cd t (cd.toCall 36) =
@@ -451,10 +460,13 @@ private theorem runtime_spend (cd : TxCall) (s : Own) (h : SpendCall cd)
     split
     · rfl
     · exact ite_eq_right ne
-  refine ⟨r, ⟨sum.trans ?_, (rest _ safe.supplySrc safe.supplyDst).trans (keep _ safe.supply),
-    ?_, fun q hk ha hb => (rest q ha hb).trans (keep _ hk)⟩, rest _ safe.source safe.target⟩
+  obtain ⟨src,dst⟩ := safe
+  have source : spendKey cd ≠ key cd (cd.toCall 4) := by tx_apart
+  have target : spendKey cd ≠ key cd (cd.toCall 36) := by tx_apart
+  refine ⟨r, ⟨sum.trans ?_, (rest _ (by tx_apart) (by tx_apart)).trans (keep _ (by tx_apart)),
+    ?_, fun q hk ha hb => (rest q ha hb).trans (keep _ hk)⟩, rest _ source target⟩
   · unfold balance
-    rw [keep _ (Ne.symm safe.source), keep _ (Ne.symm safe.target)]
+    rw [keep _ (Ne.symm source), keep _ (Ne.symm target)]
   · unfold spent moved debit reserved
     split <;> rfl
 
@@ -541,45 +553,22 @@ theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Ad
   simp only [minted, Own.slot, Own.sstore, Own.emit, put, ite_true, ite_eq_right sep,
     ite_eq_right (show Ledger.initialized ≠ Ledger.totalSupply by decide)]
 
-#print axioms create_result
-#print axioms runtime_create
-#print axioms runtime_created_once
-#print axioms approve_result
-#print axioms approve_succeeds
-#print axioms runtime_approve
-#print axioms runtime_initialize
-#print axioms runtime_reinitialize
-#print axioms runtime_init_twice
-#print axioms spend_result
-#print axioms runtime_transferFrom_finite
-#print axioms runtime_transferFrom_infinite
-#print axioms transfer_result
-#print axioms conservation
-#print axioms succeeds_iff
-#print axioms dispatched
-#print axioms dispatch_succeeds
-#print axioms runtime_transfer
-#print axioms runtime_conservation
-#print axioms self_balance
+/-- A successful transfer changes at most its two balance slots. -/
+theorem transfer_frame {cd : TxCall} {s t : Own} (h : Conserved cd s t) :
+    ChangesOnly [⟨key cd cd.sender,1⟩,⟨key cd (cd.toCall 4),1⟩] s t := by
+  intro q _ off
+  have ne (a : Nat) (m : (⟨key cd a,1⟩ : Span) ∈ [⟨key cd cd.sender,1⟩,⟨key cd (cd.toCall 4),1⟩]) :
+      q ≠ key cd a := by
+    simpa only [first_slot (show key cd a < W from hashPair_lt)] using off _ m 0 (Nat.zero_lt_succ _)
+  rw [h.2.2 q (ne _ (by simp)) (ne _ (by simp))]
 
-/-- info: 'TokenSpec.totalSupply_encoded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms totalSupply_encoded
+axioms_within [propext, Quot.sound] for
+  transfer_frame nameEncoding symbolEncoding views transfer_result succeeds_iff
+  move_apart transfer_moves transfer_succeeds transfer_short transfer_overflow
+  transfer_keeps runtime_transfer_encoded conservation totalSupply_encoded dispatched
+  dispatch_succeeds runtime_transfer runtime_conservation self_balance approve_result
+  approve_succeeds runtime_approve runtime_initialize runtime_reinitialize runtime_init_twice
+  spend_result runtime_transferFrom_finite runtime_transferFrom_infinite create_result runtime_create
+  runtime_created_once
 
-/-- info: 'TokenSpec.transfer_moves' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_moves
-
-/-- info: 'TokenSpec.transfer_succeeds' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_succeeds
-
-/-- info: 'TokenSpec.transfer_short' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_short
-
-/-- info: 'TokenSpec.transfer_overflow' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_overflow
-
-/-- info: 'TokenSpec.transfer_keeps' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms transfer_keeps
-
-/-- info: 'TokenSpec.runtime_transfer_encoded' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms runtime_transfer_encoded
 end TokenSpec

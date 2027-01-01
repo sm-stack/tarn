@@ -26,9 +26,9 @@ end Cut
 
 /-- The way out of the innermost loop of `cut` leads to its next turn. -/
 def Changed.code : List Nat :=
-  let turn := [0x60,0xa5,0x57,0x60,0xf1,0x56]
+  let turn := [0x60,0xfc,0x57,0x60,0xa8,0x56]
   match (List.range Verified.code.length).find? fun n => (Verified.code.drop n).take 6 == turn with
-  | some n => Verified.code.set (n+4) 0xea
+  | some n => Verified.code.set (n+4) 0xbc
   | none => Verified.code
 
 run_cmd

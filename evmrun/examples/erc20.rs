@@ -654,7 +654,7 @@ fn compare(code: &[u8]) {
 }
 
 fn main() {
-    let code = load_code("formal/Witness.hex");
+    let code = load_code("out/Witness.hex");
     match std::env::args().nth(1).as_deref() {
         None => {
             differential(&code);

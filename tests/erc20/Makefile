@@ -35,7 +35,7 @@ blocks: regen
 	refused() { \
 	  if cmp -s $(WITNESS) out/Witness.kept; then echo "$$1: nothing was changed"; exit 1; fi; \
 	  if $(TARN) build --proof-only > out/$$1.log 2>&1; then echo "$$1: accepted"; exit 1; fi; \
-	  grep -q "Statements.lean.*Tactic .decide" out/$$1.log || { cat out/$$1.log; exit 1; }; \
+	  grep -q "Witness.lean.*Tactic .decide" out/$$1.log || { cat out/$$1.log; exit 1; }; \
 	  echo "$$1: refused"; \
 	}; \
 	sed -E "/^def blocks/s/\(\.branch ([0-9]+) ([0-9]+) ([0-9]+),/(.branch \1 \3 \2,/" out/Witness.kept > $(WITNESS); \

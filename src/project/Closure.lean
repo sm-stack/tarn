@@ -279,6 +279,159 @@ partial def undecoded (routes : Array (Name × String)) : Expr → List String
     own.toList ++ undecoded routes rest
   | _ => []
 
+/-- Inspect project predicates as data. Stop at the library boundary. Track
+    the actual argument, so a hash independent of the binder does not count. -/
+private def project (env : Environment) (n : Name) : Bool :=
+  match env.getModuleIdxFor? n with
+  | none => false
+  | some i => ![`Init, `Std, `Lean, `Tarn].contains env.header.moduleNames[i.toNat]!.getRoot
+
+private def methodClaim (n : Name) : Bool :=
+  [`Tarn.Tx.Tx.Succeeds, `Tarn.Tx.Tx.OnSuccess, `Tarn.Tx.Tx.Keeps, `Tarn.Tx.Tx.Reverts,
+   `Tarn.Tx.Tx.RevertsWith, `Tarn.Tx.Tx.Refines, `Tarn.Tx.Tx.RefinesTotal].contains n
+
+/-- All method claims take P after the implicit result type and allowed
+    answers (or the invariant I for Keeps). Keeps also assumes I initially. -/
+private def methodInputs (n : Name) (e : Expr) : Array Expr :=
+  if e.getAppNumArgs < 3 then #[]
+  else if n == `Tarn.Tx.Tx.Keeps then #[e.getArg! 1, e.getArg! 2]
+  else #[e.getArg! 2]
+
+private partial def usesHash (env : Environment) (x : FVarId) (e : Expr) (seen : NameSet := {}) : Bool := Id.run do
+  unless e.containsFVar x do return false
+  if let some n := e.getAppFn.constName? then
+    if [`Tarn.Tx.hashPair, `Tarn.keccakOf, `Tarn.Chain.hash].contains n then
+      -- The first argument supplies the hash function, not the input.
+      return e.getAppArgs.any (·.containsFVar x) (start := 1)
+    if methodClaim n then return (methodInputs n e).any (usesHash env x · seen)
+    if project env n && !seen.contains n then
+      if let some (.defnInfo d) := env.find? n then
+        if usesHash env x (d.value.beta e.getAppArgs) (seen.insert n) then return true
+  match e with
+  | .app f a | .lam _ f a _ | .forallE _ f a _ => return usesHash env x f seen || usesHash env x a seen
+  | .letE _ _ v b _ => return usesHash env x (b.instantiate1 v) seen
+  | .mdata _ b | .proj _ _ b => return usesHash env x b seen
+  | _ => return false
+
+private def keyType (t : Expr) : Bool :=
+  [`Nat, `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.Word256].any t.isAppOf
+
+private def keyArg (x : FVarId) (e : Expr) : Bool :=
+  let e := e.consumeMData
+  e == .fvar x || ((e.isAppOf `Tarn.Address.val || e.isAppOf `Tarn.Word256.val) && e.appArg! == .fvar x)
+
+/-- A restriction must be independent of all still unbounded variables.
+    A cycle of equalities has no first finite bound. -/
+private partial def restricted (pending : Array FVarId) (x : FVarId) (t : Expr) : Bool :=
+  let t := t.consumeMData
+  let args := t.getAppArgs
+  let independent := fun (v : Expr) => !pending.any v.containsFVar
+  if t.isAppOfArity ``Or 2 then restricted pending x args[0]! && restricted pending x args[1]!
+  else if t.isAppOfArity ``And 2 then restricted pending x args[0]! || restricted pending x args[1]!
+  else if t.isAppOfArity ``Membership.mem 5 then
+    args[1]!.isAppOf ``List && independent args[3]! && keyArg x args[4]!
+  else if t.isAppOf ``LT.lt || t.isAppOf ``LE.le then
+    -- A lexicographic upper bound on a list does not bound its elements.
+    args.size == 4 && keyType args[0]! && keyArg x args[2]! && independent args[3]!
+  else if let some (_,l,r) := t.eq? then
+    let named := fun a b => (keyArg x a || (a.isAppOf ``Option.some && keyArg x a.appArg!)) && independent b
+    named l r || named r l
+  else false
+
+private partial def unbounded (env : Environment) (e : Expr) (seen : NameSet := {})
+    (outer : Array FVarId := #[]) : MetaM (Array String) := do
+  let e := e.consumeMData.headBeta
+  if e.isForall then
+    return ← forallTelescope e fun xs body => do
+      let mut bad := #[]
+      let mut guards := #[]
+      for x in xs do
+        let t ← inferType x
+        if ← isProp t then
+          guards := guards.push t
+      -- A list quantified in this premise can contain any key. Propagate
+      -- bounds only from fixed inputs or binders already proved finite.
+      let mut univBinders := xs.map (·.fvarId!)
+      for _ in [:univBinders.size] do
+        let pending := outer ++ univBinders
+        let next := univBinders.filter fun x => !guards.any (restricted pending x)
+        if next.size == univBinders.size then break
+        univBinders := next
+      let pending := outer ++ univBinders
+      for guard in guards do
+        bad := bad ++ (← unbounded env guard seen pending)
+      for x in univBinders do
+        if usesHash env x body || guards.any (usesHash env x ·) then
+          bad := bad.push (toString (← ppExpr (.fvar x)))
+      return bad ++ (← unbounded env body seen pending)
+  if e.isAppOf ``And || e.isAppOf ``Or || e.isAppOf ``Iff then
+    return (← unbounded env e.getAppArgs[0]! seen outer) ++ (← unbounded env e.getAppArgs[1]! seen outer)
+  if e.isAppOf ``Not then return ← unbounded env e.appArg! seen outer
+  if let .letE _ _ v b _ := e then return ← unbounded env (b.instantiate1 v) seen outer
+  let some n := e.getAppFn.constName? | return #[]
+  if methodClaim n then
+    let mut out := #[]
+    for p in methodInputs n e do
+      out := out ++ (← forallTelescope (← inferType p) fun args _ => do
+        unbounded env (← mkForallFVars args (mkAppN p args)) seen outer)
+    return out
+  if seen.contains n || !project env n then return #[]
+  match env.find? n with
+  | some (.defnInfo d) => unbounded env (d.value.beta e.getAppArgs) (seen.insert n) outer
+  | some (.inductInfo d) =>
+    let mut out := #[]
+    for ctor in d.ctors do
+      let t := (← getConstInfo ctor).type
+      let fields := e.getAppArgs[:d.numParams].foldl (fun b a => b.bindingBody!.instantiate1 a) t
+      out := out ++ (← unbounded env fields (seen.insert n) outer)
+    return out
+  | _ => return #[]
+
+/-- In a method claim the precondition is a premise even when the claim
+    itself is the conclusion. Leave ordinary postconditions alone. -/
+private partial def methodPremises (env : Environment) (body : Expr) (seen : NameSet := {}) :
+    MetaM (Array String) := do
+  let body := body.consumeMData.headBeta
+  if let .letE _ _ v b _ := body then return ← methodPremises env (b.instantiate1 v) seen
+  if body.isAppOf ``And || body.isAppOf ``Or || body.isAppOf ``Iff then
+    return (← methodPremises env body.getAppArgs[0]! seen) ++ (← methodPremises env body.getAppArgs[1]! seen)
+  let some n := body.getAppFn.constName? | return #[]
+  if methodClaim n then
+    return (← unbounded env body).map fun b => s!"{n} precondition (binder {b})"
+  if !project env n || seen.contains n then return #[]
+  let some (.defnInfo d) := env.find? n | return #[]
+  methodPremises env (d.value.beta body.getAppArgs) (seen.insert n)
+
+private def hashPremises (env : Environment) (type : Expr) : MetaM (Array String) :=
+  forallTelescope type fun xs body => do
+    let mut found := #[]
+    for x in xs do
+      let t ← inferType x
+      unless ← isProp t do continue
+      for b in ← unbounded env t do
+        found := found.push s!"{← ppExpr x} (binder {b})"
+    return found ++ (← methodPremises env body)
+
+/-- Select only actual public theorem declarations of this module. -/
+def publicClaims (m : Name) : MetaM Unit := do
+  let env ← importModules #[{module := m}] {}
+  let some i := env.getModuleIdx? m | throwError "missing module {m}"
+  let mut names := #[]
+  for c in env.header.moduleData[i.toNat]!.constants do
+    let .thmInfo t := c | continue
+    let n := t.name
+    if isPrivateName n || isAuxRecursor env n || isNoConfusion env n ||
+        (env.getProjectionFnInfo? n).isSome then continue
+    -- As in axioms_within, an authored range takes precedence over a
+    -- reservation made by a later definition.
+    if (← withEnv env (findDeclarationRangesCore? n)).isNone then
+      if n.isInternal && env.contains n.getPrefix then continue
+      if Meta.Match.isMatchEqnTheorem env n then continue
+      if isReservedName env n && (Meta.declFromEqLikeName env n).isSome then continue
+      if ← withEnv env (Meta.isEqnThm n) then continue
+    names := names.push n.toString
+  IO.println s!"PublicClaims {(toJson (names.qsort (· < ·))).compress}"
+
 def run (claims : List (Name × List Name)) : MetaM Unit := do
   let (env, thm) ← resolve claims
   let classes := classes env
@@ -295,7 +448,8 @@ def run (claims : List (Name × List Name)) : MetaM Unit := do
     return (← binders env classes thm.type, ← forks env thm.name thm.type)
   let rows (cs : Array (ConstantInfo × Name)) := cs.mapM fun (c, by_) => row env classes c by_
   let routes := routes env
-  let report := Json.mkObj [("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
+  let hashes ← withEnv env (hashPremises env thm.type)
+  let report := Json.mkObj [("hashes", toJson hashes), ("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
     ("said", said), ("forks", toJson (at_.map fun (fork, by_) => #[fork, by_])),
     ("undecoded", toJson (closure.toList.flatMap fun (c, _) => match c with | .defnInfo v => undecoded routes v.value | _ => [])),
     ("modules", toJson modules), ("closure", toJson (← rows closure)),

@@ -250,6 +250,11 @@ pub const TX: &[Pin] = &[
         Optional,
     ),
     (
+        "Tx/Invariants",
+        "c5d8dba3e55ed6761cf25dc96018cef7416f3763d0cb992fd8a68783b53f4ad2",
+        Optional,
+    ),
+    (
         "Tx/AnswersProof",
         "551c6f0445ef92faef4b6b2104f18896d2dab47dd05072d9464e5f8ff67ffc86",
         HashOnly,
@@ -401,12 +406,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reenter",
-        "3da0e200f45d37cc5b104fd5805a8203e96706f1c83fc5885db3d1a02c1013e5",
+        "271d1e54fa4a8a0df438e8377c2a2988722e7b3f247cf5ab0868a769395d19cd",
         HashOnly,
     ),
     (
         "Tx/Export",
-        "27b30df038a457999b0f85b58f53435556d4154b2594fc7742eeba89bac23d0d",
+        "a1c19d60b80291e761e871a345dc65f3ed0081eaff490cc62017ac6ab6c94164",
         HashOnly,
     ),
     (

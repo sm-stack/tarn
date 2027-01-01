@@ -171,7 +171,7 @@ of the project are compiled again once for all of them:
   have, and there an edited pinned module among the imports, a module of Tarn
   in the closure that no pin covers and a toolchain other than the library's
   are errors as well.
-  The `#guard_msgs` pins stay beside it.
+  Keep the `#guard_msgs` pins or a complete `axioms_within` block beside it.
 
 A claim audit reports dependencies. Full `tarn audit` replays proofs.
 The [reading guide](docs/tcb-guide.md) lists exact physical line counts.
@@ -184,10 +184,10 @@ Use the statement closure to select the definitions to review.
    Imports stay within Tier 1 and Lean's implicit `Init`. The audit rejects
    theorem and lemma declarations, tactic proofs and frontend extensions.
 2. **Tier 2: typed surface, ABI, spec and library definitions** spans
-   1,994 lines in 21 files. Read `Surface/{Word,Types,CheckedDef}` for typed
+   2,065 lines in 22 files. Read `Surface/{Word,Types,CheckedDef}` for typed
    arithmetic, `Surface/{AbiRead,Dispatch,Return}` and `SolidityABI` for ABI
    semantics, and `Bn254` for default field operations. Read
-   `Tx/{Typed,Encode,External,Answers,Claims,Ghost,Signed,Field,Place,Std}`
+   `Tx/{Typed,Encode,External,Answers,Claims,Ghost,Invariants,Signed,Field,Place,Std}`
    and `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}` when reached. Imports
    stay within both tiers, three bounds modules and implicit `Init`.
    The proof restrictions of Tier 1 apply, with one exception for binder
@@ -199,7 +199,7 @@ Use the statement closure to select the definitions to review.
    to inspect their use.
    At Level 1 the handlers in `src/Main.lean` are the specification.
 
-Full audit checks all 114 SHA-256 pins under `formal/Tarn/`. No definition of a
+Full audit checks all 115 SHA-256 pins under `formal/Tarn/`. No definition of a
 project may be or build an instance of a data class over types of the library
 alone, so that `a + b` of two `U256` means what the library says
 (`src/project/Instances.lean`). The one exception is a `CallCtx` or `ChainCtx`
@@ -355,12 +355,12 @@ The default runtime is `out/Witness.hex`.
    and `Deploy` has `Builds` for the frame of the child's constructor.
    `tarn audit --ethlib` writes such a refinement for any Tx project, at
    Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
-   an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
+   an invariant of a Spec (`Upholds` in `Tx/Invariants`) to every message of EthLib.
    It refuses a router and its facets.
 
-Full audit checks **114 pins** (36 shared plus 78 additional). The
+Full audit checks **115 pins** (36 shared plus 79 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. The 20 additional definition files under `Tx/` are scanned for
+instances. The 21 additional definition files under `Tx/` are scanned for
 prohibited tokens as described [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `src/` outside
 Lake's build directory, enforces reserved module roots, compares the
@@ -522,7 +522,7 @@ handler output. The EthLib layer retains its own assumptions.
 - No `sorry`, no `native_decide`, no new axioms. Compiler proofs, including
   `Verified.bytecode`, depend only on `[propext, Quot.sound]`. User proofs
   in `Tarn.Tx.Spec.Auto`, including lifted theorems, inherit `Classical.choice`
-  from `Std.WP`. Pin each final theorem with `#guard_msgs` over `#print axioms`.
+  from `Std.WP`. Check every public theorem with `axioms_within [propext, Quot.sound] for` or pin each final theorem with `#guard_msgs` over `#print axioms`.
 - Lean core only: no Mathlib and no other dependency in `formal/`.
 - Nothing in `src/` is trusted, so it needs no proof, but `lift.rs` shares no
   code with `lower.rs` or `codegen.rs`. Do not factor helpers across that

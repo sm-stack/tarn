@@ -5,13 +5,9 @@
    needs no more of it, so its two obligations are about words.
 
    No statement of a contract reads this file and compilation does not use it. -/
-import Tarn.Tx.Tree
+import Tarn.Tx.Invariants
 
 namespace Tarn.Tx
-
-/-- `total` is the sum over `hs` of what `part` says that each holds. -/
-def BackedOn (total : Own → Nat) (part : Own → Nat → Nat) (hs : List Nat) (s : Own) : Prop :=
-  total s = (hs.map (part s)).sum
 
 section
 variable {f g : Nat → Nat}

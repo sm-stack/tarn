@@ -4,7 +4,7 @@
 import Tarn
 
 open Tarn hiding dispatch
-open Tarn.Tx
+open Tarn.Tx hiding Locked
 
 struct! TickInfo {
   liquidityGross : U128,
