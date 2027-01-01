@@ -232,11 +232,10 @@ impl ArrayBody {
             return Ok(Compiled { body: self, child, gas, work: 0, wide, cheaper: None });
         }
         let unit = inline?;
-        if !unit.sites.is_empty() { return Err("shared array child exceeds limit".into()); }
         let mut built = unit.built;
         let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
         let mut small = built.clone();
-        let (sites, work) = small.share_returning(opt, None)?;
+        let (sites, work) = small.share_returning(&unit.sites, opt, None)?;
         let child = make(&small, &sites)?;
         // Relocating calldata offsets can widen instructions. Reserve
         // the measured expansion of the first fit and the table bytes.
@@ -244,7 +243,7 @@ impl ArrayBody {
             .witness_limit
             .saturating_sub(child.code.len().saturating_sub(small.code.len()));
         let cheaper = built
-            .share_returning(opt, Some(room))
+            .share_returning(&unit.sites, opt, Some(room))
             .ok()
             .and_then(|(sites, paid)| {
                 let other = make(&built, &sites).ok()?;
@@ -304,12 +303,16 @@ fn layout(
     };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
-    let options = Options { region: Some(region), ..*opt };
-    let inline = scheduled_unit(&parent, &options, words);
     let mut extra = 0;
     for (child, _) in &children {
         extra += child.stub(0, first.base)?.len();
     }
+    let options = Options {
+        region: Some(region),
+        witness_limit: opt.witness_limit.saturating_sub(extra),
+        ..*opt
+    };
+    let inline = scheduled_unit(&parent, &options, words);
     let size = |b: &Structured| b.code.len() + b.data.len() + extra + if b.data.is_empty() { 0 } else { 4 };
     let wide = inline.as_ref().map_or(usize::MAX, |u| size(&u.built));
     let source = &inline.as_ref().map_err(|e| format!("caller: {e}"))?.built;
@@ -325,13 +328,13 @@ fn layout(
     let (mut built, sites) = {
         let unit = inline.map_err(|e| format!("caller: {e}"))?;
         let mut built = unit.built;
-        let sites = if !unit.sites.is_empty() { unit.sites } else if wide > opt.witness_limit {
+        let sites = if wide > opt.witness_limit {
             let target = thrift.then(|| opt.witness_limit.saturating_sub(wide - built.code.len()));
-            let (sites, paid) = built.share_returning(opt, target)?;
+            let (sites, paid) = built.share_returning(&unit.sites, opt, target)?;
             work = work.saturating_add(paid);
             sites
         } else {
-            Vec::new()
+            unit.sites
         };
         (built, sites)
     };
@@ -441,11 +444,11 @@ impl Structured {
     }
 
     pub fn effect_procedures(
-        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options,
+        graph: &FGraph, outputs: &[u32], words: &[WordSite], opt: &Options,
+        profile: Option<&HeatProfile>,
     ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let p = Projection::root(graph, root);
-        let local = scheduled_unit(&p, opt, &WordSite::read(text)).ok()?;
+        let local = unit::root_unit(graph,root,opt,words,profile)?;
         if local.bodies == 0 { return None; }
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;

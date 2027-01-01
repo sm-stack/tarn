@@ -15,7 +15,10 @@ fn better(a: &Structured, b: &Structured, opt: &Options) -> bool {
     if opt.small || size(b) > opt.witness_limit {
         size(a) < size(b)
     } else {
-        size(a) <= opt.witness_limit && a.hot_cost(opt) < b.hot_cost(opt)
+        size(a) <= opt.witness_limit
+            && a.hot_cost(opt) < b.hot_cost(opt)
+            && a.whole.nowhere_dearer(&b.whole)
+            && !a.turns_dearer(b)
     }
 }
 
@@ -83,6 +86,7 @@ fn schedule(
     targets: &HashMap<u32, usize>,
     words: &[WordSite],
     local: Option<usize>,
+    profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
     let Projection {
         graph,
@@ -147,7 +151,10 @@ fn schedule(
             binder[at as usize] = source;
         }
     }
-    let analysis = Analysis::new(low);
+    let mut analysis = Analysis::new(low);
+    if let (Some(profile), Some(copy)) = (profile, order.as_ref()) {
+        analysis = analysis.with_profile(profile, &projection.graph, copy);
+    }
     let inline = analysis.emit(&places, &options, 0).and_then(|b| {
         if b.under.is_empty() {
             Ok(b)
@@ -300,7 +307,7 @@ impl StepBody {
             region: None,
             ..*opt
         };
-        let unit = emit(&frame, &options, words, Some(args)).ok()?;
+        let unit = emit(&frame, &options, words, Some(args), None).ok()?;
         let b = &unit.built;
         if !b.calls.is_empty()
             || !b.relocs.is_empty()
@@ -388,7 +395,7 @@ impl Bodies<'_> {
             region: Some(region),
             ..*opt
         };
-        let mut u = schedule(&caller, &options, &targets, &words, local).ok()?;
+        let mut u = schedule(&caller, &options, &targets, &words, local, None).ok()?;
         u.sites = u
             .built
             .link_effects(&u.sites, &frames, targets.len())
@@ -408,8 +415,9 @@ fn emit(
     opt: &Options,
     words: &[WordSite],
     local: Option<usize>,
+    profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
-    let inline = schedule(p, opt, &HashMap::new(), words, local);
+    let inline = schedule(p, opt, &HashMap::new(), words, local, profile);
     let bodies = Bodies {
         words,
         steps: steps::discover(&p.graph, p.output),
@@ -436,12 +444,40 @@ fn emit(
     inline
 }
 
+pub(super) fn root_unit(
+    graph: &FGraph,
+    output: u32,
+    opt: &Options,
+    words: &[WordSite],
+    profile: Option<&HeatProfile>,
+) -> Option<Unit> {
+    if !graph.loops.is_empty()
+        || !graph
+            .nodes
+            .iter()
+            .any(|n| matches!(n, FNode::Effect(Open(_), ..)))
+    {
+        return None;
+    }
+    let p = Projection::root(graph, output);
+    let u = emit(&p, opt, words, None, profile).ok()?;
+    if std::env::var_os("TARN_TIME").is_some() {
+        println!(
+            "  [unit] {} B, {} bodies, {} calls",
+            u.built.code.len() + u.built.data.len(),
+            u.bodies,
+            u.calls
+        );
+    }
+    Some(u)
+}
+
 pub(super) fn scheduled_unit(
     p: &Projection,
     opt: &Options,
     words: &[WordSite],
 ) -> Result<Unit, String> {
-    emit(p, opt, words, None)
+    emit(p, opt, words, None, None)
 }
 #[cfg(test)]
 mod tests {
@@ -474,13 +510,14 @@ mod tests {
         Structured::effect_procedures(
             &src.graph,
             &src.outputs,
-            text,
+            &WordSite::read(text),
             &Options {
                 zero_offset: Some(65535),
                 small: true,
                 witness_limit: 24576,
                 ..Default::default()
             },
+            None,
         )
     }
 

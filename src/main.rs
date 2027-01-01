@@ -1109,20 +1109,23 @@ struct ProcedureLayout {
 
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
-fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
+fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
     inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
-    if opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
-        return None;
-    }
+    if opt.marked { return None; }
+    let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
     let source = &kernel.source;
     let certificate = || {
         let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
         kernel.words(shared, &kernel.lowered(shared, false)).ok()
     };
-    if let Some((built, outline)) = codegen::Structured::effect_procedures(&source.graph, &source.outputs, text, opt) {
+    if let Some((built, outline)) = codegen::Structured::effect_procedures(&source.graph, &source.outputs, sites, opt, kernel.profile.as_ref()) {
+        if let Some(old) = fits {
+            if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
+        }
         println!("  [effects] {} bodies, {} calls", outline.bodies, outline.calls);
         return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
     }
+    if fits.is_some() { return None; }
     opt.remote_frame?;
     let (built, plan) = codegen::Structured::priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
     let (frames, sites) = plan.witness(&built, "").ok()?;
@@ -1401,8 +1404,18 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if ordered && opt.unify && opt.region.is_none() && !std::path::Path::new(&sidecar).exists() {
         let sites = codegen::WordSite::read(&text);
         let inline = layout.as_ref().map(|(built, _)| built);
-        if let Some(chosen) = procedure_layout(&kernel, &sites, opt, inline)
-            .or_else(|| array_layout(&kernel, &text, opt, inline)) {
+        let words = procedure_layout(&kernel, &sites, opt, inline);
+        // A word-only schedule is another incumbent for the same root.
+        // Keep its own certificate and compare the combined frame before
+        // falling back to account cuts.
+        let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
+        let combined = array_layout(&kernel, &text, &sites, opt, incumbent);
+        let chosen = match (words, combined) {
+            (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
+                && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),
+            (word, unit) => unit.or(word),
+        };
+        if let Some(chosen) = chosen {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));

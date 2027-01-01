@@ -391,11 +391,11 @@ impl Structured {
 
     /// Outline only inside the current account. Keep remote calls in
     /// order and leave the final stack walk to the complete wrapper.
-    pub(super) fn share_returning(&mut self, opt: &Options, budget: Option<usize>) -> Result<(Vec<(usize, usize)>, u128), String> {
+    pub(super) fn share_returning(&mut self, local: &[(usize, usize)], opt: &Options, budget: Option<usize>) -> Result<(Vec<(usize, usize)>, u128), String> {
         if self.objects || self.wide_offsets || self.relocs.iter().any(|r| !matches!(r.kind, RelocKind::CodeEnd(_))) {
             return Err("expected a local procedure schedule".into());
         }
-        let mut program = Program::read(self)?;
+        let mut program = Program::scheduled(self, local)?;
         let mut calls = 0;
         for step in &mut program.steps {
             if step.item == Item::Data(Site::Region) {
