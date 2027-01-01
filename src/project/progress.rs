@@ -37,12 +37,20 @@ pub(super) fn announce(formal: &Path) {
 }
 
 /// The count and the module of a line such as `✔ [12/98] Built Tarn.Lang (2s)`.
-fn step(line: &str) -> Option<String> {
-    let (_, rest) = line.split_once('[')?;
+fn built_step(line: &str) -> Option<(&str, &str)> {
+    // Lake 4.36 prefixes successful jobs with a check or the log level.
+    // Replayed diagnostics can quote the same text later in the line.
+    let rest = ["✔ [", "ℹ [", "⚠ ["].iter().find_map(|prefix| line.strip_prefix(prefix))?;
     let (count, rest) = rest.split_once("] Built ")?;
     let (done, all) = count.split_once('/')?;
-    (done.parse::<u32>().is_ok() && all.parse::<u32>().is_ok())
-        .then(|| format!("  [{count}] {}", rest.split_whitespace().next().unwrap_or_default()))
+    done.parse::<u32>().ok()?;
+    all.parse::<u32>().ok()?;
+    Some((count, rest.split_whitespace().next()?))
+}
+
+fn step(line: &str) -> Option<String> {
+    let (count, module) = built_step(line)?;
+    Some(format!("  [{count}] {module}"))
 }
 
 /// What stands before the module in the line that Lake begins its part of the
@@ -239,7 +247,8 @@ pub(super) fn sibling(target: &str, lane: &memory::Lane) -> Result<bool> {
 }
 
 fn rebuilt(log: &str, target: &str) -> bool {
-    log.lines().filter_map(step).any(|line| line.split_whitespace().nth(1) == Some(target.trim_start_matches('+')))
+    let module = target.trim_start_matches('+');
+    log.lines().filter_map(built_step).any(|(_, name)| name == module)
 }
 
 /// `lake build`, with each module as it is done: in place on a terminal and a
@@ -350,6 +359,23 @@ mod tests {
         assert!(!rebuilt("✔ [2/3] Built Main (1s)", "+Witness.Data"));
         let hit = "✔ [1/3] Built Witness.Part10 (2s)\nℹ [2/3] Replayed Witness.Part1 (2s)";
         assert!(!rebuilt(hit, "+Witness.Part1"));
+    }
+
+    #[test]
+    fn replayed_diagnostics_cannot_report_a_rebuild() {
+        for line in [
+            "warning: Foo.lean:3:0: [1/2] Built Foo",
+            "info: ✔ [1/2] Built Foo (1s)",
+            "  [1/2] Built Foo",
+            "  ⚠ [1/2] Built Foo (2s)",
+            "✔ [1/2] Built Foo.Bar (2s)",
+        ] {
+            let log = format!("ℹ [1/2] Replayed Foo\n{line}");
+            assert!(!rebuilt(&log, "+Foo"), "{log}");
+        }
+        for icon in ["✔", "ℹ", "⚠"] {
+            assert!(rebuilt(&format!("{icon} [1/2] Built Foo (1s)"), "+Foo"));
+        }
     }
 
     #[cfg(unix)]
