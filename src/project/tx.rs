@@ -1568,8 +1568,10 @@ mod tests {
         let source = &template[template.find("/-- That the optimizer").unwrap()..template.find("/-- What a build starts").unwrap()];
         let run = r#"
 def main : IO Unit := do
-  for rank in [0, 20, 5] do
-    let result ← bestDrawing fun under last => do
+  for (fast,rank) in [(true,0),(true,5),(false,0),(false,20),(false,5)] do
+    let calls ← IO.mkRef []
+    let result ← bestDrawing fast fun under last => do
+      calls.modify (· ++ [(under,last)])
       IO.FS.writeFile "../out/Witness.graph" s!"{under}"
       if under.isEmpty && !last then
         IO.FS.writeFile "../out/Witness.under" "64"
@@ -1577,6 +1579,11 @@ def main : IO Unit := do
       if !under.isEmpty && rank == 0 then throw (IO.userError "cannot draw")
       let cost := if under.isEmpty then 10 else rank
       IO.FS.writeFile "../out/Witness.price" s!"rank {cost}\n"
+    let trace ← calls.get
+    unless trace.take 2 == [([],false),([64],false)] do
+      throw (IO.userError "original fallback ran before redraw")
+    if fast && rank != 0 && trace.length != 2 then
+      throw (IO.userError "unneeded fallback after successful redraw")
     let expected := if rank == 5 then [64] else []
     unless result == expected && (← IO.FS.readFile "../out/Witness.graph") == s!"{expected}" do
       throw (IO.userError "inconsistent drawing")

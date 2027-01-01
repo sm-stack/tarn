@@ -66,38 +66,42 @@ partial def roomy (name : String) (run : List Nat → Bool → IO Unit) (under :
     (← IO.getStdout).flush
     roomy name run next (left-1)
 
-/-- After a speculative refusal, also try the original with redraw disabled.
-    Replaying the winner restores its graph, frame and every numbered sidecar.
-    A crash or protocol error must never be interpreted as a refusal. -/
-def bestDrawing (run : List Nat → Bool → IO Unit) : IO (List Nat) := do
+/-- Try the requested bases first. Fast mode stops at a successful redraw.
+    Full search compares both prices and restores all files for the winner.
+    A crash or protocol error is never a layout refusal. -/
+def bestDrawing (fast : Bool) (run : List Nat → Bool → IO Unit) : IO (List Nat) := do
   try run [] false; return []
   catch why =>
     let .userError said := why | throw why
     unless said == noLayout do throw why
     let some next ← higher "Witness" [] | throw why
+    IO.println s!"  [room] the buffers start at {next} or higher"
+    let raised ← try roomy "Witness" run next 3
+      catch err =>
+        let .userError msg := err | throw err
+        IO.println s!"  [room] trying the original drawing after redraw refusal: {msg}"
+        try run [] true; return []
+        catch other =>
+          let .userError reason := other | throw other
+          throw (.userError s!"{msg} (original drawing: {reason})")
+    if fast then return raised
     let price := do
       let rows := (← IO.FS.readFile "../out/Witness.price").splitOn "\n"
       let some row := rows.find? (·.startsWith "rank ") | throw (IO.Error.protocolError 1 "missing drawing price")
       let some n := (row.drop 5).toString.toNat? | throw (IO.Error.protocolError 1 "invalid drawing price")
       pure n
+    let rank ← price
     let original ← try
         run [] true
         pure (some (← price))
       catch err =>
         let .userError _ := err | throw err
         pure none
-    IO.println s!"  [room] the buffers start at {next} or higher"
-    try
-      let raised ← roomy "Witness" run next 3
-      let some old := original | return raised
-      if (← price) < old then return raised
+    if original.any (· ≤ rank) then
       IO.println "  [room] keeping the cheaper original drawing"
-    catch err =>
-      let .userError msg := err | throw err
-      if original.isNone then throw err
-      IO.println s!"  [room] keeping the original drawing after redraw refusal: {msg}"
-    run [] true
-    return []
+      return []
+    run raised true
+    return raised
 
 /-- What a build starts from: the entry, its graph and what the witness says
     of the order that it asks for the methods in. -/
@@ -310,7 +314,7 @@ def main (args : List String) : IO Unit := do
     let artifacts := ["hex","lean","satellites","local","sites","rewrite","heads","plan","graph","ir","facts"].map
       ("../out/Witness." ++ ·)
     drop (artifacts.map (· ++ ".rejected"))
-    let under ← bestDrawing fun under last => do
+    let under ← bestDrawing fast fun under last => do
       frame.set []
       far.set false
       timed "Lean export (Witness.graph)" fun _ => do
