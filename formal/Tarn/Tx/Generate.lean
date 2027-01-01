@@ -1600,14 +1600,14 @@ def discoverBody (a : Entry) (w : Witness) (code : List Nat) (start back arity :
     up to the jump back to the child's return wrapper. -/
 def discoverArray (g : Nodes) (w : Witness) (code : List Nat)
     (home count cursor start back : Nat) (body : Grow) (params : List Nat := [])
-    (sites : List (Nat × Nat) := []) : Except String Discovery := do
+    (sites : List (Nat × Nat) := []) (hints : HeadHints := []) : Except String Discovery := do
   let l := layout [] [] 0 sites (some 0)
   let finish := fun fs last size s => do
     let (xs,t) ← reach w code l s
     unless Procedure.ArrayCall.finish code back cursor fs last size t do
       throw s!"invalid array return at PC {t.pc}"
     return {spans := xs : Discovery}
-  let found ← (grown [] g w code l home finish none body [] cursor (cut start (.lit back :: params.map Tag.is)) none).mapError (·.said)
+  let found ← (grown hints g w code l home finish none body [] cursor (cut start (.lit back :: params.map Tag.is)) none).mapError (·.said)
   unless Procedure.ArrayCall.check g w (layout found.spans found.joins 0 sites (some 0)) code home count cursor start back body params do
     throw s!"invalid array procedure at PC {start}"
   return found
@@ -1721,7 +1721,7 @@ private def localGraph (g : Nodes) (roots : List Nat) (fill count header : Nat) 
 
 /-- The interval comes from the source. Only the local numbering
     and the witness for the deployed code come from the generator. -/
-def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
+def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) (hints : HeadHints := []) :
     Except String (Nodes × Witness × Grow × List (Nat × Nat) × Discovery × Bool) := do
   let f := r.frame
   let some window := (a.body.arrayProcedures a.nodes).find? (·.fill == r.fill)
@@ -1737,11 +1737,16 @@ def arrayCertificate (a : Entry) (r : ArrayFrame) (caller : List Nat) :
     throw "invalid array call"
   let header := 32 * (r.count + f.arity)
   let (localNodes,names) := localGraph a.nodes (window.top :: r.params ++ body.names) r.fill r.count header
-  let move := (Procedure.ArrayCall.numbering names).move
+  let numbering := Procedure.ArrayCall.numbering names
+  let move := numbering.move
+  -- Only binders owned by this interval have a local number. Preserve
+  -- unnamed slots such as the wrapper's return PC.
+  let localHints : HeadHints := hints.filterMap fun (i,row) => do
+    return (← numbering.forward.get i, row.map fun slot => slot.bind numbering.forward.get)
   let w := arrayWords localNodes
   unless certified localNodes w do throw "invalid array word certificate"
   let d ← (discoverArray localNodes w code
-    r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites).mapError
+    r.home r.count (move window.top) f.start f.done_ (body.map move) (r.params.map (w.atN ∘ move)) r.sites localHints).mapError
       fun why => s!"array child {r.fill}, {r.skip}+{r.steps}: {why}"
   return (localNodes,w,body,names,d,reuse)
 
@@ -1817,7 +1822,7 @@ def discoverUpdates (a : Entry) (w : Witness) (code : List Nat) (frames : List A
   for r in frames, back in rets do
     unless r.fill == first.fill && pos ≤ r.skip do throw "unordered array calls"
     let f := r.frame
-    let (nodes,words,body,names,child,reuse) ← arrayCertificate a r code
+    let (nodes,words,body,names,child,reuse) ← arrayCertificate a r code hints
     let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
     let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex f.hex,f.addr,f.pc,back,r.count,r.params,
       f.copy,reuse,r.home,f.start,f.done_,nodes,words,dependencies a.nodes (ids ++ r.params),
@@ -2220,7 +2225,7 @@ def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
   let mut src := rest
   for f in frames, back in rets, group in groups do
     unless f.fill == file.fill && pos ≤ f.skip do throw "inconsistent mixed array opening"
-    let (nodes,words,body,names,child,reuse) ← arrayCertificate a f code
+    let (nodes,words,body,names,child,reuse) ← arrayCertificate a f code hints
     let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
     let r := f.frame
     let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex r.hex,r.addr,r.pc,back,f.count,f.params,

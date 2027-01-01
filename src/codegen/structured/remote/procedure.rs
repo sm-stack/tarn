@@ -35,6 +35,7 @@ pub struct Procedure {
     // Neither its address nor its elements are scalar arguments.
     window: Option<Window>,
     sites: Vec<(usize, usize)>,
+    heads: Vec<Vec<u32>>,
 }
 
 fn patch(code: &mut [u8], at: usize, label: usize) -> Result<(), String> {
@@ -90,6 +91,7 @@ impl Procedure {
             wide::patch(&mut child.code, site+1, end+offset)?;
         }
         child.code.extend(&unit.data);
+        child.heads.clone_from(&unit.head_stacks);
         Ok(child)
     }
 
@@ -231,6 +233,7 @@ impl Procedure {
         Ok(Self {
             code,
             sites,
+            heads: Vec::new(),
             locations,
             args,
             results,
@@ -471,6 +474,7 @@ impl Procedure {
         Ok(Self {
             code: code.to_vec(),
             sites: Vec::new(),
+            heads: Vec::new(),
             locations: BTreeMap::new(),
             args,
             results,
@@ -572,7 +576,7 @@ impl Placement {
         let mut calls = caller.calls.clone();
         calls.sort_unstable();
         let mut suffix = Suffix::default();
-        for ((at,_),(child,interval)) in calls.into_iter().zip(children) {
+        for ((at,_),(mut child,interval)) in calls.into_iter().zip(children) {
             if child.code.len() > limit { return Err("array child exceeds limit".into()); }
             let start = caller.code.len();
             wide::patch(&mut caller.code, at, start)?;
@@ -583,6 +587,9 @@ impl Placement {
             let ret = array_continuation(&caller.code, &caller.jumps, &caller.thin, at)
                 .ok_or("invalid array continuation")?;
             locations.insert(jump+1,ret);
+            // Caller and extracted child binders both use source IDs.
+            // A cut owns its entire loop, so their keys are disjoint.
+            caller.head_stacks.append(&mut child.heads);
             intervals.insert(start,interval);
             procedures.insert(start,child);
         }

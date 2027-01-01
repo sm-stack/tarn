@@ -1378,6 +1378,9 @@ PROC ARRAY 3 2 2 7
         let head = order.iter().find(|s| s.close.is_some()).unwrap();
         assert_eq!(head.end(&source.graph), 13);
         let (caller, plan) = automatic(graph).unwrap();
+        let [hint] = caller.head_stacks.as_slice() else { panic!("missing child loop") };
+        assert_eq!(hint[0], 6);
+        assert!(hint[1..].contains(&6));
         let (text, _) = plan.witness(&caller, "").unwrap();
         assert!(text
             .lines()
