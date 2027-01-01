@@ -69,6 +69,52 @@ fn accounts() -> String {
     s + END
 }
 
+// Keep the same repeated update while varying one constraint on its frame.
+fn updates(kind: &str) -> String {
+    let mut s = String::from(HEADER) + ENTRY;
+    s += "    let b := loadWord 32\n    let i := loadWord 64 &&& 63\n";
+    let (pad, index) = if kind == "forks" {
+        s += "    for j in [0:16] do\n      if j = b then break\n";
+        ("      ", "j")
+    } else {
+        ("    ", "i")
+    };
+    if kind == "scratch" {
+        for j in 0..16 {
+            s += &format!("    let w{j} := xs[{j}]\n");
+        }
+    }
+    for n in 1..=4 {
+        s += &format!("{pad}let a{n} := xs[{index}]\n{pad}let a := a{n} + {n}\n");
+        if kind == "hashes" {
+            s += "    let a ← Pure.keccakPacked [(a,0,32),(b,0,32)]\n";
+        }
+        s += &format!("{pad}let a := a * b + b\n").repeat(10);
+        s += &format!("{pad}xs[{index}] := a\n");
+        if kind == "fills" {
+            s += &format!(
+                "    let mut image{n} := Array.replicate 2 (0 : Nat)
+    image{n}[0] := xs[0]
+    image{n}[1] := xs[16]
+    let digest ← Pure.keccakArray image{n} 0 2 32
+    xs[0] := digest\n"
+            );
+        }
+    }
+    match kind {
+        "results" => s += "    return [xs[i],a1,a2,a3,a4]\n",
+        "scratch" => {
+            s += "    let seed := xs[i]\n";
+            for j in 0..16 {
+                s += &format!("    let seed := seed * b + w{j}\n");
+            }
+            s += "    return [seed]\n";
+        }
+        _ => s += "    return [xs[i]]\n",
+    }
+    s + "\ndef dispatch : Tx (List Nat) := Tarn.Tx.View.toTx (liftM act)\nplain_kernel dispatch\n"
+}
+
 pub fn generate(generator: Generator) -> Result {
     let dir = root().join("tests/stress");
     for (name, source) in [
@@ -77,6 +123,9 @@ pub fn generate(generator: Generator) -> Result {
         ("accounts", accounts()),
     ] {
         generator.emit(dir.join(name).join("src/Main.lean"), source)?;
+    }
+    for name in ["scratch", "results", "hashes", "fills", "forks"] {
+        generator.emit(dir.join(name).join("src/Main.lean"), updates(name))?;
     }
     Ok(())
 }

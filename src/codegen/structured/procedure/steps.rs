@@ -143,6 +143,7 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
     let mut map = HashMap::new();
     let mut ids = Vec::new();
     let mut results = Vec::new();
+    let mut local = Vec::new();
     let mut depth = 0usize;
     while let Some((id, ready)) = todo.pop() {
         if map.contains_key(&id) {
@@ -208,10 +209,16 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32]) -> Option<(Key
             _ => {}
         }
         let k = nodes.len() as u32;
-        if matches!(n, FNode::Effect(..)) && uses[id as usize] > end {
+        // A scalar derived from a read in this run also has to cross
+        // the boundary if the continuation uses it after the update.
+        let node = n.reading(|x| map[&x]);
+        let inside =
+            matches!(node, FNode::Effect(..)) || node.reads().iter().any(|&v| local[v as usize]);
+        local.push(inside);
+        if inside && uses[id as usize] > end {
             results.push(k);
         }
-        nodes.push(n.reading(|x| map[&x]));
+        nodes.push(node);
         ids.push(id);
         map.insert(id, k);
     }
@@ -280,7 +287,18 @@ fn windows(
             _ if opens.len() > 1 => continue,
             // A fill writes the current allocation. A later fill at
             // the same address does not give it a new identity.
+            // Keep the reads for a fill with the writes that use them.
+            ZeroWords if i > *cuts.last().unwrap() => continue,
             ZeroWords | Effect::PutRaw | Effect::PutBytes => {}
+            // A loop's final reads may carry their results to Next.
+            // Leave the carriers and the back edge in the caller.
+            Peek | Data(_)
+                if path.get(i + 1).is_some_and(|next| {
+                    matches!(
+                        g.nodes[next.id as usize],
+                        FNode::Effect(Carry | Next(_), ..)
+                    )
+                }) => {}
             Carry | Peek | Data(_) => continue,
             Head | Put | Effect::Check | Effect::Panic(_) | Effect::Over(Taker::Hash) => {}
             _ => {

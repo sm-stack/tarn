@@ -1,7 +1,8 @@
 //! A projection owns its local graph and maps original node IDs to it.
 //! The checker continues to read the unmodified, inline graph.
+use super::steps::{self, effect, StepBody};
 use super::*;
-use crate::graph::Effect::Carry;
+use crate::graph::Effect::{Back, Carry, Enter, Head, Open, Param};
 
 pub(in crate::codegen::structured) struct Unit {
     pub built: Structured,
@@ -37,14 +38,72 @@ pub(super) struct Projection {
 pub(super) fn project(
     graph: &FGraph,
     root: u32,
+    local: FGraph,
+    map: HashMap<u32, u32>,
+    allowed: impl Fn(u32) -> bool,
+) -> Option<Projection> {
+    project_calls(graph, root, local, map, allowed, &Calls::default())
+}
+
+// A step exporting words uses the ordinary function ABI. The carries
+// sequence its arguments and results with the caller's ordered effects.
+#[derive(Default)]
+struct Calls {
+    targets: HashMap<u32, usize>,
+    bodies: Vec<Body>,
+    sites: HashMap<u32, (u32, Vec<u32>)>,
+    exported: HashSet<u32>,
+}
+
+impl Calls {
+    fn call(
+        &self,
+        graph: &mut FGraph,
+        id: u32,
+        node: FNode,
+        map: &mut HashMap<u32, u32>,
+    ) -> Option<u32> {
+        let Some((body, results)) = self.sites.get(&id) else {
+            return Some(graph.node(node));
+        };
+        let FNode::Effect(Enter, xs, Some(prev)) = node else {
+            return None;
+        };
+        let mut init = xs.words();
+        let mut tail = graph.node(effect(Carry, Some(prev), &[*init.first()?]));
+        init[0] = tail;
+        let l = graph.loops.len() as u32;
+        graph.loops.push(LoopSpec {
+            body: *body,
+            count: None,
+            init,
+            ainit: vec![],
+        });
+        // The call produces its whole result tuple at once. Give every
+        // result a position before consuming any of them on the spine.
+        let returned: Vec<_> = (0..results.len())
+            .map(|i| graph.node(FNode::WLoop(l, i as u32)))
+            .collect();
+        for (&source, result) in results.iter().zip(returned) {
+            tail = graph.node(effect(Carry, Some(tail), &[result]));
+            map.insert(source, tail);
+        }
+        Some(tail)
+    }
+}
+
+fn project_calls(
+    graph: &FGraph,
+    root: u32,
     mut local: FGraph,
     mut map: HashMap<u32, u32>,
     allowed: impl Fn(u32) -> bool,
+    calls: &Calls,
 ) -> Option<Projection> {
     let mut needed = vec![false; graph.nodes.len()];
     needed[root as usize] = true;
     for (i, node) in graph.nodes.iter().enumerate().rev() {
-        if !needed[i] || map.contains_key(&(i as u32)) {
+        if !needed[i] || calls.exported.contains(&(i as u32)) || map.contains_key(&(i as u32)) {
             continue;
         }
         if matches!(node, FNode::Effect(..)) && !allowed(i as u32) {
@@ -58,13 +117,35 @@ pub(super) fn project(
         }
     }
     local.tables.clone_from(&graph.tables);
+    // Pure continuations can be numbered before the last write of
+    // a step. They first become available at the return, in DAG order.
+    let mut delayed = Vec::new();
     for (i, n) in graph.nodes.iter().enumerate() {
         let id = i as u32;
-        if !needed[i] || map.contains_key(&id) {
+        if !needed[i] || calls.exported.contains(&id) || map.contains_key(&id) {
+            continue;
+        }
+        if !calls.sites.is_empty() && n.reads().iter().any(|v| !map.contains_key(v)) {
+            if !Shape::pure(n) && !matches!(n, FNode::Ite(..)) {
+                return None;
+            }
+            delayed.push((id, *n));
             continue;
         }
         let new = n.reading(|v| map[&v]);
-        map.insert(id, local.node(new));
+        let target = calls.call(&mut local, id, new, &mut map)?;
+        map.insert(id, target);
+        if calls.sites.contains_key(&id) {
+            for (source, value) in delayed.drain(..) {
+                if value.reads().iter().any(|v| !map.contains_key(v)) {
+                    return None;
+                }
+                map.insert(source, local.node(value.reading(|v| map[&v])));
+            }
+        }
+    }
+    if !delayed.is_empty() {
+        return None;
     }
     let carries = map
         .iter()
@@ -74,21 +155,91 @@ pub(super) fn project(
         .collect();
     Some(Projection {
         graph: local,
-        output: map[&root],
+        output: *map.get(&root)?,
         carries,
         ids: map,
     })
 }
 
+// Straight updates returning words share the word ABI, but a buffer
+// access can end a span before the next jump. Supply its return depth
+// at every instruction, just as for an entered local frame.
+fn stack_sites(
+    built: &Structured,
+    low: &Lowered,
+    places: &Places,
+    local: Option<usize>,
+) -> Option<Vec<(usize, usize)>> {
+    let mut sites = built.frame_sites(low, places, local)?;
+    if local.is_some() {
+        return Some(sites);
+    }
+    let mut functions = BTreeMap::new();
+    gather(low, places, &mut functions);
+    let mut visited = HashSet::new();
+    for &(at, id) in &built.calls {
+        let Some(&(body, _, args, _)) = functions.get(&id) else {
+            continue;
+        };
+        if !visited.insert(id)
+            || !body
+                .ops
+                .iter()
+                .any(|op| matches!(op, LOp::Effect(Open(_), ..)))
+        {
+            continue;
+        }
+        let (mut pc, _) = wide::target(&built.code, at)?;
+        let mut stack = depth::Frame {
+            height: args + 1,
+            above: 0,
+        };
+        loop {
+            let op = *built.code.get(pc)?;
+            if op == 0x56 {
+                break;
+            }
+            if op == 0x57 {
+                return None;
+            }
+            sites.push((pc, stack.above));
+            stack.step(op).ok()?;
+            pc += 1 + outline::push_len(op);
+        }
+    }
+    sites.sort_unstable();
+    sites.dedup();
+    Some(sites)
+}
+
+fn link_words(built: &mut Structured) -> (usize, usize) {
+    // Word targets are linked offsets now. Only step and remote
+    // calls still need relocation by the enclosing frame.
+    let mut bodies = HashSet::new();
+    let mut calls = 0;
+    built.calls.retain(|&(at, id)| {
+        if region::arity(id).is_some() {
+            return true;
+        }
+        built.jumps.push(at);
+        bodies.insert(id);
+        calls += 1;
+        false
+    });
+    built.jumps.sort_unstable();
+    (bodies.len(), calls)
+}
+
 fn schedule(
     projection: &Projection,
     opt: &Options,
-    targets: &HashMap<u32, usize>,
+    calls: &Calls,
     redraw: bool,
     words: &[WordSite],
     local: Option<usize>,
     profile: Option<&HeatProfile>,
 ) -> Result<Unit, String> {
+    let bodies = &calls.bodies;
     let Projection {
         graph,
         output: root,
@@ -106,7 +257,7 @@ fn schedule(
         Shared::of(
             graph,
             &[*root],
-            &[],
+            bodies,
             &[],
             false,
             crate::words::AtOnce::Nowhere,
@@ -116,9 +267,9 @@ fn schedule(
     let (graph, root) = order
         .as_ref()
         .map_or((graph, *root), |g| (&g.graph, g.outputs[0]));
-    let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
+    let low = crate::lower::lower_structured(graph, &[root], bodies, &[]);
     let mut updates = HashMap::new();
-    for (&source, &target) in targets {
+    for (&source, &target) in &calls.targets {
         let projected = *projection.ids.get(&source).ok_or("missing update")?;
         let node = order
             .as_ref()
@@ -129,6 +280,15 @@ fn schedule(
         }
     }
     let places = Places {
+        number: crate::lower::Numbering::default().of(&low).of,
+        inner: low
+            .loops
+            .iter()
+            .map(|lp| Places {
+                node: (0..lp.body.ops.len() as u32).collect(),
+                ..Default::default()
+            })
+            .collect(),
         updates,
         node: (0..low.ops.len() as u32).collect(),
         ..Default::default()
@@ -162,22 +322,21 @@ fn schedule(
         b.under.is_empty() || (redraw && graph.opens() == projection.graph.opens())
     };
     let inline = analysis.emit(&places, &options, 0);
-    let inline = inline.and_then(|built| {
+    let inline = inline.and_then(|mut built| {
         if !room(&built) {
             return Err("array region needs more scratch".into());
         }
-        let sites = if local.is_some() {
-            built
-                .frame_sites(analysis.low(), &places, local)
-                .ok_or("invalid local frame")?
+        let sites = if local.is_some() || !bodies.is_empty() {
+            stack_sites(&built, analysis.low(), &places, local).ok_or("invalid local frame")?
         } else {
             vec![]
         };
+        let (bodies, calls) = link_words(&mut built);
         Ok(Unit {
             built,
             sites,
-            bodies: 0,
-            calls: 0,
+            bodies,
+            calls,
         })
     });
     let why = inline.as_ref().err().cloned();
@@ -206,27 +365,14 @@ fn schedule(
             {
                 continue;
             }
-            let Some(sites) = built.frame_sites(trial.low(), &locations, local) else {
+            let Some(sites) = stack_sites(&built, trial.low(), &locations, local) else {
                 continue;
             };
-            // Word targets are linked offsets now. Only step and remote
-            // calls still need relocation by the enclosing frame.
-            let mut bodies = HashSet::new();
-            let mut calls = 0;
-            built.calls.retain(|&(at, id)| {
-                if region::arity(id).is_some() {
-                    return true;
-                }
-                built.jumps.push(at);
-                bodies.insert(id);
-                calls += 1;
-                false
-            });
-            built.jumps.sort_unstable();
+            let (bodies, calls) = link_words(&mut built);
             best = Some(Unit {
                 built,
                 sites,
-                bodies: bodies.len(),
+                bodies,
                 calls,
             });
         }
@@ -237,9 +383,6 @@ fn schedule(
     }
     Ok(unit)
 }
-
-use super::steps::{self, effect, StepBody};
-use crate::graph::Effect::{Enter, Open, Param};
 
 impl Projection {
     pub(super) fn root(g: &FGraph, output: u32) -> Self {
@@ -273,9 +416,13 @@ impl StepBody {
         let mut prev = None;
         let mut moved = vec![0; self.shape.len()];
         for (i, &slot) in self.params.iter().enumerate() {
-            let param = graph.node(effect(Param(i as u8), prev, &[]));
-            moved[slot] = param;
-            prev = Some(param);
+            if self.results.is_empty() {
+                let param = graph.node(effect(Param(i as u8), prev, &[]));
+                moved[slot] = param;
+                prev = Some(param);
+            } else {
+                moved[slot] = graph.node(FNode::WVar(i as u32));
+            }
         }
         // The caller owns the scratch prefix, including parked words.
         let open = graph.node(effect(Open(0), prev, &[]));
@@ -286,6 +433,16 @@ impl StepBody {
             let mut n = node.reading(|v| moved[v as usize]);
             if let FNode::Effect(_, _, pred @ None) = &mut n {
                 *pred = Some(open);
+            }
+            // An ordered choice stays an arithmetic mask across the
+            // function boundary. Both operands are already sequenced.
+            if !self.results.is_empty() {
+                if let FNode::Ite(c, x, y) = n {
+                    let zero = graph.node(FNode::IsZero(c));
+                    let diff = graph.node(FNode::WSub(y, x));
+                    let scaled = graph.node(FNode::WMul(diff, zero));
+                    n = FNode::WAdd(x, scaled);
+                }
             }
             moved[i] = graph.node(n);
         }
@@ -301,6 +458,29 @@ impl StepBody {
             carries: vec![],
             ids,
         }
+    }
+
+    fn returning(&self, g: &FGraph) -> Option<Body> {
+        // A loop returns through its closing fork. Only a straight
+        // continuation has one stack of result words at the end.
+        if self.params.is_empty()
+            || self
+                .shape
+                .iter()
+                .any(|n| matches!(n, FNode::Effect(Head, ..)))
+        {
+            return None;
+        }
+        let mut graph = self.frame(g).graph;
+        let FNode::Effect(Back, words, Some(mut prev)) = graph.nodes.pop()? else {
+            return None;
+        };
+        let mut results = Vec::new();
+        for value in words.words() {
+            prev = graph.node(effect(Carry, Some(prev), &[value]));
+            results.push(prev);
+        }
+        Some(Body::plain(graph, results))
     }
 
     fn compile(&self, g: &FGraph, opt: &Options, words: &[WordSite]) -> Option<(Unit, Callee)> {
@@ -330,8 +510,8 @@ impl Bodies<'_> {
     fn extract(self, p: &Projection, opt: &Options, local: Option<usize>) -> Option<Unit> {
         let g = &p.graph;
         let mut graph = g.clone();
+        let mut calls = Calls::default();
         let mut frames = Vec::new();
-        let mut targets = HashMap::new();
         let mut bypass = HashMap::new();
         let mut taken = BTreeSet::new();
         let mut region = opt.region.unwrap_or(Callee {
@@ -341,9 +521,7 @@ impl Bodies<'_> {
         });
         let words: Vec<_> = self.words.iter().filter_map(|w| w.moved(&p.ids)).collect();
         for mut body in self.steps {
-            // A step with a live scalar result must stay in its frame
-            // unless the enclosing run includes that result's consumers.
-            if !body.results.is_empty() || frames.len() >= 1023 {
+            if frames.len() >= 1023 {
                 continue;
             }
             body.sites
@@ -351,25 +529,51 @@ impl Bodies<'_> {
             if body.sites.len() < 2 {
                 continue;
             }
-            let Some((unit, callee)) = body.compile(g, opt, &words) else {
-                continue;
+            let local_frame = if body.results.is_empty() {
+                let Some(frame) = body.compile(g, opt, &words) else {
+                    continue;
+                };
+                Some(frame)
+            } else {
+                let Some(function) = body.returning(g) else {
+                    continue;
+                };
+                calls.bodies.push(function);
+                None
             };
             for site in &body.sites {
                 let args: Vec<_> = body.params.iter().map(|&i| site.ids[i]).collect();
                 graph.nodes[site.end as usize] = effect(Enter, Some(site.before), &args);
-                targets.insert(site.end, frames.len());
+                if local_frame.is_some() {
+                    calls.targets.insert(site.end, frames.len());
+                } else {
+                    let results = body
+                        .results
+                        .iter()
+                        .map(|&i| site.ids[i as usize])
+                        .collect::<Vec<_>>();
+                    calls
+                        .exported
+                        .extend(results.iter().copied().filter(|&r| r != site.end));
+                    calls
+                        .sites
+                        .insert(site.end, ((calls.bodies.len() - 1) as u32, results));
+                }
                 taken.extend(site.first..=site.end);
                 bypass.extend(site.bypass.iter().copied());
                 if site.end != site.last {
                     bypass.insert(site.last, site.end);
                 }
             }
+            let Some((unit, callee)) = local_frame else {
+                continue;
+            };
             region.args = region.args.max(callee.args);
             region.peak = region.peak.max(callee.peak);
             region.gas = region.gas.max(callee.gas);
             frames.push((unit, callee));
         }
-        if frames.is_empty() {
+        if frames.is_empty() && calls.bodies.is_empty() {
             return None;
         }
         // Several successive loop exits can lead to the same continuation.
@@ -382,12 +586,17 @@ impl Bodies<'_> {
         for node in &mut graph.nodes {
             *node = node.reading(replace);
         }
-        let mut caller = project(
+        let mut caller = project_calls(
             &graph,
             replace(p.output),
             FGraph::over(g.modulus),
             HashMap::new(),
-            |id| !taken.contains(&id) || targets.contains_key(&id),
+            |id| {
+                !taken.contains(&id)
+                    || calls.targets.contains_key(&id)
+                    || calls.sites.contains_key(&id)
+            },
+            &calls,
         )?;
         caller.carries = p
             .carries
@@ -395,13 +604,17 @@ impl Bodies<'_> {
             .filter_map(|&(orig, id)| Some((orig, *caller.ids.get(&id)?)))
             .collect();
         let options = Options {
-            region: Some(region),
+            region: if frames.is_empty() {
+                opt.region
+            } else {
+                Some(region)
+            },
             ..*opt
         };
         let mut u = schedule(
             &caller,
             &options,
-            &targets,
+            &calls,
             local.is_none() && opt.region.is_none(),
             &words,
             local,
@@ -430,12 +643,15 @@ impl Bodies<'_> {
                 raise.buffer = *sources.get(ids.get(raise.buffer)?)?;
             }
         }
+        if frames.is_empty() {
+            return Some(u);
+        }
         u.sites = u
             .built
-            .link_effects(&u.sites, &frames, targets.len())
+            .link_effects(&u.sites, &frames, calls.targets.len())
             .ok()?;
         u.bodies += frames.len();
-        u.calls += targets.len();
+        u.calls += calls.targets.len();
         for (inner, _) in frames {
             u.bodies += inner.bodies;
             u.calls += inner.calls;
@@ -454,7 +670,7 @@ fn emit(
     let inline = schedule(
         p,
         opt,
-        &HashMap::new(),
+        &Calls::default(),
         local.is_none() && opt.region.is_none(),
         words,
         local,
@@ -618,11 +834,33 @@ mod tests {
     }
 
     #[test]
-    fn escaping_reads_are_not_updates_and_legacy_rows_are_ignored() {
+    fn escaping_reads_return_on_the_stack_and_legacy_rows_are_ignored() {
         let text = fixture();
-        assert!(trial(&text.replace("effect Return 77 77", "effect Return 77 5 29 53")).is_none());
+        let (built, outline) =
+            trial(&text.replace("effect Return 77 77", "effect Return 77 5 29 53")).unwrap();
+        assert_eq!(outline.calls, 3);
+        let result = evmrun::World::new(&built.linked()).call(&[0; 32]);
+        assert_eq!(
+            result.output,
+            [0, 1, 3]
+                .into_iter()
+                .flat_map(|v| U256::from(v).to_be_bytes::<32>())
+                .collect::<Vec<_>>()
+        );
         let text = text.split("PROC EFFECT").next().unwrap();
         assert_eq!(trial(text).unwrap().1.calls, 3);
+    }
+
+    #[test]
+    fn returned_words_keep_their_stack_order() {
+        let text = fixture().replace("effect Return 77 77", "effect Return 77 5 7 29 31 53 55");
+        let (built, outline) = trial(&text).unwrap();
+        assert_eq!((outline.bodies, outline.calls), (1, 3));
+        let result = evmrun::World::new(&built.linked()).call(&[0; 32]);
+        let expected = [0, 1, 1, 3, 3, 6]
+            .map(|v| U256::from(v).to_be_bytes::<32>())
+            .concat();
+        assert_eq!(result.output, expected);
     }
 
     #[test]
