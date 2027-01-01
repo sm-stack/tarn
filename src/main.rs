@@ -135,6 +135,13 @@ fn refuse_layout(_rule: &str, detail: String) -> ! {
 /// Where a build says which buffers have to start higher for a layout.
 static ROOM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+fn needs_room(graph: &tarn::graph::FGraph, room: &[usize]) -> bool {
+    graph.nodes.iter().filter_map(|n| match n {
+        tarn::graph::FNode::Effect(tarn::graph::Effect::Open(base), ..) => Some(usize::from(*base)),
+        _ => None,
+    }).zip(room).any(|(base, &needed)| needed > base)
+}
+
 fn ask_room(outdir: &str, name: &str) {
     let file = ROOM.get_or_init(|| format!("{outdir}/{name}.under"));
     remove(file);
@@ -1136,11 +1143,11 @@ struct ProcedureLayout {
 
 // Local cuts and their sidecar always refer to the complete source
 // entry, even if a competing inline trial rewrote the scalar graph.
-fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Option<&codegen::Structured>,
+fn local_layout(kernel: &Kernel, cuts: &codegen::CutCache, inline: Option<&codegen::Structured>,
     room: &mut [usize], rewritten: Option<(&Kernel, &[u32])>) -> Option<ProcedureLayout> {
     let source = &kernel.source;
-    let (built, outline, remote) = codegen::Structured::local_procedures(
-        &source.graph, &source.outputs, text, opt, inline, room,
+    let (built, outline, remote) = cuts.local_procedures(
+        &source.outputs, inline, room,
         rewritten.map(|(k, map)| (&k.source.graph, map)))?;
     let kernel = rewritten.map_or(kernel, |(k, _)| k);
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
@@ -1156,7 +1163,7 @@ fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Opt
 
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
-fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
+fn array_layout(kernel: &Kernel, cuts: &codegen::CutCache, sites: &[codegen::WordSite], opt: &codegen::Options,
     inline: Option<&codegen::Structured>, defer: bool, room: &mut [usize], rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
     if opt.marked { return None; }
     let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
@@ -1182,7 +1189,7 @@ fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &
     if fits.is_some() { return None; }
     opt.remote_frame?;
     let (original, map) = rewrite.map_or((source, None), |(src, ids)| (src, Some(ids)));
-    let split = codegen::Structured::array_caller(&original.graph, &original.outputs, text, opt,
+    let split = cuts.array_caller(&original.outputs,
         kernel.profile.as_ref(), map.map(|ids| (&source.graph, ids)))?;
     let (built, plan) = match split {
         Ok(fit) => fit,
@@ -1445,6 +1452,17 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             Some((pass, result?, proof))
         });
     let opt = &full;
+    let redraw = !text.lines().any(|row| row == "PROC FINAL");
+    // A fast inline probe deliberately stops at its first scratch request.
+    // Do not run every word projection on a drawing about to be replaced.
+    if opt.fast && redraw && mapped_caller && primary.is_none() && opt.remote_frame.is_some() {
+        if let Some(path) = ROOM.get().filter(|p| std::path::Path::new(p).exists()) {
+            let pending: Vec<_> = read(path).split_whitespace().filter_map(|s| s.parse().ok()).collect();
+            if needs_room(&kernel.source.graph, &pending) {
+                refuse_layout("schedule", "redraw before scheduling procedure alternatives".into());
+            }
+        }
+    }
     let mut layout = primary;
     if let Some((mut built, mut lowered)) = layout.take() {
         for (pass, (new, words), proof) in results.into_iter().flatten() {
@@ -1502,21 +1520,26 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let inline = layout.as_ref().map(|(built, _)| built);
-        // Local sharing may need higher buffers. Finish the search for
-        // a deployable alternative before requesting a new drawing.
-        let mut room = if deployment.is_none() && opt.remote_frame.is_some() {
+        // The exporter owns the retry budget. Once spent, accept only
+        // layouts that can use the existing drawing.
+        let mut room = if redraw && deployment.is_none() && opt.remote_frame.is_some() {
             vec![0; kernel.source.graph.opens()]
         } else { vec![] };
-        let local = local_layout(&kernel, &text, opt, inline, &mut room,
+        let cuts = codegen::CutCache::new(&kernel.source.graph, &text, opt);
+        let local = local_layout(&kernel, &cuts, inline, &mut room,
             modular.as_ref().map(|(k, map, _)| (k, map.as_slice())));
+        if local.is_none() && needs_room(&kernel.source.graph, &room) {
+            Kernel::request_room(&room, "local");
+            refuse_layout("local", "local placement needs more room below a buffer".into());
+        }
         let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>, room: &mut [usize]| {
-            let retry = room.iter().any(|&n| n > 0);
+            let retry = !redraw || needs_room(&kernel.source.graph, room);
             let words = procedure_layout(entry, sites, opt, inline, retry);
             // Compare whole schedules. A split keeps the source intervals
             // for its children even if its caller uses a modular rewrite.
             let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
             let deployed = words.as_ref().is_some_and(|p| p.deployment.is_some());
-            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed || retry, room, map.map(|ids| (&kernel.source, ids)));
+            let combined = array_layout(entry, &cuts, sites, opt, incumbent, deployed || retry, room, map.map(|ids| (&kernel.source, ids)));
             match (words, combined) {
                 (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
                     && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),
@@ -1540,7 +1563,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));
             layout = Some((chosen.built, chosen.words));
-        } else if room.iter().any(|&base| base > 0) {
+        } else if needs_room(&kernel.source.graph, &room) {
             Kernel::request_room(&room, "procedures");
             refuse_layout("procedures", "the caller or a child needs more room below a buffer".into());
         }
@@ -2598,9 +2621,11 @@ fn oversized_inline_preserves_the_second_buffers_scratch_request() {
     let small = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
     let (mut inline, _) = small.try_structured(&opt, 0, "test").unwrap();
     let mut room = [0; 2];
-    assert!(array_layout(&kernel, &text, &[], &opt, Some(&inline), false, &mut room, None).is_none());
+    assert!(array_layout(&kernel, &codegen::CutCache::new(&kernel.source.graph, &text, &opt), &[], &opt, Some(&inline), false, &mut room, None).is_none());
     assert_eq!(room, [0, 0]);
     inline.code.resize(opt.witness_limit + 1, 0);
-    assert!(array_layout(&kernel, &text, &[], &opt, Some(&inline), false, &mut room, None).is_none());
+    assert!(array_layout(&kernel, &codegen::CutCache::new(&kernel.source.graph, &text, &opt), &[], &opt, Some(&inline), false, &mut room, None).is_none());
     assert_eq!(room, [0, 288]);
+    assert!(needs_room(&kernel.source.graph, &room));
+    assert!(!needs_room(&kernel.source.graph, &[96, 0]));
 }

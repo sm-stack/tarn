@@ -3,6 +3,7 @@
 //! and the ordered witness still checks the arithmetic at every use.
 mod array;
 mod local;
+pub use array::CutCache;
 mod steps;
 mod unit;
 pub(super) use unit::Unit;
@@ -586,7 +587,11 @@ impl Analysis {
         mut trials: &[(ProcedureTrial, Options)], workers: usize,
     ) -> Vec<Projection> {
         let project = |&(mode, ref opt): &(ProcedureTrial, Options)| {
-            crate::codegen::worked(|| self.project_procedure(shared, sites, places, opt, mode)).0
+            // Fast optional projections used to inherit an unlimited move
+            // search, even when the caller had already requested a redraw.
+            let mut trial = *opt;
+            if trial.fast { trial.limit = trial.limit.min(crate::codegen::options::HOT_WORK); }
+            crate::codegen::worked(|| self.project_procedure(shared, sites, places, &trial, mode)).0
         };
         let mut results = Vec::with_capacity(trials.len());
         while !trials.is_empty() && self.uniform_jobs(workers) < 2 {

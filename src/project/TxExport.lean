@@ -56,8 +56,8 @@ def higher (name : String) (under : List Nat) : IO (Option (List Nat)) := do
 /-- Have `run` lay out `name` with every buffer where the source has it, and
     then with those higher that leave too little room for the words that are kept
     in memory across them. What it gives says where. -/
-partial def roomy (name : String) (run : List Nat → IO Unit) (under : List Nat := []) (left := 4) : IO (List Nat) := do
-  try run under; return under
+partial def roomy (name : String) (run : List Nat → Bool → IO Unit) (under : List Nat := []) (left := 4) : IO (List Nat) := do
+  try run under (left == 0); return under
   catch why =>
     let .userError said := why | throw why
     if said != noLayout || left == 0 then throw why
@@ -169,7 +169,7 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
       | .error why => IO.println s!"  [region] none: {why}"; return none
     let made ← IO.mkRef first
-    discard <| roomy "Shared" fun under => do
+    discard <| roomy "Shared" fun under _ => do
       unless under.isEmpty do
         -- The region has no buffer: else its callers have fewer than the entry.
         unless under.length == first.tidied.entry.body.buffers do throw (.userError "a buffer in the region has no room below it")
@@ -256,7 +256,7 @@ def main (args : List String) : IO Unit := do
     let frame ← IO.mkRef []
     let packedFile := "../out/Witness.packed"
     let satelliteFile := "../out/Witness.satellites"
-    let under ← roomy "Witness" fun under => do
+    let under ← roomy "Witness" fun under last => do
       timed "Lean export (Witness.graph)" fun _ => do
         let (a,graph,skipped,sites) ← IO.ofExcept (Tarn.Tx.DAG.drawProgram start.entry start.graph start.sites under)
         drawn.set (some (a,skipped))
@@ -268,6 +268,7 @@ def main (args : List String) : IO Unit := do
           let out ← IO.setStdout (.ofHandle h)
           try
             graph.print
+            if last then IO.println "PROC FINAL"
             for site in Tarn.Tx.DAG.effectSites graph do IO.println site.line
             for site in a.body.arrayProcedures a.nodes do
               for line in site.lines do IO.println line

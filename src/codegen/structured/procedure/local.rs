@@ -321,7 +321,9 @@ fn assemble<'a>(
         .collect::<Option<Vec<_>>>()?;
     let mut code = schedule(&p, &plan.targets, &costs, &options)
         .map_err(|e| {
-            if let LayoutError::Unlinked { code, data } = e { *unlinked = Some(code + data); }
+            if let LayoutError::Unlinked { code, data } = e {
+                *unlinked = Some(code + data);
+            }
         })
         .ok()?;
     // Each child reopens the same buffer at local ordinal zero.
@@ -380,12 +382,14 @@ fn assemble<'a>(
         })
         .collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
-    let (pcs, sites) = code.link_local(&frames, &targets, &mut quiet)
+    let (pcs, sites) = code
+        .link_local(&frames, &targets, &mut quiet)
         .inspect_err(|why| {
             if why.address_overflow() {
                 *unlinked = Some(code.code.len() + code.data.len());
             }
-        }).ok()?;
+        })
+        .ok()?;
     Some(Linked {
         code,
         calls,
@@ -429,6 +433,19 @@ impl Structured {
         room: &mut [usize],
         rewrite: Option<(&FGraph, &[u32])>,
     ) -> Option<(Self, Outlined, Option<Placement>)> {
+        CutCache::new(g, text, opt).local_procedures(outputs, incumbent, room, rewrite)
+    }
+}
+
+impl CutCache<'_> {
+    pub fn local_procedures(
+        &self,
+        outputs: &[u32],
+        incumbent: Option<&Structured>,
+        room: &mut [usize],
+        rewrite: Option<(&FGraph, &[u32])>,
+    ) -> Option<(Structured, Outlined, Option<Placement>)> {
+        let (g, text, opt) = (self.graph, self.text, self.opt);
         let &[root] = outputs else { return None };
         if let Some((mid, map)) = rewrite {
             if map.len() != g.nodes.len() || map.iter().any(|&id| id as usize >= mid.nodes.len()) {
@@ -462,48 +479,56 @@ impl Structured {
             return None;
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
-        // A ready child can still leave the caller oversized. If neither
-        // the caller nor a split fits, retry in savings order with fresh
-        // interval reservations so a larger overlapping child can ask for room.
-        for retry in [false, true] {
-            let mut deferred = false;
-            let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-            discover::visit(g, root, text, opt, |group| {
-                let fill = group.window.fill;
-                let Some(child) = Child::compile(g, group, opt) else {
-                    return false;
-                };
-                if !retry && !child.code.under.is_empty() {
-                    deferred = true;
-                    return false;
+        // Reserve ready and redraw intervals independently, but discover
+        // and compile their shared bodies only once.
+        let retry = !room.is_empty() && old.is_none();
+        let mut sets = [BTreeMap::new(), BTreeMap::new()];
+        let mut deferred = false;
+        discover::visit(g, root, text, opt, |group, mut free| {
+            free[1] &= retry;
+            if !free.contains(&true) {
+                return free;
+            }
+            let fill = group.window.fill;
+            let Some(child) = Child::compile(g, group, opt) else {
+                return [false; 2];
+            };
+            let child = Arc::new(child);
+            if !child.code.under.is_empty() {
+                free[0] = false;
+                deferred |= free[1];
+            }
+            for (set, take) in sets.iter_mut().zip(free) {
+                if take {
+                    set.entry(fill).or_insert_with(Vec::new).push(child.clone());
                 }
-                buffers.entry(fill).or_default().push(child);
-                true
-            });
-            let layout = Self::local_layout(caller, text, opt, old, room, &buffers);
-            if layout.is_some() || !deferred || room.is_empty() || old.is_some() {
-                return layout;
+            }
+            free
+        });
+        for set in sets.iter().take(1 + usize::from(deferred)) {
+            if let Some(fit) = self.local_layout(caller, opt, old, room, set) {
+                return Some(fit);
             }
         }
         None
     }
 
     fn local_layout(
+        &self,
         caller: Caller<'_>,
-        text: &str,
         opt: &Options,
-        old: Option<&Self>,
+        old: Option<&Structured>,
         room: &mut [usize],
-        buffers: &BTreeMap<u32, Vec<Child>>,
-    ) -> Option<(Self, Outlined, Option<Placement>)> {
+        buffers: &BTreeMap<u32, Vec<Arc<Child>>>,
+    ) -> Option<(Structured, Outlined, Option<Placement>)> {
         let mut choices = buffers.values().map(Vec::as_slice);
-        let mut best: Option<(Self, Outlined)> = None;
+        let mut best: Option<(Structured, Outlined)> = None;
         let price = if opt.small {
             Objective::size(opt)
         } else {
             Objective::gas(opt)
         };
-        let cost = |b: &Self| {
+        let cost = |b: &Structured| {
             let [(calls, gas), (_, repeated)] = b.weighted(price.weights);
             price.total(b.linked().len(), calls.max(1), gas.saturating_add(repeated))
         };
@@ -523,6 +548,7 @@ impl Structured {
             ] {
                 let picked: Vec<_> = children
                     .iter()
+                    .map(Arc::as_ref)
                     .filter(|c| {
                         c.group
                             .intervals
@@ -559,7 +585,7 @@ impl Structured {
                         continue;
                     }
                 }
-                let rank = |b: &Self| (cost(b), b.linked().len());
+                let rank = |b: &Structured| (cost(b), b.linked().len());
                 if best.as_ref().is_some_and(|(b, _)| rank(new) >= rank(b)) {
                     continue;
                 }
@@ -588,7 +614,7 @@ impl Structured {
             return None;
         }
         choices
-            .find_map(|children| placement::split(caller, text, children, opt, room))
+            .find_map(|children| placement::split(self, caller, children, room))
             .map(|(built, outline, plan)| (built, outline, Some(plan)))
     }
 }

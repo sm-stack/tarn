@@ -5,12 +5,12 @@ use super::*;
 use array::{ArrayBody, Compiled};
 
 pub(super) fn split(
+    cache: &CutCache<'_>,
     caller: Caller<'_>,
-    text: &str,
-    children: &[Child],
-    opt: &Options,
+    children: &[Arc<Child>],
     room: &mut [usize],
 ) -> Option<(Structured, Outlined, Placement)> {
+    let (text, opt) = (cache.text, cache.opt);
     let Caller {
         source: g, root, ..
     } = caller;
@@ -45,8 +45,15 @@ pub(super) fn split(
         )
     });
     let words = WordSite::read(text);
-    let mut kept = Vec::<Compiled>::new();
+    let mut kept = Vec::<Arc<Compiled>>::new();
     let mut tried = BTreeSet::new();
+    let limit = opt
+        .witness_limit
+        .min(crate::pack::CODE_LIMIT)
+        .saturating_sub(opt.image);
+    let mut pending = None;
+    let mut left = 0usize;
+    let mut prior_stubs = 0usize;
     for s in spans {
         let (a, b) = extent(&s);
         if kept.iter().any(|r| r.body.before < b && a <= r.body.last) || tried.contains(&b) {
@@ -59,6 +66,7 @@ pub(super) fn split(
             |site: &Site| !body.contains(site) && !kept.iter().any(|r| r.body.contains(site));
         let picked: Vec<_> = children
             .iter()
+            .map(Arc::as_ref)
             .filter(|child| {
                 child
                     .group
@@ -77,7 +85,7 @@ pub(super) fn split(
         if opt.fast && !body.closed(g, root) {
             continue;
         }
-        let cut = match body.compile_with(opt, &words) {
+        let cut = match cache.compile(body, &words) {
             Ok(cut) => cut,
             Err(why) => {
                 for (buffer, needed) in why.requests() {
@@ -96,25 +104,8 @@ pub(super) fn split(
         if opt.fast {
             tried.insert(b);
         }
-        let mut calls: Vec<_> = kept.iter().chain([&cut]).collect();
+        let mut calls: Vec<_> = kept.iter().chain([&cut]).map(Arc::as_ref).collect();
         calls.sort_unstable_by_key(|r| r.body.skip);
-        let mut unlinked = None;
-        let Some(mut linked) = assemble(caller, &picked, &calls, |_, _| true, opt, &mut unlinked)
-        else {
-            // One cut may leave the caller beyond PUSH2. Keep the child
-            // pending, but only a fully linked caller can be deployed.
-            if unlinked.is_some() {
-                tried.insert(b);
-                kept.push(cut);
-            }
-            continue;
-        };
-        if linked.code.calls.len() != calls.len() {
-            continue;
-        }
-        let Some(local) = linked.witness(&picked) else {
-            continue;
-        };
         let stubs = Placement::array_stub_bytes(
             calls
                 .iter()
@@ -122,45 +113,104 @@ pub(super) fn split(
             window.base as usize,
         )
         .ok()?;
-        let bytes =
-            linked.code.linked().len() + stubs + if linked.code.data.is_empty() { 0 } else { 4 };
-        if bytes + opt.image > opt.witness_limit.min(crate::pack::CODE_LIMIT) {
+        // Estimate savings from the code and tables in the isolated frame.
+        // Only a complete linked caller decides whether deployment fits.
+        let stub = stubs.saturating_sub(prior_stubs);
+        let saving = (cut.wide + cut.body.table_bytes()).saturating_sub(stub);
+        left = left.saturating_sub(saving);
+        if left > 0 {
+            pending = Some(picked);
+            prior_stubs = stubs;
             tried.insert(b);
             kept.push(cut);
             continue;
         }
-        let frames = calls
-            .iter()
-            .map(|r| {
-                (
-                    r.child.clone(),
-                    (r.body.fill, r.body.skip, r.body.steps, r.body.args.clone()),
-                )
-            })
-            .collect();
-        let Ok(plan) = Placement::arrays(
-            &mut linked.code,
-            linked.sites,
-            frames,
-            window.base as usize,
-            opt.witness_limit,
-        ) else {
-            continue;
-        };
-        if !linked.code.under.is_empty() {
-            remember(room, &linked.code.under);
-            continue;
+        let mut over = None;
+        if let Some(fit) = probe(caller, &picked, &calls, opt, room, stubs, limit, &mut over) {
+            return Some(fit);
         }
-        return Some((
-            linked.code,
-            Outlined {
-                local,
-                bodies: picked.len() + calls.len(),
-                calls: linked.calls.len() + calls.len(),
-                ..Default::default()
-            },
-            plan,
-        ));
+        if let Some(excess) = over {
+            left = excess;
+            prior_stubs = stubs;
+            tried.insert(b);
+            kept.push(cut);
+            pending = None;
+        }
     }
-    None
+    // Stack traffic can shrink by more than the isolated child size.
+    // Always measure the last unprobed set before giving it up.
+    let picked = pending?;
+    let mut calls: Vec<_> = kept.iter().map(Arc::as_ref).collect();
+    calls.sort_unstable_by_key(|r| r.body.skip);
+    probe(
+        caller,
+        &picked,
+        &calls,
+        opt,
+        room,
+        prior_stubs,
+        limit,
+        &mut None,
+    )
+}
+
+fn probe(
+    caller: Caller<'_>,
+    picked: &[&Child],
+    calls: &[&Compiled],
+    opt: &Options,
+    room: &mut [usize],
+    stubs: usize,
+    limit: usize,
+    over: &mut Option<usize>,
+) -> Option<(Structured, Outlined, Placement)> {
+    let window = picked.first()?.group.window;
+    let mut unlinked = None;
+    let Some(mut linked) = assemble(caller, picked, calls, |_, _| true, opt, &mut unlinked) else {
+        *over = unlinked.map(|bytes| (bytes + stubs).saturating_sub(limit));
+        return None;
+    };
+    if linked.code.calls.len() != calls.len() {
+        return None;
+    }
+
+    let bytes =
+        linked.code.linked().len() + stubs + if linked.code.data.is_empty() { 0 } else { 4 };
+    if bytes > limit {
+        *over = Some(bytes - limit);
+        return None;
+    }
+    let local = linked.witness(picked)?;
+    let frames = calls
+        .iter()
+        .map(|r| {
+            (
+                r.child.clone(),
+                (r.body.fill, r.body.skip, r.body.steps, r.body.args.clone()),
+            )
+        })
+        .collect();
+    let Ok(plan) = Placement::arrays(
+        &mut linked.code,
+        linked.sites,
+        frames,
+        window.base as usize,
+        opt.witness_limit,
+    ) else {
+        return None;
+    };
+    if !linked.code.under.is_empty() {
+        remember(room, &linked.code.under);
+        return None;
+    }
+    Some((
+        linked.code,
+        Outlined {
+            local,
+            bodies: picked.len() + calls.len(),
+            calls: linked.calls.len() + calls.len(),
+            ..Default::default()
+        },
+        plan,
+    ))
 }

@@ -285,7 +285,7 @@ pub(super) struct Compiled {
     pub(super) child: RemoteProcedure,
     pub(super) gas: u32,
     work: u128,
-    wide: usize,
+    pub(super) wide: usize,
     // An oversized child may fit with only a fraction of the calls
     // made by the minimum-size layout. Both have the same boundary.
     cheaper: Option<(RemoteProcedure, u128)>,
@@ -298,7 +298,7 @@ impl ArrayBody {
 
     /// Upper bound on the caller data removed with this interval.
     /// Count a table at most once within the cut, even inside loops.
-    fn table_bytes(&self) -> usize {
+    pub(super) fn table_bytes(&self) -> usize {
         let graph = &self.child.graph;
         let mut seen = BTreeSet::new();
         let mut bytes = 0;
@@ -623,6 +623,43 @@ impl Structured {
         graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, profile: Option<&HeatProfile>,
         rewritten: Option<(&FGraph, &[u32])>,
     ) -> Option<Result<(Self, Placement), ArrayFailure>> {
+        CutCache::new(graph, text, opt).array_caller(outputs, profile, rewritten)
+    }
+}
+
+/// Source intervals keep the same child ABI across mixed, mapped and
+/// original callers. Scope the memo to one drawing and one option set.
+pub struct CutCache<'a> {
+    pub(super) graph: &'a FGraph,
+    pub(super) text: &'a str,
+    pub(super) opt: &'a Options,
+    entries: std::cell::RefCell<BTreeMap<(u32, usize, usize), Result<Arc<Compiled>, LayoutError>>>,
+    remaining: std::cell::Cell<usize>,
+}
+
+impl<'a> CutCache<'a> {
+    pub fn new(graph: &'a FGraph, text: &'a str, opt: &'a Options) -> Self {
+        Self { graph, text, opt, entries: Default::default(), remaining: graph.nodes.len().into() }
+    }
+
+    pub(super) fn compile(&self, body: ArrayBody, rows: &[WordSite]) -> Result<Arc<Compiled>, LayoutError> {
+        let key = (body.fill, body.skip, body.steps);
+        if let Some(hit) = self.entries.borrow().get(&key) { return hit.clone(); }
+        let nodes = body.child.graph.nodes.len();
+        let result = body.compile_with(self.opt, rows).map(Arc::new);
+        // Retaining overlapping projections must not multiply graph storage.
+        let cost = if result.is_ok() { nodes } else { 1 };
+        if let Some(left) = self.remaining.get().checked_sub(cost) {
+            self.remaining.set(left);
+            self.entries.borrow_mut().insert(key, result.clone());
+        }
+        result
+    }
+
+    pub fn array_caller(&self, outputs: &[u32], profile: Option<&HeatProfile>,
+        rewritten: Option<(&FGraph, &[u32])>,
+    ) -> Option<Result<(Structured, Placement), ArrayFailure>> {
+        let (graph, text, opt) = (self.graph, self.text, self.opt);
         let &[root] = outputs else { return None };
         let view = match rewritten {
             Some((mid, map)) => {
@@ -647,7 +684,7 @@ impl Structured {
         while let Some(first) = pending.first() {
             let fill = first.fill;
             let group = pending.iter().filter(|c| c.fill == fill);
-            match Self::try_fill(graph, &steps, view, group, opt, profile, &rows) {
+            match self.try_fill(graph, &steps, view, group, opt, profile, &rows) {
                 Some(Ok(fit)) => return Some(Ok(fit)),
                 Some(Err(mut why)) => {
                     for (buffer, needed) in std::mem::take(&mut why.room) {
@@ -666,11 +703,11 @@ impl Structured {
         Some(Err(failure))
     }
 
-    fn try_fill<'a>(
-        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: impl Iterator<Item = &'a Candidate>,
+    fn try_fill<'c>(&self,
+        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: impl Iterator<Item = &'c Candidate>,
         opt: &Options, profile: Option<&HeatProfile>, rows: &[WordSite],
-    ) -> Option<Result<(Self, Placement), ArrayFailure>> {
-        let mut kept = Vec::<Compiled>::new();
+    ) -> Option<Result<(Structured, Placement), ArrayFailure>> {
+        let mut kept = Vec::<Arc<Compiled>>::new();
         let mut tried = BTreeSet::new();
         let mut scratch = ArrayFailure { measured: false, reason: String::new(), room: BTreeMap::new() };
         let mut first: Option<(usize, Vec<Layout>)> = None;
@@ -707,7 +744,7 @@ impl Structured {
                     println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
             };
-            let ready = match body.compile_with(opt, rows) {
+            let ready = match self.compile(body, rows) {
                 Ok(r) => r,
                 Err(why) => {
                     log(&why.to_string());
@@ -720,7 +757,7 @@ impl Structured {
                     continue;
                 }
             };
-            let mut calls: Vec<_> = kept.iter().collect();
+            let mut calls: Vec<_> = kept.iter().map(Arc::as_ref).collect();
             if calls.iter().any(|k| k.child.code == ready.child.code) {
                 continue;
             }
@@ -774,7 +811,7 @@ impl Structured {
         let Some((n, mut choices)) = first else {
             return (!scratch.reason.is_empty()).then_some(Err(scratch));
         };
-        let mut calls: Vec<_> = kept.iter().collect();
+        let mut calls: Vec<_> = kept.iter().map(Arc::as_ref).collect();
         calls.sort_by_key(|k| k.body.skip);
         let over = |mut failure: ArrayFailure, bytes: usize| {
             if failure.reason.is_empty() {
@@ -820,7 +857,7 @@ impl Structured {
         // both fits and actually costs less on the declared workload.
         if !cases.is_empty() && !opt.small {
             let selected = if best.plan.procedures.len() == calls.len() { kept.len() } else { n };
-            let mut selected: Vec<_> = kept[..selected].iter().collect();
+            let mut selected: Vec<_> = kept[..selected].iter().map(Arc::as_ref).collect();
             selected.sort_by_key(|c| c.body.skip);
             let others: Vec<_> = selected.iter().map(|c| {
                 let frame = cheaper(&c.body.child, opt, c.cost)?;

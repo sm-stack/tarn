@@ -35,7 +35,7 @@ pub use options::{DROPS, EITHER, IDLE, FORMS, form, LOOPING, WIDEST, ARMS, deepe
 pub use search::census;
 pub use beam::found_bytes;
 pub use repeats::{counted, counting, forget, search_counts, slowest_arms, start_counting};
-pub use structured::{Accounts, Page, Placement, RemoteProcedure, ProcedureTrial, WordSite, Analysis, MethodSearch, HeatProfile, emit_structured, link, try_link, Callee, Entered, Fitted, Least, Method, Outlined, Paid, Structured, Unify, Unshared};
+pub use structured::{Accounts, Page, Placement, RemoteProcedure, CutCache, ProcedureTrial, WordSite, Analysis, MethodSearch, HeatProfile, emit_structured, link, try_link, Callee, Entered, Fitted, Least, Method, Outlined, Paid, Structured, Unify, Unshared};
 
 use beam::{run_with, Chunk, State};
 pub use builder::keeps_constants;

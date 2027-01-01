@@ -446,7 +446,7 @@ pub(super) fn visit(
     root: u32,
     text: &str,
     opt: &Options,
-    mut accept: impl FnMut(Group) -> bool,
+    mut accept: impl FnMut(Group, [bool; 2]) -> [bool; 2],
 ) {
     let (seqs, turns) = sequences(g, root, text, opt);
     let turns = Arc::new(turns);
@@ -505,20 +505,23 @@ pub(super) fn visit(
     // Retain only interval descriptors until the winner is known.
     // A child that fails compilation leaves its alternatives eligible.
     ranked.sort_by_key(|r| r.0);
-    let mut occupied = BTreeMap::new();
+    let mut occupied = [BTreeMap::new(), BTreeMap::new()];
     let mut work = budget;
     for (_, sites, left, right) in ranked {
         let bounds = |a: &Anchor<'_>| {
             let run = a.run(left, right);
             (run[0].id, run.last().unwrap().end(g))
         };
-        if sites.iter().any(|a| {
-            let (start, end) = bounds(a);
-            occupied
-                .range(..=end)
-                .next_back()
-                .is_some_and(|(_, &last)| last >= start)
-        }) {
+        let free = occupied.each_ref().map(|reserved| {
+            !sites.iter().any(|a| {
+                let (start, end) = bounds(a);
+                reserved
+                    .range(..=end)
+                    .next_back()
+                    .is_some_and(|(_, &last)| last >= start)
+            })
+        });
+        if !free.contains(&true) {
             continue;
         }
         let Some(body) = make(&sites, left, right, &mut work) else {
@@ -539,8 +542,10 @@ pub(super) fn visit(
             body,
             intervals,
         };
-        if accept(group) {
-            occupied.extend(sites.iter().map(bounds));
+        for (reserve, taken) in occupied.iter_mut().zip(accept(group, free)) {
+            if taken {
+                reserve.extend(sites.iter().map(bounds));
+            }
         }
     }
 }
@@ -548,9 +553,9 @@ pub(super) fn visit(
 #[cfg(test)]
 pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
     let mut out = Vec::new();
-    visit(g, root, "", opt, |group| {
+    visit(g, root, "", opt, |group, free| {
         out.push(group);
-        true
+        free
     });
     out
 }

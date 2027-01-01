@@ -109,7 +109,7 @@ mod polarity;
 mod direct;
 mod exits;
 mod procedure;
-pub use procedure::{ProcedureTrial, WordSite};
+pub use procedure::{CutCache, ProcedureTrial, WordSite};
 mod frames;
 use frames::{gather, strip_frames};
 mod rom;

@@ -555,10 +555,20 @@ fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
     }
     let p = parse(&text);
     let mut attempts = 0;
-    discover::visit(&p.graph, p.outputs[0], "", &Options::default(), |_| {
-        attempts += 1;
-        attempts > 1
-    });
+    discover::visit(
+        &p.graph,
+        p.outputs[0],
+        "",
+        &Options::default(),
+        |_, free| {
+            attempts += 1;
+            if attempts > 1 {
+                free
+            } else {
+                [false; 2]
+            }
+        },
+    );
     assert_eq!(attempts, 2);
 }
 
@@ -732,14 +742,13 @@ fn mixed_retry(text: String) {
     let child = Child::compile(g, group, &opt).unwrap();
     let mut room = [0];
     let result = placement::split(
+        &CutCache::new(g, &text, &opt),
         Caller {
             source: g,
             root,
             rewrite: None,
         },
-        &text,
-        &[child],
-        &opt,
+        &[Arc::new(child)],
         &mut room,
     );
     assert!(result.is_none());
@@ -763,11 +772,11 @@ fn held_calls_after_nested_fill_hash_and_raw_copy_use_source_offsets() {
     assert_eq!(sites, ["3", "4"]);
 
     // Grow.windows omits a trailing run of pokes with no named anchor.
-    let tail = text.replace("effect Peek 13 1", "U 0")
+    let tail = text
+        .replace("effect Peek 13 1", "U 0")
         .replace("effect Put 14", "effect Put 13")
         .replace("PROC ARRAY 3 3 2 14\n", "");
     assert!(selected(&tail, 24576).is_none());
-
 }
 
 #[test]
