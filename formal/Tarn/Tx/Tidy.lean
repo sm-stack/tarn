@@ -48,6 +48,9 @@ structure Match where
 structure Seen where
   /-- Nodes of `a` whose bits are checked. -/
   seen : Nat := 0
+  /-- Full operand walks in the current buffer context. This memo never
+      establishes a range or an equality. -/
+  walked : Nat := 0
   /-- Nodes of `a` that are worth what their node of `b` is. -/
   done : Nat := 0
   top : Nat := 0
@@ -605,6 +608,12 @@ def prepareAux : Nat → Nat → Seen × Nat → Seen × Nat
 def prepare (n i : Nat) (st : Seen) : Seen :=
   (m.prepareAux n i (st,Nat.land st.seen st.done)).1
 
+/-- Keep visits across consecutive writes, including removed subexpressions
+    with no target ID. Reconsider operands after a binding or a new fact. -/
+def learn (i : Nat) (st : Seen) : Seen :=
+  let (r,walked) := m.prepareAux (i+1) i (st,st.walked ||| (st.seen &&& st.done))
+  {r with walked}
+
 /-- Refine the bit bound by the arithmetic that produced the word.
     Only checked operands can supply ranges. -/
 def interval (st : Seen) : Nat → Nat → Bounds
@@ -650,12 +659,12 @@ def Match.pairing (m : Match) : Pairing Seen where
   -- The map is known. A dependency of x always has a smaller index
   -- in a checked graph. Include x itself and visit shared nodes once.
   searchDepth := 1
-  learn st x _ := m.prepare (x+1) x st
+  learn st x _ := m.learn x st
   proved := m.proved
-  arm st y i := m.know 16 y i st
-  body := m.body
-  both st j q := cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none
-  apart st j q := cond (Nat.beq q (m.at_ j)) (m.apart st (W-1) j) none
+  arm st y i := m.know 16 y i {st with walked := 0}
+  body st h := m.body {st with walked := 0} h
+  both st j q := cond (Nat.beq q (m.at_ j)) (m.both {st with walked := 0} (W-1) j) none
+  apart st j q := cond (Nat.beq q (m.at_ j)) (m.apart {st with walked := 0} (W-1) j) none
 
 /-! ### Side by side -/
 

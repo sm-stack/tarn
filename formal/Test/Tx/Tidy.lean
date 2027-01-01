@@ -589,6 +589,16 @@ private def diamond : Match :=
   let g := [.word 4] ++ (List.range 31).map fun i => .op .add [i,i]
   ⟨bare g,bare [],.nil,.nil⟩
 
+-- Successive writes share a dropped cone. Only the source walk is
+-- reusable, and a new arm must be able to learn from its guard.
+#guard let w := diamond.pairing.wants [31] [0] {}
+       let z := diamond.pairing.wants [31,30,29] [0,0,0] w
+       w.walked == 2^32-1 && z.walked == w.walked && z.done == 0 &&
+         (diamond.pairing.arm z true 0).walked == 0
+private def writes (base : Nat) : DAG.Entry :=
+  {deepPoke base with body := .built base 1 (.poke 0 2 3 1 100 (.poke 0 2 3 1 101 (.done 102))) {} .ret .pass}
+
+#guard tidyOk (writes 64) (writes 320) deepPlan
 #guard (diamond.prepare 32 31 {}).seen == 2^32-1
 example : (diamond.prepare 32 31 {}).done = 0 := by decide +kernel
 

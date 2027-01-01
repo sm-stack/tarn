@@ -1507,6 +1507,13 @@ private theorem Fits.prepareAux (g : Graphs cd m A B) : ∀ n i (s : Seen × Nat
         exact folded (p := fun t : Seen × Nat => Fits m t.1 A B) (fun x t h => Fits.prepareAux g n x t h) _ _ h
       · exact h
 
+private theorem Fits.reset (h : Fits m st A B) : Fits m {st with walked := 0} A B :=
+  ⟨h.seen,h.done,h.yes,h.no,h.caps,h.same⟩
+
+private theorem Fits.learn (g : Graphs cd m A B) (i) (h : Fits m st A B) : Fits m (m.learn i st) A B := by
+  have f := Fits.prepareAux g (i+1) i (st,st.walked ||| (st.seen &&& st.done)) h
+  exact ⟨f.seen,f.done,f.yes,f.no,f.caps,f.same⟩
+
 private theorem Fits.prepare (g : Graphs cd m A B) (n i) (h : Fits m st A B) : Fits m (m.prepare n i st) A B :=
   Fits.prepareAux g n i _ h
 
@@ -1579,11 +1586,12 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
   has h x := (h.done _ (Bool.and_eq_true_iff.mp x).1).2.2
   words lt := lt
   count h x le := Nat.lt_of_le_of_lt le (h.seen _ (Bool.and_eq_true_iff.mp x).2).2.1
-  learn x _ h := h.prepare (graphs ha hb cd _ _) (x+1) x
+  learn x _ h := h.learn (graphs ha hb cd _ _) x
   proved h ok := h.proved (graphs ha hb cd _ _) ok
-  arm y h ok := h.know (graphs ha hb cd _ _) 16 y _ ok
+  arm y h ok := h.reset.know (graphs ha hb cd _ _) 16 y _ ok
   body {st e e' x ys a} h lt f := by
-    change Fits m (m.body st h) _ _
+    have f := f.reset
+    change Fits m (m.body {st with walked := 0} h) _ _
     unfold Match.body cond
     split
     · rename_i ok
@@ -1603,13 +1611,13 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
       simp [bindWord_eq,put,lt]
     · exact f
   both {st st' _ _ j q _} h o lt := by
-    obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none = some st' from o)
+    obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.both {st with walked := 0} (W-1) j) none = some st' from o)
     cases beq_iff.mp eq
-    exact both_ok ha hb hn hn' h bound (within_word.mpr lt)
+    exact both_ok ha hb hn hn' h.reset bound (within_word.mpr lt)
   apart {st st' _ _ j q _ b} h o lt _ := by
-    obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.apart st (W-1) j) none = some st' from o)
+    obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.apart {st with walked := 0} (W-1) j) none = some st' from o)
     cases beq_iff.mp eq
-    exact both_apart ha hn hn' h bound (within_word.mpr lt) b
+    exact both_apart ha hn hn' h.reset bound (within_word.mpr lt) b
   fill a a' h := h.move (fun x _ => fill_value wa cd _ a x) fun x _ => fill_value wb cd _ a' x
 
 section run
