@@ -1568,6 +1568,16 @@ mod tests {
         let source = &template[template.find("/-- That the optimizer").unwrap()..template.find("/-- What a build starts").unwrap()];
         let run = r#"
 def main : IO Unit := do
+  let attempts ← IO.mkRef 0
+  try
+    let _ ← bestDrawing true fun _ _ => do
+      attempts.modify (·+1)
+      IO.FS.writeFile "../out/Witness.under" "64"
+      throw (IO.userError noLayout)
+    throw (IO.userError "accepted two refused drawings")
+  catch err =>
+    let .userError reason := err | throw err
+    unless reason == noLayout && (← attempts.get) == 3 do throw err
   for (fast,rank) in [(true,0),(true,5),(false,0),(false,20),(false,5)] do
     let calls ← IO.mkRef []
     let result ← bestDrawing fast fun under last => do

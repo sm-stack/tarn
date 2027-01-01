@@ -83,6 +83,7 @@ def bestDrawing (fast : Bool) (run : List Nat → Bool → IO Unit) : IO (List N
         try run [] true; return []
         catch other =>
           let .userError reason := other | throw other
+          if msg == noLayout && reason == noLayout then throw other
           throw (.userError s!"{msg} (original drawing: {reason})")
     if fast then return raised
     let price := do
