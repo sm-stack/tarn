@@ -374,16 +374,30 @@ private def resultOf (proof : Expr) : MetaM Simp.Result := do
 private def indirect (i : Expr) : Bool :=
   (i.find? fun t => t.isAppOfArity ``Word256.val 2 || t.isAppOfArity ``getElem! 8).isSome
 
+/-- Exclusive bounds, keyed by the array for allocations and by the
+    bound word's value for literal reads. Only array sizes cross a carry. -/
+private abbrev Extents := List (Expr × Nat)
+
+/-- Include the default zero. Only closed tables with numeric entries
+    supply a bound, just as for the reader's table instruction. -/
+private partial def tableHigh (xs : Expr) (high : Nat := 0) : MetaM (Option Nat) := do
+  let xs ← withTransparency .all (whnf xs)
+  if xs.isAppOf ``List.nil then return some high
+  unless xs.isAppOfArity ``List.cons 3 do return none
+  let some n := (← withTransparency .all (whnf xs.appFn!.appArg!)).rawNatLit? | return none
+  tableHigh xs.appArg! (max high n)
+
 /-- A cheap proposal for the inclusive upper endpoint. The memory checker
     still establishes every direct access independently. Stop at unknown
     arithmetic rather than normalizing an entire word computation. -/
-private def indexHigh (env : Environment) (fuel : Nat) (v : Expr) : Nat :=
+private def indexHigh (env : Environment) (sizes : Extents) (fuel : Nat) (v : Expr) : Nat :=
   match fuel with
   | 0 => W-1
   | fuel+1 => Id.run do
     let v := v.consumeMData
     if let some n := v.nat? then return n
-    let high := indexHigh env fuel
+    if v.isAppOfArity ``Word256.val 2 then return (sizes.lookup v).getD W - 1
+    let high := indexHigh env sizes fuel
     if let some name := v.getAppFn.constName? then
       if (Read.wordBodies.getState env).contains name then
         if let some f := env.find? name then return high (f.value!.beta v.getAppArgs)
@@ -397,10 +411,6 @@ private def indexHigh (env : Environment) (fuel : Nat) (v : Expr) : Nat :=
     if v.isAppOf ``wmul then return min (W-1) (high x * high y)
     return W-1
 
-/-- Follow each allocation separately through updates and product lanes.
-    A nested scratch buffer need not have the enclosing buffer's extent. -/
-private abbrev Extents := List (Expr × Nat)
-
 private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
   if a.isAppOfArity ``Array.replicate 3 then
     let n := a.getArg! 1
@@ -408,6 +418,12 @@ private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
   return sizes.lookup a
 
 private partial def carrySizes (sizes : Extents) (init next : Expr) : MetaM Extents := do
+  if init.isAppOfArity ``tableWord 2 then
+    let xs := init.getArg! 0
+    if xs.hasFVar || xs.hasMVar || xs.hasLooseBVars then return sizes
+    let some n ← tableHigh xs | return sizes
+    let v := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) next
+    return (v,n+1) :: sizes
   if init.isAppOfArity ``Prod.mk 4 then
     let sizes ← carrySizes sizes (proj init 0) (proj next 0)
     return ← carrySizes sizes (proj init 1) (proj next 1)
@@ -440,14 +456,15 @@ private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Opt
   let guardAccess (a i : Expr) : MetaM Bool := do
     unless indirect i do return false
     let some n ← extent sizes a | return true
-    return indexHigh (← getEnv) 8 i ≥ n
+    return indexHigh (← getEnv) sizes 8 i ≥ n
   let read (a i : Expr) : MetaM Name := do
     return if !below.contains i && (← guardAccess a i) then ``guardedLoad else ``load
   let bind (x : Expr) (rule : Name) (args : Array Expr) : MetaM Simp.Result := do
     let k ← withLocalDeclD `cell (← inferType x) fun y => do
       mkLambdaFVars #[y] (e.replace fun z => if z == x then some y else none)
     resultOf (← mkAppM rule (args.push k))
-  let table := use.find? fun z => tableRead z && !z.hasLooseBVars
+  -- Bind the index first so a nested literal read sees its bound.
+  let table := use.find? fun z => tableRead z && !z.hasLooseBVars && (z.appArg!.find? tableRead).isNone
   if let some x := table <|> outerRead e then
     let small := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
     let a := x.appFn!.appArg!
@@ -464,9 +481,10 @@ private def access (sizes : Extents) (below : List Expr) (e : Expr) : MetaM (Opt
       let size := mkApp2 (mkConst ``Array.size [0]) (mkConst ``Nat) a
       let some length ← getNatValue? (← withTransparency .all <| whnf size)
         | throwError "a table has no literal length"
-      let n := mkRawNatLit length
-      let len ← mkEqRefl n
-      return some (← resultOf (mkApp6 (mkConst ``guardedLiteral) a i n len small k))
+      if indexHigh (← getEnv) sizes 8 i ≥ length then
+        let n := mkRawNatLit length
+        let len ← mkEqRefl n
+        return some (← resultOf (mkApp6 (mkConst ``guardedLiteral) a i n len small k))
     return some (← resultOf (mkApp4 (mkConst ``literal) a i small k))
   if let some x := use.find? fun z => z.isAppOf ``getElem! && z.getAppNumArgs ≥ 2 && !z.hasLooseBVars &&
       z.appFn!.appArg!.hasFVar && z.getAppNumArgs == 8 && !z.appFn!.appArg!.isAppOf ``values then
@@ -535,8 +553,10 @@ private partial def memoryPart (sizes : Extents) (size : Option Expr) (below : L
     if t.isAppOfArity ``getElem! 8 && t.appFn!.appArg!.isAppOfArity ``values 1 then
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access sizes below t then return .visit r
-    if t.isAppOfArity ``Bind.bind 6 && (t.getArg! 4).isAppOfArity ``Link.poke 3 then
-      let a := (t.getArg! 4).getArg! 0
+    if t.isAppOfArity ``Bind.bind 6 && ((t.getArg! 4).isAppOfArity ``Link.poke 3 ||
+        (t.getArg! 4).isAppOfArity ``tableWord 2) then
+      let action := t.getArg! 4
+      let a := if action.isAppOf ``Link.poke then action.getArg! 0 else action
       let r ← visitState a 0 1 below t.appArg!
       return .done {expr := mkApp t.appFn! r.expr,proof? := some (← mkCongrArg t.appFn! (← r.getProof))}
     if t.isAppOfArity ``_root_.ite 5 then

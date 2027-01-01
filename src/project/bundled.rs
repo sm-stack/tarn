@@ -734,6 +734,24 @@ fn word_loop_bounds_are_strict_for_both_loads_and_stores() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_table_indices_use_the_largest_entry_including_the_boundary() {
+    let body = "    let mut xs := Array.replicate 8 (0 : Nat)
+    let table : Array Nat := #[1, 2, 3, 5, 7]
+    for i in [0:5] do
+      let r := table[i]
+      xs[r] := xs[r] + r
+    return [xs[7]]
+";
+    let direct = prove_word_loop(body);
+    let guarded = prove_word_loop(&body.replace("5, 7]", "5, 8]"));
+    assert!(!direct.contains("wmod "), "{direct}");
+    assert_eq!(direct.matches("effect Peek ").count(), 2);
+    assert!(guarded.contains("wmod "), "{guarded}");
+    assert_eq!(guarded.matches("effect Peek ").count(), 3);
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn word_loop_binds_a_shared_table_read_before_the_inner_head() {
     let graph = prove_word_loop("    let widths : Array Nat := #[1, 2, 4, 2, 8]
     let counts : Array Nat := #[0, 3, 4, 5, 1]
