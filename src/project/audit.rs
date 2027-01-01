@@ -324,6 +324,18 @@ pub(super) struct Bundle {
 impl Bundle {
     /// `named` has the address that the build says and the code of each facet.
     pub(super) fn new(space: String, named: Vec<(String, Vec<u8>)>, guarded: bool) -> Result<Self> {
+        if named.is_empty() {
+            return Err("a router without facets".into());
+        }
+        Self::checked(space, named, guarded, false)
+    }
+
+    // A compact page may own all of its tables and need no other accounts.
+    pub(super) fn pages(named: Vec<(String, Vec<u8>)>) -> Result<Self> {
+        Self::checked("Verified".into(), named, false, true)
+    }
+
+    fn checked(space: String, named: Vec<(String, Vec<u8>)>, guarded: bool, packed: bool) -> Result<Self> {
         let mut seen: Vec<String> = vec![];
         for (i, (said, code)) in named.iter().enumerate() {
             deployable(code.len()).map_err(|e| format!("facet {i}: {e}"))?;
@@ -337,10 +349,7 @@ impl Bundle {
             }
             seen.push(address);
         }
-        if named.is_empty() {
-            return Err("a router without facets".into());
-        }
-        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded, packed: false,
+        Ok(Self { space, facets: named.into_iter().map(|(_, code)| code).collect(), guarded, packed,
             prefix: tarn::codegen::Accounts::largest_prefix })
     }
 
@@ -545,6 +554,14 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_page_has_a_zero_prefix_and_no_dependencies() {
+        let page = Bundle::pages(vec![]).unwrap();
+        assert!(page.term(&[0x5f, 0x5f, 0xf3]).unwrap().ends_with("[], some 0))"));
+        assert!(Bundle::new("Bundled".into(), vec![], false).is_err());
+        assert!(Bundle::procedures(vec![]).is_err());
+    }
 
     #[test]
     fn every_byte_and_truncation_is_compared() {

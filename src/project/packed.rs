@@ -62,9 +62,7 @@ impl Layout {
             audit::compare(&actual, expected)?;
             named.push((audit::Bundle::address(&actual)?, actual));
         }
-        let mut bundle = audit::Bundle::new("Verified".into(), named, false)?;
-        bundle.packed = true;
-        Ok(bundle)
+        audit::Bundle::pages(named)
     }
 
     // Only Code imports the literal witness. Each page proof and the flat
