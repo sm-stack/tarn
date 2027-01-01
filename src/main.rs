@@ -1138,12 +1138,13 @@ struct Deployment {
     root: Vec<u8>,
     witness: String,
     bytes: usize,
+    crossings: usize,
 }
 
 impl Deployment {
     fn new(plan: codegen::Placement, witness: String) -> Self {
         let bytes = plan.root.len() + plan.procedures.values().map(|p| p.code.len()).sum::<usize>();
-        Self { root: plan.root, witness, bytes }
+        Self { root: plan.root, witness, bytes, crossings: plan.procedures.len() }
     }
 }
 
@@ -1151,9 +1152,17 @@ fn drawing_price(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
     if opt.small { bytes as u128 } else { cost(gas, bytes, opt) }
 }
 
-fn packed_bytes(accounts: &codegen::Accounts) -> usize {
-    accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
-        + accounts.tables.iter().map(Vec::len).sum::<usize>()
+// The scheduler prices the frame before remote stubs are linked.
+// On a successful path each new satellite costs a cold account access
+// (EIP-2929), even when no calldata or stack words cross the boundary.
+fn deployed_gas(frame: u64, crossings: usize) -> u64 {
+    frame.saturating_add(2600u64.saturating_mul(crossings as u64))
+}
+
+fn packed_cost(frame: u64, accounts: &codegen::Accounts) -> (u64, usize) {
+    let bytes = accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
+        + accounts.tables.iter().map(Vec::len).sum::<usize>();
+    (deployed_gas(frame, accounts.pages.len().saturating_sub(1)), bytes)
 }
 
 // Compare complete deployments. Only a successfully partitioned oversized
@@ -1166,6 +1175,7 @@ fn prefer_split(split: (u64, usize), flat: (u64, usize), opt: &codegen::Options)
 #[test]
 fn returning_calls_must_pay_for_their_entire_deployment() {
     let opt = codegen::Options { runs: 100, byte_gas: 200, ..Default::default() };
+    assert!(prefer_split((1200, 600), (deployed_gas(1000, 1), 900), &opt));
     assert!(!prefer_split((1200, 600), (1000, 900), &opt));
     assert!(!prefer_split((900, 1200), (1000, 900), &opt));
     assert!(prefer_split((900, 800), (1000, 900), &opt));
@@ -1596,18 +1606,17 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             rewritten_inline, original(), || choose(&kernel, &sites, None, &mut room));
         if let (Some(old), Some(candidate)) = (inline, &choice) {
             if candidate.deployment.is_some() || !candidate.outline.local.is_empty() {
-                let bytes = if old.inline_size(opt).is_some_and(|(_, fits)| fits) {
-                    Some(old.linked().len())
+                let flat = if old.inline_size(opt).is_some_and(|(_, fits)| fits) {
+                    Some((old.gas, old.linked().len()))
                 } else {
                     partition = opt.remote_frame.and_then(|base|
                         old.remote_regions(base, opt.remote_copy, opt.witness_limit).ok());
-                    partition.as_ref().map(packed_bytes)
+                    partition.as_ref().map(|a| packed_cost(old.gas, a))
                 };
-                if let Some(bytes) = bytes {
-                    let deployed = candidate.deployment.as_ref().map_or_else(
-                        || candidate.built.linked().len(), |plan| plan.bytes);
-                    let split = (candidate.built.gas, deployed);
-                    let flat = (old.gas, bytes);
+                if let Some(flat) = flat {
+                    let split = candidate.deployment.as_ref().map_or_else(
+                        || (candidate.built.gas, candidate.built.linked().len()),
+                        |plan| (deployed_gas(candidate.built.gas, plan.crossings), plan.bytes));
                     if !prefer_split(split, flat, opt) {
                         trace!("  [placement] kept flat {flat:?} over split {split:?} (gas, bytes)");
                         choice = None;
@@ -1703,15 +1712,16 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let satellites = format!("{outdir}/{name}.satellites");
     remove(&satellites);
-    let mut deployed = deployment.as_ref().map_or_else(|| built.linked().len(), |d| d.bytes);
+    let mut deployed = deployment.as_ref().map_or_else(
+        || (built.gas, built.linked().len()), |plan| (deployed_gas(built.gas, plan.crossings), plan.bytes));
     let code = if let Some(Deployment { root, witness, .. }) = deployment {
         remove(&format!("{outdir}/{name}.packed"));
         write(satellites, witness);
         root
     } else if pack {
         let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt.remote_copy, opt.witness_limit)
-            .unwrap_or_else(|why| fail(format!("cannot partition the ordered frame: {why}"))));
-        deployed = packed_bytes(&accounts);
+            .unwrap_or_else(|why| refuse_layout("pack", format!("cannot partition the ordered frame: {why}"))));
+        deployed = packed_cost(built.gas, &accounts);
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
             (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
         }).collect();
@@ -1724,7 +1734,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     };
     if ordered {
         let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
-        let rank = drawing_price(built.gas, deployed, opt);
+        let rank = drawing_price(deployed.0, deployed.1, opt);
         let price = Price::of(&built, paid, over, gas.unwrap_or(&built.methods));
         write(format!("{outdir}/{name}.price"), price.text() + &format!("rank {rank}\n") + &for_split(outlined.is_some(), &built.methods));
     }

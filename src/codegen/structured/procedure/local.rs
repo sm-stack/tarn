@@ -14,7 +14,7 @@ use unit::Projection;
 
 fn diagnostic(helper: u32, sites: usize, reason: impl std::fmt::Display) {
     if std::env::var_os("TARN_TIME").is_some() {
-        eprintln!("  [local] helper {helper}, {sites} sites: {reason}");
+        println!("  [local] helper {helper}, {sites} sites: {reason}");
     }
 }
 
