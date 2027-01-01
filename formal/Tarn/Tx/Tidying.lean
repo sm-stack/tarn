@@ -580,6 +580,13 @@ private partial def simplify (words copy : Nat → Path → Walk Path) : Grow �
     let path ← if a.goes || b.goes then pure path else copy 1 path
     return (.fork i u v,path)
   | .loop h t pace a p,path => do
+    -- Both headOk and filledFacts require the exact loop comparison.
+    -- Do not replace it with an earlier word equated by a guard.
+    let w ← get
+    if (w.src[h.count]? matches some (.num _)) &&
+        w.src[h.test]? == some (.op .lt [h.i,h.count]) &&
+        image w.m path.st h.count != w.m.at_ h.count then
+      modify fun w => {w with form := h.test :: w.form}
     let path ← copy (h.js.length+2) path
     let (u,body) ← simplify words copy a {path with st := (← get).m.body path.st h}
     discard <| copy a.loops body

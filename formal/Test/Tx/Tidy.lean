@@ -468,6 +468,29 @@ private def ends : Nodes :=
 /-- Lists the slots 0, 1 and on, as many as the call says, or `x` in place of each. -/
 private def listed (x : Nat := 12) (size : Nat := 10) : DAG.Entry := ⟨ends,.built 64 5
   (.loop ⟨6,1,8,9,0,[7],[5],false⟩ 7 (.bytes 32) (.read (.slot 6) 12 (.put x 13 (.next [7] [13]))) (.done size)) {} (.log []) (.finish [])⟩
+
+-- A dominating equality may name the literal by an earlier argument.
+-- The buffer exit still has to certify the count named by the loop.
+private def equalCount : DAG.Entry :=
+  ⟨[.word 4,.num 256,.op .eq [0,1],.wvar 3,.num 0,.num 32,.num 1,.wvar 7,.num 64,
+    .wvar 9,.wvar 10,.op .lt [9,1],.op .iszero [11],.op .add [9,6],.op .sub [10,8],
+    .wvar 15,.wvar 16,.op .add [10,5]] ++ (List.range 12).map (fun k => .wvar (18+k)),
+   .require 2 [] (.built 64 8 (.loop ⟨9,4,11,13,1,[10],[8],false⟩ 10 (.bytes 32)
+     (.read (.slot 9) 16 (.put 16 17 (.next [10] [17]))) (.done 14)) {} (.log []) (.finish []))⟩
+
+#guard (tidied equalCount).any fun (b,_) => match b.body with
+  | .require _ _ (.built _ _ (.loop h ..) ..) =>
+    b.nodes[h.count]? == some (.num 256) && (filledFacts b.nodes h []).contains (h.test+1)
+  | _ => false
+
+-- An ordinary loop needs the same count for headOk, even without
+-- the adjacent exit comparison that establishes the fill bound.
+#guard (tidied {equalCount with nodes := equalCount.nodes.set 12 (.num 0)}).any fun (b,_) =>
+  match b.body with
+  | .require _ _ (.built _ _ (.loop h ..) ..) =>
+    b.nodes[h.test]? == some (.op .lt [h.i,h.count]) && !(filledFacts b.nodes h []).contains (h.test+1)
+  | _ => false
+
 private def raised (a : DAG.Entry) (to : Nat) : Option (DAG.Entry × DAG.Tidy) :=
   match Tidying.find a (under := [to]) with
   | .ok r => if tidyOk a r.entry r.tidy then some (r.entry,r.tidy) else none
