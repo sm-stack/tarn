@@ -27,7 +27,7 @@ private partial def unpair (x : Expr) (env? : Option Environment := none) : Expr
   return if y.isAppOfArity ``Prod.mk 4 then unpair (proj y i) env? else x
 
 private def tableRead (v : Expr) : Bool :=
-  (v.isAppOfArity ``StdDo.uncheckedRead 4 ||
+  ((v.isAppOfArity ``StdDo.uncheckedRead 4 && (v.getArg! 0).isConstOf ``Nat) ||
     (v.isAppOfArity ``getElem! 8 && v.getArg! 0 == mkApp (mkConst ``Array [0]) (mkConst ``Nat))) &&
     !v.appFn!.appArg!.hasFVar
 
