@@ -70,7 +70,16 @@ pub(super) fn procedure_heat(analysis: &Analysis, places: &Places, opt: &Options
     } else {
         &analysis.low
     };
-    let r = regions_of(low, Variant::default()).ok()?;
+    // All procedure projections ask for the same original graph. Share
+    // only its region membership. The heat still uses the current profile.
+    let analyze = || regions_of(low, Variant::default());
+    let local;
+    let r = if std::ptr::eq(low, analysis.low()) {
+        local = analyze().ok()?;
+        &local
+    } else {
+        analysis.regions[0].get_or_init(analyze).as_ref().ok()?
+    };
     Some(Heat::for_frame(Frame { low, ..Frame::from(analysis) }, places, opt, &r.turns, &r.region, &r.arms))
 }
 

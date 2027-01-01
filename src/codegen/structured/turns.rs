@@ -198,31 +198,42 @@ pub(super) fn behind_heads(low: &Lowered, region: &[usize], mut order: Vec<usize
     order
 }
 
+// A branch's two arms belong to the region of the branch. Mark a
+// whole subtree once instead of walking the parents of every operation.
+// Region numbers are dense but need not follow the nesting order.
+fn subtree(children: &[Vec<usize>], arm: usize) -> Vec<bool> {
+    let mut inside = vec![false; children.len()];
+    let mut stack = vec![arm];
+    while let Some(next) = stack.pop() {
+        if inside[next] { continue; }
+        inside[next] = true;
+        stack.extend(&children[next]);
+    }
+    inside
+}
+
 /// What each loop does between its head and its ends, after `plan`: the arms
 /// of the first branch after the head are its turn and what follows it.
 pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> HashMap<usize, Turns> {
     let n = low.ops.len();
-    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&id, &(a, b))| [(a, id), (b, id)]).collect();
-    let within = |id: usize, arm: usize| {
-        let mut at = region[id];
-        while at != arm {
-            let Some(&branch) = owner.get(&at) else { return false };
-            at = region[branch];
-        }
-        true
-    };
+    if !low.ops.iter().any(|op| matches!(op, LOp::Effect(Head, ..))) { return HashMap::new(); }
+    let mut children = vec![Vec::new(); 1 + 2 * arms.len()];
+    for (&id, &(a, b)) in arms { children[region[id]].extend([a, b]); }
     let mut found = HashMap::new();
     for head in 0..n {
         let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
         let Some(fork) = (head + 1..n).find(|&id| region[id] == region[head] && arms.contains_key(&id)) else { continue };
         let (taken, other) = arms[&fork];
-        let (turn, rest) = match (0..n).any(|id| within(id, taken) && matches!(low.ops[id], LOp::Effect(Next(h), ..) if h as usize == head)) {
-            true => (taken, other),
-            false => (other, taken),
+        let inside = subtree(&children, taken);
+        let (inside, rest) = if low.ops.iter().enumerate().any(|(id, op)|
+            matches!(op, LOp::Effect(Next(h), ..) if *h as usize == head) && inside[region[id]]) {
+            (inside, other)
+        } else {
+            (subtree(&children, other), taken)
         };
         // The index and what is carried are effects before the head.
         let carried = own(low, &first).into_iter().min();
-        let mut ops: Vec<usize> = (0..n).filter(|&id| within(id, turn)).collect();
+        let mut ops: Vec<usize> = (0..n).filter(|&id| inside[region[id]]).collect();
         // The test runs once more than the turns do.
         ops.extend((head + 1..fork).filter(|&id| region[id] == region[head]));
         let after = (0..n).filter(|&id| region[id] == rest).collect();
@@ -775,6 +786,14 @@ impl Emitter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_membership_follows_nested_arms_in_either_numbering_order() {
+        let children = [vec![3, 4], vec![5, 6], vec![], vec![1, 2], vec![], vec![], vec![]];
+        assert_eq!(subtree(&children, 3), [false, true, true, true, false, true, true]);
+        assert_eq!(subtree(&children, 1), [false, true, false, false, false, true, true]);
+        assert_eq!(subtree(&children, 4), [false, false, false, false, true, false, false]);
+    }
 
     #[test]
     fn only_the_periodic_arm_reuses_the_head() {
