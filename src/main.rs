@@ -1122,7 +1122,8 @@ fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Opt
     let (built, outline, remote) = codegen::Structured::local_procedures(
         &source.graph, &source.outputs, text, opt, inline, redraw)?;
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
-    let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
+    let mut words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
+    if !built.foot_tests { words.omit_foot_tests(); }
     if !built.under.is_empty() {
         kernel.asks_room(&built, source.graph.opens(), "local");
         refuse_layout("local", "the local frame needs more room below a buffer".into());
