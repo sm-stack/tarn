@@ -339,7 +339,7 @@ impl Structured {
             objective: *objective, calls, left: None,
             work: 0, paid: vec![Paid::default(); self.methods.len()], unify: Some(&shapes),
         });
-        if done.bodies == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
+        if done.unified == 0 || self.linked_as(&program) >= self.linked().len() { return None; }
         self.take(&program, done, None).ok().flatten()
     }
 
@@ -1639,6 +1639,23 @@ pub(super) mod tests {
             assert!(!p.parts(edge), "split table lookup at instruction {edge}");
         }
         assert!(p.parts(10));
+    }
+
+    #[test]
+    fn repeated_panic_tails_are_not_a_loop_unification() {
+        let (low, words) = super::super::tests::alike(3, 4);
+        let opt = Options::default();
+        let mut built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let panic = |code| format!("60{code} 6004 52 7f4e487b71{} 5f 52 6024 5f fd", "00".repeat(28));
+        program(&format!("5f35 @bad 57 {} bad: {}", panic(11), panic(12))).write(&mut built).unwrap();
+        built.whole.turns.push(1);
+        let before = built.linked();
+        let mut shared = built.clone();
+        let done = shared.outline(&Objective::size(&opt), None).unwrap().unwrap();
+        assert!(done.bodies > 0 && done.unified == 0);
+
+        assert!(built.factor_loops(&Objective::gas(&opt)).is_none());
+        assert_eq!(built.linked(), before);
     }
 
     #[test]

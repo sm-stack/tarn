@@ -439,6 +439,18 @@ fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::
         else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
 }
 
+/// Only a fast request is complete after the loop probe. Its call sites
+/// describe exactly that layout and must not follow a replacement.
+fn search_with_probe<T>(opt: &codegen::Options, probed: bool, probe: Option<(codegen::Structured, T)>,
+    helpers: &mut Option<(usize, codegen::Outlined)>, search: impl FnOnce() -> Option<(codegen::Structured, T)>)
+    -> Option<(codegen::Structured, T)> {
+    if probed && opt.fast { return probe; }
+    let Some(full) = search() else { return probe };
+    if probe.as_ref().is_some_and(|(built, _)| better(built, &full.0, opt, true)) { return probe; }
+    *helpers = None;
+    Some(full)
+}
+
 /// Cheaper over the expected calls and no return path dearer. An ordered
 /// frame has its own in `whole`, and `paths` has none of them.
 fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
@@ -1523,16 +1535,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     #[derive(Clone, Copy)]
     enum Pass { Forward, Unroll(u32), Simplify }
     let mut tasks = Vec::new();
-    if !opt.fast && helpers.is_none() {
+    if !opt.fast {
         tasks.extend(scalar.map(|(g,p)| (Pass::Forward,g,p)));
         tasks.extend(unrolled.map(|(g,n,p)| (Pass::Unroll(n),g,p)));
         tasks.extend(alternative.map(|(g,p)| (Pass::Simplify,g,p)));
     }
     let full = codegen::Options { scout: 0, ..*opt };
     let (primary, results) = variants::alongside(
-        || if !probe || (!opt.fast && helpers.is_none()) {
-            kernel.try_structured(opt, 0, "structured")
-        } else { layout }, tasks,
+        || search_with_probe(opt, probe, layout, &mut helpers, || kernel.try_structured(opt, 0, "structured")), tasks,
         |(pass, candidate, proof)| {
             let result = match pass {
                 Pass::Simplify => {
@@ -1587,6 +1597,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 }
             };
             if take {
+                helpers = None;
                 (built, lowered) = (new, words);
                 write(&sidecar, proof);
             }
@@ -2693,6 +2704,26 @@ fn dynamic_return_copies_only_live_bytes() {
             assert!(out.error.is_none());
             assert_eq!(out.output, expected, "head={h} bytes={n}");
         }
+    }
+}
+
+#[test]
+fn a_factored_probe_competes_with_full_search_and_keeps_only_its_own_sites() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut cheap, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    cheap.early = None;
+    let mut expensive = cheap.clone();
+    expensive.gas += 100;
+    for (probe, full, wins) in [(&cheap, &expensive, true), (&expensive, &cheap, false)] {
+        let mut helpers = Some((10, codegen::Outlined { unified: 1, ..Default::default() }));
+        let mut ran = false;
+        let (_, chosen) = search_with_probe(&opt, true, Some((probe.clone(), true)), &mut helpers, || {
+            ran = true;
+            Some((full.clone(), false))
+        }).unwrap();
+        assert!(ran);
+        assert_eq!((chosen, helpers.is_some()), (wins, wins));
     }
 }
 
