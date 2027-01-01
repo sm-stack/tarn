@@ -1116,19 +1116,23 @@ struct ProcedureLayout {
 
 // Local cuts and their sidecar always refer to the complete source
 // entry, even if a competing inline trial rewrote the scalar graph.
-fn local_layout(kernel: &Kernel, opt: &codegen::Options, inline: Option<&codegen::Structured>,
+fn local_layout(kernel: &Kernel, text: &str, opt: &codegen::Options, inline: Option<&codegen::Structured>,
     redraw: bool) -> Option<ProcedureLayout> {
     let source = &kernel.source;
-    let (built, outline) = codegen::Structured::local_procedures(
-        &source.graph, &source.outputs, opt, inline, redraw)?;
+    let (built, outline, remote) = codegen::Structured::local_procedures(
+        &source.graph, &source.outputs, text, opt, inline, redraw)?;
     let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
     let words = kernel.words(shared, &kernel.lowered(shared, false)).ok()?;
     if !built.under.is_empty() {
         kernel.asks_room(&built, source.graph.opens(), "local");
         refuse_layout("local", "the local frame needs more room below a buffer".into());
     }
+    let deployment = if let Some(plan) = remote {
+        let (witness, _) = plan.witness(&built, "").ok()?;
+        Some((plan.root, witness))
+    } else { None };
     println!("  [local] {} bodies, {} calls", outline.bodies, outline.calls);
-    Some(ProcedureLayout { built, words, outline, deployment: None })
+    Some(ProcedureLayout { built, words, outline, deployment })
 }
 
 /// Keep the original word certificate for the source interval. The
@@ -1492,7 +1496,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             choose(&kernel, &sites, None)
         };
         let local = || {
-            let chosen = local_layout(&kernel, opt, inline, deployment.is_none())?;
+            let chosen = local_layout(&kernel, &text, opt, inline, deployment.is_none())?;
             remove(&sidecar);
             Some(chosen)
         };

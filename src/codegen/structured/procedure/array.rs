@@ -16,15 +16,19 @@ pub(crate) struct ArrayBody {
     pub base: usize,
     pub count: usize,
     pub args: Vec<u32>,
-    before: u32,
-    last: u32,
-    bypass: HashMap<u32, u32>,
-    removed: BTreeSet<u32>,
+    pub(super) before: u32,
+    pub(super) last: u32,
+    pub(super) bypass: HashMap<u32, u32>,
+    pub(super) removed: BTreeSet<u32>,
     child: Projection,
 }
 
 impl ArrayBody {
-    fn extract(graph: &FGraph, steps: &[Step], c: &Candidate) -> Option<Self> {
+    pub(super) fn contains(&self, site: &steps::Site) -> bool {
+        self.before < site.first && (site.last <= self.last || self.removed.contains(&site.first))
+    }
+
+    pub(super) fn extract(graph: &FGraph, steps: &[Step], c: &Candidate) -> Option<Self> {
         let Candidate {
             fill,
             start,
@@ -273,11 +277,11 @@ fn caller(view: Caller<'_>, calls: &[&ArrayBody]) -> Option<Projection> {
 
 // Compile a candidate once. A valid child can still be needed when
 // the remaining caller is too large even to encode its jump targets.
-struct Compiled {
+pub(super) struct Compiled {
     cost: Cost,
-    body: ArrayBody,
-    child: RemoteProcedure,
-    gas: u32,
+    pub(super) body: ArrayBody,
+    pub(super) child: RemoteProcedure,
+    pub(super) gas: u32,
     work: u128,
     wide: usize,
     // An oversized child may fit with only a fraction of the calls
@@ -308,7 +312,7 @@ impl ArrayBody {
         self.compile_with(opt, &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[WordSite]) -> Result<Compiled, LayoutError> {
+    pub(super) fn compile_with(self, opt: &Options, rows: &[WordSite]) -> Result<Compiled, LayoutError> {
         let mut scratch = None;
         let frame = scheduled_unit(&self.child, opt, rows, &mut scratch);
         frame.and_then(|unit| self.wrap(opt, unit)).map_err(|e| scratch.unwrap_or(e))
@@ -466,7 +470,7 @@ fn deploy(
     Ok((l.caller, l.plan))
 }
 
-fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
+pub(super) fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
     let mut ranges = Vec::new();
     for row in text.lines().filter_map(|s| s.strip_prefix("PROC ARRAY ")) {
         let Ok(fields) = row
@@ -531,12 +535,12 @@ fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
     ranges
 }
 
-struct Candidate {
-    weight: u32,
-    fill: usize,
-    start: usize,
-    end: usize,
-    skip: usize,
+pub(super) struct Candidate {
+    pub(super) weight: u32,
+    pub(super) fill: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) skip: usize,
 }
 
 /// A size refusal is terminal only after measuring the complete caller.

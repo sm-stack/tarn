@@ -87,7 +87,7 @@ fn run(text: &str) -> Vec<u8> {
     let mut groups = discover::groups(g, root, &opt);
     assert_eq!(groups.len(), 1, "discovery");
     let child = Child::compile(g, groups.remove(0), &opt).expect("child");
-    let linked = assemble(g, root, &[&child], u64::MAX, &opt).expect("caller");
+    let linked = assemble(g, root, &[&child], &[], u64::MAX, &opt).expect("caller");
     assert_eq!(linked.calls.len(), 2);
     let witness = linked.witness(&[&child]).expect("local witness");
     assert_eq!(
@@ -162,7 +162,8 @@ fn selected(text: &str, limit: usize) -> Option<(Structured, Outlined)> {
         witness_limit: limit,
         ..Default::default()
     };
-    Structured::local_procedures(&p.graph, &p.outputs, &opt, None, false)
+    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, false)
+        .map(|(b, o, _)| (b, o))
 }
 
 #[test]
@@ -271,4 +272,58 @@ fn local_and_inline_execute_identically_for_held_values() {
             }
         }
     }
+}
+
+#[test]
+fn a_remote_array_cut_leaves_the_two_local_sites_in_the_owner() {
+    let table = (7u32..39)
+        .map(|k| {
+            if k == 7 {
+                k.to_string()
+            } else {
+                (U256::MAX - U256::from(k)).to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let text = updates(false).replace(
+        "U 7\neffect Put 12 1 23",
+        &format!("effect Data({table}) 12 1\neffect Put 23 1 23"),
+    ) + "PROC ARRAY 3 4\n";
+    let p = parse(&text);
+    let (mono, _) = selected(&text, 24576).unwrap();
+    let limit = mono.linked().len() - 1;
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        witness_limit: limit,
+        remote_frame: Some(0),
+        ..Default::default()
+    };
+    let Some((caller, outline, Some(plan))) =
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, false)
+    else {
+        panic!("expected a returning deployment below {limit} bytes");
+    };
+    assert_eq!(plan.procedures.len(), 1);
+    assert!(plan.root.len() <= limit);
+    let (rows, _) = plan.witness(&caller, "").unwrap();
+    assert!(rows.lines().nth(1).unwrap().starts_with("array 3 1 2 "));
+    assert_eq!(
+        outline
+            .local
+            .lines()
+            .filter(|s| s.starts_with("local site "))
+            .count(),
+        2
+    );
+    let mut world = evmrun::World::new(&plan.root);
+    for child in plan.procedures.values() {
+        assert!(child.code.len() <= limit);
+        world.deploy(child.address().unwrap(), &child.code);
+    }
+    let result = world.call(&[]);
+    assert_eq!(result.error, None);
+    assert!(!result.reverted);
+    assert_eq!(result.output, U256::from(35).to_be_bytes::<32>());
 }

@@ -397,6 +397,7 @@ impl Structured {
         -> Result<Vec<usize>, Unshared> {
         let mut program = Program::read(self)?;
         self.calls.sort_unstable();
+        let mut remote = Vec::new();
         let mut shallow = vec![usize::MAX; children.len()];
         for (&target, &depth) in targets.iter().zip(quiet.iter()) {
             shallow[target] = shallow[target].min(depth);
@@ -405,7 +406,11 @@ impl Structured {
         for at in 0..program.steps.len() {
             if program.steps[at].item != Item::Data(Site::Region) { continue; }
             let &(_, number) = sites.next().ok_or("missing local call")?;
-            let id = region::update(number).ok_or("unresolved remote call")?;
+            let Some(id) = region::update(number) else {
+                program.steps[at].item = Item::Data(Site::Remote(remote.len()));
+                remote.push(number);
+                continue;
+            };
             let child = *targets.get(id).ok_or("invalid local site")?;
             program.steps[at].item = Item::Data(Site::Local(child));
             program.steps[at].above = Some(id);
@@ -434,6 +439,8 @@ impl Structured {
             let slot = pcs.get_mut(id).ok_or("unknown local call")?;
             if slot.replace(push + 3).is_some() { return Err("duplicated local call".into()); }
         }
+        if self.calls.len() != remote.len() { return Err("missing array stub".into()); }
+        for ((_, number), original) in self.calls.iter_mut().zip(remote) { *number = original; }
         pcs.into_iter().map(|pc| pc.ok_or("missing local call".into())).collect()
     }
 

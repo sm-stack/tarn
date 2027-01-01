@@ -1,6 +1,7 @@
 //! A held call borrows one fixed array, with no caller memory facts.
 //! Hardware stack words below the arguments are outside the child's frame.
 mod discover;
+mod placement;
 #[cfg(test)]
 mod tests;
 mod witness;
@@ -174,6 +175,7 @@ fn assemble<'a>(
     g: &FGraph,
     root: u32,
     children: &[&'a Child],
+    remote: &[&array::Compiled],
     max_weight: u64,
     opt: &Options,
 ) -> Option<Linked<'a>> {
@@ -187,13 +189,22 @@ fn assemble<'a>(
         peak: 0,
         gas: 0,
     };
+    for cut in remote {
+        let b = &cut.body;
+        callee.args = callee.args.max(b.args.len());
+        callee.gas = callee.gas.max(cut.gas);
+        callee.peak = callee.peak.max(b.args.len() + 10);
+        graph.nodes[b.last as usize] = effect(Enter, Some(b.before), &b.args);
+        bypass.extend(b.bypass.iter().map(|(&a, &b)| (a, b)));
+        removed.extend(b.removed.iter().copied());
+    }
     for (child, c) in children.iter().enumerate() {
         let body = &c.group.body;
         callee.args = callee.args.max(body.params.len());
         callee.peak = callee.peak.max(c.summary.peak);
 
         for (site, interval) in body.sites.iter().zip(&c.group.intervals) {
-            if interval.weight > max_weight {
+            if interval.weight > max_weight || remote.iter().any(|c| c.body.contains(site)) {
                 continue;
             }
             if removed.range(site.first..=site.end).next().is_some() || calls.len() >= 1023 {
@@ -278,14 +289,27 @@ fn assemble<'a>(
     }
     let mut summaries = HashMap::new();
     for &(_, number) in &code.calls {
-        let child = children[calls.get(region::update(number)?)?.child];
-        summaries.insert(number, child.summary);
+        let summary = if let Some(i) = region::update(number) {
+            children[calls.get(i)?.child].summary
+        } else {
+            let inputs = region::arity(number)? + 1;
+            let mut stub = depth::Summary {
+                inputs,
+                results: 0,
+                peak: inputs,
+            };
+            stub.include_stub(true);
+            stub
+        };
+        summaries.insert(number, summary);
     }
     let mut depths = HashMap::new();
     depth::measure(&code, 0, 0, 0, &summaries, Some(&mut depths)).ok()?;
     let mut quiet = vec![0; calls.len()];
     for &(at, number) in &code.calls {
-        quiet[region::update(number)?] = *depths.get(&wide::operand(&code.code, at)?.end)?;
+        if let Some(i) = region::update(number) {
+            quiet[i] = *depths.get(&wide::operand(&code.code, at)?.end)?;
+        }
     }
     let frames: Vec<_> = children.iter().map(|c| &c.code).collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
@@ -305,10 +329,11 @@ impl Structured {
     pub fn local_procedures(
         g: &FGraph,
         outputs: &[u32],
+        text: &str,
         opt: &Options,
         incumbent: Option<&Self>,
         redraw: bool,
-    ) -> Option<(Self, Outlined)> {
+    ) -> Option<(Self, Outlined, Option<Placement>)> {
         let &[root] = outputs else { return None };
         if g.held_args.is_empty() || opt.marked || opt.region.is_some() || !g.loops.is_empty() {
             return None;
@@ -394,7 +419,7 @@ impl Structured {
                     continue;
                 }
                 tried.push(limit);
-                let Some(linked) = assemble(g, root, &picked, limit, opt) else {
+                let Some(linked) = assemble(g, root, &picked, &[], limit, opt) else {
                     continue;
                 };
                 let new = &linked.code;
@@ -427,7 +452,16 @@ impl Structured {
                 ));
             }
         }
-        best
+        if let Some((built, outline)) = best {
+            return Some((built, outline, None));
+        }
+        if old.is_some() || opt.remote_frame.is_none() {
+            return None;
+        }
+        buffers
+            .values()
+            .find_map(|children| placement::split(g, root, text, children, opt))
+            .map(|(built, outline, plan)| (built, outline, Some(plan)))
     }
 }
 
