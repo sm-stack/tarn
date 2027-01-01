@@ -105,7 +105,14 @@ private def word (v : Expr) : MetaM Expr := do
   if v.isAppOfArity ``Word256.val 2 && v.appFn!.appArg!.isConstOf ``Domain.uint then return v.appArg!
   return mkApp3 (mkConst ``Word256.mk) (mkConst ``Domain.uint) v (← wordBound v)
 
-private def isCells (t : Expr) := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+def isCells (t : Expr) := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+
+/-- Classify the source parameter before replacing arrays with bounded
+    words. Only types are reduced, never the held argument itself. -/
+def parameterType (t : Expr) : MetaM Expr := do
+  let t ← whnfD t
+  if t.isAppOfArity ``Array 1 then return mkApp t.appFn! (← whnfD t.appArg!)
+  return t
 
 /-- A flat record of natural-number lanes is carried as a product of
     bounded words. Parameterized or dependent records are left alone. -/
@@ -254,7 +261,7 @@ def holdArguments (space : Name) (site : Nat) (args : Array Expr) (body : Expr) 
   let mut t := (← getConstInfo (space ++ `link0)).type
   for j in [:args.size] do
     unless t.isForall do break
-    if t.bindingDomain!.isConstOf ``Nat then slots := slots.push j
+    if (← parameterType t.bindingDomain!).isConstOf ``Nat then slots := slots.push j
     t := t.bindingBody!
   -- A direct table write may need the word bound. Keep it on the
   -- binder without exposing the literal to the continuation. During
@@ -293,7 +300,7 @@ private def arrayCall (site : Nat) (e : Expr) : MetaM (Option Simp.Result) := do
   for x in e.getAppArgs do
     let domain := t.bindingDomain!
     if domain.isAppOfArity ``Array 1 && domain.appArg!.isConstOf ``U256 then
-      let some (b,h) ← observing? (encode (← inferType x) x) | return none
+      let some (b,h) ← observing? (encode (← parameterType (← inferType x)) x) | return none
       aligned ← mkCongr aligned (← mkEqSymm h)
       args := args.push b
     else

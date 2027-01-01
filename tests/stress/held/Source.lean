@@ -33,6 +33,48 @@ plain_kernel dispatch
 /-- info: 'dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
 
+-- A type abbreviation changes neither the array handoff nor the
+-- scalar ordinals. Hide both occurrences of the array type.
+abbrev Cells := Array Nat
+abbrev Count := Nat
+
+def scaleAliased (s : Cells) (k : Count) (n : Nat) : Pure Cells := tarn_do
+  unchecked do
+    let mut s := s
+    for i in [0:n] do
+      s[i] := s[i] * k + i
+    return s
+
+def typedCalls : Pure (List Nat) := tarn_do
+  unchecked do
+    let seed := Array.replicate 8 0
+    let s ← scaleAliased seed 3 4
+    let s ← stamp s 7
+    let s ← scaleAliased s 5 6
+    return [s[0]]
+
+def typedEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM typedCalls)
+plain_kernel typedEntry
+
+/-- info: 'typedEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms typedEntry.stdCore
+
+-- The second use crosses two bind continuations.
+def localCalls : Pure (List Nat) := tarn_do
+  unchecked do
+    let f := scaleCells
+    let seed := Array.replicate 8 0
+    let s ← f seed 3 4
+    let s ← stamp s 7
+    let s ← f s 5 6
+    return [s[0]]
+
+def localEntry : Tx (List Nat) := Tarn.Tx.View.toTx (liftM localCalls)
+plain_kernel localEntry
+
+/-- info: 'localEntry.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms localEntry.stdCore
+
 -- A repeated wrapper has just one syntactic call to the inner helper.
 -- The two occurrences of each actual must still have different rows.
 def passCells (s : Array Nat) (k n : Nat) : Pure (Array Nat) := tarn_do
@@ -65,7 +107,8 @@ def stores : Pure (List Nat) := tarn_do
     let s ← stamp s 7
     let s ← storeCells s 10
     let s ← stamp s 11
-    let s ← scaleCells s 2 4
+    let once := scaleCells
+    let s ← once s 2 4
     return [s[0]]
 
 def bounded : Tx (List Nat) := Tarn.Tx.View.toTx (liftM stores)
@@ -127,6 +170,11 @@ def main : IO Unit := do
     throw (IO.userError "stamp was not specialized")
   for s in ss do IO.println s.line
   IO.println s!"Matched {first.size} rows per turn"
+  for (name,ap) in [("type aliases",typedEntry.ap),("local alias",localEntry.ap)] do
+    let (rows,sites) ← exportHeld ap
+    unless sites.map WordSite.line == ss.map WordSite.line && rows == g do
+      throw (IO.userError s!"{name} changed the held arguments or the graph")
+    IO.println s!"{name}: matched {sites.size} held arguments and {rows.size} graph rows"
   let (g,ss) ← exportHeld repeated.ap
   let args := ss.filterMap WordSite.parameter?
   unless args.size == 8 && args.toList.eraseDups.length == 4 &&

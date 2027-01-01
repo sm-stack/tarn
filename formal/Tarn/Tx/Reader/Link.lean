@@ -974,13 +974,34 @@ def actionHelper (info : ConstantInfo) : MetaM Bool := do
   unless body.isAppOfArity ``Surface.StdDo.run 2 || body.isAppOfArity ``Surface.Pure.withCall 2 do
     return false
   forallTelescope info.type fun xs _ => xs.allM fun x => do
-    let t ← whnf (← inferType x)
-    return t.isConstOf ``Nat || (t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat)
+    let t ← FromPure.parameterType (← inferType x)
+    return t.isConstOf ``Nat || FromPure.isCells t
 
-/-- Keep arrays as values until the caller chooses their storage.
-    In particular an array argument is never a word holding a pointer. -/
-def arrayInterface (t : Expr) : Bool :=
+private def mentionsArray (t : Expr) : Bool :=
   (t.find? (·.isAppOfArity ``Array 1)).isSome
+
+/-- The pure scheduling pass cannot unfold aliases. Defer uncertain
+    Pure signatures to linkHelper, which checks the actual types. -/
+def arrayInterface (t : Expr) : Bool :=
+  let rec words : Expr → Bool
+    | .app (.app (.const ``Prod _) a) b => words a && words b
+    | .app (.const ``List _) a => words a
+    | x => x.isConstOf ``Nat || x.isConstOf ``Unit
+  let result := t.getForallBody
+  if !result.isAppOfArity ``Surface.Pure 1 then mentionsArray t else
+    !words result.appArg! || (t.find? fun x => x.isForall && !x.bindingDomain!.isConstOf ``Nat).isSome
+
+private partial def arrayResult (t : Expr) : MetaM Bool := do
+  let t ← whnfD t
+  if t.isAppOfArity ``Prod 2 then
+    return (← arrayResult (t.getArg! 0)) || (← arrayResult t.appArg!)
+  return mentionsArray t
+
+private def hasArrayInterface (xs : Array Expr) (type : Expr) : MetaM Bool := do
+  unless type.isAppOfArity ``Surface.Pure 1 do return false
+  for x in xs do
+    if FromPure.isCells (← FromPure.parameterType (← inferType x)) then return true
+  arrayResult type.appArg!
 
 /-- Only saturated applications with a checked source equation can be
     projected. Simp also visits constants and partially applied heads. -/
@@ -1027,7 +1048,7 @@ private def linkArrayWords (space : Name) (args : Array Expr) (body : Expr)
     (ctx : Simp.Context) (methods : Simp.Methods) : MetaM Unit := do
   let domains ← args.mapM fun x => do
     let t ← inferType x
-    let words := t.isAppOfArity ``Array 1 && t.appArg!.isConstOf ``Nat
+    let words := FromPure.isCells (← FromPure.parameterType t)
     return (words, if words then mkApp (mkConst ``Array [0]) (mkConst ``U256) else t)
   withLocalDeclsDND (domains.map fun (_,t) => (`arg,t)) fun params => do
     let decoded := params.zipWith (fun x (words,_) =>
@@ -1159,8 +1180,9 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     -- A scalar result may still carry a local table through an
     -- unlowered range. It needs the caller continuation to specialize
     -- that range before the memory pass can bind its writes.
-    let handoff := lifted && action && (arrayInterface info.type ||
-      (arrayInterface r.expr && (r.expr.find? (·.isAppOf ``ForIn.forIn)).isSome))
+    let own ← if lifted then hasArrayInterface xs type else pure false
+    let handoff := own || (lifted && action && mentionsArray r.expr &&
+      (r.expr.find? (·.isAppOf ``ForIn.forIn)).isSome)
     let r ← if lifted && action && !handoff then
         projectRegion space xs lhs r ctx methods
       else pure r
@@ -1168,7 +1190,7 @@ def linkHelper (entry helper : Name) (lifted : Bool) (ctx : Simp.Context) (metho
     if handoff then
       linkArray space xs type.appArg! r.expr ctx methods
       if let some (id,large) := hold then
-        if ← large space then
+        if own && (← large space) then
           addDecl (.defnDecl {name := space ++ `heldId, type := mkConst ``Nat,
                               value := mkRawNatLit id, levelParams := [], hints := .regular 0, safety := .safe})
     return h
