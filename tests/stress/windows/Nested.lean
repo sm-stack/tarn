@@ -19,7 +19,7 @@ end Nested
 
 open Nested
 def main : IO Unit := do
-  let (_,d,text) ← IO.ofExcept result
+  let (d,text) ← IO.ofExcept result
   IO.println "import Nested\nimport Tarn.Tx.Segments\nopen Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel Nested"
   IO.println (render "Nested" code "" (arrayWords nodes) d (more := text) (data := some 0))
   IO.println "

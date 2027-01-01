@@ -18,7 +18,7 @@ end Scalar
 
 open Scalar
 def main : IO Unit := do
-  let (_,d,text) ← IO.ofExcept result
+  let (d,text) ← IO.ofExcept result
   IO.println "import Scalar\nimport Tarn.Tx.Segments\nopen Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel Scalar"
   IO.println (render "Scalar" code "" (arrayWords nodes) d (more := text) (data := some 0))
   IO.println "

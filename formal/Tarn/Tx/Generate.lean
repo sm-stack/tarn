@@ -2098,7 +2098,7 @@ private partial def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code :
   | .round ..,_,_,_,_,_ => throw "invalid local loop"
 
 private def childText (i : Nat) (c : Child) (d : Discovery) (path : String) (sites : List (Nat × Nat)) : String :=
-  let (nd,nodes) := literalList s!"localNodes{i}" "Tarn.Kernel.Node" (c.nodes.map OrderedText.node)
+  let (nd,nodes) := literalList s!"heldNodes{i}" "Tarn.Kernel.Node" (c.nodes.map OrderedText.node)
   let (wd,words) := witnessText s!"local{i}" c.words
   let (sd,spans) := literalList s!"localSpans{i}" "(Nat × Tarn.Tx.DAG.Span)"
     (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
@@ -2109,11 +2109,47 @@ private def childText (i : Nat) (c : Child) (d : Discovery) (path : String) (sit
     s!"layout {spans} {joins} 0 {sites} (some 0),{c.base},{c.count},{c.cursor},{c.start},{c.link},{c.params},{c.quiet}," ++
     s!"{reprStr c.body},{reprStr c.lengthSlot},{c.results}⟩\ndef localRoute{i} : {ns}.Route := {path}\n"
 
+-- Each remote boundary partitions the local sites into two independent
+-- sequences. A local site within a turn belongs to its outermost loop.
+private def partitionSites (top : Nat) (rest : Grow) (root : List Call)
+    (frames : List ArrayFrame) : Except String (List (List Call)) := do
+  let ordered ← root.mapM fun c => do
+    let n ← match c.turns with
+      | [] => pure c.skip
+      | i::_ => return ((← findTurn top i rest).1,c)
+    return (n,c)
+  let mut pending := ordered
+  let mut groups := []
+  let mut pos := 0
+  for f in frames do
+    let group := pending.takeWhile (·.1 < f.skip)
+    groups := (group.map fun (_,c) => if c.turns.isEmpty then {c with skip := c.skip-pos} else c) :: groups
+    pending := pending.drop group.length
+    pos := f.skip + f.steps
+    if pending.any (·.1 < pos) then throw "local site overlaps a remote interval"
+  let last := pending.map fun (_,c) => if c.turns.isEmpty then {c with skip := c.skip-pos} else c
+  return (last :: groups).reverse
+
+private def through (hints : HeadHints) (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base top : Nat)
+    (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) :
+    List Procedure.ArrayCall.Interval → List Route → Grow → (Grow → Grow) → List Nat → Nat → CState → Except Fault Discovery
+  | [],[r],p,pre,fs,start,s => follow hints g w code l base top fin r p pre fs start s
+  | c::cs,r::rs,p,pre,fs,start,s => do
+    let some (before,mid) := p.splitAt top c.skip | throw "missing remote prefix"
+    let some (body,after) := mid.splitAt top c.steps | throw "missing remote interval"
+    follow hints g w code l base top (fun facts _ _ t => do
+      let (jump,v) ← reach w code l t
+      let some u := c.site.after g w code body v | throw "invalid remote stack"
+      let next ← through hints g w code l base top fin cs rs after id (kept g body.binds facts) top u
+      return {next with spans := jump ++ next.spans}) r before pre fs start s
+  | _,_,_,_,_,_,_ => throw "wrong local route count"
+
 /-- Derive each body from its first source occurrence, then discover
     instruction ranges bottom up. Only data enters the generated file. -/
 def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
-    (sites : List (Nat × Nat) := []) (hints : HeadHints := []) :
-    Except String (Procedure.ArrayCall.Local.Plan × Discovery × String) := do
+    (sites : List (Nat × Nat) := []) (hints : HeadHints := [])
+    (frames : List ArrayFrame := []) (rets : List Nat := []) :
+    Except String (Discovery × String) := do
   let some n := prefixLength file.fill a.body | throw "missing local opening"
   let .built base start (.loop h top pace turn rest) xs o p := a.body.drop n | throw "invalid local opening"
   let some (.num count) := nodeAt a.nodes h.count | throw "expected fixed length"
@@ -2148,21 +2184,52 @@ def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
     defs := defs ++ childText i child d path sites
     refs := calls.map (·.id) :: refs
   let root := file.calls.filter (·.owner.isNone)
-  let (r,path) ← route kids top rest root
+  unless frames.length == rets.length do throw "wrong remote return count"
+  let groups ← partitionSites top rest root frames
+  let mut calls := []
+  let mut rows := []
+  let mut chunks := []
+  let mut pos := 0
+  let mut src := rest
+  for f in frames, back in rets, group in groups do
+    unless f.fill == file.fill && pos ≤ f.skip do throw "inconsistent mixed array opening"
+    let (nodes,words,body,names,child,reuse) ← arrayCertificate a f code
+    let some ids := Procedure.ArrayCall.operands body | throw "not a fixed update"
+    let r := f.frame
+    let site : Procedure.ArrayCall.Site := ⟨OrderedText.fromHex r.hex,r.addr,r.pc,back,f.count,f.params,
+      r.copy,reuse,f.home,r.start,r.done_,nodes,words,dependencies a.nodes (ids ++ f.params),
+      layout child.spans child.joins 0 f.sites (some 0),Procedure.ArrayCall.numbering names⟩
+    let some (before,mid) := src.splitAt top (f.skip-pos) | throw "invalid mixed prefix"
+    let some (_,after) := mid.splitAt top f.steps | throw "invalid mixed interval"
+    chunks := (← route kids top before group) :: chunks
+    rows := ArrayRows.mk child.spans child.joins names :: rows
+    calls := Procedure.ArrayCall.Interval.mk site (f.skip-pos) f.steps :: calls
+    pos := f.skip+f.steps
+    src := after
+  let (r,path) ← route kids top src (groups.getLast?.getD [])
+  let routes := ((r,path) :: chunks).reverse
   let front ← (discoverWith hints a w code l (some .opening) (a.body.take n) (cut 0 []) none).mapError (·.said)
   let some entry := front.exit | throw "unreachable local opening"
   let some init := begin a.nodes base start entry | throw "cannot open local buffer"
-  let plan : Procedure.ArrayCall.Local.Plan := ⟨count,n,entry,r⟩
-  let body ← (follow hints a.nodes w code l base top (fun fs stop size end_ => do
+  let plan : Procedure.ArrayCall.Plan := ⟨count,n,entry,calls.reverse⟩
+  let body ← (through hints a.nodes w code l base top (fun fs stop size end_ => do
     let (out,tail) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o end_
     let some tail := tail | return {spans := out}
     let end_ ← discoverWith hints a w code l none p tail none (fs := kept a.nodes o.binds fs)
-    return {end_ with spans := out ++ end_.spans}) r rest (.loop h top pace turn) [] start init).mapError (·.said)
+    return {end_ with spans := out ++ end_.spans}) plan.calls (routes.map Prod.fst) rest (.loop h top pace turn) [] start init).mapError (·.said)
   let d := {body with spans := front.spans ++ body.spans, joins := front.joins ++ body.joins}
-  unless plan.check a w (layout d.spans d.joins 0 sites (some 0)) code do throw "invalid local plan"
-  defs := defs ++ s!"def localRefs : List (List Nat) := {root.map (·.id) :: refs}\n" ++
-    s!"def localPlan : Tarn.Tx.Procedure.ArrayCall.Local.Plan := ⟨{count},{n},{OrderedText.state entry},{path}⟩\n"
-  return (plan,d,defs)
+  unless plan.mixed (routes.map Prod.fst) a w (layout d.spans d.joins 0 sites (some 0)) code do
+    throw "invalid local plan"
+  defs := defs ++ s!"def localRefs : List (List Nat) := {root.map (·.id) :: refs}\n"
+  if frames.isEmpty then
+    defs := defs ++ s!"def localPlan : Tarn.Tx.Procedure.ArrayCall.Local.Plan := ⟨{count},{n},{OrderedText.state entry},{path}⟩\n"
+  else
+    let (accounts,_) := arrayText plan frames rows.reverse
+    let intervals := (List.range frames.length).map fun i => s!"interval{i}"
+    defs := defs ++ accounts ++
+      s!"def mixedRoutes : List Tarn.Tx.Procedure.ArrayCall.Local.Route := {OrderedText.list (routes.map Prod.snd)}\n" ++
+      s!"def mixedPlan : Tarn.Tx.Procedure.ArrayCall.Plan := ⟨{count},{n},{OrderedText.state entry},{OrderedText.list intervals}⟩\n"
+  return (d,defs)
 
 end LocalText
 
@@ -2184,7 +2251,13 @@ def emitDrawn (graphName file : String) (a : Entry) (skipped : Option String) (i
     unless data == some 0 && image == 0 && a.body.methods.isEmpty do throw (IO.userError "expected a raw local caller")
     let file ← IO.ofExcept <| Returning.LocalText.parse (← IO.FS.readFile (path ++ ".local"))
     let hints ← headHints (path ++ ".heads") w true
-    let (_,d,defs) ← IO.ofExcept <| Returning.LocalText.discoverLocal a w code file sites hints
+    let (frames,rets) ← if ← System.FilePath.pathExists (path ++ ".satellites") then do
+      let row::children := (← IO.FS.readFile (path ++ ".satellites")).trimAscii.toString.splitOn "\n"
+        | throw (IO.userError "missing remote returns")
+      let some rets := (OrderedText.words row).mapM String.toNat? | throw (IO.userError "invalid remote returns")
+      pure (← IO.ofExcept (children.mapM Returning.parseArray),rets)
+    else pure ([],[])
+    let (d,defs) ← IO.ofExcept <| Returning.LocalText.discoverLocal a w code file sites hints frames rets
     let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
     let under := if under.isEmpty then "" else s!"def under : List Nat := {under}\n"
     return ← IO.FS.writeFile (path ++ ".lean") ("import Tarn.Tx.ArrayParts\n" ++ runtime ++ "open Tarn.Tx.DAG\n" ++

@@ -1309,7 +1309,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   -- Returning accounts replay their own saved paths and bind the deployed
   -- addresses and input bound in addDeployedClaim.
   let env ← getEnv
-  unless env.contains (beside ++ `arrayPlan) || env.contains (beside ++ `deployment) do
+  unless env.contains (beside ++ `arrayPlan) || env.contains (beside ++ `mixedPlan) || env.contains (beside ++ `deployment) do
     if let some (large,proof) ← Resume.joinProof args then
       return ← addClaims src source runtime l large proof
   let read := src ++ `read
@@ -1383,6 +1383,25 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let large ← entry.value.large
   let account := runtime
   let runtime ← if let some shared ← sharedFrames then pure shared.code else if large then addBytes runtime else pure runtime
+  let mixed := beside ++ `mixedPlan
+  if (← getEnv).contains mixed then
+    unless deployed.isNone && split.isNone && asked.isNone && count == 0 do
+      throwError "expected an array caller with local and remote sites"
+    let plan := mkCIdent mixed
+    let paths := mkCIdent (beside ++ `mixedRoutes)
+    let frames ← liftTermElabM do
+      unsafe Term.evalTerm Procedure.ArrayCall.Plan (mkConst ``Procedure.ArrayCall.Plan) plan
+    let calls ← LocalProof.assemble beside runtime
+    let path ← checked `program.entry.mixedCheck (← `(($plan).mixed $paths $(entry.name) $w $l $runtime))
+    let mut pins ← `(True.intro)
+    for i in (List.range frames.calls.length).reverse do
+      let interval := mkCIdent (beside ++ .mkSimple s!"interval{i}")
+      let pin := mkIdent (.mkSimple s!"pin{i}")
+      let words ← checked (.mkSimple s!"remoteWords{i}") (← `(upper ($interval).site.nodes ($interval).site.words))
+      pins ← `(And.intro (upper_ok $words) (And.intro $pin $pins))
+    let proof ← `(fun eq => Procedure.ArrayCall.Plan.runsMixed (plan := $plan) (paths := $paths)
+      eq $(entry.same) $(mkIdent `upperCheck) $calls $path $pins $(mkIdent `real) $(mkIdent `room))
+    return ← addDeployedClaim (frames.calls.map fun c => (c.site.addr,0)) frames.largest src source account large proof
   let locals := beside ++ `localPlan
   if (← getEnv).contains locals then
     unless deployed.isNone && split.isNone && asked.isNone && count == 0 do

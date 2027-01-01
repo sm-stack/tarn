@@ -18,11 +18,24 @@ def entry : DAG.Entry := ⟨nodes,.built 0 1 (.loop zero 6 (.words 8) (.put 2 8 
 def result := do
   let file ← LocalText.parse (include_str "Turn.local")
   LocalText.discoverLocal entry (arrayWords nodes) code file
+
+-- A child inside a second allocation cannot inherit the outer cursor.
+-- Leave the entire allocation inline instead of crossing that boundary.
+private def nested : DAG.Entry :=
+  match entry.body with
+  | .built base start (.loop h top pace body inner) xs o p =>
+    ⟨nodes,.built base start (.loop h top pace body (.built top 0 none inner {} .close (.done top))) xs o p⟩
+  | _ => entry
+
+#guard match LocalText.parse (include_str "Turn.local") >>= fun file =>
+    LocalText.discoverLocal nested (arrayWords nodes) code file with
+  | .error "missing fixed turn 14" => true
+  | _ => false
 end Turn
 
 open Turn
 def main : IO Unit := do
-  let (_,d,text) ← IO.ofExcept result
+  let (d,text) ← IO.ofExcept result
   IO.println "import Turn\nimport Tarn.Tx.Segments\nopen Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel Turn"
   IO.println (render "Turn" code "" (arrayWords nodes) d (more := text) (data := some 0))
   IO.println "

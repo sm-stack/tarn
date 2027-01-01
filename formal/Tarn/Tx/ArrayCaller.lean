@@ -237,195 +237,6 @@ def copies : Bool → Nat → List Interval → Bool
       c.skip = 0 ∧ header = c.site.header) &&
     copies c.site.copy c.site.header cs
 
-/-- Keep every crossing in the same open array. Only the current
-    interval may change the live words of the caller. -/
-def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
-    (base top slot count : Nat) (xs : Lead) (o : DAG.Out) (p : Flow) :
-    List Interval → Grow → List Nat → CState → Bool
-  | [],rest,fs,s =>
-    let B := base+32*count+1
-    p.deaf && rest.check g w code base (l.way w code base) (finishFlow g w l code base xs o p)
-      ⟨none,B,[]⟩ fs top B s none
-  | c::cs,rest,fs,s =>
-    (rest.splitAt top c.skip).any fun (before,mid) =>
-      (mid.splitAt top c.steps).any fun (body,after) =>
-        let B := base+32*count+1
-        decide (count = c.site.count ∧ c.site.header < W ∧ slot ∉ before.binds ∧ slot ∉ body.binds) &&
-        before.still && after.deaf && (g.take (top+1)).all (avoids before.binds) &&
-        c.site.valid g code base top slot body &&
-        before.check g w code base (l.way w code base) (fun facts stop _ t =>
-          decide (stop = (top : Stop)) && (c.site.after g w code body t).any fun u =>
-            windows g w l code base top slot count xs o p cs after (kept g body.binds facts) u)
-          ⟨none,B,[]⟩ fs top B s none
-
-private theorem noCache {g w gr stop code cd ex s z k} {I : (Nat → Nat) → Prop} (init : ∀ mem, I mem)
-    (go : GoingWith I g w gr stop code cd ex s z k) : Going g w gr stop code cd ex s z k :=
-  fun e own m hz he hm hh => go e own m hz he hm hh (init _)
-
-theorem windows_ok {g w code base top slot count fs s cs} {rest : Grow} {xs : Lead} {o : DAG.Out}
-    {p : Flow} {cd : TxCall} {l : Layout} (d : List Nat)
-    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (image : l.image = 0) (data : l.data = some 0)
-    (pin : deployed cd cs) (real : cd.Padded) (room : cd.size + largest cs < W)
-    {saved : Bool} {header : Nat} (schedule : copies saved header cs = true)
-    (ok : windows g w l code base top slot count xs o p cs rest fs s = true)
-    (z : Env → Prop) (fit : ∀ a, z a → Low g cd a fs ∧ (contents a).length = 32*count ∧ a.word slot = count) (k e) :
-    GoingWith (fun mem => saved = true → Cached cd (base+header) mem) g w (.first base) top code cd {ret := d} s z
-      (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
-  have suffix : ∀ n, (l.way w code base).suffix = some n → 0 + 0 = n := by simp [Layout.way,image,data]
-  induction cs generalizing d rest fs s z saved header with
-  | nil =>
-    obtain ⟨quiet,post⟩ := Bool.and_eq_true_iff.mp ok
-    intro a own m hz he hm held _
-    refine Grow.check_ok (ex := {ret := d}) (o := l.way w code base) (B := base+32*count+1) v gw lw (way_ok v)
-      rest _ top s z _ post (fun b hb => ⟨(fit b hb).1,by rw [(fit b hb).2.1]; exact Nat.lt_succ_self _⟩)
-      (fun d _ f t n u z h seen => finishFlow_ok v gw lw image data quiet h z (fun b hb => (seen b hb).1.1) k e) suffix a own m hz he hm held
-  | cons c cs ih =>
-    simp only [windows,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq] at ok
-    obtain ⟨before,mid,first,body,after,second,⟨⟨⟨⟨⟨same,small,preFree,bodyFree⟩,still⟩,deaf⟩,stable⟩,valid⟩,stepsOk⟩ := ok
-    rw [largest] at room
-    have tailRoom : cd.size + largest cs < W := by omega
-    have fits : c.site.header + (if c.site.copy then cd.size else 0) < W := by
-      split <;> rename_i h <;> simp [h] at room ⊢ <;> omega
-    rw [deployed] at pin
-    simp only [copies,Bool.and_eq_true,decide_eq_true_eq] at schedule
-    obtain ⟨available,tail⟩ := schedule
-    intro a own m hz he hm held fresh
-    have enter (facts : List Nat) (t u : CState)
-        (jump : c.site.after g w code body t = some u)
-        (post : windows g w l code base top slot count xs o p cs after (kept g body.binds facts) u = true)
-        (b : Env) (fit' : Low g cd b facts ∧ (contents b).length = 32*c.site.count ∧ b.word slot = c.site.count) :
-        GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
-          g w (.first base) top code cd {ret := d} t (b = ·)
-          (mid.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
-      rw [← Grow.splitAt_eval second _ _ _ _ (by simp [deaf])]
-      refine c.site.call v gw lw valid jump pin.1 pin.2.1 real fits bodyFree rfl rfl facts (b = ·) _ ?_ ?_
-      · rintro _ rfl; exact fit'
-      intro ret
-      rw [← Grow.deaf_eval _ _ {ret := d} ret _ _ deaf]
-      exact ih ret pin.2.2 tailRoom tail post _ (fun _ h => ⟨h.1,by rw [same]; exact h.2⟩)
-    by_cases reuse : c.site.reuse = true
-    · obtain ⟨yes,_,zero,eq⟩ := available reuse
-      rw [zero,Grow.splitAt] at first
-      cases first
-      have suffix_ := fresh yes
-      rw [eq] at suffix_
-      have start (t : CState)
-          (h : (c.site.after g w code body t).any (fun u =>
-            windows g w l code base top slot count xs o p cs after (kept g body.binds fs) u) = true) :
-          GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
-            g w (.first base) top code cd {ret := d} t (a = ·)
-            (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
-        obtain ⟨u,jump,post⟩ := (Option.any_eq_true _ _).mp h
-        exact enter fs t u jump post a (by rw [← same]; exact fit a hz)
-      simp only [Grow.check,Option.isNone_none,Bool.true_and,decide_true,Bool.or_eq_true] at stepsOk
-      rcases stepsOk with h | h
-      · obtain ⟨t,go,h⟩ := (Option.any_eq_true _ _).mp h
-        refine below_framed (l := l) v go ?_ (start t h) a own m rfl he hm held (fun _ => suffix_)
-        intro m₁ m₂ high old need i lo hi
-        rw [high i (show base ≤ i by omega)]
-        exact old need i lo hi
-      · exact start s h a own m rfl he hm held (fun _ => suffix_)
-    have topEq : value g cd a top = base + 32*count := by rw [← (fit a hz).2.1]; exact held.1.1
-    refine Grow.checkProcedure (ex := {ret := d}) (o := l.way w code base)
-      (B := base+32*count+1) v gw lw (way_ok v) fs top _ (a = ·) _ first (by simp [still])
-      stepsOk ?_ ?_ suffix a own m rfl he hm held
-    · rintro _ rfl
-      exact ⟨(fit a hz).1,by rw [(fit a hz).2.1]; exact Nat.lt_succ_self _⟩
-    intro reply eq facts stop size t z' h seen
-    rw [eq still]
-    simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
-    obtain ⟨rfl,u,jump,post⟩ := h
-    intro b own' m' hb he' hm' held'
-    refine enter facts _ u jump post b ?_ b own' m' rfl he' hm' held' (fun h => False.elim (reuse h))
-    obtain ⟨⟨low,_⟩,_,arr,rfl,changed⟩ := seen b hb
-    have live := Length.keep (n := ⟨slot,count⟩) (e := refill a arr) (fit a hz).2.2 changed preFree
-    refine ⟨low,?_,Eq.trans live same⟩
-    have t := steady (cd := cd) stable (Nat.lt_succ_self _) changed
-    rw [fill_value gw,topEq,same] at t
-    exact Nat.add_left_cancel ((show value g cd b top = base + (contents b).length from held'.1.1).symm.trans t)
-
-structure Plan where
-  count : Nat
-  prefixSteps : Nat
-  entry : CState
-  calls : List Interval
-
-def Plan.opening (plan : Plan) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) : Flow → Bool
-  | .built base start (.loop h top pace turn rest) xs o p =>
-    decide (nodeAt g h.count = some (.num plan.count)) &&
-    (begin g base start plan.entry).any fun s =>
-      (zeroLoop g w code base (l.way w code base) h top pace turn ⟨none,base+1,[]⟩ [] start (base+1) s).any
-        (windows g w l code base top h.i plan.count xs o p plan.calls rest (filledFacts g h []))
-  | _ => false
-
-theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flow}
-    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (image : l.image = 0) (data : l.data = some 0)
-    (pin : deployed cd plan.calls) (real : cd.Padded)
-    (room : cd.size + largest plan.calls < W)
-    (schedule : copies false 0 plan.calls = true)
-    (ok : plan.opening g w l code flow = true) (z : Env → Prop) (k : Tail) :
-    Resume w.low code cd {} plan.entry z (flow.run g cd {} k) := by
-  unfold Plan.opening at ok
-  split at ok <;> try contradiction
-  rename_i base start h top pace turn rest xs o p
-  simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
-  obtain ⟨num,s,init,t,copy,window⟩ := ok
-  obtain ⟨pre,step⟩ := of_cond copy
-  simp only [Bool.and_eq_true] at pre
-  obtain ⟨⟨⟨⟨⟨_,zero⟩,small⟩,few_⟩,calm⟩,free⟩ := pre
-  obtain ⟨u,hu,copy⟩ := Option.bind_eq_some_iff.mp step
-  intro e own m hz he hm
-  let way := l.way w code base
-  have size : ∀ n, way.suffix = some n → 0 + 0 = n := by simp [way,Layout.way,image,data]
-  let result := following g cd xs o p k e
-  refine begin_ok v gw lw init (z := (e = ·))
-    (k := h.evalB (value g cd) (turn.run (value g cd) cd {}) (rest.eval (value g cd) cd {} result))
-    ?_ e own m rfl he hm
-  refine (way_ok (l := l) v).go rfl hu
-    (zeroCopy_ok (t0 := 0) (u0 := 0) v gw lw size zero small few_ calm free copy ?_ ?_)
-  · rintro _ ⟨_,rfl,rfl⟩
-    exact ⟨.nil,Nat.lt_succ_self _,Nat.lt_succ_self _,⟨rfl,by simp⟩,nofun⟩
-  refine noCache (by intro; nofun) (windows_ok [] v gw lw image data pin real room schedule window _ ?_ k e)
-  rintro a ⟨⟨b,⟨_,rfl,rfl⟩,live,len⟩,_,inside⟩
-  rw [show value g cd (fill e []) h.count = plan.count from den_num _ _ _ _ _ num] at len live
-  exact ⟨inside.1,len.trans (Nat.zero_add _),live⟩
-
-def Plan.largest (plan : Plan) := ArrayCall.largest plan.calls
-
-def Plan.check (plan : Plan) (a : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
-  let front := a.body.take plan.prefixSteps
-  decide (l.image = 0 ∧ l.data = some 0) &&
-  a.nodes.all wordy && w.low.all wordy && front.still && copies false 0 plan.calls &&
-  checkWith none a.nodes w l code front (cut 0 []) (some plan.entry) &&
-  plan.opening a.nodes w l code (a.body.drop plan.prefixSteps)
-
-theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
-    {code : List Nat} {cd : TxCall} {plan : Plan}
-    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
-    (ok : plan.check b w l code = true) (pin : deployed cd plan.calls)
-    (real : cd.Padded) (room : cd.size + plan.largest < W) (pre : Own) :
-    Runs cd pre code (source cd pre) := by
-  simp only [Plan.check,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨image,data⟩,gw⟩,lw⟩,still⟩,schedule⟩,front⟩,body⟩ := ok
-  have run : Runs cd pre code (b.run cd pre) := by
-    unfold DAG.Entry.run DAG.Entry.runWith Flow.run
-    rw [← take_eval _ _ _ plan.prefixSteps _ _ (by simp [still])]
-    have ready := checkWith_ok v cd {} image.symm (by rw [data]; rfl) (by simp) _ _ _
-      (fun _ => True) ((b.body.drop plan.prefixSteps).run b.nodes cd {} (fun _ _ => .halts)) front
-      (by
-        intro d t h hd
-        cases h
-        rw [hd still]
-        exact opening_ok v gw lw image data pin real room schedule body _ _)
-      noEnv pre ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
-    rwa [Extra.full_ret] at ready
-  rw [eq]
-  unfold DAG.Entry.run at run ⊢
-  rwa [same [] []] at run
-
-
 namespace Local
 
 /-- The site points at a definition shared by all calls of this helper. -/
@@ -674,6 +485,226 @@ theorem windows_ok {g w l code a fin route p fs s}
       refine last d (fun ok => hd (Bool.and_eq_true_iff.mp ok).2) f stop size t y ok' ?_
       intro e he
       exact ⟨(seen e he).1,reach_append (fun _ h => h.1) (seen e he).2⟩
+
+end Local
+
+/-- Keep every crossing in the same open array. Only the current
+    interval may change the live words of the caller. -/
+def passages (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (base top slot count : Nat) (xs : Lead) (o : DAG.Out) (p : Flow) :
+    List Interval → List Local.Route → Grow → List Nat → CState → Bool
+  | [],paths,rest,fs,s =>
+    p.deaf && Local.windows g w l code ⟨base,top,count,slot⟩ (finishFlow g w l code base xs o p)
+      (paths.headD .last) rest fs s
+  | c::cs,paths,rest,fs,s =>
+    (rest.splitAt top c.skip).any fun (before,mid) =>
+      (mid.splitAt top c.steps).any fun (body,after) =>
+        decide (count = c.site.count ∧ c.site.header < W ∧ slot ∉ before.binds ∧ slot ∉ body.binds) &&
+        before.still && after.deaf && (g.take (top+1)).all (avoids before.binds) &&
+        c.site.valid g code base top slot body &&
+        Local.windows g w l code ⟨base,top,count,slot⟩ (fun facts stop _ t =>
+          decide (stop = (top : Stop)) && (c.site.after g w code body t).any fun u =>
+            passages g w l code base top slot count xs o p cs paths.tail after (kept g body.binds facts) u)
+          (if c.site.reuse then .last else paths.headD .last) before fs s
+
+def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+    (base top slot count : Nat) (xs : Lead) (o : DAG.Out) (p : Flow) (cs : List Interval) :=
+  passages g w l code base top slot count xs o p cs []
+
+def Routes (code : List Nat) (paths : List Local.Route) :=
+  Local.AllChecked code (paths.flatMap Local.Route.children)
+
+private theorem routes_split {code paths} (h : Routes code paths) :
+    Local.Evidence code (paths.headD .last) ∧ Routes code paths.tail := by
+  cases paths with
+  | nil => exact ⟨trivial,trivial⟩
+  | cons a b => exact Local.all_append (xs := a.children) (ys := b.flatMap Local.Route.children) h
+
+private theorem noCache {g w gr stop code cd ex s z k} {I : (Nat → Nat) → Prop} (init : ∀ mem, I mem)
+    (go : GoingWith I g w gr stop code cd ex s z k) : Going g w gr stop code cd ex s z k :=
+  fun e own m hz he hm hh => go e own m hz he hm hh (init _)
+
+theorem passages_ok {g w code base top slot count fs s cs} {rest : Grow} {xs : Lead} {o : DAG.Out}
+    {p : Flow} {cd : TxCall} {l : Layout} (d : List Nat)
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (pin : deployed cd cs) (real : cd.Padded) (room : cd.size + largest cs < W)
+    {saved : Bool} {header : Nat} (schedule : copies saved header cs = true)
+    {paths} (kids : Routes code paths)
+    (ok : passages g w l code base top slot count xs o p cs paths rest fs s = true)
+    (z : Env → Prop) (fit : ∀ a, z a → Low g cd a fs ∧ (contents a).length = 32*count ∧ a.word slot = count) (k e) :
+    GoingWith (fun mem => saved = true → Cached cd (base+header) mem) g w (.first base) top code cd {ret := d} s z
+      (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
+
+  induction cs generalizing d rest fs s z saved header paths with
+  | nil =>
+    obtain ⟨quiet,post⟩ := Bool.and_eq_true_iff.mp ok
+    intro a own m hz he hm held _
+    refine Local.windows_ok (routes_split kids).1 post cd {ret := d} v gw lw (by simp [image,data]) z _
+      ?_ ?_ a own m hz he hm held
+    · intro b hb
+      exact ⟨(fit b hb).1,(fit b hb).2.1,by rintro _ ⟨⟩; exact (fit b hb).2.2⟩
+    exact fun _ _ _ _ _ _ z h seen => finishFlow_ok v gw lw image data quiet h z (fun b hb => (seen b hb).1) k e
+  | cons c cs ih =>
+    simp only [passages,Option.any_eq_true,Prod.exists,Bool.and_eq_true,decide_eq_true_eq] at ok
+    obtain ⟨before,mid,first,body,after,second,⟨⟨⟨⟨⟨same,small,preFree,bodyFree⟩,still⟩,deaf⟩,stable⟩,valid⟩,stepsOk⟩ := ok
+    rw [largest] at room
+    have tailRoom : cd.size + largest cs < W := by omega
+    have fits : c.site.header + (if c.site.copy then cd.size else 0) < W := by
+      split <;> rename_i h <;> simp [h] at room ⊢ <;> omega
+    rw [deployed] at pin
+    simp only [copies,Bool.and_eq_true,decide_eq_true_eq] at schedule
+    obtain ⟨available,tail⟩ := schedule
+    intro a own m hz he hm held fresh
+    have enter (facts : List Nat) (t u : CState)
+        (jump : c.site.after g w code body t = some u)
+        (post : passages g w l code base top slot count xs o p cs paths.tail after (kept g body.binds facts) u = true)
+        (b : Env) (fit' : Low g cd b facts ∧ (contents b).length = 32*c.site.count ∧ b.word slot = c.site.count) :
+        GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
+          g w (.first base) top code cd {ret := d} t (b = ·)
+          (mid.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
+      rw [← Grow.splitAt_eval second _ _ _ _ (by simp [deaf])]
+      refine c.site.call v gw lw valid jump pin.1 pin.2.1 real fits bodyFree rfl rfl facts (b = ·) _ ?_ ?_
+      · rintro _ rfl; exact fit'
+      intro ret
+      rw [← Grow.deaf_eval _ _ {ret := d} ret _ _ deaf]
+      exact ih ret pin.2.2 tailRoom tail (routes_split kids).2 post _ (fun _ h => ⟨h.1,by rw [same]; exact h.2⟩)
+    by_cases reuse : c.site.reuse = true
+    · obtain ⟨yes,_,zero,eq⟩ := available reuse
+      rw [zero,Grow.splitAt] at first
+      cases first
+      have suffix_ := fresh yes
+      rw [eq] at suffix_
+      have start (t : CState)
+          (h : (c.site.after g w code body t).any (fun u =>
+            passages g w l code base top slot count xs o p cs paths.tail after (kept g body.binds fs) u) = true) :
+          GoingWith (fun mem => c.site.reuse = true → Cached cd (base+c.site.header) mem)
+            g w (.first base) top code cd {ret := d} t (a = ·)
+            (rest.eval (value g cd) cd {ret := d} (following g cd xs o p k e)) := by
+        obtain ⟨u,jump,post⟩ := (Option.any_eq_true _ _).mp h
+        exact enter fs t u jump post a (by rw [← same]; exact fit a hz)
+      simp only [reuse,ite_true,Local.windows, Grow.check,Option.isNone_none,Bool.true_and,decide_true,Bool.or_eq_true] at stepsOk
+      rcases stepsOk with h | h
+      · obtain ⟨t,go,h⟩ := (Option.any_eq_true _ _).mp h
+        refine below_framed (l := l) v go ?_ (start t h) a own m rfl he hm held (fun _ => suffix_)
+        intro m₁ m₂ high old need i lo hi
+        rw [high i (show base ≤ i by omega)]
+        exact old need i lo hi
+      · exact start s h a own m rfl he hm held (fun _ => suffix_)
+    have topEq : value g cd a top = base + 32*count := by rw [← (fit a hz).2.1]; exact held.1.1
+    rw [ite_eq_right reuse] at stepsOk
+    rw [← Grow.splitAt_eval first _ _ _ _ (by simp [still])]
+    refine Local.windows_ok (routes_split kids).1 stepsOk cd {ret := d} v gw lw
+      (by simp [image,data]) (a = ·) _ ?_ ?_ a own m rfl he hm held
+    · rintro _ rfl
+      exact ⟨(fit a hz).1,(fit a hz).2.1,by rintro _ ⟨⟩; exact (fit a hz).2.2⟩
+    intro reply eq facts stop size t z' h seen
+    rw [eq still]
+    simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
+    obtain ⟨rfl,u,jump,post⟩ := h
+    intro b own' m' hb he' hm' held'
+    refine enter facts _ u jump post b ?_ b own' m' rfl he' hm' held' (fun h => False.elim (reuse h))
+    obtain ⟨low,_,arr,rfl,changed⟩ := seen b hb
+    have live := Length.keep (n := ⟨slot,count⟩) (e := refill a arr) (fit a hz).2.2 changed preFree
+    refine ⟨low,?_,Eq.trans live same⟩
+    have t := steady (cd := cd) stable (Nat.lt_succ_self _) changed
+    rw [fill_value gw,topEq,same] at t
+    exact Nat.add_left_cancel ((show value g cd b top = base + (contents b).length from held'.1.1).symm.trans t)
+
+structure Plan where
+  count : Nat
+  prefixSteps : Nat
+  entry : CState
+  calls : List Interval
+
+def Plan.openingWith (plan : Plan) (paths : List Local.Route) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) : Flow → Bool
+  | .built base start (.loop h top pace turn rest) xs o p =>
+    decide (nodeAt g h.count = some (.num plan.count)) &&
+    (begin g base start plan.entry).any fun s =>
+      (zeroLoop g w code base (l.way w code base) h top pace turn ⟨none,base+1,[]⟩ [] start (base+1) s).any
+        (passages g w l code base top h.i plan.count xs o p plan.calls paths rest (filledFacts g h []))
+  | _ => false
+
+def Plan.opening (plan : Plan) := plan.openingWith []
+
+theorem Plan.opening_ok {g w code} {cd : TxCall} {l : Layout} {plan : Plan} {flow}
+    (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (image : l.image = 0) (data : l.data = some 0)
+    (pin : deployed cd plan.calls) (real : cd.Padded)
+    (room : cd.size + largest plan.calls < W)
+    (schedule : copies false 0 plan.calls = true)
+    {paths} (kids : Routes code paths) (ok : plan.openingWith paths g w l code flow = true) (z : Env → Prop) (k : Tail) :
+    Resume w.low code cd {} plan.entry z (flow.run g cd {} k) := by
+  unfold Plan.openingWith at ok
+  split at ok <;> try contradiction
+  rename_i base start h top pace turn rest xs o p
+  simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
+  obtain ⟨num,s,init,t,copy,window⟩ := ok
+  obtain ⟨pre,step⟩ := of_cond copy
+  simp only [Bool.and_eq_true] at pre
+  obtain ⟨⟨⟨⟨⟨_,zero⟩,small⟩,few_⟩,calm⟩,free⟩ := pre
+  obtain ⟨u,hu,copy⟩ := Option.bind_eq_some_iff.mp step
+  intro e own m hz he hm
+  let way := l.way w code base
+  have size : ∀ n, way.suffix = some n → 0 + 0 = n := by simp [way,Layout.way,image,data]
+  let result := following g cd xs o p k e
+  refine begin_ok v gw lw init (z := (e = ·))
+    (k := h.evalB (value g cd) (turn.run (value g cd) cd {}) (rest.eval (value g cd) cd {} result))
+    ?_ e own m rfl he hm
+  refine (way_ok (l := l) v).go rfl hu
+    (zeroCopy_ok (t0 := 0) (u0 := 0) v gw lw size zero small few_ calm free copy ?_ ?_)
+  · rintro _ ⟨_,rfl,rfl⟩
+    exact ⟨.nil,Nat.lt_succ_self _,Nat.lt_succ_self _,⟨rfl,by simp⟩,nofun⟩
+  refine noCache (by intro; nofun) (passages_ok [] v gw lw image data pin real room schedule kids window _ ?_ k e)
+  rintro a ⟨⟨b,⟨_,rfl,rfl⟩,live,len⟩,_,inside⟩
+  rw [show value g cd (fill e []) h.count = plan.count from den_num _ _ _ _ _ num] at len live
+  exact ⟨inside.1,len.trans (Nat.zero_add _),live⟩
+
+def Plan.largest (plan : Plan) := ArrayCall.largest plan.calls
+
+def Plan.mixed (plan : Plan) (paths : List Local.Route) (a : DAG.Entry) (w : Witness) (l : Layout) (code : List Nat) :=
+  let front := a.body.take plan.prefixSteps
+  decide (l.image = 0 ∧ l.data = some 0) &&
+  a.nodes.all wordy && w.low.all wordy && front.still && copies false 0 plan.calls &&
+  checkWith none a.nodes w l code front (cut 0 []) (some plan.entry) &&
+  plan.openingWith paths a.nodes w l code (a.body.drop plan.prefixSteps)
+
+def Plan.check (plan : Plan) := plan.mixed []
+
+theorem Plan.runsMixed {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
+    {code : List Nat} {cd : TxCall} {plan : Plan}
+    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
+    {paths} (kids : Routes code paths) (ok : plan.mixed paths b w l code = true) (pin : deployed cd plan.calls)
+    (real : cd.Padded) (room : cd.size + plan.largest < W) (pre : Own) :
+    Runs cd pre code (source cd pre) := by
+  simp only [Plan.mixed,Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨image,data⟩,gw⟩,lw⟩,still⟩,schedule⟩,front⟩,body⟩ := ok
+  have run : Runs cd pre code (b.run cd pre) := by
+    unfold DAG.Entry.run DAG.Entry.runWith Flow.run
+    rw [← take_eval _ _ _ plan.prefixSteps _ _ (by simp [still])]
+    have ready := checkWith_ok v cd {} image.symm (by rw [data]; rfl) (by simp) _ _ _
+      (fun _ => True) ((b.body.drop plan.prefixSteps).run b.nodes cd {} (fun _ _ => .halts)) front
+      (by
+        intro d t h hd
+        cases h
+        rw [hd still]
+        exact opening_ok v gw lw image data pin real room schedule kids body _ _)
+      noEnv pre ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+    rwa [Extra.full_ret] at ready
+  rw [eq]
+  unfold DAG.Entry.run at run ⊢
+  rwa [same [] []] at run
+
+
+theorem Plan.runs {a b : DAG.Entry} {source : Tx (List Nat)} {w : Witness} {l : Layout}
+    {code : List Nat} {cd : TxCall} {plan : Plan}
+    (eq : source = a.run) (same : b.Same a) (v : Valid b.nodes w)
+    (ok : plan.check b w l code = true) (pin : deployed cd plan.calls)
+    (real : cd.Padded) (room : cd.size + plan.largest < W) (pre : Own) :
+    Runs cd pre code (source cd pre) := by
+  exact runsMixed eq same v (paths := []) True.intro ok pin real room pre
+
+namespace Local
 
 structure Plan where
   count : Nat

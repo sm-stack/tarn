@@ -51,7 +51,7 @@ theorem Plan.assemble {plan : Plan} {e w l code} {a : Window} {p x}
   unfold Plan.start Plan.openBuffer at start
   split at start <;> try contradiction
   rename_i eq
-  rw [eq,Plan.opening]
+  simp only [eq,Plan.openingWith]
   split at start <;> try contradiction
   rename_i num
   obtain ⟨s,init,start⟩ := Option.bind_eq_some_iff.mp start
@@ -94,7 +94,7 @@ theorem Window.step {a : Window} {g w l code c cs rest x y} {b : Cut}
   obtain ⟨⟨before,mid⟩,left,split⟩ := Option.bind_eq_some_iff.mp split
   obtain ⟨⟨body,after⟩,right,split⟩ := Option.bind_eq_some_iff.mp split
   cases split
-  simp only [Window.runs,windows,left,Option.any_some,right]
+  simp only [Window.runs,windows,passages,List.headD,ite_self,Local.windows,left,Option.any_some,right]
   refine Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨safe,site⟩,?_⟩
   refine before.check_mono (fin := Cut.resume ⟨before,body,after⟩ a c.site g w code y)
     (fun fs stop size t ok => ?_) _ _ _ _ _ _ pre
