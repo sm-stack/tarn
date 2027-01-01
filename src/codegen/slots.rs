@@ -261,6 +261,16 @@ mod tests {
 
     #[test]
     fn a_worker_that_panics_stops_those_that_wait_for_a_slot() {
+        // This case needs a second permit even with RAYON_NUM_THREADS=1.
+        // Isolate its permit counter from other tests in the parent process.
+        const CHILD: &str = "TARN_TEST_SLOT_PANIC";
+        if std::env::var_os(CHILD).is_none() {
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "codegen::slots::tests::a_worker_that_panics_stops_those_that_wait_for_a_slot"])
+                .env(CHILD, "1").env("TARN_JOBS", "2").status().unwrap();
+            assert!(status.success());
+            return;
+        }
         // Arrange: other processes have every slot and keep them.
         let tmp = tempfile::tempdir().unwrap();
         let (told, tells) = mpsc::channel();

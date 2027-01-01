@@ -7,6 +7,10 @@ license = "MIT OR Apache-2.0"
 # of this crate lives there.
 autotests = false
 
+[features]
+# Opt in to the CLI suites, including the minute-long differential search.
+project-tests = []
+
 [lib]
 name = "tarn"
 path = "src/lib.rs"
@@ -38,14 +42,17 @@ members = ["evmrun", "tools/bench", "tests/fixtures/legacy/*/rust", "tests/*/rus
 [[test]]
 name = "project"
 path = "src/project/smoke.rs"
+required-features = ["project-tests"]
 
 [[test]]
 name = "differential"
 path = "src/differential.rs"
+required-features = ["project-tests"]
 
 [[test]]
 name = "regression"
 path = "src/regression.rs"
+required-features = ["project-tests"]
 
 [[test]]
 name = "stress"

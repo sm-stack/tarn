@@ -27,7 +27,9 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 ```
 
 - `make build` — build release Rust workspace (`target/release/tarn`)
-- `make test` — run Rust unit tests
+- `cargo test` or `make test-units` runs fast Rust tests without Lean or Forge.
+- `make test` runs workspace tests including the CLI suites. `make test-project`
+  runs just the project suite. Both enable `--features project-tests`.
 - `make lean` builds `Tarn`, the ordered witness generator and `Test`
 - `make check` — full opcode parity + rules + test + example suite
 - `make check-smoke` — strict project end-to-end smoke suite

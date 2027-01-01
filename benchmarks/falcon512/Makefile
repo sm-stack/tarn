@@ -64,4 +64,4 @@ shake:
 
 # Exercise automatic ROM placement with a table that cannot stay inline.
 rom:
-	cd $(ROOT) && cargo test --release -p tarn-lang --test project a_table_that_reads_as_a_copy_needs_a_rom -- --ignored --test-threads=1
+	cd $(ROOT) && cargo test --release -p tarn-lang --features project-tests --test project a_table_that_reads_as_a_copy_needs_a_rom -- --ignored --test-threads=1
