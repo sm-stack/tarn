@@ -4,7 +4,7 @@
 use crate::field::{Scalar, P};
 use ruint::aliases::U256;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Add, Mul};
 
 /// Precompile input in the graph and in the lowered instruction.
@@ -1288,7 +1288,7 @@ impl FGraph {
             moved: false,
             readers: vec![(0, 0); self.nodes.len()],
             wide: self.wide_hashes(),
-            steady,
+            steady: if steady { Steady::of(self, last) } else { None },
         };
         for (id, node) in self.nodes.iter().enumerate() {
             for x in if let Effect(_, args, _) = node { args.words() } else { node.reads() } {
@@ -1441,7 +1441,7 @@ struct FirstUse<'a> {
     /// See `FGraph::wide_hashes`.
     wide: Vec<BTreeSet<u32>>,
     /// Whether what no turn of a loop changes goes before it.
-    steady: bool,
+    steady: Option<Steady>,
 }
 
 impl FirstUse<'_> {
@@ -1474,55 +1474,25 @@ impl FirstUse<'_> {
     /// reads and no turn changes, if every call that returns computes that anyway:
     /// for the test at the head, behind the loop, or on every path of a guaranteed
     /// first turn. A loop that can run zero times pays nothing extra.
-    fn steady(&mut self, carry: u32, fork: u32, prev: Option<u32>) {
+    fn steady(&mut self, carry: u32, fork: u32) {
+        let Some(reads) = &self.steady else { return };
+        let Some(turn) = reads.turns.get(&fork) else { return };
         let source = self.source;
-        let FNode::Effect(_, args, start) = source.nodes[fork as usize] else { return };
-        let reads = Reads::of(source);
-        let always = reads.always(fork, prev, Some(&reads.none()), false).unwrap_or_else(|| reads.none());
-        // A hash written before a fixed loop belongs to its enclosing turn.
-        // Sinking it to a conditional first use can repeat it on every lane.
-        let repeated = matches!(source.nodes[args.words()[0] as usize], FNode::Lt(i, n)
-            if i == carry && matches!(source.nodes[n as usize], FNode::Num(n) if n > U256::ONE));
-        // A positive literal bound and a zero initial index force the body.
-        // Count Next and Quit as ends here, so only common work moves
-        // above the head, never the work of just one branch.
-        let first = match (source.nodes[args.words()[0] as usize], source.nodes[carry as usize]) {
-            (FNode::Lt(i, n), FNode::Effect(Effect::Carry, init, _))
-                if i == carry && matches!(source.nodes[n as usize], FNode::Num(v) if !v.is_zero())
-                    && matches!(init.words()[..], [x] if source.nodes[x as usize] == FNode::Num(U256::ZERO)) =>
-                reads.always(args.words()[1], start, Some(&reads.none()), false),
-            _ => None,
-        };
-        // The nodes that this loop reads, and not the first that is the same word:
-        // that may be another method's.
-        let nodes = Reads { source, alike: (0..source.nodes.len() as u32).collect() };
-        let mut turn = nodes.none();
-        nodes.add(args.words()[0], &mut turn);
-        nodes.some(args.words()[1], start, &mut turn);
-        let mut hand: BTreeSet<u32> = (0..fork).filter(|&id| self.at[id as usize] != u32::MAX).map(|id| reads.alike[id as usize]).collect();
-        let mut varies = vec![false; fork as usize];
         let mut here = Vec::new();
-        for id in 0..fork {
+        let mut chosen = HashSet::new();
+        for &Candidate { id, always, first } in turn {
+            let key = reads.alike[id as usize] as usize;
+            if reads.live[key] != 0 || chosen.contains(&key) { continue; }
             let node = &source.nodes[id as usize];
-            varies[id as usize] = if let FNode::Effect(..) = node { id >= carry } else { node.reads().iter().any(|&x| varies[x as usize]) };
-            if varies[id as usize] || matches!(node, FNode::Effect(..)) || node.leaf() || !turn.has(id) { continue; }
-            // An operation of three gas on words that are kept saves too little
-            // for one more of them.
-            let at_hand = |x: &u32| source.nodes[*x as usize].leaf() || hand.contains(&reads.alike[*x as usize]);
-            let ready = node.reads().iter().all(at_hand);
-            // Keep arithmetic already before the loop in the source there
-            // when its operands are available. Do not pull in a read or hash.
-            let key = reads.alike[id as usize];
-            let digest = repeated && id < carry && matches!(node, FNode::Hash(..) | FNode::HashOf(..));
-            if digest || always.has(key) {
-                if !node.cheap() || !ready { here.push(id); }
-            } else if id < carry && ready && matches!(node, FNode::WDiv(..) | FNode::WMod(..) | FNode::WMul(..))
-                && first.as_ref().is_some_and(|words| words.has(key))
-            {
+            let ready = node.reads().into_iter().all(|x| source.nodes[x as usize].leaf()
+                || self.at[x as usize] != u32::MAX || reads.live[reads.alike[x as usize] as usize] != 0);
+            // A cheap operation on words already at hand saves too little
+            // for one more of them. Never speculate a read on the first turn.
+            if (always && (!node.cheap() || !ready)) || (!always && first && ready) {
                 here.push(id);
+                chosen.insert(key);
             }
         }
-        here.retain(|&id| hand.insert(reads.alike[id as usize]));
         // Hoisting identical expressions from both arms can be the
         // only change, even when no word is sunk past a fork.
         self.moved |= here.iter().any(|&id| id >= carry);
@@ -1548,9 +1518,9 @@ impl FirstUse<'_> {
             let stands = |&k: &u32| k < next && (k..next).all(|k| !matches!(self.source.nodes[k as usize], FNode::Effect(..)));
             let here: Vec<u32> = early.iter().copied().filter(stands).collect();
             self.words(here);
-            if self.steady && named[k] && (k == 0 || !named[k - 1]) {
+            if self.steady.is_some() && named[k] && (k == 0 || !named[k - 1]) {
                 let head = k + named[k..].iter().take_while(|&&named| named).count();
-                if let Some(&[(_, Effect::Head, ..), (fork, Effect::Select, ..)]) = effects.get(head..head + 2) { self.steady(id, fork, prev); }
+                if let Some(&[(_, Effect::Head, ..), (fork, Effect::Select, ..)]) = effects.get(head..head + 2) { self.steady(id, fork); }
             }
             let words = args.words();
             if matches!(op, Effect::Select | Effect::Join) {
@@ -1561,9 +1531,12 @@ impl FirstUse<'_> {
                     let (nodes, made) = (self.out.nodes.len() as u32, self.made.len());
                     self.arm(end, prev)?;
                     for id in self.made.drain(made..) {
-                        self.at[id as usize] = u32::MAX;
+                        // Roll back this arm's additions without scanning the
+                        // entire enclosing frame at every loop exit.
+                        let at = std::mem::replace(&mut self.at[id as usize], u32::MAX);
+                        if at >= nodes { self.out.index.remove(&self.out.nodes[at as usize]); }
+                        if let Some(r) = &mut self.steady { r.live[r.alike[id as usize] as usize] -= 1; }
                     }
-                    self.out.index.retain(|_, &mut id| id < nodes);
                 }
                 self.fork = outer;
             } else {
@@ -1626,104 +1599,202 @@ impl FirstUse<'_> {
         join(&mut self.same, *first, to);
         self.at[id as usize] = to;
         self.made.push(id);
+        if let Some(r) = &mut self.steady { r.live[r.alike[id as usize] as usize] += 1; }
     }
 }
 
-/// What is read on the ways through an ordered frame. A word that the source
-/// writes twice is one: `alike` has the first node of each.
+/// Per-frame identities and availability. Each turn holds only its own
+/// candidates, in source order, never a copy of the whole continuation.
+struct Steady {
+    alike: Vec<u32>,
+    live: Vec<usize>,
+    turns: HashMap<u32, Vec<Candidate>>,
+    #[cfg(test)]
+    visits: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    id: u32,
+    always: bool,
+    first: bool,
+}
+
+impl Steady {
+    fn of(source: &FGraph, last: u32) -> Option<Self> {
+        if !source.nodes.iter().any(|n| matches!(n, FNode::Effect(Effect::Head, ..))) { return None; }
+        let n = source.nodes.len();
+        let mut first = HashMap::new();
+        let mut alike = Vec::with_capacity(n);
+        // One past the latest effect an expression depends on. Comparing
+        // this with Carry replaces a fresh variance scan of each prefix.
+        let mut after = Vec::with_capacity(n);
+        let mut size = n;
+        for (id, node) in source.nodes.iter().enumerate() {
+            let own = id as u32;
+            let args = node.reads();
+            size += args.len();
+            if matches!(node, FNode::Effect(..)) {
+                alike.push(own);
+                after.push(own + 1);
+            } else {
+                alike.push(*first.entry(node.reading(|x| alike[x as usize])).or_insert(own));
+                after.push(args.iter().map(|&x| after[x as usize]).max().unwrap_or(0));
+            }
+        }
+        let allowance = size.saturating_mul(64);
+        let mut reads = Reads {
+            source, alike: &alike, after, by_word: vec![Vec::new(); n],
+            remaining: allowance,
+        };
+        reads.always(last, None, Some(&Marked::new()), false).ok()?;
+        // Transpose once, so neither node order nor tie breaking depends
+        // on the iteration order of a sparse set.
+        let mut turns = HashMap::<_, Vec<_>>::new();
+        for (id, uses) in reads.by_word.into_iter().enumerate() {
+            for (fork, always, first) in uses {
+                turns.entry(fork).or_default().push(Candidate { id: id as u32, always, first });
+            }
+        }
+        Some(Self {
+            #[cfg(test)]
+            visits: allowance - reads.remaining,
+            alike, live: vec![0; n], turns,
+        })
+    }
+}
+
+type Marked = HashSet<u32>;
+
 struct Reads<'a> {
     source: &'a FGraph,
-    alike: Vec<u32>,
-}
-
-/// Some of the words, by those first nodes.
-#[derive(Clone)]
-struct Marked(Vec<u64>);
-
-impl Marked {
-    fn has(&self, id: u32) -> bool {
-        self.0[id as usize / 64] >> (id % 64) & 1 == 1
-    }
-
-    fn both(mut self, other: &Marked) -> Marked {
-        self.0.iter_mut().zip(&other.0).for_each(|(a, b)| *a &= b);
-        self
-    }
+    alike: &'a [u32],
+    after: Vec<u32>,
+    by_word: Vec<Vec<(u32, bool, bool)>>,
+    remaining: usize,
 }
 
 impl Reads<'_> {
-    fn of(source: &FGraph) -> Reads<'_> {
-        let mut first = HashMap::new();
-        let mut alike: Vec<u32> = Vec::with_capacity(source.nodes.len());
-        for (id, node) in source.nodes.iter().enumerate() {
-            let own = id as u32;
-            alike.push(if matches!(node, FNode::Effect(..)) { own } else { *first.entry(node.reading(|x| alike[x as usize])).or_insert(own) });
-        }
-        Reads { source, alike }
+    // Nested turns, joins and shared expression DAGs can revisit the same
+    // edges. Bound even those by a linear allowance for this optional order.
+    fn spend(&mut self, n: usize) -> Result<(), ()> {
+        self.remaining = self.remaining.checked_sub(n).ok_or(())?;
+        Ok(())
     }
 
-    fn none(&self) -> Marked {
-        Marked(vec![0; self.source.nodes.len().div_ceil(64)])
-    }
-
-    /// Marks word `id` and all that it is made of, up to the answers of effects.
-    fn add(&self, id: u32, to: &mut Marked) {
+    fn add(&mut self, id: u32, to: &mut Marked, canonical: bool) -> Result<(), ()> {
         let mut todo = vec![id];
         while let Some(id) = todo.pop() {
-            let id = self.alike[id as usize];
-            if to.has(id) || matches!(self.source.nodes[id as usize], FNode::Effect(..)) { continue; }
-            to.0[id as usize / 64] |= 1 << (id % 64);
-            todo.extend(self.source.nodes[id as usize].reads());
+            self.spend(1)?;
+            let id = if canonical { self.alike[id as usize] } else { id };
+            let node = &self.source.nodes[id as usize];
+            if matches!(node, FNode::Effect(..)) || !to.insert(id) { continue; }
+            todo.extend(node.reads());
         }
+        Ok(())
     }
 
-    /// The words that every way from after `start` to `end` reads, where one that
-    /// passes on to what follows a join reads `rest` too. None where no way is
-    /// left: one that reverts is none, and `within` the turn of a loop neither is
-    /// one that ends the turn, since the code after the loop follows it. A side of
-    /// a join before such an end may still return by itself, so the walk goes on
-    /// to `start` with no way so far.
-    fn always(&self, end: u32, start: Option<u32>, rest: Option<&Marked>, within: bool) -> Option<Marked> {
+    /// Walk backwards once through consecutive loops. The exit set moves
+    /// into the enclosing arm. Only a join's Pass needs a copy of its rest.
+    /// None excludes a reverting path or a back edge from the intersection.
+    fn always(&mut self, end: u32, start: Option<u32>, rest: Option<&Marked>, within: bool) -> Result<Option<Marked>, ()> {
         use Effect::*;
-        let mut all = Some(self.none());
+        let mut all = Some(Marked::new());
         let mut at = Some(end);
         while at != start {
-            let FNode::Effect(op, args, prev) = self.source.nodes[at? as usize] else { return None };
+            self.spend(1)?;
+            let id = at.ok_or(())?;
+            let FNode::Effect(op, args, prev) = self.source.nodes[id as usize] else { return Err(()) };
             let words = args.words();
             match op {
                 Revert | Bubble | Built(Taker::Revert, _) | Over(Taker::Revert) => all = None,
                 Next(_) | Quit(_) if within => all = None,
-                Pass(_) => all = rest.cloned(),
+                Pass(_) => {
+                    self.spend(rest.map_or(0, Marked::len))?;
+                    all = rest.cloned();
+                }
                 _ => {}
             }
             let forks = matches!(op, Select | Join);
+            let of_loop = op == Select && prev.is_some_and(|p| matches!(self.source.nodes[p as usize], FNode::Effect(Head, ..)));
             if forks {
-                let of_loop = op == Select && prev.is_some_and(|prev| matches!(self.source.nodes[prev as usize], FNode::Effect(Head, ..)));
-                let sides = words[1..].iter().enumerate().filter_map(|(k, &side)| self.always(side, prev, all.as_ref(), within || of_loop && k == 0));
-                all = sides.reduce(|a, b| a.both(&b));
+                let mut common: Option<Marked> = None;
+                for (k, &side) in words[1..].iter().enumerate() {
+                    let Some(side) = self.always(side, prev, all.as_ref(), within || of_loop && k == 0)? else { continue };
+                    common = Some(if let Some(a) = common {
+                        self.spend(a.len().min(side.len()))?;
+                        a.intersection(&side).copied().collect()
+                    } else { side });
+                }
+                all = common;
             }
-            if let Some(all) = &mut all {
-                words[..if forks { 1 } else { words.len() }].iter().for_each(|&x| self.add(x, all));
+            if let Some(set) = &mut all {
+                for &x in &words[..if forks { 1 } else { words.len() }] { self.add(x, set, true)?; }
+            }
+            if of_loop && !within {
+                self.record(id, prev.ok_or(())?, words[0], words[1], &mut all)?;
             }
             at = prev;
         }
-        all
+        Ok(all)
     }
 
-    /// Marks what some way from after `start` to `end` reads.
-    fn some(&self, end: u32, start: Option<u32>, to: &mut Marked) {
+    fn record(&mut self, fork: u32, head: u32, test: u32, body: u32, all: &mut Option<Marked>) -> Result<(), ()> {
+        let nodes = &self.source.nodes;
+        let mut carry = head;
+        while let FNode::Effect(_, _, Some(p)) = nodes[carry as usize] {
+            if !matches!(nodes[p as usize], FNode::Effect(Effect::Carry, ..)) { break; }
+            carry = p;
+            if let (Some(set), FNode::Effect(_, args, _)) = (all.as_mut(), nodes[p as usize]) {
+                for x in args.words() { self.add(x, set, true)?; }
+            }
+        }
+        // Count Next and Quit as ends when pricing a guaranteed first
+        // iteration. This walk also records the loops nested in this turn.
+        let first = self.always(body, Some(head), Some(&Marked::new()), false)?;
+        let bound = match nodes[test as usize] {
+            FNode::Lt(i, n) if i == carry => match nodes[n as usize] {
+                FNode::Num(n) => n,
+                _ => U256::ZERO,
+            },
+            _ => U256::ZERO,
+        };
+        let forced = !bound.is_zero() && matches!(nodes[carry as usize], FNode::Effect(Effect::Carry, init, _)
+            if matches!(init.words()[..], [x] if nodes[x as usize] == FNode::Num(U256::ZERO)));
+        // Use original IDs here: the first equal word could belong to a
+        // different method.
+        let mut turn = Marked::new();
+        self.add(test, &mut turn, false)?;
+        self.some(body, Some(head), &mut turn)?;
+        for id in turn {
+            let node = &nodes[id as usize];
+            if self.after[id as usize] > carry || node.leaf() { continue; }
+            let key = &self.alike[id as usize];
+            let digest = bound > U256::ONE && id < carry && matches!(node, FNode::Hash(..) | FNode::HashOf(..));
+            let always = digest || all.as_ref().is_some_and(|s| s.contains(key));
+            let once = forced && id < carry && matches!(node, FNode::WDiv(..) | FNode::WMod(..) | FNode::WMul(..))
+                && first.as_ref().is_some_and(|s| s.contains(key));
+            if always || once { self.by_word[id as usize].push((fork, always, once)); }
+        }
+        Ok(())
+    }
+
+    /// Marks what some way from after start to end reads.
+    fn some(&mut self, end: u32, start: Option<u32>, to: &mut Marked) -> Result<(), ()> {
         let mut todo = vec![(end, start)];
         while let Some((end, start)) = todo.pop() {
             let mut at = Some(end);
             while let Some(id) = at.filter(|_| at != start) {
-                let FNode::Effect(op, args, prev) = self.source.nodes[id as usize] else { return };
+                self.spend(1)?;
+                let FNode::Effect(op, args, prev) = self.source.nodes[id as usize] else { return Err(()) };
                 let words = args.words();
                 let forks = matches!(op, Effect::Select | Effect::Join);
-                words[..if forks { 1 } else { words.len() }].iter().for_each(|&x| self.add(x, to));
+                for &x in &words[..if forks { 1 } else { words.len() }] { self.add(x, to, false)?; }
                 if forks { todo.extend(words[1..].iter().map(|&side| (side, prev))); }
                 at = prev;
             }
         }
+        Ok(())
     }
 }
 
@@ -2542,6 +2613,37 @@ mod tests {
         let (copy, to, _) = parse(&text).graph.first_use(true).unwrap();
         let head = copy.nodes.iter().position(|node| matches!(node, FNode::Effect(Effect::Head, ..))).unwrap() as u32;
         [2, 3, 4, 5].map(|id| to[id] < head)
+    }
+
+    #[test]
+    fn steady_analysis_reuses_the_exit_of_each_consecutive_loop() {
+        // Each turn and the common exit use the same product. Walking
+        // the entire remaining chain per head would quadruple the work.
+        let visits = |count| {
+            let mut text = String::from("W 0\nwmul 0 0\nU 0\nU 1\n");
+            let mut prev = "-".to_owned();
+            let mut forks = Vec::new();
+            let mut next = 4;
+            for _ in 0..count {
+                let (i, inc, head, test, put, carry, back) = (next, next+1, next+2, next+3, next+4, next+5, next+6);
+                text += &format!("effect Carry {prev} 2\nwadd {i} 3\neffect Head {i} {i}\nS {i} 0\n\
+                    effect SStore {head} {i} 1\neffect Carry {put} {inc}\neffect Next {carry} {carry}\n");
+                forks.push((head, test, back));
+                prev = head.to_string();
+                next += 7;
+            }
+            text += &format!("effect Return {prev} 1\n");
+            for (head, test, back) in forks.into_iter().rev() {
+                text += &format!("effect Select {head} {test} {back} {next}\n");
+                next += 1;
+            }
+            let g = parse(&(text + &format!("O {next}\n"))).graph;
+            let analysis = Steady::of(&g, next).unwrap();
+            assert_eq!(analysis.turns.len(), count);
+            assert!(analysis.turns.values().all(|v| v.len() == 1 && v[0].id == 1 && v[0].always));
+            analysis.visits
+        };
+        assert!(visits(128) <= 2 * visits(64));
     }
 
     #[test]
