@@ -433,10 +433,37 @@ fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, o
 
 /// Whether the layout of a rewritten graph is taken in place of `kept`.
 fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
-    if ordered && !preserves_inline_fit(new, kept, opt) { return false; }
+    if ordered {
+        let Some((_, fits)) = new.inline_size(opt) else { return false };
+        if kept.inline_size(opt).is_none_or(|(_, old)| fits != old) { return fits; }
+    }
     let (new, kept) = (new.early(), kept.early());
     if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
         else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
+}
+
+/// Outlining changes the linked bytes but leaves the inline path costs
+/// for reporting. Price a copy so the final report charges each call once.
+/// Paid bounds a method's overhead on a returning path and on each turn.
+fn probe_price<'a>(built: &'a codegen::Structured, helpers: &Option<(usize, codegen::Outlined)>)
+    -> std::borrow::Cow<'a, codegen::Structured> {
+    use std::borrow::Cow;
+    let Some((_, done)) = helpers else { return Cow::Borrowed(built) };
+    let mut priced = built.clone();
+    // Only the final schedule was factored.
+    priced.early = None;
+    let mut worst = 0;
+    for (method, paid) in built.methods.iter().zip(&done.paid) {
+        worst = worst.max(u64::from(paid.gas) + u64::from(paid.turn));
+        for (i, gas) in priced.whole.returns.iter_mut().skip(method.from.0).take(method.returns.len()).enumerate() {
+            if !method.reverts.contains(&i) { *gas = gas.saturating_add(paid.gas); }
+        }
+        for gas in priced.whole.turns.iter_mut().skip(method.from.1).take(method.turns.len()) {
+            *gas = gas.saturating_add(paid.turn);
+        }
+    }
+    priced.gas = priced.gas.saturating_add(worst);
+    Cow::Owned(priced)
 }
 
 /// Only a fast request is complete after the loop probe. Its call sites
@@ -446,7 +473,7 @@ fn search_with_probe<T>(opt: &codegen::Options, probed: bool, probe: Option<(cod
     -> Option<(codegen::Structured, T)> {
     if probed && opt.fast { return probe; }
     let Some(full) = search() else { return probe };
-    if probe.as_ref().is_some_and(|(built, _)| better(built, &full.0, opt, true)) { return probe; }
+    if probe.as_ref().is_some_and(|(built, _)| better(&probe_price(built, helpers), &full.0, opt, true)) { return probe; }
     *helpers = None;
     Some(full)
 }
@@ -1572,10 +1599,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut layout = primary;
     if let Some((mut built, mut lowered)) = layout.take() {
         for (pass, (new, words), proof) in results.into_iter().flatten() {
+            let priced = probe_price(&built, &helpers);
             let take = match pass {
-                Pass::Forward => new.prefer(&built, opt),
-                Pass::Simplify => better(&new, &built, opt, ordered),
+                Pass::Forward => new.prefer(&priced, opt),
+                Pass::Simplify => better(&new, &priced, opt, ordered),
                 Pass::Unroll(n) => {
+                    let built = &*priced;
                     // The relocation routine has a loop and a zero-length
                     // branch of its own, so improves_fixed cannot charge it
                     // as one fixed trip. Compare the straight expansion
@@ -1593,7 +1622,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                         && cost(new.gas, new.linked().len(), opt)
                             < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
                                 built.linked().len(), opt);
-                    spend || removes_copy || new.improves_fixed(&built, n)
+                    spend || removes_copy || new.improves_fixed(built, n)
                 }
             };
             if take {
@@ -2724,6 +2753,46 @@ fn a_factored_probe_competes_with_full_search_and_keeps_only_its_own_sites() {
         }).unwrap();
         assert!(ran);
         assert_eq!((chosen, helpers.is_some()), (wins, wins));
+    }
+}
+
+#[test]
+fn a_fitting_probe_beats_a_cheaper_oversized_search_in_either_order() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let mut opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut fits, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    opt.witness_limit = fits.linked().len();
+    let mut over = fits.clone();
+    over.code.push(0);
+    fits.gas += 100;
+    for (probe, full, wins) in [(&fits, &over, true), (&over, &fits, false)] {
+        let mut helpers = Some((100, codegen::Outlined { unified: 1, ..Default::default() }));
+        let (_, chosen) = search_with_probe(&opt, true, Some((probe.clone(), true)), &mut helpers,
+            || Some((full.clone(), false))).unwrap();
+        assert_eq!((chosen, helpers.is_some()), (wins, wins));
+    }
+}
+
+#[test]
+fn probe_calls_are_charged_against_full_and_simplified_schedules() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { hot: true, byte_gas: 0, ..Default::default() };
+    let (mut probe, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    probe.early = None;
+    probe.whole.returns = vec![10];
+    probe.whole.turns = vec![10];
+    probe.methods = vec![probe.whole.clone()];
+    let mut other = probe.clone();
+    other.whole.returns[0] += 1;
+    other.code.push(0);
+    assert!(better(&probe, &other, &opt, true));
+    for (gas, turn) in [(5, 0), (0, 5)] {
+        let paid = vec![codegen::Paid { calls: 1, gas, turn }];
+        let mut helpers = Some((100, codegen::Outlined { unified: 1, paid, ..Default::default() }));
+        assert!(better(&other, &probe_price(&probe, &helpers), &opt, true));
+        let (_, chosen) = search_with_probe(&opt, true, Some((probe.clone(), true)), &mut helpers,
+            || Some((other.clone(), false))).unwrap();
+        assert!(!chosen && helpers.is_none());
     }
 }
 
