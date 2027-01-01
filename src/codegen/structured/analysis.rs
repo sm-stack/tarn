@@ -93,7 +93,7 @@ impl MethodSearch<'_> {
     }
 
     pub fn emit(&self, opt: &Options) -> Result<Structured, String> {
-        self.analysis.emit_cached(self.places, opt, self.base, Some(&self.cache))
+        self.analysis.emit_cached(self.places, opt, self.base, Some(&self.cache)).map_err(String::from)
     }
 
     pub fn counts(&self) -> (usize, usize) { self.cache.counts() }
@@ -155,10 +155,10 @@ impl Analysis {
     pub fn low(&self) -> &Lowered { &self.low }
 
     pub fn emit(&self, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-        self.emit_cached(places, opt, base, None)
+        self.emit_cached(places, opt, base, None).map_err(String::from)
     }
 
-    fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, String> {
+    pub(super) fn emit_cached(&self, places: &Places, opt: &Options, base: usize, cache: Option<&arm_cache::Cache>) -> Result<Structured, LayoutError> {
         let cache = cache.filter(|_| self.ready() && opt.limit == u64::MAX);
         let mut built = emit_frame(Frame { cache, ..Frame::from(self) }, places, opt, base)?;
         if let Some((profile, keys)) = &self.profile {

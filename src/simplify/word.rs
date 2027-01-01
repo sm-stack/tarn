@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn full_width_entries_select_the_word_before_guarding_the_index() {
         let mut g = parse("W 0\nalit 0\nO 0\n").graph;
-        g.tables[0] = vec![U256::MAX, U256::ONE, U256::ZERO, U256::ONE << 255];
+        std::sync::Arc::make_mut(&mut g.tables)[0] = vec![U256::MAX, U256::ONE, U256::ZERO, U256::ONE << 255];
         let y = packed(&mut g, 1, 0).unwrap();
         g.nodes[1] = Num(U256::ZERO);
         for i in 0..=4 {
@@ -163,7 +163,7 @@ mod tests {
     fn packed_reads_guard_wrapping_indices_and_every_word_boundary() {
         for n in [1, 32, 33, 64, 65, 97, 128, 129] {
             let mut g = parse("W 0\nalit 0\nO 0\n").graph;
-            g.tables[0] = (0..n).map(|i| U256::from(255 - i)).collect();
+            std::sync::Arc::make_mut(&mut g.tables)[0] = (0..n).map(|i| U256::from(255 - i)).collect();
             let Some(y) = packed(&mut g, 1, 0) else {
                 assert_eq!(n, 129);
                 continue;

@@ -77,7 +77,10 @@ impl Procedure {
         let bytes = count.checked_mul(32).ok_or("invalid array size")?;
         // The local buffer checker verifies both table reads and zero
         // fills past the end of the deployed runtime. Only tables relocate.
-        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), Some((&unit.jumps, sites)))?;
+        let mut labels = unit.jumps.clone();
+        labels.extend_from_slice(&unit.thin);
+        labels.sort_unstable();
+        let mut child = Self::relocate(&unit.code, 0, args, 0, Some(Window::new(home, bytes)?), Some((&labels, sites)))?;
         let end = child.code.len();
         if end + unit.data.len() > CODE_LIMIT { return Err("array procedure exceeds account limit".into()); }
         for &(at, offset) in &unit.refs {
@@ -139,7 +142,7 @@ impl Procedure {
             match op {
                 // The outliner records return labels as well as branch
                 // targets. Both move when a calldata operand expands.
-                0x61 if shared.is_some_and(|(xs, _)| xs.binary_search(&(pc + 1)).is_ok()) => {
+                0x60 | 0x61 if shared.is_some_and(|(xs, _)| xs.binary_search(&(pc + 1)).is_ok()) => {
                     let target = literal(body, pc)?;
                     jumps.push((at + 1, target));
                     code.extend([0x61, 0, 0]);
@@ -712,6 +715,43 @@ impl Placement {
     }
 }
 
+/// A word satellite is checked as one arithmetic span. Copy its callees
+/// into that span, preserving the stack slot of each nested return PC
+/// with a dummy word. No internal address escapes the account.
+fn word_closure(
+    code: &[u8],
+    ranges: &BTreeMap<usize, usize>,
+    calls: &BTreeMap<usize, usize>,
+    start: usize,
+) -> Option<Vec<u8>> {
+    let mut out = vec![0x5b];
+    let mut pending = vec![(start + 1, *ranges.get(&start)?)];
+    while let Some((mut pc, end)) = pending.pop() {
+        while pc < end {
+            if out.len() >= CODE_LIMIT { return None; }
+            let op = code[pc];
+            let after = next(code, pc).ok()?;
+            if let Some(&entry) = calls.get(&(after + 1)) {
+                let (target, jump) = wide::target(code, after + 1)?;
+                if entry != target || code.get(jump) != Some(&0x56)
+                    || literal(code, pc).ok()? != jump + 1 || code.get(jump+1) != Some(&0x5b)
+                    || jump + 2 >= end || pending.len() >= 1024 { return None; }
+                out.push(0x5f);
+                pending.push((jump + 2, end));
+                pending.push((entry + 1, *ranges.get(&entry)?));
+                break;
+            }
+            match op {
+                0x56 if after == end => out.push(if pending.is_empty() { 0x56 } else { 0x50 }),
+                0x56 | 0x57 | 0x5b => return None,
+                _ => out.extend_from_slice(&code[pc..after]),
+            }
+            pc = after;
+        }
+    }
+    Some(out)
+}
+
 impl super::Structured {
     /// Outline whole procedures until the entry account fits. Rank the
     /// saving per call site, charging a calldata copy only when required.
@@ -757,14 +797,26 @@ impl super::Structured {
                 frames.push((start, *id, args, results, words));
             }
         }
+        let first = frames.first().map_or(self.code.len(), |f| f.0);
+        let ranges: BTreeMap<_,_> = frames.iter().enumerate().filter(|(_,f)| f.4)
+            .map(|(i,f)| (f.0,frames.get(i+1).map_or(self.code.len(),|next| next.0))).collect();
+        let entries: BTreeMap<_,_> = frames.iter().map(|f| (f.1,f.0)).collect();
+        let nested: BTreeMap<_,_> = self.calls.iter().filter(|c| c.0 >= first)
+            .filter_map(|&(at,id)| Some((at,*entries.get(&id)?))).collect();
         let mut candidates = Vec::new();
         for (i, &(start, id, args, results, words)) in frames.iter().enumerate() {
             let end = frames.get(i + 1).map_or(self.code.len(), |f| f.0);
             let range = start..end;
-            if !words || self.calls.iter().any(|&(at, _)| range.contains(&at)) {
-                continue;
-            }
-            let Ok(p) = Procedure::from_frame(&linked[range], start, args, results) else {
+            // Only calls on the outer spine can suspend the account.
+            // Shared dependencies used elsewhere remain in the caller.
+            if !words || nested.values().any(|&pc| pc == start) { continue; }
+            let copy;
+            let (body, base) = if nested.range(range.clone()).next().is_some() {
+                let Some(bytes) = word_closure(&linked, &ranges, &nested, start) else { continue };
+                copy = bytes;
+                (copy.as_slice(), 0)
+            } else { (&linked[range], start) };
+            let Ok(p) = Procedure::from_frame(body, base, args, results) else {
                 continue;
             };
             if p.code.len() > limit {
@@ -1059,6 +1111,21 @@ mod tests {
         for end in 0..input.code.len() {
             assert!(Procedure::deployed(&input.code[..end]).is_err());
         }
+    }
+
+    #[test]
+    fn a_word_satellite_owns_the_callees_it_executes() {
+        // Double the input in a nested frame, then add one in the parent.
+        let code = [0x5b,0x90,0x60,8,0x61,0,14,0x56,0x5b,0x60,1,0x01,0x90,0x56,
+                    0x5b,0x90,0x80,0x01,0x90,0x56];
+        let ranges = BTreeMap::from([(0,14),(14,20)]);
+        let calls = BTreeMap::from([(5,14)]);
+        let body = word_closure(&code,&ranges,&calls,0).unwrap();
+        let p = Procedure::from_frame(&body,0,1,1).unwrap();
+        assert_eq!(invoke(&p,&[U256::from(17)],&[]),U256::from(35).to_be_bytes::<32>());
+        let mut bad = code;
+        bad[3] = 9;
+        assert!(word_closure(&bad,&ranges,&calls,0).is_none());
     }
 
     #[test]

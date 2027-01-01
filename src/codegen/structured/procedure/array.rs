@@ -1,66 +1,12 @@
 //! Cut a complete sequence of ordered updates out of a live fixed buffer.
 //! The predecessor edge says where the call belongs. Value edges determine
 //! which scalars cross it. A loop owns its turn, never its continuation.
-mod local;
 use super::*;
-use crate::graph::{Effect, Parts, Taker};
+use crate::graph::{Effect, Taker};
 use Effect::{Back, Carry, Data, Enter, Head, Next, Open, Param, Peek, Put, Select, ZeroWords};
 
-fn effect(op: Effect, prev: Option<u32>, args: &[u32]) -> FNode {
-    FNode::Effect(op, Parts::new(args, &vec![(0, 32); args.len()]), prev)
-}
-
-struct Step {
-    id: u32,
-    // Select is emitted after its continuation, possibly far from Head.
-    close: Option<u32>,
-}
-
-impl Step {
-    // A Select follows the continuation. The last operation of a loop
-    // itself is its turn, including any nested selections in that turn.
-    fn end(&self, graph: &FGraph) -> u32 {
-        self.close
-            .and_then(|id| match graph.nodes[id as usize] {
-                FNode::Effect(Select, xs, _) => xs.words().get(1).copied(),
-                _ => None,
-            })
-            .unwrap_or(self.id)
-    }
-}
-
-fn spine(graph: &FGraph, root: u32) -> Option<Vec<Step>> {
-    let mut steps = Vec::new();
-    let mut exits = HashMap::new();
-    let mut cursor = Some(root);
-    while let Some(id) = cursor {
-        let FNode::Effect(op, xs, prev) = graph.nodes[id as usize] else {
-            return None;
-        };
-        if op == Select {
-            let head = prev?;
-            let [_, _, rest] = xs.words()[..] else {
-                return None;
-            };
-            if !matches!(graph.nodes[head as usize], FNode::Effect(Head, ..))
-                || exits.insert(head, id).is_some()
-                || rest >= id
-            {
-                return None;
-            }
-            cursor = Some(rest);
-        } else {
-            let close = exits.remove(&id);
-            if close.is_some() != (op == Head) {
-                return None;
-            }
-            steps.push(Step { id, close });
-            cursor = prev;
-        }
-    }
-    steps.reverse();
-    exits.is_empty().then_some(steps)
-}
+use super::unit::{project, scheduled_unit, Projection, Schedule};
+use super::steps::{effect, spine, Step};
 
 #[derive(Clone)]
 pub(crate) struct ArrayBody {
@@ -75,65 +21,6 @@ pub(crate) struct ArrayBody {
     bypass: HashMap<u32, u32>,
     removed: BTreeSet<u32>,
     child: Projection,
-}
-
-#[derive(Clone)]
-struct Projection {
-    graph: FGraph,
-    output: u32,
-    // Original and projected loop binders. The local lowering and the
-    // full word certificate number their graphs independently.
-    carries: Vec<(u32, u32)>,
-    ids: HashMap<u32, u32>,
-}
-
-// Copy just the reachable nodes, checking every effect retained by this
-// account. A removed load or loop result used by the caller invalidates
-// the cut even when buried in a rematerialized expression.
-fn project(
-    graph: &FGraph,
-    root: u32,
-    mut local: FGraph,
-    mut map: HashMap<u32, u32>,
-    allowed: impl Fn(u32) -> bool,
-) -> Option<Projection> {
-    let mut needed = vec![false; graph.nodes.len()];
-    needed[root as usize] = true;
-    for (i, node) in graph.nodes.iter().enumerate().rev() {
-        if !needed[i] || map.contains_key(&(i as u32)) {
-            continue;
-        }
-        if matches!(node, FNode::Effect(..)) && !allowed(i as u32) {
-            return None;
-        }
-        for arg in node.reads() {
-            if arg as usize >= i {
-                return None;
-            }
-            needed[arg as usize] = true;
-        }
-    }
-    local.tables.clone_from(&graph.tables);
-    for (i, n) in graph.nodes.iter().enumerate() {
-        let id = i as u32;
-        if !needed[i] || map.contains_key(&id) {
-            continue;
-        }
-        let new = n.reading(|v| map[&v]);
-        map.insert(id, local.node(new));
-    }
-    let carries = map
-        .iter()
-        .filter_map(|(&source, &id)| {
-            matches!(local.nodes[id as usize], FNode::Effect(Carry, ..)).then_some((source, id))
-        })
-        .collect();
-    Some(Projection {
-        graph: local,
-        output: map[&root],
-        carries,
-        ids: map,
-    })
 }
 
 impl ArrayBody {
@@ -272,74 +159,10 @@ impl ArrayBody {
     }
 }
 
+#[cfg(test)]
 fn unit(projection: &Projection, opt: &Options) -> Result<Structured, LayoutError> {
-    scheduled_unit(projection, opt, &HashMap::new())
-}
-
-fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, LayoutError> {
     let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
-    schedule(projection, targets, order.as_ref())?.emit(opt, true, false)
-}
-
-struct Schedule {
-    analysis: Analysis,
-    places: Places,
-    binder: Vec<u32>,
-}
-
-// Each order has its own lowered node numbers, including the indices in
-// the loop hints. Only source IDs may cross a schedule boundary.
-fn schedule(projection: &Projection, targets: &HashMap<u32, usize>, order: Option<&Shared>) -> Result<Schedule, LayoutError> {
-    let Projection { graph, output: root, carries, .. } = projection;
-    let (graph, root) = order
-        .map_or((graph, *root), |g| (&g.graph, g.outputs[0]));
-    let low = crate::lower::lower_structured(graph, &[root], &[], &[]);
-    let mut updates = HashMap::new();
-    for (&source, &target) in targets {
-        let projected = *projection.ids.get(&source).ok_or("missing update")?;
-        let node = order.map_or(projected, |g| g.to[projected as usize]);
-        let at = low.at(node).ok_or("missing lowered update")?;
-        if updates.insert(at, target).is_some() {
-            return Err("merged ordered updates".into());
-        }
-    }
-    let places = Places {
-        updates,
-        node: (0..low.ops.len() as u32).collect(),
-        ..Default::default()
-    };
-    let mut binder = vec![u32::MAX; low.ops.len()];
-    for &(source, id) in carries {
-        let node = order.map_or(id, |g| g.to[id as usize]);
-        if let Some(at) = low.at(node) {
-            binder[at as usize] = source;
-        }
-    }
-    Ok(Schedule { analysis: Analysis::new(low), places, binder })
-}
-
-impl Schedule {
-    fn emit(&self, opt: &Options, remat: bool, pin_wide: bool) -> Result<Structured, LayoutError> {
-        let options = Options {
-            places: opt.places.max(16),
-            deep_operands: true,
-            bounded_joins: true,
-            pressure: true,
-            remat,
-            pin_wide,
-            shapes: false,
-            under: true,
-            ..*opt
-        };
-        let mut built = emit_frame((&self.analysis).into(), &self.places, &options, 0)?;
-        if let Some(needed) = built.under.iter().map(|r| r.base).max() {
-            return Err(LayoutError::ScratchOverlap { needed });
-        }
-        for slot in built.head_stacks.iter_mut().flatten() {
-            *slot = self.binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
-        }
-        Ok(built)
-    }
+    unit::prepare(projection, &HashMap::new(), &[], order.as_ref())?.emit(opt, true, false)
 }
 
 type Cost = (bool, u128, usize);
@@ -350,7 +173,7 @@ fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Str
     let order = Shared::first_use(&projection.graph, &[projection.output], &[], false, false);
     // Intern each ordered tree before the workers snapshot their Parts.
     let prepare = |order: Option<&Shared>| {
-        let s = schedule(projection, &HashMap::new(), order).ok()?;
+        let s = unit::prepare(projection, &HashMap::new(), &[], order).ok()?;
         s.analysis.tree.get_or_init(|| variants::ordered_tree(s.analysis.low())).as_ref().ok()?;
         Some(s)
     };
@@ -426,7 +249,7 @@ fn caller(view: Caller<'_>, calls: &[&ArrayBody]) -> Option<Projection> {
         |i| !removed.contains(&i),
     )?;
     if let Some(map) = map {
-        // Map PROC EFFECT endpoints and inputs through both projections.
+        // Map original word sites and loop inputs through both projections.
         pair.ids = map.iter().enumerate().filter_map(|(i,x)| Some((i as u32, *pair.ids.get(x)?))).collect();
         pair.carries = pair.ids.iter().filter_map(|(&i,&x)| {
             matches!(pair.graph.nodes[x as usize], FNode::Effect(Carry, ..)).then_some((i,x))
@@ -451,7 +274,7 @@ fn caller(view: Caller<'_>, calls: &[&ArrayBody]) -> Option<Projection> {
 // Compile a candidate once. A valid child can still be needed when
 // the remaining caller is too large even to encode its jump targets.
 struct Compiled {
-    cost: Option<Cost>,
+    cost: Cost,
     body: ArrayBody,
     child: RemoteProcedure,
     gas: u32,
@@ -485,12 +308,13 @@ impl ArrayBody {
         self.compile_with(opt, &[])
     }
 
-    fn compile_with(self, opt: &Options, rows: &[local::Site]) -> Result<Compiled, LayoutError> {
-        let inline = unit(&self.child, opt);
-        self.wrap(opt, rows, inline)
+    fn compile_with(self, opt: &Options, rows: &[WordSite]) -> Result<Compiled, LayoutError> {
+        let mut scratch = None;
+        let frame = scheduled_unit(&self.child, opt, rows, &mut scratch);
+        frame.and_then(|unit| self.wrap(opt, unit)).map_err(|e| scratch.unwrap_or(e))
     }
 
-    fn wrap(self, opt: &Options, rows: &[local::Site], inline: Result<Structured, LayoutError>) -> Result<Compiled, LayoutError> {
+    fn wrap(self, opt: &Options, unit: Unit) -> Result<Compiled, LayoutError> {
         let make = |frame: &Structured, sites: &[_]| {
             let child =
                 RemoteProcedure::region(frame, sites, self.base, self.count, self.args.len())?;
@@ -499,33 +323,23 @@ impl ArrayBody {
             }
             Ok(child)
         };
-        let cost = inline.as_ref().ok().map(|b| b.hot_cost(opt));
-        let wide = inline.as_ref().map_or(0, |b| b.code.len());
-        let direct = inline.as_ref().ok().and_then(|b| Some((make(b, &[]).ok()?, b.gas)));
-        let mut scratch = None;
-        if let Some((child, frame_gas)) = direct.or_else(|| {
-            let p = &self.child;
-            let local = local::layout(&p.graph, p.output, rows, Some(p), opt, &mut scratch)?;
-            Some((make(&local.built, &local.sites).ok()?, local.built.gas))
-        }) {
-            let gas = frame_gas.try_into().map_err(|_| "procedure gas overflow")?;
+        let mut built = unit.built;
+        let cost = built.hot_cost(opt);
+        let wide = built.code.len();
+        let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
+        if let Ok(child) = make(&built, &unit.sites) {
             return Ok(Compiled { cost, body: self, child, gas, work: 0, wide, cheaper: None });
         }
-        // Sharing the inline frame can still succeed. On failure prefer
-        // the local schedule's redraw request over a size refusal.
-        let mut built = inline.map_err(|e| scratch.clone().unwrap_or(e))?;
-        let fallback = |e: String| scratch.clone().unwrap_or_else(|| e.into());
-        let gas = built.gas.try_into().map_err(|_| "procedure gas overflow")?;
         let mut small = built.clone();
-        let (sites, work) = small.share_returning(opt, None).map_err(&fallback)?;
-        let child = make(&small, &sites).map_err(fallback)?;
+        let (sites, work) = small.share_returning(&unit.sites, opt, None)?;
+        let child = make(&small, &sites)?;
         // Relocating calldata offsets can widen instructions. Reserve
         // the measured expansion of the first fit and the table bytes.
         let room = opt
             .witness_limit
             .saturating_sub(child.code.len().saturating_sub(small.code.len()));
         let cheaper = built
-            .share_returning(opt, Some(room))
+            .share_returning(&unit.sites, opt, Some(room))
             .ok()
             .and_then(|(sites, paid)| {
                 let other = make(&built, &sites).ok()?;
@@ -544,7 +358,7 @@ impl ArrayBody {
 }
 
 struct Layout {
-    original: Option<Arc<Structured>>,
+    original: Arc<Unit>,
     caller: Structured,
     plan: Placement,
     wide: usize,
@@ -563,9 +377,9 @@ fn layout(
     view: Caller<'_>,
     calls: &[&Compiled],
     opt: &Options,
-    original: Option<&Structured>,
+    original: Option<&Arc<Unit>>,
     thrift_only: bool,
-    rows: &[local::Site],
+    rows: &[WordSite],
 ) -> Result<Vec<Layout>, LayoutError> {
     let first = &calls.first().ok_or("missing array procedure")?.body;
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
@@ -583,36 +397,26 @@ fn layout(
     let region = Callee { args, peak: (args + 1).max(7), gas };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(view, &bodies).ok_or("array result escapes its interval")?;
-    let options = Options { region: Some(region), ..*opt };
+    let options = Options {
+        region: Some(region),
+        witness_limit: opt.witness_limit.saturating_sub(extra),
+        ..*opt
+    };
     #[cfg(test)]
     if original.is_none() { EMISSIONS.set(EMISSIONS.get() + 1); }
+    let mut scratch = None;
     let inline = match original {
-        None => unit(&parent, &options),
-        Some(old) => Ok(cheaper(&parent, &options, old.hot_cost(opt)).unwrap_or_else(|| old.clone())),
+        None => scheduled_unit(&parent, &options, rows, &mut scratch).map(Arc::new),
+        Some(old) => Ok(cheaper(&parent, &options, old.built.hot_cost(opt))
+            .map(|b| Arc::new(Unit::plain(b))).unwrap_or_else(|| old.clone())),
     };
     let size = |code, data| code + data + extra + if data == 0 { 0 } else { 4 };
-    let wide = match &inline {
-        Ok(b) => size(b.code.len(), b.data.len()),
-        Err(LayoutError::Unlinked { code, data }) => size(*code, *data),
-        Err(_) => usize::MAX,
-    };
-    let mut scratch = None;
-    let local = (wide > opt.witness_limit).then(|| {
-        local::layout(&parent.graph, parent.output, rows, Some(&parent), &options, &mut scratch)
-    }).flatten().filter(|l| size(l.built.code.len(), l.built.data.len()) <= opt.witness_limit);
-    let (source, local_sites) = match local {
-        Some(l) => (l.built, Some(l.sites)),
-        None => match inline {
-            Ok(b) => (b, None),
-            Err(LayoutError::Unlinked { code, data }) => {
-                return Err(scratch.unwrap_or(LayoutError::Unlinked { code: size(code, data) - data, data }));
-            }
-            Err(e @ (LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. })) => return Err(e),
-            Err(e) => return Err(scratch.unwrap_or_else(|| format!("caller: {e}").into())),
-        }
-    };
-    let source = Arc::new(source);
-    let mut at = source.calls.clone();
+    let source = inline.map_err(|why| scratch.clone().unwrap_or_else(|| match why {
+        LayoutError::Unlinked { code, data } => LayoutError::Unlinked { code: size(code, data) - data, data },
+        other => other,
+    }))?;
+    let wide = size(source.built.code.len(), source.built.data.len());
+    let mut at = source.built.calls.clone();
     at.sort_unstable();
     if at.iter().map(|&(_, i)| region::arity(i)).ne(calls.iter().map(|c| Some(c.body.args.len()))) {
         return Err("array argument mismatch".into());
@@ -627,19 +431,17 @@ fn layout(
             work = work.saturating_add(paid);
             children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
         }
-        let mut built = (*source).clone();
-        let sites = if let Some(sites) = &local_sites {
-            sites.clone()
-        } else if wide > opt.witness_limit {
+        let mut built = source.built.clone();
+        let sites = if wide > opt.witness_limit {
             let target = thrift.then(|| opt.witness_limit.saturating_sub(wide - built.code.len()));
-            let (sites, paid) = built.share_returning(opt, target)?;
+            let (sites, paid) = built.share_returning(&source.sites, opt, target)?;
             work = work.saturating_add(paid);
             sites
         } else {
-            Vec::new()
+            source.sites.clone()
         };
         let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
-        Ok(Layout { original: local_sites.is_none().then(|| source.clone()), caller: built, plan, wide, work })
+        Ok(Layout { original: source.clone(), caller: built, plan, wide, work })
     };
     let mut choices = vec![fit(thrift_only).map_err(|e| scratch.unwrap_or(e))?];
     if !thrift_only {
@@ -757,21 +559,12 @@ impl Structured {
     }
 
     pub fn effect_procedures(
-        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options,
-    ) -> Option<(Self, Outlined)> {
-        Self::mapped_effects(graph, outputs, text, opt, None)
-    }
-
-    pub fn mapped_effects(
-        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, map: Option<&[u32]>,
+        graph: &FGraph, outputs: &[u32], words: &[WordSite], opt: &Options,
+        profile: Option<&HeatProfile>, redraw: bool,
     ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let mut rows = local::Site::read(text);
-        if let Some(map) = map {
-            let ids = map.iter().enumerate().map(|(i,&id)| (i as u32,id)).collect();
-            rows = rows.iter().filter_map(|row| row.moved(&ids)).collect();
-        }
-        let local = local::layout(graph, root, &rows, None, opt, &mut None)?;
+        let local = unit::root_unit(graph, root, opt, words, profile, redraw)?;
+        if local.bodies == 0 { return None; }
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
         }
@@ -821,7 +614,7 @@ impl Structured {
             return None;
         }
         let steps = spine(graph, root)?;
-        let rows = local::Site::read(text);
+        let rows = WordSite::read(text);
         // A placement uses one buffer. Try buffers in order of their
         // highest-ranked span, with independent cuts and failure state.
         let mut pending = candidates(graph, &steps, text);
@@ -846,7 +639,7 @@ impl Structured {
 
     fn try_fill<'a>(
         graph: &FGraph, steps: &[Step], view: Caller<'_>, group: impl Iterator<Item = &'a Candidate>,
-        opt: &Options, profile: Option<&HeatProfile>, rows: &[local::Site],
+        opt: &Options, profile: Option<&HeatProfile>, rows: &[WordSite],
     ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
@@ -992,18 +785,18 @@ impl Structured {
         // Changing schedules can change sharing, wrapper costs and stack
         // depth. Keep the entire original deployment until a replacement
         // both fits and actually costs less on the declared workload.
-        if let Some(old) = best.original.as_deref().filter(|_| !cases.is_empty() && !opt.small) {
+        if !cases.is_empty() && !opt.small {
             let selected = if best.plan.procedures.len() == calls.len() { kept.len() } else { n };
             let mut selected: Vec<_> = kept[..selected].iter().collect();
             selected.sort_by_key(|c| c.body.skip);
             let others: Vec<_> = selected.iter().map(|c| {
-                let frame = cheaper(&c.body.child, opt, c.cost?)?;
-                c.body.clone().wrap(opt, rows, Ok(frame)).ok()
+                let frame = cheaper(&c.body.child, opt, c.cost)?;
+                c.body.clone().wrap(opt, Unit::plain(frame)).ok()
             }).collect();
             for (call, other) in selected.iter_mut().zip(&others) {
                 if let Some(new) = other { *call = new; }
             }
-            if let Ok(fits) = layout(view, &selected, opt, Some(old), false, rows) {
+            if let Ok(fits) = layout(view, &selected, opt, Some(&best.original), false, rows) {
                 for fit in fits {
                     if less_gas(opt, &fit.plan, &best.plan, &cases) { best = fit; }
                 }
@@ -1218,8 +1011,9 @@ mod tests {
             assert_eq!(EMISSIONS.get(), 2);
             err
         };
-        assert!(failure("").measured);
-        let err = failure(&rows);
+        // Discovery no longer relies on PROC EFFECT hints.
+        let err = failure("");
+        assert_eq!(failure(&rows).reason, err.reason);
         assert!(!err.measured, "{}", err.reason);
         assert!(err.reason.contains("caller") && err.reason.contains("scratch"), "{}", err.reason);
     }
@@ -1238,8 +1032,8 @@ mod tests {
         let child = || ArrayBody::extract(&src.graph, &steps, cut).unwrap();
         let opt = Options { witness_limit: 32, ..options() };
         assert!(unit(&child().child, &opt).unwrap().code.len() > opt.witness_limit);
-        assert!(matches!(child().compile(&opt), Err(LayoutError::Other(_))));
-        let error = child().compile_with(&opt, &local::Site::read(&rows)).err().unwrap();
+        let error = child().compile(&opt).err().unwrap();
+        assert!(matches!(child().compile_with(&opt, &WordSite::read(&rows)), Err(LayoutError::ScratchOverlap { .. })));
         assert!(matches!(error, LayoutError::ScratchOverlap { .. }), "{error}");
     }
 
@@ -1296,7 +1090,7 @@ mod tests {
         let src = crate::graph::parse(&text);
         let g = &src.graph;
         let p = project(g, src.outputs[0], FGraph::over(g.modulus), HashMap::new(), |_| true).unwrap();
-        let s = schedule(&p, &HashMap::new(), None).unwrap();
+        let s = unit::prepare(&p, &HashMap::new(), &[], None).unwrap();
 
         let inline = s.emit(&options(), true, false).unwrap().linked();
         let pinned = s.emit(&options(), true, true).unwrap().linked();
@@ -1346,7 +1140,7 @@ mod tests {
         let first = Shared::first_use(&p.graph, &[p.output], &[], false, false).unwrap();
         let mut trials = Vec::new();
         for order in [Some(&first), None] {
-            let schedule = schedule(&p, &HashMap::new(), order).unwrap();
+            let schedule = unit::prepare(&p, &HashMap::new(), &[], order).unwrap();
             for remat in [true, false] {
                 trials.push(schedule.emit(&opt, remat, !remat).unwrap());
             }
@@ -1394,6 +1188,42 @@ mod tests {
         old.root = vec![0x5f, 0x50, 0x60, 1, 0x5f, 0xf3];
         new.root = vec![0x00];
         assert!(!less_gas(&options(), &new, &old, &cases));
+    }
+
+    #[test]
+    fn word_sites_follow_both_sides_of_an_array_cut() {
+        let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
+        let mut rows = String::from("PROC ARRAY 3 6\n");
+        let mut prev = 3;
+        for _ in 0..6 {
+            let peek = text.lines().count();
+            text += &format!("effect Peek {prev} 1\n");
+            for i in peek..peek + 24 {
+                text += &format!("wadd {i} 4\n");
+            }
+            prev = peek + 25;
+            text += &format!("effect Put {peek} 1 {}\n", prev - 1);
+            rows += &format!("PROC 7 2 {peek} 4 {}\n", prev - 1);
+        }
+        text += &format!("effect Peek {prev} 1\neffect Return {} {}\nO {}\n", prev+1, prev+1, prev+2);
+        let src = crate::graph::parse(&text);
+        let (g, root) = (&src.graph, src.outputs[0]);
+        let steps = spine(g, root).unwrap();
+        let opt = Options { small: true, ..options() };
+        let words = WordSite::read(&rows);
+        let body = ArrayBody::extract(g, &steps, &candidates(g, &steps, &rows)[0]).unwrap();
+        let child = scheduled_unit(&body.child, &opt, &words, &mut None).unwrap();
+        assert_eq!((child.bodies, child.calls), (1, 3));
+        let compiled = body.compile_with(&opt, &words).unwrap();
+        let fit = layout(Caller { graph: g, root, map: None }, &[&compiled], &opt, None, false, &words).unwrap().remove(0);
+        assert_eq!(fit.caller.calls.len(), 1);
+        let (rows, local) = fit.plan.witness(&fit.caller, "").unwrap();
+        assert!(rows.contains(':') && !local.is_empty());
+        let mut world = evmrun::World::new(&fit.plan.root);
+        world.deploy(compiled.child.address().unwrap(), &compiled.child.code);
+        let out = world.call(&U256::from(7).to_be_bytes::<32>());
+        assert_eq!(out.error, None);
+        assert_eq!(out.output, U256::from(6 * 24 * 7).to_be_bytes::<32>());
     }
 
     #[test]

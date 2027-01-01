@@ -1116,27 +1116,38 @@ struct ProcedureLayout {
 
 /// Keep the original word certificate for the source interval. The
 /// child has its own stack, local spans and table offsets.
-fn array_layout(kernel: &Kernel, original: &Parsed, map: Option<&[u32]>, text: &str, opt: &codegen::Options,
-    inline: Option<&codegen::Structured>) -> Option<ProcedureLayout> {
-    if opt.marked || inline.is_some_and(|b| b.linked().len() <= opt.witness_limit) {
-        return None;
-    }
+fn array_layout(kernel: &Kernel, text: &str, sites: &[codegen::WordSite], opt: &codegen::Options,
+    inline: Option<&codegen::Structured>, deployed: bool, rewrite: Option<(&Parsed, &[u32])>) -> Option<ProcedureLayout> {
+    if opt.marked { return None; }
+    let fits = inline.filter(|b| b.linked().len() <= opt.witness_limit);
     let source = &kernel.source;
     let certificate = || {
         let shared = &kernel.copies.iter().find(|c| c.order == Order::Graph && !c.at_once)?.shared;
         kernel.words(shared, &kernel.lowered(shared, false)).ok()
     };
-    if let Some((built, outline)) = codegen::Structured::mapped_effects(&source.graph, &source.outputs, text, opt, map) {
+    // Redrawing the source discards any deployment already selected.
+    if let Some((built, outline)) = codegen::Structured::effect_procedures(
+        &source.graph, &source.outputs, sites, opt, kernel.profile.as_ref(), !deployed,
+    ) {
+        if let Some(old) = fits {
+            if built.hot_cost(opt) >= old.hot_cost(opt) || !built.improves(old) { return None; }
+        }
+        if !built.under.is_empty() {
+            kernel.asks_room(&built, source.graph.opens(), "unit");
+            refuse_layout("unit", "the unit needs more room below a buffer".into());
+        }
         println!("  [effects] {} bodies, {} calls", outline.bodies, outline.calls);
         return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
     }
+    if fits.is_some() { return None; }
     opt.remote_frame?;
+    let (original, map) = rewrite.map_or((source, None), |(src, ids)| (src, Some(ids)));
     let split = codegen::Structured::array_caller(&original.graph, &original.outputs, text, opt,
         kernel.profile.as_ref(), map.map(|ids| (&source.graph, ids)))?;
     let (built, plan) = match split {
         Ok(fit) => fit,
         // Keep the original graph and any request for room available.
-        Err(_) if map.is_some() || inline.is_some() => return None,
+        Err(_) if map.is_some() || inline.is_some() || deployed => return None,
         Err(why) => {
             if why.measured {
                 if let Some(path) = ROOM.get() { remove(path); }
@@ -1235,6 +1246,7 @@ fn procedure_layout(kernel: &Kernel, sites: &[codegen::WordSite], opt: &codegen:
     }
     // A callee owns its scratch while the caller is suspended.
     // Request a fresh drawing only if that candidate still wins.
+    if winner.as_ref().is_some_and(|choice| choice.deployment.is_some()) { return winner; }
     let incumbent = winner.as_ref().map(|choice| &choice.built).or(inline);
     if let Some(new) = redraw.filter(|new| incumbent.is_none_or(|old| better(new, old))) {
         kernel.asks_room(&new, kernel.source.graph.opens(), "procedures");
@@ -1437,18 +1449,29 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
         let inline = layout.as_ref().map(|(built, _)| built);
+        let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>| {
+            let words = procedure_layout(entry, sites, opt, inline);
+            // Compare whole schedules. A split keeps the source intervals
+            // for its children even if its caller uses a modular rewrite.
+            let incumbent = words.as_ref().filter(|p| p.deployment.is_none()).map(|p| &p.built).or(inline);
+            let deployed = words.as_ref().is_some_and(|p| p.deployment.is_some());
+            let combined = array_layout(entry, &text, sites, opt, incumbent, deployed, map.map(|ids| (&kernel.source, ids)));
+            match (words, combined) {
+                (Some(word), Some(unit)) if word.deployment.is_some() && unit.deployment.is_some()
+                    && word.built.hot_cost(opt) <= unit.built.hot_cost(opt) => Some(word),
+                (word, unit) => unit.or(word),
+            }
+        };
         let rewritten = || {
             let (other, map, proof) = modular?;
             let moved: Vec<_> = sites.iter().filter_map(|site| site.after(&map)).collect();
-            let candidate = procedure_layout(&other, &moved, opt, inline)
-                .or_else(|| array_layout(&other, &kernel.source, Some(&map), &text, opt, inline))?;
+            let candidate = choose(&other, &moved, Some(&map))?;
             write(&sidecar, proof);
             Some(candidate)
         };
         let original = || {
             if std::path::Path::new(&sidecar).exists() { return None; }
-            procedure_layout(&kernel, &sites, opt, inline)
-                .or_else(|| array_layout(&kernel, &kernel.source, None, &text, opt, inline))
+            choose(&kernel, &sites, None)
         };
         if let Some(chosen) = rewritten().or_else(original) {
             let before = inline.unwrap_or(&chosen.built).linked().len();

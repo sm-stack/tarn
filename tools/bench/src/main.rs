@@ -5,6 +5,7 @@ mod chain;
 mod falcon;
 mod fixtures;
 mod integrity;
+mod stress;
 mod mldsa;
 mod ziren;
 mod zklighter;
@@ -29,7 +30,7 @@ const USAGE: &str = "Usage: bench <command>
   ziren-measure [--fixtures]
   check-integrity broadcaster|ziren
   zklighter-mainnet | zklighter-traces
-  fixtures-compare | fixtures-roundtrip
+  fixtures-compare | fixtures-roundtrip | stress [--check]
 Use --check to compare generated files with the checkout without writing.";
 
 #[derive(Clone, Copy)]
@@ -79,6 +80,7 @@ fn main() -> Result {
         env::set_current_dir(root().join(parent).join(project))
     };
     match args.as_slice() {
+        ["stress"] | ["stress", "--check"] => stress::generate(generator),
         [] | ["--help" | "-h"] => {
             println!("{USAGE}");
             Ok(())

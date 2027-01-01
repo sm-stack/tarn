@@ -486,7 +486,7 @@ pub struct Lowered {
     /// scheduling barriers, never extra nonzero checks on a projection.
     pub ran: Vec<(usize, u32)>,
     /// The tables `Pick` operations name.
-    pub tables: Vec<Vec<U256>>,
+    pub tables: crate::graph::Tables,
     /// The graph's modulus: p, where a comment here says p.
     pub modulus: U256,
     /// Of a loop's body: the operation that ends the loop where its word is

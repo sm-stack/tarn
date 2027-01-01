@@ -6,6 +6,7 @@ use ruint::aliases::U256;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Add, Mul};
+use std::sync::Arc;
 
 /// Precompile input in the graph and in the lowered instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -695,6 +696,10 @@ impl Body {
     }
 }
 
+/// Projections and lowered functions keep the source's table numbering.
+/// Share the entire pool, including its index, until a writer adds a table.
+pub type Tables = Arc<Vec<Vec<U256>>>;
+
 /// Hash-consed graph. Operands are sorted, so equal terms up to commutativity share an id.
 ///
 /// A `faithful` graph instead keeps every node it is given, unfolded and
@@ -712,7 +717,7 @@ pub struct FGraph {
     /// The loops `Loop` nodes name.
     pub loops: Vec<LoopSpec>,
     /// The tables of constants named by Pick and ALit.
-    pub tables: Vec<Vec<U256>>,
+    pub tables: Tables,
     /// What `Add`, `Mul`, `Neg` and `OfWord` reduce by: one number for the
     /// kernel and its loop bodies. Nothing here needs it to be prime.
     pub modulus: U256,
@@ -756,13 +761,13 @@ fn magnitude(x: U256) -> U256 {
 impl FGraph {
     /// An empty graph of the modulus `modulus`.
     pub fn over(modulus: U256) -> Self {
-        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Vec::new(), modulus, held: Default::default() }
+        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Tables::default(), modulus, held: Default::default() }
     }
 
     /// The place of `table` among the tables, where it is put if it is new.
     fn table(&mut self, table: Vec<U256>) -> u32 {
         let at = self.tables.iter().position(|other| *other == table).unwrap_or(self.tables.len());
-        if at == self.tables.len() { self.tables.push(table); }
+        if at == self.tables.len() { Arc::make_mut(&mut self.tables).push(table); }
         at as u32
     }
 
@@ -2033,7 +2038,7 @@ pub fn parse(text: &str) -> Parsed {
             "slt" => graph.node(FNode::SLt(at(0), at(1))),
             "wexp" => graph.node(FNode::WExp(at(0), at(1))),
             "K" => {
-                graph.tables.push(args[2..].iter().map(|entry| crate::field::hex(entry)).collect());
+                Arc::make_mut(&mut graph.tables).push(args[2..].iter().map(|entry| crate::field::hex(entry)).collect());
                 graph.node(FNode::Pick(graph.tables.len() as u32 - 1, number(0), number(1)))
             }
             "L" => {
@@ -2467,7 +2472,7 @@ mod tests {
         let graph = parse(&text).graph;
 
         // Assert
-        assert_eq!(graph.tables, [vec![U256::from(7), U256::ZERO, U256::from(9)], vec![U256::ONE, U256::MAX]]);
+        assert_eq!(*graph.tables, [vec![U256::from(7), U256::ZERO, U256::from(9)], vec![U256::ONE, U256::MAX]]);
         let lines: Vec<_> = graph.nodes.iter().filter_map(|n| match n { FNode::Effect(op, ..) => Some(op.line(&graph.tables)), _ => None }).collect();
         assert_eq!(lines[..3], [&read[7..], &read[7..], &most[7..]]);
         for op in bad {

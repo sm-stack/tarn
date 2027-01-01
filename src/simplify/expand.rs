@@ -35,7 +35,7 @@ pub(super) fn copy(g: &mut FGraph, src: &FGraph, op: FNode, to: &[u32]) -> u32 {
                 .iter()
                 .position(|xs| xs == table)
                 .unwrap_or_else(|| {
-                    g.tables.push(table.clone());
+                    std::sync::Arc::make_mut(&mut g.tables).push(table.clone());
                     g.tables.len() - 1
                 });
             g.node(ALit(i as u32))
