@@ -185,7 +185,7 @@ impl Anchor<'_> {
 
 // Trace only value edges. Following a predecessor here would make a
 // single held argument appear to feed every later update in the array.
-fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
+fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<Vec<Anchor<'a>>> {
     let mut args = BTreeMap::<_, Vec<u32>>::new();
     let mut nodes = HashMap::<_, Vec<_>>::new();
     for h in &g.held_args {
@@ -211,7 +211,12 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
                     if let FNode::Effect(_, xs, _) = g.nodes[close as usize] {
                         todo.push(xs.words()[0]);
                     }
-                    for n in &g.nodes[s.id as usize + 1..=s.end(g) as usize] {
+                    let turn = &g.nodes[s.id as usize + 1..=s.end(g) as usize];
+                    let Some(left) = work.checked_sub(turn.len()) else {
+                        return vec![];
+                    };
+                    work = left;
+                    for n in turn {
                         if let FNode::Effect(_, xs, _) = n {
                             todo.extend(xs.words());
                         }
@@ -220,10 +225,18 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
             }
             let mut seen = HashSet::new();
             while let Some(id) = todo.pop() {
+                let Some(left) = work.checked_sub(1) else {
+                    return vec![];
+                };
+                work = left;
                 if !seen.insert(id) {
                     continue;
                 }
                 if let Some(keys) = nodes.get(&id) {
+                    let Some(left) = work.checked_sub(keys.len()) else {
+                        return vec![];
+                    };
+                    work = left;
                     for &key in keys {
                         hits.entry(key).or_insert((k, k + 1)).1 = k + 1;
                     }
@@ -233,7 +246,8 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
             }
         }
         for (key, (lo, hi)) in hits {
-            if args[&key].iter().any(|&id| id >= seq.path[seq.cuts[lo]].id) {
+            if args[&key].len() > 15 || args[&key].iter().any(|&id| id >= seq.path[seq.cuts[lo]].id)
+            {
                 continue;
             }
             groups
@@ -255,6 +269,16 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence]) -> Vec<Vec<Anchor<'a>>> {
 // folded i to a byte address or moved the literal in i + d past the
 // shift. Keep one reverse lookup per row, shared by all attempted cuts.
 fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
+    // cellAddress emits a fresh absolute literal even when its value
+    // equals a scalar. Never feed that address back into scalar lookup.
+    let addresses: HashSet<_> = g
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            FNode::Effect(Put | Peek, xs, _) => xs.words().first().copied(),
+            _ => None,
+        })
+        .collect();
     let mut literals = HashMap::new();
     let mut adds = HashMap::new();
     let mut indices = HashMap::new();
@@ -277,7 +301,9 @@ fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
                         }
                     }
                 }
-                literals.insert(n, id);
+                if !addresses.contains(&id) {
+                    literals.insert(n, id);
+                }
             }
             FNode::WAdd(x, y) => {
                 if let FNode::ShlBy(k, i) = g.nodes[x as usize] {
@@ -305,12 +331,48 @@ fn folded_indices(g: &FGraph) -> HashMap<u32, u32> {
     operands
 }
 
-pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
+// Probe exponentially, then bisect the last gap. A failed probe may
+// discard an opportunity but never serves as a certificate of equality.
+fn extend(limit: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
+    let mut good = 0;
+    let mut bad = limit + 1;
+    while good + 1 < bad {
+        let n = if bad > limit {
+            (2 * good).max(1).min(limit)
+        } else {
+            good + (bad - good) / 2
+        };
+        if fits(n) {
+            good = n;
+        } else {
+            bad = n;
+        }
+    }
+    good
+}
+
+pub(super) fn visit(g: &FGraph, root: u32, opt: &Options, mut accept: impl FnMut(Group) -> bool) {
     let seqs = sequences(g, root, opt);
     let uses = steps::last_uses(g);
     let indices = folded_indices(g);
-    let mut groups = Vec::new();
-    for mut sites in anchors(g, &seqs) {
+    // Charge complete steps and scalar edges, including shared cones
+    // revisited under different anchors. Keep a separate replay budget
+    // so late misses cannot invalidate a previously measured window.
+    let budget = g.nodes.len().saturating_mul(128);
+    let mut work = budget;
+    let mut ranked = Vec::new();
+    let make = |sites: &[Anchor<'_>], left, right, work: &mut usize| {
+        steps::held(
+            g,
+            &uses,
+            &indices,
+            work,
+            sites
+                .iter()
+                .map(|a| (a.run(left, right), a.args.as_slice())),
+        )
+    };
+    for mut sites in anchors(g, &seqs, budget) {
         // Prefer a whole loop. If two calls share the same enclosing
         // step, only the turn can distinguish their intervals.
         let mut counts = HashMap::<_, usize>::new();
@@ -323,32 +385,48 @@ pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
         if sites.len() < 2 {
             continue;
         }
-        let make = |left, right| {
-            steps::held(
-                g,
-                &uses,
-                &indices,
-                sites
-                    .iter()
-                    .map(|a| (a.run(left, right), a.args.as_slice())),
-            )
+        let mut score = |l, r| make(&sites, l, r, &mut work).map(|body| body.saving());
+        let Some(mut saving) = score(0, 0) else {
+            continue;
         };
-        let Some(mut body) = make(0, 0) else { continue };
-        let (mut left, mut right) = (0, 0);
-        while sites.iter().all(|a| a.lo > left) {
-            let Some(more) = make(left + 1, right) else {
-                break;
-            };
-            left += 1;
-            body = more;
+        let mut measure = |l, r| {
+            let Some(n) = score(l, r) else { return false };
+            saving = n;
+            true
+        };
+        let left = extend(sites.iter().map(|a| a.lo).min().unwrap(), |n| measure(n, 0));
+        let right = extend(
+            sites
+                .iter()
+                .map(|a| a.seq.cuts.len() - 1 - a.hi)
+                .min()
+                .unwrap(),
+            |n| measure(left, n),
+        );
+        ranked.push((std::cmp::Reverse(saving), sites, left, right));
+    }
+    // Retain only interval descriptors until the winner is known.
+    // A child that fails compilation leaves its alternatives eligible.
+    ranked.sort_by_key(|r| r.0);
+    let mut occupied = BTreeMap::new();
+    let mut work = budget;
+    for (_, sites, left, right) in ranked {
+        let bounds = |a: &Anchor<'_>| {
+            let run = a.run(left, right);
+            (run[0].id, run.last().unwrap().end(g))
+        };
+        if sites.iter().any(|a| {
+            let (start, end) = bounds(a);
+            occupied
+                .range(..=end)
+                .next_back()
+                .is_some_and(|(_, &last)| last >= start)
+        }) {
+            continue;
         }
-        while sites.iter().all(|a| a.hi + right + 1 < a.seq.cuts.len()) {
-            let Some(more) = make(left, right + 1) else {
-                break;
-            };
-            right += 1;
-            body = more;
-        }
+        let Some(body) = make(&sites, left, right, &mut work) else {
+            continue;
+        };
         let intervals = sites
             .iter()
             .map(|a| Interval {
@@ -358,12 +436,33 @@ pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
                 weight: a.seq.weight,
             })
             .collect();
-        groups.push(Group {
+        if accept(Group {
             window: sites[0].seq.window,
             body,
             intervals,
-        });
+        }) {
+            occupied.extend(sites.iter().map(bounds));
+        }
     }
-    groups.sort_by_key(|g| std::cmp::Reverse(g.body.saving()));
-    groups
+}
+
+#[cfg(test)]
+pub(super) fn groups(g: &FGraph, root: u32, opt: &Options) -> Vec<Group> {
+    let mut out = Vec::new();
+    visit(g, root, opt, |group| {
+        out.push(group);
+        true
+    });
+    out
+}
+
+#[test]
+fn long_matching_windows_take_logarithmic_probes() {
+    let mut probes = 0;
+    let n = extend(65536, |n| {
+        probes += 1;
+        n <= 30000
+    });
+    assert_eq!(n, 30000);
+    assert!(probes <= 32);
 }

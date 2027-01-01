@@ -160,9 +160,10 @@ fn selected(text: &str, limit: usize) -> Option<(Structured, Outlined)> {
         small: true,
         zero_offset: Some(65535),
         witness_limit: limit,
+        remote_frame: Some(0),
         ..Default::default()
     };
-    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, false)
+    Structured::local_procedures(&p.graph, &p.outputs, text, &opt, None, &mut [])
         .map(|(b, o, _)| (b, o))
 }
 
@@ -301,13 +302,14 @@ fn a_remote_array_cut_leaves_the_two_local_sites_in_the_owner() {
         ..Default::default()
     };
     let Some((caller, outline, Some(plan))) =
-        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, false)
+        Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut [])
     else {
         panic!("expected a returning deployment below {limit} bytes");
     };
     assert_eq!(plan.procedures.len(), 1);
     assert!(plan.root.len() <= limit);
-    let (rows, _) = plan.witness(&caller, "").unwrap();
+    let (rows, depths) = plan.witness(&caller, "").unwrap();
+    assert!(!depths.is_empty());
     assert!(rows.lines().nth(1).unwrap().starts_with("array 3 1 2 "));
     assert_eq!(
         outline
@@ -399,4 +401,223 @@ fn depth_and_label_tampering_do_not_produce_a_witness() {
     linked.code.code[linked.pcs[1] - 1] ^= 1;
     linked.code.code[linked.pcs[0] - 4] ^= 1;
     assert!(linked.witness(&[&child]).is_none());
+}
+
+// Two equal-height calls followed by different continuations. The first
+// instruction after either landing pad is part of the caller.
+fn two_calls() -> Structured {
+    let (mut caller, _) = selected(&updates(false), 24576).unwrap();
+    caller.code = vec![
+        0x61, 0, 7, 0x61, 0, 0, 0x56, 0x5b, 0x61, 0, 15, 0x61, 0, 0, 0x56, 0x5b, 0,
+    ];
+    caller.calls = vec![
+        (4, region::number(0, Some(0), 0)),
+        (12, region::number(0, Some(1), 0)),
+    ];
+    caller.jumps = vec![1, 9];
+    caller
+}
+
+fn table_reader(caller: &Structured, size: usize) -> Structured {
+    let mut child = caller.clone();
+    child.calls.clear();
+    child.jumps.clear();
+    child.code = vec![0x5b, 0x61, 0, 0, 0x50, 0x56];
+    child.refs = vec![(2, size - 1)];
+    child.data = vec![0xff; size];
+    child
+}
+
+#[test]
+fn combined_table_overflow_rejects_only_the_candidate() {
+    let caller = two_calls();
+    let child = table_reader(&caller, 32768);
+    assert!(try_link(child.code.clone(), &[(0, &child)]).is_ok());
+    let mut too_big = caller.clone();
+    let failure = too_big.link_local(&[(&child, 0, 0), (&child, 0, 0)], &[0, 1], &mut [0, 0]);
+    assert!(matches!(failure, Err(Unshared::Broken(reason)) if reason == TOO_LONG));
+    let mut fallback = caller;
+    let small = table_reader(&fallback, 32);
+    fallback
+        .link_local(&[(&small, 0, 0)], &[0, 0], &mut [0, 0])
+        .unwrap();
+    assert!(fallback.linked().len() < 24576);
+}
+
+#[test]
+fn stack_check_visits_the_second_continuation() {
+    let mut caller = two_calls();
+    let child = table_reader(&caller, 32);
+    *caller.code.last_mut().unwrap() = 0x50;
+    let result = caller.link_local(&[(&child, 0, 0)], &[0, 0], &mut [0, 0]);
+    assert!(matches!(result, Err(Unshared::Broken(reason)) if reason.contains("underflow")));
+}
+
+#[test]
+fn only_closed_raw_callers_can_share_a_local_frame() {
+    let text = updates(false);
+    let p = parse(&text);
+    let mut opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        ..Default::default()
+    };
+    let eligible = |g: &FGraph, opt: &Options| {
+        Structured::local_procedures(g, &p.outputs, &text, opt, None, &mut []).is_some()
+    };
+    assert!(!eligible(&p.graph, &opt));
+    opt.remote_frame = Some(0);
+    assert!(eligible(&p.graph, &opt));
+    opt.image = 32;
+    assert!(!eligible(&p.graph, &opt));
+    opt.image = 0;
+    let mut g = p.graph;
+    g.nodes
+        .push(effect(crate::graph::Effect::CodeArg(0), None, &[]));
+    assert!(!eligible(&g, &opt));
+
+    let mut caller = two_calls();
+    let child = table_reader(&caller, 32);
+    caller.code.extend([0x61, 0, 0]);
+    caller.refs.push((caller.code.len() - 2, caller.data.len()));
+    assert!(caller
+        .link_local(&[(&child, 0, 0)], &[0, 0], &mut [0, 0])
+        .is_err());
+}
+
+#[test]
+fn repeated_zero_addresses_keep_the_original_scalar_index() {
+    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n\
+        U 0\nU 3\nU 0\neffect Put 3 9 8\nU 7\nU 0\neffect Put 10 12 11\neffect Return 13\nO 14\n\
+        PROC HELD 2 0 0 8\nPROC HELD 2 1 0 11\n";
+    let (_, outline) = selected(text, 24576).unwrap();
+    let mut rows = outline
+        .local
+        .lines()
+        .filter(|s| s.starts_with("local site "));
+    for address in ["9", "12"] {
+        let row = rows.next().unwrap().split_whitespace().collect::<Vec<_>>();
+        let used = row[13].split(',').collect::<HashSet<_>>();
+        assert!(used.contains("7") && used.contains(address));
+        let names = row[12]
+            .split(',')
+            .map(|p| p.split_once(':').unwrap())
+            .collect::<BTreeMap<_, _>>();
+        assert_ne!(names["7"], names[address]);
+        if address == "12" {
+            assert!(!used.contains("9"));
+        }
+    }
+}
+
+#[test]
+fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
+    let mut text = updates(false);
+    let hints = text[text.find("PROC HELD").unwrap()..].to_owned();
+    for id in 8..16 {
+        text += &hints.replace("HELD 7 ", &format!("HELD {id} "));
+    }
+    let p = parse(&text);
+    let mut attempts = 0;
+    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_| {
+        attempts += 1;
+        attempts > 1
+    });
+    assert_eq!(attempts, 2);
+}
+
+fn pressure_window(local: bool, live: usize) -> String {
+    use std::fmt::Write;
+    let mut text = String::from(
+        "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nU 5\nshlby 4 3\nwadd 5 1\n",
+    );
+    let mut prev = 3;
+    let mut hints = String::new();
+    for k in 0..3 {
+        let first = text.lines().count();
+        if k != 1 {
+            writeln!(hints, "PROC HELD 7 {k} 0 {first}").unwrap();
+            writeln!(text, "U {}\neffect Put {prev} 1 {first}", 3 + k).unwrap();
+            prev = first + 1;
+        }
+        if (k != 1) == local {
+            // No read dies before the last one, so this frame needs
+            // memory below its array even with all reachable DUPs.
+            let start = text.lines().count();
+            for i in start..start + live {
+                writeln!(text, "effect Peek {prev} 1").unwrap();
+                prev = i;
+            }
+            let mut sum = prev;
+            for i in start..prev {
+                writeln!(text, "wadd {sum} {i}").unwrap();
+                sum += 1;
+            }
+            if k == 1 {
+                writeln!(hints, "PROC ARRAY 3 {} 1 {start}", live + 1).unwrap();
+            } else {
+                writeln!(text, "wadd {sum} {first}").unwrap();
+                sum += 1;
+            }
+            writeln!(text, "effect Put {prev} 1 {sum}").unwrap();
+            prev = sum + 1;
+        } else if k == 1 {
+            writeln!(hints, "PROC ARRAY 3 1 {} {}", live + 2, first + 1).unwrap();
+            writeln!(text, "U 7\neffect Put {prev} 1 {first}").unwrap();
+            prev = first + 1;
+        }
+    }
+    writeln!(text, "effect Return {prev}\nO {}", prev + 1).unwrap();
+    text + &hints
+}
+
+#[test]
+fn scratch_only_local_trial_does_not_preempt_another_deployment() {
+    // With sixteen live reads only the extra local link forces spills.
+    // Cutting the whole run into an array account still fits as drawn.
+    let text = pressure_window(true, 16) + "PROC ARRAY 3 37\n";
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let mut room = [0];
+    let result = Structured::local_procedures(&p.graph, &p.outputs, &text, &opt, None, &mut room);
+    assert!(result.is_none());
+    assert!(room[0] > 0);
+    let (caller, remote) = Structured::array_procedure(&p.graph, &p.outputs, &text, &opt).unwrap();
+    assert!(caller.under.is_empty());
+    assert_eq!(remote.procedures.len(), 1);
+}
+
+#[test]
+fn mixed_placement_reports_a_remote_child_with_insufficient_scratch() {
+    mixed_retry(pressure_window(false, 24));
+}
+
+#[test]
+fn mixed_placement_preserves_a_local_child_request() {
+    mixed_retry(pressure_window(true, 16));
+}
+
+fn mixed_retry(text: String) {
+    let p = parse(&text);
+    let opt = Options {
+        small: true,
+        zero_offset: Some(65535),
+        remote_frame: Some(0),
+        witness_limit: 24576,
+        ..Default::default()
+    };
+    let g = &p.graph;
+    let root = p.outputs[0];
+    let group = discover::groups(g, root, &opt).remove(0);
+    let child = Child::compile(g, group, &opt).unwrap();
+    let mut room = [0];
+    let result = placement::split(g, root, &text, &[child], &opt, &mut room);
+    assert!(result.is_none());
+    assert!(room[0] > 0);
 }

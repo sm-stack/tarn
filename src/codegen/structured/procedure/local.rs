@@ -49,6 +49,8 @@ fn schedule(
                 continue;
             };
             if b.objects
+                || b.refs.iter().any(|&(_, offset)| offset >= b.data.len())
+                || b.methods.iter().any(|m| m.selector.is_some())
                 || b.wide_offsets
                 || !b.rom.is_empty()
                 || !b.external_rom.is_empty()
@@ -176,6 +178,7 @@ struct Linked<'a> {
     calls: Vec<Call<'a>>,
     pcs: Vec<usize>,
     quiet: Vec<usize>,
+    sites: Vec<(usize, usize)>,
 }
 
 fn assemble<'a>(
@@ -270,12 +273,7 @@ fn assemble<'a>(
     let mut code = schedule(&p, &plan.targets, &costs, &options)?;
     // Each child reopens the same buffer at local ordinal zero.
     // A redraw is requested only after measuring the complete caller.
-    let fill = children.first()?.group.window.fill as usize;
-    let buffer = g.nodes[..fill]
-        .iter()
-        .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))
-        .count()
-        .checked_sub(1)?;
+    let buffer = buffer_index(g, children.first()?.group.window.fill)?;
     for child in children {
         code.top = code.top.max(child.code.top);
         code.memory_end = code.memory_end.max(child.code.memory_end);
@@ -318,58 +316,110 @@ fn assemble<'a>(
             quiet[i] = *depths.get(&wide::operand(&code.code, at)?.end)?;
         }
     }
-    let frames: Vec<_> = children.iter().map(|c| &c.code).collect();
+    let frames: Vec<_> = children
+        .iter()
+        .map(|c| {
+            (
+                &c.code,
+                c.group.body.params.len(),
+                c.group.body.results.len(),
+            )
+        })
+        .collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
-    let pcs = code.link_local(&frames, &targets, &mut quiet).ok()?;
+    let (pcs, sites) = code.link_local(&frames, &targets, &mut quiet).ok()?;
     Some(Linked {
         code,
         calls,
         pcs,
         quiet,
+        sites,
     })
+}
+
+// A request is never a deployable layout. Retain the largest request
+// per original buffer until the driver has tried every deployment.
+fn remember(room: &mut [usize], raises: &[Raise]) {
+    for r in raises {
+        if let Some(base) = room.get_mut(r.buffer) {
+            *base = (*base).max(r.base);
+        }
+    }
+}
+
+fn buffer_index(g: &FGraph, fill: u32) -> Option<usize> {
+    g.nodes[..fill as usize]
+        .iter()
+        .filter(|n| matches!(n, FNode::Effect(Open(_), ..)))
+        .count()
+        .checked_sub(1)
 }
 
 /// A body is scheduled just once. Compare complete callers, retaining
 /// only the best linked frame and never charging a hot site for the
 /// most expensive child in the account.
 impl Structured {
+    /// Return only ready layouts. If none fits, `room` holds the minimum
+    /// bases requested by trials, indexed by Open. Pass an empty slice
+    /// when an existing deployment rules out a redraw.
     pub fn local_procedures(
         g: &FGraph,
         outputs: &[u32],
         text: &str,
         opt: &Options,
         incumbent: Option<&Self>,
-        redraw: bool,
+        room: &mut [usize],
     ) -> Option<(Self, Outlined, Option<Placement>)> {
         let &[root] = outputs else { return None };
-        if g.held_args.is_empty() || opt.marked || opt.region.is_some() || !g.loops.is_empty() {
+        // TxExport supplies frame bounds only for a closed raw caller.
+        // Immutable reads would also point past the frame's own data.
+        if g.held_args.is_empty()
+            || opt.remote_frame.is_none()
+            || opt.image != 0
+            || opt.router
+            || opt.marked
+            || opt.region.is_some()
+            || !g.loops.is_empty()
+            || g.nodes.iter().any(|n| {
+                matches!(
+                    n,
+                    FNode::Effect(
+                        crate::graph::Effect::CodeArg(_) | crate::graph::Effect::Deploy,
+                        ..
+                    )
+                )
+            })
+        {
             return None;
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
-        let mut occupied = BTreeMap::new();
         let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-        for group in discover::groups(g, root, opt) {
-            // Prefer the largest repeated window if anchors overlap.
-            if group.body.sites.iter().any(|s| {
-                occupied
-                    .range(..=s.end)
-                    .next_back()
-                    .is_some_and(|(_, &end)| end >= s.first)
-            }) {
-                continue;
-            }
+        discover::visit(g, root, opt, |group| {
             let fill = group.window.fill;
             let Some(child) = Child::compile(g, group, opt) else {
-                continue;
+                return false;
             };
-            if !child.code.under.is_empty() && (!redraw || old.is_some()) {
-                continue;
-            }
-            for site in &child.group.body.sites {
-                occupied.insert(site.first, site.end);
+            if !child.code.under.is_empty() && (room.is_empty() || old.is_some()) {
+                return false;
             }
             buffers.entry(fill).or_default().push(child);
+            true
+        });
+        // Try the ready subset separately. An otherwise profitable
+        // sibling that needs a redraw must not displace it.
+        for children in buffers.values_mut() {
+            children.sort_by_key(|c| !c.code.under.is_empty());
         }
+        let mut choices = buffers.values().flat_map(|children| {
+            let ready = children.partition_point(|c| c.code.under.is_empty());
+            [
+                Some(&children[..ready]),
+                (ready < children.len()).then_some(children.as_slice()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|cs| !cs.is_empty())
+        });
         let mut best: Option<(Self, Outlined)> = None;
         let price = if opt.small {
             Objective::size(opt)
@@ -380,7 +430,7 @@ impl Structured {
             let [(calls, gas), (_, repeated)] = b.weighted(price.weights);
             price.total(b.linked().len(), calls.max(1), gas.saturating_add(repeated))
         };
-        for children in buffers.values() {
+        for children in choices.clone() {
             // The coldest sites, sites which pay for their own calls,
             // and all sites. Equal choices reuse the measured caller.
             let cold = children
@@ -424,7 +474,7 @@ impl Structured {
                 if !new.inline_size(opt).is_some_and(|(_, fits)| fits) {
                     continue;
                 }
-                if !new.under.is_empty() && (!redraw || old.is_some()) {
+                if !new.under.is_empty() && (room.is_empty() || old.is_some()) {
                     continue;
                 }
                 if let Some(old) = old {
@@ -432,13 +482,17 @@ impl Structured {
                         continue;
                     }
                 }
-                let rank = |b: &Self| (!b.under.is_empty(), cost(b), b.linked().len());
+                let rank = |b: &Self| (cost(b), b.linked().len());
                 if best.as_ref().is_some_and(|(b, _)| rank(new) >= rank(b)) {
                     continue;
                 }
                 let Some(local) = linked.witness(&picked) else {
                     continue;
                 };
+                if !new.under.is_empty() {
+                    remember(room, &new.under);
+                    continue;
+                }
                 best = Some((
                     linked.code,
                     Outlined {
@@ -453,12 +507,11 @@ impl Structured {
         if let Some((built, outline)) = best {
             return Some((built, outline, None));
         }
-        if old.is_some() || opt.remote_frame.is_none() {
+        if old.is_some() {
             return None;
         }
-        buffers
-            .values()
-            .find_map(|children| placement::split(g, root, text, children, opt))
+        choices
+            .find_map(|children| placement::split(g, root, text, children, opt, room))
             .map(|(built, outline, plan)| (built, outline, Some(plan)))
     }
 }

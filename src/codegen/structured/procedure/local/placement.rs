@@ -10,8 +10,10 @@ pub(super) fn split(
     text: &str,
     children: &[Child],
     opt: &Options,
+    room: &mut [usize],
 ) -> Option<(Structured, Outlined, Placement)> {
     let window = children.first()?.group.window;
+    let buffer = buffer_index(g, window.fill)?;
     let path = steps::spine(g, root)?;
     let mut spans = array::candidates(g, &path, text);
     let sites = children
@@ -57,22 +59,30 @@ pub(super) fn split(
         let picked: Vec<_> = children
             .iter()
             .filter(|child| {
-                child.code.under.is_empty()
-                    && child
-                        .group
-                        .body
-                        .sites
-                        .iter()
-                        .filter(|x| available(x))
-                        .nth(1)
-                        .is_some()
+                child
+                    .group
+                    .body
+                    .sites
+                    .iter()
+                    .filter(|x| available(x))
+                    .nth(1)
+                    .is_some()
             })
             .collect();
         if picked.is_empty() {
             continue;
         }
-        let Ok(cut) = body.compile_with(opt, &words) else {
-            continue;
+        let cut = match body.compile_with(opt, &words) {
+            Ok(cut) => cut,
+            Err(
+                LayoutError::ScratchOverlap { needed } | LayoutError::UnderBuffer { needed, .. },
+            ) => {
+                if let Some(base) = room.get_mut(buffer) {
+                    *base = (*base).max(needed);
+                }
+                continue;
+            }
+            Err(_) => continue,
         };
         if kept.iter().any(|r| r.child.code == cut.child.code) {
             continue;
@@ -82,7 +92,7 @@ pub(super) fn split(
         let Some(mut linked) = assemble(g, root, &picked, &calls, |_, _| true, opt) else {
             continue;
         };
-        if !linked.code.under.is_empty() || linked.code.calls.len() != calls.len() {
+        if linked.code.calls.len() != calls.len() {
             continue;
         }
         let Some(local) = linked.witness(&picked) else {
@@ -113,13 +123,17 @@ pub(super) fn split(
             .collect();
         let Ok(plan) = Placement::arrays(
             &mut linked.code,
-            vec![],
+            linked.sites,
             frames,
             window.base as usize,
             opt.witness_limit,
         ) else {
             continue;
         };
+        if !linked.code.under.is_empty() {
+            remember(room, &linked.code.under);
+            continue;
+        }
         return Some((
             linked.code,
             Outlined {

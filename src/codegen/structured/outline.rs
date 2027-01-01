@@ -306,7 +306,7 @@ impl Structured {
 
     /// What a caller has to know of this code, the frame of a region.
     pub fn callee(&self, args: usize) -> Result<Callee, Unshared> {
-        let (_, peak) = Program::read(self)?.follow(args)?;
+        let (_, peak) = Program::read(self)?.follow(args, 0)?;
         Ok(Callee { args, peak, gas: u32::try_from(self.gas).map_err(|_| Unshared::Region("a region costs too much"))? })
     }
 
@@ -393,8 +393,15 @@ impl Structured {
 
     /// The position of each local call is a property of final bytecode.
     /// Carry its site ordinal on the entry PUSH through label relocation.
-    pub(super) fn link_local(&mut self, children: &[&Structured], targets: &[usize], quiet: &mut [usize])
-        -> Result<Vec<usize>, Unshared> {
+    pub(super) fn link_local(&mut self, children: &[(&Structured, usize, usize)], targets: &[usize], quiet: &mut [usize])
+        -> Result<(Vec<usize>, Vec<(usize, usize)>), Unshared> {
+        // A local account has no image or immutable suffix. Only references
+        // inside a frame's own table payload can move with that payload.
+        for frame in std::iter::once(&*self).chain(children.iter().map(|c| c.0)) {
+            if frame.refs.iter().any(|&(_, off)| off >= frame.data.len()) {
+                return Err("local call references data outside its frame".into());
+            }
+        }
         let mut program = Program::read(self)?;
         self.calls.sort_unstable();
         let mut remote = Vec::new();
@@ -422,11 +429,13 @@ impl Structured {
                 quiet[id] -= extra;
             }
         }
-        for (i, child) in children.iter().enumerate() {
+        for (i, &(child, args, results)) in children.iter().enumerate() {
             let mut body = Program::read(child)?;
-            for step in &mut body.steps {
+            let (above, _) = body.follow(args, results)?;
+            for (step, depth) in body.steps.iter_mut().zip(above) {
+                step.above = depth.map(|n| REGION + n);
                 if let Item::Data(Site::Ref(offset)) = &mut step.item {
-                    *offset += self.data.len();
+                    *offset = offset.checked_add(self.data.len()).ok_or("local table offset overflow")?;
                 }
             }
             self.data.extend_from_slice(&child.data);
@@ -434,14 +443,23 @@ impl Structured {
             program.append(Site::Local(i), body)?;
         }
         let mut pcs = vec![None; targets.len()];
+        let mut sites = Vec::new();
         for (push, id) in program.write(self)? {
-            if id == REGION { continue; }
+            if id >= REGION {
+                sites.push((push, id - REGION));
+                continue;
+            }
             let slot = pcs.get_mut(id).ok_or("unknown local call")?;
             if slot.replace(push + 3).is_some() { return Err("duplicated local call".into()); }
         }
         if self.calls.len() != remote.len() { return Err("missing array stub".into()); }
-        for ((_, number), original) in self.calls.iter_mut().zip(remote) { *number = original; }
-        pcs.into_iter().map(|pc| pc.ok_or("missing local call".into())).collect()
+        for ((_, number), original) in self.calls.iter_mut().zip(remote.iter().copied()) { *number = original; }
+        // Child payloads can each fit PUSH2 but overflow it in combination.
+        // Reject the trial before any infallible size or cost comparison.
+        let bytes = try_link(self.code.clone(), &[(0, self)])?;
+        if remote.is_empty() { depth::shared(&bytes, &sites)?; }
+        let pcs = pcs.into_iter().collect::<Option<_>>().ok_or("missing local call")?;
+        Ok((pcs, sites))
     }
 
     /// Outline only inside the current account. Keep remote calls in
@@ -763,7 +781,7 @@ impl Program {
     /// Follow the frame of a region with `args` arguments. For each instruction
     /// from which it can still go back, how many words lie above the return
     /// address there, and the most words on the stack.
-    fn follow(&self, args: usize) -> Result<(Vec<Option<usize>>, usize), Unshared> {
+    fn follow(&self, args: usize, results: usize) -> Result<(Vec<Option<usize>>, usize), Unshared> {
         #[derive(Clone, Copy, PartialEq)]
         enum Word { Any, Back, Label(usize) }
         let mut above: Vec<Option<usize>> = vec![None; self.steps.len()];
@@ -801,7 +819,7 @@ impl Program {
                             from.push((at, self.dest[label]));
                             todo.push((self.dest[label], stack.clone()));
                         }
-                        Some(Word::Back) if step.item.op() == 0x56 && stack.is_empty() => returns[at] = true,
+                        Some(Word::Back) if step.item.op() == 0x56 && stack.len() == results => returns[at] = true,
                         _ => return Err(Unshared::Region("a region jumps to no label")),
                     }
                 }
@@ -810,10 +828,13 @@ impl Program {
                 at += 1;
             }
         }
-        loop {
-            let more: Vec<usize> = from.iter().filter(|&&(a, b)| returns[b] && !returns[a]).map(|&(a, _)| a).collect();
-            if more.is_empty() { break; }
-            more.into_iter().for_each(|a| returns[a] = true);
+        let mut predecessors = vec![Vec::new(); self.steps.len()];
+        for (a, b) in from { predecessors[b].push(a); }
+        let mut pending: Vec<_> = (0..returns.len()).filter(|&i| returns[i]).collect();
+        while let Some(b) = pending.pop() {
+            for &a in &predecessors[b] {
+                if !returns[a] { returns[a] = true; pending.push(a); }
+            }
         }
         if returns.first() != Some(&true) { return Err(Unshared::Region("a region that never goes back")); }
         if mixed.iter().any(|&at| returns[at]) || above.iter().zip(&returns).any(|(above, back)| *back && *above == Some(REGION)) {
@@ -828,7 +849,7 @@ impl Program {
     }
 
     fn enter_at(&mut self, target: Site, mut region: Program, args: usize) -> Result<(), Unshared> {
-        let (above, _) = region.follow(args)?;
+        let (above, _) = region.follow(args, 0)?;
         for (step, depth) in region.steps.iter_mut().zip(above) {
             step.above = depth.map(|n| REGION + n);
         }
