@@ -429,17 +429,23 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     }
 }
 
-/// Compare the actual deployment before consulting the early schedules
-/// used for pricing. Appended image bytes share the runtime's limit.
+/// Compare the hard deployment ceiling before the optional search target,
+/// as in prefer_parking. Both include any image appended to the runtime.
+fn inline_fit(built: &codegen::Structured, opt: &codegen::Options) -> Option<(bool, bool)> {
+    let (bytes, hard) = built.inline_size(&codegen::Options { fit: 0, ..*opt })?;
+    Some((hard, opt.fit == 0 || bytes.checked_add(opt.image).is_some_and(|n| n <= opt.fit)))
+}
+
 fn preserves_inline_fit(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
-    new.inline_size(opt).is_some_and(|(_, fits)| fits || kept.inline_size(opt).is_some_and(|(_, fits)| !fits))
+    inline_fit(new, opt).is_some_and(|fit| fit >= inline_fit(kept, opt).unwrap_or((true, true)))
 }
 
 /// Whether the layout of a rewritten graph is taken in place of `kept`.
 fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
     if ordered {
-        let Some((_, fits)) = new.inline_size(opt) else { return false };
-        if kept.inline_size(opt).is_none_or(|(_, old)| fits != old) { return fits; }
+        let Some(fit) = inline_fit(new, opt) else { return false };
+        let Some(old) = inline_fit(kept, opt) else { return fit == (true, true) };
+        if fit != old { return fit > old; }
     }
     let (new, kept) = (new.early(), kept.early());
     if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
@@ -2157,9 +2163,11 @@ struct Price {
 impl Price {
     /// `gas` has the methods of the build for gas.
     fn of(built: &codegen::Structured, paid: &[codegen::Paid], over: bool, gas: &[codegen::Method]) -> Self {
+        // Different graphs cannot pair their loops. As in outlined_price's
+        // worst path, include the one-time charge and one turn per arm.
+        let shared = |k: usize| paid.get(k).map_or(0, |p| p.gas.saturating_add(p.turn));
         let mut calls: Vec<_> = built.methods.iter().enumerate().filter_map(|(k, m)| {
-            let shared = paid.get(k).map_or(0, |paid| paid.gas);
-            let now = m.succeeding().max()? + shared;
+            let now = m.succeeding().max()?.saturating_add(shared(k));
             Some((m.selector, now, gas.get(k).and_then(|m| m.succeeding().max()).unwrap_or(now)))
         }).collect();
         // Region comparisons use these returning-path prices directly.
@@ -2170,7 +2178,7 @@ impl Price {
         }
         for &i in &built.whole.reverts { if let Some(v) = outside.get_mut(i) { *v = false; } }
         if let Some(base) = built.whole.returns.iter().zip(outside).filter_map(|(&g, yes)| yes.then_some(g)).max() {
-            let extra = paid.get(built.methods.len()).map_or(0, |p| p.gas);
+            let extra = shared(built.methods.len());
             calls.push((None, base.saturating_add(extra), base));
         }
         Price { bytes: built.linked().len(), over, calls }
@@ -2838,6 +2846,35 @@ fn unmarked_fit_reserves_image_bytes_even_with_a_larger_witness_limit() {
 }
 
 #[test]
+fn hard_limit_wins_when_both_layouts_miss_the_fit_target() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { hot: true, byte_gas: 0, fit: 90, witness_limit: 100, ..Default::default() };
+    let (mut full, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    full.code.resize(101, 0);
+    let mut probe = full.clone();
+    probe.code.pop();
+    probe.gas += 100;
+    assert_eq!((probe.linked().len(), full.linked().len()), (100, 101));
+    assert!(better(&probe, &full, &opt, true));
+    assert!(!better(&full, &probe, &opt, true));
+    assert!(!preserves_inline_fit(&full, &probe, &opt));
+}
+
+#[test]
+fn regional_prices_charge_turn_only_helpers_on_named_and_fallback_paths() {
+    let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
+    let opt = codegen::Options { runs: 100, byte_gas: 0, ..Default::default() };
+    let (mut built, _) = kernel.try_structured(&opt, 0, "test").unwrap();
+    built.whole = codegen::Method { returns: vec![10, 20], turns: vec![3, 4], ..Default::default() };
+    built.methods = vec![codegen::Method { selector: Some(7), returns: vec![10], turns: vec![3], ..Default::default() }];
+    let paid = [5, 9].map(|turn| codegen::Paid { calls: 1, gas: 0, turn });
+    let price = Price::of(&built, &paid, false, &built.methods);
+    assert_eq!(price.calls, [(Some(7), 15, 10), (None, 29, 20)]);
+    let plain = Price::of(&built, &[], false, &built.methods);
+    assert!(plain.beats(&price, &Objective::gas(&opt), 100));
+}
+
+#[test]
 fn fallback_calls_count_in_placement_and_drawing_rank() {
     let kernel = Kernel::of(tarn::graph::parse("W 0\neffect Return - 0\nO 1\n"), sharing(&[]));
     let opt = codegen::Options { runs: 100, byte_gas: 0, ..Default::default() };
@@ -2850,7 +2887,7 @@ fn fallback_calls_count_in_placement_and_drawing_rank() {
     let priced = outlined_price(&built, Some(&done));
     assert_eq!(priced.whole.returns, [10, 30, 5]);
     assert_eq!(priced.whole.turns, [7, 13]);
-    assert_eq!(Price::of(&built, &done.paid, false, &[]).calls.last(), Some(&(None, 30, 10)));
+    assert_eq!(Price::of(&built, &done.paid, false, &[]).calls.last(), Some(&(None, 36, 10)));
     let base = built.deployment_gas();
     let charged = priced.deployment_gas();
     assert_eq!(charged, base + 26 + 3 * 6);
