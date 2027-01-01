@@ -1004,6 +1004,44 @@ pub fn eligible(p: &Parsed) -> bool {
     })
 }
 
+/// Ordered effects already encode the loops. Large choice trees are
+/// ineligible for general pre-sharing, but the modular rules are local.
+/// Preserve the order and multiplicity of all effects (including Data).
+pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
+    let g = &source.graph;
+    if !word_unit(g) || !source.bodies.is_empty() || !g.loops.is_empty() || g.has_arrays()
+        || !source.requires.is_empty() || !source.ran.is_empty()
+        || !g.nodes.iter().any(|n| matches!(n, Effect(crate::graph::Effect::Head, ..)))
+        || !g.nodes.iter().any(|n| matches!(n, WMod(..) | WAddMod(..) | WMulMod(..))) {
+        return None;
+    }
+    let mut to = Vec::with_capacity(g.nodes.len());
+    let mut out = g.empty();
+    let algebra = Algebra { lazy_mod: true, ..Default::default() };
+    let mut changed = false;
+    for &node in &g.nodes {
+        let next = node.reading(|x| to[x as usize]);
+        if matches!(next, WMod(..) | WAddMod(..) | WMulMod(..)) {
+            if let Some(id) = step(&mut out, None, &[], next, false, false, algebra) {
+                changed = true;
+                to.push(id);
+                continue;
+            }
+        }
+        // Even equal constants can belong to distinct scope boundaries.
+        to.push(out.nodes.len() as u32);
+        out.nodes.push(next);
+    }
+    if !changed { return None; }
+    let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+    let proof = format!("MAP 0 {ids}\n{}", out.to_text(&[]));
+    let mut copy = source.clone();
+    copy.position = (0..out.nodes.len() as u32).map(|i| (i, i)).collect();
+    copy.graph = out;
+    for id in &mut copy.outputs { *id = to[*id as usize]; }
+    Some((copy, to, proof))
+}
+
 /// One MAP line (source id to intermediate id) followed by the intermediate
 /// nodes of each unit. A JOIN line optionally coalesces mapped requirements.
 pub fn rewrite(source: &mut Parsed) -> String {
@@ -1234,6 +1272,26 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn large_ordered_choices_only_rewrite_modular_operations() {
+        let text = "W 0\nU ff\nD 0 1\nU 101\nwmod 2 3\nwadd 4 2\nwmod 5 3\nwmulmod 6 2 3\n\
+            effect Carry - 4\neffect Head 8 8\n".to_string() + &"T 2 2 2\n".repeat(17)
+            + "effect Return 9 7\nO 27\n";
+        let p = parse(&text);
+        assert!(!eligible(&p));
+        let (mid, to, proof) = ordered_modular(&p).unwrap();
+        assert!(proof.starts_with("MAP 0 "));
+        let at = |i: usize| mid.graph.nodes[to[i] as usize];
+        assert_eq!(to[4], to[2]);
+        assert_eq!(at(6), WAddMod(to[2], to[2], to[3]));
+        let WMulMod(x, _, _) = at(7) else { panic!("missing reducing use") };
+        assert_eq!(mid.graph.nodes[x as usize], WAdd(to[2], to[2]));
+        assert_eq!(mid.outputs, [to[27]]);
+        for i in 8..28 {
+            assert_eq!(at(i), p.graph.nodes[i].reading(|j| to[j as usize]));
+        }
+    }
 
     #[test]
     fn guarded_subtraction_needs_a_word_modulus() {

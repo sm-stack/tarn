@@ -249,7 +249,7 @@ impl ArrayBody {
             return None;
         };
         *pred = Some(open);
-        used.retain(|&id| id >= first && id != last);
+        used.retain(|&id| id >= first && id != last && (id as usize) < graph.nodes.len());
         let length = |slice: &[Step]| {
             slice
                 .iter()
@@ -369,28 +369,49 @@ fn cheaper(projection: &Projection, opt: &Options, previous: Cost) -> Option<Str
     winner.map(|r| r.1)
 }
 
-// Edit all predecessors in the original numbering before projecting.
-// A scalar input must still have a producer after every earlier cut.
-fn caller(graph: &FGraph, root: u32, calls: &[&ArrayBody]) -> Option<Projection> {
+// Only the caller has a rewrite certificate. Child witnesses are made
+// from source intervals, so extract them before mapping their boundaries.
+// The loop hints and placement records also use original source IDs.
+#[derive(Clone, Copy)]
+struct Caller<'a> {
+    graph: &'a FGraph,
+    root: u32,
+    map: Option<&'a [u32]>,
+}
+
+fn caller(view: Caller<'_>, calls: &[&ArrayBody]) -> Option<Projection> {
+    let Caller { graph, root, map } = view;
+    let moved = |id: u32| map.map_or(id, |m| m[id as usize]);
     let mut parent = graph.clone();
     let mut bypass = HashMap::new();
+    let mut removed = BTreeSet::new();
     for c in calls.iter().rev() {
         for (&close, &rest) in &c.bypass {
-            bypass.insert(close, *bypass.get(&rest).unwrap_or(&rest));
+            let rest = moved(rest);
+            bypass.insert(moved(close), *bypass.get(&rest).unwrap_or(&rest));
         }
-        parent.nodes[c.last as usize] = effect(Enter, Some(c.before), &c.args);
+        removed.extend(c.removed.iter().copied().map(moved));
+        let args: Vec<_> = c.args.iter().copied().map(moved).collect();
+        parent.nodes[moved(c.last) as usize] = effect(Enter, Some(moved(c.before)), &args);
     }
     let replace = |x| *bypass.get(&x).unwrap_or(&x);
     for node in &mut parent.nodes {
         *node = node.reading(replace);
     }
-    let pair = project(
+    let mut pair = project(
         &parent,
         replace(root),
         FGraph::over(graph.modulus),
         HashMap::new(),
-        |i| calls.iter().all(|c| !c.removed.contains(&i)),
+        |i| !removed.contains(&i),
     )?;
+    if let Some(map) = map {
+        // Map PROC EFFECT endpoints and inputs through both projections.
+        pair.ids = map.iter().enumerate().filter_map(|(i,x)| Some((i as u32, *pair.ids.get(x)?))).collect();
+        pair.carries = pair.ids.iter().filter_map(|(&i,&x)| {
+            matches!(pair.graph.nodes[x as usize], FNode::Effect(Carry, ..)).then_some((i,x))
+        }).collect();
+    }
     for n in &pair.graph.nodes {
         let inputs = if let FNode::Effect(_, args, _) = n {
             args.words()
@@ -492,8 +513,7 @@ struct Layout {
 // Share the same emitted caller between maximum sharing and the cheaper
 // fit. Only the wrappers, not the arguments or the region, can differ.
 fn layout(
-    graph: &FGraph,
-    root: u32,
+    view: Caller<'_>,
     calls: &[&Compiled],
     opt: &Options,
     original: Option<&Structured>,
@@ -516,7 +536,7 @@ fn layout(
     }
     let region = Callee { args, peak: (args + 1).max(7), gas };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
-    let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
+    let parent = caller(view, &bodies).ok_or("array result escapes its interval")?;
     let options = Options { region: Some(region), ..*opt };
     #[cfg(test)]
     if original.is_none() { EMISSIONS.set(EMISSIONS.get() + 1); }
@@ -592,7 +612,7 @@ fn deploy(
     calls: &[&Compiled],
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
-    let l = layout(graph, root, calls, opt, None, false, &[])?.remove(0);
+    let l = layout(Caller { graph, root, map: None }, calls, opt, None, false, &[])?.remove(0);
     Ok((l.caller, l.plan))
 }
 
@@ -684,8 +704,18 @@ impl Structured {
     pub fn effect_procedures(
         graph: &FGraph, outputs: &[u32], text: &str, opt: &Options,
     ) -> Option<(Self, Outlined)> {
+        Self::mapped_effects(graph, outputs, text, opt, None)
+    }
+
+    pub fn mapped_effects(
+        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, map: Option<&[u32]>,
+    ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
-        let rows = local::Site::read(text);
+        let mut rows = local::Site::read(text);
+        if let Some(map) = map {
+            let ids = map.iter().enumerate().map(|(i,&id)| (i as u32,id)).collect();
+            rows = rows.iter().filter_map(|row| row.moved(&ids)).collect();
+        }
         let local = local::layout(graph, root, &rows, None, opt)?;
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
@@ -715,7 +745,23 @@ impl Structured {
         opt: &Options,
         profile: Option<&HeatProfile>,
     ) -> Option<Result<(Self, Placement), String>> {
+        Self::array_caller(graph, outputs, text, opt, profile, None)
+    }
+
+    pub fn array_caller(
+        graph: &FGraph, outputs: &[u32], text: &str, opt: &Options, profile: Option<&HeatProfile>,
+        rewritten: Option<(&FGraph, &[u32])>,
+    ) -> Option<Result<(Self, Placement), String>> {
         let &[root] = outputs else { return None };
+        let view = match rewritten {
+            Some((mid, map)) => {
+                if map.len() != graph.nodes.len() || map.iter().any(|&id| id as usize >= mid.nodes.len()) {
+                    return None;
+                }
+                Caller { graph: mid, root: *map.get(root as usize)?, map: Some(map) }
+            }
+            None => Caller { graph, root, map: None },
+        };
         if !graph.loops.is_empty() || !text.lines().any(|s| s.starts_with("PROC ARRAY ")) {
             return None;
         }
@@ -751,7 +797,7 @@ impl Structured {
             let Some(body) = ArrayBody::extract(graph, &steps, &c) else {
                 continue;
             };
-            if caller(graph, root, &[&body]).is_none() {
+            if caller(view, &[&body]).is_none() {
                 continue;
             }
             tried.insert((c.end, adjacent));
@@ -782,7 +828,7 @@ impl Structured {
                 let stub = ready.child.stub(0, ready.body.base).ok()?.len();
                 left = left.saturating_sub(ready.wide.saturating_sub(stub));
             } else {
-                match layout(graph, root, &calls, opt, None, false, &rows) {
+                match layout(view, &calls, opt, None, false, &rows) {
                     Ok(fits) => {
                         left = fits[0].wide.saturating_sub(opt.witness_limit);
                         first = Some((fill, kept.len() + 1, fits));
@@ -810,7 +856,7 @@ impl Structured {
         if left == 0 && kept.len() != n {
             // If we already have a deployment, try to spend less on
             // sharing. Otherwise this is the first potentially linkable fit.
-            match layout(graph, root, &calls, opt, None, !choices.is_empty(), &rows) {
+            match layout(view, &calls, opt, None, !choices.is_empty(), &rows) {
                 Ok(fits) => choices.extend(fits),
                 Err(LayoutError::Unlinked { code, data }) if choices.is_empty() => {
                     return Some(Err(over((code + data).saturating_sub(opt.witness_limit))));
@@ -845,7 +891,7 @@ impl Structured {
             for (call, other) in selected.iter_mut().zip(&others) {
                 if let Some(new) = other { *call = new; }
             }
-            if let Ok(fits) = layout(graph, root, &selected, opt, Some(old), false, &rows) {
+            if let Ok(fits) = layout(view, &selected, opt, Some(old), false, &rows) {
                 for fit in fits {
                     if less_gas(&fit.plan, &best.plan, &cases) { best = fit; }
                 }

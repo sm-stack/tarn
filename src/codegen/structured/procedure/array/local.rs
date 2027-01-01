@@ -27,7 +27,7 @@ impl Site {
             .collect()
     }
 
-    fn moved(&self, ids: &HashMap<u32, u32>) -> Option<Self> {
+    pub(super) fn moved(&self, ids: &HashMap<u32, u32>) -> Option<Self> {
         Some(Self {
             first: *ids.get(&self.first)?,
             last: *ids.get(&self.last)?,

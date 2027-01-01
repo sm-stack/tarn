@@ -574,6 +574,28 @@ fn fixed_update_returns_to_the_original_array() {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn word_loop_modular_caller_keeps_source_ids_across_a_split() {
+    // Dropping the first remainder moves every later effect. The child
+    // keeps the source interval and the parent fuses the final addition.
+    let code = returning_updates("232", 1, &format!("    let a := Tarn.wmod (a &&& 255) 257
+{}    xs[1] := a
+    require! xs[loadWord 96 &&& 3] == 0
+    for i in [0:2] do
+      xs[i] := xs[i] + 2
+    let a := xs[loadWord 64 &&& 3]
+{}    let a := Tarn.wmod ((a &&& 255) + (b &&& 255)) 257
+", mix(29), mix(14)));
+    let bytes = evmrun::from_hex(code.trim());
+    let mut pc = 0;
+    while pc < bytes.len() && bytes[pc] != 0x08 {
+        let op = bytes[pc];
+        pc += 1 + if (0x60..=0x7f).contains(&op) { usize::from(op - 0x5f) } else { 0 };
+    }
+    assert!(pc < bytes.len(), "caller did not use ADDMOD");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn two_array_updates_check_both_accounts() {
     returning_updates("351", 2, &format!("{}    xs[1] := a
     require! xs[loadWord 96 &&& 3] == 0
