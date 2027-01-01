@@ -165,20 +165,81 @@ fn own_notes(errors: &str) -> String {
     errors.split_inclusive('\n').filter(|line| !note(line.trim_end())).collect()
 }
 
-/// Keep a single status line even when several sibling builds finish
-/// between two reads of the Lake log.
-pub(super) fn sibling(target: &str) -> Result<()> {
-    if !std::io::stderr().is_terminal() { return lake_build(&[target]).map(drop); }
-    static ACTIVE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let update = |start| {
-        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        if start { active.push(target.to_owned()); } else { active.retain(|s| s != target); }
-        eprint!("\r\x1b[2K{:.100}", active.join("  "));
-    };
-    update(true);
-    let result = build_in(Path::new("."), &[target], true).map(drop);
-    update(false);
-    result
+fn gib(bytes: u64) -> f64 { bytes as f64 / (1u64 << 30) as f64 }
+
+fn status(text: &str, width: usize, terminal: bool) -> String {
+    let line: String = text.chars().map(|c| if c.is_ascii_graphic() { c } else { ' ' })
+        .take(width.saturating_sub(1)).collect();
+    if terminal { format!("\r\x1b[2K{line}") } else { line }
+}
+
+pub(super) struct Proof {
+    total: usize,
+    cap: usize,
+    terminal: bool,
+    width: usize,
+    start: Instant,
+    last: Instant,
+    lanes: usize,
+    peak: (u64, String),
+}
+
+impl Proof {
+    pub fn new(total: usize, cap: usize) -> Self {
+        let terminal = std::io::stderr().is_terminal();
+        let width = if terminal {
+            fs::File::open("/dev/tty").ok().and_then(|tty|
+                Command::new("stty").arg("size").stdin(tty).output().ok())
+                .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().nth(1)?.parse().ok())
+                .or_else(|| env::var("COLUMNS").ok()?.parse().ok()).filter(|n| *n > 0).unwrap_or(80)
+        } else {
+            eprintln!("proof: starting {total} siblings, up to {cap} lane{}", if cap == 1 { "" } else { "s" });
+            usize::MAX
+        };
+        let start = Instant::now();
+        Self { total, cap, terminal, width, start, last: start, lanes: 0, peak: (0, String::new()) }
+    }
+
+    pub fn show(&mut self, done: usize, active: &[(&str, u64)], free: Option<u64>, eta: Option<u64>) {
+        use std::fmt::Write;
+        self.lanes = self.lanes.max(active.len());
+        if !self.terminal { return; }
+        let mut text = format!("proof {done}/{}  lanes {}/{}", self.total, active.len(), self.cap);
+        for &(name, rss) in active {
+            let name = name.rsplit('.').next().unwrap_or(name);
+            let _ = write!(text, "  {name} {:.1}G", gib(rss));
+        }
+        if let Some(bytes) = free { let _ = write!(text, "  free {:.1}G", gib(bytes)); }
+        if let Some(ms) = eta {
+            if ms >= 60000 { let _ = write!(text, "  ~{}m left", ms.div_ceil(60000)); }
+            else { let _ = write!(text, "  ~{}s left", ms.div_ceil(1000)); }
+        }
+        eprint!("{}", status(&text, self.width, true));
+    }
+
+    pub fn finished(&mut self, name: &str, peak: u64, done: usize) {
+        if peak > self.peak.0 { self.peak = (peak, name.to_owned()); }
+        if !self.terminal && self.last.elapsed() >= PAUSE {
+            eprintln!("proof {done}/{}  finished {name}", self.total);
+            self.last = Instant::now();
+        }
+    }
+
+    pub fn end(&self, done: usize) {
+        let peak = if self.peak.0 == 0 { "not sampled".into() }
+            else { format!("{:.2} GiB ({})", gib(self.peak.0), self.peak.1) };
+        let line = format!("proof: {done} siblings in {} s, peak {peak}, lanes 1 to {}",
+            self.start.elapsed().as_secs(), self.lanes);
+        eprintln!("{}", status(&line, self.width, self.terminal));
+    }
+}
+
+pub(super) fn sibling(target: &str, lane: &memory::Lane) -> Result<bool> {
+    build_in(Path::new("."), &[target], Some(lane)).map(|log| rebuilt(&log, target))
+}
+
+fn rebuilt(log: &str, target: &str) -> bool {
+    log.lines().filter_map(step).any(|line| line.split_whitespace().nth(1) == Some(target.trim_start_matches('+')))
 }
 
 /// `lake build`, with each module as it is done: in place on a terminal and a
@@ -189,15 +250,35 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
 }
 
 pub(super) fn lake_build_in(dir: &Path, targets: &[&str]) -> Result<String> {
-    build_in(dir, targets, false)
+    build_in(dir, targets, None)
 }
 
-fn build_in(dir: &Path, targets: &[&str], sibling: bool) -> Result<String> {
+fn build_in(dir: &Path, targets: &[&str], sibling: Option<&memory::Lane>) -> Result<String> {
     let mut cmd = lake_command();
     cmd.current_dir(dir);
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
-    read_build(&cmd, &mut child, sibling)
+    use std::sync::atomic::Ordering::Relaxed;
+    let start = Instant::now();
+    let mut read = |lane: &memory::Lane| {
+        lane.pid.store(child.id(), Relaxed);
+        let result = read_build(&cmd, &mut child, sibling.is_some());
+        lane.pid.store(0, Relaxed);
+        result
+    };
+    if let Some(lane) = sibling { return read(lane); }
+    let lane = memory::Lane::default();
+    let log = memory::monitor(std::slice::from_ref(&lane), || read(&lane))?;
+    // The probe builds Statements alongside already current imports.
+    // Attribute the invocation only to targets that actually rebuilt.
+    let ms = start.elapsed().as_millis() as u64;
+    for target in targets {
+        let built = rebuilt(&log, target);
+        if targets.len() == 1 || built {
+            memory::record(target.trim_start_matches('+'), ms, lane.peak.load(Relaxed), built);
+        }
+    }
+    Ok(log)
 }
 
 /// Dropping a Child alone leaves it running. Keep the lane occupied until
@@ -257,6 +338,20 @@ fn read_build(cmd: &Command, child: &mut Child, sibling: bool) -> Result<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proof_status_fits_the_terminal_and_pipes_are_plain() {
+        let text = "proof 3/8  lanes 2/4  Part7 1.5G  ~12s left";
+        for w in 0..100 {
+            let tty = status(text, w, true);
+            let plain = status(text, w, false);
+            assert_eq!(tty.strip_prefix("\r\x1b[2K"), Some(plain.as_str()));
+            assert!(plain.len() <= w && !plain.contains('\x1b'));
+        }
+        assert_eq!(status(text, 80, false), text);
+        assert!(rebuilt("✔ [2/3] Built Witness.Data (1s)", "+Witness.Data"));
+        assert!(!rebuilt("✔ [2/3] Built Main (1s)", "+Witness.Data"));
+    }
 
     #[cfg(unix)]
     #[test]

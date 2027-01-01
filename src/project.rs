@@ -21,6 +21,7 @@ mod interface;
 mod lakefile;
 mod layout;
 mod liveness;
+mod memory;
 mod objects;
 mod origin;
 pub(crate) use ask::{order, route, Shared};
