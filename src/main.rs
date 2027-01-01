@@ -1126,14 +1126,17 @@ fn array_layout(kernel: &Kernel, original: &Parsed, map: Option<&[u32]>, text: &
     opt.remote_frame?;
     let split = codegen::Structured::array_caller(&original.graph, &original.outputs, text, opt,
         kernel.profile.as_ref(), map.map(|ids| (&source.graph, ids)))?;
-    if map.is_some() && split.is_err() { return None; }
-    // A raised inline frame cannot repair an exhausted split. Leave the
-    // direct CFG partitioner available when there is an inline layout.
-    if let Some(path) = ROOM.get() { remove(path); }
     let (built, plan) = match split {
         Ok(fit) => fit,
-        Err(_) if inline.is_some() => return None,
-        Err(why) => refuse_layout("array", format!("[array] {why}")),
+        // Keep the original graph and any request for room available.
+        Err(_) if map.is_some() || inline.is_some() => return None,
+        Err(why) => {
+            if why.measured {
+                if let Some(path) = ROOM.get() { remove(path); }
+                refuse_layout("array", format!("[array] {} [measured]", why.reason));
+            }
+            refuse_layout("array", format!("[array] {}", why.reason))
+        }
     };
     let (frames, sites) = plan.witness(&built, "").ok()?;
     let words = certificate()?;

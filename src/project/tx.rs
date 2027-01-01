@@ -343,7 +343,8 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
 /// the final refusal counts, never a diagnostic from a discarded trial.
 fn retry_fast(e: &(dyn std::error::Error + 'static)) -> bool {
     no_layout(e) && !e.to_string().lines().rev().filter(|l| !l.is_empty()).nth(1)
-        .is_some_and(|line| line.starts_with("[array] caller ") && line.contains(" B over the limit after all cuts ("))
+        .is_some_and(|line| line.starts_with("[array] caller ") && line.contains(" B over the limit after all cuts (")
+            && line.ends_with(" candidates) [measured]"))
 }
 
 /// Only a refused layout or a split that cannot fit is evidence for
@@ -1766,9 +1767,11 @@ mod tests {
             retry_fast(&*error)
         };
         let over = "[array] caller 43939 B over the limit after all cuts (9 candidates)";
-        assert!(!retry(over));
+        assert!(retry(over), "an estimate is not a final refusal");
+        assert!(!retry(&format!("{over} [measured]")));
+        assert!(retry("[array] caller: array region needs more scratch"));
         assert!(retry("no layout"));
-        assert!(retry(&format!("{over}\nother layout refused")));
+        assert!(retry(&format!("{over} [measured]\nother layout refused")));
     }
 
     #[test]
