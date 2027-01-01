@@ -100,45 +100,31 @@ theorem Indexed.enter {y} (v : Indexed g w src low ids)
   rw [← v.source] at h
   exact h
 
-/-- The path into each stride is the same replay used by a lone cell. -/
-def Layout.wayIn (l : Layout) (w : Witness) (low : Graph) (read : Suffix) (code : List Nat) (base : Nat) : Way :=
-  {l.way w code base with go := l.belowIn low read code base hops}
+/-- The buffer checker and its continuations. These functions are used
+    only under kernel reduction. Their public specification is the
+    ordinary list checker, including the recursive calls in Grow.check. -/
+structure Replay where
+  whole : Nat → (List Nat → Stop → Nat → CState → Bool) → Stand → Option Turn → Grow → Stage → Bool
+  step : Nat → (List Nat → Stop → Nat → CState → Bool) → Stand → Option Turn → Bool → Grow → Stage → Option Stage
+  close : Flow → Option Spot → List Nat → Stop → Nat → CState → Bool
+  resumeAt : Nat → Stage → Stage → Grow → List Nat → Stop → Nat → CState → Bool
+  start : Flow → List Nat → CState → Stage → Bool
 
-section
-variable (g : Nodes) (w : Witness) (l : Layout) (low : Graph) (read : Suffix) (code : List Nat)
-  (base : Nat) (fin : List Nat → Stop → Nat → CState → Bool) (up : Stand) (turn : Option Turn)
+def Replay.original (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) : Replay :=
+  ⟨grows g w l code, Grow.strides g w l code, Flow.closing g w code, Grow.resumeAt g w l code, opens g w⟩
 
-def Grow.stridesIn := Grow.strideWith g w l code base (l.wayIn w low read code base) fin up turn
-
-def Grow.walksIn : List Bool → Grow → Stage → Option Stage
+def Replay.walk (r : Replay) (base : Nat) (fin : List Nat → Stop → Nat → CState → Bool)
+    (up : Stand) (turn : Option Turn) : List Bool → Grow → Stage → Option Stage
   | [],_,x => some x
-  | d::ds,p,x => (stridesIn g w l low read code base fin up turn d p x).bind (walksIn ds (p.onto d))
-end
+  | d::ds,p,x => (r.step base fin up turn d p x).bind (walk r base fin up turn ds (p.onto d))
 
-private theorem way_eq : l.wayIn w w.graph (suffixAt code) code base = l.way w code base := by
-  unfold Layout.wayIn
-  rw [show l.belowIn w.graph (suffixAt code) code base hops = l.below w code base hops from
-    funext (Layout.belowIn_graph hops)]
-  rfl
-
-theorem Indexed.strides {d y} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
-    (h : p.stridesIn g w l low read code base fin up turn d x = some y) :
-    p.strides g w l code base fin up turn d x = some y := by
-  rw [bytes, ← v.lower, Grow.stridesIn, way_eq] at h
-  exact h
-
-theorem Indexed.walks {ds y} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
-    (h : p.walksIn g w l low read code base fin up turn ds x = some y) :
-    p.walks g w l code base fin up turn ds x = some y := by
-  rw [bytes, ← v.lower] at h
-  suffices Grow.walksIn g w l w.graph (suffixAt code) code base fin up turn ds =
-      Grow.walks g w l code base fin up turn ds by rwa [this] at h
-  clear h
+theorem Replay.walk_eq {ds} :
+    (original g w l code).walk base fin up turn ds = Grow.walks g w l code base fin up turn ds := by
   induction ds with
   | nil => rfl
   | cons d ds ih =>
     funext p x
-    rw [Grow.walksIn, Grow.stridesIn, way_eq, ih]
+    rw [walk, ih]
     rfl
 
 /-- The slot check uses the low trie and the source-to-low map. The

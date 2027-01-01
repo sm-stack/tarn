@@ -111,13 +111,22 @@ kernel_all wrongCut : [wrongStage :
   clearTwice.strides source words (layout []) [] 64 nowhere up none true stage = some stage]
 
 -- The two declarations of a wide walk consume the same indexed state.
-kernel_rfl firstIn : clearTwice.stridesIn source words (layout []) words.graph (suffixAt []) []
-  64 nowhere up none true stage = some cleared
-kernel_rfl restIn : (clearTwice.onto true).walksIn source words (layout []) words.graph (suffixAt []) []
-  64 nowhere up none [true] cleared = some cleared
+private noncomputable def cached :=
+  Replay.cached source words (layout []) [] (table 96).bare 4 words.graph (index words.ids) (suffixAt [])
+
+kernel_rfl firstIn : cached.step 64 nowhere up none true clearTwice stage = some cleared
+kernel_rfl restIn : cached.walk 64 nowhere up none [true] (clearTwice.onto true) cleared = some cleared
 
 theorem restored : clearTwice.walks source words (layout []) [] 64 nowhere up none [true,true] stage = some cleared :=
-  Grow.walks_cons (Indexed.strides checked rfl firstIn) (Indexed.walks checked rfl restIn)
+  Grow.walks_cons (Indexed.strides (finish := fun _ => nowhere) checked rfl firstIn)
+    (Indexed.walks (finish := fun _ => nowhere) checked rfl restIn)
+
+-- The recursive check must reach the continuation with the second stop.
+private def endAt (n : Nat) (_ : List Nat) (s : Stop) (_ : Nat) (_ : CState) := s.top == n
+kernel_rfl reached : cached.whole 64 (endAt 0) up none clearTwice stage = true
+kernel_rfl refused : cached.whole 64 (endAt 3) up none clearTwice stage = false
+example : grows source words (layout []) [] 64 (endAt 0) up none clearTwice stage = true :=
+  Indexed.whole (finish := fun _ => endAt 0) checked rfl reached
 
 /-- info: 'Test.Tx.Parts.Literals.restored' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms restored
@@ -163,7 +172,99 @@ kernel_rfl fallback : pageAt image 1 (index [image]) 256 = tailBytes
 #guard_msgs in
 kernel_all wrongPage : [badPage : index (pageTails 2 image) = index [image,[0x12,0x35]]]
 
+/-! ### Saved native paths -/
+
+-- Exercise the variable-width fields and the two different kinds of turns.
+private def richPlan : List (Option Found) :=
+  let s := {edge with
+    tags := [.lit (2^256-1),.way 1 [2,3],.guarded 4 5 6 (some 7),.masked 8 9 none 10],
+    mem := [⟨.past 11 12 13,14,.val 15 16,17⟩]}
+  let x := {stage with fs := [1,2], stop := ⟨3,some 4,.turns 5 6⟩, s}
+  let b : DAG.Span := ⟨7,[3,2]⟩
+  let cs := [(edge,[1,2]),(s,[])]
+  let f := Fill.turn s edge s stage x (up.above 7 8 9) turn
+    (.fork x stage (.via [s] edge) (.cell s x .whole)) (.nest x stage up (.ending b cs s) .whole)
+  let a : Spot := ([1],s)
+  let rest := Part.meet a a a (.fork a a .whole .whole) (.long false b cs edge a .whole) (.walk [true,false] a .whole)
+  [none,some ⟨1,9,.opens x f (some (a,.turn a a s .whole rest))⟩]
+
+#guard (PathPlan.decode (PathPlan.encode richPlan)).any fun ps => PathPlan.encode ps.toList == PathPlan.encode richPlan
+#guard (PathPlan.decode (PathPlan.encode richPlan ++ " 0")).isNone
+#guard (PathPlan.decode "1 1 1 2 7").isNone
+
 end Literals
+
+namespace Saved
+
+-- Clearing the buffer twice leaves both the PC and the stack unchanged.
+def dispatch.read : DAG.Entry :=
+  ⟨[.num 0], .built 0 0 (.clear 0 (.clear 0 (.done 0))) {} .ret .pass⟩
+def dispatch := dispatch.read.run
+theorem dispatch.stdCore : dispatch = dispatch.read.run := rfl
+def code := [0x5f,0x5f,0xf3]
+def states : List CState := []
+def cuts := layout [(0,⟨2,[]⟩)]
+
+-- Install a literal beside the witness and run the real saved-path
+-- consumer. Either two single strides or one two-stride walk is valid.
+open Lean Elab Command in
+private def consume (split : Bool) (via last : Nat) : CommandElabM Unit := do
+  let stage (pc : Nat) : Stage := ⟨[],{top := 0},1,cut pc []⟩
+  let rest : Fill := if split then .walk [true] (stage 0) (stage 0) .whole else .whole
+  let dirs := if split then [true] else [true,true]
+  let path := Part.opens (stage 0) (.walk dirs (stage via) (stage last) rest) none
+  let text := PathPlan.encode [some ⟨4,16,path⟩]
+  let w := mkIdent `words
+  elabCommand (← `(def $w := Returning.arrayWords dispatch.read.nodes))
+  elabCommand (← `(def $(mkIdent `flatPaths1) : String := $(quote text)))
+  elabCommand (← `(set_option tarn.parts 1 in
+    tx_segments dispatch code $w cuts states))
+
+namespace Good
+run_cmd consume true 0 0
+/-- info: 'Test.Tx.Parts.Saved.Good.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms bytecode
+end Good
+
+namespace BadFirst
+/-- error: inconsistent saved single-stride stages -/
+#guard_msgs in
+run_cmd consume true 1 0
+end BadFirst
+
+namespace BadLast
+/-- error: inconsistent saved single-stride stages -/
+#guard_msgs in
+run_cmd consume true 0 1
+end BadLast
+
+namespace Longer
+run_cmd consume false 0 0
+/-- info: 'Test.Tx.Parts.Saved.Longer.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms bytecode
+end Longer
+
+-- Agreement alone is insufficient. The endpoint must match execution.
+namespace BadBoth
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume true 1 1
+end BadBoth
+
+-- This graph is narrow, so the first PC used to be skipped here too.
+namespace BadMid
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume false 1 0
+end BadMid
+
+namespace BadEnd
+/-- (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+run_cmd consume false 0 1
+end BadEnd
+
+end Saved
 
 private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
 private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩

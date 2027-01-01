@@ -4,6 +4,7 @@
 import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Flat
+import Tarn.Tx.PathPlan
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
 import Tarn.Tx.ArrayParts
@@ -17,6 +18,100 @@ open Lean Elab
 open Command hiding elabCommand
 -- A declaration that a module imported has made is not made again.
 open Resume renaming run → elabCommand
+
+section
+open Tarn.Kernel
+
+/-- Specialize the checker once, when compiling this module. Follow only
+    definitions that can access the lists. In particular, follow the
+    recursive worker of Grow.check, not just the first stride. Keep
+    sequential scans (including jump destination checks) unchanged.
+    Replay.same below checks the entire substitution by kernel reduction. -/
+private partial def specializeFlat (g w l code c n low ids read : Expr) : MetaM Expr := do
+  let env ← getEnv
+  let cache ← IO.mkRef ({} : NameMap Bool)
+  let roots := [``bare,``Witness.graph,``Witness.atN,``suffixAt,``index]
+  let rec reaches (name : Name) : CoreM Bool := do
+    if let some b := (← cache.get).find? name then return b
+    if name == ``List.length || roots.contains name then return true
+    unless (`Tarn.Tx).isPrefixOf (privateToUserName name) do return false
+    let some (.defnInfo d) := env.find? name | return false
+    cache.modify (·.insert name false)
+    let hit ← d.value.getUsedConstants.anyM reaches
+    cache.modify (·.insert name hit)
+    return hit
+  let lowList := mkApp (mkConst ``Witness.low) w
+  let mapping := mkApp (mkConst ``Witness.ids) w
+  Core.transform (mkApp4 (mkConst ``Replay.original) g w l code) (pre := fun e => do
+    let .const name us := e.getAppFn | return .continue
+    unless ← reaches name do return .continue
+    let a := e.getAppArgs
+    if name == ``List.length then
+      if a[1]? == some g then return .done n
+      if a[1]? == some lowList then return .done (mkApp (mkConst ``Graph.size) low)
+      return .continue
+    if name == ``bare && a[0]? == some g then return .done c
+    if name == ``bare && a[0]? == some lowList then return .done (mkApp (mkConst ``Graph.bare) low)
+    if name == ``Witness.graph && a[0]? == some w then return .done low
+    if name == ``Witness.atN && a[0]? == some w then return .visit (mkAppN (mkApp (mkConst ``mw) ids) (a.extract 1 a.size))
+    if name == ``suffixAt && a[0]? == some code then return .visit (mkAppN read (a.extract 1 a.size))
+    if name == ``index && a[1]? == some mapping then return .done ids
+    if roots.contains name then
+      throwError "unhandled index {e}"
+    let d ← getConstInfo name
+    return .visit ((d.instantiateValueLevelParams! us).beta a))
+
+noncomputable def Replay.cached :
+    Nodes → Witness → Layout → List Nat → Ctx → Nat → Graph → Trie Nat → Suffix → Replay := by
+  run_tac
+    let goal ← Tactic.getMainGoal
+    Meta.forallTelescope (← goal.getType) fun xs _ => do
+      let #[g,w,l,code,c,n,low,ids,read] := xs | failure
+      goal.assign (← Meta.mkLambdaFVars xs (← specializeFlat g w l code c n low ids read))
+
+kernel_rfl Replay.same : ∀ (g : Nodes) (w : Witness) (l : Layout) (code : List Nat),
+  Replay.cached g w l code (bare g) g.length w.graph (index w.ids) (suffixAt code) = Replay.original g w l code
+
+section
+variable {g : Nodes} {w : Witness} {l : Layout} {code : List Nat} {src low : Graph} {ids : Trie Nat}
+  {read : Suffix} {base : Nat} {up : Stand} {turn : Option Turn} {p : Grow} {x : Stage}
+
+theorem Indexed.replay (v : Indexed g w src low ids) (bytes : read = suffixAt code) :
+    Replay.cached g w l code src.bare src.size low ids read = Replay.original g w l code := by
+  rw [bytes, ← v.source, ← v.size, ← v.lower, ← v.mapping, Replay.same]
+
+theorem Indexed.opens {f fs s} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : (Replay.cached g w l code src.bare src.size low ids read).start f fs s x = true) :
+    DAG.opens g w f fs s x = true := by
+  rw [v.replay bytes] at h
+  exact h
+
+variable {finish : Replay → List Nat → Stop → Nat → CState → Bool}
+
+theorem Indexed.whole (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : let r := Replay.cached g w l code src.bare src.size low ids read
+         r.whole base (finish r) up turn p x = true) :
+    grows g w l code base (finish (Replay.original g w l code)) up turn p x = true := by
+  rw [v.replay bytes] at h
+  exact h
+
+theorem Indexed.strides {d y} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : let r := Replay.cached g w l code src.bare src.size low ids read
+         r.step base (finish r) up turn d p x = some y) :
+    p.strides g w l code base (finish (Replay.original g w l code)) up turn d x = some y := by
+  rw [v.replay bytes] at h
+  exact h
+
+theorem Indexed.walks {ds y} (v : Indexed g w src low ids) (bytes : read = suffixAt code)
+    (h : let r := Replay.cached g w l code src.bare src.size low ids read
+         r.walk base (finish r) up turn ds p x = some y) :
+    p.walks g w l code base (finish (Replay.original g w l code)) up turn ds x = some y := by
+  rw [v.replay bytes] at h
+  rw [← Replay.walk_eq]
+  exact h
+end
+
+end
 
 /-- State the span in the same form as the last checked jump. Reducing
     the projection of a concrete layout here would replay the path. -/
@@ -474,7 +569,7 @@ private structure Member where
 /-- The check of `p` from `s` as a term, with a declaration `<name>Part<i>`
     for each of the parts found. -/
 private def addParts (name : Name) (a : Shared) (path : CheckPath)
-    (saved : Option Name := none) : CommandElabM Term := do
+    (saved : Option Name := none) (fromPlan := false) : CommandElabM Term := do
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
@@ -530,9 +625,11 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
   -- The sibling checks the literal equation. Restore the public Part
   -- type only after projecting every group used in this path.
   let indexed (paged : Bool) (original : Term) (twin : Tables → CommandElabM Term) (lemma : Name)
-      (cls : Option Name) (kind := Obligation.Kind.basic) : CommandElabM Term := do
+      (cls : Option Name) (kind := Obligation.Kind.basic) (finish : Option Term := none) : CommandElabM Term := do
     let some t := a.tables | return ← claim original kind cls
-    let back ← if paged then `($(mkCIdent lemma) $(t.valid) $bytes) else `($(mkCIdent lemma) $(t.valid))
+    let back ← match finish with
+      | some f => `($(mkCIdent lemma) (finish := $f) $(t.valid) $bytes)
+      | none => if paged then `($(mkCIdent lemma) $(t.valid) $bytes) else `($(mkCIdent lemma) $(t.valid))
     claim (← twin t) kind cls (some (original,back))
   let part (type : Term) (cls : Option Name := none) := do claim (← `($type = true)) .path cls
   let small (type : Term) (cls : Option Name := none) := claim type .basic cls
@@ -590,8 +687,13 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
     indexed true (← `(Grow.endsAt $g $w $code $turn $p $x $stop = true))
       (fun q => `(Grow.endsAtIn $g $w ($(q.src)).bare ($(q.src)).size $(q.low) $(q.ids)
         $read $code $turn $p $x $stop = true)) ``Indexed.endsAt none kind
+  let replay (q : Tables) := `(Replay.cached $g $w $l $code ($(q.src)).bare ($(q.src)).size $(q.low) $(q.ids) $read)
+  let original ← `(Replay.original $g $w $l $code)
   let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
-    | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
+    | .whole => do
+      indexed true (← `(grows $g $w $l $code $base ($fin $original) $up $turn $p $x = true))
+        (fun q => do `(($(← replay q)).whole $base ($fin $(← replay q)) $up $turn $p $x = true))
+        ``Indexed.whole none .path (some fin)
     | .cell t y rest => do
       let stop ← literal ``Kernel.CState (toExpr t)
       let at_ ← stage y
@@ -631,9 +733,17 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
       `(Grow.endsAt_ok (l := $l) (w := $w) (code := $code) (base := $base) (turn := $turn)
         (x := $x) (p := $p) (t := $stop) $run $end_)
     | .walk ds via y rest => do
+      -- A saved walk names both its first and its last stage. For a
+      -- single stride these must be the very same state. Longer saved
+      -- walks need the split check even on a small graph.
+      if fromPlan then
+        match ds with
+        | [] => throwError "empty saved buffer walk"
+        | [_] => unless via = y do throwError "inconsistent saved single-stride stages"
+        | _ => unless a.tables.isSome do throwError "saved buffer walk without indexed tables"
       let (at_,way) := (← stage y,← steps ds)
-      let type ← `(($p).walks $g $w $l $code $base $fin $up $turn $way $x = some $at_)
-      let first ← match ds, a.tables.filter (·.wide) with
+      let type ← `(($p).walks $g $w $l $code $base ($fin $original) $up $turn $way $x = some $at_)
+      let first ← match ds, a.tables.filter (fun q => q.wide || fromPlan) with
         | d :: tail@(_ :: _), some q => do
           -- A single stride can retain both graph indexes. Give the
           -- following strides a fresh cache without renumbering parts.
@@ -644,16 +754,16 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
           let more := mkIdent (id.getId.appendAfter "Rest")
           let weight := Obligation.Kind.path.weight 1
           Resume.weighted (weight / 2) (← `(kernel_rfl $one :
-            ($p).stridesIn $g $w $l $(q.low) $read $code $base $fin $up $turn $(quote d) $x = some $mid))
+            ($(← replay q)).step $base ($fin $(← replay q)) $up $turn $(quote d) $p $x = some $mid))
           Resume.weighted (weight - weight / 2) (← `(kernel_rfl $more :
-            (($p).onto $(quote d)).walksIn $g $w $l $(q.low) $read $code $base $fin $up $turn $(← steps tail) $mid = some $at_))
+            ($(← replay q)).walk $base ($fin $(← replay q)) $up $turn $(← steps tail) (($p).onto $(quote d)) $mid = some $at_))
           glue (← `(theorem $id : $type := Grow.walks_cons
-            (Indexed.strides $(q.valid) $bytes $one) (Indexed.walks $(q.valid) $bytes $more)))
+            (Indexed.strides (finish := $fin) $(q.valid) $bytes $one) (Indexed.walks (finish := $fin) $(q.valid) $bytes $more)))
           pure (id : Term)
         | _, _ =>
-          indexed true type (fun q =>
-            `(($p).walksIn $g $w $l $(q.low) $read $code $base $fin $up $turn $way $x = some $at_))
-            ``Indexed.walks none .path
+          indexed true type (fun q => do
+            `(($(← replay q)).walk $base ($fin $(← replay q)) $up $turn $way $p $x = some $at_))
+            ``Indexed.walks none .path (some fin)
       `(Grow.walks_ok $first $(← fill base fin up turn (← `(($p).along $way)) at_ rest))
     | .fork y z yes no => do
       let (u,v) := (← stage y,← stage z)
@@ -665,7 +775,7 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
       let (u,v,on) := (← stage y,← stage z,← literal ``Stand (toExpr inner))
       let first ← indexed false (← `(($p).enter $g $up $x = some ($u,$on)))
         (fun q => `(Grow.enterIn $g ($(q.src)).bare $up $x $p = some ($u,$on))) ``Indexed.enter none .path
-      let close ← `(($p).resumeAt $g $w $l $code $base $x $v)
+      let close ← `(fun r : Replay => r.resumeAt $base $x $v $p)
       `(Grow.enter_ok $first $(← fill base close on (← `(none)) (← `(($p).child)) u body)
         $(← fill base fin up turn (← `(($p).afterChild)) v rest))
     | .turn t j test y z on back body rest => do
@@ -699,7 +809,7 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
         (fun q => `(Grow.roundStateIn ($(q.src)).bare $(q.ids) $g $w $up $j ($u).s ($v).s $p $x = some (($u,$v),$on,$back)))
         ``Indexed.roundState none
       let first ← `(Grow.roundFrom $entry $step $branch (Grow.roundHead_ok $all $shape $stable $stack) $state)
-      `(Grow.round_ok $first $(← fill base (← `(nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
+      `(Grow.round_ok $first $(← fill base (← `(fun _ : Replay => nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
         $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
     | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past)) (some `checkIn)
@@ -733,10 +843,11 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
         $(← go (← `(($p).onto true)) (← `(($v).1)) (← `(($v).2)) goal past rest))
     | .opens y filled rest => do
       let at_ ← stage y
-      let first ← part (← `(opens $g $w $p $fs $s $at_)) (some `opens)
+      let first ← indexed true (← `(opens $g $w $p $fs $s $at_ = true))
+        (fun q => do `(($(← replay q)).start $p $fs $s $at_ = true)) ``Indexed.opens (some `opens) .path
       let base ← `(($p).base)
       let inside (x : Term) : CommandElabM Term := do
-        fill base (← `(($p).closing $g $w $code $x)) (← `(⟨none,$base+1,[]⟩)) (← `(none)) (← `(($p).fills)) at_ filled
+        fill base (← `(fun r : Replay => r.close $p $x)) (← `(⟨none,$base+1,[]⟩)) (← `(none)) (← `(($p).fills)) at_ filled
       match rest with
       | none => `(opens_last $first $(← inside (← `(none))))
       | some (x,rest) => do
@@ -744,7 +855,7 @@ private def addParts (name : Name) (a : Shared) (path : CheckPath)
         `(opens_ok (x := $u) $first $(← inside (← `(some $u))) $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past rest))
   let result ← match path with
   | .flow p fs s goal found => go p fs s goal (← `(none)) found
-  | .buffer base fin up p x found => fill base fin up (← `(none)) p x found
+  | .buffer base fin up p x found => fill base (← `(fun _ : Replay => $fin)) up (← `(none)) p x found
 
   for (_, ms) in ← pending.get do flush ms
   for c in ← restore.get do glue c
@@ -1134,6 +1245,19 @@ private def addDeployedClaim (accounts : List (Nat × Nat)) (largest : Nat) (src
       ($real : ($cd).Padded) ($room : ($cd).size + $(quote largest) < 2^256), $goal :=
     fun $cd $pre $real $room => $value))
 
+/-- Read data, never execute a witness-provided search. Missing hints
+    (older witnesses or a different part budget) retain ordinary discovery.
+    A proposed cut still goes through every check in addParts. -/
+private def savedPaths (w : Ident) (limit n : Nat) : CommandElabM (Option (Array (Option Found))) := do
+  let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
+  let name := beside ++ Name.mkSimple s!"flatPaths{limit}"
+  let some decl := (← getEnv).find? name | return none
+  let some (.lit (.strVal text)) := decl.value? | throwError "expected literal path plan {name}"
+  let some ps := PathPlan.decode text | throwError "invalid path plan {name}"
+  unless ps.size == n do throwError "path plan {name} has {ps.size} blocks, expected {n}"
+  trace[Tarn.segments] "using saved paths for {n} blocks"
+  return some ps
+
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
     proposes. Their bodies come from the entry, and `blocksFollow` is that they
     are all of it. A block that starts at an arm goes by its name, and one of
@@ -1209,9 +1333,11 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
       let lit ← constantOf `program.entry.cuts layout
       pure (lit, some (← equation `program.entry.cutsEq l lit))
     else pure (l,none)
-  -- Looked into in turn, so that a module that goes on has no work with those that are there.
-  let found := blocks.toArray.map fun (b,i) => Thunk.mk fun _ =>
-    if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry else none
+  let saved ← if large && deployed.isNone && split.isNone then savedPaths w most n else pure none
+  let found := blocks.toArray.mapIdx fun k (b,i) => Thunk.mk fun _ =>
+    if let some ps := saved then ps[k]?.join
+    else if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry
+    else none
   let cost (k : Nat) := if large then ((found[k]?).bind (·.get)).elim (most+1) (Found.alone · most) else ((blocks[k]?).map (·.1.body.steps)).getD 0
   let check (k : Nat) (table := cuts) : CommandElabM Term :=
     `(blockOk $g $w $table $code $infos $(quote (n-1-k)) $(named k "Block"))
@@ -1244,6 +1370,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
         if apart then elabCommand (← `(noncomputable def $own : Layout := ($info).layout $cuts))
         let body ← addParts (obligation k "path").getId ⟨g,w,cond apart own cuts,code,tables⟩
           (.flow (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x)
+          (fromPlan := saved.isSome)
         Resume.glue (← `(theorem $proof : $(← check k) = true :=
           block_of $at_ $body (by decide +kernel) (by decide +kernel)))
       finish k proof
