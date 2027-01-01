@@ -113,7 +113,7 @@ pub use procedure::{ProcedureTrial, WordSite};
 mod frames;
 use frames::{gather, strip_frames};
 mod rom;
-use rom::{append_tables, place_rom, link_rom};
+use rom::{place_rom, link_rom};
 mod narrow;
 mod wide;
 mod remote;
@@ -146,6 +146,8 @@ pub(super) enum LayoutError {
     JoinDivergence(String),
     BudgetExceeded(String),
     Other(String),
+    /// The complete frame before any two-byte addresses are patched.
+    Unlinked { code: usize, data: usize },
 }
 
 impl From<String> for LayoutError {
@@ -159,6 +161,7 @@ impl From<&str> for LayoutError {
 impl std::fmt::Display for LayoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Unlinked { code, data } => write!(f, "layout beyond PUSH2 ({code} code bytes, {data} data bytes)"),
             Self::ScratchOverlap { needed } => write!(f, "scratch requires an array base of at least {needed}"),
             Self::UnderBuffer { needed, base } => write!(f, "a buffer starts at {base}, and what is kept below it needs it at {needed}"),
             Self::StackDepth(s) | Self::JoinDivergence(s) | Self::BudgetExceeded(s) | Self::Other(s) => f.write_str(s),
@@ -171,7 +174,7 @@ impl LayoutError {
     fn inside(self, body: usize) -> Self {
         let message = crate::site::Site::unit(body + 1).mark(&self);
         match self {
-            Self::ScratchOverlap { .. } | Self::UnderBuffer { .. } => self,
+            Self::ScratchOverlap { .. } | Self::UnderBuffer { .. } | Self::Unlinked { .. } => self,
             Self::StackDepth(_) => Self::StackDepth(message),
             Self::JoinDivergence(_) => Self::JoinDivergence(message),
             Self::BudgetExceeded(_) => Self::BudgetExceeded(message),
@@ -1558,10 +1561,10 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
 /// A layout that is too long for its tables or jumps is none, so that the
 /// search goes on to the next.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    emit_frame(low.into(), places, opt, base)
+    emit_frame(low.into(), places, opt, base).map_err(String::from)
 }
 
-fn emit_frame(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+fn emit_frame(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
     super::repeats::frame();
     let mut built = emit_unlinked(frame, places, opt, base)?;
     built.price_turns();
@@ -1606,7 +1609,7 @@ fn swept(opt: &Options, ordered: bool, emit: impl Fn(&Options) -> Result<Structu
     whole
 }
 
-fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) -> Result<Structured, LayoutError> {
     let low = frame.low;
     if base > u16::MAX as usize { return Err("entry exceeds PUSH2".into()); }
     if opt.beam == 0 { return Err("empty scheduling beam".into()); }
@@ -1663,11 +1666,14 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
         })
     };
     if !arrays {
-        let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
+        let mut built = build_one(low, opt)?;
         // Only an ordered frame reads its own code or calls ecrecover.
         if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::InputRun { .. } | RelocKind::RomTable(_) | RelocKind::Closed { .. })) {
-            append_tables(&mut built, low)?;
-            rom::append_runs(&mut built, low)?;
+            built.exact |= rom::append_data(&mut built.data, &mut built.relocs, low)?;
+            if opt.region.is_some() && !built.objects && !built.wide_offsets
+                && built.code.len() + built.data.len() > 65536 {
+                return Err(LayoutError::Unlinked { code: built.code.len(), data: built.data.len() });
+            }
             link_rom(&mut built, Vec::new(), base, false)?;
         }
         return Ok(built);
@@ -1706,13 +1712,13 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
             return Err("literal array scratch is beyond PUSH2".into());
         }
         let opt = &Options { rom_scratch: scratch, ..*opt };
-        let mut built = build(&placed, opt).map_err(|e| e.to_string())?;
+        let mut built = build(&placed, opt)?;
         // The ROM is external to the emitted units. If its offsets would
         // overflow, collect relocations again with local frame PCs.
         let payload = built.data.len() + if opt.external_rom { 0 } else { data.iter().map(Vec::len).sum::<usize>() };
         let transfer = super::COPY_WORDS.len() + 6;
         if opt.project && !opt.objects && (built.objects || built.code.len() + payload + transfer > 65536) {
-            built = build(&placed, &Options { objects: true, ..*opt }).map_err(|e| e.to_string())?;
+            built = build(&placed, &Options { objects: true, ..*opt })?;
         }
         if opt.external_rom && built.objects {
             return Err("external ROM requires a single main runtime".into());
@@ -1720,7 +1726,7 @@ fn emit_unlinked(frame: Frame<'_>, places: &Places, opt: &Options, base: usize) 
         link_rom(&mut built, data, base, opt.external_rom)?;
         return Ok(built);
     }
-    build(low, opt).map_err(|e| e.to_string())
+    build(low, opt)
 }
 
 /// How a kernel that branches is laid out, other than as it is written.

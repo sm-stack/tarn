@@ -1124,7 +1124,15 @@ fn array_layout(kernel: &Kernel, text: &str, opt: &codegen::Options,
         return Some(ProcedureLayout { built, words: certificate()?, outline, deployment: None });
     }
     opt.remote_frame?;
-    let (built, plan) = codegen::Structured::priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
+    let split = codegen::Structured::try_priced_arrays(&source.graph, &source.outputs, text, opt, kernel.profile.as_ref())?;
+    // A raised inline frame cannot repair an exhausted split. Leave the
+    // direct CFG partitioner available when there is an inline layout.
+    if let Some(path) = ROOM.get() { remove(path); }
+    let (built, plan) = match split {
+        Ok(fit) => fit,
+        Err(_) if inline.is_some() => return None,
+        Err(why) => refuse_layout("array", format!("[array] {why}")),
+    };
     let (frames, sites) = plan.witness(&built, "").ok()?;
     let words = certificate()?;
     let count = plan.procedures.len();

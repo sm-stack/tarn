@@ -31,41 +31,40 @@ pub(super) fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usiz
 
 /// The tables that an ordered frame reads, right behind its code: each once,
 /// whole, before the image and the words that follow a deployed runtime.
-pub(super) fn append_tables(built: &mut Structured, low: &Lowered) -> Result<(), String> {
+pub(super) fn append_data(data: &mut Vec<u8>, relocs: &mut [RelocSite], low: &Lowered) -> Result<bool, String> {
     let tables = &low.tables;
     let framed = super::super::ops::framed_tables(low);
     let mut places: HashMap<usize, usize> = HashMap::new();
-    for site in &built.relocs {
+    for site in relocs.iter() {
         let RelocKind::RomTable(t) = site.kind else { continue };
         if places.contains_key(&t) { continue; }
         let table = tables.get(t).ok_or("missing table")?;
         let width = rom_width(table);
-        places.insert(t, built.data.len() + usize::from(framed));
+        places.insert(t, data.len() + usize::from(framed));
         for word in table {
-            if framed { built.data.push(0x5f + width as u8); }
-            built.data.extend(&word.to_be_bytes::<32>()[32 - width..]);
+            if framed { data.push(0x5f + width as u8); }
+            data.extend(&word.to_be_bytes::<32>()[32 - width..]);
         }
         // Complete the final stride, just as the next PUSH does inside the table.
-        if framed { built.data.push(0); }
+        if framed { data.push(0); }
     }
-    built.exact |= !places.is_empty();
-    let end = built.data.len();
-    for site in &mut built.relocs {
+    let end = data.len();
+    for site in relocs.iter_mut() {
         site.kind = match site.kind {
             RelocKind::RomTable(t) => RelocKind::CodeEnd(places[&t]),
             RelocKind::CodeEnd(offset) => RelocKind::CodeEnd(end + offset),
             kind => kind,
         };
     }
-    Ok(())
+    Ok(append_runs(data, relocs, low)? || !places.is_empty())
 }
 
 /// Pool only surviving runs. Move image references past the appended data,
 /// leaving existing table references relative to their original bases.
-pub(super) fn append_runs(built: &mut Structured, low: &Lowered) -> Result<(), String> {
-    let start = built.data.len();
+fn append_runs(data: &mut Vec<u8>, relocs: &mut [RelocSite], low: &Lowered) -> Result<bool, String> {
+    let start = data.len();
     let mut offsets = HashMap::new();
-    for site in &built.relocs {
+    for site in relocs.iter() {
         let RelocKind::InputRun { node, first, count } = site.kind else { continue };
         let Some(LOp::Effect(_, xs, _)) = low.ops.get(node) else { return Err("missing input run".into()) };
         let mut bytes = Vec::with_capacity(32 * count);
@@ -73,23 +72,22 @@ pub(super) fn append_runs(built: &mut Structured, low: &Lowered) -> Result<(), S
             let LOp::Num(v) = low.ops[id as usize] else { return Err("nonliteral input run".into()) };
             bytes.extend(v.to_be_bytes::<32>());
         }
-        let at = built.data.windows(bytes.len()).position(|w| w == bytes).unwrap_or_else(|| {
-            let base = built.data.len();
-            built.data.extend(bytes);
+        let at = data.windows(bytes.len()).position(|w| w == bytes).unwrap_or_else(|| {
+            let base = data.len();
+            data.extend(bytes);
             base
         });
         offsets.insert(site.kind, at);
     }
-    if offsets.is_empty() { return Ok(()); }
-    built.exact = true;
-    for site in &mut built.relocs {
+    if offsets.is_empty() { return Ok(false); }
+    for site in relocs {
         site.kind = match site.kind {
             RelocKind::InputRun { .. } => RelocKind::CodeEnd(offsets[&site.kind]),
-            RelocKind::CodeEnd(k) if k >= start => RelocKind::CodeEnd(k + built.data.len() - start),
+            RelocKind::CodeEnd(k) if k >= start => RelocKind::CodeEnd(k + data.len() - start),
             other => other,
         };
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) const COPY_PROLOGUE: [u8; 4] = [0x5b, 0x92, 0x91, 0x90];

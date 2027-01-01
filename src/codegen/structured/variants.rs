@@ -225,7 +225,13 @@ pub(super) fn emit_whole(frame: Frame<'_>, places: &Places, opt: &Options, base:
     let data = main.data.len() + functions.values().map(|f| f.built.data.len()).sum::<usize>();
     main.objects = opt.project && (opt.objects
         || !opt.allow_oversize && (size > crate::pack::CODE_LIMIT || size + data > 65536));
-    if !main.objects && !main.wide_offsets && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
+    if !main.objects && !main.wide_offsets && base.saturating_add(size).saturating_add(data) > 65536 {
+        if opt.region.is_some() && functions.is_empty() {
+            rom::append_data(&mut main.data, &mut main.relocs, low)?;
+            return Err(LayoutError::Unlinked { code: size, data: main.data.len() });
+        }
+        return Err("layout beyond PUSH2".into());
+    }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &mut functions {
         if main.wide_offsets && !main.objects {

@@ -339,6 +339,13 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
         && e.to_string().trim_end().lines().last().and_then(|line| line.strip_prefix(EXITED)) == Some("1")
 }
 
+/// The fast and full searches use the same returning array cuts. Only
+/// the final refusal counts, never a diagnostic from a discarded trial.
+fn retry_fast(e: &(dyn std::error::Error + 'static)) -> bool {
+    no_layout(e) && !e.to_string().lines().rev().filter(|l| !l.is_empty()).nth(1)
+        .is_some_and(|line| line.starts_with("[array] caller ") && line.contains(" B over the limit after all cuts ("))
+}
+
 /// Only a refused layout or a split that cannot fit is evidence for
 /// retrying the monolith. Never retry a crash, I/O or checker failure.
 fn split_refused(e: &(dyn std::error::Error + 'static)) -> bool {
@@ -1317,7 +1324,7 @@ impl Project {
         let mut layout = if self.fast {
             match self.lay_out(asked, &weights, Search::Fast, profile, native) {
                 Ok(done) if self.fits_monolith(done.1).is_ok() => done,
-                Err(why) if !no_layout(&*why) => return Err(why),
+                Err(why) if !retry_fast(&*why) => return Err(why),
                 _ => {
                     println!("  [fast] no fitting first layout. Searching all layouts before splitting.");
                     lay(Search::Scout)?
@@ -1750,6 +1757,18 @@ mod tests {
         assert_eq!(both(seven, Err(none), Err(none)), Err(none.into()));
         // A build for gas is never made for size.
         assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
+    }
+
+    #[test]
+    fn fast_does_not_repeat_an_exhausted_array_split() {
+        let retry = |reason: &str| {
+            let error: Box<dyn std::error::Error> = format!("{reason}\n{EXITED}1\n").into();
+            retry_fast(&*error)
+        };
+        let over = "[array] caller 43939 B over the limit after all cuts (9 candidates)";
+        assert!(!retry(over));
+        assert!(retry("no layout"));
+        assert!(retry(&format!("{over}\nother layout refused")));
     }
 
     #[test]

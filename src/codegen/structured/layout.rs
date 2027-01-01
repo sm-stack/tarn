@@ -1302,6 +1302,12 @@ pub(super) fn emit_laid_as(frame: Frame<'_>, places: &Places, opt: &Options, bas
         functions.values().map(|f| f.built.code.len() + f.built.data.len()).sum()
     } else { 0 };
     let wide = wide::widen(&mut e, following)?;
+    // A region call rules out PUSH3. Count the same data the linker
+    // would append, even when the first jump cannot be patched.
+    if !wide && opt.region.is_some() && e.fixups.iter().any(|&(_, label)| e.labels[label] > u16::MAX as usize) {
+        rom::append_data(&mut e.data, &mut e.relocs, low)?;
+        return Err(LayoutError::Unlinked { code: e.code.len(), data: e.data.len() });
+    }
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];

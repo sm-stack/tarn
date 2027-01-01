@@ -270,11 +270,11 @@ impl ArrayBody {
     }
 }
 
-fn unit(projection: &Projection, opt: &Options) -> Result<Structured, String> {
+fn unit(projection: &Projection, opt: &Options) -> Result<Structured, LayoutError> {
     scheduled_unit(projection, opt, &HashMap::new())
 }
 
-fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, String> {
+fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32, usize>) -> Result<Structured, LayoutError> {
     let Projection {
         graph,
         output: root,
@@ -319,7 +319,8 @@ fn scheduled_unit(projection: &Projection, opt: &Options, targets: &HashMap<u32,
             binder[at as usize] = source;
         }
     }
-    let mut built = Analysis::new(low).emit(&places, &options, 0)?;
+    let analysis = Analysis::new(low);
+    let mut built = emit_frame((&analysis).into(), &places, &options, 0)?;
     for slot in built.head_stacks.iter_mut().flatten() {
         *slot = binder.get(*slot as usize).copied().unwrap_or(u32::MAX);
     }
@@ -441,20 +442,21 @@ struct Layout {
     work: u128,
 }
 
+// Share the same emitted caller between maximum sharing and the cheaper
+// fit. Only the wrappers, not the arguments or the region, can differ.
 fn layout(
     graph: &FGraph,
     root: u32,
     calls: &[&Compiled],
     opt: &Options,
-    thrift: bool,
+    thrift_only: bool,
     rows: &[local::Site],
-) -> Result<Layout, String> {
-    let mut work = 0u128;
+) -> Result<Vec<Layout>, LayoutError> {
     let first = &calls.first().ok_or("missing array procedure")?.body;
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
-    let mut children = Vec::new();
     let mut gas = 0;
     let mut pos = 0;
+    let mut extra = 0;
     for call in calls {
         let c = &call.body;
         if c.fill != first.fill || c.skip < pos {
@@ -462,50 +464,53 @@ fn layout(
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
         gas = gas.max(call.gas);
-        let (child, paid) = call
-            .cheaper
-            .as_ref()
-            .filter(|_| thrift)
-            .map_or((&call.child, call.work), |(child, work)| (child, *work));
-        work = work.saturating_add(paid);
-        children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
+        extra += call.child.stub(0, first.base)?.len();
     }
-    let region = Callee {
-        args,
-        peak: (args + 1).max(7),
-        gas,
-    };
+    let region = Callee { args, peak: (args + 1).max(7), gas };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(graph, root, &bodies).ok_or("array result escapes its interval")?;
     let options = Options { region: Some(region), ..*opt };
+    #[cfg(test)]
+    EMISSIONS.set(EMISSIONS.get() + 1);
     let inline = unit(&parent, &options);
-    let mut extra = 0;
-    for (child, _) in &children {
-        extra += child.stub(0, first.base)?.len();
-    }
-    let size = |b: &Structured| b.code.len() + b.data.len() + extra + if b.data.is_empty() { 0 } else { 4 };
-    let wide = inline.as_ref().map_or(usize::MAX, size);
+    let size = |code, data| code + data + extra + if data == 0 { 0 } else { 4 };
+    let wide = match &inline {
+        Ok(b) => size(b.code.len(), b.data.len()),
+        Err(LayoutError::Unlinked { code, data }) => size(*code, *data),
+        Err(_) => usize::MAX,
+    };
     let local = (wide > opt.witness_limit).then(|| {
         local::layout(&parent.graph, parent.output, rows, Some(&parent), &options)
-    }).flatten().filter(|l| size(&l.built) <= opt.witness_limit);
-    let source = match &local {
-        Some(l) => &l.built,
-        None => inline.as_ref().map_err(|e| format!("caller: {e}"))?,
+    }).flatten().filter(|l| size(l.built.code.len(), l.built.data.len()) <= opt.witness_limit);
+    let (source, local_sites) = match local {
+        Some(l) => (l.built, Some(l.sites)),
+        None => match inline {
+            Ok(b) => (b, None),
+            Err(LayoutError::Unlinked { code, data }) => {
+                return Err(LayoutError::Unlinked { code: size(code, data) - data, data });
+            }
+            Err(e) => return Err(format!("caller: {e}").into()),
+        }
     };
     let mut at = source.calls.clone();
     at.sort_unstable();
-    if at
-        .iter()
-        .map(|&(_, i)| region::arity(i))
-        .ne(calls.iter().map(|c| Some(c.body.args.len())))
-    {
+    if at.iter().map(|&(_, i)| region::arity(i)).ne(calls.iter().map(|c| Some(c.body.args.len()))) {
         return Err("array argument mismatch".into());
     }
-    let (mut built, sites) = if let Some(local) = local {
-        (local.built, local.sites)
-    } else {
-        let mut built = inline.map_err(|e| format!("caller: {e}"))?;
-        let sites = if wide > opt.witness_limit {
+    let fit = |thrift| -> Result<Layout, LayoutError> {
+        let mut work = 0u128;
+        let mut children = Vec::new();
+        for call in calls {
+            let c = &call.body;
+            let (child, paid) = call.cheaper.as_ref().filter(|_| thrift)
+                .map_or((&call.child, call.work), |(child, work)| (child, *work));
+            work = work.saturating_add(paid);
+            children.push((child.clone(), (c.fill, c.skip, c.steps, c.args.clone())));
+        }
+        let mut built = source.clone();
+        let sites = if let Some(sites) = &local_sites {
+            sites.clone()
+        } else if wide > opt.witness_limit {
             let target = thrift.then(|| opt.witness_limit.saturating_sub(wide - built.code.len()));
             let (sites, paid) = built.share_returning(opt, target)?;
             work = work.saturating_add(paid);
@@ -513,15 +518,19 @@ fn layout(
         } else {
             Vec::new()
         };
-        (built, sites)
+        let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
+        Ok(Layout { caller: built, plan, wide, work })
     };
-    let plan = Placement::arrays(&mut built, sites, children, first.base, opt.witness_limit)?;
-    Ok(Layout {
-        caller: built,
-        plan,
-        wide,
-        work,
-    })
+    let mut choices = vec![fit(thrift_only)?];
+    if !thrift_only {
+        if let Ok(other) = fit(true) { choices.push(other); }
+    }
+    Ok(choices)
+}
+
+#[cfg(test)]
+thread_local! {
+    static EMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -531,7 +540,8 @@ fn deploy(
     calls: &[&Compiled],
     opt: &Options,
 ) -> Result<(Structured, Placement), String> {
-    layout(graph, root, calls, opt, false, &[]).map(|l| (l.caller, l.plan))
+    let l = layout(graph, root, calls, opt, false, &[])?.remove(0);
+    Ok((l.caller, l.plan))
 }
 
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
@@ -643,6 +653,16 @@ impl Structured {
         opt: &Options,
         profile: Option<&HeatProfile>,
     ) -> Option<(Self, Placement)> {
+        Self::try_priced_arrays(graph, outputs, text, opt, profile).and_then(Result::ok)
+    }
+
+    pub fn try_priced_arrays(
+        graph: &FGraph,
+        outputs: &[u32],
+        text: &str,
+        opt: &Options,
+        profile: Option<&HeatProfile>,
+    ) -> Option<Result<(Self, Placement), String>> {
         let &[root] = outputs else { return None };
         if !graph.loops.is_empty() || !text.lines().any(|s| s.starts_with("PROC ARRAY ")) {
             return None;
@@ -711,11 +731,16 @@ impl Structured {
                 left = left.saturating_sub(ready.wide.saturating_sub(stub));
             } else {
                 match layout(graph, root, &calls, opt, false, &rows) {
-                    Ok(fit) => {
-                        left = fit.wide.saturating_sub(opt.witness_limit);
-                        first = Some((fill, kept.len() + 1, fit));
+                    Ok(fits) => {
+                        left = fits[0].wide.saturating_sub(opt.witness_limit);
+                        first = Some((fill, kept.len() + 1, fits));
                     }
-                    Err(why) => log(&why),
+                    Err(e @ LayoutError::Unlinked { code, data }) => {
+                        log(&e.to_string());
+                        left = (code + data).saturating_sub(opt.witness_limit);
+                        first = Some((fill, kept.len() + 1, Vec::new()));
+                    }
+                    Err(why) => log(&why.to_string()),
                 }
             }
             kept.push(ready);
@@ -723,19 +748,23 @@ impl Structured {
                 break;
             }
         }
-        let (fill, n, fit) = first?;
-        // Three candidates: the first fit, the same cuts with less
-        // sharing, and enough extra cuts for a wide caller. No search
-        // over subsets of updates or over combinations of child layouts.
-        let mut choices = vec![fit];
-        for end in [n, kept.len()] {
-            let mut calls: Vec<_> = kept[..end].iter().filter(|k| k.body.fill == fill).collect();
-            calls.sort_by_key(|k| k.body.skip);
-            if let Ok(other) = layout(graph, root, &calls, opt, true, &rows) {
-                choices.push(other);
-            }
-            if n == kept.len() {
-                break;
+        let (fill, n, mut choices) = first?;
+        let mut calls: Vec<_> = kept.iter().filter(|k| k.body.fill == fill).collect();
+        calls.sort_by_key(|k| k.body.skip);
+        let over = |bytes| format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len());
+        if choices.is_empty() && left > 0 {
+            return Some(Err(over(left)));
+        }
+        if kept.len() != n {
+            // If we already have a deployment, try to spend less on
+            // sharing. Otherwise this is the first potentially linkable fit.
+            match layout(graph, root, &calls, opt, !choices.is_empty(), &rows) {
+                Ok(fits) => choices.extend(fits),
+                Err(LayoutError::Unlinked { code, data }) if choices.is_empty() => {
+                    return Some(Err(over((code + data).saturating_sub(opt.witness_limit))));
+                }
+                Err(why) if choices.is_empty() => return Some(Err(why.to_string())),
+                Err(_) => {}
             }
         }
         let cases = profile.map(HeatProfile::cases).unwrap_or_default();
@@ -750,7 +779,7 @@ impl Structured {
             }
             price
         })?;
-        Some((best.caller, best.plan))
+        Some(Ok((best.caller, best.plan)))
     }
 }
 
@@ -771,6 +800,23 @@ mod tests {
     fn automatic(graph: &str) -> Option<(Structured, Placement)> {
         let src = crate::graph::parse(graph);
         Structured::array_procedure(&src.graph, &src.outputs, graph, &options())
+    }
+
+    mod wide {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stress/wide/mod.rs"));
+    }
+
+    #[test]
+    fn an_unlinkable_caller_counts_all_cuts_without_repeated_emission() {
+        for (words, table, expected) in [(1900, 2, 43_939), (0, 65_536, 41_101)] {
+            let text = wide::graph(words, table);
+            let src = crate::graph::parse(&text);
+            EMISSIONS.set(0);
+            let answer = Structured::try_priced_arrays(&src.graph, &src.outputs, &text, &options(), None);
+            let why = answer.unwrap().err().expect("the tail cannot fit");
+            assert_eq!(EMISSIONS.get(), 1);
+            assert_eq!(why, format!("caller {expected} B over the limit after all cuts (9 candidates)"));
+        }
     }
 
     #[test]
