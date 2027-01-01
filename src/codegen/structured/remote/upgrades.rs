@@ -75,7 +75,37 @@ enum Item {
     Table(usize),
 }
 
+impl Table {
+    // Replace PUSH offset and PUSH20 address with a fixed PUSH2.
+    fn reduction(&self) -> usize {
+        21 + push_bytes(U256::from(self.off)).len() - 3
+    }
+}
+
 impl Packing<'_> {
+    // All strictly shrinking tables together pay for the shared INVALID
+    // separator. Once it is paid, equal-size copies are free too.
+    pub(super) fn compact(&self, live: &BTreeSet<usize>) -> Upgrades {
+        let mut savings = BTreeMap::<usize, usize>::new();
+        for &pc in live {
+            for (_, t) in self.tables.range(pc..self.graph.blocks[&pc].end) {
+                *savings.entry(t.base).or_default() += t.reduction();
+            }
+        }
+        let mut picks = Upgrades::default();
+        if savings
+            .iter()
+            .any(|(base, saved)| *saved > self.extents[base])
+        {
+            picks.local.extend(
+                savings
+                    .into_iter()
+                    .filter_map(|(base, saved)| (saved >= self.extents[&base]).then_some(base)),
+            );
+        }
+        picks
+    }
+
     pub(super) fn choose(
         &self,
         page: &Page,
@@ -84,7 +114,10 @@ impl Packing<'_> {
         opt: &Options,
         totals: &mut Totals,
     ) -> Result<Upgrades, String> {
-        let mut picks = Upgrades::default();
+        let mut picks = Upgrades {
+            local: page.local.clone(),
+            ..Upgrades::default()
+        };
         let mut offers = Vec::new();
         let mut reads = BTreeMap::<usize, (u64, usize)>::new();
         let mut cost = 0u64;
@@ -109,7 +142,7 @@ impl Packing<'_> {
                     // EXTCODECOPY replaces the 3-gas CODECOPY and adds
                     // a PUSH20. Cold surcharges are counted per account.
                     *gas = gas.saturating_add(visits.saturating_mul(100));
-                    *saved += 21 + push_bytes(U256::from(t.off)).len() - 3;
+                    *saved += t.reduction();
                     pc = after + 3;
                     continue;
                 }
@@ -138,12 +171,11 @@ impl Packing<'_> {
             }
         }
         for (base, (gas, saved)) in reads {
+            if picks.local.contains(&base) {
+                continue;
+            }
             cost = cost.saturating_add(gas);
-            offer(
-                Item::Table(base),
-                gas,
-                self.extents[&base].saturating_sub(saved),
-            );
+            offer(Item::Table(base), gas, self.extents[&base] - saved);
         }
         // Compare ratios without rounding the cheaper choices to zero.
         offers.sort_by(|a, b| match (a.2, b.2) {

@@ -195,12 +195,13 @@ use evmrun::Address;
 
 /// An untrusted proposal. The program counters give the checker a correspondence
 /// between instructions in the single ordered witness and in this account.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Page {
     pub entry: usize,
     pub input: usize,
     pub code: Vec<u8>,
     pub locations: BTreeMap<usize, usize>,
+    local: BTreeSet<usize>,
     // Flat half-open ranges, local starts and entry heights. The checker
     // derives the interior boundaries and validates each incoming edge.
     blocks: Vec<(usize, usize, usize, Option<usize>)>,
@@ -517,14 +518,13 @@ impl Packing<'_> {
     ) -> Result<Option<Vec<Page>>, String> {
         let mut pages = Vec::new();
         let mut stop = None;
-        let compact = Upgrades::default();
         while !starts.is_empty() {
             if pages.len() == count {
                 return Ok(None);
             }
             let mut best = None;
             for (i, &entry) in starts.iter().enumerate().rev() {
-                if let Some(page) = self.page(entry, stop, Address::ZERO, cap, &compact)? {
+                if let Some(page) = self.page(entry, stop, Address::ZERO, cap, None)? {
                     best = Some((i, page));
                 } else if best.is_some() {
                     break;
@@ -541,25 +541,82 @@ impl Packing<'_> {
         Ok(Some(pages))
     }
 
-    fn balanced(&self, starts: &[usize], limit: usize) -> Result<Vec<Page>, String> {
+    // Lower the cap once for each page count. When the largest
+    // indivisible region fixes the cap, the greedy count can skip P+1.
+    fn balanced(
+        &self,
+        starts: &[usize],
+        limit: usize,
+    ) -> Result<(Vec<Page>, Option<Vec<Page>>), String> {
         let mut best = self
             .partition(starts, limit, usize::MAX)?
             .ok_or("no complete ordered region fits")?;
-        if best.len() == 1 {
-            return Ok(best);
-        }
-        let (mut lo, mut hi) = (0, limit);
-        while lo + 1 < hi {
-            let cap = (hi + lo) / 2;
-            match self.partition(starts, cap, best.len())? {
-                Some(pages) if pages.len() == best.len() => {
-                    best = pages;
-                    hi = cap;
+        let count = best.len();
+        let mut hi = limit;
+        if count > 1 {
+            let mut lo = 0;
+            while lo + 1 < hi {
+                let cap = (hi + lo) / 2;
+                match self.partition(starts, cap, count)? {
+                    Some(pages) if pages.len() == count => {
+                        best = pages;
+                        hi = cap;
+                    }
+                    _ => lo = cap,
                 }
-                _ => lo = cap,
+            }
+        } else {
+            hi = best[0].code.len();
+        }
+        let mut extra = None;
+        if starts.len() > count && !(self.tables.is_empty() && self.short.is_empty()) {
+            let mut lo = 0;
+            while lo + 1 < hi {
+                let cap = (hi + lo) / 2;
+                match self.partition(starts, cap, count + 1) {
+                    Ok(Some(pages)) => {
+                        if pages.len() == count + 1 {
+                            extra = Some(pages);
+                        }
+                        hi = cap;
+                    }
+                    _ => lo = cap,
+                }
+            }
+            if extra.is_none() {
+                extra = self.split_largest(starts, &best, limit);
             }
         }
-        Ok(best)
+        Ok((best, extra))
+    }
+
+    // Try the middle boundary of each splittable page, largest first.
+    // Rebuild only the two halves. Backward linking handles their callers.
+    fn split_largest(&self, starts: &[usize], pages: &[Page], limit: usize) -> Option<Vec<Page>> {
+        let mut order: Vec<_> = (0..pages.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(pages[i].code.len()));
+        for i in order {
+            let start = pages[i].entry;
+            let end = pages.get(i + 1).map(|page| page.entry);
+            let from = starts.iter().position(|&p| p == start)?;
+            let to = end
+                .and_then(|e| starts.iter().position(|&p| p == e))
+                .unwrap_or(starts.len());
+            if to <= from + 1 {
+                continue;
+            }
+            let mid = starts[(from + to) / 2];
+            let Ok(Some(left)) = self.page(start, Some(mid), Address::ZERO, limit, None) else {
+                continue;
+            };
+            let Ok(Some(right)) = self.page(mid, end, Address::ZERO, limit, None) else {
+                continue;
+            };
+            let mut split = pages.to_vec();
+            split.splice(i..=i, [left, right]);
+            return Some(split);
+        }
+        None
     }
 
     fn page(
@@ -568,10 +625,18 @@ impl Packing<'_> {
         stop: Option<usize>,
         to: Address,
         limit: usize,
-        picks: &Upgrades,
+        picks: Option<&Upgrades>,
     ) -> Result<Option<Page>, String> {
         let g = &self.graph;
         let live = g.reach(entry, stop);
+        let compact;
+        let picks = match picks {
+            Some(picks) => picks,
+            None => {
+                compact = self.compact(&live);
+                &compact
+            }
+        };
         let mut code = vec![];
         let mut locations = BTreeMap::new();
         let mut blocks = vec![];
@@ -701,6 +766,7 @@ impl Packing<'_> {
             input,
             code,
             locations,
+            local: picks.local.clone(),
             blocks,
         }))
     }
@@ -887,42 +953,96 @@ fn pack_frame(
         short,
     };
     let freq = packing.graph.frequencies(heat);
-    let mut pages = packing.balanced(&starts, limit)?;
-    let mut totals = Totals::default();
-    let mut to = Address::ZERO;
-    let mut stop = None;
-    for page in pages.iter_mut().rev() {
-        let picks = packing.choose(page, limit, &freq, opt, &mut totals)?;
-        *page = packing
-            .page(page.entry, stop, to, limit, &picks)?
-            .ok_or("upgrades exceeded page budget")?;
-        to = address(&page.code)?;
-        stop = Some(page.entry);
-    }
-    for (i, page) in pages.iter().skip(1).enumerate() {
-        totals.overhead =
-            totals
-                .overhead
-                .saturating_add(upgrades::forwarding(mem, page.input, calldata, i == 0));
-    }
-    let mut used = Vec::new();
-    for image in images {
-        if totals.external.contains(&address(&image)?) {
-            used.push(image);
+    let (pages, extra) = packing.balanced(&starts, limit)?;
+    let link = |mut pages: Vec<Page>| -> Result<_, String> {
+        let mut totals = Totals::default();
+        let mut to = Address::ZERO;
+        let mut stop = None;
+        for page in pages.iter_mut().rev() {
+            let picks = packing.choose(page, limit, &freq, opt, &mut totals)?;
+            *page = packing
+                .page(page.entry, stop, to, limit, Some(&picks))?
+                .ok_or("upgrades exceeded page budget")?;
+            to = address(&page.code)?;
+            stop = Some(page.entry);
+        }
+        for (i, page) in pages.iter().skip(1).enumerate() {
+            totals.overhead = totals.overhead.saturating_add(upgrades::forwarding(
+                mem,
+                page.input,
+                calldata,
+                i == 0,
+            ));
+        }
+        let mut tables = Vec::new();
+        for image in &images {
+            if totals.external.contains(&address(image)?) {
+                tables.push(image.clone());
+            }
+        }
+        let accounts = Accounts {
+            base: mem,
+            witness: vec![],
+            pages,
+            tables,
+            overhead: totals.overhead,
+        };
+        // The flat frame cost is common to both candidates.
+        let (gas, bytes) = accounts.packed_cost(0);
+        let price = if opt.small {
+            bytes as u128
+        } else {
+            super::Objective::gas(opt).total(bytes, 1, gas.into())
+        };
+        if std::env::var_os("TARN_TIME").is_some() {
+            println!(
+                "  [page price] {} pages, {bytes} bytes, {gas} extra gas, price {price}",
+                accounts.pages.len()
+            );
+        }
+        Ok((price, accounts, totals))
+    };
+    let mut best = link(pages)?;
+    if let Some(more) = extra {
+        if let Ok(candidate) = link(more) {
+            if candidate.0 < best.0 {
+                best = candidate;
+            }
         }
     }
+    let (_, mut accounts, totals) = best;
     if std::env::var_os("TARN_TIME").is_some() {
         println!("  [packing] {} pages, {}/{} literals restored, {} local tables, {} external accounts, {} extra gas",
-            pages.len(),totals.plain,totals.shortened,totals.local,used.len(),totals.overhead);
+            accounts.pages.len(), totals.plain, totals.shortened, totals.local, accounts.tables.len(), totals.overhead);
     }
-    let witness = witness(&packing.graph, code, data, refs, &mut pages, mem, copy)?;
-    Ok(Accounts {
-        base: mem,
-        witness,
-        pages,
-        tables: used,
-        overhead: totals.overhead,
-    })
+    accounts.witness = witness(
+        &packing.graph,
+        code,
+        data,
+        refs,
+        &mut accounts.pages,
+        mem,
+        copy,
+    )?;
+    Ok(accounts)
+}
+
+impl Accounts {
+    /// The first access to a successor pays for a cold STATICCALL. Each
+    /// ROM account's first EXTCODECOPY pays the cold minus warm difference.
+    pub fn packed_cost(&self, frame: u64) -> (u64, usize) {
+        let bytes = self.pages.iter().map(|p| p.code.len()).sum::<usize>()
+            + self.tables.iter().map(Vec::len).sum::<usize>();
+        let calls = (self.pages.len().saturating_sub(1) as u64).saturating_mul(2600);
+        let cold = (self.tables.len() as u64).saturating_mul(2500);
+        (
+            frame
+                .saturating_add(self.overhead)
+                .saturating_add(calls)
+                .saturating_add(cold),
+            bytes,
+        )
+    }
 }
 
 impl Structured {
@@ -1076,7 +1196,7 @@ mod tests {
             .partition(&starts, 220, usize::MAX)
             .unwrap()
             .unwrap();
-        let pages = packing.balanced(&starts, 220).unwrap();
+        let (pages, _) = packing.balanced(&starts, 220).unwrap();
         assert_eq!(pages.len(), greedy.len());
         let peak = |pages: &[Page]| pages.iter().map(|p| p.code.len()).max().unwrap();
         assert!(peak(&pages) < peak(&greedy));
@@ -1274,6 +1394,90 @@ mod tests {
         assert_eq!(tight.pages.len(), 1);
         assert_eq!(tight.overhead, 240);
         assert_eq!(tight.pages[0].code, cold.pages[0].code);
+    }
+
+    #[test]
+    fn another_page_has_to_pay_for_its_transfer() {
+        let mut code = [0x5f, 0x50].repeat(70);
+        let head = code.len();
+        code.extend([0x5b, 0x60, 32, 0x5f, 0x61, 0, 0, 0x01, 0x5f, 0x39]);
+        code.extend([0x36, 0x61, 0, head as u8, 0x57, 0x60, 32, 0x5f, 0xf3]);
+        code[head + 6] = code.len() as u8;
+        let opt = Options {
+            runs: 100,
+            byte_gas: 1,
+            ..Options::default()
+        };
+        let pack = |trips| {
+            pack_frame(
+                &loop_heat(1, head, trips),
+                &opt,
+                0,
+                &code,
+                &[7; 90],
+                &[(head + 5, 0)],
+                32,
+                0,
+                220,
+            )
+            .unwrap()
+        };
+        let cold = pack(1);
+        assert_eq!((cold.pages.len(), cold.tables.len()), (1, 1));
+        let hot = pack(100);
+        assert_eq!((hot.pages.len(), hot.tables.len()), (2, 0));
+        assert!(hot.pages.iter().all(|p| p.code.len() <= 220));
+        for layout in [&cold, &hot] {
+            let result = world(layout).call(&[]);
+            assert_eq!(result.error, None);
+            assert_eq!(result.output, vec![7; 32]);
+        }
+    }
+
+    #[test]
+    fn compact_table_savings_fund_other_upgrades() {
+        let mut code = [0x60, 32, 0x5f, 0x61, 0, 0, 0x01, 0x5f, 0x39].repeat(3);
+        code.extend(push_bytes((U256::from(3) << 120) + U256::from(1)));
+        code.extend([0x50, 0x60, 32, 0x5f, 0xf3]);
+        let refs = [(4, 0), (13, 0), (22, 0)];
+        for &(at, _) in &refs {
+            code[at + 1] = code.len() as u8;
+        }
+        let pack = |len, limit, small| {
+            let opt = Options {
+                small,
+                runs: 10,
+                byte_gas: 1,
+                ..Options::default()
+            };
+            pack_frame(
+                &Heat::default(),
+                &opt,
+                0,
+                &code,
+                &vec![7; len],
+                &refs,
+                32,
+                0,
+                limit,
+            )
+            .unwrap()
+        };
+        // Three external reads cost 60 extra bytes. A single-byte table
+        // uses 33 with padding and separator, freeing room for PUSH16.
+        let hot = pack(1, code.len() + 33, false);
+        assert_eq!(hot.pages[0].code.len(), code.len() + 33);
+        assert_eq!(hot.pages[0].code[27], 0x6f);
+        assert!(hot.tables.is_empty());
+        assert_eq!(hot.overhead, 0);
+        assert_eq!(
+            world(&hot).call(&[]).output,
+            evmrun::World::new(&hot.witness).call(&[]).output
+        );
+        // Exactly neutral, including the separator, even in size mode.
+        let neutral = pack(28, code.len() + 60, true);
+        assert!(neutral.tables.is_empty());
+        assert_eq!(neutral.overhead, 12);
     }
 
     #[test]

@@ -1176,15 +1176,6 @@ fn repeated_anchors_belong_to_the_same_fill() {
     assert!(independent_fills("PROC ARRAY 1 4\nPROC ARRAY 2 1\n"));
 }
 
-fn packed_cost(frame: u64, accounts: &codegen::Accounts) -> (u64, usize) {
-    let bytes = accounts.pages.iter().map(|p| p.code.len()).sum::<usize>()
-        + accounts.tables.iter().map(Vec::len).sum::<usize>();
-    // The first EXTCODECOPY from each table also warms a cold account.
-    let warm = frame.saturating_add(accounts.overhead);
-    let cold = (accounts.tables.len() as u64).saturating_mul(2500);
-    (deployed_gas(warm, accounts.pages.len().saturating_sub(1)).saturating_add(cold), bytes)
-}
-
 // Compare complete deployments. Only a successfully partitioned oversized
 // frame is a possible incumbent. Its proof input is not deployed code.
 fn prefer_split(split: (u64, usize), flat: (u64, usize), opt: &codegen::Options) -> bool {
@@ -1198,7 +1189,7 @@ fn returning_calls_must_pay_for_their_entire_deployment() {
     let tables = codegen::Accounts {
         base: 0, witness: vec![], pages: vec![], overhead: 380, tables: vec![vec![0; 40], vec![0; 60]],
     };
-    assert_eq!(packed_cost(1000, &tables), (6380, 100));
+    assert_eq!(tables.packed_cost(1000), (6380, 100));
     assert!(prefer_split((1200, 600), (deployed_gas(1000, 1), 900), &opt));
     assert!(!prefer_split((1200, 600), (1000, 900), &opt));
     assert!(!prefer_split((900, 1200), (1000, 900), &opt));
@@ -1668,7 +1659,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 } else {
                     partition = opt.remote_frame.and_then(|base|
                         old.remote_regions(base, opt, kernel.profile.as_ref()).ok());
-                    partition.as_ref().map(|a| packed_cost(old.deployment_gas(), a))
+                    partition.as_ref().map(|a| a.packed_cost(old.deployment_gas()))
                 };
                 if let Some(flat) = flat {
                     let split = candidate.deployment.as_ref().map_or_else(
@@ -1778,7 +1769,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     } else if pack {
         let accounts = partition.unwrap_or_else(|| built.remote_regions(opt.remote_frame.unwrap(), opt, kernel.profile.as_ref())
             .unwrap_or_else(|why| refuse_layout("pack", format!("cannot partition the ordered frame: {why}"))));
-        deployed = packed_cost(built.deployment_gas(), &accounts);
+        deployed = accounts.packed_cost(built.deployment_gas());
         let pages: Vec<_> = accounts.pages.iter().map(|p| {
             (p.entry, p.locations[&p.entry], p.input, to_hex(&p.code), p.boundaries())
         }).collect();
