@@ -443,6 +443,23 @@ struct Compiled {
 }
 
 impl ArrayBody {
+    /// Upper bound on the caller data removed with this interval.
+    /// Count a table at most once within the cut, even inside loops.
+    fn table_bytes(&self) -> usize {
+        let graph = &self.child.graph;
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0;
+        for node in &graph.nodes {
+            if let FNode::Effect(Data(id), ..) = node {
+                if seen.insert(*id) {
+                    let words = &graph.tables[*id as usize];
+                    bytes += words.len() * rom_width(words);
+                }
+            }
+        }
+        bytes
+    }
+
     #[cfg(test)]
     fn compile(self, opt: &Options) -> Result<Compiled, String> {
         self.compile_with(opt, &[])
@@ -510,6 +527,12 @@ struct Layout {
     work: u128,
 }
 
+fn stub_bytes(calls: &[&Compiled], base: usize) -> Result<usize, String> {
+    Placement::array_stub_bytes(calls.iter().map(|c| {
+        (&c.child, c.body.fill, c.body.skip, c.body.steps)
+    }), base)
+}
+
 // Share the same emitted caller between maximum sharing and the cheaper
 // fit. Only the wrappers, not the arguments or the region, can differ.
 fn layout(
@@ -524,7 +547,6 @@ fn layout(
     let args = calls.iter().map(|c| c.body.args.len()).max().unwrap_or(0);
     let mut gas = 0;
     let mut pos = 0;
-    let mut extra = 0;
     for call in calls {
         let c = &call.body;
         if c.fill != first.fill || c.skip < pos {
@@ -532,8 +554,8 @@ fn layout(
         }
         pos = c.skip.checked_add(c.steps).ok_or("invalid interval")?;
         gas = gas.max(call.gas);
-        extra += call.child.stub(0, first.base)?.len();
     }
+    let extra = stub_bytes(calls, first.base)?;
     let region = Callee { args, peak: (args + 1).max(7), gas };
     let bodies: Vec<_> = calls.iter().map(|c| &c.body).collect();
     let parent = caller(view, &bodies).ok_or("array result escapes its interval")?;
@@ -774,34 +796,59 @@ impl Structured {
         }
         let steps = spine(graph, root)?;
         let rows = local::Site::read(text);
+        // A placement uses one buffer. Try buffers in order of their
+        // highest-ranked span, with independent cuts and failure state.
+        let mut groups: Vec<Vec<Candidate>> = Vec::new();
+        let mut indices = HashMap::new();
+        for c in candidates(graph, &steps, text) {
+            let i = *indices.entry(c.fill).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[i].push(c);
+        }
+        let mut failure = None;
+        let mut exhausted = true;
+        for group in groups {
+            match Self::try_fill(graph, &steps, view, group, opt, profile, &rows) {
+                Some(Ok(fit)) => return Some(Ok(fit)),
+                Some(Err(why)) => {
+                    if failure.is_none() || !why.measured { failure = Some(why); }
+                }
+                None => exhausted = false,
+            }
+        }
+        let mut failure = failure?;
+        failure.measured &= exhausted;
+        Some(Err(failure))
+    }
+
+    fn try_fill(
+        graph: &FGraph, steps: &[Step], view: Caller<'_>, group: Vec<Candidate>,
+        opt: &Options, profile: Option<&HeatProfile>, rows: &[local::Site],
+    ) -> Option<Result<(Self, Placement), ArrayFailure>> {
         let mut kept = Vec::<Compiled>::new();
         let mut tried = BTreeSet::new();
-        let mut first: Option<(u32, usize, Vec<Layout>)> = None;
+        let mut first: Option<(usize, Vec<Layout>)> = None;
         let mut left = 0usize;
-        for c in candidates(graph, &steps, text) {
-            if first
-                .as_ref()
-                .is_some_and(|&(fill, _, _)| steps[c.fill].id != fill)
-            {
-                continue;
-            }
+        let mut data_left = 0usize;
+        let mut stubs = 0usize;
+        for c in group {
             // Bound the search per source run, so one unschedulable
             // loop cannot consume the budget of every other interval.
             // A failed combined child must not exclude its suffix once
             // the preceding update has a body of its own. Only one such
             // adjacent retry is possible for each endpoint.
-            let adjacent = kept.iter().any(|k| k.body.fill == steps[c.fill].id
-                && k.body.skip + k.body.steps == c.skip);
+            let adjacent = kept.iter().any(|k| k.body.skip + k.body.steps == c.skip);
             if tried.contains(&(c.end, adjacent))
                 || kept.iter().any(|k| {
-                    k.body.fill == steps[c.fill].id
-                        && k.body.before < steps[c.end - 1].id
+                    k.body.before < steps[c.end - 1].id
                         && steps[c.start - 1].id < k.body.last
                 })
             {
                 continue;
             }
-            let Some(body) = ArrayBody::extract(graph, &steps, &c) else {
+            let Some(body) = ArrayBody::extract(graph, steps, &c) else {
                 continue;
             };
             if caller(view, &[&body]).is_none() {
@@ -816,57 +863,69 @@ impl Structured {
                     println!("  [array] fill {fill}, {skip}+{size}: {why}");
                 }
             };
-            let ready = match body.compile_with(opt, &rows) {
+            let ready = match body.compile_with(opt, rows) {
                 Ok(r) => r,
                 Err(why) => {
                     log(&why);
                     continue;
                 }
             };
-            let mut calls: Vec<_> = kept.iter().filter(|k| k.body.fill == fill).collect();
+            let mut calls: Vec<_> = kept.iter().collect();
             if calls.iter().any(|k| k.child.code == ready.child.code) {
                 continue;
             }
             calls.push(&ready);
             calls.sort_by_key(|c| c.body.skip);
-            if first.is_some() {
-                // A child leaves a stub behind. Count only bytes of the
-                // wide body, as other accounts may still need its tables.
-                let stub = ready.child.stub(0, ready.body.base).ok()?.len();
-                left = left.saturating_sub(ready.wide.saturating_sub(stub));
+            let bytes = stub_bytes(&calls, ready.body.base).ok()?;
+            let mut probe = first.is_none();
+            if let Some((_, fits)) = &first {
+                // Inserting a call can change reuse at its successor too.
+                let stub = bytes.saturating_sub(stubs);
+                // Credit every table this cut could remove. A shared table
+                // can only trigger an extra probe, never a false refusal.
+                // As soon as the remaining data could fit, measure before
+                // another small update can add an unaffordable stub.
+                let tables = ready.body.table_bytes();
+                left = left.saturating_sub((ready.wide + tables).saturating_sub(stub));
+                data_left = data_left.saturating_sub(tables);
+                probe = fits.is_empty() && (left == 0 || (tables > 0 && data_left <= opt.witness_limit));
             }
-            // A zero estimate can still be optimistic. If the caller
-            // cannot link, reset the estimate and keep trying later cuts.
-            if first.is_none() || (left == 0 && first.as_ref().is_some_and(|(_, _, fits)| fits.is_empty())) {
-                match layout(view, &calls, opt, None, false, &rows) {
+            stubs = bytes;
+            if probe {
+                match layout(view, &calls, opt, None, false, rows) {
                     Ok(fits) => {
                         left = fits[0].wide.saturating_sub(opt.witness_limit);
-                        first = Some((fill, kept.len() + 1, fits));
+                        first = Some((kept.len() + 1, fits));
                     }
                     Err(e @ LayoutError::Unlinked { code, data }) => {
                         log(&e.to_string());
                         left = (code + data).saturating_sub(opt.witness_limit);
-                        first = Some((fill, kept.len() + 1, Vec::new()));
+                        data_left = data;
+                        first = Some((kept.len() + 1, Vec::new()));
                     }
-                    Err(why) => log(&why.to_string()),
+                    Err(why) => {
+                        // Without a fresh size, try the next cut directly.
+                        log(&why.to_string());
+                        left = 0;
+                    }
                 }
             }
             kept.push(ready);
-            if left == 0 && first.as_ref().is_some_and(|(_, _, fits)| !fits.is_empty()) {
+            if left == 0 && first.as_ref().is_some_and(|(_, fits)| !fits.is_empty()) {
                 break;
             }
         }
-        let (fill, n, mut choices) = first?;
-        let mut calls: Vec<_> = kept.iter().filter(|k| k.body.fill == fill).collect();
+        let (n, mut choices) = first?;
+        let mut calls: Vec<_> = kept.iter().collect();
         calls.sort_by_key(|k| k.body.skip);
         let over = |bytes| ArrayFailure {
             measured: true,
             reason: format!("caller {bytes} B over the limit after all cuts ({} candidates)", calls.len()),
         };
-        // Estimates omit tables private to a child and changes to stack
-        // traffic. Always measure the last set of cuts before rejecting it.
+        // Only the last measured caller can confirm exhaustion. Stack
+        // traffic and table ownership may have changed after the last probe.
         if kept.len() != n && (choices.is_empty() || left == 0) {
-            match layout(view, &calls, opt, None, !choices.is_empty(), &rows) {
+            match layout(view, &calls, opt, None, !choices.is_empty(), rows) {
                 Ok(fits) => choices.extend(fits),
                 Err(LayoutError::Unlinked { code, data }) if choices.is_empty() => {
                     return Some(Err(over((code + data).saturating_sub(opt.witness_limit))));
@@ -898,16 +957,16 @@ impl Structured {
         // both fits and actually costs less on the declared workload.
         if let Some(old) = best.original.as_deref().filter(|_| !cases.is_empty() && !opt.small) {
             let selected = if best.plan.procedures.len() == calls.len() { kept.len() } else { n };
-            let mut selected: Vec<_> = kept[..selected].iter().filter(|k| k.body.fill == fill).collect();
+            let mut selected: Vec<_> = kept[..selected].iter().collect();
             selected.sort_by_key(|c| c.body.skip);
             let others: Vec<_> = selected.iter().map(|c| {
                 let frame = cheaper(&c.body.child, opt, c.cost?)?;
-                c.body.clone().wrap(opt, &rows, Ok(frame)).ok()
+                c.body.clone().wrap(opt, rows, Ok(frame)).ok()
             }).collect();
             for (call, other) in selected.iter_mut().zip(&others) {
                 if let Some(new) = other { *call = new; }
             }
-            if let Ok(fits) = layout(view, &selected, opt, Some(old), false, &rows) {
+            if let Ok(fits) = layout(view, &selected, opt, Some(old), false, rows) {
                 for fit in fits {
                     if less_gas(opt, &fit.plan, &best.plan, &cases) { best = fit; }
                 }
@@ -986,27 +1045,103 @@ mod tests {
         }
     }
 
-    #[test]
-    fn private_tables_can_make_an_unlinkable_caller_fit() {
+    // Four independent tables. After the first cut their remaining
+    // 67,200 bytes alone exceed PUSH2. Each stub costs more than its Put.
+    fn private_tables(two_buffers: bool, updates: usize) -> String {
         use std::fmt::Write;
         let mut text = String::from("U 1\nU 60\neffect Open(96) -\neffect ZeroWords 2 0 1\nW 0\n");
         let mut sites = String::new();
-        let mut prev = 3;
-        // After the first cut the remaining tables alone exceed PUSH2.
-        // None of the tiny code bodies saves as much as a call stub.
+        let (fill, base) = if two_buffers {
+            // This interval has the highest weight and is tried first.
+            text += "effect Peek 3 1\nwadd 5 4\neffect Put 5 1 6\nU 80\neffect ZeroWords 7 0 8\n";
+            sites += "PROC ARRAY 3 2\n";
+            (9, 8)
+        } else {
+            (3, 1)
+        };
+        let mut prev = fill;
+        let mut next = fill.max(4) + 1;
         for i in 0..4 {
             let table = vec![(U256::MAX - U256::from(i)).to_string(); 700].join(",");
-            let read = 5 + 2*i;
-            writeln!(text, "effect Data({table}) {prev} 4\neffect Put {read} 1 {read}").unwrap();
-            writeln!(sites, "PROC ARRAY 3 2 {} {read}", 2*i).unwrap();
-            prev = read + 1;
+            writeln!(text, "effect Data({table}) {prev} 4\neffect Put {next} {base} {next}").unwrap();
+            writeln!(sites, "PROC ARRAY {fill} 2 {} {next}", 2*i).unwrap();
+            prev = next + 1;
+            next += 2;
         }
-        writeln!(text, "effect Peek {prev} 1\neffect Return 13 13\nO 14").unwrap();
+        if updates > 0 {
+            for i in 0..updates {
+                writeln!(text, "U {:x}\neffect Put {prev} {base} {next}", i+2).unwrap();
+                writeln!(sites, "PROC ARRAY {fill} 1 {} {}", 8+i, next+1).unwrap();
+                prev = next + 1;
+                next += 2;
+            }
+            let tail = vec!["7"; 24_000].join(",");
+            writeln!(text, "effect Data({tail}) {prev} 4").unwrap();
+        } else {
+            writeln!(text, "effect Peek {prev} {base}").unwrap();
+        }
+        writeln!(text, "effect Return {next} {next}\nO {}", next+1).unwrap();
+        text + &sites
+    }
+
+    #[test]
+    fn private_tables_can_make_an_unlinkable_caller_fit() {
+        let text = private_tables(false, 0);
         EMISSIONS.set(0);
-        let (_, plan) = automatic(&(text + &sites)).expect("private tables leave with the cuts");
+        let (_, plan) = automatic(&text).expect("private tables leave with the cuts");
         assert_eq!(EMISSIONS.get(), 2);
-        assert_eq!(plan.procedures.len(), 4);
-        assert!(plan.root.len() < 1024);
+        assert_eq!(plan.procedures.len(), 3);
+        assert!(plan.root.len() <= options().witness_limit);
+    }
+
+    #[test]
+    fn an_unlinked_first_buffer_does_not_hide_a_fitting_second_buffer() {
+        let text = private_tables(true, 0);
+        let first = text.split("PROC ARRAY 9").next().unwrap();
+        let src = crate::graph::parse(first);
+        let err = Structured::array_caller(&src.graph, &src.outputs, first, &options(), None, None)
+            .unwrap().err().unwrap();
+        assert!(err.measured);
+        let (caller, plan) = automatic(&text).expect("try the other buffer");
+        let (rows, _) = plan.witness(&caller, "").unwrap();
+        assert!(rows.lines().nth(1).unwrap().starts_with("array 9 "));
+    }
+
+    #[test]
+    fn every_buffer_needs_a_measurement_to_stop_recovery() {
+        let text = private_tables(true, 0);
+        // A single cut from either buffer leaves too much data to link.
+        let text = text.split("PROC ARRAY 9 2 2 ").next().unwrap();
+        let src = crate::graph::parse(text);
+        let measured = |limit| {
+            let opt = Options { witness_limit: limit, ..options() };
+            Structured::array_caller(&src.graph, &src.outputs, text, &opt, None, None)
+                .unwrap().err().unwrap().measured
+        };
+        assert!(measured(24_576));
+        // The second child itself no longer fits. Only the first buffer
+        // has a measured caller, so a redraw must still be allowed.
+        assert!(!measured(1_024));
+    }
+
+    #[test]
+    fn keep_a_fitting_private_table_cut_before_later_stubs_overflow() {
+        let text = private_tables(false, 12);
+        let src = crate::graph::parse(&text);
+        let g = &src.graph;
+        let root = src.outputs[0];
+        let steps = spine(g, root).unwrap();
+        let calls: Vec<_> = candidates(g, &steps, &text).iter()
+            .filter(|c| c.end - c.start == 2 || c.skip >= 8)
+            .map(|c| ArrayBody::extract(g, &steps, c).unwrap().compile(&options()).unwrap())
+            .collect();
+        let refs: Vec<_> = calls.iter().collect();
+        assert_eq!(refs.len(), 16);
+        let (_, expected) = deploy(g, root, &refs[..4], &options()).unwrap();
+        let why = deploy(g, root, &refs, &options()).err().unwrap();
+        assert!(why.contains("exceeds limit"), "{why}");
+        let (_, plan) = automatic(&text).expect("stop when the last private table moves");
+        assert_eq!(plan.root, expected.root);
     }
 
     #[test]
