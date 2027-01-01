@@ -77,6 +77,10 @@ pub struct Running {
 #[derive(Default)]
 pub struct Profile {
     pub ops: BTreeMap<&'static str, (u64, u64)>,
+    /// Indirect JUMPs, including returns from shared bodies.
+    pub returns: u64,
+    /// Loads and stores whose address was pushed by the preceding instruction.
+    pub fixed_memory: BTreeMap<usize, u64>,
     /// Every instruction run, in order: its offset, its opcode, its gas.
     pub steps: Vec<(usize, u8, u64)>,
     /// The length of memory after each of them, in bytes.
@@ -144,8 +148,19 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
                 }
             }
         }
+        let pushed = matches!(self.opcode, 0x5f..=0x7f)
+            && self.pc + 1 + usize::from(self.opcode - 0x5f) == pc
+            && self.profile.calls.last().is_some_and(|c| c.step < self.profile.steps.len());
         self.opcode = interp.bytecode.opcode();
+        if pushed && matches!(self.opcode, 0x51 | 0x52) {
+            if let Ok(address) = interp.stack.peek(0) {
+                if let Ok(slot) = usize::try_from(address) {
+                    *self.profile.fixed_memory.entry(slot).or_default() += 1;
+                }
+            }
+        }
         if self.opcode == 0x56 {
+            self.profile.returns += u64::from(!pushed);
             let jump = self.profile.jumps.entry((caller, pc)).or_default();
             jump.calls += 1;
             if let Ok(n) = interp.stack.peek(3) {
@@ -473,6 +488,17 @@ mod tests {
 
     /// PUSH1 42, PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
     const RETURN_42: &str = "602a5f5260205ff3";
+
+    #[test]
+    fn profile_distinguishes_pushed_targets_and_addresses() {
+        // Jump to 5 with 7 as the return address. Store at 0, load twice
+        // at 128 and once at a computed address.
+        let code = from_hex("60076005565b565b5f5f526080515061008051505f5f015100");
+        let (result, profile) = World::new(&code).profile(&[]);
+        assert_eq!(result.error, None);
+        assert_eq!(profile.returns, 1);
+        assert_eq!(profile.fixed_memory, BTreeMap::from([(0, 1), (128, 2)]));
+    }
 
     #[test]
     fn a_precompile_answers_or_fails_as_it_does_for_a_contract() {

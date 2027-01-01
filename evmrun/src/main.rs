@@ -200,6 +200,20 @@ fn prof(code: &str, input: &str, others: &[String]) {
     // A call that reverts is profiled like any other, and said to revert.
     let failed = outcome.error.as_ref().map_or(String::new(), |why| format!(" err={why}"));
     println!("runtime={}B gas={} ret={}B{failed}", bytes.len(), outcome.gas, outcome.output.len());
+    println!("returns {}", profile.returns);
+    // Consecutive word slots form a range. Keep gaps visible so the
+    // stack spill area can be distinguished from the buffer above it.
+    print!("fixed memory {}", profile.fixed_memory.values().sum::<u64>());
+    let mut slots = profile.fixed_memory.iter().peekable();
+    while let Some((&start, &first)) = slots.next() {
+        let (mut end, mut count) = (start.saturating_add(32), first);
+        while let Some((&slot, n)) = slots.next_if(|&(&slot, _)| slot <= end) {
+            end = slot.saturating_add(32);
+            count += n;
+        }
+        print!(" [{start:#x},{end:#x})={count}");
+    }
+    println!();
     let mut groups: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     for (name, (gas, count)) in &profile.ops {
         let entry = groups.entry(group(name)).or_default();
