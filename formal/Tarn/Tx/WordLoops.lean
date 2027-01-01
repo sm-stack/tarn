@@ -496,6 +496,15 @@ private def extent (sizes : Extents) (a : Expr) : MetaM (Option Nat) := do
   return sizes.lookup a
 
 private partial def carrySizes (buffered : Bool) (sizes : Extents) (init next : Expr) : MetaM Extents := do
+  -- A held literal remains a parameter in the graph. Its exact value
+  -- is available only within the continuation of this particular bind.
+  if init.isAppOfArity ``Link.parameter 2 then
+    let x := init.appArg!
+    if x.isAppOfArity ``Word256.mk 3 && (x.getArg! 1).isAppOfArity ``Link.held 4 then
+      if let some n := (x.getArg! 1).appArg!.consumeMData.nat? then
+        let v := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) next
+        return (v,n+1) :: sizes
+    return sizes
   if init.isAppOfArity ``tableWord 2 then
     -- Extents survive the last access. Only a turn with a live array
     -- keeps Buffer.readFacts throughout the continuation.
@@ -636,10 +645,15 @@ private partial def memoryPart (ranges : List Expr) (buffered : Bool) (sizes : E
       -- A count formed by word subtraction can wrap. Even a direct
       -- use of this index may need a guarded read or write. Keep the
       -- marker within the body, including nested turns and binds.
+      let env ← getEnv
       let ranges := match count, xs[0]? with
         | some n, some i =>
           let n := n.consumeMData
-          if n.isAppOfArity ``wsub 2 && n.appArg!.hasFVar then i :: ranges else ranges
+          if n.isAppOfArity ``wsub 2 && n.hasFVar then
+            match (n.getArg! 0).consumeMData.nat? with
+            | some c => if c < W && indexHigh env sizes 8 n.appArg! ≤ c then ranges else i :: ranges
+            | none => i :: ranges
+          else ranges
         | _,_ => ranges
       let r ← memoryPart ranges live more size keep check pending ctx inner
       if r.proof?.isNone then return {expr := ← mkLambdaFVars xs r.expr}
@@ -659,7 +673,8 @@ private partial def memoryPart (ranges : List Expr) (buffered : Bool) (sizes : E
       return .visit (← resultOf (mkApp2 (mkConst ``getValue) t.appFn!.appArg!.appArg! t.appArg!))
     if let some r ← access ranges buffered sizes below t then return .visit r
     if t.isAppOfArity ``Bind.bind 6 && ((t.getArg! 4).isAppOfArity ``Link.poke 3 ||
-        (t.getArg! 4).isAppOfArity ``tableWord 2) then
+        (t.getArg! 4).isAppOfArity ``tableWord 2 ||
+        (t.getArg! 4).isAppOfArity ``Link.parameter 2) then
       let action := t.getArg! 4
       let a := if action.isAppOf ``Link.poke then action.getArg! 0 else action
       let r ← visitState none a 0 1 below t.appArg!
