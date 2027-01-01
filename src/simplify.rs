@@ -993,6 +993,9 @@ pub fn unroll_fixed(p: &mut Parsed, cascade: bool) -> Option<(u32, String)> {
 /// Avoid pre-sharing across large trees of choices or across functions:
 /// the as-written alternative is important to their stack layout.
 pub fn eligible(p: &Parsed) -> bool {
+    // Held intervals are matched on source IDs. Only the ordered pass
+    // below keeps each such boundary and returns its numbering.
+    if !p.graph.held_args.is_empty() { return false; }
     let arrays = p.graph.needs_regions(&p.bodies);
     std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph)).all(|g| {
         // A bounded tree of guarded results can still benefit from
@@ -1019,8 +1022,22 @@ pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
     let mut out = g.empty();
     let algebra = Algebra { lazy_mod: true, ..Default::default() };
     let mut changed = false;
-    for &node in &g.nodes {
+    // Keep calls opaque to modular folding, including the bounds of
+    // expressions computed from a held literal. Other cones still simplify.
+    let mut opaque = vec![false; if g.held_args.is_empty() { 0 } else { g.nodes.len() }];
+    for arg in &g.held_args { opaque[arg.node as usize] = true; }
+    for (i, &node) in g.nodes.iter().enumerate() {
         let next = node.reading(|x| to[x as usize]);
+        if !opaque.is_empty() {
+            if !matches!(node, Effect(..)) && node.reads().iter().any(|&x| opaque[x as usize]) {
+                opaque[i] = true;
+            }
+            if opaque[i] {
+                to.push(out.nodes.len() as u32);
+                out.nodes.push(next);
+                continue;
+            }
+        }
         if matches!(next, WMod(..) | WAddMod(..) | WMulMod(..)) {
             if let Some(id) = step(&mut out, None, &[], next, false, false, algebra) {
                 changed = true;
@@ -1037,6 +1054,8 @@ pub fn ordered_modular(source: &Parsed) -> Option<(Parsed, Vec<u32>, String)> {
     let proof = format!("MAP 0 {ids}\n{}", out.to_text(&[]));
     let mut copy = source.clone();
     copy.position = (0..out.nodes.len() as u32).map(|i| (i, i)).collect();
+    out.held_args = g.held_args.clone();
+    for arg in &mut out.held_args { arg.node = to[arg.node as usize]; }
     copy.graph = out;
     for id in &mut copy.outputs { *id = to[*id as usize]; }
     Some((copy, to, proof))
@@ -1199,6 +1218,7 @@ fn coalesce(g: &mut FGraph, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize]
 }
 
 fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, mode: Rewrite) -> String {
+    if !source.graph.held_args.is_empty() { return String::new(); }
     let mut changed = false;
     let mut witness = String::new();
     let uses = if detach { crate::arrays::uses(&source.bodies) } else { Vec::new() };
@@ -1272,6 +1292,21 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn held_arguments_survive_only_as_hints_and_keep_their_dependents_opaque() {
+        let text = "W 0\nU ff\nD 0 1\nU 101\nwmod 2 3\nU 2\nwmul 2 5\nwmod 6 3\n\
+            effect Carry - 4\neffect Head 8 8\neffect Return 9 7\nO 10\n";
+        let mut p = parse(&format!("{text}PROC HELD 3 4 0 5\nPROC HELD 3 4 0 5\n\
+            PROC HELD 3 4 1 99\nPROC HELD 0 0 0 -1\nPROC HELD 1 2 3\n"));
+        assert_eq!(p.graph.nodes, parse(text).graph.nodes);
+        assert_eq!(p.graph.held_args.len(), 1);
+        assert!(rewrite(&mut p).is_empty());
+        let (mid, to, _) = ordered_modular(&p).unwrap();
+        assert_eq!(to[4], to[2]);
+        assert_eq!(mid.graph.held_args[0].node, to[5]);
+        assert_eq!(mid.graph.nodes[to[7] as usize], WMod(to[6], to[3]));
+    }
 
     #[test]
     fn large_ordered_choices_only_rewrite_modular_operations() {

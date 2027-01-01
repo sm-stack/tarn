@@ -700,6 +700,23 @@ impl Body {
 /// Share the entire pool, including its index, until a writer adds a table.
 pub type Tables = Arc<Vec<Vec<U256>>>;
 
+/// Untrusted call boundary hint in the original ordered graph numbering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct HeldArg {
+    pub helper: u32,
+    pub site: u32,
+    pub argument: u32,
+    pub node: u32,
+}
+
+impl HeldArg {
+    fn read(row: &[&str]) -> Option<Self> {
+        let ["HELD", h, s, i, n] = row else { return None };
+        let decimal = |v: &str| v.bytes().all(|b| b.is_ascii_digit()).then(|| v.parse().ok()).flatten();
+        Some(Self { helper: decimal(h)?, site: decimal(s)?, argument: decimal(i)?, node: decimal(n)? })
+    }
+}
+
 /// Hash-consed graph. Operands are sorted, so equal terms up to commutativity share an id.
 ///
 /// A `faithful` graph instead keeps every node it is given, unfolded and
@@ -708,6 +725,7 @@ pub type Tables = Arc<Vec<Vec<U256>>>;
 /// nodes one for one.
 #[derive(Clone)]
 pub struct FGraph {
+    pub held_args: Vec<HeldArg>,
     pub nodes: Vec<FNode>,
     index: HashMap<FNode, u32>,
     faithful: bool,
@@ -761,7 +779,7 @@ fn magnitude(x: U256) -> U256 {
 impl FGraph {
     /// An empty graph of the modulus `modulus`.
     pub fn over(modulus: U256) -> Self {
-        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Tables::default(), modulus, held: Default::default() }
+        FGraph { held_args: Vec::new(), nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Tables::default(), modulus, held: Default::default() }
     }
 
     /// The place of `table` among the tables, where it is put if it is new.
@@ -1985,7 +2003,13 @@ pub fn parse(text: &str) -> Parsed {
         let number = |i: usize| args[i].parse::<u32>().expect("number");
         let at = |i: usize| here[number(i) as usize];
         let id = match kind {
-            "P" | "PROC" | "DYNAMIC_RETURN" | "PAIR_RETURN" | "RAW_RETURN" => continue,
+            "PROC" => {
+                if outer.is_none() {
+                    graph.held_args.extend(HeldArg::read(&args));
+                }
+                continue;
+            }
+            "P" | "DYNAMIC_RETURN" | "PAIR_RETURN" | "RAW_RETURN" => continue,
             "B" => {
                 outer = Some((std::mem::replace(&mut graph, faithful()), std::mem::take(&mut here)));
                 continue;
@@ -2170,6 +2194,9 @@ pub fn parse(text: &str) -> Parsed {
         }
         here.push(id);
     }
+    graph.held_args.retain(|a| (a.node as usize) < graph.nodes.len());
+    graph.held_args.sort_unstable();
+    graph.held_args.dedup();
     inputs.sort();
     let parsed = Parsed { graph, outputs, inputs, position, bodies, requires, ran };
     if crate::verify_ir::enabled() {
