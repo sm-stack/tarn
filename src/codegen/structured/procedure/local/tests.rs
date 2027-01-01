@@ -509,3 +509,19 @@ fn repeated_zero_addresses_keep_the_original_scalar_index() {
         }
     }
 }
+
+#[test]
+fn overlapping_windows_are_materialized_only_until_one_is_accepted() {
+    let mut text = updates(false);
+    let hints = text[text.find("PROC HELD").unwrap()..].to_owned();
+    for id in 8..16 {
+        text += &hints.replace("HELD 7 ", &format!("HELD {id} "));
+    }
+    let p = parse(&text);
+    let mut attempts = 0;
+    discover::visit(&p.graph, p.outputs[0], &Options::default(), |_| {
+        attempts += 1;
+        attempts > 1
+    });
+    assert_eq!(attempts, 2);
+}

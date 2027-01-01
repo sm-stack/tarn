@@ -377,30 +377,18 @@ impl Structured {
             return None;
         }
         let old = incumbent.filter(|b| b.inline_size(opt).is_some_and(|(_, fits)| fits));
-        let mut occupied = BTreeMap::new();
         let mut buffers = BTreeMap::<u32, Vec<Child>>::new();
-        for group in discover::groups(g, root, opt) {
-            // Prefer the largest repeated window if anchors overlap.
-            if group.body.sites.iter().any(|s| {
-                occupied
-                    .range(..=s.end)
-                    .next_back()
-                    .is_some_and(|(_, &end)| end >= s.first)
-            }) {
-                continue;
-            }
+        discover::visit(g, root, opt, |group| {
             let fill = group.window.fill;
             let Some(child) = Child::compile(g, group, opt) else {
-                continue;
+                return false;
             };
             if !child.code.under.is_empty() && (!redraw || old.is_some()) {
-                continue;
-            }
-            for site in &child.group.body.sites {
-                occupied.insert(site.first, site.end);
+                return false;
             }
             buffers.entry(fill).or_default().push(child);
-        }
+            true
+        });
         let mut best: Option<(Self, Outlined)> = None;
         let price = if opt.small {
             Objective::size(opt)
