@@ -670,8 +670,16 @@ pub(super) fn push_len(op: u8) -> usize {
     if (0x60..=0x7f).contains(&op) { usize::from(op - 0x5f) } else { 0 }
 }
 
+const JUMP_TOO_LONG: &str = "a jump exceeds PUSH2";
+
+impl Unshared {
+    pub(super) fn address_overflow(&self) -> bool {
+        matches!(self, Self::Broken(why) if why == JUMP_TOO_LONG || why == TOO_LONG)
+    }
+}
+
 fn short(target: usize) -> Result<[u8; 2], &'static str> {
-    u16::try_from(target).map(u16::to_be_bytes).map_err(|_| "a jump exceeds PUSH2")
+    u16::try_from(target).map(u16::to_be_bytes).map_err(|_| JUMP_TOO_LONG)
 }
 
 impl Program {

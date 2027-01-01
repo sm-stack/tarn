@@ -97,7 +97,7 @@ fn run(text: &str) -> Vec<u8> {
         &[],
         |_, _| true,
         &opt,
-        &mut false,
+        &mut None,
     )
     .expect("caller");
     assert_eq!(linked.calls.len(), 2);
@@ -409,7 +409,7 @@ fn depth_and_label_tampering_do_not_produce_a_witness() {
         &[],
         |_, _| true,
         &opt,
-        &mut false,
+        &mut None,
     )
     .unwrap();
     let witness = linked.witness(&[&child]).unwrap();
@@ -459,7 +459,7 @@ fn combined_table_overflow_rejects_only_the_candidate() {
     assert!(try_link(child.code.clone(), &[(0, &child)]).is_ok());
     let mut too_big = caller.clone();
     let failure = too_big.link_local(&[(&child, 0, 0), (&child, 0, 0)], &[0, 1], &mut [0, 0]);
-    assert!(matches!(failure, Err(Unshared::Broken(reason)) if reason == TOO_LONG));
+    assert!(failure.unwrap_err().address_overflow());
     let mut fallback = caller;
     let small = table_reader(&fallback, 32);
     fallback
@@ -474,6 +474,7 @@ fn stack_check_visits_the_second_continuation() {
     let child = table_reader(&caller, 32);
     *caller.code.last_mut().unwrap() = 0x50;
     let result = caller.link_local(&[(&child, 0, 0)], &[0, 0], &mut [0, 0]);
+    assert!(!result.as_ref().unwrap_err().address_overflow());
     assert!(matches!(result, Err(Unshared::Broken(reason)) if reason.contains("underflow")));
 }
 
@@ -760,6 +761,13 @@ fn held_calls_after_nested_fill_hash_and_raw_copy_use_source_offsets() {
         .map(|s| s.split_whitespace().nth(7).unwrap())
         .collect();
     assert_eq!(sites, ["3", "4"]);
+
+    // Grow.windows omits a trailing run of pokes with no named anchor.
+    let tail = text.replace("effect Peek 13 1", "U 0")
+        .replace("effect Put 14", "effect Put 13")
+        .replace("PROC ARRAY 3 3 2 14\n", "");
+    assert!(selected(&tail, 24576).is_none());
+
 }
 
 #[test]

@@ -365,8 +365,8 @@ impl Schedule {
         pin_wide: bool,
     ) -> Result<Structured, LayoutError> {
         let built = self.trial(opt, remat, pin_wide)?;
-        if let Some(r) = built.under.iter().max_by_key(|r| r.base) {
-            return Err(LayoutError::ScratchOverlap { buffer: Some(r.buffer), needed: r.base });
+        if !built.under.is_empty() {
+            return Err(LayoutError::scratch(&built.under, true));
         }
         Ok(built)
     }
@@ -377,7 +377,7 @@ fn remember(scratch: &mut Option<LayoutError>, e: &LayoutError) {
         e,
         LayoutError::ScratchOverlap { .. } | LayoutError::UnderBuffer { .. }
     ) {
-        if e.request().is_some() || scratch.is_none() {
+        if !e.requests().is_empty() || scratch.is_none() {
             *scratch = Some(e.clone());
         }
     }
@@ -433,15 +433,15 @@ fn schedule(
     // alternative fails to fit. Never select it inside a fixed frame.
     let emit_trial = |analysis: &Analysis, places: &Places| {
         let built = analysis.emit_cached(places, &options, 0, None)?;
-        if let Some(r) = built.under.iter().max_by_key(|r| r.base) {
+        if !built.under.is_empty() {
             if !matches!(frame, Frame::Root)
                 || order
                     .as_ref()
                     .is_some_and(|g| g.graph.opens() != graph.opens())
             {
-                let buffer = (local.is_none() && order.as_ref().is_none_or(|g|
-                    g.graph.opens() == graph.opens())).then_some(r.buffer);
-                return Err(LayoutError::ScratchOverlap { buffer, needed: r.base });
+                let mapped = local.is_none() && order.as_ref().is_none_or(|g|
+                    g.graph.opens() == graph.opens());
+                return Err(LayoutError::scratch(&built.under, mapped));
             }
         }
         Ok(built)
@@ -1128,4 +1128,12 @@ mod tests {
         assert_eq!(out.error, None);
         assert_eq!(out.output, U256::from(135).to_be_bytes::<32>());
     }
+}
+
+#[test]
+fn fixed_frame_requests_every_buffer_in_one_redraw() {
+    let raise = |buffer, base| Raise { buffer, base, words: 1 };
+    let error = LayoutError::scratch(&[raise(0, 96), raise(1, 64), raise(0, 32)], true)
+        .remap_buffer(|i| Some(3 - i));
+    assert_eq!(error.requests(), BTreeMap::from([(2, 64), (3, 96)]));
 }

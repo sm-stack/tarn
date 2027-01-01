@@ -46,7 +46,7 @@ impl MemoryMap {
 
     pub(super) fn check_array(built: &Structured, opt: &Options, lo: usize) -> Result<(), LayoutError> {
         if !lo.is_multiple_of(32) || Self::array_base(built, opt) > lo {
-            return Err(LayoutError::ScratchOverlap { buffer: None, needed: Self::array_base(built, opt) });
+            return Err(LayoutError::ScratchOverlap { requests: Default::default(), needed: Self::array_base(built, opt) });
         }
         Ok(())
     }

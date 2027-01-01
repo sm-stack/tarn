@@ -80,7 +80,7 @@ pub(super) fn split(
         let cut = match body.compile_with(opt, &words) {
             Ok(cut) => cut,
             Err(why) => {
-                if let Some((buffer, needed)) = why.request() {
+                for (buffer, needed) in why.requests() {
                     if let Some(base) = room.get_mut(buffer) {
                         *base = (*base).max(needed);
                     }
@@ -98,12 +98,12 @@ pub(super) fn split(
         }
         let mut calls: Vec<_> = kept.iter().chain([&cut]).collect();
         calls.sort_unstable_by_key(|r| r.body.skip);
-        let mut unlinked = false;
+        let mut unlinked = None;
         let Some(mut linked) = assemble(caller, &picked, &calls, |_, _| true, opt, &mut unlinked)
         else {
             // One cut may leave the caller beyond PUSH2. Keep the child
             // pending, but only a fully linked caller can be deployed.
-            if unlinked {
+            if unlinked.is_some() {
                 tried.insert(b);
                 kept.push(cut);
             }

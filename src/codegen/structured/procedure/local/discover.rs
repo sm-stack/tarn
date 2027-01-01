@@ -156,6 +156,12 @@ fn sequences(g: &FGraph, root: u32, text: &str, opt: &Options) -> (Vec<Sequence>
                         .range((fill, s.id)..=(fill, u32::MAX))
                         .next()
                         .map(|(&(_, anchor), &offset)| (anchor, offset));
+                    // Without another anchor, trailing pokes after a lowered
+                    // build have no recoverable source offset. A later full
+                    // fill can still establish its own independent window.
+                    if resume.is_none() {
+                        current = None;
+                    }
                 }
             }
             match op {

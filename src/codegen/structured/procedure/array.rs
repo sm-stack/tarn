@@ -562,7 +562,7 @@ pub struct ArrayFailure {
 
 impl ArrayFailure {
     fn record(&mut self, error: &LayoutError) {
-        if let Some((buffer, needed)) = error.request() {
+        for (buffer, needed) in error.requests() {
             let base = self.room.entry(buffer).or_default();
             *base = (*base).max(needed);
         }

@@ -1111,6 +1111,22 @@ fn by_need(opt: &codegen::Options) -> codegen::Options {
     codegen::Options { by_need: true, ..*opt }
 }
 
+// Keep the proof of a provisional inline winner only if no split wins.
+fn caller_choice<T>(mapped: Option<T>, inline_mapped: bool, try_original: bool,
+    original: impl FnOnce() -> Option<T>) -> (Option<T>, bool) {
+    if mapped.is_some() { return (mapped, true); }
+    if try_original {
+        if let Some(layout) = original() { return (Some(layout), false); }
+    }
+    (None, inline_mapped)
+}
+
+#[test]
+fn oversized_modular_inline_does_not_block_the_original_split() {
+    assert_eq!(caller_choice(None, true, true, || Some("split")), (Some("split"), false));
+    assert_eq!(caller_choice(None::<()>, true, true, || None), (None, true));
+}
+
 struct ProcedureLayout {
     built: codegen::Structured,
     words: tarn::words::Words,
@@ -1474,12 +1490,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 other.profile = kernel.profile.clone();
                 Some((other, map, proof))
             });
-        if let (Some((old, _)), Some((other, _, proof))) = (&layout, &modular) {
+        let mut rewritten_inline = false;
+        if let (Some((old, _)), Some((other, _, _))) = (&layout, &modular) {
             if helpers.is_none() && (mapped_caller || old.linked().len() <= opt.witness_limit) {
                 if let Some((new, words)) = other.try_structured(opt, 0, "modular") {
                     if better(&new, old, opt, true) {
                         layout = Some((new, words));
-                        write(&sidecar, proof);
+                        rewritten_inline = true;
                     }
                 }
             }
@@ -1492,10 +1509,6 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         } else { vec![] };
         let local = local_layout(&kernel, &text, opt, inline, &mut room,
             modular.as_ref().map(|(k, map, _)| (k, map.as_slice())));
-        if local.is_some() {
-            if let Some((_, _, proof)) = &modular { write(&sidecar, proof); }
-            else { remove(&sidecar); }
-        }
         let choose = |entry: &Kernel, sites: &[codegen::WordSite], map: Option<&[u32]>, room: &mut [usize]| {
             let retry = room.iter().any(|&n| n > 0);
             let words = procedure_layout(entry, sites, opt, inline, retry);
@@ -1511,17 +1524,18 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         };
         let rewritten = |room: &mut [usize]| {
-            let (other, map, proof) = modular?;
-            let moved: Vec<_> = sites.iter().filter_map(|site| site.after(&map)).collect();
-            let candidate = choose(&other, &moved, Some(&map), room)?;
-            write(&sidecar, proof);
-            Some(candidate)
+            let (other, map, _) = modular.as_ref()?;
+            let moved: Vec<_> = sites.iter().filter_map(|site| site.after(map)).collect();
+            choose(other, &moved, Some(map), room)
         };
-        let original = |room: &mut [usize]| {
-            if std::path::Path::new(&sidecar).exists() { return None; }
-            choose(&kernel, &sites, None, room)
-        };
-        if let Some(chosen) = local.or_else(|| rewritten(&mut room)).or_else(|| original(&mut room)) {
+        // No trial writes a proof until the winner and its numbering are known.
+        let original = || !rewritten_inline || inline.is_none_or(|old| old.linked().len() > opt.witness_limit);
+        let (choice, mapped) = caller_choice(local.or_else(|| rewritten(&mut room)),
+            rewritten_inline, original(), || choose(&kernel, &sites, None, &mut room));
+        if mapped {
+            if let Some((_, _, proof)) = &modular { write(&sidecar, proof); }
+        }
+        if let Some(chosen) = choice {
             let before = inline.unwrap_or(&chosen.built).linked().len();
             deployment = chosen.deployment;
             helpers = Some((before, chosen.outline));

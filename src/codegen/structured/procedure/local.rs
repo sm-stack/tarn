@@ -203,7 +203,7 @@ fn assemble<'a>(
     remote: &[&array::Compiled],
     include: impl Fn(&Child, &Interval) -> bool,
     opt: &Options,
-    unlinked: &mut bool,
+    unlinked: &mut Option<usize>,
 ) -> Option<Linked<'a>> {
     let Caller {
         source: g,
@@ -321,7 +321,7 @@ fn assemble<'a>(
         .collect::<Option<Vec<_>>>()?;
     let mut code = schedule(&p, &plan.targets, &costs, &options)
         .map_err(|e| {
-            *unlinked = matches!(e, LayoutError::Unlinked { .. });
+            if let LayoutError::Unlinked { code, data } = e { *unlinked = Some(code + data); }
         })
         .ok()?;
     // Each child reopens the same buffer at local ordinal zero.
@@ -380,7 +380,12 @@ fn assemble<'a>(
         })
         .collect();
     let targets: Vec<_> = calls.iter().map(|c| c.child).collect();
-    let (pcs, sites) = code.link_local(&frames, &targets, &mut quiet).ok()?;
+    let (pcs, sites) = code.link_local(&frames, &targets, &mut quiet)
+        .inspect_err(|why| {
+            if why.address_overflow() {
+                *unlinked = Some(code.code.len() + code.data.len());
+            }
+        }).ok()?;
     Some(Linked {
         code,
         calls,
@@ -539,7 +544,7 @@ impl Structured {
                     continue;
                 }
                 tried.push(sites);
-                let Some(linked) = assemble(caller, &picked, &[], include, opt, &mut false) else {
+                let Some(linked) = assemble(caller, &picked, &[], include, opt, &mut None) else {
                     continue;
                 };
                 let new = &linked.code;

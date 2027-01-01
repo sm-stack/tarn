@@ -141,7 +141,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) enum LayoutError {
     StackDepth(String),
     /// Synthetic frames and standalone arrays have no source Open.
-    ScratchOverlap { buffer: Option<usize>, needed: usize },
+    ScratchOverlap { requests: BTreeMap<usize, usize>, needed: usize },
     /// A buffer starts at `base`, and what is kept below it needs it at `needed`.
     UnderBuffer { buffer: usize, needed: usize, base: usize },
     JoinDivergence(String),
@@ -171,19 +171,39 @@ impl std::fmt::Display for LayoutError {
 }
 
 impl LayoutError {
-    fn request(&self) -> Option<(usize, usize)> {
-        match *self {
-            Self::ScratchOverlap { buffer: Some(buffer), needed }
-            | Self::UnderBuffer { buffer, needed, .. } => Some((buffer, needed)),
-            _ => None,
+    fn scratch(raises: &[Raise], mapped: bool) -> Self {
+        let mut requests = BTreeMap::<usize, usize>::new();
+        let mut needed = 0;
+        for r in raises {
+            needed = needed.max(r.base);
+            if mapped {
+                let base = requests.entry(r.buffer).or_default();
+                *base = (*base).max(r.base);
+            }
+        }
+        Self::ScratchOverlap { requests, needed }
+    }
+
+    fn requests(&self) -> BTreeMap<usize, usize> {
+        match self {
+            Self::ScratchOverlap { requests, .. } => requests.clone(),
+            Self::UnderBuffer { buffer, needed, .. } => BTreeMap::from([(*buffer, *needed)]),
+            _ => BTreeMap::new(),
         }
     }
 
-    fn remap_buffer(self, map: impl FnOnce(usize) -> Option<usize>) -> Self {
-        match self.request() {
-            Some((buffer, needed)) => Self::ScratchOverlap { buffer: map(buffer), needed },
-            None => self,
+    fn remap_buffer(self, map: impl Fn(usize) -> Option<usize>) -> Self {
+        let old = self.requests();
+        if old.is_empty() { return self; }
+        let needed = *old.values().max().unwrap();
+        let mut requests = BTreeMap::<usize, usize>::new();
+        for (id, base) in old {
+            if let Some(buffer) = map(id) {
+                let entry = requests.entry(buffer).or_default();
+                *entry = (*entry).max(base);
+            }
         }
+        Self::ScratchOverlap { requests, needed }
     }
 
     /// The body that was being laid out, by its number in the source.
