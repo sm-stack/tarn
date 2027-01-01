@@ -467,6 +467,9 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
       | _ => guessFor s op rest
   let guess (s : CState) (js : List Nat) := (c.instr s.pc).bind fun (op,_) => guessFor s op js
   let literalOp (s : CState) := match c.instr s.pc, s.tags with
+    -- A load can be hoisted before the span that calls a local child.
+    -- Name a computed read here if no direct word can use its offset.
+    | some (.cdload,_), .lit off :: _ => !low.contains (.word off)
     | some (.add,_), .lit _ :: .lit _ :: _
     | some (.shl,_), .lit _ :: .lit _ :: _
     | some (.lt,_), .lit _ :: .lit _ :: _
@@ -655,12 +658,14 @@ private def lastBefore (code : List Nat) (stop : Nat) : Nat → Nat → Nat
     | none => pc
 
 /-- The spans from `s` on through the JUMPs into shared code and out of it. -/
-private partial def reach (w : Witness) (code : List Nat) (l : Layout) (s : CState) (focus : Option Nat := none) :
-    Except Fault (Spans × CState) := do
-  let (b,t) ← span w code s none focus
+private partial def reach (w : Witness) (code : List Nat) (l : Layout) (s : CState) (focus : Option Nat := none)
+    (takes : CState → Bool := fun _ => true) : Except Fault (Spans × CState) := do
+  -- Only the final span supplies the call arguments. Retry ambiguous
+  -- literal loads there when the site needs the exact read node.
+  let (b,t) ← span w code s none focus (takes := fun t => l.sites.get t.pc == some 0 || takes t)
   if l.sites.get t.pc != some 0 then return ([(l.key s,b)],t)
   let some u := hop code t | return ([(l.key s,b)],t)
-  let (xs,t) ← reach w code l u focus
+  let (xs,t) ← reach w code l u focus takes
   return ((l.key s,b)::xs,t)
 
 /-- The span up to a JUMP into shared code or out of it and the state after
@@ -2117,7 +2122,7 @@ private partial def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code :
     let some (before,mid) := p.splitAt top skip | throw "missing local prefix"
     let some (body,after) := mid.splitAt top steps | throw "missing local update"
     grown hints g w code l base (fun facts _ _ t => do
-      let (jump,v) ← reach w code l t
+      let (jump,v) ← reach w code l t (takes := fun v => (r.after g w code body v).isSome)
       let some u := r.after g w code body v | throw s!"invalid local call at PC {r.pc}, got {OrderedText.state v}"
       let next ← follow hints g w code l base top fin more after id (kept g body.binds facts) top u
       return {next with spans := jump ++ next.spans}) none (pre before) fs start s none

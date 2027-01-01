@@ -32,6 +32,7 @@ import Test.Tx.Heads
 import Test.Tx.Interface
 import Test.Tx.Join
 import Test.Tx.Loops
+import Test.Tx.LocalReads
 import Test.Tx.Specialize
 import Test.Tx.Memory
 import Test.Tx.Mirror

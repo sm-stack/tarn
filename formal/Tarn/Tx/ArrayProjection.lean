@@ -70,7 +70,7 @@ theorem usedBy_mem {xs i} (h : usedBy (members xs) i = true) : i ∈ xs := by
     rw [Nat.testBit_or,Nat.testBit_two_pow,Bool.or_eq_true,decide_eq_true_eq] at h
     exact List.mem_cons.mpr (h.imp Eq.symm ih)
 
-def projectedRowWith (slots args : List Nat) (len : Length) (a b : Nat → Option Kernel.Node) (copy : Bool) (header set : Nat)
+def projectedRowWith (same : Bool) (slots args : List Nat) (len : Length) (a b : Nat → Option Kernel.Node) (copy : Bool) (header set : Nat)
     (r : Numbering) (i : Nat) : Bool :=
     let j := r.move i
     if i ∈ args then decide (b j = some (.wvar j)) else
@@ -78,9 +78,13 @@ def projectedRowWith (slots args : List Nat) (len : Length) (a b : Nat → Optio
     | some (.wvar x) => decide ((r.back (r.move x) = x ∧ r.move x ∉ slots ∧ b j = some (.wvar (r.move x))) ∨
         x = len.slot ∧ b j = some (.num len.count))
     | some (.num x) => decide (b j = some (.num x))
-    | some (.word off) => decide (copy = true ∧ header+off < W ∧ b j = some (.word (header+off)))
-    | some (.read x) => copy && decide (x < i) && usedBy set x && shiftedRead b header (r.move x) j
-    | some .size => decide (copy = true ∧ 2 ≤ j ∧ b (j-2) = some (.num header) ∧
+    | some (.word off) => if same then decide (b j = some (.word off)) else
+        decide (copy = true ∧ header+off < W ∧ b j = some (.word (header+off)))
+    | some (.read x) => decide (x < i) && usedBy set x &&
+        (if same then decide (r.move x < j ∧ b j = some (.read (r.move x)))
+         else copy && shiftedRead b header (r.move x) j)
+    | some .size => if same then decide (b j = some .size) else
+        decide (copy = true ∧ 2 ≤ j ∧ b (j-2) = some (.num header) ∧
         b (j-1) = some .size ∧ b j = some (.op .sub [j-1,j-2]))
     | some (.ite c x y) =>
       allBelowB i [c,x,y] && [c,x,y].all (usedBy set) &&
@@ -90,7 +94,7 @@ def projectedRowWith (slots args : List Nat) (len : Length) (a b : Nat → Optio
         decide (b j = some (Tidying.rename r.move n))
     | _ => false
 
-def projectedRow := projectedRowWith [] []
+def projectedRow := projectedRowWith false [] []
 
 def projectedAt (len : Length) (a b : Nat → Option Kernel.Node) (copy : Bool) (header : Nat) (used ids : List Nat)
     (r : Numbering := {}) : Bool :=
@@ -123,10 +127,11 @@ def Agrees (len : Length) (r : Numbering) (g f : Nodes) (cd call : TxCall) (used
 
 /-- Site parameters name expressions, including literals. The copying
     premises are needed only for a remote frame with shifted calldata. -/
-theorem projectedRows_ok {g f copy header slots args e u} {used : List Nat} {cd call : TxCall}
+theorem projectedRows_ok {same g f copy header slots args e u} {used : List Nat} {cd call : TxCall}
     (gw : g.all wordy = true)
-    (each : used.all (projectedRowWith slots args len (bare g).node (bare f).node copy header (members used) r) = true)
+    (each : used.all (projectedRowWith same slots args len (bare g).node (bare f).node copy header (members used) r) = true)
     (hw : cd.hashWords = call.hashWords) (hp : cd.hashParts = call.hashParts)
+    (near : same = true → call = cd)
     (remote : copy = true → ∃ mem base addr, call = callee true cd mem base header addr ∧
       cd.Padded ∧ header + cd.size < W)
     (rel : Matches len r e u slots args (value g cd e)) :
@@ -163,6 +168,8 @@ theorem projectedRows_ok {g f copy header slots args e u} {used : List Nat} {cd 
     · rename_i x node
       rw [den_num _ _ _ _ _ (ctx_node a node),den_num _ _ _ _ _ (ctx_node b (of_decide_eq_true h))]
     · rename_i off node
+      split at h
+      · rw [den_word _ _ _ _ _ (ctx_node a node),den_word _ _ _ _ _ (ctx_node b (of_decide_eq_true h)),near (by assumption)]
       obtain ⟨rfl,lt,src⟩ := of_decide_eq_true h
       obtain ⟨mem,base,addr,rfl,real,room⟩ := remote rfl
       rw [den_word _ _ _ _ _ (ctx_node a node),den_word _ _ _ _ _ (ctx_node b src)]
@@ -173,13 +180,21 @@ theorem projectedRows_ok {g f copy header slots args e u} {used : List Nat} {cd 
       exact (calldata mem base header addr off real room (by omega)).symm
     · rename_i x node
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨⟨⟨rfl,lt⟩,seen⟩,src⟩ := h
+      obtain ⟨⟨lt,seen⟩,src⟩ := h
+      split at src
+      · obtain ⟨below,read⟩ := of_decide_eq_true src
+        rw [den_read _ _ _ _ _ (ctx_node a node) lt,den_read _ _ _ _ _ (ctx_node b read) below]
+        change cd.word (value g cd e x) = call.word (value f call u (r.move x))
+        rw [← ih x lt (usedBy_mem seen),near (by assumption)]
+      obtain ⟨rfl,src⟩ := Bool.and_eq_true_iff.mp src
       obtain ⟨mem,base,addr,rfl,real,room⟩ := remote rfl
       rw [den_read _ _ _ _ _ (ctx_node a node) lt]
       change loadWord cd.data (value g cd e x) = value f _ _ _
       rw [shiftedRead_ok src,← ih x lt (usedBy_mem seen)]
       exact (calldata mem base header addr _ real room (value_lt gw rel.bounded cd x)).symm
     · rename_i node
+      split at h
+      · rw [den_size _ _ _ _ _ (ctx_node a node),den_size _ _ _ _ _ (ctx_node b (of_decide_eq_true h)),near (by assumption)]
       obtain ⟨rfl,lt,num,size,sub⟩ := of_decide_eq_true h
       obtain ⟨mem,base,addr,rfl,real,room⟩ := remote rfl
       rw [den_size _ _ _ _ _ (ctx_node a node),den_op _ _ _ _ _ (ctx_node b sub) ⟨by omega,by omega,trivial⟩]
@@ -212,7 +227,7 @@ theorem projected_ok {g f copy header used ids} {cd : TxCall} {mem base addr}
     Agrees len r g f cd (callee copy cd mem base header addr) used := by
   obtain ⟨_,each⟩ := Bool.and_eq_true_iff.mp ok
   intro e u rel i hi
-  exact projectedRows_ok (cd := cd) (call := callee copy cd mem base header addr) gw each rfl rfl (by
+  exact projectedRows_ok (cd := cd) (call := callee copy cd mem base header addr) gw each rfl rfl nofun (by
     intro yes
     subst copy
     exact ⟨mem,base,addr,rfl,real,room⟩)
@@ -329,7 +344,7 @@ private def Related (len : Length) (r : Numbering) (g : Nodes) (cd : TxCall)
 variable {g f : Nodes} {cd : TxCall} {slots args used : List Nat} {limit : Nat}
 
 def projection (len : Length) (r : Numbering) (g f : Nodes) (slots args used : List Nat) :=
-  used.all (projectedRowWith slots args len (bare g).node (bare f).node false 0 (members used) r)
+  used.all (projectedRowWith true slots args len (bare g).node (bare f).node false 0 (members used) r)
 
 private theorem law (origin : Env) (gw : g.all wordy = true)
     (proj : projection len r g f slots args used = true)
@@ -338,7 +353,7 @@ private theorem law (origin : Env) (gw : g.all wordy = true)
     (lock : ∀ i ∈ args, r.move i ∈ slots) :
     (pairing len r slots used limit).Law (value g cd) (value f cd)
       (fun _ => Related len r g cd slots args origin) where
-  has h seen := projectedRows_ok (call := cd) gw proj rfl rfl (by simp) h.1 _ (usedBy_mem seen)
+  has h seen := projectedRows_ok (call := cd) gw proj rfl rfl (fun _ => rfl) (by simp) h.1 _ (usedBy_mem seen)
   words := id
   count h _ le := Nat.lt_of_le_of_lt le (value_lt gw h.1.bounded cd _)
   learn _ _ h := h

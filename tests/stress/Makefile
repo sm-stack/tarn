@@ -4,8 +4,8 @@ TARN := ../../../target/release/tarn
 PROBES := scratch fills hashes forks results condition
 
 .NOTPARALLEL:
-.PHONY: check steps nested accounts $(PROBES)
-check: steps nested accounts $(PROBES)
+.PHONY: check steps nested accounts reads $(PROBES)
+check: steps nested accounts reads $(PROBES)
 	cd ../.. && cargo run --offline --release -p bench -- stress --check
 	cd ../.. && cargo test --offline --release -p evmrun --test steps -- --ignored
 
@@ -29,6 +29,16 @@ accounts:
 	cd accounts && TARN_SPLIT_LIMIT=361 $(TARN) build --proof-only
 	cd accounts/src && lake env lean ../../refuse/Child.lean
 	cd accounts && $(TARN) lean out/Witness.graph out Reference --verify-ir --unify 0 --fast 1 --zero-offset 16777215
+
+reads:
+	cd reads && TARN_SPLIT_LIMIT=130 $(TARN) build --no-verify --fast
+	grep -F '[local] 1 bodies, 2 calls' reads/out/Witness.trace
+	grep '^read ' reads/out/Witness.local
+	grep '^size' reads/out/Witness.local
+	grep '^W 0' reads/out/Witness.local
+	# Only the second dynamic load sees the last byte. Both calls add the length.
+	../../target/release/evmrun call reads/out/Witness.hex "$$(printf '%074x' 1)" | grep -F "ret=$$(printf '%064x' 75) "
+	cd reads && TARN_SPLIT_LIMIT=130 $(TARN) build --proof-only
 
 scratch: LIMIT := 680
 fills: LIMIT := 650

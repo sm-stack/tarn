@@ -209,7 +209,7 @@ def Site.valid (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (b
 
 private def suspend : Tag → Bool
   | .lit n => decide (n < W)
-  | .is _ => true
+  | .is _ | .word _ => true
   | _ => false
 
 def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Grow)
@@ -238,6 +238,8 @@ private theorem suspended {g : Nodes} {ts st} (safe : List.all ts suspend = true
       cases t <;> simp only [suspend] at first <;> try contradiction
       · exact ⟨rfl,(show x = _ from hx).symm ▸ of_decide_eq_true first⟩
       · exact ⟨rfl,hx.2⟩
+      · rename_i off
+        exact ⟨rfl,(show x = _ from hx).symm ▸ cd.toCall.word_lt off⟩
     simp [len,ht,ok]; exact small
 
 private theorem assigned_map {ids xs : List Nat} (e : Env) (nd : ids.Nodup) (len : ids.length = xs.length) :

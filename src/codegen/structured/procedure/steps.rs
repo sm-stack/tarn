@@ -110,7 +110,6 @@ struct Held<'a> {
     args: &'a [u32],
     indices: &'a HashMap<u32, u32>,
     work: &'a mut usize,
-    reason: &'a mut &'static str,
 }
 
 /// The scalar cone ends at prior effects and prior computations. Constants
@@ -176,19 +175,16 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32],
         let n = match g.nodes[id as usize] {
             n @ FNode::Num(_) if held.is_some() => n,
             FNode::Num(_) => FNode::Num(U256::ZERO),
+            n @ FNode::Word(_) if held.is_some() && id >= first => n,
             FNode::Word(_) => FNode::WVar(nodes.len() as u32),
             // A fixed buffer's fill index is its length in every call.
             FNode::Effect(ZeroWords, xs, _) if held.is_some() && id < first => {
                 let FNode::Num(count) = g.nodes[*xs.words().first()? as usize] else { return None };
                 FNode::Num(count)
             }
-            // The local projection has no calldata copy. A read that
-            // precedes the boundary is already a caller word.
+            // Reads before the boundary arrive on the stack. Reads inside
+            // a local body use the caller's calldata directly.
             FNode::Read(_) | FNode::Size if held.is_some() && id < first => FNode::WVar(nodes.len() as u32),
-            FNode::Read(_) | FNode::Size if held.is_some() => {
-                *held.as_mut()?.reason = "internal calldata read";
-                return None;
-            }
             FNode::Effect(..) if id < first => FNode::WVar(nodes.len() as u32),
             _ if id < first && held.is_none() => FNode::WVar(nodes.len() as u32),
             FNode::Effect(
@@ -305,8 +301,7 @@ pub(super) fn held<'a>(
     runs: impl Iterator<Item = (&'a [Step], &'a [u32])>,
 ) -> Result<StepBody, &'static str> {
     let mut runs = runs.map(|(run, args)| {
-        let mut reason = "interval not closed";
-        normalize(g, run, 0, uses, Some(Held { args, indices, work, reason: &mut reason })).ok_or(reason)
+        normalize(g, run, 0, uses, Some(Held { args, indices, work })).ok_or("interval not closed")
     });
     let (key, first) = runs.next().ok_or("no sites")??;
     let mut sites = vec![first];
