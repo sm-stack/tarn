@@ -8,13 +8,15 @@ use super::{Op, Options, IMM};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::hash::BuildHasher;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
 /// A stack, what the moves to it cost and their bytes.
 pub(super) type Arranged = (Vec<u32>, u32, Vec<u8>);
 
-/// Per-thread byte budget for each cache. Once full, search again.
+/// Budget per table for a limited, serial search.
 const ROOM: usize = 128 << 20;
 /// A searched operation reads at most sixteen operands. Reserve the last
 /// sixteen slot numbers for its immediates, leaving room for long stacks.
@@ -38,8 +40,7 @@ struct Found {
 }
 
 #[derive(Default)]
-pub(super) struct Kept {
-    earlier: Option<Arc<Kept>>,
+struct Kept {
     found: FxHashMap<Box<[u8]>, Found>,
     size: usize,
     // Keep misses separate so they never displace a cached answer. A miss
@@ -53,46 +54,60 @@ thread_local! {
     static KEPT: RefCell<Kept> = RefCell::default();
 }
 
+// A limited search must see exactly its own sequence of hits. All other
+// trials, including short-lived variant workers, share one budget. Never
+// hold a lock across a search: racing misses may compute the same answer.
+const SHARDS: usize = 128;
+static SHARED: LazyLock<Shared> = LazyLock::new(|| Shared::new(512 << 20));
+
+struct Shared {
+    shards: [RwLock<Kept>; SHARDS],
+    remaining: AtomicUsize,
+}
+
+impl Shared {
+    fn new(bytes: usize) -> Self {
+        Self { shards: std::array::from_fn(|_| RwLock::default()), remaining: bytes.into() }
+    }
+
+    fn shard(&self, key: &[u8]) -> &RwLock<Kept> {
+        // Leave the low bits for the buckets within a shard.
+        let hash = rustc_hash::FxBuildHasher.hash_one(key);
+        &self.shards[(hash >> 32) as usize % SHARDS]
+    }
+
+    fn reserve(&self, bytes: usize) -> bool {
+        self.remaining.try_update(Relaxed, Relaxed, |n| n.checked_sub(bytes)).is_ok()
+    }
+
+    fn clear(&self) {
+        for shard in &self.shards {
+            let old = std::mem::take(&mut *shard.write().unwrap());
+            self.remaining.fetch_add(old.size + old.miss_size, Relaxed);
+        }
+    }
+}
+
 impl Kept {
-    /// Workers read a frozen snapshot and only write to their own tables.
-    /// This keeps both the set of hits and the work independent of timing.
-    pub(super) fn snapshot() -> Arc<Self> {
-        Arc::new(KEPT.take())
-    }
-
-    pub(super) fn inherit(earlier: &Arc<Self>) {
-        KEPT.with_borrow_mut(|kept| kept.earlier = Some(earlier.clone()));
-    }
-
-    pub(super) fn additions() -> Self {
-        let mut added = KEPT.take();
-        added.earlier = None;
-        added
-    }
-
-    pub(super) fn restore(snapshot: Arc<Self>, batches: Vec<Self>) {
-        let mut kept = Arc::into_inner(snapshot).expect("all workers joined");
-        for batch in batches {
-            // Admit only complete tables. Capacity never selects a subset
-            // of keys according to hash iteration order.
-            if kept.size + batch.size <= ROOM {
-                for (key, answer) in batch.found {
-                    if !kept.found.contains_key(&key) {
-                        kept.size += answer.size(key.len());
-                        kept.found.insert(key, answer);
-                    }
+    fn insert(&mut self, key: &[u8], answer: Result<Found, (u64, u64)>, pool: Option<&Shared>) {
+        // Only the first writer pays, even when two workers finish together.
+        if self.found.contains_key(key) || self.misses.contains_key(key) { return; }
+        match answer {
+            Ok(found) => {
+                let size = found.size(key.len());
+                if pool.map_or_else(|| self.size + size <= ROOM, |p| p.reserve(size)) {
+                    self.size += size;
+                    self.found.insert(key.into(), found);
                 }
             }
-            if kept.miss_size + batch.miss_size <= ROOM {
-                for (key, miss) in batch.misses {
-                    if !kept.misses.contains_key(&key) {
-                        kept.miss_size += key.len() + size_of::<(Box<[u8]>, (u64, u64))>();
-                        kept.misses.insert(key, miss);
-                    }
+            Err(miss) => {
+                let size = key.len() + size_of::<(Box<[u8]>, (u64, u64))>();
+                if pool.map_or_else(|| self.miss_size + size <= ROOM, |p| p.reserve(size)) {
+                    self.miss_size += size;
+                    self.misses.insert(key.into(), miss);
                 }
             }
         }
-        KEPT.set(kept);
     }
 }
 
@@ -127,6 +142,7 @@ pub fn start_counting() {
 /// asked, and what that one kept would leave it no room.
 pub fn forget() {
     KEPT.take();
+    if !crate::effort::limited() { SHARED.clear(); }
 }
 
 pub fn counting() -> bool {
@@ -267,10 +283,10 @@ impl<'a> Repeat<'a> {
     /// What the search found and the work it took, where it was made before.
     /// A cached miss still needs direct placement with the current inputs.
     pub(super) fn known(&self) -> Option<(Option<Vec<Arranged>>, u64)> {
-        KEPT.with_borrow(|kept| {
+        let lookup = |kept: &Kept| {
             let key = &self.key[..];
-            let Some(found) = kept.found.get(key).or_else(|| kept.earlier.as_ref()?.found.get(key)) else {
-                let &(work, layouts) = kept.misses.get(key).or_else(|| kept.earlier.as_ref()?.misses.get(key))?;
+            let Some(found) = kept.found.get(key) else {
+                let &(work, layouts) = kept.misses.get(key)?;
                 crate::effort::layouts(layouts);
                 return Some((None, work));
             };
@@ -287,18 +303,25 @@ impl<'a> Repeat<'a> {
                 (words, cost, next(len).to_vec())
             });
             Some((Some(each.collect()), found.work))
-        })
+        };
+        if crate::effort::limited() {
+            KEPT.with_borrow(lookup)
+        } else {
+            lookup(&SHARED.shard(&self.key).read().unwrap())
+        }
+    }
+
+    fn save(&self, answer: Result<Found, (u64, u64)>) {
+        if crate::effort::limited() {
+            KEPT.with_borrow_mut(|k| k.insert(&self.key, answer, None));
+        } else {
+            SHARED.shard(&self.key).write().unwrap().insert(&self.key, answer, Some(&SHARED));
+        }
     }
 
     pub(super) fn keep(self, found: Option<&[Arranged]>, work: u64, layouts: u64) {
         let Some(found) = found else {
-            let size = self.key.len() + size_of::<(Box<[u8]>, (u64, u64))>();
-            KEPT.with_borrow_mut(|kept| {
-                if kept.miss_size + size <= ROOM {
-                    kept.miss_size += size;
-                    kept.misses.insert(self.key.as_slice().into(), (work, layouts));
-                }
-            });
+            self.save(Err((work, layouts)));
             return;
         };
         let mut prefix = self.start.len();
@@ -318,13 +341,7 @@ impl<'a> Repeat<'a> {
             each.push((slots, len, *cost));
         }
         let answer = Found { work, prefix, each: each.into(), all: all.into() };
-        let size = answer.size(self.key.len());
-        KEPT.with_borrow_mut(|kept| {
-            if kept.size + size <= ROOM {
-                kept.size += size;
-                kept.found.insert(self.key.as_slice().into(), answer);
-            }
-        });
+        self.save(Ok(answer));
     }
 }
 
@@ -355,5 +372,39 @@ mod tests {
         assert_eq!(retry, None);
         assert_eq!(hit, Some((None, 10)));
         assert_eq!(crate::effort::done().layouts - before, 17);
+    }
+
+    #[test]
+    fn variant_answers_use_the_readers_names_and_stay_out_of_limited_searches() {
+        let ask = |v| Repeat { start: &[], key: vec![251, 42], names: vec![v] };
+        std::thread::spawn(move || {
+            ask(1).keep(Some(&[(vec![1], 3, vec![0x80])]), 77, 23);
+        }).join().unwrap();
+        assert_eq!(ask(9).known(), Some((Some(vec![(vec![9], 3, vec![0x80])]), 77)));
+        std::thread::spawn(move || {
+            crate::effort::limit(crate::effort::Effort::NONE, |_| unreachable!());
+            assert_eq!(ask(9).known(), None);
+            ask(9).keep(None, 4, 5);
+            assert_eq!(ask(9).known(), Some((None, 4)));
+            assert_eq!(crate::effort::done().layouts, 5);
+        }).join().unwrap();
+        assert_eq!(ask(2).known().unwrap().1, 77);
+    }
+
+    #[test]
+    fn racing_writers_pay_once_and_shards_share_one_budget() {
+        let size = 1 + size_of::<(Box<[u8]>, (u64, u64))>();
+        let pool = Shared::new(size * 2);
+        let add = |key: u8| pool.shard(&[key]).write().unwrap().insert(&[key], Err((1, 2)), Some(&pool));
+        std::thread::scope(|scope| {
+            for _ in 0..4 { scope.spawn(|| add(1)); }
+        });
+        assert_eq!(pool.remaining.load(Relaxed), size);
+        add(2);
+        add(3);
+        assert!(pool.shard(&[2]).read().unwrap().misses.contains_key(&[2][..]));
+        assert!(!pool.shard(&[3]).read().unwrap().misses.contains_key(&[3][..]));
+        pool.clear();
+        assert_eq!(pool.remaining.load(Relaxed), size * 2);
     }
 }

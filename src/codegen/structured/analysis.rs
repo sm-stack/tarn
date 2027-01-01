@@ -212,11 +212,9 @@ impl Analysis {
 
         let parts = Parts::since(0);
         let count = repeats::counting();
-        let kept = repeats::Kept::snapshot();
         // Schedule from the end, where the wider forms usually occur.
         // Results and interning still follow the caller's preference order.
         let left = slots::Trials::new(trials.len());
-        let mut additions = Vec::with_capacity(jobs);
         let mut results = std::thread::scope(|scope| {
             let left = &left;
             // Starting a thread or taking its results can fail as well.
@@ -224,7 +222,6 @@ impl Analysis {
             let run = |lane| {
                 let _alarm = left.alarm();
                 Parts::intern(&parts);
-                repeats::Kept::inherit(&kept);
                 if count { repeats::start_counting(); }
                 let mut next = parts.len();
                 let mut results = Vec::new();
@@ -234,15 +231,14 @@ impl Analysis {
                     next += added.len();
                     results.push((index, built, added));
                 }
-                (results, effort::done(), order_untried(), repeats::take_counts(), repeats::Kept::additions())
+                (results, effort::done(), order_untried(), repeats::take_counts())
             };
             let handles: Vec<_> = (0..jobs).map(|lane| {
                 std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(scope, move || run(lane)).unwrap()
             }).collect();
             let mut all = Vec::with_capacity(trials.len());
             for handle in handles {
-                let (batch, done, retry, counts, added) = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-                additions.push(added);
+                let (batch, done, retry, counts) = handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
                 effort::layouts(done.layouts);
                 effort::sums(done.sums);
                 if retry { untried(); }
@@ -251,7 +247,6 @@ impl Analysis {
             }
             all
         });
-        repeats::Kept::restore(kept, additions);
         results.sort_unstable_by_key(|r| r.0);
         // Structured holds bytes and witness records, no local Parts IDs.
         results.into_iter().map(|(_, built, added)| {

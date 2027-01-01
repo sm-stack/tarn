@@ -20,10 +20,11 @@ fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
 }
 
 #[test]
-fn search_counts_exclude_hits_and_deduplicate_workers() {
+fn search_counts_exclude_hits_across_workers() {
     // Arrange
     let ask = |v, small| {
-        let opt = Options { small, max_moves: 3, ..Options::default() };
+        // Keep this key distinct from other tests using the process memo.
+        let opt = Options { small, runs: 123_457, max_moves: 3, ..Options::default() };
         arrangements_new(&[v], &reads(vec![v], vec![]), &[1, 1], &[true, true], &opt, false, &[])
     };
     assert!(!counting());
@@ -42,7 +43,7 @@ fn search_counts_exclude_hits_and_deduplicate_workers() {
 
     // Assert
     assert_eq!(first, hit);
-    assert_eq!(search_counts(), Some((3, 2)));
+    assert_eq!(search_counts(), Some((2, 2)));
     assert!(!counting());
 }
 
