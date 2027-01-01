@@ -136,6 +136,10 @@ fn project(
 
 impl ArrayBody {
     fn extract(graph: &FGraph, steps: &[Step], c: &Candidate) -> Option<Self> {
+        Self::interval(graph, steps, c, false)
+    }
+
+    fn interval(graph: &FGraph, steps: &[Step], c: &Candidate, local_call: bool) -> Option<Self> {
         let Candidate {
             fill,
             start,
@@ -197,6 +201,10 @@ impl ArrayBody {
             }
             let node = body.nodes[i as usize];
             match node {
+                FNode::Word(_) if local_call => {
+                    args.insert(i);
+                    continue;
+                }
                 FNode::Effect(_, _, _) if i < first => {
                     args.insert(i);
                     continue;
@@ -534,6 +542,53 @@ fn deploy(
     layout(graph, root, calls, opt, false, &[]).map(|l| (l.caller, l.plan))
 }
 
+
+/// A complete turn and its head are one step. The false arm belongs
+/// to the caller, including the next use of the same body.
+fn repeated_turn(g: &FGraph, root: u32, opt: &Options) -> Option<local::Local> {
+    let steps = spine(g, root)?;
+    let mut groups = Vec::<Vec<ArrayBody>>::new();
+    let mut index = HashMap::new();
+    let mut fill = None;
+    for (i, step) in steps.iter().enumerate() {
+        if matches!(g.nodes[step.id as usize], FNode::Effect(ZeroWords, ..)) {
+            fill = Some(i);
+        }
+        if step.close.is_none() { continue; }
+        let Some(fill) = fill else { continue };
+        let mut start = i;
+        while start > 0 && matches!(g.nodes[steps[start - 1].id as usize], FNode::Effect(Carry, ..)) {
+            start -= 1;
+        }
+        if start <= fill { continue; }
+        let c = Candidate { fill, start, end: i + 1, skip: 0, weight: 0 };
+        let Some(mut body) = ArrayBody::interval(g, &steps, &c, true) else { continue };
+        // The arguments may be literals or calldata first used inside
+        // the turn. Put Enter after them, at the old back edge.
+        let end = step.end(g);
+        body.bypass.insert(body.last, end);
+        body.last = end;
+        body.removed.remove(&end);
+        let key = body.child.graph.nodes.clone();
+        let j = *index.entry(key).or_insert_with(|| {
+            groups.push(vec![]);
+            groups.len() - 1
+        });
+        groups[j].push(body);
+    }
+    let group = groups.iter().filter(|b| b.len() > 1).max_by_key(|b| b.len())?;
+    let first = &group[0];
+    let body = unit(&first.child, opt).ok()?;
+    if !body.relocs.is_empty() || !body.data.is_empty() { return None; }
+    let callee = body.callee(first.args.len()).ok()?;
+    let parent = caller(g, root, &group.iter().collect::<Vec<_>>())?;
+    let targets = group.iter().map(|c| (c.last, 0)).collect();
+    let options = Options { region: Some(callee), ..*opt };
+    let mut built = scheduled_unit(&parent, &options, &targets).ok()?;
+    let sites = built.link_effects(&[(body, callee)], group.len()).ok()?;
+    Some(local::Local {built, sites, bodies: 1, calls: group.len()})
+}
+
 fn candidates(graph: &FGraph, steps: &[Step], text: &str) -> Vec<Candidate> {
     let mut ranges = Vec::new();
     for row in text.lines().filter_map(|s| s.strip_prefix("PROC ARRAY ")) {
@@ -624,7 +679,7 @@ impl Structured {
     ) -> Option<(Self, Outlined)> {
         let &[root] = outputs else { return None };
         let rows = local::Site::read(text);
-        let local = local::layout(graph, root, &rows, None, opt)?;
+        let local = repeated_turn(graph, root, opt).or_else(|| local::layout(graph, root, &rows, None, opt))?;
         if !local.built.calls.is_empty() || local.built.linked().len() > opt.witness_limit {
             return None;
         }
