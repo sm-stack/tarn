@@ -785,7 +785,9 @@ fn a_nested_build_in_a_turn_resumes_at_the_source_offset() {
         effect Carry 22 11\neffect Next 23 23\neffect Peek 12 1\neffect Return 25 25\neffect Select 12 13 24 26\nO 27\n\
         PROC HELD 1 0 0 8\nPROC HELD 1 1 0 9\nPROC TURN 10 1 17\n";
     let (_, outline) = selected(text, 24576).unwrap();
-    let offsets: Vec<_> = outline.local.lines()
+    let offsets: Vec<_> = outline
+        .local
+        .lines()
         .filter(|s| s.starts_with("local site "))
         .map(|s| s.split_whitespace().nth(7).unwrap())
         .collect();
@@ -901,12 +903,36 @@ fn mixed_cuts_accumulate_until_the_caller_can_link() {
 fn mixed_cut_rejects_a_read_used_by_the_continuation_before_reserving_it() {
     for escape in [true, false] {
         let result = if escape { 4 } else { 0 };
-        let p = parse(&format!("U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\n\
-            effect Peek 3 1\neffect Put 4 1 4\neffect Return 5 {result}\nO 6\n"));
+        let p = parse(&format!(
+            "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\n\
+            effect Peek 3 1\neffect Put 4 1 4\neffect Return 5 {result}\nO 6\n"
+        ));
         let root = p.outputs[0];
         let path = steps::spine(&p.graph, root).unwrap();
-        let span = array::Candidate { fill: 1, start: 2, end: 4, skip: 0, weight: 2 };
+        let span = array::Candidate {
+            fill: 1,
+            start: 2,
+            end: 4,
+            skip: 0,
+            weight: 2,
+        };
         assert!(array::ArrayBody::extract(&p.graph, &path, &span).is_some());
-        assert_eq!(placement::closed_cut(&p.graph, root, &path, &span).is_some(), !escape);
+        assert_eq!(
+            placement::closed_cut(&p.graph, root, &path, &span).is_some(),
+            !escape
+        );
+    }
+}
+#[test]
+fn prior_calldata_reads_cross_the_local_boundary_as_words() {
+    let text = "U 8\nU 0\neffect Open(0) -\neffect ZeroWords 2 0 1\nread 1\nU 3\n\
+        wadd 4 5\neffect Put 3 1 6\nU 7\nwadd 4 8\neffect Put 7 1 9\n\
+        effect Peek 10 1\neffect Return 11 11\nO 12\nPROC HELD 1 0 0 5\nPROC HELD 1 1 0 8\n";
+    let (built, outline) = selected(text, 24576).unwrap();
+    assert_eq!(outline.calls, 2);
+    assert!(!outline.local.contains("read "));
+    for n in [0u64, 13, 512] {
+        let out = evmrun::World::new(&built.linked()).call(&U256::from(n).to_be_bytes::<32>());
+        assert_eq!(out.output, U256::from(n + 7).to_be_bytes::<32>());
     }
 }

@@ -6,7 +6,12 @@ use array::{ArrayBody, Compiled};
 
 // A tentative cut can survive several more cuts before the next full
 // assembly. Its reads must already be private, in every search mode.
-pub(super) fn closed_cut(g: &FGraph, root: u32, path: &[steps::Step], span: &array::Candidate) -> Option<ArrayBody> {
+pub(super) fn closed_cut(
+    g: &FGraph,
+    root: u32,
+    path: &[steps::Step],
+    span: &array::Candidate,
+) -> Option<ArrayBody> {
     ArrayBody::extract(g, path, span).filter(|body| body.closed(g, root))
 }
 

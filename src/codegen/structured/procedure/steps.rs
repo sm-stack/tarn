@@ -106,12 +106,19 @@ struct Key {
     results: Vec<u32>,
 }
 
+struct Held<'a> {
+    args: &'a [u32],
+    indices: &'a HashMap<u32, u32>,
+    work: &'a mut usize,
+    reason: &'a mut &'static str,
+}
+
 /// The scalar cone ends at prior effects and prior computations. Constants
 /// are compared across all the copies before becoming parameters. A select
 /// closing a loop is rebuilt around Back in the extracted graph.
 fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32],
-    mut held: Option<(&[u32], &HashMap<u32, u32>, &mut usize)>) -> Option<(Key, Site)> {
-    if let Some((args, _, work)) = &mut held {
+    mut held: Option<Held<'_>>) -> Option<(Key, Site)> {
+    if let Some(Held { args, work, .. }) = &mut held {
         **work = work.checked_sub(run.len() + args.len())?;
     }
     let first = run.first()?.id;
@@ -148,8 +155,8 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32],
     let mut ids = Vec::new();
     let mut results = Vec::new();
     let mut local = Vec::new();
-    if let Some(&(args, _, _)) = held.as_ref() {
-        for &id in args {
+    if let Some(Held { args, .. }) = held.as_ref() {
+        for &id in *args {
             if id >= first || map.insert(id, nodes.len() as u32).is_some() {
                 return None;
             }
@@ -175,7 +182,13 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32],
                 let FNode::Num(count) = g.nodes[*xs.words().first()? as usize] else { return None };
                 FNode::Num(count)
             }
-            FNode::Read(_) | FNode::Size if held.is_some() => return None,
+            // The local projection has no calldata copy. A read that
+            // precedes the boundary is already a caller word.
+            FNode::Read(_) | FNode::Size if held.is_some() && id < first => FNode::WVar(nodes.len() as u32),
+            FNode::Read(_) | FNode::Size if held.is_some() => {
+                *held.as_mut()?.reason = "internal calldata read";
+                return None;
+            }
             FNode::Effect(..) if id < first => FNode::WVar(nodes.len() as u32),
             _ if id < first && held.is_none() => FNode::WVar(nodes.len() as u32),
             FNode::Effect(
@@ -217,7 +230,7 @@ fn normalize(g: &FGraph, run: &[Step], buffer: u32, uses: &[u32],
             if matches!(n, FNode::Effect(_, _, Some(_))) {
                 args.rotate_right(1);
             }
-            if let Some((_, indices, work)) = &mut held {
+            if let Some(Held { indices, work, .. }) = &mut held {
                 // A folded cell address can leave the source index
                 // outside the executable cone. The proof still uses it.
                 args.extend(indices.get(&id).copied());
@@ -290,21 +303,25 @@ pub(super) fn held<'a>(
     indices: &HashMap<u32, u32>,
     work: &mut usize,
     runs: impl Iterator<Item = (&'a [Step], &'a [u32])>,
-) -> Option<StepBody> {
-    let mut runs = runs.map(|(run, args)| normalize(g, run, 0, uses, Some((args, indices, work))));
-    let (key, first) = runs.next()??;
+) -> Result<StepBody, &'static str> {
+    let mut runs = runs.map(|(run, args)| {
+        let mut reason = "interval not closed";
+        normalize(g, run, 0, uses, Some(Held { args, indices, work, reason: &mut reason })).ok_or(reason)
+    });
+    let (key, first) = runs.next().ok_or("no sites")??;
     let mut sites = vec![first];
     for run in runs {
         let (other, site) = run?;
-        if other != key || sites.last()?.end >= site.first { return None; }
+        if other != key { return Err("different normalized bodies"); }
+        if sites.last().unwrap().end >= site.first { return Err("overlapping intervals"); }
         sites.push(site);
     }
     let params: Vec<_> = key.nodes.iter().enumerate().filter_map(|(i,n)|
         matches!(n, FNode::WVar(_)).then_some(i)).collect();
     if params.len() > 15 || sites.iter().any(|s| params.iter().any(|&i| s.ids[i] >= s.first)) {
-        return None;
+        return Err("invalid stack arguments");
     }
-    Some(StepBody { shape: key.nodes, params, sites, results: key.results })
+    Ok(StepBody { shape: key.nodes, params, sites, results: key.results })
 }
 
 /// Do not split a series of reads from its write or a loop from its

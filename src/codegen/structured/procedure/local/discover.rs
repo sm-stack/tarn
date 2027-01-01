@@ -72,6 +72,7 @@ pub(super) struct Interval {
 }
 
 pub(super) struct Group {
+    pub helper: u32,
     turns: Arc<Turns>,
     pub window: Window,
     pub body: steps::StepBody,
@@ -280,7 +281,7 @@ impl Anchor<'_> {
 
 // Trace only value edges. Following a predecessor here would make a
 // single held argument appear to feed every later update in the array.
-fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<Vec<Anchor<'a>>> {
+fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<(u32, Vec<Anchor<'a>>)> {
     let mut args = BTreeMap::<_, Vec<u32>>::new();
     let mut nodes = HashMap::<_, Vec<_>>::new();
     for h in &g.held_args {
@@ -357,7 +358,10 @@ fn anchors<'a>(g: &FGraph, seqs: &'a [Sequence], mut work: usize) -> Vec<Vec<Anc
                 });
         }
     }
-    groups.into_values().collect()
+    groups
+        .into_iter()
+        .map(|((_, h), sites)| (h, sites))
+        .collect()
 }
 
 // Recover the logical index retained by Grow.peek/poke when cellAddress
@@ -475,7 +479,7 @@ pub(super) fn visit(
                 .map(|a| (a.run(left, right), a.args.as_slice())),
         )
     };
-    for mut sites in anchors(g, &seqs, budget) {
+    for (helper, mut sites) in anchors(g, &seqs, budget) {
         // Prefer a whole loop. If two calls share the same enclosing
         // step, only the turn can distinguish their intervals.
         let mut counts = HashMap::<_, usize>::new();
@@ -483,37 +487,63 @@ pub(super) fn visit(
             *counts.entry(a.run(0, 0)[0].id).or_default() += 1;
         }
         sites.sort_by_key(|a| a.run(0, 0)[0].id);
-        let mut seen = HashSet::new();
-        sites.retain(|a| counts[&a.run(0, 0)[0].id] == 1 && seen.insert(a.site));
-        if sites.len() < 2 {
-            continue;
+        let mut levels = BTreeMap::<_, Vec<_>>::new();
+        let mut seen = HashMap::<_, usize>::new();
+        for a in sites {
+            if counts[&a.run(0, 0)[0].id] == 1 {
+                let n = seen.entry(a.site).or_default();
+                levels.entry(*n).or_default().push(a);
+                *n += 1;
+            }
         }
-        let mut score = |l, r| make(&sites, l, r, &mut work).map(|body| body.saving());
-        let Some(mut saving) = score(0, 0) else {
-            continue;
-        };
-        let mut measure = |l, r| {
-            let Some(n) = score(l, r) else { return false };
-            saving = n;
-            true
-        };
-        let left = extend(sites.iter().map(|a| a.lo).min().unwrap(), |n| measure(n, 0));
-        let right = extend(
-            sites
-                .iter()
-                .map(|a| a.seq.cuts.len() - 1 - a.hi)
-                .min()
-                .unwrap(),
-            |n| measure(left, n),
-        );
-        ranked.push((std::cmp::Reverse(saving), sites, left, right));
+        // A whole loop may require a calldata read that depends on its
+        // induction variable. Try the nested steps with that read already
+        // available to the caller. All levels share one normalization budget.
+        let mut rejection = (0, "no distinct pair");
+        let mut found = false;
+        for sites in levels.into_values() {
+            if sites.len() < 2 {
+                rejection.0 = rejection.0.max(sites.len());
+                continue;
+            }
+            let mut saving = match make(&sites, 0, 0, &mut work) {
+                Ok(body) => body.saving(),
+                Err(why) => {
+                    if sites.len() > rejection.0 {
+                        rejection = (sites.len(), why);
+                    }
+                    continue;
+                }
+            };
+            let mut score = |l, r| make(&sites, l, r, &mut work).ok().map(|body| body.saving());
+            let mut measure = |l, r| {
+                let Some(n) = score(l, r) else { return false };
+                saving = n;
+                true
+            };
+            let left = extend(sites.iter().map(|a| a.lo).min().unwrap(), |n| measure(n, 0));
+            let right = extend(
+                sites
+                    .iter()
+                    .map(|a| a.seq.cuts.len() - 1 - a.hi)
+                    .min()
+                    .unwrap(),
+                |n| measure(left, n),
+            );
+            ranked.push((std::cmp::Reverse(saving), helper, sites, left, right));
+            found = true;
+            break;
+        }
+        if !found {
+            diagnostic(helper, rejection.0, rejection.1);
+        }
     }
     // Retain only interval descriptors until the winner is known.
     // A child that fails compilation leaves its alternatives eligible.
     ranked.sort_by_key(|r| r.0);
     let mut occupied = [BTreeMap::new(), BTreeMap::new()];
     let mut work = budget;
-    for (_, sites, left, right) in ranked {
+    for (_, helper, sites, left, right) in ranked {
         let bounds = |a: &Anchor<'_>| {
             let run = a.run(left, right);
             (run[0].id, run.last().unwrap().end(g))
@@ -528,9 +558,11 @@ pub(super) fn visit(
             })
         });
         if !free.contains(&true) {
+            diagnostic(helper, sites.len(), "overlap");
             continue;
         }
-        let Some(body) = make(&sites, left, right, &mut work) else {
+        let Ok(body) = make(&sites, left, right, &mut work) else {
+            diagnostic(helper, sites.len(), "replay budget");
             continue;
         };
         let intervals = sites
@@ -543,6 +575,7 @@ pub(super) fn visit(
             })
             .collect();
         let group = Group {
+            helper,
             turns: Arc::clone(&turns),
             window: sites[0].seq.window,
             body,

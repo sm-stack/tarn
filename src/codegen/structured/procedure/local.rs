@@ -12,6 +12,12 @@ use discover::{Group, Interval};
 use steps::{effect, Site};
 use unit::Projection;
 
+fn diagnostic(helper: u32, sites: usize, reason: impl std::fmt::Display) {
+    if std::env::var_os("TARN_TIME").is_some() {
+        eprintln!("  [local] helper {helper}, {sites} sites: {reason}");
+    }
+}
+
 struct Child {
     group: Group,
     code: Structured,
@@ -490,9 +496,21 @@ impl CutCache<'_> {
                 return free;
             }
             let fill = group.window.fill;
+            let helper = group.helper;
+            let count = group.body.sites.len();
             let Some(child) = Child::compile(g, group, opt) else {
+                diagnostic(helper, count, "isolated schedule or stack check failed");
                 return [false; 2];
             };
+            diagnostic(
+                helper,
+                count,
+                format_args!(
+                    "compiled {} B, {} raises",
+                    child.code.code.len(),
+                    child.code.under.len()
+                ),
+            );
             let child = Arc::new(child);
             if !child.code.under.is_empty() {
                 free[0] = false;
