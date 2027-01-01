@@ -555,7 +555,7 @@ fn packed_claim_requires_exactly_the_largest_deployed_prefix() {
         assert!(log.contains("Witness.Page0Data differs from the generated page check"), "{log}");
     }
     // A proof-neutral change still breaks canonical regeneration.
-    for module in ["FlatData", "FlatPart1", "Flat"] {
+    for module in ["FlatData0", "FlatData", "FlatPart1", "Flat"] {
         let file = format!("src/Witness/{module}.lean");
         let text = fs::read_to_string(dir.join(&file)).unwrap();
         assert!(!text.contains("PageSegments") && !text.contains("tx_segments"));

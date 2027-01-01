@@ -360,7 +360,7 @@ impl Parts {
             // The turn count can change while staging. Validate the final
             // import closure before the writer loads either input.
             if fresh { audit::discovery_inputs(&self.entry)?; }
-            page("Witness.Flat", &self.flat_files()?)?;
+            self.flat_files()?.build()?;
             return layout.make_pages();
         }
         if !self.bundle.is_empty() {
@@ -378,7 +378,7 @@ impl Parts {
 
     // Run the scheduler once in an ephemeral tool. Only the resulting
     // constructor data and closed proofs enter the project import graph.
-    fn flat_files(&self) -> Result<Vec<String>> {
+    fn flat_files(&self) -> Result<FlatFiles> {
         progress::lake_build(&["+Witness.Source"])?;
         progress::lake_build(&["+Witness.Code"])?;
         let entry = &self.entry;
@@ -390,12 +390,12 @@ impl Parts {
         write_changed(path, &tool)?;
         let log = String::from_utf8(run_command(lake_command().args(["env", "lean", path]))?)?;
         let mut output = log.lines().filter_map(|s| s.strip_prefix("Flat files "));
-        let files: Vec<String> = serde_json::from_str(output.next().ok_or("missing flat checks")?)?;
-        if output.next().is_some() || !(3..=MOST+2).contains(&files.len()) {
+        let (data, files): (Vec<String>, Vec<String>) = serde_json::from_str(output.next().ok_or("missing flat checks")?)?;
+        if output.next().is_some() || !(1..=MOST).contains(&data.len()) || !(3..=MOST+2).contains(&files.len()) {
             return Err("unexpected flat checks".into());
         }
-        for text in &files { source::unpinned(Path::new("Flat.lean"), text)?; }
-        Ok(files)
+        for text in data.iter().chain(&files) { source::unpinned(Path::new("Flat.lean"), text)?; }
+        Ok(FlatFiles { data, files })
     }
 
     /// The modules, each after what it imports, if every one of them is what a
@@ -416,7 +416,7 @@ impl Parts {
         }
         if packed::built() {
             packed::Layout::read()?.checked_pages()?;
-            if fresh { check_page("Witness.Flat", &self.flat_files()?)?; }
+            if fresh { self.flat_files()?.check()?; }
             return Ok(modules(&self.witness, std::iter::empty()));
         }
         if !self.bundle.is_empty() {
@@ -470,6 +470,40 @@ fn siblings(part: impl Fn(usize) -> String, count: usize) -> Result<()> {
     build_modules(&(1..=count).map(part).collect::<Vec<_>>())
 }
 
+// Data leaves depend only on Tarn.Tx.Flat. Build them in the same bounded
+// lanes as proof siblings, with a barrier at the common FlatData module.
+struct FlatFiles {
+    data: Vec<String>,
+    files: Vec<String>,
+}
+
+fn flat_data(i: usize) -> String { format!("Witness.FlatData{i}") }
+
+impl FlatFiles {
+    fn build(&self) -> Result<()> {
+        for (i, text) in self.data.iter().enumerate() {
+            write_changed(&audit::module_path(&flat_data(i)).to_string_lossy(), text)?;
+        }
+        for i in self.data.len()..MOST {
+            let path = audit::module_path(&flat_data(i));
+            if !path.exists() { break; }
+            if fs::read_to_string(&path)?.starts_with(MADE) { fs::remove_file(path)?; }
+        }
+        build_modules(&(0..self.data.len()).map(flat_data).collect::<Vec<_>>())?;
+        page("Witness.Flat", &self.files)
+    }
+
+    fn check(&self) -> Result<()> {
+        for (i, text) in self.data.iter().enumerate() {
+            let name = flat_data(i);
+            if fs::read_to_string(audit::module_path(&name))? != *text {
+                return Err(format!("{name} differs from the generated flat data").into());
+            }
+        }
+        check_page("Witness.Flat", &self.files)
+    }
+}
+
 // Page data already has the complete interval list. Use the same data
 // barrier, lane admission and stale sibling cleanup as the other proofs.
 pub(super) fn page(name: &str, files: &[String]) -> Result<()> {
@@ -518,6 +552,7 @@ pub(super) fn build_modules(modules: &[String]) -> Result<()> {
 }
 
 fn sibling(s: &str) -> Option<usize> {
+    if let Some((_, index)) = s.rsplit_once(".FlatData") { return index.parse().ok(); }
     s.rsplit_once("Part")?.1.parse().ok().filter(|&n| n > 0)
 }
 
@@ -610,10 +645,16 @@ fn batches(mut modules: &[String], jobs: usize, probe: impl Fn() -> (Option<u64>
 fn proof_inputs<'a>(witness: &str, reached: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let base = format!("{witness}.");
     let bundle = format!("{}Bundled.", witness.strip_suffix("Witness").unwrap_or_default());
+    let mut leaves = Vec::new();
     let mut frames = Vec::new();
     let mut data = Vec::new();
     let mut siblings = Vec::new();
     for name in reached {
+        if name.strip_prefix(&base).and_then(|s| s.strip_prefix("FlatData"))
+            .is_some_and(|n| n.parse::<usize>().is_ok()) {
+            leaves.push(name.to_owned());
+            continue;
+        }
         if name.strip_prefix(&base).is_some_and(|s| s.starts_with("ReturningFrames")) {
             frames.push(name.to_owned());
             continue;
@@ -646,6 +687,7 @@ fn proof_inputs<'a>(witness: &str, reached: impl IntoIterator<Item = &'a str>) -
         }
     }
     frames.sort_by_key(|s| if s.ends_with("Data") { 0 } else if s.ends_with("Frames") { 2 } else { 1 });
+    frames.extend(leaves);
     frames.extend(data);
     frames.extend(siblings);
     frames
@@ -732,6 +774,9 @@ pub(super) fn modules<'a>(witness: &str, proofs: impl Iterator<Item = &'a str>) 
         modules.push(code(witness));
         modules.extend(staged::source(witness, "").into_iter().map(|(name, _)| name));
         if let Ok(layout) = packed::Layout::read() {
+            let hub = fs::read_to_string(audit::module_path("Witness.FlatData")).unwrap_or_default();
+            let count = hub.lines().filter(|s| s.starts_with("import Witness.FlatData")).take(MOST).count();
+            modules.extend((0..count).map(flat_data));
             for name in std::iter::once("Witness.Flat".to_owned()).chain(layout.pages()) {
                 modules.extend((0..=run_count(&name)).map(|i| run_part(&name, i)));
                 modules.push(name);
@@ -821,6 +866,19 @@ mod tests {
         assert_eq!(proof_inputs("Witness", ["Witness.Page3Part1", "Witness.FlatPart2", "Witness.FlatData",
             "Witness.PageCode", "Witness.Page3Data", "Witness.PagePart1", "Witness.Packed", "Other.Page1Data"]),
             ["Witness.FlatData", "Witness.PageCode", "Witness.Page3Data", "Witness.Page3Part1", "Witness.FlatPart2"]);
+    }
+
+    #[test]
+    fn flat_data_leaves_finish_before_the_join_and_checks() {
+        let inputs = proof_inputs("Witness", ["Witness.FlatPart1", "Witness.FlatData",
+            "Witness.FlatData0", "Witness.FlatData1", "Witness.Flat", "Witness.FlatDataOops"]);
+        assert_eq!(inputs, ["Witness.FlatData0", "Witness.FlatData1", "Witness.FlatData", "Witness.FlatPart1"]);
+        let calls = std::sync::Mutex::new(Vec::new());
+        batches(&inputs, 1, || (Some(8 << 30), false), |target, lane| {
+            calls.lock().unwrap().push((target.to_owned(), lane.is_some()));
+            Ok(false)
+        }).unwrap();
+        assert_eq!(calls.into_inner().unwrap().iter().map(|p| p.1).collect::<Vec<_>>(), [true, true, false, true]);
     }
 
     #[test]
