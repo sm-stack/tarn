@@ -102,6 +102,10 @@ private def closedAction (e : Expr) : MetaM (Option Simp.Result) := do
         if body == yes then return none
         let f ← mkLambdaFVars #[v] body
         let h := mkApp6 (mkConst ``atLiteral) ty x n d f no
+        -- A dependent field may still prove a bound on the original operand.
+        unless ← tryCatchRuntimeEx (withCurrHeartbeats <|
+          withTheReader Core.Context ({· with maxHeartbeats := 50000}) (isTypeCorrect h))
+          (fun _ => pure false) do return none
         return some {expr := mkApp2 e.appFn!.appFn! (f.beta #[n]) no, proof? := some h}
   if c.hasFVar || c.hasMVar || c.hasLooseBVars || d.hasFVar || d.hasMVar || d.hasLooseBVars then
     return none

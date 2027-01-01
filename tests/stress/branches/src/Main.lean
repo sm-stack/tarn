@@ -11,6 +11,11 @@ def weight (level : Nat) : Pure Nat := tarn_do
     if level == 2 then return 13107
     else return 7
 
+-- Specializing the value alone would invalidate its bound.
+def dependent (i : Nat) : Pure Nat :=
+  if i = 2 then tarn_do return (⟨Tarn.wsub 6 i, Tarn.Tx.Link.sub_lt 6 i⟩ : Tarn.U256).val
+  else tarn_do return i
+
 def choosePath : Pure (List Nat) := Pure.withCall <| tarn_do
   unchecked do
     if (2 + 3 : Nat) == 5 then
@@ -24,7 +29,8 @@ def choosePath : Pure (List Nat) := Pure.withCall <| tarn_do
             let v ← weight (4 - i)
             total := total + v
           else
-            total := total + i
+            let z ← dependent i
+            total := total + z
         if loadWord 0 == 0 then
           return [17]
         else
