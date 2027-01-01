@@ -91,6 +91,21 @@ private def data (names : Names) : CommandElabM String := do
 private def term (s : Syntax) : CommandElabM String := do
   return toString (← liftCoreM <| PrettyPrinter.ppTerm ⟨s⟩)
 
+-- Boolean claims can be folded into one decidable check. Other
+-- equations retain their original types and conjunction projections.
+private def folded (group : Ident) (ids : Array Ident) (ts : Array Term) :
+    CommandElabM (Option String) := do
+  let mut tests := #[]
+  let mut path := toString group.getId
+  let mut out := ""
+  for id in ids, t in ts do
+    let `($b = true) := t | return none
+    let test ← term b
+    tests := tests.push ("(" ++ test ++ ")")
+    out := out ++ s!"theorem {id.getId} : ({test}) = true := flatHead ({path})\n"
+    path := "flatTail (" ++ path ++ ")"
+  return some (s!"theorem {group.getId} : flatChecks [{String.intercalate ", " tests.toList}] = true := by decide +kernel\n" ++ out)
+
 private def render (names : Names) (j : Resume.Scheduled) : CommandElabM String := do
   match j.job with
   | .valid n nodes graph _ =>
@@ -102,6 +117,7 @@ private def render (names : Names) (j : Resume.Scheduled) : CommandElabM String 
       return s!"theorem {j.name} : {← term c[3]} := rfl\n"
     if c[0].isToken "kernel_part" then return ""
     if let `(kernel_all $group:ident : [$[$ids:ident : $ts:term],*]) := c then
+      if let some text ← folded group ids ts then return text
       let mut types := #[]
       let mut projections := ""
       let mut path := toString group.getId

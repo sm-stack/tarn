@@ -239,4 +239,16 @@ theorem Indexed.endsAt {t} (v : Indexed g w src low ids) (bytes : read = suffixA
     simp only [Grow.endsAt, endsB, ends, Bool.and_assoc]
     exact h
 
+/-- A bounded batch of boolean claims shares one kernel reduction cache.
+    A projection never needs to reduce the preceding tests. -/
+def flatChecks : List Bool → Bool
+  | [] => true
+  | b :: bs => b && flatChecks bs
+
+theorem flatHead {b bs} (h : flatChecks (b :: bs) = true) : b = true :=
+  (Bool.and_eq_true_iff.mp h).1
+
+theorem flatTail {b bs} (h : flatChecks (b :: bs) = true) : flatChecks bs = true :=
+  (Bool.and_eq_true_iff.mp h).2
+
 end Tarn.Tx.DAG

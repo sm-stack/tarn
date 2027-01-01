@@ -12,6 +12,12 @@ namespace Test.Tx.Parts
 open Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
 
 namespace Equations
+
+private theorem batch : flatChecks [decide (3 < 4), true, Nat.beq 8 8] = true := by decide +kernel
+example : decide (3 < 4) = true := flatHead batch
+example : Nat.beq 8 8 = true := flatHead (flatTail (flatTail batch))
+example : flatChecks [true, false, true] = false := by decide +kernel
+
 open Lean
 
 -- The projections must expose the exact types of the original declarations,

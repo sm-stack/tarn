@@ -558,7 +558,9 @@ register_option tarn.plainFlat : Bool := {
   descr := "record checks for a standalone flat certificate"
 }
 
-private def groupCap := 4
+-- A bin still pays for each member. Keep the three related head checks
+-- together, and retain the smaller cap on stack-heavy step equations.
+private def groupCap := 32
 
 private structure Member where
   id : Ident
