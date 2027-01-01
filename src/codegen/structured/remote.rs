@@ -501,6 +501,11 @@ fn short_literal(bytes: &[u8]) -> Option<Vec<u8>> {
     (best.len() < bytes.len() + 1).then_some(best)
 }
 
+pub(super) fn compact_width(value: U256) -> usize {
+    let direct = push_bytes(value);
+    short_literal(&direct[1..]).map_or(direct.len(), |form| form.len())
+}
+
 impl Packing<'_> {
     // Only compact encodings determine the cuts. Address operands
     // have fixed width, so the final backward pass can link them later.

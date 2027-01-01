@@ -336,6 +336,27 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
     // Intern large constants shared by many turns. This window is
     // initialized once, below all local parking and spill slots.
     let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
+    if opt.page_pool && direct_returns && low.loops.is_empty() && function.is_none()
+        && turn.is_none() && spill.is_empty() && opt.region.is_none() {
+        // An indivisible loop cannot borrow any space from another page.
+        // Use the frame's permanent constant window before assigning slots
+        // to parking and spills. A load needs a PUSH address and MLOAD.
+        let mut uses = BTreeMap::<U256, usize>::new();
+        for (op, &count) in low.ops.iter().zip(&b.uses) {
+            if let LOp::Num(v) | LOp::Const(v) = *op {
+                if v.byte_len() >= 8 {
+                    let total = uses.entry(v).or_default();
+                    *total = total.saturating_add(count as usize);
+                }
+            }
+        }
+        for (v, count) in uses {
+            let width = super::remote::compact_width(v);
+            if count.saturating_mul(width.saturating_sub(4)) > width + 4 {
+                pool.insert(v, map.constant());
+            }
+        }
+    }
     if reserve && opt.max_moves < 4 && opt.reduce && n > 150 && turn.is_none() && function.is_none() {
         fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
             for op in &g.ops {
@@ -1417,13 +1438,15 @@ fn attempt(frame: Frame<'_>, places: &Places, opt: &Options, base: usize, spill:
         }
     }
     // The words in front of an earlier buffer are known when the next one opens.
+    let pool_end = e.pool.values().max().map(|addr| addr + 32).filter(|_| opt.page_pool);
     let mut before = 0;
     let mut under = Vec::new();
     let opens = low.ops.iter().enumerate().filter_map(|(id, op)| match *op { LOp::Effect(crate::graph::Effect::Open(base), ..) => Some((id, usize::from(base))), _ => None });
     for (k, (id, base)) in opens.enumerate() {
         let lead = e.buffers.get(&id).map_or(0, |buffer| buffer.lead);
         let known = if e.crossed.contains(&id) { before + lead } else { 0 };
-        let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known));
+        let permanent = pool_end.map_or(0, |end| end + lead);
+        let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known).max(permanent));
         if lead > 0 { before = before.max(needed.max(base)); }
         if needed <= base { continue; }
         if !opt.under { return Err(LayoutError::UnderBuffer { buffer: k, needed, base }); }

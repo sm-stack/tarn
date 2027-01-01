@@ -21,6 +21,8 @@ pub struct Options {
     pub frame_order: usize,
     /// Materialize pooled constants with PUSH in loop bodies.
     pub literal_turns: bool,
+    /// Reserve repeated literals below a packed frame before placing spills.
+    pub page_pool: bool,
     /// Fold certified literal offsets into the address instruction.
     pub immediate_offsets: bool,
     /// Fold a checked literal index into a fixed region base.
@@ -249,6 +251,7 @@ impl Default for Options {
             pin: false,
             pin_wide: true,
             literal_turns: false,
+            page_pool: false,
             hot: false,
             counted_return: false,
             image: 0,

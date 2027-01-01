@@ -1581,7 +1581,24 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             if built.linked().len() > opt.witness_limit {
                 match built.remote_regions(base, opt, kernel.profile.as_ref()) {
                     Ok(pages) => partition = Some(pages),
-                    Err(why) => trace!("  [packing] first layout unavailable: {why}"),
+                    Err(why) => {
+                        trace!("  [packing] first layout unavailable: {why}");
+                        // Try a single compact spill schedule before projecting
+                        // the whole caller again for each set of array cuts.
+                        let compact = codegen::Options {
+                            page_pool: true, pressure: true, remat: true,
+                            shapes: false, under: true, pin_wide: false, ..*opt
+                        };
+                        if let Some((retry, words)) = kernel.try_structured(&compact, 0, "pooled") {
+                            match retry.remote_regions(base, &compact, kernel.profile.as_ref()) {
+                                Ok(pages) => {
+                                    partition = Some(pages);
+                                    layout = Some((retry, words));
+                                }
+                                Err(why) => trace!("  [packing] pooled layout unavailable: {why}"),
+                            }
+                        }
+                    }
                 }
             }
         }

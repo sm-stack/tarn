@@ -361,7 +361,7 @@ impl<'a> Emitter<'a> {
                 for (j, c) in op.imms.iter().enumerate() {
                     if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
                         let price = super::super::objective::Residency(opt);
-                        if price.memory(addr) < price.immediate(*c) {
+                        if opt.page_pool || price.memory(addr) < price.immediate(*c) {
                             op.places.resize(op.imms.len(), None);
                             op.places[j].get_or_insert(addr);
                         }

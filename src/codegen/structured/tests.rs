@@ -4898,6 +4898,27 @@ fn wide_constants() -> (Lowered, crate::words::Words) {
 }
 
 #[test]
+fn packed_constant_slots_survive_branches_and_spills() {
+    let (low, words) = wide_constants();
+    let options = Options {
+        page_pool: true, pressure: true, remat: true, pin_wide: false, under: true,
+        places: 16, ..Options::default()
+    };
+    let pooled = emit_structured(&low, &words.places, &options, 0).unwrap();
+    let direct = emit_structured(&low, &words.places, &Options {
+        page_pool: false, ..options
+    }, 0).unwrap();
+    assert!(pooled.linked().len() < direct.linked().len());
+    for k in 1..=5 {
+        let (a, ops) = traced(&pooled, &[k, 7]);
+        let (b, _) = traced(&direct, &[k, 7]);
+        assert!(a.error.is_none() && b.error.is_none());
+        assert_eq!(a.output, b.output);
+        if k < 5 { assert!(ops["MLOAD"] > 0); }
+    }
+}
+
+#[test]
 fn a_wide_constant_is_pushed_below_the_forks_that_lead_to_its_readers() {
     // Arrange
     let (low, words) = wide_constants();
