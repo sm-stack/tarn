@@ -8,7 +8,7 @@ cd formal
 lake build Tarn.Tx.Generate Tarn.Tx.Segments
 export LEAN_PATH="$tmp${LEAN_PATH:+:$LEAN_PATH}"
 fixtures=../tests/stress/windows
-for name in Nested; do
+for name in Nested Scalar; do
   lake env lean -j1 -R "$fixtures" -o "$tmp/$name.olean" "$fixtures/$name.lean"
   lake env lean -j1 --run "$fixtures/$name.lean" > "$tmp/Proof.lean"
   cat "$fixtures/Proof.inc" >> "$tmp/Proof.lean"

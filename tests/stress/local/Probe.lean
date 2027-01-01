@@ -48,10 +48,10 @@ def headState := cut 34 [.is 9,.is 0,.is 1,.is 2,.is 3]
 def spans := layout [(32,⟨2,[]⟩), (34,⟨5,[11]⟩), (41,⟨6,[]⟩),
     (48,⟨10,[12,13,14]⟩), (61,⟨7,[16,17]⟩), (69,⟨4,[10]⟩)]
   [(34,headState)] (data := some 0)
-def child : Child := ⟨inner,identity inner,spans,0,8,5,32,0,[1,2],[3],first,none⟩
-def one : Site := ⟨child,10,11,[1,2],{},[1,2,4,9,12,15,16,17],9⟩
+def child : Child := ⟨inner,identity inner,spans,0,8,5,32,0,[1,2],[3],first,none,[]⟩
+def one : Site := ⟨child,10,11,[1,2],{},[1,2,4,9,12,15,16,17],9,[]⟩
 def two : Site := ⟨child,24,25,[0,3],numbering [(0,1),(3,2),(18,11),(19,16),(20,17)],
-  [0,3,4,9,12,15,19,20],9⟩
+  [0,3,4,9,12,15,19,20],9,[]⟩
 
 def caller := layout [(0,⟨5,[]⟩), (11,⟨3,[]⟩), (16,⟨4,[]⟩), (25,⟨4,[]⟩)] (data := some 0)
 def jumpOne := cut 10 [.lit 32,.lit 11,.lit 3,.lit 4,.lit 42]

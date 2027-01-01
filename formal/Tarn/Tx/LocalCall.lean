@@ -20,9 +20,11 @@ structure Child where
   quiet : List Nat
   body : Grow
   lengthSlot : Option Nat := none
+  results : List Nat := []
 
 def Child.slots (c : Child) := c.link :: (c.params ++ c.quiet)
-def Child.returns (c : Child) := c.link :: c.quiet
+def Child.saved (c : Child) := c.link :: c.quiet
+def Child.returns (c : Child) := c.link :: (c.results ++ c.quiet)
 def Child.tags (c : Child) (ids : List Nat) := (ids.map c.words.atN).map Tag.is
 
 def finish (c : Child) (code : List Nat) (_ : List Nat) (last : Stop) (_ : Nat) (t : CState) : Bool :=
@@ -32,9 +34,10 @@ def finish (c : Child) (code : List Nat) (_ : List Nat) (last : Stop) (_ : Nat) 
 def wrapper (c : Child) (code : List Nat) : Bool :=
   decide (c.cursor < c.nodes.length ∧
     nodeAt c.words.low (c.words.atN c.cursor) = some (.num (c.base+32*c.count)) ∧
-    c.slots.Nodup) && Tarn.isDest code c.start &&
+    c.slots.Nodup ∧ c.results.Nodup ∧ (∀ j ∈ c.results, j ∈ c.body.binds ∧ j ∉ c.slots)) && Tarn.isDest code c.start &&
   c.slots.all (fun i => decide (nodeAt c.words.low (c.words.atN i) = some (.wvar i))) &&
-  c.returns.all (fun i => decide (i ∉ c.body.binds)) &&
+  c.returns.all (fun i => decide (nodeAt c.words.low (c.words.atN i) = some (.wvar i))) &&
+  c.saved.all (fun i => decide (i ∉ c.body.binds)) &&
   c.nodes.all wordy && c.words.low.all wordy && c.body.still
 
 def check (c : Child) (code : List Nat) : Bool :=
@@ -111,12 +114,12 @@ theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs s
     (input : bytesAt mem c.base (contents e).length = contents e)
     (next : ∀ u own' mem', Bounded u → Same c.body.binds (refill e u.arr) u →
       (contents u).length = 32*c.count → bytesAt mem' c.base (contents u).length = contents u →
-      From cd (ex.full code) (frame ⟨back,st,mem'⟩ own' ex.ret) (k u own')) :
+      From cd (ex.full code) (frame ⟨back,c.results.map u.word ++ st,mem'⟩ own' ex.ret) (k u own')) :
     From cd (ex.full code) (frame ⟨c.start,back :: (xs ++ st),mem⟩ own ex.ret)
       (c.body.eval (value c.nodes cd) cd ex k e own) := by
   have ok := proof.header
   simp only [wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨lt,top,_⟩,_⟩,nodes⟩,free⟩,gw⟩,lw⟩,still⟩ := ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨lt,top,_⟩,_⟩,nodes⟩,retNodes⟩,free⟩,gw⟩,lw⟩,still⟩ := ok
   have endAt : ∀ a, Bounded a → value c.nodes cd a c.cursor = c.base + 32*c.count :=
     fun a ha => (v.refines cd a c.cursor ha lt).symm.trans (den_num _ _ _ _ _ top)
   have held : Held c.nodes cd (.first c.base) (c.cursor : Nat) e mem := by
@@ -131,20 +134,19 @@ theorem check_ok {back : Nat} {own : Own} {mem : Nat → Nat} {ex : Extra} {xs s
       intro reply unchanged fs stop size t z done reached u own' m hu bound at_ filled
       obtain ⟨rfl,tags,j⟩ := of_decide_eq_true done
       obtain ⟨_,_,a,rfl,same⟩ := reached u hu
-      have saved : c.returns.map u.word = c.returns.map e.word :=
+      have saved : c.saved.map u.word = c.saved.map e.word :=
         List.map_congr_left fun i h => same.word (of_decide_eq_true (List.all_eq_true.mp free i h))
-      have retNodes : c.returns.all (fun i => decide (nodeAt c.words.low (c.words.atN i) = some (.wvar i))) = true := by
-        simp only [Child.slots,List.all_cons,List.all_append,Bool.and_eq_true] at nodes
-        exact Bool.and_eq_true_iff.mpr ⟨nodes.1,nodes.2.2⟩
+      simp only [Child.saved,List.map_cons,List.cons.injEq] at saved
       have stack : Stack c.words.low cd u t.tags m.stack := at_.2.1
-      rw [tags,(tagged (cd := cd) (c := c) bound retNodes _),saved,Child.returns,List.map_cons,link,tail] at stack
+      rw [tags,(tagged (cd := cd) (c := c) bound retNodes _),Child.returns,List.map_cons,List.map_append,
+        saved.1,saved.2,link,tail] at stack
       have eq : value c.nodes cd u c.cursor = c.base + (contents u).length := filled.1.1
       rw [endAt _ bound,Nat.add_left_cancel_iff] at eq
       rw [DAG.opcode_eq] at j
       rw [unchanged still]
       replace j := ex.fetch j
       replace dest := (EVM.isDest_eq _ _).symm.trans (ex.dest dest)
-      refine onward (m' := frame ⟨back,st,m.mem⟩ own' ex.ret) ?_ (next u own' m.mem bound ?_ eq.symm filled.2.1)
+      refine onward (m' := frame ⟨back,c.results.map u.word ++ st,m.mem⟩ own' ex.ret) ?_ (next u own' m.mem bound ?_ eq.symm filled.2.1)
       · simp [EVM.step,frame,at_.1,j,stack,EVM.execute,dest]
       · rw [same_arr same]; exact same)
     e own ⟨c.start,back :: (xs ++ st),mem⟩ rfl he ⟨rfl,enter,memOk_nil' _⟩ held
@@ -160,6 +162,7 @@ structure Site where
   used : List Nat
   /-- Caller parameters lie in this stable prefix. Newly bound words start above it. -/
   limit : Nat
+  results : List Nat := []
 
 -- Index the binders once for all the row lookups at a site.
 private def independent (set : Nat) : Kernel.Node → Bool
@@ -182,7 +185,10 @@ private theorem independent_eq (ids : List Nat) : independent (members ids) = av
 def Site.boundary (r : Site) (g : Nodes) (code : List Nat) (base top slot : Nat) (body : Grow) :=
   decide (DAG.opcode code r.pc = some (.jump,r.pc+1) ∧ r.child.base = base ∧ r.back < W ∧ slot ∉ body.binds ∧
     r.child.params = r.params.map r.names.move ∧
-    (∀ j ∈ r.child.lengthSlot.toList, r.names.back j = slot ∧ j ∉ r.child.slots)) &&
+    (∀ j ∈ r.child.lengthSlot.toList, r.names.back j = slot ∧ j ∉ r.child.slots) ∧
+    r.child.results = r.results.map r.names.move ∧
+    (∀ i ∈ r.results, r.names.back (r.names.move i) = i ∧ r.names.move i ∉ r.child.slots ∧
+      i ∈ body.binds ∧ nodeAt g i = some (.wvar i))) &&
   Tarn.isDest code r.child.start && Tarn.isDest code r.back &&
   (g.take (top+1)).all (independent (members body.binds)) &&
   (g.take r.limit).all (frozen r.limit) && r.params.all (fun i => decide (i < r.limit))
@@ -214,8 +220,9 @@ def Site.after (r : Site) (g : Nodes) (w : Witness) (code : List Nat) (body : Gr
     let n := (w.low.takeWhile (independent (members body.binds))).length
     if pc = r.child.start ∧ back = r.back ∧ s.pc = r.pc ∧
         DAG.opcode code s.pc = some (.jump,s.pc+1) ∧ DAG.operands g w ts r.params = true ∧
-        tail.length = r.child.quiet.length ∧ tail.all suspend = true ∧ tail.all (lasting n) = true then
-      some ⟨back,tail,[]⟩
+        tail.length = r.child.quiet.length ∧ tail.all suspend = true ∧ tail.all (lasting n) = true ∧
+        r.results.all (fun i => decide (nodeAt w.low (w.atN i) = some (.wvar i))) = true then
+      some ⟨back,(r.results.map w.atN).map Tag.is ++ tail,[]⟩
     else none
   | _ => none
 
@@ -248,6 +255,16 @@ private theorem assigned_map {ids xs : List Nat} (e : Env) (nd : ids.Nodup) (len
       exact congr (congrArg List.cons (show f i = x from each (i,x) List.mem_cons_self))
         (ih (Nat.succ.inj len) fun p h => each p (List.mem_cons_of_mem _ h))
 
+private theorem outputs {w : Witness} {ids : List Nat} {ts st}
+    (he : Bounded e) (ok : ids.all (fun i => decide (nodeAt w.low (w.atN i) = some (.wvar i))) = true)
+    (tail : Stack w.low cd e ts st) :
+    Stack w.low cd e ((ids.map w.atN).map Tag.is ++ ts) (ids.map e.word ++ st) := by
+  induction ids with
+  | nil => exact tail
+  | cons i ids ih =>
+    obtain ⟨x,more⟩ := Bool.and_eq_true_iff.mp ok
+    exact ⟨⟨(den_wvar _ _ _ _ _ (of_decide_eq_true x)).symm,he i⟩,ih more⟩
+
 /-- Check the child once and instantiate it at a caller boundary. The
     continuation can depend on the changed array and all caller bindings. -/
 theorem Site.invoke {r : Site} {g w base top slot body s t} {ex : Extra}
@@ -263,13 +280,13 @@ theorem Site.invoke {r : Site} {g w base top slot body s t} {ex : Extra}
     Going g w (.first base) top code cd ex s z (body.eval (value g cd) cd ex k) := by
   intro e own m hz he hm held
   simp only [Site.valid,Site.boundary,Site.carries,independent_eq,Bool.and_eq_true,decide_eq_true_eq] at valid
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,rfl,small,free,params,access⟩,dest⟩,back⟩,stable⟩,frozen_⟩,early⟩,proj⟩,⟨_,inv⟩,paired⟩ := valid
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,rfl,small,free,params,access,results,invResults⟩,dest⟩,back⟩,stable⟩,frozen_⟩,early⟩,proj⟩,⟨_,inv⟩,paired⟩ := valid
   simp only [Site.after,independent_eq] at jump
   split at jump <;> try contradiction
   rename_i pc ret ts tags
   split at jump <;> try contradiction
   rename_i tests
-  obtain ⟨rfl,rfl,_,j,inputs,length,safe,lasts⟩ := tests
+  obtain ⟨rfl,rfl,_,j,inputs,length,safe,lasts,outs⟩ := tests
   cases jump
   have stack := hm.2.1
   rw [tags] at stack
@@ -289,7 +306,7 @@ theorem Site.invoke {r : Site} {g w base top slot body s t} {ex : Extra}
   have nodup : r.child.slots.Nodup := by
     have ok := child.header
     simp only [wrapper,Bool.and_eq_true,decide_eq_true_eq] at ok
-    obtain ⟨⟨⟨⟨⟨⟨⟨_,_,nd⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,_,nd,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := ok
     exact nd
   let vals := r.back :: (r.params.map (value g cd e) ++ st)
   let u := r.names.start e r.child.slots vals
@@ -339,10 +356,18 @@ theorem Site.invoke {r : Site} {g w base top slot body s t} {ex : Extra}
     rw [size,← len]
     exact held.1.1
   have tail' := lasting_stack (taken _ _) changed lasts (flat_stack lw flat_ tail)
-  exact next _ own' ⟨r.back,st,mem⟩
+  have returned : r.child.results.map a.word = r.results.map (restore r.names r.child.slots e a).word := by
+    rw [results,List.map_map]
+    apply List.map_congr_left
+    intro i h
+    obtain ⟨rev,out,_⟩ := invResults i h
+    simp [restore,rev,out]
+  have stack' := outputs (w := w) b outs tail'
+  rw [← returned] at stack'
+  exact next _ own' ⟨r.back,r.child.results.map a.word ++ st,mem⟩
     ⟨kept_ok (low_fill gw low) changed,size,
       Length.keep (n := ⟨slot,r.child.count⟩) (e := refill e a.arr) live changed free,⟨e,_,hz,changed⟩⟩
-    b ⟨rfl,tail',memOk_nil' _⟩ ⟨⟨cursor,nofun⟩,bytes,fun _ => nofun,nofun⟩
+    b ⟨rfl,stack',memOk_nil' _⟩ ⟨⟨cursor,nofun⟩,bytes,fun _ => nofun,nofun⟩
 
 theorem Site.call {r : Site} {g w base top slot body s t} {ex : Extra}
     (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)

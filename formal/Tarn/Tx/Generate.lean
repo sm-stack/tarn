@@ -2036,9 +2036,9 @@ private def route (kids : Array Child) (calls : List Call) : Except String (Rout
   let mut list := []
   for c in calls do
     let some child := kids[c.id]? | throw "missing local child"
-    unless pos ≤ c.skip && c.results.isEmpty do throw "overlapping or invalid local sites"
-    let r : Site := ⟨child,c.pc,c.back,c.params,Procedure.ArrayCall.numbering c.pairs,c.used,c.limit⟩
-    let text := s!"⟨localChild{c.id},{c.pc},{c.back},{c.params},Tarn.Tx.Procedure.ArrayCall.numbering {c.pairs},{c.used},{c.limit}⟩"
+    unless pos ≤ c.skip && c.results.length == child.results.length do throw "overlapping or invalid local sites"
+    let r : Site := ⟨child,c.pc,c.back,c.params,Procedure.ArrayCall.numbering c.pairs,c.used,c.limit,c.results⟩
+    let text := s!"⟨localChild{c.id},{c.pc},{c.back},{c.params},Tarn.Tx.Procedure.ArrayCall.numbering {c.pairs},{c.used},{c.limit},{c.results}⟩"
     list := (c.skip-pos,c.steps,r,text) :: list
     pos := c.skip+c.steps
   return list.foldl (fun (tail,str) (skip,n,r,txt) =>
@@ -2067,7 +2067,7 @@ private def childText (i : Nat) (c : Child) (d : Discovery) (path : String) (sit
   let ns := "Tarn.Tx.Procedure.ArrayCall.Local"
   nd ++ wd ++ sd ++ jd ++ s!"def localChild{i} : {ns}.Child := ⟨{nodes},{words}," ++
     s!"layout {spans} {joins} 0 {sites} (some 0),{c.base},{c.count},{c.cursor},{c.start},{c.link},{c.params},{c.quiet}," ++
-    s!"{reprStr c.body},{reprStr c.lengthSlot}⟩\ndef localRoute{i} : {ns}.Route := {path}\n"
+    s!"{reprStr c.body},{reprStr c.lengthSlot},{c.results}⟩\ndef localRoute{i} : {ns}.Route := {path}\n"
 
 /-- Derive each body from its first source occurrence, then discover
     instruction ranges bottom up. Only data enters the generated file. -/
@@ -2090,8 +2090,8 @@ def discoverLocal (a : Entry) (w : Witness) (code : List Nat) (file : File)
     let body ← atSite c cursor src
     let length := if file.calls.any (·.owner == some i) then
       some ((Procedure.ArrayCall.numbering c.pairs).move slot) else none
-    unless hdr.base == base && hdr.count == count && hdr.results.isEmpty do throw "invalid child signature"
-    kids := kids.push ⟨hdr.nodes,arrayWords hdr.nodes,l,base,count,hdr.cursor,hdr.start,hdr.link,hdr.params,hdr.quiet,body,length⟩
+    unless hdr.base == base && hdr.count == count do throw "invalid child signature"
+    kids := kids.push ⟨hdr.nodes,arrayWords hdr.nodes,l,base,count,hdr.cursor,hdr.start,hdr.link,hdr.params,hdr.quiet,body,length,hdr.results⟩
   let mut defs := ""
   let mut refs := []
   for i in (List.range kids.size).reverse do
