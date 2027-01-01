@@ -2086,7 +2086,7 @@ private partial def follow (hints : HeadHints) (g : Nodes) (w : Witness) (code :
   | .round n inside more,.loop h cursor (.bytes 0) body rest,_,fs,_,s => do
     unless cursor == top do throw "loop changes the buffer cursor"
     let some (part,end_@(.next ..)) := body.splitAt top n | throw "invalid local back edge"
-    let known := kept g h.ids fs
+    let known := tallied g h (kept g h.ids fs)
     headed hints g w code l h body.binds true s (fun _ j => do
       let (f,u) ← reach w code l j (some (w.atN h.test))
       let some (x,y) := loopFork g w code u h.test | .error (stopped code u "local loop test")

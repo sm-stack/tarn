@@ -328,7 +328,7 @@ def windows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Window
           decide (top = a.top ∧ a.slot ∉ h.ids ∧ body.binds = part.binds ++ js) && part.still &&
           (g.take (a.top+1)).all (avoids part.binds) &&
           (p.round g w l code a.base ⟨none,a.bound,[]⟩ ⟨fs,a.top,a.bound,s⟩).any fun r =>
-            let known := kept g h.ids fs
+            let known := tallied g h (kept g h.ids fs)
             windows g w l code a (backEdge g w code a r.2.2.head js ys)
               inner part (h.test :: known) r.1.1.s &&
             windows g w l code a fin more rest known r.1.2.s
@@ -340,6 +340,82 @@ theorem reach_append {xs ys : List Nat} {z y : Env → Prop} {e}
   obtain ⟨b,bs,hb,t⟩ := k
   obtain ⟨a,_,ha,s⟩ := h b hb
   exact ⟨a,bs,ha,(same_refill s bs).trans t (fun _ => List.mem_append_left _) (fun _ => List.mem_append_right _)⟩
+
+-- The uninterrupted buffer checker proves this internally. A local
+-- window splits that run, so re-establish the same fact at both exits
+-- of loop_open, using only tests that survived the head bindings.
+private theorem indexLow {g cd e fs} {h : Head} (low : Low g cd e fs)
+    (le : value g cd e h.i ≤ value g cd e h.count) (lt : ∀ i, value g cd e i < W) :
+    Low g cd e (tallied g h fs) := by
+  unfold tallied
+  cases few_ : few (bare g) fs h.count
+  · exact low
+  apply low.note
+  refine Nat.lt_of_le_of_lt le ?_
+  rcases Bool.or_eq_true_iff.mp few_ with mem | bound
+  · exact low.small _ (elem_in mem)
+  refine Nat.lt_of_le_of_lt ?_ (Nat.blt_eq.mp bound)
+  generalize h.count = n
+  have stated_ : value g cd e n ≤ stated (bare g) fs n := by
+    unfold stated
+    split
+    · rename_i m nd
+      exact Nat.le_of_eq (Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) nd))
+    refine List.foldlRecOn (motive := (value g cd e n ≤ ·)) fs _ ?_ ?_
+    · cases mem : elem n fs
+      · exact Nat.le_of_lt (lt n)
+      · exact Nat.le_of_lt (low.small _ (elem_in mem))
+    intro b prev t mem
+    have yes := low.tests t mem
+    unfold limit
+    dsimp only
+    split
+    · rename_i p q test
+      split
+      · rename_i m num
+        cases hit : Nat.beq p n && Nat.blt p t && Nat.blt q t
+        · exact prev
+        simp only [Bool.and_eq_true,Nat.blt_eq,Nat.beq_eq] at hit
+        obtain ⟨⟨rfl,lp⟩,lq⟩ := hit
+        refine Bounds.le_least ?_ prev
+        have eq : value g cd e t = if value g cd e p < value g cd e q then 1 else 0 :=
+          Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) test)
+            (⟨lp,lq,trivial⟩ : allBelow _ [_,_])
+        specialize yes (by unfold DAG.isTest; rw [test])
+        rw [eq,show value g cd e q = m from Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) num)] at yes
+        split at yes <;> omega
+      · exact prev
+    · rename_i y test
+      split
+      · rename_i p q cmp
+        split
+        · rename_i m num
+          cases hit : Nat.beq q n && Nat.blt y t && Nat.blt p y && Nat.blt q y
+          · exact prev
+          simp only [Bool.and_eq_true,Nat.blt_eq,Nat.beq_eq] at hit
+          obtain ⟨⟨⟨rfl,ly⟩,lp⟩,lq⟩ := hit
+          refine Bounds.le_least ?_ prev
+          have eq : value g cd e t = if value g cd e y = 0 then 1 else 0 :=
+            Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) test)
+              (⟨ly,trivial⟩ : allBelow _ [_])
+          have cmp' : value g cd e y = if value g cd e p < value g cd e q then 1 else 0 :=
+            Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node (bare_ok g) cmp)
+              (⟨lp,lq,trivial⟩ : allBelow _ [_,_])
+          specialize yes (by unfold DAG.isTest; rw [test])
+          rw [eq,cmp',show value g cd e p = m from Kernel.den_num _ _ _ _ _ (ctx_node (bare_ok g) num)] at yes
+          split at yes <;> split at yes <;> omega
+        · exact prev
+      · exact prev
+    · exact prev
+  unfold atMost
+  dsimp only
+  cases Nat.ble (stated (bare g) fs n) (2^64)
+  · cases Nat.ble (bounds (bare g) fs 8 n).hi (2^160)
+    · cases Nat.blt (Bounds.rounded (bare g) (bounds (bare g) fs 6) 5 n) (2^160)
+      · exact stated_
+      · exact Bounds.le_least stated_ (Bounds.rounded_ok (bounds_ok low lt 6) lt 5 n)
+    · exact Bounds.le_least stated_ (bounds_ok low lt 8 n).2
+  · exact stated_
 
 theorem windows_ok {g w l code a fin route p fs s}
     (proof : Evidence code route) (ok : windows g w l code a fin route p fs s = true) :
@@ -456,8 +532,9 @@ theorem windows_ok {g w l code a fin route p fs s}
       intro init own state hi bound here filled
       refine turn kids inside cd ex v gw lw suffix (init = ·) _ ?_ ?_ init own state rfl bound here filled
       · rintro e rfl
-        obtain ⟨hr,len,test,_⟩ := known init hi
-        exact ⟨(facts hr).1.test (Grow.testBound head) test,len,(facts hr).2⟩
+        obtain ⟨hr,len,test,le,lt⟩ := known init hi
+        have low := indexLow (h := h) (facts hr).1 le (value_lt gw lt cd)
+        exact ⟨low.test (Grow.testBound head) test,len,(facts hr).2⟩
       intro d hd f stop size t z' edge seen
       rw [hd still]
       obtain ⟨eq,ends⟩ := Bool.and_eq_true_iff.mp edge
@@ -480,7 +557,8 @@ theorem windows_ok {g w l code a fin route p fs s}
     · rintro d rfl
       refine tail post after cd ex v gw lw suffix _ k ?_ ?_
       · intro e he
-        exact ⟨(facts he.1).1,he.2.1,(facts he.1).2⟩
+        obtain ⟨hr,len,le,lt⟩ := he
+        exact ⟨indexLow (facts hr).1 le (value_lt gw lt cd),len,(facts hr).2⟩
       intro d hd f stop size t y ok' seen
       refine last d (fun ok => hd (Bool.and_eq_true_iff.mp ok).2) f stop size t y ok' ?_
       intro e he
